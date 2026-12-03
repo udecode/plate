@@ -15,6 +15,7 @@ import {
   SelectionApi,
 } from '../..';
 import { isAuthoredPreview } from '../../core/authored-runtime';
+import { getViewLensSession } from '../../core/lens-host';
 import { Hotkeys } from '../../dom';
 import {
   DOMRootRuntime,
@@ -206,7 +207,10 @@ export function getEditableCommandDefinition(command: EditableCommand | null) {
 export const dropsNativeEdits = (
   editor: ReactRuntimeEditor,
   readOnly: boolean
-) => readOnly || isAuthoredPreview(editor);
+) =>
+  readOnly ||
+  isAuthoredPreview(editor) ||
+  (getViewLensSession(editor)?.isBlocksReadOnly() ?? false);
 
 export type EditableMovementAxis =
   | 'document'

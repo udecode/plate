@@ -93,6 +93,7 @@ import type {
 import type { EditorBranch, EditorBranchOptions } from './branch';
 import type { EditorIndexReader } from './index-engine';
 import type { EditorJsonValue } from './json';
+import type { EditorLens } from './lens';
 import type { NodeMatch, NodeTypeSelector } from './node';
 import type {
   EditorSchemaDeclaration,
@@ -2642,6 +2643,11 @@ export type EditorViewOptions<TRoot extends RootKey = RootKey> = {
    * source editor's schema.
    */
   document?: EditorDocumentValue;
+  /**
+   * Bidirectional view lens projecting and confining reads and writes over
+   * document roots, blocks, subtrees, and typed records.
+   */
+  lens?: EditorLens;
   readOnly?: boolean;
   /** Named secondary root. Omit for the primary document. */
   root?: NamedRootKey<TRoot>;

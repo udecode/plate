@@ -11,6 +11,7 @@ import {
 import type { EditorCommit, NamedRootKey, NodeKey } from '../..';
 import { keyMovedAt } from '../../core/commit';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { isEditorLensView } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import { toPublicRoot } from '../../core/public-root';
 import {
@@ -241,7 +242,10 @@ export function useEditorSelector<T>(
   }
 
   const usesProviderContext =
-    !hasExplicitEditor && (insideEditingArea || !runtimeContext);
+    !hasExplicitEditor &&
+    (insideEditingArea ||
+      !runtimeContext ||
+      (contextEditor !== null && isEditorLensView(contextEditor)));
   const owner =
     !hasExplicitEditor && !usesProviderContext && runtimeContext
       ? getEditorRuntimeOwner(runtimeContext.runtime)

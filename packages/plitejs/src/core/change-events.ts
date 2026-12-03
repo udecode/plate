@@ -18,11 +18,13 @@ import {
 } from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
-import { getEditorCommitSnapshot } from './commit';
+import { getEditorCommitSnapshot, getEditorCommitValue } from './commit';
+import { isEditorLensView } from './lens-host';
 import {
   getEditorNodeChangeSubscribers,
   getEditorTextChangeSubscribers,
   getPluginRegistry,
+  registerLensChangeSubscriberHost,
 } from './plugin-registry';
 import { toPublicRoot } from './public-root';
 
@@ -537,3 +539,50 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
     );
   }
 };
+
+registerLensChangeSubscriberHost({
+  subscribeNodeChange: (editor, listener) => {
+    if (!isEditorLensView(editor)) return null;
+
+    return editor.subscribeCommit((commit) => {
+      const beforeValue = getEditorCommitValue(
+        commit,
+        'before'
+      ) as EditorDocumentValue<ValueOf<typeof editor>>;
+      const afterValue = getEditorCommitValue(
+        commit,
+        'after'
+      ) as EditorDocumentValue<ValueOf<typeof editor>>;
+
+      forEachEditorNodeChange(
+        editor,
+        commit,
+        beforeValue,
+        afterValue,
+        listener
+      );
+    });
+  },
+  subscribeTextChange: (editor, listener) => {
+    if (!isEditorLensView(editor)) return null;
+
+    return editor.subscribeCommit((commit) => {
+      const beforeValue = getEditorCommitValue(
+        commit,
+        'before'
+      ) as EditorDocumentValue<ValueOf<typeof editor>>;
+      const afterValue = getEditorCommitValue(
+        commit,
+        'after'
+      ) as EditorDocumentValue<ValueOf<typeof editor>>;
+
+      forEachEditorTextChange(
+        editor,
+        commit,
+        beforeValue,
+        afterValue,
+        listener
+      );
+    });
+  },
+});

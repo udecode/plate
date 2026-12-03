@@ -11,6 +11,7 @@ import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
 import type { ProjectionLane } from '../utils/node-keys';
+import { getActiveScopeFrame } from './active-scope';
 import type { DocumentChangeStep } from './change/builder';
 import {
   DocumentChange,
@@ -312,7 +313,8 @@ export const projectedRootDirectory = (
     return stored;
   }
 
-  let directory = hasStored ? stored : emptyRootDirectory(owner);
+  let directory =
+    matchesStored && hasStored ? stored : emptyRootDirectory(owner);
 
   if (matchesStored) {
     for (const root of delta.changed) {
@@ -430,9 +432,11 @@ const stateUniqueHolder = (
   property: string,
   value: unknown
 ): EditorUniqueHolder | null => {
-  const update = getReadProjection(owner)
-    ? undefined
-    : peekOwnerStore(owner)?.draft.specContexts[0];
+  const activeLens = getActiveScopeFrame(owner).lensProjection;
+  const update =
+    activeLens || getReadProjection(owner)
+      ? undefined
+      : peekOwnerStore(owner)?.draft.specContexts[0];
 
   if (!update) return stateUniqueHolders(owner, property, value)[0] ?? null;
   const holder = draftUniqueHolder(owner, property, value);
@@ -555,7 +559,8 @@ const stateUniqueHolders = (
   property: string,
   value: unknown
 ): readonly EditorUniqueHolder[] => {
-  const projection = getReadProjection(owner);
+  const activeLens = getActiveScopeFrame(owner).lensProjection;
+  const projection = activeLens?.document ?? getReadProjection(owner);
 
   if (!projection && getTransactionSpecContext(owner)) {
     return draftHolders(draftHolding(owner, property, value));
@@ -566,12 +571,14 @@ const stateUniqueHolders = (
   const named = projection?.roots ?? stored ?? {};
   const holdersIn = (root: string) => {
     if (root !== MAIN_ROOT_KEY && !Object.hasOwn(named, root)) return [];
-    const index = projection
-      ? shownRootIndex(owner, root)
-      : getUniqueDirectoryHost().runtimeRootIndex(owner, root);
     const children = projection
       ? valueRootNodes(projection, root)
       : rootSourceOf(getDefined(stored), root);
+    const index = activeLens
+      ? snapshotIndexOf(owner, children, 'stored')
+      : projection
+        ? shownRootIndex(owner, root)
+        : getUniqueDirectoryHost().runtimeRootIndex(owner, root);
 
     return holdersAt(
       root,

@@ -34,6 +34,7 @@ import type {
   Value,
 } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
+import { EditorLensError } from '../interfaces/lens';
 import type { Location } from '../interfaces/location';
 import {
   type Descendant,
@@ -220,6 +221,7 @@ import { shouldSkipHistoryForOnlyProperties } from './history-skip';
 import { sameNamedRoots } from './identity-owner';
 import { withRenewalOff } from './landed-names';
 import { TransferRefusalError } from './landing';
+import type { ActiveLensDraftScope } from './lens-runtime';
 import {
   notifyObservers,
   reportEditorLifecycleError,
@@ -298,6 +300,7 @@ import {
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { assertProposeOnlyRecordChanges } from './record-policy';
+import { withOmittedRequiredRecordFields } from './record-schema';
 import {
   collectValueRecords,
   deriveValue,
@@ -5455,6 +5458,36 @@ export const runEditorTransaction = <R>(
 ): R | undefined => {
   const store = getOwnerStore(editor);
 
+  if (store.omittedRequiredRecordFields) {
+    const allowedSpecs = new Set(
+      getCompiledEditorSchema(editor)?.recordSets.values()
+    );
+
+    return withOmittedRequiredRecordFields(
+      store.omittedRequiredRecordFields,
+      () => runEditorTransactionBody(editor, store, fn, options),
+      allowedSpecs
+    );
+  }
+
+  return runEditorTransactionBody(editor, store, fn, options);
+};
+
+const runEditorTransactionBody = <R>(
+  editor: Editor,
+  store: ReturnType<typeof getOwnerStore>,
+  fn: (transaction: EditorTransaction) => R,
+  options: {
+    authority?: TransactionAuthority;
+    ignoreGuardRefusals?: boolean;
+    onAdmission?: (admission: AdmittedRepair | null) => void;
+    onRefusal?: (refusal: unknown) => void;
+    outcome?: UpdateOutcome;
+    placement?: ViewPresentation;
+    skipCorrections?: boolean;
+    speculative?: SpeculativeUpdate;
+  }
+): R | undefined => {
   if (store.draft.preparingCommit) {
     throw new Error('Cannot reenter a finalized editor transaction.');
   }
@@ -5634,20 +5667,43 @@ export const runEditorTransaction = <R>(
       }
       store.draft.preparingCommit = true;
       try {
+        const beforeDoc = getChangeValue(
+          snapshot.roots,
+          snapshot.records
+        ) as EditorDocumentValue;
+
         runEditorDraftGuards(
           editor,
           'recorded',
           snapshot.builder.value as EditorDocumentValue,
           undefined,
           {
-            before: getChangeValue(
-              snapshot.roots,
-              snapshot.records
-            ) as EditorDocumentValue,
+            before: beforeDoc,
             change: snapshot.builder.change,
             replayOrigin: getActiveHistoryReplayOrigin(editor),
           }
         );
+
+        const activeLensDraft = store.draft.activeLensDraft as
+          | ActiveLensDraftScope
+          | undefined;
+
+        if (activeLensDraft) {
+          activeLensDraft.session.verifyCanonicalTransition(
+            activeLensDraft.beforeDoc,
+            snapshot.builder.value as EditorDocumentValue,
+            activeLensDraft.beforeSessionRecords,
+            getEditorSessionRecords(editor),
+            snapshot.builder.change,
+            {
+              afterMeta: draftContext?.documentState,
+              authorizedRecordCreates: activeLensDraft.authorizedRecordCreates,
+              authorizedRecordDrops: activeLensDraft.authorizedRecordDrops,
+              beforeMeta: snapshot.documentState,
+              beforeSnapshot: activeLensDraft.beforeSnapshot,
+            }
+          );
+        }
       } finally {
         store.draft.preparingCommit = false;
       }
@@ -5662,6 +5718,9 @@ export const runEditorTransaction = <R>(
   }
 
   decrementEditorTransactionDepth(editor);
+  if (getEditorTransactionDepth(editor) === 0) {
+    store.draft.activeLensDraft = undefined;
+  }
   try {
     if (draftContext) {
       const snapshot = requireCommittedTransactionSnapshot(
@@ -6532,7 +6591,8 @@ const isEditorCanRefusal = (error: unknown): boolean =>
   error instanceof EditorRefusalError ||
   error instanceof EditorSchemaValidationError ||
   error instanceof TransferRefusalError ||
-  error instanceof EditorReadOnlyError;
+  error instanceof EditorReadOnlyError ||
+  error instanceof EditorLensError;
 
 const createDryRunRootSnapshot = (
   owner: Editor,
@@ -6856,20 +6916,46 @@ export const runEditorCan = <
 
                         store.draft.preparingCommit = true;
                         try {
+                          const beforeDoc = getChangeValue(
+                            snapshot.roots,
+                            snapshot.records
+                          ) as EditorDocumentValue;
+
                           runEditorDraftGuards(
                             owner,
                             'recorded',
                             snapshot.builder.value as EditorDocumentValue,
                             undefined,
                             {
-                              before: getChangeValue(
-                                snapshot.roots,
-                                snapshot.records
-                              ) as EditorDocumentValue,
+                              before: beforeDoc,
                               change: snapshot.builder.change,
                               replayOrigin: getActiveHistoryReplayOrigin(owner),
                             }
                           );
+
+                          const activeLensDraft = store.draft
+                            .activeLensDraft as
+                            | ActiveLensDraftScope
+                            | undefined;
+
+                          if (activeLensDraft) {
+                            activeLensDraft.session.verifyCanonicalTransition(
+                              activeLensDraft.beforeDoc,
+                              snapshot.builder.value as EditorDocumentValue,
+                              activeLensDraft.beforeSessionRecords,
+                              getEditorSessionRecords(owner),
+                              snapshot.builder.change,
+                              {
+                                afterMeta: draftContext.documentState,
+                                authorizedRecordCreates:
+                                  activeLensDraft.authorizedRecordCreates,
+                                authorizedRecordDrops:
+                                  activeLensDraft.authorizedRecordDrops,
+                                beforeMeta: snapshot.documentState,
+                                beforeSnapshot: activeLensDraft.beforeSnapshot,
+                              }
+                            );
+                          }
                         } finally {
                           store.draft.preparingCommit = false;
                         }

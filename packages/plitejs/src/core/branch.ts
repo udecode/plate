@@ -23,6 +23,7 @@ import type {
   Value,
   ValueOf,
 } from '../interfaces/editor';
+import { EditorLensError } from '../interfaces/lens';
 import { getDefined } from '../internal/get-defined';
 import {
   configureAuthoredView,
@@ -56,12 +57,18 @@ import {
   getEditorRuntimeOwner,
   hasEditorRuntime,
 } from './editor-runtime';
+import {
+  getLensRuntimeHost,
+  getViewLensSession,
+  isEditorLensView,
+} from './lens-host';
 import { getEditorLifecycleErrorSink } from './lifecycle-error';
 import {
   type BranchCommitNode,
   type BranchPublishCapture,
   branchInternalSync,
   type EditorOwnerStore,
+  getEditorSessionRecords,
   getOwnerStore,
   peekOwnerStore,
   pruneBranchRefs,
@@ -74,6 +81,7 @@ import {
   hasOpenDraft,
   subscribeCommit,
 } from './public-state';
+import { withOmittedRequiredRecordFields } from './record-schema';
 import {
   getRecordIds,
   getRecordSetVersion,
@@ -83,7 +91,7 @@ import {
   readRecord,
   withValueRecords,
 } from './record-store';
-import { EditorRefusalError } from './refusal';
+import { EditorReadOnlyError, EditorRefusalError } from './refusal';
 import { schemaSetValuedResolver } from './schema-compiler';
 import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
 import { getLiveSelection } from './state-view';
@@ -397,7 +405,8 @@ const remintChangeForTarget = (
   targetHead: EditorDocumentValue,
   change: DocumentChange,
   viewAuthor: string | undefined,
-  dryRun = false
+  dryRun = false,
+  canonicalOccupiedDoc?: EditorDocumentValue
 ): DocumentChange => {
   if (change.empty) return change;
 
@@ -410,7 +419,9 @@ const remintChangeForTarget = (
 
   if (steps.length === 0) return change;
 
-  const occupiedIds = collectAllValueElementIds(targetHead);
+  const occupiedIds = collectAllValueElementIds(
+    canonicalOccupiedDoc ?? targetHead
+  );
   const effectiveAuthor = resolveAuthoredAuthor(target) ?? viewAuthor;
   const actorMint =
     effectiveAuthor !== undefined
@@ -494,6 +505,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   const isFromDocumentView =
     context.documentViewSnapshot !== undefined ||
     isDocumentView(sourceAsEditor);
+  const sourceLensSession = getViewLensSession(sourceAsEditor);
   const confinementRequired = isProposeOnlyEditor(sourceAsEditor);
 
   let initialDocument: EditorDocumentValue;
@@ -511,6 +523,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   } else if (context.documentViewSnapshot !== undefined) {
     initialDocument = context.documentViewSnapshot;
     detached = true;
+  } else if (sourceLensSession) {
+    initialDocument = sourceLensSession.projectCurrent('stored').document;
+    detached = false;
   } else {
     initialDocument = getEditorDocumentValue(parentOwner);
     trustedSharedSource = parentOwner;
@@ -520,21 +535,42 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
     options?.id ?? `${parentOwner.id}:branch:${(branchIdCounter += 1)}`;
   const customFactory = CUSTOM_BRANCH_FACTORIES.get(parentOwner);
 
-  let branchEditor: Editor;
+  const inheritedOmitted = parentStore.omittedRequiredRecordFields;
+  const isFieldOmittedByLens = (setName: string, fieldKey: string): boolean => {
+    if (inheritedOmitted?.(setName, fieldKey)) return true;
+    if (!sourceLensSession) return false;
+    const compiledSchema = getCompiledEditorSchema(parentOwner);
+    const policy = sourceLensSession.resolveRecordSetPolicy(
+      setName,
+      compiledSchema
+    );
 
-  if (customFactory) {
-    branchEditor = customFactory({
-      id: branchId,
-      initialSelection: options?.selection,
-      initialValue: initialDocument,
-      sourceOwner: parentOwner,
-      trustedSharedSource,
-    });
-  } else {
+    if (policy.mode === 'deny') return true;
+
+    return !sourceLensSession.isFieldVisibleInPolicy(
+      setName,
+      fieldKey,
+      policy,
+      compiledSchema
+    );
+  };
+  const hasOmittedFields = Boolean(sourceLensSession || inheritedOmitted);
+
+  const buildBranch = () => {
+    if (customFactory) {
+      return customFactory({
+        id: branchId,
+        initialSelection: options?.selection,
+        initialValue: initialDocument,
+        sourceOwner: parentOwner,
+        trustedSharedSource,
+      });
+    }
     if (!defaultBranchEditorCreator) {
       throw new Error('Default branch editor creator has not been registered.');
     }
-    branchEditor = defaultBranchEditorCreator({
+
+    return defaultBranchEditorCreator({
       id: branchId,
       initialSelection: options?.selection,
       initialValue: initialDocument,
@@ -546,7 +582,11 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       ),
       trustedSharedSource,
     });
-  }
+  };
+
+  const branchEditor: Editor = hasOmittedFields
+    ? withOmittedRequiredRecordFields(isFieldOmittedByLens, buildBranch)
+    : buildBranch();
 
   const branchAuthor =
     context.viewAuthor ?? resolveAuthoredAuthor(sourceAsEditor) ?? undefined;
@@ -559,6 +599,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   }
 
   const branchStore = getOwnerStore(branchEditor);
+
+  if (hasOmittedFields) {
+    branchStore.omittedRequiredRecordFields = isFieldOmittedByLens;
+  }
   let base: EditorDocumentValue = getEditorDocumentValue(branchEditor);
   let baseEpoch = 0;
   let localHead: LocalBranchCommitNode | null = null;
@@ -753,10 +797,18 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       let parentChanged = false;
 
       if (getEditorLifetime(parentOwner) !== 'destroyed') {
-        if (detached) {
+        if (sourceLensSession) {
+          const currentProjectedParent =
+            sourceLensSession.projectCurrent('stored').document;
+
+          parentChanged = !getLensRuntimeHost().areProjectedDocsEqual(
+            withLocalMeta(base, currentProjectedParent),
+            currentProjectedParent
+          );
+        } else if (detached) {
           const currentParentDoc = getEditorDocumentValue(parentOwner);
 
-          parentChanged = !jsonEqual(
+          parentChanged = !getLensRuntimeHost().areProjectedDocsEqual(
             withLocalMeta(base, currentParentDoc),
             currentParentDoc
           );
@@ -863,7 +915,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
-      const parentHead = getEditorDocumentValue(parentOwner);
+      const parentHead = sourceLensSession
+        ? sourceLensSession.projectCurrent('stored').document
+        : getEditorDocumentValue(parentOwner);
       const branchHead = getEditorDocumentValue(branchEditor);
       const localChanges = collectLocalChanges(localHead);
 
@@ -905,7 +959,23 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
-      if (lineage.changes.length === 0) {
+      const effectiveParentChanges: readonly DocumentChange[] =
+        sourceLensSession
+          ? getLensRuntimeHost().areProjectedDocsEqual(
+              withLocalMeta(base, parentHead),
+              parentHead
+            )
+            ? []
+            : [
+                getLensRuntimeHost().diffProjectedDocuments(
+                  withLocalMeta(base, parentHead),
+                  parentHead,
+                  getCompiledEditorSchema(parentOwner)
+                ),
+              ]
+          : lineage.changes;
+
+      if (effectiveParentChanges.length === 0) {
         const composed = composeLocalChanges(localChanges, base);
 
         return Object.freeze({
@@ -920,11 +990,13 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         const alignedParent = withLocalMeta(parentHead, branchHead);
 
         if (!dryRun) {
-          syncBranchDocument(branchHead, parentHead, undefined, true, () => {
-            base = alignedParent;
-            baseCommitNode = lineage.tail;
-            baseEpoch += 1;
-            localHead = null;
+          withOmittedRequiredRecordFields(isFieldOmittedByLens, () => {
+            syncBranchDocument(branchHead, parentHead, undefined, true, () => {
+              base = alignedParent;
+              baseCommitNode = lineage.tail;
+              baseEpoch += 1;
+              localHead = null;
+            });
           });
         }
 
@@ -937,21 +1009,25 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       }
 
       const compiled = getCompiledEditorSchema(branchEditor);
-      const mergeOut = computeThreeWayBranchMerge({
-        base,
-        branchChanges: localChanges,
-        branchHead,
-        gridSpec: gridSchemaSpecOf(compiled),
-        isSetValued: schemaSetValuedResolver(compiled),
-        parentChanges: lineage.changes,
-        parentHead,
-        resolutions,
-        schema: compiled,
-        strategy,
-        validateDocument: (doc) => {
-          branchEditor.read.schema.assertDocument(doc);
-        },
-      });
+      const mergeOut = withOmittedRequiredRecordFields(
+        isFieldOmittedByLens,
+        () =>
+          computeThreeWayBranchMerge({
+            base,
+            branchChanges: localChanges,
+            branchHead,
+            gridSpec: gridSchemaSpecOf(compiled),
+            isSetValued: schemaSetValuedResolver(compiled),
+            parentChanges: effectiveParentChanges,
+            parentHead,
+            resolutions,
+            schema: compiled,
+            strategy,
+            validateDocument: (doc) => {
+              branchEditor.read.schema.assertDocument(doc);
+            },
+          })
+      );
 
       if (mergeOut.kind === 'conflict') {
         return Object.freeze({
@@ -1058,6 +1134,15 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
+      if (sourceLensSession && rawTarget !== sourceAsEditor) {
+        return Object.freeze({
+          message:
+            'Cannot merge a branch created from a lens view into a different target outside that lens.',
+          reason: 'write-policy',
+          status: 'blocked',
+        });
+      }
+
       if (isDocumentView(rawTarget) || rawTarget.read.view.isReadOnly()) {
         return Object.freeze({
           message: 'Cannot merge into a read-only editor or document view.',
@@ -1086,7 +1171,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
-      const targetHead = getEditorDocumentValue(parentOwner);
+      const targetHead = sourceLensSession
+        ? sourceLensSession.projectCurrent('stored').document
+        : getEditorDocumentValue(parentOwner);
       const branchHead = getEditorDocumentValue(branchEditor);
       const localChanges = collectLocalChanges(localHead);
 
@@ -1128,26 +1215,43 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
             status: 'blocked',
           });
         }
-        parentChanges = lineage.changes;
+        parentChanges = sourceLensSession
+          ? getLensRuntimeHost().areProjectedDocsEqual(
+              withLocalMeta(base, targetHead),
+              targetHead
+            )
+            ? []
+            : [
+                getLensRuntimeHost().diffProjectedDocuments(
+                  withLocalMeta(base, targetHead),
+                  targetHead,
+                  getCompiledEditorSchema(parentOwner)
+                ),
+              ]
+          : lineage.changes;
         lineageTail = lineage.tail;
       }
 
       const compiled = getCompiledEditorSchema(parentOwner);
-      const mergeOut = computeThreeWayBranchMerge({
-        base,
-        branchChanges: localChanges,
-        branchHead,
-        gridSpec: gridSchemaSpecOf(compiled),
-        isSetValued: schemaSetValuedResolver(compiled),
-        parentChanges,
-        parentHead: targetHead,
-        resolutions,
-        schema: compiled,
-        strategy,
-        validateDocument: (doc) => {
-          rawTarget.read.schema.assertDocument(doc);
-        },
-      });
+      const mergeOut = withOmittedRequiredRecordFields(
+        isFieldOmittedByLens,
+        () =>
+          computeThreeWayBranchMerge({
+            base,
+            branchChanges: localChanges,
+            branchHead,
+            gridSpec: gridSchemaSpecOf(compiled),
+            isSetValued: schemaSetValuedResolver(compiled),
+            parentChanges,
+            parentHead: targetHead,
+            resolutions,
+            schema: compiled,
+            strategy,
+            validateDocument: (doc) => {
+              rawTarget.read.schema.assertDocument(doc);
+            },
+          })
+      );
 
       if (mergeOut.kind === 'unchanged') {
         if (!dryRun) {
@@ -1185,13 +1289,17 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
+      const canonicalOccupiedDoc = sourceLensSession
+        ? getEditorDocumentValue(parentOwner)
+        : undefined;
       const changeToApply = remintChangeForTarget(
         rawTarget,
         parentOwner,
         targetHead,
         mergeOut.change,
         context.viewAuthor,
-        dryRun
+        dryRun,
+        canonicalOccupiedDoc
       );
       const previewDoc =
         changeToApply === mergeOut.change
@@ -1242,6 +1350,13 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         }
 
         if (dryRunThrew) {
+          if (dryRunError instanceof EditorLensError) {
+            return Object.freeze({
+              message: dryRunError.message,
+              reason: 'write-policy',
+              status: 'blocked',
+            });
+          }
           if (dryRunError instanceof EditorRefusalError) {
             const refusalObj = dryRunError.refusal as {
               reason?: unknown;
@@ -1271,7 +1386,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         if (!admitted) {
           return Object.freeze({
             message: 'Target editor refused the merged change.',
-            reason: isProposeOnlyEditor(rawTarget) ? 'write-policy' : 'refused',
+            reason:
+              isProposeOnlyEditor(rawTarget) || isEditorLensView(rawTarget)
+                ? 'write-policy'
+                : 'refused',
             status: 'blocked',
           });
         }
@@ -1357,6 +1475,16 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           });
         }
         if (threw) {
+          if (
+            applyError instanceof EditorLensError ||
+            applyError instanceof EditorReadOnlyError
+          ) {
+            return Object.freeze({
+              message: applyError.message,
+              reason: 'write-policy',
+              status: 'blocked',
+            });
+          }
           if (applyError instanceof EditorRefusalError) {
             const refusalObj = applyError.refusal as {
               reason?: unknown;
@@ -1390,9 +1518,22 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       }
 
       const published = captured as BranchPublishCapture | null;
-      const landedDoc =
+      const rawLandedDoc =
         published?.document ?? getEditorDocumentValue(parentOwner);
-      const landedChange = published?.commit.changes ?? changeToApply;
+      const landedDoc = sourceLensSession
+        ? sourceLensSession.project(
+            rawLandedDoc,
+            getEditorSessionRecords(parentOwner),
+            'stored'
+          ).document
+        : rawLandedDoc;
+      const landedChange = sourceLensSession
+        ? getLensRuntimeHost().diffProjectedDocuments(
+            targetHead,
+            landedDoc,
+            compiled
+          )
+        : (published?.commit.changes ?? changeToApply);
       const reentrantWrites = reentrantDuringMerge;
 
       reentrantDuringMerge = [];
@@ -1406,16 +1547,18 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       const alignedLanded = withLocalMeta(landedDoc, currentBranchDoc);
 
       if (reentrantWrites.length === 0) {
-        syncBranchDocument(branchHead, landedDoc, undefined, true, () => {
-          base = alignedLanded;
-          if (published?.commitNode) {
-            baseCommitNode = published.commitNode;
-            detached = false;
-          } else if (!detached) {
-            baseCommitNode = nextBaseCommitNode;
-          }
-          baseEpoch += 1;
-          localHead = null;
+        withOmittedRequiredRecordFields(isFieldOmittedByLens, () => {
+          syncBranchDocument(branchHead, landedDoc, undefined, true, () => {
+            base = alignedLanded;
+            if (published?.commitNode) {
+              baseCommitNode = published.commitNode;
+              detached = false;
+            } else if (!detached) {
+              baseCommitNode = nextBaseCommitNode;
+            }
+            baseEpoch += 1;
+            localHead = null;
+          });
         });
       } else {
         const preReentrantBaseAligned = withLocalMeta(landedDoc, branchHead);

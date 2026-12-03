@@ -12,6 +12,7 @@ import {
   type EditorCommit,
   type EditorCommitContext,
   type EditorDocumentValue,
+  type EditorLens,
   type EditorViewOptions,
   type EditorSnapshot,
   isEditor,
@@ -30,6 +31,8 @@ import {
 import { isRootSelectionChanged } from '../../core/commit';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
+import { composeLenses } from '../../core/lens';
+import { getEditorViewLens } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import {
   didCommitChangePersistedValue,
@@ -165,7 +168,7 @@ export type SelectionChangeContext<
 export type EditorRootProps<
   E extends ReactEditorType<any, any> = ReactEditorType<any, any>,
   TRoot extends RootKey = RootKey,
-> = Pick<EditorViewOptions<TRoot>, 'authored' | 'readOnly' | 'root'> &
+> = Pick<EditorViewOptions<TRoot>, 'authored' | 'lens' | 'readOnly' | 'root'> &
   (NoInfer<E> extends { read: { authored: unknown } }
     ? unknown
     : { authored?: never }) & {
@@ -184,6 +187,7 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   authorId?: string;
   children: React.ReactNode;
   decorations?: ReadonlyArray<DecorationSource<E>> | null;
+  lens?: EditorLens;
   lifetime?: object;
   lockLink?: ViewLockScope;
   onCommit?: (context: CommitContext<E>) => void;
@@ -280,10 +284,18 @@ const EditorRootContent = <
     return {
       authored: isDocumentView(editor) ? undefined : readAuthoredView(editor),
       authorId: getViewAuthor(editor),
+      lens: getEditorViewLens(editor),
       readOnly: isEditorViewOwnReadOnly(editor),
       root: initialRoot === 'main' ? undefined : initialRoot,
     };
   }, [editor]);
+  const effectiveLens = useMemo(
+    () =>
+      defaults.lens && props.lens
+        ? composeLenses(defaults.lens, props.lens)
+        : (props.lens ?? defaults.lens),
+    [defaults.lens, props.lens]
+  );
   const enclosingLock = useContext(ViewLockScopeContext);
   const carried = getCarriedMount(editor);
   const followsEnclosingLock = carried !== undefined && !carried.mountedIn;
@@ -301,6 +313,7 @@ const EditorRootContent = <
       authored={carried ? undefined : (props.authored ?? defaults.authored)}
       authoredSource={authoredSource}
       authorId={defaults.authorId}
+      lens={effectiveLens}
       lifetime={editor}
       lockLink={followsEnclosingLock ? enclosingLock : undefined}
       mountedIn={carried?.mountedIn}
@@ -327,6 +340,7 @@ export const EditorRuntimeView = <
   authorId,
   children,
   decorations = null,
+  lens,
   onCommit,
   onSelectionChange,
   onValueChange,
@@ -353,24 +367,31 @@ export const EditorRuntimeView = <
   const [paneKey] = useState(createContentRootPaneKey);
   const { selectorContext, onChange } = useEditorSelectorContext();
   const [lockScope] = useState(() => createViewLockScope(readOnly));
-  const editor = useMemo(
-    () =>
-      createReactRuntimeViewEditor(
-        getView(
-          { authored, authorId, readOnly, root },
-          presentation,
-          undefined,
-          mountedIn,
-          lifetime && isEditor(lifetime) && isDocumentView(lifetime)
-            ? lifetime
-            : undefined
-        )
-      ) as unknown as E,
+  const editor = useMemo(() => {
+    const sourceDocumentView =
+      lifetime && isEditor(lifetime) && isDocumentView(lifetime)
+        ? lifetime
+        : undefined;
+    const sourceAlreadyHasLens =
+      sourceDocumentView && getEditorViewLens(sourceDocumentView) !== undefined;
+    const forwardedLens =
+      sourceAlreadyHasLens && lens === getEditorViewLens(sourceDocumentView)
+        ? undefined
+        : lens;
+
+    return createReactRuntimeViewEditor(
+      getView(
+        { authored, authorId, lens: forwardedLens, readOnly, root },
+        presentation,
+        undefined,
+        mountedIn,
+        sourceDocumentView
+      )
+    ) as unknown as E;
     // Authored and read-only policy updates reconcile below without replacing
-    // the view. Their current values seed only a new input/root lifetime.
+    // the view. Their current values seed only a new input/root/lens lifetime.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-    [getView, lifetime, mountedIn, presentation, root]
-  );
+  }, [getView, lens, lifetime, mountedIn, presentation, root]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
   // Insertion effects survive StrictMode replays and Activity hides, so a

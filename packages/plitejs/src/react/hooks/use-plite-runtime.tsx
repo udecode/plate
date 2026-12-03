@@ -33,6 +33,12 @@ import {
   releaseEditorViewLifetime,
   runCleanupsLifo,
 } from '../../core/editor-view-lifetime';
+import {
+  getEditorViewLens,
+  getViewLensSession,
+  isEditorLensView,
+  registerViewLensSession,
+} from '../../core/lens-host';
 import { createEditorViewPluginApis } from '../../core/plugin';
 import { toPublicRoot } from '../../core/public-root';
 import {
@@ -524,6 +530,12 @@ export const createReactRuntimeViewEditor = <
     runtimeOwner,
     view.read.view.root() ?? MAIN_ROOT_KEY
   );
+  const lensSession = getViewLensSession(view);
+  const viewLens = getEditorViewLens(view);
+
+  if (lensSession && viewLens) {
+    registerViewLensSession(editor, runtime, viewLens, lensSession);
+  }
   inheritPluginRegistry(editor as any, (shared ?? view) as any);
 
   const { clipboard, ...domApi } = createDOMEditorCapability(
@@ -968,7 +980,14 @@ export function useModelEditor(): ReactEditorType {
     throw new Error('useModelEditor() takes no arguments.');
   }
 
-  return useRequiredPliteRuntimeContext().runtime;
+  const contextEditor = useOptionalEditorContext();
+  const { runtime } = useRequiredPliteRuntimeContext();
+
+  if (contextEditor && isEditorLensView(contextEditor)) {
+    return contextEditor;
+  }
+
+  return runtime;
 }
 
 /** Options for creating a root-specific command editor. */
@@ -999,10 +1018,21 @@ function createPliteRootEditor(
   const shownRoot = root ?? MAIN_ROOT_KEY;
 
   const authorId = mountedEditor ? getViewAuthor(mountedEditor) : undefined;
+  const sourceDocumentView =
+    mountedEditor && isDocumentView(mountedEditor) ? mountedEditor : undefined;
+  const mountedLens =
+    mountedEditor && !sourceDocumentView
+      ? getEditorViewLens(mountedEditor)
+      : undefined;
 
   return createReactRuntimeViewEditor(
     getView(
-      { authorId, readOnly, root },
+      {
+        authorId,
+        ...(mountedLens ? { lens: mountedLens } : {}),
+        readOnly,
+        root,
+      },
       presentation ?? undefined,
       {
         current: () =>
@@ -1021,7 +1051,7 @@ function createPliteRootEditor(
         },
       },
       undefined,
-      mountedEditor && isDocumentView(mountedEditor) ? mountedEditor : undefined
+      sourceDocumentView
     )
   );
 }

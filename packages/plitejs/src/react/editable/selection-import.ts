@@ -9,6 +9,7 @@ import {
   SelectionApi,
 } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { isEditorLensView } from '../../core/lens-host';
 import { asSelectionMotion } from '../../core/public-state';
 import { getSelectionStateCaret } from '../../core/selection-state';
 import {
@@ -494,7 +495,9 @@ const settleMovedImport = (editor: ReactRuntimeEditor, range: Range) => {
     return false;
   }
   const stored = readRuntimeSelection(editor);
-  const placed = liftShownTarget(editor, range);
+  const placed = isEditorLensView(editor)
+    ? range
+    : liftShownTarget(editor, range);
 
   if (!RangeApi.isRange(stored) || !RangeApi.isRange(placed)) return false;
   const viewRoot = editor.read.view.root();

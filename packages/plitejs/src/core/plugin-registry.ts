@@ -1075,25 +1075,60 @@ const subscribeOwnerChangeListener = <TListener>(
   };
 };
 
+type LensChangeSubscriberHost = Readonly<{
+  subscribeNodeChange: <TEditor extends Editor>(
+    editor: TEditor,
+    listener: EditorNodeChangeHandler<TEditor>
+  ) => (() => void) | null;
+  subscribeTextChange: <TEditor extends Editor>(
+    editor: TEditor,
+    listener: EditorTextChangeHandler<TEditor>
+  ) => (() => void) | null;
+}>;
+
+let lensChangeSubscriberHost: LensChangeSubscriberHost | null = null;
+
+export const registerLensChangeSubscriberHost = (
+  host: LensChangeSubscriberHost
+): void => {
+  lensChangeSubscriberHost = host;
+};
+
 export const subscribeEditorNodeChange = <TEditor extends Editor>(
   editor: TEditor,
   listener: EditorNodeChangeHandler<TEditor>
-): (() => void) =>
-  subscribeOwnerChangeListener(
+): (() => void) => {
+  const lensUnsub = lensChangeSubscriberHost?.subscribeNodeChange(
+    editor,
+    listener
+  );
+
+  if (lensUnsub) return lensUnsub;
+
+  return subscribeOwnerChangeListener(
     EDITOR_NODE_CHANGE_SUBSCRIBERS,
     editor,
     listener as EditorNodeChangeHandler
   );
+};
 
 export const subscribeEditorTextChange = <TEditor extends Editor>(
   editor: TEditor,
   listener: EditorTextChangeHandler<TEditor>
-): (() => void) =>
-  subscribeOwnerChangeListener(
+): (() => void) => {
+  const lensUnsub = lensChangeSubscriberHost?.subscribeTextChange(
+    editor,
+    listener
+  );
+
+  if (lensUnsub) return lensUnsub;
+
+  return subscribeOwnerChangeListener(
     EDITOR_TEXT_CHANGE_SUBSCRIBERS,
     editor,
     listener as EditorTextChangeHandler
   );
+};
 
 export const getEditorNodeChangeSubscribers = (
   editor: Editor

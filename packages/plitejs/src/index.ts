@@ -1,3 +1,5 @@
+import './core/lens-bootstrap';
+
 export {
   defineEditorSchema,
   definePlugin,
@@ -150,6 +152,25 @@ export type {
   TxOnlyMethod,
 } from './core/tx-only';
 export { createEditor } from './create-editor';
+export { composeLenses, defineLens, defineRecordLens } from './core/lens';
+export { EditorLensError } from './interfaces/lens';
+export type {
+  EditorLens,
+  EditorLensBlocksSpec,
+  EditorLensErrorCode,
+  EditorLensRecordsSpec,
+  EditorLensRootsSpec,
+  EditorLensSpec,
+  EditorRecordSetLens,
+  EditorRecordSetLensSpec,
+  LensBlockContext,
+  LensReadContext,
+  LensRecordFieldAccess,
+  LensRecordFieldKey,
+  LensRecordPutInput,
+  LensRecordValue,
+  LensRecordWriteContext,
+} from './interfaces/lens';
 export { createEditorView } from './editor-runtime-view';
 export { isEditor } from './interfaces/editor';
 export type {

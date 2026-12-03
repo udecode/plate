@@ -1,0 +1,1990 @@
+import type {
+  AnyEditor as Editor,
+  EditorDocumentValue,
+  EditorSelectionTarget,
+  EditorUpdateTransaction,
+  NodeKey,
+  NodeTarget,
+  ReadValue,
+  RootKey,
+  SnapshotInput,
+  Value,
+} from '../interfaces/editor';
+import { ElementApi, type Element } from '../interfaces/element';
+import { EditorLensError } from '../interfaces/lens';
+import type { Descendant } from '../interfaces/node';
+import { type Path, PathApi } from '../interfaces/path';
+import { type Point, PointApi } from '../interfaces/point';
+import { type Range, RangeApi } from '../interfaces/range';
+import { SelectionApi } from '../interfaces/selection';
+import { TextApi } from '../interfaces/text';
+import { getDefined } from '../internal/get-defined';
+import { readNamedRootChildren } from '../internal/root-location';
+import {
+  type ActiveLensProjection,
+  withActiveScopeFrame,
+} from './active-scope';
+import type { DocumentChange } from './change/document-change';
+import { DocumentIndex } from './change/document-index';
+import type { V4PropDelta } from './change/v4/types';
+import {
+  readStoredDocumentRevision,
+  readStoredElementRevision,
+} from './document-revisions';
+import { getEditorSchema } from './editor-runtime';
+import { liftProjectedDocumentChange } from './lens-change-lift';
+import type {
+  ActiveLensDraftScope,
+  LensProjectionSnapshot,
+  LensSession,
+} from './lens-runtime';
+import {
+  collectOwnedRootsInChildren,
+  getActiveLensDraftScope,
+  toIndexRecordsApi,
+} from './lens-runtime';
+import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
+import { EditorReadOnlyError } from './refusal';
+import { snapshotIndexOf } from './snapshot-index';
+import { readStateFieldFromDocumentValue } from './state-field-runtime';
+import { getLiveSelection } from './state-view';
+
+const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
+  children: Object.freeze([]),
+});
+
+const asNodeArray = <T extends Descendant>(value: T | readonly T[]): T[] =>
+  Array.isArray(value) ? [...value] : [value as T];
+
+const isAtBlockStart = (
+  children: readonly Descendant[],
+  canonicalPath: Path,
+  offset: number,
+  basePath: Path
+): boolean => {
+  if (offset !== 0) return false;
+  const blockPath = canonicalPath.slice(0, basePath.length + 1);
+  const index = DocumentIndex.fromValue(children);
+  const blockNode = index.node(blockPath);
+
+  if (!blockNode || !ElementApi.isElement(blockNode)) return false;
+
+  // Walk from blockPath to canonicalPath checking every intermediate child index is 0.
+  for (let i = blockPath.length; i < canonicalPath.length; i += 1) {
+    if (canonicalPath[i] !== 0) return false;
+  }
+
+  return true;
+};
+
+const isAtBlockEnd = (
+  children: readonly Descendant[],
+  canonicalPath: Path,
+  offset: number,
+  basePath: Path
+): boolean => {
+  const index = DocumentIndex.fromValue(children);
+  const leaf = index.node(canonicalPath);
+
+  if (!leaf || !TextApi.isText(leaf) || offset !== leaf.text.length) {
+    return false;
+  }
+
+  // Walk from blockPath to canonicalPath checking every intermediate child is the last child.
+  for (let i = basePath.length + 1; i < canonicalPath.length; i += 1) {
+    const parentPath = canonicalPath.slice(0, i);
+    const parent = index.node(parentPath);
+
+    if (!parent || !ElementApi.isElement(parent)) return false;
+    if (canonicalPath[i] !== parent.children.length - 1) return false;
+  }
+
+  return true;
+};
+
+const extractCanonicalTopIndex = (path: Path, basePath: Path): number =>
+  getDefined(path[basePath.length]);
+
+type UntypedTxFn = (...args: readonly unknown[]) => unknown;
+type UntypedTxGroup = Readonly<Record<string, UntypedTxFn>>;
+type UntypedBaseTx = Readonly<{
+  blocks: UntypedTxGroup;
+  break: UntypedTxGroup;
+  marks: UntypedTxGroup;
+  nodes: UntypedTxGroup;
+  roots: UntypedTxGroup;
+  selection: UntypedTxGroup;
+  slice: UntypedTxGroup;
+  text: UntypedTxGroup;
+}>;
+
+/**
+ * Wrap a view-scoped `EditorUpdateTransaction` with full bidirectional lens
+ * coordinate lifting, live projected draft reads, record ACL lifting, subtree
+ * containment, gap-spanning protection, and post-delete selection clamping.
+ */
+export const wrapLensTransaction = <V extends Value>(
+  owner: Editor,
+  viewTx: EditorUpdateTransaction<V>,
+  baseTx: EditorUpdateTransaction<V>,
+  session: LensSession,
+  viewRoot: RootKey
+): EditorUpdateTransaction<V> => {
+  const rawTx = baseTx as unknown as UntypedBaseTx;
+  const txIndexSession = { txDraft: true, session };
+  let txDraftIndexRevision = 0;
+  let lastDraftDoc: EditorDocumentValue | null = null;
+  let lastDraftSession: unknown = null;
+  const liveSnap = (): LensProjectionSnapshot =>
+    session.projectCurrent('stored');
+
+  const runInLiveLensReadFrame = <T>(fn: () => T): T => {
+    const snap = liveSnap();
+
+    if (
+      snap.document !== lastDraftDoc ||
+      snap.sessionRecords !== lastDraftSession
+    ) {
+      txDraftIndexRevision += 1;
+      lastDraftDoc = snap.document;
+      lastDraftSession = snap.sessionRecords;
+    }
+
+    const activeLens: ActiveLensProjection = Object.freeze({
+      document: snap.document,
+      indexRevision: txDraftIndexRevision,
+      readRecords: toIndexRecordsApi(snap.recordsApi),
+      session: txIndexSession,
+      sessionRecords: snap.sessionRecords,
+    });
+
+    return withActiveScopeFrame(
+      owner,
+      {
+        activeChildrenRoot: viewRoot,
+        lensProjection: activeLens,
+        readProjection: { lane: 'stored', value: snap.document },
+        readProjectionRoot: viewRoot,
+        readSelection: {
+          root: viewRoot,
+          selection: () =>
+            session.mapSelectionToView(getLiveSelection(owner), viewRoot, snap),
+        },
+      },
+      fn
+    );
+  };
+
+  const wrapReadGroup = <T extends Record<PropertyKey, unknown>>(
+    group: T,
+    overrides?: Record<PropertyKey, unknown>
+  ): T => {
+    const out: Record<PropertyKey, unknown> = {};
+
+    for (const key of Object.keys(group)) {
+      if (overrides && Object.hasOwn(overrides, key)) continue;
+      const val = group[key];
+
+      if (typeof val === 'function') {
+        out[key] = (...args: unknown[]) =>
+          runInLiveLensReadFrame(() =>
+            (val as (...a: unknown[]) => unknown).apply(group, args)
+          );
+      } else {
+        out[key] = val;
+      }
+    }
+    if (overrides) {
+      for (const key of Reflect.ownKeys(overrides)) {
+        out[key] = overrides[key];
+      }
+    }
+
+    return Object.freeze(out) as T;
+  };
+
+  const getDraftScope = (): ActiveLensDraftScope => {
+    const scope = getActiveLensDraftScope(owner);
+
+    if (!scope) {
+      throw new EditorLensError(
+        'non-interference',
+        'Missing active lens draft scope.'
+      );
+    }
+
+    return scope;
+  };
+
+  const assertBlocksWritableHere = () => {
+    if (session.isBlocksReadOnly()) {
+      throw new EditorReadOnlyError(
+        'Cannot edit blocks through a read-only lens view.'
+      );
+    }
+  };
+
+  const getActiveViewRange = (snap: LensProjectionSnapshot): Range | null => {
+    const sel = session.mapSelectionToView(
+      getLiveSelection(owner),
+      viewRoot,
+      snap
+    );
+
+    if (!sel) return null;
+    if (SelectionApi.isText(sel)) {
+      return { anchor: sel.anchor, focus: sel.focus };
+    }
+
+    return null;
+  };
+
+  const clampSelectionIfHidden = () => {
+    const postSnap = liveSnap();
+    const liveSel = getLiveSelection(owner);
+
+    if (!liveSel) return;
+    const mapped = session.mapSelectionToView(liveSel, viewRoot, postSnap);
+
+    if (mapped) return;
+    if (SelectionApi.isText(liveSel)) {
+      const clamped = session.clampCanonicalPointToVisible(
+        liveSel.focus,
+        viewRoot,
+        postSnap
+      );
+
+      baseTx.selection.set(
+        clamped ? { anchor: clamped, focus: clamped } : null
+      );
+    } else {
+      baseTx.selection.set(null);
+    }
+  };
+
+  const liftExplicitAt = (
+    at: unknown,
+    mode: 'existing' | 'insert',
+    snap: LensProjectionSnapshot
+  ): unknown => {
+    if (at === undefined) return undefined;
+    if (PathApi.isPath(at)) {
+      return session.liftViewPath(at, mode, viewRoot, snap);
+    }
+    if (PointApi.isPoint(at)) {
+      return session.liftViewPoint(at, viewRoot, snap);
+    }
+    if (RangeApi.isRange(at)) {
+      return session.liftViewRange(at, viewRoot, snap).range;
+    }
+    if (SelectionApi.isNode(at)) {
+      const lifted = session.liftSelectionTarget(at, viewRoot, snap);
+
+      if (!lifted) {
+        throw new EditorLensError(
+          'hidden-target',
+          'Node selection targets a hidden node.'
+        );
+      }
+
+      return lifted;
+    }
+
+    // NodeKey | Descendant | { id }
+    const viewPath = session.resolveVisibleNodePath(
+      at as NodeTarget,
+      viewRoot,
+      snap
+    );
+
+    return session.liftViewPath(viewPath, mode, viewRoot, snap);
+  };
+
+  const assertLocationWritable = (
+    target: unknown,
+    snap: LensProjectionSnapshot,
+    options?: Readonly<{ allowGap?: boolean; removing?: boolean }>
+  ) => {
+    assertBlocksWritableHere();
+
+    if (RangeApi.isRange(target)) {
+      const targetRoot = toInternalRoot(target.anchor.root) || viewRoot;
+      const mapping = snap.rootMappings.get(targetRoot);
+
+      if (!mapping || mapping.missingSubtree) {
+        throw new EditorLensError(
+          'subtree-missing',
+          'Focused subtree container is missing.'
+        );
+      }
+
+      const lifted = session.liftViewRange(target, targetRoot, snap);
+
+      if (!lifted.contiguous && !options?.allowGap) {
+        throw new EditorLensError(
+          'gap-spanning-write',
+          'Cannot perform a destructive or structural write across a hidden block gap.'
+        );
+      }
+
+      const canonicalIndices: number[] = [];
+
+      for (let v = lifted.vStart; v <= lifted.vEnd; v += 1) {
+        canonicalIndices.push(getDefined(mapping.viewToCanonical[v]));
+      }
+      if (options?.removing) {
+        session.assertBlocksRemovable(canonicalIndices, targetRoot, snap);
+      } else {
+        session.assertBlocksWritable(canonicalIndices, targetRoot, snap);
+      }
+
+      return;
+    }
+
+    if (PointApi.isPoint(target)) {
+      const targetRoot = toInternalRoot(target.root) || viewRoot;
+      const mapping = snap.rootMappings.get(targetRoot);
+
+      if (!mapping || mapping.missingSubtree) {
+        throw new EditorLensError(
+          'subtree-missing',
+          'Focused subtree container is missing.'
+        );
+      }
+
+      const lifted = session.liftViewPoint(target, targetRoot, snap);
+      const cIdx = extractCanonicalTopIndex(lifted.path, mapping.basePath);
+
+      if (options?.removing) {
+        session.assertBlocksRemovable([cIdx], targetRoot, snap);
+      } else {
+        session.assertBlocksWritable([cIdx], targetRoot, snap);
+      }
+
+      return;
+    }
+
+    const mapping = snap.rootMappings.get(viewRoot);
+
+    if (!mapping || mapping.missingSubtree) {
+      throw new EditorLensError(
+        'subtree-missing',
+        'Focused subtree container is missing.'
+      );
+    }
+
+    if (PathApi.isPath(target) && target.length > 0) {
+      const lifted = session.liftViewPath(target, 'existing', viewRoot, snap);
+      const cIdx = extractCanonicalTopIndex(lifted, mapping.basePath);
+
+      if (options?.removing) {
+        session.assertBlocksRemovable([cIdx], viewRoot, snap);
+      } else {
+        session.assertBlocksWritable([cIdx], viewRoot, snap);
+      }
+    }
+  };
+
+  const runForTargetOrSelection = <T>(
+    options: { at?: unknown } | undefined,
+    opts: Readonly<{
+      allowGapDecompose?: boolean;
+      mode?: 'existing' | 'insert';
+      removing?: boolean;
+    }>,
+    invoke: (liftedOptions: Record<string, unknown> | undefined) => T
+  ): T | undefined => {
+    const snap = liveSnap();
+    const mode = opts.mode ?? 'existing';
+
+    if (options?.at !== undefined) {
+      if (RangeApi.isRange(options.at)) {
+        const lifted = session.liftViewRange(options.at, viewRoot, snap);
+
+        assertLocationWritable(options.at, snap, {
+          allowGap: opts.allowGapDecompose,
+          removing: opts.removing,
+        });
+
+        if (!lifted.contiguous && opts.allowGapDecompose) {
+          let last: T | undefined;
+
+          for (const subRange of lifted.visibleRanges) {
+            last = invoke({ ...options, at: subRange });
+          }
+
+          return last;
+        }
+
+        return invoke({ ...options, at: lifted.range });
+      }
+
+      const liftedAt = liftExplicitAt(options.at, mode, snap);
+
+      if (mode === 'existing') {
+        if (SelectionApi.isNode(options.at)) {
+          for (const p of options.at.paths) {
+            assertLocationWritable(p, snap, {
+              allowGap: opts.allowGapDecompose,
+              removing: opts.removing,
+            });
+          }
+        } else {
+          const viewTarget =
+            PathApi.isPath(options.at) || PointApi.isPoint(options.at)
+              ? options.at
+              : session.resolveVisibleNodePath(
+                  options.at as NodeTarget,
+                  viewRoot,
+                  snap
+                );
+
+          assertLocationWritable(viewTarget, snap, {
+            allowGap: opts.allowGapDecompose,
+            removing: opts.removing,
+          });
+        }
+      } else {
+        assertBlocksWritableHere();
+      }
+
+      return invoke({ ...options, at: liftedAt });
+    }
+
+    // Implicit selection
+    const activeRange = getActiveViewRange(snap);
+
+    if (!activeRange) {
+      const sel = session.mapSelectionToView(
+        getLiveSelection(owner),
+        viewRoot,
+        snap
+      );
+
+      if (!sel) return undefined;
+      if (SelectionApi.isNode(sel)) {
+        for (const p of sel.paths) {
+          assertLocationWritable(p, snap, {
+            allowGap: opts.allowGapDecompose,
+            removing: opts.removing,
+          });
+        }
+        return invoke(options);
+      }
+
+      return undefined;
+    }
+
+    assertLocationWritable(activeRange, snap, {
+      allowGap: opts.allowGapDecompose,
+      removing: opts.removing,
+    });
+
+    const lifted = session.liftViewRange(activeRange, viewRoot, snap);
+
+    if (!lifted.contiguous && opts.allowGapDecompose) {
+      let last: T | undefined;
+
+      for (const subRange of lifted.visibleRanges) {
+        last = invoke({ ...options, at: subRange });
+      }
+
+      return last;
+    }
+
+    return invoke(options);
+  };
+
+  // Guard collapsed directional deletes next to hidden blocks (without blocking
+  // normal Backspace at canonical doc start or Delete at canonical doc end).
+  const isBlockedBoundaryDelete = (
+    direction: 'backward' | 'forward',
+    snap: LensProjectionSnapshot,
+    explicitPoint?: Point
+  ): boolean => {
+    let targetPoint: Point | null = explicitPoint ?? null;
+
+    if (!targetPoint) {
+      const activeRange = getActiveViewRange(snap);
+
+      if (!activeRange || !RangeApi.isCollapsed(activeRange)) return false;
+      targetPoint = activeRange.anchor;
+    }
+
+    const targetRoot = toInternalRoot(targetPoint.root) || viewRoot;
+    const mapping = snap.rootMappings.get(targetRoot);
+
+    if (!mapping || mapping.missingSubtree) return true;
+
+    const v0 = targetPoint.path[0];
+
+    if (v0 === undefined || v0 < 0 || v0 >= mapping.viewToCanonical.length) {
+      return true;
+    }
+
+    const liftedPoint = session.liftViewPoint(targetPoint, targetRoot, snap);
+    const canonicalRootChildren =
+      targetRoot === MAIN_ROOT_KEY
+        ? snap.baseDoc.children
+        : (readNamedRootChildren(snap.baseDoc.roots, targetRoot) ?? []);
+
+    if (direction === 'backward') {
+      if (
+        !isAtBlockStart(
+          canonicalRootChildren,
+          liftedPoint.path,
+          liftedPoint.offset,
+          mapping.basePath
+        )
+      ) {
+        return false;
+      }
+      const curC = getDefined(mapping.viewToCanonical[v0]);
+
+      if (v0 === 0) return curC > 0;
+      const prevC = getDefined(mapping.viewToCanonical[v0 - 1]);
+
+      return curC !== prevC + 1;
+    }
+
+    if (
+      !isAtBlockEnd(
+        canonicalRootChildren,
+        liftedPoint.path,
+        liftedPoint.offset,
+        mapping.basePath
+      )
+    ) {
+      return false;
+    }
+    const curC = getDefined(mapping.viewToCanonical[v0]);
+
+    if (v0 === mapping.viewToCanonical.length - 1) {
+      return curC < mapping.canonicalChildren.length - 1;
+    }
+    const nextC = getDefined(mapping.viewToCanonical[v0 + 1]);
+
+    return nextC !== curC + 1;
+  };
+
+  const applyPrepareInsertToNewTailBlock = (
+    beforeCount: number,
+    root: string,
+    explicitNewCanonicalIndex?: number
+  ) => {
+    const hasPrepare = session.internal.stages.some(
+      (s) =>
+        s.blocks?.prepareInsert !== undefined ||
+        s.blocks?.canInsert !== undefined
+    );
+
+    if (!hasPrepare) return;
+
+    const afterSnap = liveSnap();
+    const mapping = afterSnap.rootMappings.get(root);
+
+    if (!mapping || mapping.canonicalChildren.length <= beforeCount) return;
+
+    let blockPath: Path | null = null;
+
+    if (
+      explicitNewCanonicalIndex !== undefined &&
+      explicitNewCanonicalIndex >= 0 &&
+      explicitNewCanonicalIndex < mapping.canonicalChildren.length
+    ) {
+      blockPath = [...mapping.basePath, explicitNewCanonicalIndex];
+    } else {
+      const liveSel = getLiveSelection(owner);
+
+      if (liveSel && SelectionApi.isText(liveSel)) {
+        blockPath = liveSel.focus.path.slice(0, mapping.basePath.length + 1);
+      }
+    }
+    if (!blockPath) return;
+
+    const canonicalRoot =
+      root === MAIN_ROOT_KEY
+        ? afterSnap.baseDoc.children
+        : (readNamedRootChildren(afterSnap.baseDoc.roots, root) ?? []);
+    const node = DocumentIndex.fromValue(canonicalRoot).node(blockPath);
+
+    if (!node || !ElementApi.isElement(node)) return;
+
+    const [prepared] = session.prepareInsertedBlocks([node], root, afterSnap);
+
+    if (!prepared) return;
+
+    const propPatch: Record<string, unknown> = {};
+    const unsetKeys: string[] = [];
+
+    for (const [k, v] of Object.entries(prepared)) {
+      if (k === 'children') continue;
+      if ((node as Record<string, unknown>)[k] !== v) {
+        propPatch[k] = v;
+      }
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'children' || k === 'id' || k === 'type') continue;
+      if (!Object.hasOwn(prepared, k)) {
+        unsetKeys.push(k);
+      }
+    }
+    if (Object.keys(propPatch).length > 0) {
+      rawTx.nodes.set(propPatch, { at: blockPath });
+    }
+    if (unsetKeys.length > 0) {
+      rawTx.nodes.unset(unsetKeys, { at: blockPath });
+    }
+  };
+
+  const OVERRIDDEN_KEYS = new Set<PropertyKey>([
+    'blocks',
+    'break',
+    'changes',
+    'children',
+    'getField',
+    'index',
+    'marks',
+    'nodes',
+    'plugins',
+    'points',
+    'ranges',
+    'records',
+    'revision',
+    'roots',
+    'selection',
+    'setField',
+    'slice',
+    'text',
+    'value',
+  ]);
+  const wrapped: Record<PropertyKey, unknown> = Object.create(
+    Object.getPrototypeOf(viewTx)
+  );
+
+  for (const key of Reflect.ownKeys(viewTx)) {
+    if (OVERRIDDEN_KEYS.has(key)) continue;
+    const desc = Object.getOwnPropertyDescriptor(viewTx, key);
+
+    if (desc) Object.defineProperty(wrapped, key, desc);
+  }
+
+  // Wrap read-only transaction sub-surfaces against `baseTx` so draft reads stay
+  // strictly projected without re-entering `withRootRead` (preventing double projection).
+  if (Object.hasOwn(baseTx, 'points')) {
+    wrapped.points = wrapReadGroup(
+      baseTx.points as unknown as Record<PropertyKey, unknown>
+    );
+  }
+  if (Object.hasOwn(baseTx, 'ranges')) {
+    wrapped.ranges = wrapReadGroup(
+      baseTx.ranges as unknown as Record<PropertyKey, unknown>
+    );
+  }
+  if (Object.hasOwn(baseTx, 'index')) {
+    const baseIndex = (
+      baseTx as unknown as { index: (...a: unknown[]) => unknown }
+    ).index;
+
+    wrapped.index = (...args: unknown[]) =>
+      runInLiveLensReadFrame(() => baseIndex(...args));
+  }
+  wrapped.revision = () =>
+    readStoredDocumentRevision(owner, liveSnap().document);
+
+  // Override read surfaces on `tx` to always reflect live draft projection
+  wrapped.children = () => {
+    const snap = liveSnap();
+    const mapping = snap.rootMappings.get(viewRoot);
+
+    return (mapping?.projectedChildren ?? Object.freeze([])) as ReadValue<V>;
+  };
+
+  wrapped.value = Object.assign(
+    () => liveSnap().document as unknown as EditorDocumentValue<ReadValue<V>>,
+    {
+      replace: (input: SnapshotInput<V>) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+
+        if (!mapping || mapping.missingSubtree) {
+          throw new EditorLensError(
+            'subtree-missing',
+            'Focused subtree container is missing.'
+          );
+        }
+        if (mapping.hiddenIndices.length > 0) {
+          throw new EditorLensError(
+            'non-interference',
+            'Cannot replace the entire root of a lens with hidden blocks.'
+          );
+        }
+        if (mapping.viewToCanonical.length > 0) {
+          session.assertBlocksRemovable(
+            mapping.viewToCanonical,
+            viewRoot,
+            snap
+          );
+        }
+        const rawChildren = Array.isArray(input)
+          ? (input as readonly Descendant[])
+          : typeof input === 'object' &&
+              input !== null &&
+              'children' in input &&
+              Array.isArray((input as { children?: unknown }).children)
+            ? (input as { children: readonly Descendant[] }).children
+            : [];
+        const prepared = session.prepareInsertedBlocks(
+          rawChildren,
+          viewRoot,
+          snap
+        );
+
+        if (mapping.basePath.length > 0) {
+          rawTx.nodes.replaceChildren(prepared, {
+            at: mapping.basePath,
+          });
+          return;
+        }
+        const preparedInput = Array.isArray(input)
+          ? (prepared as unknown as SnapshotInput<V>)
+          : ({
+              ...(input as Record<string, unknown>),
+              children: prepared,
+            } as unknown as SnapshotInput<V>);
+
+        viewTx.value.replace(preparedInput);
+      },
+    }
+  );
+
+  // `tx.plugins.reconfigure` blocked on lens views
+  if (Object.hasOwn(viewTx, 'plugins')) {
+    wrapped.plugins = Object.freeze({
+      has: viewTx.plugins.has,
+      reconfigure: () => {
+        throw new EditorLensError(
+          'write-denied',
+          'Cannot reconfigure plugins through a lens view.'
+        );
+      },
+    });
+  }
+
+  // `tx.setField` & `tx.getField`
+  wrapped.getField = (field: Parameters<typeof viewTx.getField>[0]) => {
+    if (session.getStateFieldsPolicy() === 'deny') {
+      return readStateFieldFromDocumentValue(
+        owner,
+        field,
+        EMPTY_LENS_FIELD_DOC
+      );
+    }
+
+    return viewTx.getField(field);
+  };
+  wrapped.setField = (
+    field: Parameters<typeof viewTx.setField>[0],
+    value: Parameters<typeof viewTx.setField>[1]
+  ) => {
+    if (session.getStateFieldsPolicy() !== 'passthrough') {
+      throw new EditorLensError(
+        'write-denied',
+        'Lens forbids mutating editor stateFields.'
+      );
+    }
+
+    viewTx.setField(field, value);
+  };
+
+  // `tx.changes.apply` lifts projected changes instead of passing raw canonical steps
+  wrapped.changes = Object.freeze({
+    apply: (rawChange: DocumentChange) => {
+      const snap = liveSnap();
+      const draftScope = getDraftScope();
+      const lifted = liftProjectedDocumentChange(
+        owner,
+        session,
+        snap.baseDoc,
+        snap.baseSessionRecords,
+        rawChange,
+        draftScope
+      );
+
+      if (!lifted.empty) {
+        baseTx.changes.apply(lifted);
+      }
+    },
+  });
+
+  // `tx.roots`
+  wrapped.roots = Object.assign(
+    () => {
+      const snap = liveSnap();
+
+      return viewTx
+        .roots()
+        .filter((entry) => session.isRootAllowedInSnapshot(entry.root, snap));
+    },
+    {
+      create: (root: string, children?: readonly Descendant[]) => {
+        if (!session.canCreateRoot(root)) {
+          throw new EditorLensError(
+            'create-denied',
+            `Lens forbids creating root "${root}".`
+          );
+        }
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const prepared =
+          children !== undefined
+            ? session.prepareInsertedBlocks(children, root, snap)
+            : undefined;
+
+        return rawTx.roots.create(root, prepared);
+      },
+      delete: (root: string) => {
+        if (!session.canDeleteRoot(root)) {
+          throw new EditorLensError(
+            'delete-denied',
+            `Lens forbids deleting root "${root}".`
+          );
+        }
+        const snap = liveSnap();
+
+        if (!session.isRootAllowedInSnapshot(root, snap)) {
+          throw new EditorLensError(
+            'hidden-target',
+            `Root "${root}" is hidden by this lens.`
+          );
+        }
+        const mapping = snap.rootMappings.get(root);
+
+        if (
+          mapping &&
+          (mapping.hiddenIndices.length > 0 || mapping.basePath.length > 0)
+        ) {
+          throw new EditorLensError(
+            'non-interference',
+            `Cannot delete root "${root}" while it contains hidden blocks.`
+          );
+        }
+        if (mapping && mapping.viewToCanonical.length > 0) {
+          session.assertBlocksRemovable(mapping.viewToCanonical, root, snap);
+        }
+
+        return rawTx.roots.delete(root);
+      },
+      fork: (
+        root: string,
+        options?: Readonly<{ at?: unknown; slot?: string }>
+      ) => {
+        if (!session.canCreateRoot(root)) {
+          throw new EditorLensError(
+            'create-denied',
+            `Lens forbids forking root "${root}".`
+          );
+        }
+        const snap = liveSnap();
+        let liftedOptions: Record<string, unknown> | undefined = options
+          ? { ...options }
+          : undefined;
+        let canonicalTargetPath: Path | undefined;
+
+        if (options?.at !== undefined) {
+          const liftedAt = liftExplicitAt(options.at, 'existing', snap);
+
+          liftedOptions = { ...options, at: liftedAt };
+          canonicalTargetPath = PathApi.isPath(liftedAt)
+            ? liftedAt
+            : PointApi.isPoint(liftedAt)
+              ? liftedAt.path
+              : RangeApi.isRange(liftedAt)
+                ? liftedAt.anchor.path
+                : undefined;
+        } else {
+          const activeRange = getActiveViewRange(snap);
+
+          if (activeRange) {
+            const lifted = session.liftViewRange(activeRange, viewRoot, snap);
+
+            canonicalTargetPath = lifted.range.anchor.path;
+          }
+        }
+
+        if (canonicalTargetPath && options?.slot) {
+          const canonicalRootChildren =
+            viewRoot === MAIN_ROOT_KEY
+              ? snap.baseDoc.children
+              : (readNamedRootChildren(snap.baseDoc.roots, viewRoot) ?? []);
+          const targetNode = DocumentIndex.fromValue(
+            canonicalRootChildren
+          ).node(canonicalTargetPath);
+
+          if (targetNode && ElementApi.isElement(targetNode)) {
+            const owned = getEditorSchema(owner)
+              .getElementOwnedRoots(targetNode)
+              .find((item) => item.slot === options.slot);
+
+            if (owned && !session.isRootAllowedInSnapshot(owned.root, snap)) {
+              throw new EditorLensError(
+                'hidden-target',
+                `Source content root "${owned.root}" is hidden by this lens.`
+              );
+            }
+          }
+        }
+
+        return (viewTx.roots.fork as (...args: unknown[]) => unknown)(
+          root,
+          liftedOptions
+        );
+      },
+      replace: (root: string, children: readonly Descendant[]) => {
+        const snap = liveSnap();
+
+        if (!session.isRootAllowedInSnapshot(root, snap)) {
+          throw new EditorLensError(
+            'hidden-target',
+            `Root "${root}" is hidden by this lens.`
+          );
+        }
+        assertBlocksWritableHere();
+        const mapping = snap.rootMappings.get(root);
+
+        if (
+          mapping &&
+          (mapping.hiddenIndices.length > 0 || mapping.basePath.length > 0)
+        ) {
+          throw new EditorLensError(
+            'non-interference',
+            `Cannot replace filtered or subtree root "${root}" whole.`
+          );
+        }
+        if (mapping && mapping.viewToCanonical.length > 0) {
+          session.assertBlocksRemovable(mapping.viewToCanonical, root, snap);
+        }
+        const prepared = session.prepareInsertedBlocks(children, root, snap);
+
+        return rawTx.roots.replace(root, prepared);
+      },
+    }
+  );
+
+  // `tx.records` (live draft reads + lifted `put` / `patch` / `drop`)
+  wrapped.records = Object.freeze({
+    count: (set: string) => liveSnap().recordsApi.count(set),
+    drop: (set: string, id: string) => {
+      session.liftRecordDrop(set, id, baseTx, liveSnap(), getDraftScope());
+    },
+    entries: (set: string) => liveSnap().recordsApi.entries(set),
+    get: (set: string, id: string) => liveSnap().recordsApi.get(set, id),
+    has: (set: string, id: string) => liveSnap().recordsApi.has(set, id),
+    ids: (set: string) => liveSnap().recordsApi.ids(set),
+    ordered: (set: string) => liveSnap().recordsApi.ordered(set),
+    patch: (set: string, id: string, delta: V4PropDelta) => {
+      session.liftRecordPatch(set, id, delta, baseTx, liveSnap());
+    },
+    put: (
+      set: string,
+      id: string,
+      record: Readonly<Record<string, unknown>>
+    ) => {
+      session.liftRecordPut(
+        set,
+        id,
+        record,
+        baseTx,
+        liveSnap(),
+        getDraftScope()
+      );
+    },
+  });
+
+  // `tx.blocks`
+  wrapped.blocks = Object.freeze({
+    duplicate: (options?: { at?: unknown }) => {
+      assertBlocksWritableHere();
+      const snap = liveSnap();
+      const mapping = snap.rootMappings.get(viewRoot);
+      const beforeCount = mapping?.canonicalChildren.length ?? 0;
+      let explicitNewIdx: number | undefined;
+
+      runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+        if (mapping && lifted?.at !== undefined) {
+          const atVal = lifted.at;
+          const p = PathApi.isPath(atVal)
+            ? atVal
+            : PointApi.isPoint(atVal)
+              ? atVal.path
+              : RangeApi.isRange(atVal)
+                ? atVal.focus.path
+                : undefined;
+
+          if (p && p.length > mapping.basePath.length) {
+            const cIdx = getDefined(p[mapping.basePath.length]);
+            const sourceBlock = mapping.canonicalChildren[cIdx];
+
+            if (sourceBlock) {
+              const ownedRoots = new Set<string>();
+
+              collectOwnedRootsInChildren([sourceBlock], owner, ownedRoots);
+              for (const ownedRoot of ownedRoots) {
+                const ownedMapping = snap.rootMappings.get(ownedRoot);
+
+                if (
+                  snap.hiddenOwnedRoots.has(ownedRoot) ||
+                  !ownedMapping ||
+                  ownedMapping.hiddenIndices.length > 0 ||
+                  ownedMapping.basePath.length > 0
+                ) {
+                  throw new EditorLensError(
+                    'non-interference',
+                    `Cannot duplicate a block whose owned content root "${ownedRoot}" contains hidden blocks.`
+                  );
+                }
+              }
+            }
+            explicitNewIdx = cIdx + 1;
+          }
+        }
+        rawTx.blocks.duplicate(lifted);
+      });
+      applyPrepareInsertToNewTailBlock(beforeCount, viewRoot, explicitNewIdx);
+    },
+    insert: (
+      nodes: Element | readonly Element[],
+      options?: Readonly<{
+        after?: NodeTarget;
+        at?: Path;
+        before?: NodeTarget;
+        replaceEmpty?: boolean;
+      }>
+    ) => {
+      assertBlocksWritableHere();
+      const snap = liveSnap();
+      const prepared = session.prepareInsertedBlocks(
+        asNodeArray(nodes),
+        viewRoot,
+        snap
+      );
+      const mapping = snap.rootMappings.get(viewRoot);
+
+      if (!mapping || mapping.missingSubtree) {
+        throw new EditorLensError(
+          'subtree-missing',
+          'Focused subtree container is missing.'
+        );
+      }
+
+      if (options?.at !== undefined) {
+        const liftedAt = session.liftViewPath(
+          options.at,
+          'insert',
+          viewRoot,
+          snap
+        );
+
+        return rawTx.blocks.insert(prepared, {
+          ...options,
+          at: liftedAt,
+        });
+      }
+      if (options?.after !== undefined) {
+        const viewPath = session.resolveVisibleNodePath(
+          options.after,
+          viewRoot,
+          snap
+        );
+        const canonicalPath = session.liftViewPath(
+          viewPath,
+          'existing',
+          viewRoot,
+          snap
+        );
+
+        return rawTx.blocks.insert(prepared, {
+          ...options,
+          after: canonicalPath,
+        });
+      }
+      if (options?.before !== undefined) {
+        const viewPath = session.resolveVisibleNodePath(
+          options.before,
+          viewRoot,
+          snap
+        );
+
+        // When inserting before a top-level visible block that follows a hidden
+        // gap, lift with 'insert' mode so gap-anchoring places the block outside
+        // any preceding redacted section rather than inside it.
+        if (viewPath.length === 1) {
+          const liftedAt = session.liftViewPath(
+            viewPath,
+            'insert',
+            viewRoot,
+            snap
+          );
+          const { before: _ignoredBefore, ...rest } = options;
+
+          return rawTx.blocks.insert(prepared, {
+            ...rest,
+            at: liftedAt,
+          });
+        }
+
+        const canonicalPath = session.liftViewPath(
+          viewPath,
+          'existing',
+          viewRoot,
+          snap
+        );
+
+        return rawTx.blocks.insert(prepared, {
+          ...options,
+          before: canonicalPath,
+        });
+      }
+
+      const activeRange = getActiveViewRange(snap);
+
+      if (!activeRange) {
+        // Empty selection -> append at end of visible view
+        const liftedAt = session.liftViewPath(
+          [mapping.viewToCanonical.length],
+          'insert',
+          viewRoot,
+          snap
+        );
+
+        return rawTx.blocks.insert(prepared, {
+          at: liftedAt,
+        });
+      }
+
+      const vEnd = getDefined(RangeApi.edges(activeRange)[1].path[0]);
+      const cEnd = getDefined(mapping.viewToCanonical[vEnd]);
+
+      return rawTx.blocks.insert(prepared, {
+        ...(options?.replaceEmpty ? { replaceEmpty: true } : {}),
+        after: [...mapping.basePath, cEnd],
+      });
+    },
+    reset: (options?: { at?: unknown; unset?: readonly string[] }) =>
+      runForTargetOrSelection(
+        options,
+        { allowGapDecompose: true, mode: 'existing' },
+        (lifted) => Boolean(rawTx.blocks.reset(lifted))
+      ) ?? false,
+    set: (props: unknown, options?: { at?: unknown }) =>
+      runForTargetOrSelection(
+        options,
+        { allowGapDecompose: true, mode: 'existing' },
+        (lifted) => Boolean(rawTx.blocks.set(props, lifted))
+      ) ?? false,
+    toggle: (props: unknown, options?: { at?: unknown }) =>
+      runForTargetOrSelection(
+        options,
+        { allowGapDecompose: true, mode: 'existing' },
+        (lifted) => Boolean(rawTx.blocks.toggle(props, lifted))
+      ) ?? false,
+  });
+
+  const readProjectedNodeAt = (
+    target: unknown,
+    snap: LensProjectionSnapshot
+  ): readonly [Descendant, Path] | undefined => {
+    const mapping = snap.rootMappings.get(viewRoot);
+    const projectedChildren = mapping?.projectedChildren ?? Object.freeze([]);
+    let viewPath: Path | null = null;
+
+    if (PathApi.isPath(target)) {
+      viewPath = target;
+    } else if (PointApi.isPoint(target)) {
+      viewPath = target.path;
+    } else if (typeof target === 'string') {
+      const idx = snapshotIndexOf(owner, projectedChildren, 'stored');
+
+      viewPath = idx.pathOf(target as NodeKey);
+    }
+    if (!viewPath) return undefined;
+    const docIdx = DocumentIndex.fromValue(projectedChildren);
+    const node = docIdx.node(viewPath);
+
+    return node
+      ? ([node as unknown as Descendant, [...viewPath]] as const)
+      : undefined;
+  };
+
+  // `tx.nodes`
+  wrapped.nodes = wrapReadGroup(
+    baseTx.nodes as unknown as Record<PropertyKey, unknown>,
+    {
+      byId: (id: string) => {
+        const snap = liveSnap();
+
+        for (const [root, mapping] of snap.rootMappings) {
+          if (!session.isRootAllowedInSnapshot(root, snap)) continue;
+          const idx = snapshotIndexOf(
+            owner,
+            mapping.projectedChildren,
+            'stored'
+          );
+          const walk = (
+            children: readonly Descendant[],
+            prefix: Path
+          ): {
+            key: unknown;
+            node: Element;
+            path: Path;
+            root: string | undefined;
+          } | null => {
+            for (let i = 0; i < children.length; i += 1) {
+              const child = children[i];
+
+              if (!child || !ElementApi.isElement(child)) continue;
+              const path = [...prefix, i];
+
+              if ((child as { id?: unknown }).id === id) {
+                return {
+                  key: idx.keyAt(path),
+                  node: child,
+                  path,
+                  root: toPublicRoot(root),
+                };
+              }
+              const nested = walk(child.children, path);
+
+              if (nested) return nested;
+            }
+
+            return null;
+          };
+          const found = walk(mapping.projectedChildren, []);
+
+          if (found) return found;
+        }
+
+        return null;
+      },
+      get: (target: unknown) => {
+        const snap = liveSnap();
+
+        return readProjectedNodeAt(target, snap);
+      },
+      has: (target: unknown) => {
+        const snap = liveSnap();
+
+        return readProjectedNodeAt(target, snap) !== undefined;
+      },
+      revision: (id: string) => {
+        const snap = liveSnap();
+
+        return readStoredElementRevision(owner, id, viewRoot, snap.document);
+      },
+      insert: (
+        nodes: Descendant | readonly Descendant[],
+        options?: { at?: unknown }
+      ) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const prepared = session.prepareInsertedBlocks(
+          asNodeArray(nodes),
+          viewRoot,
+          snap
+        );
+
+        if (options?.at !== undefined) {
+          if (RangeApi.isRange(options.at)) {
+            assertLocationWritable(options.at, snap);
+          } else if (PointApi.isPoint(options.at)) {
+            assertLocationWritable(options.at, snap);
+          } else if (PathApi.isPath(options.at) && options.at.length > 1) {
+            assertLocationWritable(options.at.slice(0, 1), snap);
+          }
+          const liftedAt = liftExplicitAt(options.at, 'insert', snap);
+
+          rawTx.nodes.insert(prepared, {
+            ...options,
+            at: liftedAt,
+          });
+          return;
+        }
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.nodes.insert(prepared, lifted);
+        });
+      },
+      lift: (options?: { at?: unknown }) => {
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+
+        if (mapping && mapping.basePath.length > 0) {
+          const target = options?.at ?? getActiveViewRange(snap)?.anchor.path;
+          const targetPath = PathApi.isPath(target)
+            ? target
+            : PointApi.isPoint(target)
+              ? target.path
+              : RangeApi.isRange(target)
+                ? target.anchor.path
+                : undefined;
+
+          if (!targetPath || targetPath.length <= 1) {
+            throw new EditorLensError(
+              'write-denied',
+              'Cannot lift a block outside the focused subtree container.'
+            );
+          }
+        }
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.nodes.lift(lifted);
+        });
+      },
+      merge: (options?: { at?: unknown }) => {
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+
+        if (mapping) {
+          let viewMergePath: Path | undefined;
+
+          if (options?.at !== undefined) {
+            const rawAt = options.at;
+
+            viewMergePath = PathApi.isPath(rawAt)
+              ? rawAt
+              : PointApi.isPoint(rawAt)
+                ? rawAt.path
+                : RangeApi.isRange(rawAt)
+                  ? rawAt.anchor.path
+                  : SelectionApi.isNode(rawAt)
+                    ? rawAt.anchorPath
+                    : session.resolveVisibleNodePath(
+                        rawAt as NodeTarget,
+                        viewRoot,
+                        snap
+                      );
+          } else {
+            const activeRange = getActiveViewRange(snap);
+
+            viewMergePath = activeRange?.anchor.path;
+          }
+
+          if (viewMergePath && viewMergePath.length >= 1) {
+            const v = getDefined(viewMergePath[0]);
+
+            if (viewMergePath.length === 1) {
+              if (v <= 0 || v >= mapping.viewToCanonical.length) {
+                throw new EditorLensError(
+                  'gap-spanning-write',
+                  'Cannot merge at the boundary of a lens view.'
+                );
+              }
+              const prevC = getDefined(mapping.viewToCanonical[v - 1]);
+              const curC = getDefined(mapping.viewToCanonical[v]);
+
+              if (curC !== prevC + 1) {
+                throw new EditorLensError(
+                  'gap-spanning-write',
+                  'Cannot merge blocks across a hidden block gap.'
+                );
+              }
+              session.assertBlocksWritable([prevC, curC], viewRoot, snap);
+            } else if (
+              v >= 0 &&
+              v < mapping.viewToCanonical.length &&
+              viewMergePath.slice(1).every((idx) => idx === 0)
+            ) {
+              if (v === 0) {
+                if (getDefined(mapping.viewToCanonical[0]) > 0) {
+                  throw new EditorLensError(
+                    'gap-spanning-write',
+                    'Cannot merge across a hidden block boundary.'
+                  );
+                }
+              } else {
+                const prevC = getDefined(mapping.viewToCanonical[v - 1]);
+                const curC = getDefined(mapping.viewToCanonical[v]);
+
+                if (curC !== prevC + 1) {
+                  throw new EditorLensError(
+                    'gap-spanning-write',
+                    'Cannot merge blocks across a hidden block gap.'
+                  );
+                }
+                session.assertBlocksWritable([prevC, curC], viewRoot, snap);
+              }
+            }
+          }
+        }
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.nodes.merge(lifted);
+        });
+      },
+      move: (options?: { at?: unknown; to: Path }) => {
+        assertBlocksWritableHere();
+        if (!options) return;
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+
+        if (!mapping || mapping.missingSubtree) {
+          throw new EditorLensError(
+            'subtree-missing',
+            'Focused subtree container is missing.'
+          );
+        }
+
+        let liftedAt: unknown;
+
+        if (options.at !== undefined) {
+          liftedAt = liftExplicitAt(options.at, 'existing', snap);
+          const viewAt = PathApi.isPath(options.at)
+            ? options.at
+            : PointApi.isPoint(options.at)
+              ? options.at.path
+              : RangeApi.isRange(options.at)
+                ? options.at
+                : session.resolveVisibleNodePath(
+                    options.at as NodeTarget,
+                    viewRoot,
+                    snap
+                  );
+
+          assertLocationWritable(viewAt, snap);
+        } else {
+          const activeRange = getActiveViewRange(snap);
+
+          if (!activeRange) {
+            throw new EditorLensError(
+              'hidden-target',
+              'Cannot move when selection is outside the visible blocks of this lens.'
+            );
+          }
+          assertLocationWritable(activeRange, snap);
+          liftedAt = session.liftViewRange(activeRange, viewRoot, snap).range;
+        }
+
+        if (options.to.length > 1) {
+          assertLocationWritable(options.to.slice(0, 1), snap);
+        }
+
+        // Compute post-removal canonical destination index accurately when moving top-level visible blocks.
+        let liftedTo: Path;
+
+        if (
+          options.to.length === 1 &&
+          PathApi.isPath(liftedAt) &&
+          liftedAt.length === mapping.basePath.length + 1
+        ) {
+          const toView = getDefined(options.to[0]);
+          const len = mapping.viewToCanonical.length;
+
+          if (toView < 0 || toView >= len) {
+            throw new RangeError(
+              `Move target index ${toView} is out of bounds for view length ${len}.`
+            );
+          }
+          const targetCanonical = getDefined(mapping.viewToCanonical[toView]);
+
+          liftedTo = [...mapping.basePath, targetCanonical];
+        } else {
+          liftedTo = session.liftViewPath(options.to, 'insert', viewRoot, snap);
+        }
+
+        rawTx.nodes.move({
+          ...options,
+          at: liftedAt,
+          to: liftedTo,
+        });
+      },
+      remove: (options?: { at?: unknown }) => {
+        runForTargetOrSelection(
+          options,
+          { mode: 'existing', removing: true },
+          (lifted) => {
+            rawTx.nodes.remove(lifted);
+          }
+        );
+        clampSelectionIfHidden();
+      },
+      replace: (
+        nodes: Descendant | readonly Descendant[],
+        options: { at: unknown }
+      ) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const prepared = session.prepareInsertedBlocks(
+          asNodeArray(nodes),
+          viewRoot,
+          snap
+        );
+
+        return (
+          runForTargetOrSelection(
+            options,
+            { mode: 'existing', removing: true },
+            (lifted) => Boolean(rawTx.nodes.replace(prepared, lifted))
+          ) ?? false
+        );
+      },
+      replaceChildren: (
+        children: readonly Descendant[],
+        options: { at: Path }
+      ) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const prepared = session.prepareInsertedBlocks(
+          children,
+          viewRoot,
+          snap
+        );
+
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.nodes.replaceChildren(prepared, lifted);
+        });
+      },
+      set: (props: unknown, options?: { at?: unknown }) => {
+        runForTargetOrSelection(
+          options,
+          { allowGapDecompose: true, mode: 'existing' },
+          (lifted) => {
+            rawTx.nodes.set(props, lifted);
+          }
+        );
+      },
+      split: (options?: { at?: unknown }) => {
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+        const beforeCount = mapping?.canonicalChildren.length ?? 0;
+        let explicitNewIdx: number | undefined;
+
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          if (mapping && lifted?.at !== undefined) {
+            const atVal = lifted.at;
+            const p = PathApi.isPath(atVal)
+              ? atVal
+              : PointApi.isPoint(atVal)
+                ? atVal.path
+                : RangeApi.isRange(atVal)
+                  ? atVal.focus.path
+                  : undefined;
+
+            if (p && p.length > mapping.basePath.length) {
+              explicitNewIdx = getDefined(p[mapping.basePath.length]) + 1;
+            }
+          }
+          rawTx.nodes.split(lifted);
+        });
+        applyPrepareInsertToNewTailBlock(beforeCount, viewRoot, explicitNewIdx);
+      },
+      unset: (props: unknown, options?: { at?: unknown }) => {
+        runForTargetOrSelection(
+          options,
+          { allowGapDecompose: true, mode: 'existing' },
+          (lifted) => {
+            rawTx.nodes.unset(props, lifted);
+          }
+        );
+      },
+      unwrap: (options?: { at?: unknown }) => {
+        const snap = liveSnap();
+        const mapping = snap.rootMappings.get(viewRoot);
+
+        if (
+          mapping &&
+          mapping.basePath.length > 0 &&
+          PathApi.isPath(options?.at) &&
+          options.at.length === 0
+        ) {
+          throw new EditorLensError(
+            'write-denied',
+            'Cannot unwrap the focused subtree container.'
+          );
+        }
+
+        return (
+          runForTargetOrSelection(options, { mode: 'existing' }, (lifted) =>
+            Boolean(rawTx.nodes.unwrap(lifted))
+          ) ?? false
+        );
+      },
+      wrap: (element: Element, options?: { at?: unknown }) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const [prepared] = session.prepareInsertedBlocks(
+          [element],
+          viewRoot,
+          snap
+        );
+
+        return (
+          runForTargetOrSelection(options, { mode: 'existing' }, (lifted) =>
+            Boolean(rawTx.nodes.wrap(prepared, lifted))
+          ) ?? false
+        );
+      },
+    }
+  );
+
+  // `tx.text`
+  wrapped.text = wrapReadGroup(
+    baseTx.text as unknown as Record<PropertyKey, unknown>,
+    {
+      delete: (options?: { at?: unknown; reverse?: boolean }) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        const direction = options?.reverse ? 'backward' : 'forward';
+
+        if (options?.at === undefined) {
+          if (isBlockedBoundaryDelete(direction, snap)) {
+            throw new EditorLensError(
+              'gap-spanning-write',
+              `Cannot delete ${direction} across a hidden block boundary.`
+            );
+          }
+        } else if (
+          PointApi.isPoint(options.at) &&
+          isBlockedBoundaryDelete(direction, snap, options.at)
+        ) {
+          throw new EditorLensError(
+            'gap-spanning-write',
+            `Cannot delete ${direction} across a hidden block boundary.`
+          );
+        }
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.text.delete(lifted);
+        });
+        clampSelectionIfHidden();
+      },
+      deleteBackward: (options?: unknown) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+
+        if (isBlockedBoundaryDelete('backward', snap)) {
+          return;
+        }
+        runForTargetOrSelection(undefined, { mode: 'existing' }, () => {
+          rawTx.text.deleteBackward(options);
+        });
+        clampSelectionIfHidden();
+      },
+      deleteForward: (options?: unknown) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+
+        if (isBlockedBoundaryDelete('forward', snap)) {
+          return;
+        }
+        runForTargetOrSelection(undefined, { mode: 'existing' }, () => {
+          rawTx.text.deleteForward(options);
+        });
+        clampSelectionIfHidden();
+      },
+      insert: (text: string, options?: { at?: unknown }) => {
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.text.insert(text, lifted);
+        });
+      },
+    }
+  );
+
+  // `tx.marks` (decomposes cleanly across visible ranges when selection spans a hidden gap!)
+  const runMarkOp = (op: (rangeOverride?: Range) => void) => {
+    assertBlocksWritableHere();
+    const snap = liveSnap();
+    const activeRange = getActiveViewRange(snap);
+
+    if (!activeRange) return;
+    assertLocationWritable(activeRange, snap, { allowGap: true });
+    const lifted = session.liftViewRange(activeRange, viewRoot, snap);
+
+    if (lifted.contiguous) {
+      op();
+      return;
+    }
+
+    const saved = getLiveSelection(owner);
+
+    try {
+      for (const subRange of lifted.visibleRanges) {
+        baseTx.selection.set(subRange);
+        op(subRange);
+      }
+    } finally {
+      baseTx.selection.set(saved);
+    }
+  };
+
+  wrapped.marks = Object.freeze(
+    Object.assign(
+      (...args: Parameters<typeof baseTx.marks>) =>
+        runInLiveLensReadFrame(() => baseTx.marks(...args)),
+      wrapReadGroup(baseTx.marks as unknown as Record<PropertyKey, unknown>, {
+        add: (key: string, value: unknown) => {
+          runMarkOp(() => {
+            rawTx.marks.add(key, value);
+          });
+        },
+        remove: (key: string) => {
+          runMarkOp(() => {
+            rawTx.marks.remove(key);
+          });
+        },
+        set: (marks: Record<string, unknown>) => {
+          runMarkOp(() => {
+            rawTx.marks.set(marks);
+          });
+        },
+        toggle: (key: string, value?: unknown) => {
+          runMarkOp(() => {
+            rawTx.marks.toggle(key, value);
+          });
+        },
+      })
+    )
+  );
+
+  // `tx.break`
+  wrapped.break = Object.freeze({
+    exit: (options?: unknown) => {
+      assertBlocksWritableHere();
+      const snap = liveSnap();
+      const mapping = snap.rootMappings.get(viewRoot);
+      const activeRange = getActiveViewRange(snap);
+
+      if (!activeRange || !mapping) return false;
+      assertLocationWritable(activeRange, snap);
+
+      // Inside a subtree lens, refuse exit attempts that would climb out of the container.
+      if (mapping.basePath.length > 0) {
+        const depthInsideSubtree = activeRange.anchor.path.length;
+
+        if (depthInsideSubtree <= 2) {
+          throw new EditorLensError(
+            'write-denied',
+            'Cannot exit outside the focused subtree container.'
+          );
+        }
+      }
+
+      const beforeCount = mapping.canonicalChildren.length;
+      const result = Boolean(rawTx.break.exit(options));
+
+      applyPrepareInsertToNewTailBlock(beforeCount, viewRoot);
+      return result;
+    },
+    insert: () => {
+      assertBlocksWritableHere();
+      const snap = liveSnap();
+      const activeRange = getActiveViewRange(snap);
+
+      if (!activeRange) return;
+      assertLocationWritable(activeRange, snap);
+      const mapping = snap.rootMappings.get(viewRoot);
+      const beforeCount = mapping?.canonicalChildren.length ?? 0;
+
+      baseTx.break.insert();
+      applyPrepareInsertToNewTailBlock(beforeCount, viewRoot);
+    },
+    insertSoft: () => {
+      assertBlocksWritableHere();
+      const snap = liveSnap();
+      const activeRange = getActiveViewRange(snap);
+
+      if (!activeRange) return;
+      assertLocationWritable(activeRange, snap);
+      baseTx.break.insertSoft();
+    },
+  });
+
+  // `tx.slice`
+  wrapped.slice = wrapReadGroup(
+    baseTx.slice as unknown as Record<PropertyKey, unknown>,
+    {
+      delete: (options?: { at?: unknown }) => {
+        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
+          rawTx.slice.delete(lifted);
+        });
+        clampSelectionIfHidden();
+      },
+      replace: (slice: unknown, options?: { at?: unknown }) => {
+        assertBlocksWritableHere();
+        const snap = liveSnap();
+        let preparedSlice = slice;
+
+        if (
+          typeof slice === 'object' &&
+          slice !== null &&
+          'content' in slice &&
+          Array.isArray((slice as { content?: unknown }).content)
+        ) {
+          const { content } = slice as { content: readonly Descendant[] };
+
+          preparedSlice = {
+            ...(slice as Record<string, unknown>),
+            content: session.prepareInsertedBlocks(content, viewRoot, snap),
+          };
+        }
+
+        return (
+          runForTargetOrSelection(options, { mode: 'existing' }, (lifted) =>
+            Boolean(rawTx.slice.replace(preparedSlice, lifted))
+          ) ?? false
+        );
+      },
+    }
+  );
+
+  // `tx.selection`
+  wrapped.selection = Object.assign(
+    () =>
+      session.mapSelectionToView(getLiveSelection(owner), viewRoot, liveSnap()),
+    wrapReadGroup(baseTx.selection as unknown as Record<PropertyKey, unknown>, {
+      collapse: (options?: unknown) => {
+        rawTx.selection.collapse(options);
+        clampSelectionIfHidden();
+      },
+      move: (options?: { reverse?: boolean }) => {
+        const beforeSnap = liveSnap();
+        const beforeViewSel = session.mapSelectionToView(
+          getLiveSelection(owner),
+          viewRoot,
+          beforeSnap
+        );
+
+        if (!beforeViewSel) return;
+        rawTx.selection.move(options);
+
+        // If canonical move stepped into a hidden block, skip to the next/previous visible block!
+        const afterSnap = liveSnap();
+        const afterLive = getLiveSelection(owner);
+
+        if (!afterLive) return;
+        if (session.mapSelectionToView(afterLive, viewRoot, afterSnap)) return;
+
+        const mapping = afterSnap.rootMappings.get(viewRoot);
+
+        if (!mapping || !SelectionApi.isText(beforeViewSel)) {
+          baseTx.selection.set(null);
+          return;
+        }
+
+        const reverse = Boolean(options?.reverse);
+        const curViewIdx = getDefined(beforeViewSel.focus.path[0]);
+        const nextViewIdx = reverse ? curViewIdx - 1 : curViewIdx + 1;
+
+        if (nextViewIdx < 0 || nextViewIdx >= mapping.viewToCanonical.length) {
+          // Stay at boundary of visible view
+          const stayed = session.liftSelectionTarget(
+            beforeViewSel,
+            viewRoot,
+            beforeSnap
+          );
+
+          baseTx.selection.set(stayed);
+          return;
+        }
+
+        const targetCanonicalIdx = getDefined(
+          mapping.viewToCanonical[nextViewIdx]
+        );
+        const targetBlock = getDefined(
+          mapping.canonicalChildren[targetCanonicalIdx]
+        );
+        const targetBlockPath: Path = [...mapping.basePath, targetCanonicalIdx];
+        const landed = reverse
+          ? (() => {
+              const index = DocumentIndex.fromValue(
+                viewRoot === MAIN_ROOT_KEY
+                  ? afterSnap.baseDoc.children
+                  : (readNamedRootChildren(afterSnap.baseDoc.roots, viewRoot) ??
+                      [])
+              );
+              const end = index.node(targetBlockPath);
+
+              if (!end) return null;
+              // Last text leaf in targetBlock
+              const p: number[] = [...targetBlockPath];
+              let cur: Descendant = targetBlock;
+
+              while (ElementApi.isElement(cur) && cur.children.length > 0) {
+                const lastIdx = cur.children.length - 1;
+
+                p.push(lastIdx);
+                cur = getDefined(cur.children[lastIdx]);
+              }
+
+              return TextApi.isText(cur)
+                ? { offset: cur.text.length, path: p }
+                : null;
+            })()
+          : (() => {
+              const p: number[] = [...targetBlockPath];
+              let cur: Descendant = targetBlock;
+
+              while (ElementApi.isElement(cur) && cur.children.length > 0) {
+                p.push(0);
+                cur = getDefined(cur.children[0]);
+              }
+
+              return TextApi.isText(cur) ? { offset: 0, path: p } : null;
+            })();
+
+        if (landed) {
+          const point: Point =
+            viewRoot === MAIN_ROOT_KEY ? landed : { ...landed, root: viewRoot };
+
+          baseTx.selection.set({ anchor: point, focus: point });
+        }
+      },
+      set: (target: EditorSelectionTarget | null) => {
+        if (target == null) {
+          baseTx.selection.set(null);
+          return;
+        }
+        const snap = liveSnap();
+        const lifted = session.liftSelectionTarget(target, viewRoot, snap);
+
+        if (!lifted) {
+          throw new EditorLensError(
+            'hidden-target',
+            'Cannot set selection to a target outside this lens.'
+          );
+        }
+        baseTx.selection.set(lifted);
+      },
+      setNodes: (targets: readonly NodeTarget[], options?: unknown) => {
+        const snap = liveSnap();
+        const liftedTargets = targets.map((t) => {
+          const viewPath = session.resolveVisibleNodePath(t, viewRoot, snap);
+
+          return session.liftViewPath(viewPath, 'existing', viewRoot, snap);
+        });
+
+        rawTx.selection.setNodes(liftedTargets, options);
+      },
+      setPoint: (props: unknown, options?: unknown) => {
+        const snap = liveSnap();
+        const propsObj =
+          typeof props === 'object' && props !== null
+            ? (props as { offset?: number; path?: Path })
+            : undefined;
+        const liftedProps =
+          propsObj?.path !== undefined
+            ? {
+                ...propsObj,
+                path: session.liftViewPath(
+                  propsObj.path,
+                  'existing',
+                  viewRoot,
+                  snap
+                ),
+              }
+            : props;
+
+        rawTx.selection.setPoint(liftedProps, options);
+      },
+    })
+  );
+
+  return Object.freeze(wrapped) as unknown as EditorUpdateTransaction<V>;
+};

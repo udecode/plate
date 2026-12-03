@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { getViewLensSession } from '../../core/lens-host';
 import { getLastCommit } from '../../core/public-state';
 import { containsShadowAware, type DOMRange, getSelection } from '../../dom';
 import {
@@ -151,15 +152,22 @@ export const useEditableRootRuntime = ({
 
   const readOnlyPropRef = useRef(readOnlyProp);
   const committedReadOnlyRef = useRef(
-    readOnlyProp || editor.read.view.isReadOnly()
+    readOnlyProp ||
+      editor.read.view.isReadOnly() ||
+      Boolean(getViewLensSession(editor)?.isBlocksReadOnly())
   );
-  const readReadOnly = () => readOnlyProp || editor.read.view.isReadOnly();
+  const readReadOnly = () =>
+    readOnlyProp ||
+    editor.read.view.isReadOnly() ||
+    Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
   const readOnly = useSyncExternalStore(
     useCallback(
       (listener) =>
         subscribeSharedEditorViewState(editor, 'readOnly', () => {
           const nextReadOnly =
-            readOnlyPropRef.current || editor.read.view.isReadOnly();
+            readOnlyPropRef.current ||
+            editor.read.view.isReadOnly() ||
+            Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
 
           if (nextReadOnly === committedReadOnlyRef.current) return;
 

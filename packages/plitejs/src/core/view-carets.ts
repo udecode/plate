@@ -28,6 +28,7 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from './editor-runtime';
+import { getViewLensSession } from './lens-host';
 import { toInternalRoot, toPublicRoot } from './public-root';
 import {
   getActiveEditorTransaction,
@@ -1279,33 +1280,59 @@ export const placedSince = (editor: EditorRuntimeCarrier, receipt: number) =>
  * view's root, the view's authored scope applies, and the write credits the
  * view, inside another view's update too.
  */
-export const setSelectionAsView = (
+const setSelectionAsViewInternal = (
   view: Editor,
-  target: EditorSelectionTarget | null
+  target: EditorSelectionTarget | null,
+  alreadyLifted: boolean
 ) => {
   const owner = getEditorRuntimeOwner(view);
   const transaction = getActiveEditorTransaction(owner);
+  const lensSession = getViewLensSession(view);
 
-  if (!transaction && !view.read.view.isReadOnly()) {
+  if (!transaction && !view.read.view.isReadOnly() && !lensSession) {
     view.update((tx) => {
       tx.selection.set(target);
     });
     return;
   }
+
+  let effectiveTarget = target;
+
+  if (lensSession && target !== null && !alreadyLifted) {
+    const viewRoot = toInternalRoot(view.read.view.root());
+    const lifted = lensSession.liftSelectionTarget(
+      target,
+      viewRoot,
+      lensSession.projectCurrent('stored')
+    );
+
+    if (!lifted) return;
+    effectiveTarget = lifted;
+  }
+
   withAuthoredUpdateView(owner, view, () =>
     withEditorUpdateRootScope(owner, view.read.view.root(), () => {
       if (transaction) {
-        withViewPlacement(view, () => transaction.selection.set(target));
+        withViewPlacement(view, () =>
+          transaction.selection.set(effectiveTarget)
+        );
         return;
       }
       getEditorRuntime(owner).update(
         (tx) => {
-          tx.selection.set(target);
+          tx.selection.set(effectiveTarget);
         },
         { placement: getOwnViewPresentation(view) }
       );
     })
   );
+};
+
+export const setSelectionAsView = (
+  view: Editor,
+  target: EditorSelectionTarget | null
+) => {
+  setSelectionAsViewInternal(view, target, false);
 };
 
 export const liftShownTarget = (
@@ -1321,7 +1348,7 @@ export const setShownSelectionAsView = (
   view: Editor,
   shown: EditorSelectionTarget | null
 ) => {
-  setSelectionAsView(view, liftShownTarget(view, shown));
+  setSelectionAsViewInternal(view, liftShownTarget(view, shown), true);
 };
 
 export const clearCaretUnlessHeldElsewhere = (view: Editor) => {

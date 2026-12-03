@@ -2,6 +2,7 @@ import { type FormEvent, type RefObject, useCallback } from 'react';
 
 import { PathApi, type Range, RangeApi, SelectionApi } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { isEditorLensView } from '../../core/lens-host';
 import { toPublicRoot } from '../../core/public-root';
 import { getMutationVersion } from '../../core/public-state';
 import { getSelection } from '../../dom';
@@ -119,7 +120,9 @@ const getRootInputEditor = (
   root: RootKey,
   runtimeContext: ReturnType<typeof useOptionalPliteRuntimeContext>
 ) =>
-  runtimeContext?.getMountedContentViewEditor(root) ??
+  (!isEditorLensView(editor)
+    ? runtimeContext?.getMountedContentViewEditor(root)
+    : undefined) ??
   createReactRuntimeViewEditor(
     projectEditorView(editor, { root: toPublicRoot(root) })
   );

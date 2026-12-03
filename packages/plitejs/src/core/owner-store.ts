@@ -419,6 +419,7 @@ export type TransactionSpecContext = {
 };
 
 export interface ActiveTransactionDraft {
+  activeLensDraft: unknown;
   depth: number;
   inCommandFrame: boolean;
   inDocumentReplacement: boolean;
@@ -501,6 +502,7 @@ export interface EditorOwnerStore {
   maxLength: number | undefined;
   modelReadOnly: boolean;
   mutationVersion: number;
+  omittedRequiredRecordFields?: (setName: string, fieldKey: string) => boolean;
   readonly owner: Editor;
   previewListsToCarry:
     | Map<ProjectionLane, WeakSet<NodeList<unknown>>>
@@ -559,6 +561,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   currentChildrenRoot: MAIN_ROOT_KEY,
   documentState: undefined,
   draft: {
+    activeLensDraft: undefined,
     depth: 0,
     inCommandFrame: false,
     inDocumentReplacement: false,
@@ -581,6 +584,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   lastTargetRoot: undefined,
   maxLength: undefined,
   modelReadOnly: false,
+  omittedRequiredRecordFields: undefined,
   mutationVersion: 0,
   owner,
   previewListsToCarry: undefined,
@@ -760,11 +764,16 @@ export const getTransactionSpecContext = (editor: Editor) =>
 
 export const getReadProjectionFrame = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
+  const scope = getActiveScopeFrame(owner);
+
+  if (scope.lensProjection && scope.readProjection) {
+    return scope.readProjection;
+  }
 
   // A finalized draft cannot be edited; reads can use its prepared view projection.
   return !getTransactionSpecContext(owner) ||
     (peekOwnerStore(owner)?.draft.preparingCommit ?? false)
-    ? getActiveScopeFrame(owner).readProjection
+    ? scope.readProjection
     : undefined;
 };
 

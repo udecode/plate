@@ -1,0 +1,227 @@
+import type { RootKey } from './editor';
+import type { Element, ReadElement } from './element';
+import type {
+  EditorIndexReader,
+  IndexReadRecordsApi,
+  IndexSchemaView,
+} from './index-engine';
+import type { EditorJsonValue } from './json';
+import type {
+  RecordPutInputOfSpec,
+  RecordSetHandle,
+  RecordValueOfSpec,
+} from './schema';
+
+/** Machine-readable reason a lens view declined a write or navigation. */
+export type EditorLensErrorCode =
+  | 'confinement-violation'
+  | 'create-denied'
+  | 'delete-denied'
+  | 'gap-spanning-write'
+  | 'hidden-target'
+  | 'non-interference'
+  | 'reentrant-lens'
+  | 'subtree-missing'
+  | 'write-denied';
+
+/** Structured error thrown when a write violates a view lens's policy or non-interference invariant. */
+export class EditorLensError extends Error {
+  override readonly name = 'EditorLensError';
+  readonly code: EditorLensErrorCode;
+
+  constructor(code: EditorLensErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Pure read context exposed to lens visibility, admission, and preparation callbacks. */
+export type LensReadContext = Readonly<{
+  /** Evaluate a reactive index (`defineIndex`) within this lens's upstream frame. */
+  index: EditorIndexReader;
+  /** Read records within this lens's upstream frame. */
+  records: IndexReadRecordsApi;
+  /** Active root key being evaluated (`'main'` or named root). */
+  root: RootKey;
+  /** Pure schema inspection view. */
+  schema: IndexSchemaView;
+}>;
+
+/** Context passed to per-block `where`, `writable`, and `canRemove` callbacks. */
+export type LensBlockContext = LensReadContext &
+  Readonly<{
+    /** Zero-based index of `block` within `siblings` (in the upstream lens's frame). */
+    childIndex: number;
+    /** Sibling blocks in the same parent array. */
+    siblings: readonly ReadElement[];
+  }>;
+
+type EditorLensBlocksCommonSpec = Readonly<{
+  /** Allow inserting a new block (default `true` unless `readOnly`). */
+  canInsert?: (block: Element, ctx: LensReadContext) => boolean;
+  /** Allow removing an existing visible block (default `true` unless `readOnly`). */
+  canRemove?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+  /** Stamp or normalize a newly inserted, split, or pasted block before canonical commit. */
+  prepareInsert?: (block: Element, ctx: LensReadContext) => Element;
+  /** Lock all block/text writes in this lens while permitting configured record writes. */
+  readOnly?: boolean;
+  /**
+   * Focus one container element's children by its stored `id` as the view's top-level
+   * blocks (same-document portal / subtree transclusion).
+   */
+  subtree?: string;
+  /** Per-block writability predicate for existing visible blocks (default `true` unless `readOnly`). */
+  writable?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+}>;
+
+/** Structural and block-level projection and write policy for an `EditorLens`. */
+export type EditorLensBlocksSpec = EditorLensBlocksCommonSpec &
+  (
+    | Readonly<{
+        select?: never;
+        /** Per-block visibility predicate. Mutually exclusive with `select`. */
+        where?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+      }>
+    | Readonly<{
+        /**
+         * Single-pass O(N) selector returning strictly increasing child indices.
+         * Mutually exclusive with `where`. Ideal for heading-section redaction.
+         */
+        select: (
+          children: readonly ReadElement[],
+          ctx: LensReadContext
+        ) => readonly number[];
+        where?: never;
+      }>
+  );
+
+/** Root visibility and lifecycle policy for an `EditorLens`. */
+export type EditorLensRootsSpec = Readonly<{
+  /** Visible roots (`'main'` for primary root, plus allowed named roots). */
+  allow: readonly RootKey[] | ((root: RootKey) => boolean);
+  /** Allow creating new named roots (default `false` when `roots` is specified). */
+  allowCreate?: boolean;
+  /** Allow deleting visible named roots (default `false` when `roots` is specified). */
+  allowDelete?: boolean;
+}>;
+
+/** Resolved record value shape for a `RecordSetHandle` or untyped set name. */
+export type LensRecordValue<THandle extends RecordSetHandle | string> =
+  THandle extends RecordSetHandle
+    ? RecordValueOfSpec<THandle['spec']>
+    : Readonly<Record<string, EditorJsonValue>>;
+
+/** Resolved record `put` input shape for a `RecordSetHandle` or untyped set name. */
+export type LensRecordPutInput<THandle extends RecordSetHandle | string> =
+  THandle extends RecordSetHandle
+    ? RecordPutInputOfSpec<THandle['spec']>
+    : Readonly<Record<string, EditorJsonValue>>;
+
+/** Field key union for a `RecordSetHandle` or untyped set name. */
+export type LensRecordFieldKey<THandle extends RecordSetHandle | string> =
+  THandle extends RecordSetHandle
+    ? Extract<keyof RecordValueOfSpec<THandle['spec']>, string>
+    : string;
+
+/** Per-field access mode inside `defineRecordLens`: `'read'` (visible only) or `'write'` (visible + writable). */
+export type LensRecordFieldAccess = 'read' | 'write';
+
+/** Context passed to `admitWrite` inside `defineRecordLens`. */
+export type LensRecordWriteContext<
+  THandle extends RecordSetHandle | string = string,
+> = Readonly<{
+  /** Projected record before the write (`undefined` on create). */
+  before: Partial<LensRecordValue<THandle>> | undefined;
+  /** Field keys modified by this operation. */
+  changedFields: ReadonlyArray<LensRecordFieldKey<THandle>>;
+  ctx: LensReadContext;
+  id: string;
+  kind: 'create' | 'drop' | 'patch';
+  /** Proposed next projected or prepared fields (`undefined` on drop). */
+  next: Partial<LensRecordValue<THandle>> | undefined;
+  set: string;
+}>;
+
+/** Per-record-set typed projection and write policy created by `defineRecordLens`. */
+export type EditorRecordSetLensSpec<
+  THandle extends RecordSetHandle | string = string,
+> = Readonly<{
+  /** Final write admission predicate for create, patch, and drop. */
+  admitWrite?: (context: LensRecordWriteContext<THandle>) => boolean;
+  /** Allow creating new records (default `true` unless `readOnly`). */
+  allowCreate?: boolean;
+  /**
+   * Allow dropping visible records. Defaults to `false` when `fields` or
+   * `scopeTags` hides any fields on this set, otherwise `true` unless `readOnly`.
+   */
+  allowDelete?: boolean;
+  /**
+   * Unified visible/writable field map. Keys present are visible; `'write'`
+   * permits mutation while `'read'` keeps the field read-only. Omit to expose
+   * all fields permitted by `scopeTags`.
+   */
+  fields?: Readonly<
+    Partial<Record<LensRecordFieldKey<THandle>, LensRecordFieldAccess>>
+  >;
+  /** Stamp or normalize a newly created record before canonical validation. */
+  prepareCreate?: (
+    record: Partial<LensRecordValue<THandle>>,
+    id: string,
+    ctx: LensReadContext
+  ) => LensRecordPutInput<THandle>;
+  /** Lock writes to this record set. */
+  readOnly?: boolean;
+  /** Per-set ACL scope tags intersecting with schema `scopeTags` and field `acl.scopeTags`. */
+  scopeTags?: readonly string[];
+  /** Row visibility predicate evaluated against upstream-visible record fields. */
+  where?: (
+    record: Partial<LensRecordValue<THandle>>,
+    id: string,
+    ctx: LensReadContext
+  ) => boolean;
+}>;
+
+/** Opaque frozen record-set rule returned by `defineRecordLens`. */
+export interface EditorRecordSetLens {
+  readonly name: string;
+  readonly '~recordLens.handle': true;
+}
+
+/** Record-store policy inside `defineLens`. */
+export type EditorLensRecordsSpec = Readonly<{
+  /**
+   * Policy for record sets not listed in `sets`.
+   * Defaults to `'deny'` whenever `records` is provided.
+   */
+  defaultAccess?: 'deny' | 'passthrough' | 'read-only';
+  /** Per-set typed lens rules created via `defineRecordLens`. */
+  sets?: readonly EditorRecordSetLens[];
+}>;
+
+/** Complete declarative specification passed to `defineLens`. */
+export type EditorLensSpec = Readonly<{
+  blocks?: EditorLensBlocksSpec;
+  /** Diagnostic name for the lens. */
+  name?: string;
+  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */
+  readOnly?: boolean;
+  records?: EditorLensRecordsSpec;
+  roots?: EditorLensRootsSpec;
+  /**
+   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and
+   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`
+   * denies all tagged sets/fields; omitted applies no tag filter).
+   */
+  scopeTags?: readonly string[];
+  /**
+   * Policy for editor `stateFields` (`meta` and `shared-state`).
+   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.
+   */
+  stateFields?: 'deny' | 'passthrough' | 'read-only';
+}>;
+
+/** Opaque frozen bidirectional view lens created by `defineLens` or `composeLenses`. */
+export interface EditorLens {
+  readonly name: string | undefined;
+  readonly '~lens.handle': true;
+}

@@ -35,6 +35,7 @@ import type { RecordSetHandle } from '../interfaces/schema';
 import { TextApi } from '../interfaces/text';
 import { readNamedRootChildren } from '../internal/root-location';
 import type { ProjectionLane } from '../utils/node-keys';
+import { registerLensIndexHost, getActiveScopeFrame } from './active-scope';
 import { getAuthoredSyncCapability } from './authored-runtime';
 import {
   getInternalDocumentChangeClassification,
@@ -71,6 +72,7 @@ import {
   getTransactionSnapshot,
   getTransactionSpecContext,
   isInTransaction,
+  peekOwnerStore,
 } from './owner-store';
 import { getPluginState } from './plugin-definition';
 import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
@@ -96,6 +98,9 @@ import {
   withEditorRootChildren,
 } from './transaction-runner';
 import { lookupElementId } from './unique-directory';
+
+const getActiveLensProjection = (owner: Editor) =>
+  getActiveScopeFrame(owner).lensProjection;
 
 type EntryState = 'clean' | 'dirty' | 'maybeDirty';
 
@@ -278,6 +283,107 @@ const FROZEN_SCOPES = new WeakMap<
   EditorDocumentValue,
   WeakMap<object, Map<string, EphemeralEvalCache>>
 >();
+
+type LensEvalCacheSlot = {
+  cache: EphemeralEvalCache;
+  configRevision: number;
+  document: EditorDocumentValue;
+  lane: ProjectionLane;
+  root: RootKey;
+  sessionRecords: unknown;
+};
+
+const LENS_EVAL_CACHES = new WeakMap<object, Map<string, LensEvalCacheSlot>>();
+
+const getOrCreateLensEvalCache = (
+  owner: Editor,
+  session: object,
+  document: EditorDocumentValue,
+  sessionRecords: unknown,
+  root: RootKey,
+  lane: ProjectionLane
+): EphemeralEvalCache => {
+  const configRevision =
+    (
+      peekOwnerStore(owner) as
+        | (EditorOwnerStore & { indexRuntime?: LiveIndexRuntime })
+        | undefined
+    )?.indexRuntime?.configRevision ?? 0;
+  let byRootLane = LENS_EVAL_CACHES.get(session);
+
+  if (!byRootLane) {
+    byRootLane = new Map();
+    LENS_EVAL_CACHES.set(session, byRootLane);
+  }
+  const slotKey = `${root}\u0000${lane}`;
+  const existing = byRootLane.get(slotKey);
+
+  if (
+    existing &&
+    existing.document === document &&
+    existing.sessionRecords === sessionRecords &&
+    existing.configRevision === configRevision
+  ) {
+    return existing.cache;
+  }
+
+  const cache: EphemeralEvalCache = {
+    buckets: new WeakMap(),
+    entries: new WeakMap(),
+    lane,
+    mutationVersion: 0,
+    root,
+    txKey: session,
+  };
+
+  byRootLane.set(slotKey, {
+    cache,
+    configRevision,
+    document,
+    lane,
+    root,
+    sessionRecords,
+  });
+
+  return cache;
+};
+
+const withIsolatedIndexEvalStacks = <T>(owner: Editor, fn: () => T): T => {
+  const prevActive = ACTIVE_STACKS.get(owner);
+  const prevPaused = PAUSED_CHAINS.get(owner);
+  const prevActiveLive = ACTIVE_LIVE_INDICES.get(owner);
+  const prevPausedLive = PAUSED_LIVE_INDICES.get(owner);
+  const prevActiveEph = ACTIVE_EPHEMERAL_INDICES.get(owner);
+  const prevPausedEph = PAUSED_EPHEMERAL_INDICES.get(owner);
+  const prevSignal = PENDING_SIGNALS.get(owner);
+
+  ACTIVE_STACKS.delete(owner);
+  PAUSED_CHAINS.delete(owner);
+  ACTIVE_LIVE_INDICES.delete(owner);
+  PAUSED_LIVE_INDICES.delete(owner);
+  ACTIVE_EPHEMERAL_INDICES.delete(owner);
+  PAUSED_EPHEMERAL_INDICES.delete(owner);
+  PENDING_SIGNALS.delete(owner);
+
+  try {
+    return fn();
+  } finally {
+    if (prevActive) ACTIVE_STACKS.set(owner, prevActive);
+    else ACTIVE_STACKS.delete(owner);
+    if (prevPaused) PAUSED_CHAINS.set(owner, prevPaused);
+    else PAUSED_CHAINS.delete(owner);
+    if (prevActiveLive) ACTIVE_LIVE_INDICES.set(owner, prevActiveLive);
+    else ACTIVE_LIVE_INDICES.delete(owner);
+    if (prevPausedLive) PAUSED_LIVE_INDICES.set(owner, prevPausedLive);
+    else PAUSED_LIVE_INDICES.delete(owner);
+    if (prevActiveEph) ACTIVE_EPHEMERAL_INDICES.set(owner, prevActiveEph);
+    else ACTIVE_EPHEMERAL_INDICES.delete(owner);
+    if (prevPausedEph) PAUSED_EPHEMERAL_INDICES.set(owner, prevPausedEph);
+    else PAUSED_EPHEMERAL_INDICES.delete(owner);
+    if (prevSignal) PENDING_SIGNALS.set(owner, prevSignal);
+    else PENDING_SIGNALS.delete(owner);
+  }
+};
 
 const ACTIVE_STACKS = new WeakMap<Editor, ActiveFrame[]>();
 const PAUSED_CHAINS = new WeakMap<Editor, ActiveFrame[]>();
@@ -2231,20 +2337,28 @@ const createTrackedContext = (
   const owner = getEditorRuntimeOwner(editor);
   const schemaView = createTrackedSchemaView(editor, recordChannel);
 
-  const recordsApi = createEditorRecordsReadApi(
-    (scope) => {
-      if (frozenDocument) {
-        return scope === 'session'
-          ? EMPTY_RECORD_STORE
-          : getValueRecords(frozenDocument);
-      }
+  const activeLens = getActiveLensProjection(owner);
+  const lensRecordsApi =
+    activeLens && frozenDocument === activeLens.document
+      ? (activeLens.readRecords as IndexReadRecordsApi)
+      : null;
 
-      return scope === 'session'
-        ? getEditorSessionRecords(owner)
-        : getEditorDocumentRecords(owner);
-    },
-    () => getCompiledEditorSchema(owner)
-  );
+  const recordsApi =
+    lensRecordsApi ??
+    createEditorRecordsReadApi(
+      (scope) => {
+        if (frozenDocument) {
+          return scope === 'session'
+            ? EMPTY_RECORD_STORE
+            : getValueRecords(frozenDocument);
+        }
+
+        return scope === 'session'
+          ? getEditorSessionRecords(owner)
+          : getEditorDocumentRecords(owner);
+      },
+      () => getCompiledEditorSchema(owner)
+    );
 
   const resolveRoot = (root?: NamedRootKey): RootKey =>
     root === undefined ? activeRoot : toInternalRoot(root);
@@ -3610,20 +3724,29 @@ const evaluateEphemeralIndex = (
 
     if (!map) {
       map = new Map();
-      const recordsApi = createEditorRecordsReadApi(
-        (scope) => {
-          if (frozenDocument) {
-            return scope === 'session'
-              ? EMPTY_RECORD_STORE
-              : getValueRecords(frozenDocument);
-          }
+      const activeLens = getActiveLensProjection(owner);
+      const lensRecordsApi =
+        activeLens && frozenDocument === activeLens.document
+          ? (activeLens.readRecords as ReturnType<
+              typeof createEditorRecordsReadApi
+            >)
+          : null;
+      const recordsApi =
+        lensRecordsApi ??
+        createEditorRecordsReadApi(
+          (scope) => {
+            if (frozenDocument) {
+              return scope === 'session'
+                ? EMPTY_RECORD_STORE
+                : getValueRecords(frozenDocument);
+            }
 
-          return scope === 'session'
-            ? getEditorSessionRecords(owner)
-            : getEditorDocumentRecords(owner);
-        },
-        () => getCompiledEditorSchema(owner)
-      );
+            return scope === 'session'
+              ? getEditorSessionRecords(owner)
+              : getEditorDocumentRecords(owner);
+          },
+          () => getCompiledEditorSchema(owner)
+        );
       const tempBuckets = new Map<string, Set<string>>();
 
       for (const [id, record] of recordsApi.entries(def.from)) {
@@ -3900,6 +4023,29 @@ export const readEditorIndex = (
   const lane = getReadProjectionLane(owner);
   const activeRoot = getActiveRootKey(owner);
 
+  // 0. Active lens projection (`createEditorView(editor, { lens })`)
+  const activeLens = getActiveLensProjection(owner);
+
+  if (activeLens) {
+    const lensCache = getOrCreateLensEvalCache(
+      owner,
+      activeLens.session,
+      activeLens.document,
+      activeLens.sessionRecords,
+      activeRoot,
+      lane
+    );
+
+    return evaluateEphemeralIndex(
+      editor,
+      lensCache,
+      activeLens.document,
+      handle as InternalAnyIndexHandle,
+      def,
+      key
+    );
+  }
+
   // 1. Frozen document view (`createEditorView(editor, { document })`)
   if (lane === 'document') {
     const frozenDoc = getReadProjection(owner);
@@ -4047,6 +4193,16 @@ export const verifyIndexChangeToken = (
     () => {
       const lane = getReadProjectionLane(owner);
       const activeRoot = getActiveRootKey(owner);
+      const activeLens = getActiveLensProjection(owner);
+
+      if (activeLens) {
+        return {
+          changedAt: activeLens.indexRevision,
+          errorToken: 0,
+          scopeKey: `${activeRoot}\u0000${lane}\u0000lens`,
+        };
+      }
+
       const scopeKey = `${activeRoot}\u0000${lane}`;
 
       if (lane === 'document') {
@@ -4130,6 +4286,7 @@ export const pinIndexTarget = (
     notify: onDirty ?? (() => {}),
   };
   let boundNode: DependencyNode | null = null;
+  let unsubscribeLens: (() => void) | null = null;
   let active = true;
 
   getTransactionViewRuntimeHost().runInEditorViewReadFrame(editor, () => {
@@ -4137,6 +4294,12 @@ export const pinIndexTarget = (
     const activeRoot = getActiveRootKey(owner);
 
     if (lane === 'document') return;
+    const activeLens = getActiveLensProjection(owner);
+
+    if (activeLens) {
+      unsubscribeLens = activeLens.subscribeDirty?.(pin.notify) ?? null;
+      return;
+    }
     if (def.kind === 'bucket') {
       const table = getOrCreateBucketTable(
         runtime,
@@ -4167,6 +4330,8 @@ export const pinIndexTarget = (
   return () => {
     if (!active) return;
     active = false;
+    unsubscribeLens?.();
+    unsubscribeLens = null;
     boundNode?.subscribers.delete(pin);
     if (
       boundNode &&
@@ -4182,3 +4347,11 @@ export const pinIndexTarget = (
     }
   };
 };
+
+registerLensIndexHost({
+  createSchemaView: (owner) => createTrackedSchemaView(owner, () => {}),
+  readIndex: (owner, handle, key) =>
+    withIsolatedIndexEvalStacks(owner, () =>
+      readEditorIndex(owner, handle, key)
+    ),
+});

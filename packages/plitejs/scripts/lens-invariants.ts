@@ -1,0 +1,888 @@
+import assert from 'node:assert/strict';
+
+import {
+  composeLenses,
+  createEditor,
+  createEditorView,
+  defineIndex,
+  defineLens,
+  definePlugin,
+  defineRecordLens,
+  defineRecordSet,
+  defineStateField,
+  EditorLensError,
+  getEditorRuntimeOwner,
+  property,
+  schema,
+  type Descendant,
+  type EditorDocumentValue,
+} from '../src';
+import { history } from '../src/history';
+
+const args = process.argv.slice(2);
+const isLight = args.includes('--light');
+const seedFlag = args.find((arg) => arg.startsWith('--seed='));
+const caseFlag = args.find((arg) => arg.startsWith('--case='));
+const selectedSeed = seedFlag ? Number(seedFlag.slice('--seed='.length)) : null;
+const selectedCase = caseFlag ? caseFlag.slice('--case='.length) : null;
+
+const createRng = (initialSeed: number) => {
+  let state = initialSeed >>> 0 || 1;
+
+  return {
+    int: (maxExclusive: number) => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+
+      return (state >>> 0) % maxExclusive;
+    },
+    pick: <T>(items: readonly T[]): T => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+
+      const item = items[(state >>> 0) % items.length];
+
+      if (item === undefined) {
+        throw new Error('Cannot pick from empty array');
+      }
+
+      return item;
+    },
+  };
+};
+
+const tasksSet = defineRecordSet('tasks', {
+  fields: {
+    assignee: property.string(),
+    internalCost: {
+      acl: { scopeTags: ['finance'] },
+      property: property.number(),
+    },
+    secretAudit: property.string({ required: true }),
+    status: property.string({ required: true }),
+    title: property.string({ required: true }),
+  },
+  mutable: true,
+});
+
+const snapshotsSet = defineRecordSet('snapshots', {
+  fields: {
+    label: property.string({ required: true }),
+    secret: property.string(),
+  },
+  mutable: false,
+});
+
+const sessionDraftsSet = defineRecordSet('session-drafts', {
+  fields: {
+    body: property.string({ required: true }),
+    privateMeta: property.string(),
+  },
+  mutable: true,
+  scope: 'session',
+});
+
+const secretField = defineStateField<string>({
+  initial: 'initial-state',
+  key: 'lensInv.secretField',
+  persisted: true,
+});
+
+const envPlugin = definePlugin('lensInvariantsEnv', {
+  schema: {
+    elements: {
+      callout: {
+        content: schema.content.openBlocks(),
+        properties: {
+          audience: property.string(),
+        },
+      },
+      p: schema.element.textBlock({
+        properties: {
+          audience: property.string(),
+        },
+      }),
+    },
+    records: {
+      [sessionDraftsSet.name]: sessionDraftsSet.spec,
+      [snapshotsSet.name]: snapshotsSet.spec,
+      [tasksSet.name]: tasksSet.spec,
+    },
+    root: schema.content.openBlocks({ default: { type: 'p' } }),
+    roots: {
+      hiddenRoot: schema.content.openBlocks({ default: { type: 'p' } }),
+      visibleRoot: schema.content.openBlocks({ default: { type: 'p' } }),
+    },
+    unknown: 'preserve',
+  },
+  stateFields: [secretField],
+});
+
+const publicLens = defineLens({
+  blocks: {
+    prepareInsert: (node) => ({ ...node, audience: 'public' }),
+    where: (block) => (block as { audience?: string }).audience === 'public',
+  },
+  name: 'inv-public',
+  records: {
+    sets: [
+      defineRecordLens(tasksSet, {
+        allowCreate: true,
+        fields: {
+          assignee: 'write',
+          internalCost: 'read',
+          status: 'write',
+          title: 'write',
+        },
+        prepareCreate: (rec) => ({
+          ...rec,
+          secretAudit: 'lens-created-audit',
+          status: rec.status ?? 'open',
+          title: rec.title ?? 'New Task',
+        }),
+        where: (rec) => rec.status !== 'archived',
+      }),
+      defineRecordLens(snapshotsSet, {
+        fields: { label: 'write' },
+      }),
+      defineRecordLens(sessionDraftsSet, {
+        fields: { body: 'write' },
+      }),
+    ],
+  },
+  roots: { allow: ['main', 'visibleRoot'] },
+  scopeTags: [],
+});
+
+const narrowedLens = composeLenses(
+  publicLens,
+  defineLens({
+    blocks: {
+      where: (block) => block.id !== 'excluded-by-outer',
+    },
+    name: 'inv-narrowed',
+    roots: { allow: ['main'] },
+  })
+);
+
+const normalizePairedValue = (doc: EditorDocumentValue) => ({
+  ...doc,
+  children: doc.children.map((block, idx) => {
+    const { id } = block as { id?: unknown };
+
+    if (
+      typeof id === 'string' &&
+      !id.startsWith('pub-') &&
+      !id.startsWith('ins-')
+    ) {
+      return { ...block, id: `<split-${idx}>` };
+    }
+
+    return block;
+  }),
+});
+
+const snapshotHiddenBlocks = (doc: EditorDocumentValue) =>
+  doc.children
+    .filter((b) => (b as { audience?: string }).audience !== 'public')
+    .map((b) => JSON.stringify(b));
+
+const snapshotHiddenRecords = (doc: EditorDocumentValue) => {
+  const tasks = (doc.records?.tasks ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  const meta = (doc.records?.__v4_record_meta ?? {}) as Record<
+    string,
+    { fields?: Record<string, string> }
+  >;
+
+  return {
+    archived: Object.entries(tasks)
+      .filter(([, rec]) => rec.status === 'archived')
+      .sort(([a], [b]) => a.localeCompare(b)),
+    hiddenFields: Object.entries(tasks)
+      .filter(([id]) => !id.startsWith('created-'))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, rec]) => [
+        id,
+        rec.secretAudit,
+        rec.internalCost,
+        meta[`tasks\u0000${id}`]?.fields?.secretAudit,
+        meta[`tasks\u0000${id}`]?.fields?.internalCost,
+      ]),
+    createdTasksAuditValid: Object.entries(tasks)
+      .filter(([id]) => id.startsWith('created-'))
+      .every(([, rec]) => rec.secretAudit === 'lens-created-audit'),
+    hiddenRoot: doc.roots?.hiddenRoot ?? null,
+    snapshotsSecret: Object.entries(
+      (doc.records?.snapshots ?? {}) as Record<string, Record<string, unknown>>
+    )
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, rec]) => [id, rec.secret]),
+  };
+};
+
+const makeSeededEditor = (seed: number, hiddenVariant: 'A' | 'B' = 'A') => {
+  const rng = createRng(seed);
+  const children: Descendant[] = [];
+  const blockCount = 6 + rng.int(8);
+
+  for (let i = 0; i < blockCount; i += 1) {
+    const isPublic = i === 0 || i === blockCount - 1 || rng.int(2) === 0;
+
+    children.push({
+      audience: isPublic ? 'public' : 'secret',
+      children: [
+        {
+          text: isPublic
+            ? `Public_${seed}_${i}`
+            : `Secret_${hiddenVariant}_${seed}_${i}`,
+        },
+      ],
+      id: isPublic ? `pub-${i}` : `sec-${i}`,
+      type: 'p',
+    });
+  }
+
+  const editor = createEditor({
+    initialValue: {
+      children,
+      roots: {
+        hiddenRoot: [
+          {
+            children: [{ text: `HiddenRoot_${hiddenVariant}_${seed}` }],
+            id: `hr-${seed}`,
+            type: 'p',
+          },
+        ],
+        visibleRoot: [
+          {
+            audience: 'public',
+            children: [{ text: `VisibleRoot_${seed}` }],
+            id: `vr-${seed}`,
+            type: 'p',
+          },
+        ],
+      },
+    } as any,
+    plugins: [envPlugin, history()] as any,
+  });
+
+  editor.update((tx) => {
+    tx.setField(secretField, `secret-state-${hiddenVariant}-${seed}`);
+    tx.records.put(tasksSet, 't-vis', {
+      assignee: 'alice',
+      internalCost: hiddenVariant === 'A' ? 100 : 999,
+      secretAudit: `audit-${hiddenVariant}-${seed}`,
+      status: 'open',
+      title: `Task ${seed}`,
+    });
+    tx.records.put(tasksSet, 't-hid', {
+      assignee: 'bob',
+      internalCost: hiddenVariant === 'A' ? 200 : 888,
+      secretAudit: `hidden-audit-${hiddenVariant}-${seed}`,
+      status: 'archived',
+      title: `Hidden Task ${hiddenVariant}`,
+    });
+    tx.records.put(snapshotsSet, 's-1', {
+      label: `snap-${seed}`,
+      secret: `snap-secret-${hiddenVariant}`,
+    });
+    tx.records.put(sessionDraftsSet, 'd-1', {
+      body: `draft-${seed}`,
+      privateMeta: `meta-${hiddenVariant}`,
+    });
+  });
+
+  return editor;
+};
+
+type FuzzStep =
+  | { kind: 'insert-text'; blockSlot: number; text: string }
+  | { kind: 'insert-block'; atSlot: number; id: string; text: string }
+  | { kind: 'delete-block'; blockSlot: number }
+  | { kind: 'split-block'; blockSlot: number; splitId: string }
+  | { kind: 'move-block'; fromSlot: number; toSlot: number }
+  | { kind: 'mark-across-all' }
+  | { kind: 'patch-task'; assignee: string; status: string }
+  | { kind: 'put-task-noop' }
+  | { kind: 'put-snapshot-noop' }
+  | { kind: 'create-task'; id: string; title: string }
+  | { kind: 'patch-session'; body: string };
+
+const generateSteps = (seed: number, count: number): readonly FuzzStep[] => {
+  const rng = createRng(seed * 7919 + 17);
+  const steps: FuzzStep[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const roll = rng.int(12);
+
+    if (roll === 0 || roll === 1) {
+      steps.push({
+        blockSlot: rng.int(16),
+        kind: 'insert-text',
+        text: `_${i}`,
+      });
+    } else if (roll === 2) {
+      steps.push({
+        atSlot: rng.int(16),
+        id: `ins-${seed}-${i}`,
+        kind: 'insert-block',
+        text: `Inserted_${i}`,
+      });
+    } else if (roll === 3) {
+      steps.push({ kind: 'mark-across-all' });
+    } else if (roll === 4) {
+      steps.push({
+        assignee: `user-${i}`,
+        kind: 'patch-task',
+        status: i % 2 === 0 ? 'open' : 'in_progress',
+      });
+    } else if (roll === 5) {
+      steps.push({ kind: 'put-task-noop' });
+    } else if (roll === 6) {
+      steps.push({ kind: 'put-snapshot-noop' });
+    } else if (roll === 7) {
+      steps.push({
+        id: `created-${seed}-${i}`,
+        kind: 'create-task',
+        title: `Created ${i}`,
+      });
+    } else if (roll === 8) {
+      steps.push({
+        blockSlot: rng.int(16),
+        kind: 'delete-block',
+      });
+    } else if (roll === 9) {
+      steps.push({
+        blockSlot: rng.int(16),
+        kind: 'split-block',
+        splitId: `split-${seed}-${i}`,
+      });
+    } else if (roll === 10) {
+      steps.push({
+        fromSlot: rng.int(16),
+        kind: 'move-block',
+        toSlot: rng.int(16),
+      });
+    } else {
+      steps.push({
+        body: `draft-body-${i}`,
+        kind: 'patch-session',
+      });
+    }
+  }
+
+  return steps;
+};
+
+const applyLensStep = (
+  view: ReturnType<typeof createEditorView>,
+  step: FuzzStep
+) => {
+  const visible = view.read.children();
+
+  switch (step.kind) {
+    case 'insert-text': {
+      if (visible.length === 0) return;
+      const idx = step.blockSlot % visible.length;
+
+      view.update((tx) => {
+        tx.text.insert(step.text, { at: { offset: 0, path: [idx, 0] } });
+      });
+      return;
+    }
+    case 'insert-block': {
+      const idx = visible.length === 0 ? 0 : step.atSlot % (visible.length + 1);
+
+      view.update((tx) => {
+        tx.blocks.insert(
+          { children: [{ text: step.text }], id: step.id, type: 'p' },
+          { at: [idx] }
+        );
+      });
+      return;
+    }
+    case 'delete-block': {
+      if (visible.length <= 2) return;
+      const idx = step.blockSlot % visible.length;
+
+      view.update((tx) => {
+        tx.nodes.remove({ at: [idx] });
+      });
+      return;
+    }
+    case 'split-block': {
+      if (visible.length === 0) return;
+      const idx = step.blockSlot % visible.length;
+
+      view.update((tx) => {
+        tx.selection.set({
+          anchor: { offset: 1, path: [idx, 0] },
+          focus: { offset: 1, path: [idx, 0] },
+        });
+        tx.break.insert();
+      });
+      return;
+    }
+    case 'move-block': {
+      if (visible.length < 2) return;
+      const from = step.fromSlot % visible.length;
+      const to = step.toSlot % visible.length;
+
+      if (from === to) return;
+      view.update((tx) => {
+        tx.nodes.move({ at: [from], to: [to] });
+      });
+      return;
+    }
+    case 'mark-across-all': {
+      if (visible.length < 2) return;
+      view.update((tx) => {
+        tx.selection.set({
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 1, path: [visible.length - 1, 0] },
+        });
+        tx.marks.add('bold', true);
+      });
+      return;
+    }
+    case 'patch-task': {
+      view.update((tx) => {
+        tx.records.patch(tasksSet, 't-vis', {
+          set: { assignee: step.assignee, status: step.status },
+        });
+      });
+      return;
+    }
+    case 'put-task-noop': {
+      view.update((tx) => {
+        const cur = tx.records.get(tasksSet, 't-vis');
+
+        if (cur) tx.records.put(tasksSet, 't-vis', cur);
+      });
+      return;
+    }
+    case 'put-snapshot-noop': {
+      view.update((tx) => {
+        const cur = tx.records.get(snapshotsSet, 's-1');
+
+        if (cur) tx.records.put(snapshotsSet, 's-1', cur);
+      });
+      return;
+    }
+    case 'create-task': {
+      view.update((tx) => {
+        tx.records.put(tasksSet, step.id, {
+          status: 'open',
+          title: step.title,
+        } as any);
+      });
+      return;
+    }
+    case 'patch-session': {
+      view.update((tx) => {
+        tx.records.patch(sessionDraftsSet, 'd-1', {
+          set: { body: step.body },
+        });
+      });
+    }
+  }
+};
+
+const runCase = (name: string, fn: () => void) => {
+  if (selectedCase && selectedCase !== name) return;
+  fn();
+  console.log(`[lens-invariants] PASS ${name}`);
+};
+
+// 1. Seeded Paired-Document Non-Interference & Get-Put / Put-Get Oracle
+runCase('paired-non-interference-oracle', () => {
+  const seedCount = selectedSeed !== null ? 1 : isLight ? 16 : 60;
+  const startSeed = selectedSeed ?? 1;
+  const stepCount = isLight ? 14 : 24;
+
+  for (let s = 0; s < seedCount; s += 1) {
+    const seed = startSeed + s;
+    const editorA = makeSeededEditor(seed, 'A');
+    const editorB = makeSeededEditor(seed, 'B');
+    const viewA = createEditorView(editorA, { lens: narrowedLens });
+    const viewB = createEditorView(editorB, { lens: narrowedLens });
+
+    // Initial paired non-interference: differing hidden states produce identical projected views
+    assert.deepEqual(viewA.read.value(), viewB.read.value());
+    assert.equal(viewA.read.revision(), viewB.read.revision());
+    assert.deepEqual(
+      viewA.read.records.entries(sessionDraftsSet),
+      viewB.read.records.entries(sessionDraftsSet)
+    );
+
+    const hiddenBlocksA0 = snapshotHiddenBlocks(editorA.read.value());
+    const hiddenBlocksB0 = snapshotHiddenBlocks(editorB.read.value());
+    const hiddenRecsA0 = snapshotHiddenRecords(editorA.read.value());
+    const hiddenRecsB0 = snapshotHiddenRecords(editorB.read.value());
+
+    const steps = generateSteps(seed, stepCount);
+    let visibleMutationCount = 0;
+    let hasRandomSplitId = false;
+
+    for (const step of steps) {
+      const beforeViewJson = JSON.stringify(viewA.read.value());
+      const beforeSessionJson = JSON.stringify(
+        viewA.read.records.entries(sessionDraftsSet)
+      );
+      const beforeMetaA = JSON.stringify(
+        editorA.read.value().records?.__v4_record_meta?.['tasks\u0000t-vis']
+      );
+
+      applyLensStep(viewA, step);
+      applyLensStep(viewB, step);
+      if (step.kind === 'split-block') {
+        hasRandomSplitId = true;
+      }
+
+      if (
+        JSON.stringify(viewA.read.value()) !== beforeViewJson ||
+        JSON.stringify(viewA.read.records.entries(sessionDraftsSet)) !==
+          beforeSessionJson
+      ) {
+        visibleMutationCount += 1;
+      }
+
+      // Paired projected states MUST remain byte-for-byte identical after every step
+      assert.deepEqual(
+        normalizePairedValue(viewA.read.value()),
+        normalizePairedValue(viewB.read.value())
+      );
+      if (!hasRandomSplitId) {
+        assert.equal(viewA.read.revision(), viewB.read.revision());
+      }
+      assert.deepEqual(
+        viewA.read.records.entries(sessionDraftsSet),
+        viewB.read.records.entries(sessionDraftsSet)
+      );
+
+      // Hidden blocks, hidden roots, hidden records, hidden fields & CRDT clocks untouched!
+      assert.deepEqual(
+        snapshotHiddenBlocks(editorA.read.value()),
+        hiddenBlocksA0
+      );
+      assert.deepEqual(
+        snapshotHiddenBlocks(editorB.read.value()),
+        hiddenBlocksB0
+      );
+      assert.deepEqual(
+        snapshotHiddenRecords(editorA.read.value()),
+        hiddenRecsA0
+      );
+      assert.deepEqual(
+        snapshotHiddenRecords(editorB.read.value()),
+        hiddenRecsB0
+      );
+
+      // Get-Put no-op on mutable task MUST NOT bump CRDT metadata at all
+      if (step.kind === 'put-task-noop') {
+        const afterMetaA = JSON.stringify(
+          editorA.read.value().records?.__v4_record_meta?.['tasks\u0000t-vis']
+        );
+
+        assert.equal(afterMetaA, beforeMetaA);
+      }
+
+      // Session record hidden field untouched
+      assert.equal(
+        editorA.read.records.get(sessionDraftsSet, 'd-1')?.privateMeta,
+        'meta-A'
+      );
+      assert.equal(
+        editorB.read.records.get(sessionDraftsSet, 'd-1')?.privateMeta,
+        'meta-B'
+      );
+    }
+    assert.ok(
+      visibleMutationCount > 0,
+      `Expected seed ${seed} fuzz steps to apply real visible mutations`
+    );
+  }
+});
+
+// 2. Zero-Bypass Confinement & History Non-Interference Oracle
+runCase('zero-bypass-confinement', () => {
+  const editor = makeSeededEditor(42, 'A');
+  const view = createEditorView(editor, { lens: narrowedLens });
+  const beforeDoc = editor.read.value();
+
+  assert.throws(() => getEditorRuntimeOwner(view), EditorLensError);
+  assert.throws(() => view.destroy(), EditorLensError);
+  assert.throws(() => view.install(definePlugin('rogue', {})), EditorLensError);
+  assert.throws(() => view.update.value.repair(), EditorLensError);
+  assert.throws(
+    () =>
+      view.update((tx) => {
+        tx.plugins.reconfigure([]);
+      }),
+    EditorLensError
+  );
+  assert.throws(
+    () =>
+      view.update((tx) => {
+        tx.setField(secretField, 'hacked');
+      }),
+    EditorLensError
+  );
+
+  // Hidden root & hidden record & hidden stateField stay invisible on both read AND tx
+  assert.equal(view.read.getField(secretField), 'initial-state');
+  assert.equal(view.read.records.get(tasksSet, 't-hid'), undefined);
+  assert.equal(view.read.nodes.byId('hr-42'), null);
+  view.update((tx) => {
+    assert.equal(tx.getField(secretField), 'initial-state');
+    assert.ok(!tx.text.string([]).includes('Secret_'));
+    assert.ok(
+      tx.nodes
+        .toArray({ at: [] })
+        .every(
+          ([node]) =>
+            typeof (node as { id?: unknown }).id !== 'string' ||
+            !(node as { id: string }).id.startsWith('sec-')
+        )
+    );
+    assert.equal(tx.revision(), view.read.revision());
+  });
+  assert.deepEqual(editor.read.value(), beforeDoc);
+
+  // Deleting a visible named root that still contains hidden blocks is refused
+  const rootWithHidden = createEditor({
+    initialValue: {
+      children: [
+        {
+          audience: 'public',
+          children: [{ text: 'Main' }],
+          id: 'm1',
+          type: 'p',
+        },
+      ],
+      roots: {
+        visibleRoot: [
+          {
+            audience: 'public',
+            children: [{ text: 'Vis' }],
+            id: 'v1',
+            type: 'p',
+          },
+          {
+            audience: 'secret',
+            children: [{ text: 'Hid' }],
+            id: 'h1',
+            type: 'p',
+          },
+        ],
+      },
+    } as any,
+    plugins: [envPlugin],
+  });
+  const deleteRootLens = defineLens({
+    blocks: {
+      where: (b) => (b as { audience?: string }).audience === 'public',
+    },
+    roots: { allow: ['main', 'visibleRoot'], allowDelete: true },
+  });
+  const deleteRootView = createEditorView(rootWithHidden, {
+    lens: deleteRootLens,
+  });
+
+  assert.throws(
+    () =>
+      deleteRootView.update((tx) => {
+        tx.roots.delete('visibleRoot');
+      }),
+    EditorLensError
+  );
+  assert.equal(rootWithHidden.read.value().roots?.visibleRoot?.length, 2);
+
+  // History non-interference: owner edits hidden block -> lens undo MUST block
+  const hiddenIdx = editor.read
+    .children()
+    .findIndex((b) => (b as { audience?: string }).audience !== 'public');
+
+  assert.ok(hiddenIdx !== -1);
+  editor.update((tx) => {
+    tx.text.insert(' OWNER_SECRET', {
+      at: { offset: 0, path: [hiddenIdx, 0] },
+    });
+  });
+  const afterOwnerSecret = editor.read.children()[hiddenIdx];
+  const undoRes = (
+    view.api as unknown as { history: { undo: () => { status: string } } }
+  ).history.undo();
+
+  assert.equal(undoRes.status, 'blocked');
+  assert.deepEqual(editor.read.children()[hiddenIdx], afterOwnerSecret);
+});
+
+// 3. Deterministic Work-Count Budget (O(1) keystroke memoization + 0 hidden-commit churn)
+runCase('work-count-and-zero-hidden-churn', () => {
+  let predicateCalls = 0;
+  const blockCount = 200;
+  const children = Array.from({ length: blockCount }, (_, i) => ({
+    audience: i % 2 === 0 ? 'public' : 'secret',
+    children: [{ text: `Line ${i}` }],
+    id: `blk-${i}`,
+    type: 'p',
+  }));
+  const editor = createEditor({
+    initialValue: children as any,
+    plugins: [envPlugin],
+  });
+  const countingLens = defineLens({
+    blocks: {
+      where: (block) => {
+        predicateCalls += 1;
+        return (block as { audience?: string }).audience === 'public';
+      },
+    },
+    name: 'counting-pure-lens',
+  });
+  const view = createEditorView(editor, { lens: countingLens });
+
+  let indexComputeCount = 0;
+  const pubCountIdx = defineIndex('lensInv.pubCount', {
+    compute: (ctx) => {
+      indexComputeCount += 1;
+      return ctx.nodes.byType('p').length;
+    },
+  });
+
+  assert.equal(view.read.children().length, blockCount / 2);
+  assert.equal(predicateCalls, blockCount);
+  assert.equal(view.read.index(pubCountIdx), blockCount / 2);
+  assert.equal(indexComputeCount, 1);
+
+  // Single-block text edit evaluates O(1) blocks (<= 2), NOT O(N)=200!
+  predicateCalls = 0;
+  view.update((tx) => {
+    tx.text.insert('!', { at: { offset: 0, path: [0, 0] } });
+  });
+  assert.equal(view.read.children().length, blockCount / 2);
+  assert.ok(
+    predicateCalls <= 2,
+    `Expected O(1) predicate calls (<= 2), got ${predicateCalls}`
+  );
+
+  // Sync the index after the visible edit before asserting zero hidden-edit churn.
+  assert.equal(view.read.index(pubCountIdx), blockCount / 2);
+  const indexAfterVisibleEdit = indexComputeCount;
+
+  // 50 hidden-block edits on owner deliver ZERO commits & ZERO index recomputations on lens view!
+  let viewCommits = 0;
+  const unsub = view.subscribeCommit(() => {
+    viewCommits += 1;
+  });
+
+  for (let i = 0; i < 50; i += 1) {
+    editor.update((tx) => {
+      tx.text.insert('x', { at: { offset: 0, path: [1, 0] } });
+    });
+  }
+  assert.equal(viewCommits, 0);
+  assert.equal(view.read.index(pubCountIdx), blockCount / 2);
+  assert.equal(indexComputeCount, indexAfterVisibleEdit);
+  unsub();
+});
+
+// 4. Seeded #3 Branch Confinement & 3-Way Convergence Oracle
+runCase('branch-confinement-and-convergence', () => {
+  const seedCount = selectedSeed !== null ? 1 : isLight ? 8 : 25;
+  const startSeed = selectedSeed ?? 100;
+
+  for (let s = 0; s < seedCount; s += 1) {
+    const seed = startSeed + s;
+    const parent = makeSeededEditor(seed, 'A');
+    const lensView = createEditorView(parent, { lens: publicLens });
+    const branch = lensView.branch();
+
+    // Branch sees ONLY projected blocks & projected record fields
+    assert.deepEqual(
+      branch.read.children().map((b) => b.id),
+      lensView.read.children().map((b) => b.id)
+    );
+    assert.equal(branch.read.records.get(tasksSet, 't-hid'), undefined);
+    assert.equal(
+      (branch.read.records.get(tasksSet, 't-vis') as { secretAudit?: unknown })
+        ?.secretAudit,
+      undefined
+    );
+
+    // Concurrent parent edit on hidden block + first visible block + visible title
+    const hiddenIdx = parent.read
+      .children()
+      .findIndex((b) => (b as { audience?: string }).audience !== 'public');
+
+    parent.update((tx) => {
+      if (hiddenIdx !== -1) {
+        tx.text.insert(' [parent-hidden]', {
+          at: { offset: 0, path: [hiddenIdx, 0] },
+        });
+      }
+      tx.text.insert(' [parent-pub]', { at: { offset: 0, path: [0, 0] } });
+      tx.records.patch(tasksSet, 't-vis', {
+        set: { title: `ParentTitle-${seed}` },
+      });
+    });
+
+    const hiddenAfterParent =
+      hiddenIdx !== -1 ? parent.read.children()[hiddenIdx] : null;
+
+    // Concurrent branch edit on LAST visible block + visible status
+    const branchLastIdx = branch.read.children().length - 1;
+
+    branch.update((tx) => {
+      tx.text.insert(' [branch-pub]', {
+        at: { offset: 0, path: [branchLastIdx, 0] },
+      });
+      tx.records.patch(tasksSet, 't-vis', { set: { status: 'done' } });
+    });
+
+    // Escaping merge directly onto canonical parent MUST be blocked
+    const escapeRes = branch.merge({ target: parent });
+
+    assert.equal(escapeRes.status, 'blocked');
+    if (escapeRes.status === 'blocked') {
+      assert.equal(escapeRes.reason, 'write-policy');
+    }
+
+    // Rebase + Merge through lensView converges cleanly!
+    const rebaseRes = branch.rebase();
+
+    assert.equal(rebaseRes.status, 'rebased');
+    const mergeRes = branch.merge();
+
+    assert.equal(mergeRes.status, 'merged');
+
+    // Both parent and branch edits present; hidden block & hidden record fields intact!
+    if (hiddenIdx !== -1) {
+      assert.deepEqual(parent.read.children()[hiddenIdx], hiddenAfterParent);
+    }
+    assert.deepEqual(parent.read.records.get(tasksSet, 't-vis'), {
+      assignee: 'alice',
+      internalCost: 100,
+      secretAudit: `audit-A-${seed}`,
+      status: 'done',
+      title: `ParentTitle-${seed}`,
+    });
+    assert.deepEqual(
+      branch.read.children().map((b) => b.id),
+      lensView.read.children().map((b) => b.id)
+    );
+    assert.equal(branch.read.records.get(tasksSet, 't-hid'), undefined);
+
+    branch.destroy();
+  }
+});
+
+console.log(
+  `[lens-invariants] ALL CHECKS PASSED (${isLight ? 'light' : 'full'})`
+);

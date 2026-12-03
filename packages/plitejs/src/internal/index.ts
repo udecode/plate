@@ -1,3 +1,5 @@
+import '../core/lens-bootstrap';
+
 export type {
   AnyEditor,
   PluginDependencyReferenceFor,
@@ -186,6 +188,12 @@ export type {
   InternalCompiledPluginPublicationEntry,
   InternalPluginPublicationEntry,
 } from '../core/editor-runtime';
+export { isEditorLens } from '../core/lens';
+export {
+  getEditorViewLens,
+  getViewLensSession,
+  isEditorLensView,
+} from '../core/lens-host';
 export {
   getCompiledEditorSchema,
   getPluginContributions,

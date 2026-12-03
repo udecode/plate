@@ -129,6 +129,7 @@ import { topologyHolding } from './identity-owner';
 import { readEditorIndex } from './index-engine';
 import { normalizeEditorValue } from './initial-value';
 import { canWrapAtTarget } from './inline-wrap';
+import { isEditorLensView } from './lens-host';
 import { initializeListenerState } from './listener-state';
 import {
   childrenOf,
@@ -1608,6 +1609,9 @@ export const normalizeCallerMatch = <T extends PliteNode>(
 const getCurrentRuntimeIndex = (editor: Editor): SnapshotIndex => {
   if (getReadProjection(editor)) {
     return getEditorProjectionSnapshotIndex(editor, getChildrenSource(editor));
+  }
+  if (isEditorLensView(editor)) {
+    return getEditorRuntime(editor).getSnapshot().index;
   }
   const root = getCurrentChildrenRoot(editor);
   const transactionSnapshot = getTransactionSnapshot(editor);

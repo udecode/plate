@@ -78,11 +78,13 @@ import {
   getEditorRuntimeOwner,
 } from '../core/editor-runtime';
 import { shouldSkipHistoryForOnlyProperties } from '../core/history-skip';
+import { getViewLensSession } from '../core/lens-host';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
 import {
   type NativeGroupingInput,
   nativeGroupingInput,
 } from '../core/native-grouping-input';
+import { getEditorSessionRecords } from '../core/owner-store';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -2217,6 +2219,7 @@ const createHistoryPlugin = <
         if (isProposeOnlyView(editor)) {
           return Object.freeze({ reason: 'propose-only', status: 'blocked' });
         }
+        const lensSession = getViewLensSession(editor);
 
         if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
           throw new Error(
@@ -2268,6 +2271,36 @@ const createHistoryPlugin = <
 
         if (!entry) return EMPTY_HISTORY_RESULT;
 
+        if (lensSession) {
+          if (
+            entry.batch.effects.length > 0 &&
+            lensSession.getStateFieldsPolicy() !== 'passthrough'
+          ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          try {
+            const currentDoc = getEditorDocumentValue(owner);
+            const currentSession = getEditorSessionRecords(owner);
+            const candidateDoc = entry.batch.change.empty
+              ? currentDoc
+              : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
+
+            if (
+              !lensSession.isCanonicalChangeConfined(
+                currentDoc,
+                candidateDoc,
+                currentSession,
+                currentSession,
+                entry.batch.change
+              )
+            ) {
+              return Object.freeze({ reason: 'read-only', status: 'blocked' });
+            }
+          } catch {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+        }
+
         const sessionEffect = entry.batch.effects.find(
           (effect) =>
             typeof getEffectTypeRuntime(effect.type).history === 'object'
@@ -2296,6 +2329,66 @@ const createHistoryPlugin = <
     },
     enabled: options.enabled as TEnabled,
     read({ editor }) {
+      const lensSession = getViewLensSession(editor);
+
+      if (lensSession) {
+        const owner = getEditorRuntimeOwner(editor);
+        const isHeadEntryConfined = (stack: 'redos' | 'undos'): boolean => {
+          const entry = peekHistoryEntry(owner, stack);
+
+          if (!entry) return false;
+          if (
+            entry.batch.effects.length > 0 &&
+            lensSession.getStateFieldsPolicy() !== 'passthrough'
+          ) {
+            return false;
+          }
+          try {
+            const currentDoc = getEditorDocumentValue(owner);
+            const currentSession = getEditorSessionRecords(owner);
+            const candidateDoc = entry.batch.change.empty
+              ? currentDoc
+              : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
+
+            return lensSession.isCanonicalChangeConfined(
+              currentDoc,
+              candidateDoc,
+              currentSession,
+              currentSession,
+              entry.batch.change
+            );
+          } catch {
+            return false;
+          }
+        };
+
+        return Object.assign(
+          () =>
+            Object.freeze({
+              redos: Object.freeze([]),
+              revision: lensSession.getProjectionRevision(),
+              schema: owner.read.schema.identity(),
+              undos: Object.freeze([]),
+            }),
+          {
+            hasRedo: () =>
+              withPublishedHistoryState(
+                owner,
+                () => !isRedoFrozen(owner) && isHeadEntryConfined('redos')
+              ),
+            hasUndo: () =>
+              withPublishedHistoryState(owner, () =>
+                isHeadEntryConfined('undos')
+              ),
+            pending: () =>
+              withPublishedHistoryState(
+                owner,
+                () => readPendingHistoryReplay(owner)?.direction ?? null
+              ),
+          }
+        ) satisfies HistoryStateApi;
+      }
+
       return Object.assign(() => readHistory(editor), {
         hasRedo: () =>
           withPublishedHistoryState(

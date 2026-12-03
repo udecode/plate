@@ -15,6 +15,7 @@ import { jsonEqual } from './change/json';
 import type { JsonEditorValue } from './change/tokens';
 import { isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner } from './editor-runtime';
+import { getViewLensSession } from './lens-host';
 import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
@@ -365,11 +366,27 @@ export const toStoredTarget = (
   view: Editor,
   target: EditorSelectionTarget
 ): StoredTarget => {
+  const root = toInternalRoot(view.read.view.root());
+  const lensSession = getViewLensSession(view);
+  let effectiveTarget: EditorSelectionTarget = target;
+
+  if (lensSession) {
+    const lane = isDocumentView(view) ? 'document' : 'stored';
+    const lifted = lensSession.liftSelectionTarget(
+      target,
+      root,
+      lensSession.projectCurrent(lane)
+    );
+
+    if (!lifted) return { kind: 'unmapped' };
+    effectiveTarget = lifted;
+  }
+
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
 
   return installed
-    ? installed.toStored(view, toInternalRoot(view.read.view.root()), target)
-    : { kind: 'stored', target };
+    ? installed.toStored(view, root, effectiveTarget)
+    : { kind: 'stored', target: effectiveTarget };
 };
 
 /** `read` with every view of `view`'s editor reading the stored document. */
@@ -386,11 +403,26 @@ export const mapFromAuthoredView = <T extends AuthoredLocation>(
   association: 'backward' | 'forward' | 'inward' | 'outward',
   deletion?: 'drop' | 'nearest'
 ): T | null => {
+  const lensSession = getViewLensSession(view);
+  let effectiveValue: T = value;
+
+  if (lensSession) {
+    const snap = lensSession.projectCurrent('stored');
+
+    if (!lensSession.isRootAllowedInSnapshot(root, snap)) {
+      return null;
+    }
+    const lifted = lensSession.liftLocationForAnchor(value, root, snap);
+
+    if (!lifted) return null;
+    effectiveValue = lifted as T;
+  }
+
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
 
   return installed
-    ? installed.mapFromView(view, root, value, association, deletion)
-    : value;
+    ? installed.mapFromView(view, root, effectiveValue, association, deletion)
+    : effectiveValue;
 };
 
 export const mapToAuthoredView = <T extends AuthoredLocation>(
@@ -399,8 +431,27 @@ export const mapToAuthoredView = <T extends AuthoredLocation>(
   value: T
 ): T | null => {
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+  const authoredMapped = installed
+    ? installed.mapToView(view, root, value)
+    : value;
 
-  return installed ? installed.mapToView(view, root, value) : value;
+  if (authoredMapped === null) return null;
+
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return authoredMapped;
+
+  const snap = lensSession.projectCurrent('stored');
+
+  if (!lensSession.isRootAllowedInSnapshot(root, snap)) {
+    return null;
+  }
+
+  return lensSession.projectLocationForAnchor(
+    authoredMapped,
+    root,
+    snap
+  ) as T | null;
 };
 
 export const hasAuthoredRuntime = (view: Editor): boolean =>

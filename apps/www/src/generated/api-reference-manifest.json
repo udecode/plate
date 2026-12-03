@@ -1016,6 +1016,17 @@
             "TCommand extends EditorCommandDescriptor"
           ]
         },
+        "platejs:composeLenses": {
+          "aliases": [],
+          "documentation": "Compose two or more lenses monotonically from outer to inner: `inner` sees\nonly what `outer` exposes, and every write must satisfy both `inner` and `outer`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "composeLenses",
+          "runtime": true,
+          "signature": "composeLenses: (outer: EditorLens, inner: EditorLens, ...rest: readonly EditorLens[]) => EditorLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -1358,6 +1369,17 @@
             "TEditor extends Editor = Editor"
           ]
         },
+        "platejs:defineLens": {
+          "aliases": [],
+          "documentation": "Define a frozen, composable bidirectional editor view lens.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "defineLens",
+          "runtime": true,
+          "signature": "defineLens: (spec: EditorLensSpec) => EditorLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:definePlugin": {
           "aliases": [],
           "documentation": "Create one exact render-capable Plate definition.\n\nThe callback-rich input is normalized to a compact private definition\nwitness. Ordered `.extend()` stages may consume capabilities from earlier\nstages; `.configure()` is terminal and never widens the definition.\nEvery top-level state field must have a defined default; use `null` for an\nempty value. Nested domain objects may retain optional properties.",
@@ -1404,6 +1426,17 @@
           "name": "definePluginPoint",
           "runtime": true,
           "signature": "definePluginPoint: <TValue>(id: string) => PluginPoint<TValue>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:defineRecordLens": {
+          "aliases": [],
+          "documentation": "Define a typed per-record-set lens rule with zero caller generics.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "defineRecordLens",
+          "runtime": true,
+          "signature": "defineRecordLens: <THandle extends RecordSetHandle | string>(set: THandle, spec: EditorRecordSetLensSpec<NoInfer<THandle>>) => EditorRecordSetLens",
           "source": null,
           "typeParameters": []
         },
@@ -2782,6 +2815,83 @@
             "out TValue = unknown"
           ]
         },
+        "platejs:EditorLens": {
+          "aliases": [],
+          "documentation": "Opaque frozen bidirectional view lens created by `defineLens` or `composeLenses`.",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorLens",
+          "runtime": false,
+          "signature": "interface EditorLens {\n  readonly name: string | undefined;\n  readonly '~lens.handle': true;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensBlocksSpec": {
+          "aliases": [],
+          "documentation": "Structural and block-level projection and write policy for an `EditorLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensBlocksSpec",
+          "runtime": false,
+          "signature": "type EditorLensBlocksSpec = EditorLensBlocksCommonSpec & (Readonly<{\n  select?: never;\n  /** Per-block visibility predicate. Mutually exclusive with `select`. */\n  where?: (block: ReadElement, ctx: LensBlockContext) => boolean;\n}> | Readonly<{\n  /**\n   * Single-pass O(N) selector returning strictly increasing child indices.\n   * Mutually exclusive with `where`. Ideal for heading-section redaction.\n   */\n  select: (children: readonly ReadElement[], ctx: LensReadContext) => readonly number[];\n  where?: never;\n}>);",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensError": {
+          "aliases": [],
+          "documentation": "Structured error thrown when a write violates a view lens's policy or non-interference invariant.",
+          "entrypoint": "platejs",
+          "kind": "class",
+          "name": "EditorLensError",
+          "runtime": true,
+          "signature": "declare class EditorLensError extends Error {\n  readonly name = \"EditorLensError\";\n  readonly code: EditorLensErrorCode;\n  constructor(code: EditorLensErrorCode, message: string);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensErrorCode": {
+          "aliases": [],
+          "documentation": "Machine-readable reason a lens view declined a write or navigation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensErrorCode",
+          "runtime": false,
+          "signature": "type EditorLensErrorCode = 'confinement-violation' | 'create-denied' | 'delete-denied' | 'gap-spanning-write' | 'hidden-target' | 'non-interference' | 'reentrant-lens' | 'subtree-missing' | 'write-denied';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensRecordsSpec": {
+          "aliases": [],
+          "documentation": "Record-store policy inside `defineLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensRecordsSpec",
+          "runtime": false,
+          "signature": "type EditorLensRecordsSpec = Readonly<{\n  /**\n   * Policy for record sets not listed in `sets`.\n   * Defaults to `'deny'` whenever `records` is provided.\n   */\n  defaultAccess?: 'deny' | 'passthrough' | 'read-only';\n  /** Per-set typed lens rules created via `defineRecordLens`. */\n  sets?: readonly EditorRecordSetLens[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensRootsSpec": {
+          "aliases": [],
+          "documentation": "Root visibility and lifecycle policy for an `EditorLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensRootsSpec",
+          "runtime": false,
+          "signature": "type EditorLensRootsSpec = Readonly<{\n  /** Visible roots (`'main'` for primary root, plus allowed named roots). */\n  allow: readonly RootKey[] | ((root: RootKey) => boolean);\n  /** Allow creating new named roots (default `false` when `roots` is specified). */\n  allowCreate?: boolean;\n  /** Allow deleting visible named roots (default `false` when `roots` is specified). */\n  allowDelete?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensSpec": {
+          "aliases": [],
+          "documentation": "Complete declarative specification passed to `defineLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensSpec",
+          "runtime": false,
+          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:EditorLevelsOptions": {
           "aliases": [],
           "documentation": "",
@@ -3127,6 +3237,30 @@
           "signature": "editorReads: Readonly<{\n  nodes: Readonly<{\n    isSelectable: EditorReadDescriptor<Readonly<{\n      element: Node;\n      nodeKey: NodeKey | null;\n    }>, boolean, Editor>;\n    /**\n     * Whether a merge removes `previous`, such as an empty block, instead of\n     * joining `current` into it. Not run when `previous` is an empty block in\n     * a required prefix slot, the update has not moved it into that slot or\n     * replaced it, and `current`, its next sibling, fits that slot as it\n     * stands without leaving a required block to build, so that join keeps\n     * `previous`. That exception also needs `current` to hold only text and\n     * inlines and own no content root, neither block to be a void, an atom or\n     * read-only, and an empty `current` to carry `previous`'s text\n     * properties. An authored-document capability turns it off.\n     */\n    shouldMergeNodesRemovePrevNode: EditorReadDescriptor<Readonly<{\n      current: NodeEntry;\n      previous: NodeEntry;\n    }>, boolean, Editor>;\n  }>;\n  transfer: Readonly<{\n    /** Expand a transfer's selected blocks, such as a list item's family. */\n    source: EditorReadDescriptor<Readonly<{\n      selection: NodeSelection;\n    }>, NodeSelection, Editor>;\n    /**\n     * Redirect one landing edge, such as past a list item's family; the default\n     * keeps the edge. A redirected edge must map to itself. The schema admits\n     * the final edge and vetoes refuse it.\n     */\n    landing: EditorReadDescriptor<Readonly<{\n      edge: 'after' | 'before';\n      from: AnyEditor;\n      intent: TransferIntent;\n      payload: TransferPayload;\n      relation: TransferRelation;\n      target: NodeEntry<Element$1>;\n    }>, Readonly<{\n      edge: 'after' | 'before';\n      key: NodeKey;\n    }>, Editor>;\n    /**\n     * Properties a block copy or block move takes from where it lands, such as\n     * its list; the default, `[]`, keeps the blocks as they are. It runs on the\n     * final edge of a block transfer to an edge, while hovering too, after the\n     * landing read and before the schema and vetoes judge the patched blocks. A\n     * keyboard step runs it on each sibling edge that stays in the blocks'\n     * parent and admits them unpatched, and tries the next sibling when the\n     * patched blocks are refused. `input.intent` tells a copy from a move. A\n     * move keeps its blocks and sets the patched properties on them in the\n     * same update. A patch may name only properties declared\n     * `landing: 'adopt'`, and a move patch may not set `null`; otherwise the\n     * edge refuses with `policy`.\n     */\n    adopt: EditorReadDescriptor<TransferAdoptInput, readonly Readonly<{\n      at: Path;\n      properties: TransferPatchProperties;\n    }>[], Editor>;\n    /**\n     * What a drop at a block's side builds, such as a column group; the\n     * default, `null`, refuses. The schema must still admit the wrap, and\n     * vetoes can still refuse it.\n     */\n    side: EditorReadDescriptor<Readonly<{\n      from: AnyEditor;\n      intent: TransferIntent;\n      payload: TransferPayload;\n      relation: TransferRelation;\n      side: 'end' | 'start';\n      target: NodeEntry<Element$1>;\n    }>, TransferWrap | null, Editor>;\n  }>;\n  slice: Readonly<{\n    /**\n     * Shape what a paste or a block duplicate lands, from the target the editor\n     * resolved; the default lands `slice` unchanged. A paste runs this read\n     * after command handlers delegate, and a duplicate after `slice.export`,\n     * with intent `copy` and a `beside` target. Reads the current command\n     * draft; raw transaction replacement and fitting bypass it.\n     */\n    landing: EditorReadDescriptor<Readonly<{\n      intent: 'copy' | 'move';\n      source: ContentSlice;\n      slice: ContentSlice;\n      target: SliceLandingTarget;\n    }>, Readonly<{\n      slice: ContentSlice;\n      replaceEmpty?: Readonly<{\n        omitTargetProperties?: readonly string[];\n        slice: ContentSlice;\n      }>;\n    }>, Editor>;\n    export: EditorReadDescriptor<Readonly<{\n      options: EditorSliceReadOptions;\n      slice: ContentSlice;\n      source: 'assembled' | 'selection';\n    }>, Readonly<{\n      content: readonly (Element$1 | Text)[];\n      openEnd: number;\n      openStart: number;\n      roots?: Readonly<Record<string, readonly (Element$1 | Text)[]>> | undefined;\n    }>, Editor>;\n    get: EditorReadDescriptor<Readonly<{\n      options: EditorSliceReadOptions;\n      slice: ContentSlice;\n    }>, Readonly<{\n      content: readonly (Element$1 | Text)[];\n      openEnd: number;\n      openStart: number;\n      roots?: Readonly<Record<string, readonly (Element$1 | Text)[]>> | undefined;\n    }>, Editor>;\n  }>;\n}>",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:EditorRecordSetLens": {
+          "aliases": [],
+          "documentation": "Opaque frozen record-set rule returned by `defineRecordLens`.",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorRecordSetLens",
+          "runtime": false,
+          "signature": "interface EditorRecordSetLens {\n  readonly name: string;\n  readonly '~recordLens.handle': true;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorRecordSetLensSpec": {
+          "aliases": [],
+          "documentation": "Per-record-set typed projection and write policy created by `defineRecordLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorRecordSetLensSpec",
+          "runtime": false,
+          "signature": "type EditorRecordSetLensSpec<THandle extends RecordSetHandle | string = string> = Readonly<{\n  /** Final write admission predicate for create, patch, and drop. */\n  admitWrite?: (context: LensRecordWriteContext<THandle>) => boolean;\n  /** Allow creating new records (default `true` unless `readOnly`). */\n  allowCreate?: boolean;\n  /**\n   * Allow dropping visible records. Defaults to `false` when `fields` or\n   * `scopeTags` hides any fields on this set, otherwise `true` unless `readOnly`.\n   */\n  allowDelete?: boolean;\n  /**\n   * Unified visible/writable field map. Keys present are visible; `'write'`\n   * permits mutation while `'read'` keeps the field read-only. Omit to expose\n   * all fields permitted by `scopeTags`.\n   */\n  fields?: Readonly<Partial<Record<LensRecordFieldKey<THandle>, LensRecordFieldAccess>>>;\n  /** Stamp or normalize a newly created record before canonical validation. */\n  prepareCreate?: (record: Partial<LensRecordValue<THandle>>, id: string, ctx: LensReadContext) => LensRecordPutInput<THandle>;\n  /** Lock writes to this record set. */\n  readOnly?: boolean;\n  /** Per-set ACL scope tags intersecting with schema `scopeTags` and field `acl.scopeTags`. */\n  scopeTags?: readonly string[];\n  /** Row visibility predicate evaluated against upstream-visible record fields. */\n  where?: (record: Partial<LensRecordValue<THandle>>, id: string, ctx: LensReadContext) => boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string = string"
+          ]
         },
         "platejs:EditorReference": {
           "aliases": [],
@@ -4426,7 +4560,7 @@
           "kind": "type",
           "name": "EditorViewOptions",
           "runtime": false,
-          "signature": "type EditorViewOptions<TRoot extends RootKey = RootKey> = {\n  /**\n   * How this view treats suggestions. An `intent` view edits the document\n   * with its review marks: `edit` applies writes as written and `propose`\n   * records them as suggestions. A `preview` view reads the document with\n   * every pending change accepted (`proposed`) or rejected (`accepted`) and\n   * throws on a plain edit, though some other writes still change the\n   * document, such as an update that makes a decision, undo and redo, and\n   * remote collaboration changes. Outside a transaction, its\n   * `read.selection()` names places of that preview.\n   */\n  authored?: Readonly<{\n    intent: 'edit' | 'propose';\n    preview?: never;\n  }> | Readonly<{\n    intent?: never;\n    preview: 'accepted' | 'proposed';\n  }>;\n  /**\n   * Author of every recorded write through this view, such as an AI's\n   * suggestions in a person's editor. Omit it to keep the source view's\n   * author, or the editor's when no view names one. It is fixed for the\n   * life of the view, and a non-empty string without a NUL character,\n   * because authored changes store it.\n   */\n  authorId?: string;\n  /**\n   * Immutable document the view reads instead of the source editor's value.\n   * Reads, plugin reads and plugin APIs resolve against it through the source\n   * editor's schema and plugins. The view is read-only, has no selection or\n   * last commit, and never notifies subscribers. The document must satisfy the\n   * source editor's schema.\n   */\n  document?: EditorDocumentValue;\n  readOnly?: boolean;\n  /** Named secondary root. Omit for the primary document. */\n  root?: NamedRootKey<TRoot>;\n  /**\n   * Confine this headless view to recording suggestions for its pinned author\n   * out of human undo, blocking direct writes, history mutations, and mounting\n   * in a DOM/React surface. Inherited monotonically by derived views.\n   */\n  writePolicy?: 'propose-only';\n};",
+          "signature": "type EditorViewOptions<TRoot extends RootKey = RootKey> = {\n  /**\n   * How this view treats suggestions. An `intent` view edits the document\n   * with its review marks: `edit` applies writes as written and `propose`\n   * records them as suggestions. A `preview` view reads the document with\n   * every pending change accepted (`proposed`) or rejected (`accepted`) and\n   * throws on a plain edit, though some other writes still change the\n   * document, such as an update that makes a decision, undo and redo, and\n   * remote collaboration changes. Outside a transaction, its\n   * `read.selection()` names places of that preview.\n   */\n  authored?: Readonly<{\n    intent: 'edit' | 'propose';\n    preview?: never;\n  }> | Readonly<{\n    intent?: never;\n    preview: 'accepted' | 'proposed';\n  }>;\n  /**\n   * Author of every recorded write through this view, such as an AI's\n   * suggestions in a person's editor. Omit it to keep the source view's\n   * author, or the editor's when no view names one. It is fixed for the\n   * life of the view, and a non-empty string without a NUL character,\n   * because authored changes store it.\n   */\n  authorId?: string;\n  /**\n   * Immutable document the view reads instead of the source editor's value.\n   * Reads, plugin reads and plugin APIs resolve against it through the source\n   * editor's schema and plugins. The view is read-only, has no selection or\n   * last commit, and never notifies subscribers. The document must satisfy the\n   * source editor's schema.\n   */\n  document?: EditorDocumentValue;\n  /**\n   * Bidirectional view lens projecting and confining reads and writes over\n   * document roots, blocks, subtrees, and typed records.\n   */\n  lens?: EditorLens;\n  readOnly?: boolean;\n  /** Named secondary root. Omit for the primary document. */\n  root?: NamedRootKey<TRoot>;\n  /**\n   * Confine this headless view to recording suggestions for its pinned author\n   * out of human undo, blocking direct writes, history mutations, and mounting\n   * in a DOM/React surface. Inherited monotonically by derived views.\n   */\n  writePolicy?: 'propose-only';\n};",
           "source": null,
           "typeParameters": [
             "TRoot extends RootKey = RootKey"
@@ -5729,6 +5863,91 @@
           "signature": "type LeafPosition = Readonly<{\n  end: number;\n  isFirst?: true;\n  isLast?: true;\n  start: number;\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:LensBlockContext": {
+          "aliases": [],
+          "documentation": "Context passed to per-block `where`, `writable`, and `canRemove` callbacks.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensBlockContext",
+          "runtime": false,
+          "signature": "type LensBlockContext = LensReadContext & Readonly<{\n  /** Zero-based index of `block` within `siblings` (in the upstream lens's frame). */\n  childIndex: number;\n  /** Sibling blocks in the same parent array. */\n  siblings: readonly ReadElement[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:LensReadContext": {
+          "aliases": [],
+          "documentation": "Pure read context exposed to lens visibility, admission, and preparation callbacks.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensReadContext",
+          "runtime": false,
+          "signature": "type LensReadContext = Readonly<{\n  /** Evaluate a reactive index (`defineIndex`) within this lens's upstream frame. */\n  index: EditorIndexReader;\n  /** Read records within this lens's upstream frame. */\n  records: IndexReadRecordsApi;\n  /** Active root key being evaluated (`'main'` or named root). */\n  root: RootKey;\n  /** Pure schema inspection view. */\n  schema: IndexSchemaView;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:LensRecordFieldAccess": {
+          "aliases": [],
+          "documentation": "Per-field access mode inside `defineRecordLens`: `'read'` (visible only) or `'write'` (visible + writable).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensRecordFieldAccess",
+          "runtime": false,
+          "signature": "type LensRecordFieldAccess = 'read' | 'write';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:LensRecordFieldKey": {
+          "aliases": [],
+          "documentation": "Field key union for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensRecordFieldKey",
+          "runtime": false,
+          "signature": "type LensRecordFieldKey<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? Extract<keyof RecordValueOfSpec<THandle['spec']>, string> : string;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs:LensRecordPutInput": {
+          "aliases": [],
+          "documentation": "Resolved record `put` input shape for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensRecordPutInput",
+          "runtime": false,
+          "signature": "type LensRecordPutInput<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? RecordPutInputOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs:LensRecordValue": {
+          "aliases": [],
+          "documentation": "Resolved record value shape for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensRecordValue",
+          "runtime": false,
+          "signature": "type LensRecordValue<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs:LensRecordWriteContext": {
+          "aliases": [],
+          "documentation": "Context passed to `admitWrite` inside `defineRecordLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LensRecordWriteContext",
+          "runtime": false,
+          "signature": "type LensRecordWriteContext<THandle extends RecordSetHandle | string = string> = Readonly<{\n  /** Projected record before the write (`undefined` on create). */\n  before: Partial<LensRecordValue<THandle>> | undefined;\n  /** Field keys modified by this operation. */\n  changedFields: ReadonlyArray<LensRecordFieldKey<THandle>>;\n  ctx: LensReadContext;\n  id: string;\n  kind: 'create' | 'drop' | 'patch';\n  /** Proposed next projected or prepared fields (`undefined` on drop). */\n  next: Partial<LensRecordValue<THandle>> | undefined;\n  set: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string = string"
+          ]
         },
         "platejs:LinkElement": {
           "aliases": [],
@@ -18760,6 +18979,17 @@
             "TCommand extends EditorCommandDescriptor"
           ]
         },
+        "platejs/react:composeLenses": {
+          "aliases": [],
+          "documentation": "Compose two or more lenses monotonically from outer to inner: `inner` sees\nonly what `outer` exposes, and every write must satisfy both `inner` and `outer`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "composeLenses",
+          "runtime": true,
+          "signature": "composeLenses: (outer: EditorLens, inner: EditorLens, ...rest: readonly EditorLens[]) => EditorLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -19126,6 +19356,17 @@
             "TEditor extends Editor = Editor"
           ]
         },
+        "platejs/react:defineLens": {
+          "aliases": [],
+          "documentation": "Define a frozen, composable bidirectional editor view lens.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "defineLens",
+          "runtime": true,
+          "signature": "defineLens: (spec: EditorLensSpec) => EditorLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:definePlugin": {
           "aliases": [],
           "documentation": "Create one exact React-capable Plate definition.\nEvery top-level state field needs a defined default; use `null` for an empty\nvalue. Nested domain objects may retain optional properties.",
@@ -19171,6 +19412,17 @@
           "name": "definePluginPoint",
           "runtime": true,
           "signature": "definePluginPoint: <TValue>(id: string) => PluginPoint<TValue>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:defineRecordLens": {
+          "aliases": [],
+          "documentation": "Define a typed per-record-set lens rule with zero caller generics.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "defineRecordLens",
+          "runtime": true,
+          "signature": "defineRecordLens: <THandle extends RecordSetHandle | string>(set: THandle, spec: EditorRecordSetLensSpec<NoInfer<THandle>>) => EditorRecordSetLens",
           "source": null,
           "typeParameters": []
         },
@@ -20895,6 +21147,83 @@
             "TPlugin extends NodePropsDescriptor"
           ]
         },
+        "platejs/react:EditorLens": {
+          "aliases": [],
+          "documentation": "Opaque frozen bidirectional view lens created by `defineLens` or `composeLenses`.",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorLens",
+          "runtime": false,
+          "signature": "interface EditorLens {\n  readonly name: string | undefined;\n  readonly '~lens.handle': true;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensBlocksSpec": {
+          "aliases": [],
+          "documentation": "Structural and block-level projection and write policy for an `EditorLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensBlocksSpec",
+          "runtime": false,
+          "signature": "type EditorLensBlocksSpec = EditorLensBlocksCommonSpec & (Readonly<{\n  select?: never;\n  /** Per-block visibility predicate. Mutually exclusive with `select`. */\n  where?: (block: ReadElement, ctx: LensBlockContext) => boolean;\n}> | Readonly<{\n  /**\n   * Single-pass O(N) selector returning strictly increasing child indices.\n   * Mutually exclusive with `where`. Ideal for heading-section redaction.\n   */\n  select: (children: readonly ReadElement[], ctx: LensReadContext) => readonly number[];\n  where?: never;\n}>);",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensError": {
+          "aliases": [],
+          "documentation": "Structured error thrown when a write violates a view lens's policy or non-interference invariant.",
+          "entrypoint": "platejs/react",
+          "kind": "class",
+          "name": "EditorLensError",
+          "runtime": true,
+          "signature": "declare class EditorLensError extends Error {\n  readonly name = \"EditorLensError\";\n  readonly code: EditorLensErrorCode;\n  constructor(code: EditorLensErrorCode, message: string);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensErrorCode": {
+          "aliases": [],
+          "documentation": "Machine-readable reason a lens view declined a write or navigation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensErrorCode",
+          "runtime": false,
+          "signature": "type EditorLensErrorCode = 'confinement-violation' | 'create-denied' | 'delete-denied' | 'gap-spanning-write' | 'hidden-target' | 'non-interference' | 'reentrant-lens' | 'subtree-missing' | 'write-denied';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensRecordsSpec": {
+          "aliases": [],
+          "documentation": "Record-store policy inside `defineLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensRecordsSpec",
+          "runtime": false,
+          "signature": "type EditorLensRecordsSpec = Readonly<{\n  /**\n   * Policy for record sets not listed in `sets`.\n   * Defaults to `'deny'` whenever `records` is provided.\n   */\n  defaultAccess?: 'deny' | 'passthrough' | 'read-only';\n  /** Per-set typed lens rules created via `defineRecordLens`. */\n  sets?: readonly EditorRecordSetLens[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensRootsSpec": {
+          "aliases": [],
+          "documentation": "Root visibility and lifecycle policy for an `EditorLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensRootsSpec",
+          "runtime": false,
+          "signature": "type EditorLensRootsSpec = Readonly<{\n  /** Visible roots (`'main'` for primary root, plus allowed named roots). */\n  allow: readonly RootKey[] | ((root: RootKey) => boolean);\n  /** Allow creating new named roots (default `false` when `roots` is specified). */\n  allowCreate?: boolean;\n  /** Allow deleting visible named roots (default `false` when `roots` is specified). */\n  allowDelete?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensSpec": {
+          "aliases": [],
+          "documentation": "Complete declarative specification passed to `defineLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensSpec",
+          "runtime": false,
+          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:EditorLevelsOptions": {
           "aliases": [],
           "documentation": "",
@@ -21276,6 +21605,30 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:EditorRecordSetLens": {
+          "aliases": [],
+          "documentation": "Opaque frozen record-set rule returned by `defineRecordLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorRecordSetLens",
+          "runtime": false,
+          "signature": "interface EditorRecordSetLens {\n  readonly name: string;\n  readonly '~recordLens.handle': true;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorRecordSetLensSpec": {
+          "aliases": [],
+          "documentation": "Per-record-set typed projection and write policy created by `defineRecordLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorRecordSetLensSpec",
+          "runtime": false,
+          "signature": "type EditorRecordSetLensSpec<THandle extends RecordSetHandle | string = string> = Readonly<{\n  /** Final write admission predicate for create, patch, and drop. */\n  admitWrite?: (context: LensRecordWriteContext<THandle>) => boolean;\n  /** Allow creating new records (default `true` unless `readOnly`). */\n  allowCreate?: boolean;\n  /**\n   * Allow dropping visible records. Defaults to `false` when `fields` or\n   * `scopeTags` hides any fields on this set, otherwise `true` unless `readOnly`.\n   */\n  allowDelete?: boolean;\n  /**\n   * Unified visible/writable field map. Keys present are visible; `'write'`\n   * permits mutation while `'read'` keeps the field read-only. Omit to expose\n   * all fields permitted by `scopeTags`.\n   */\n  fields?: Readonly<Partial<Record<LensRecordFieldKey<THandle>, LensRecordFieldAccess>>>;\n  /** Stamp or normalize a newly created record before canonical validation. */\n  prepareCreate?: (record: Partial<LensRecordValue<THandle>>, id: string, ctx: LensReadContext) => LensRecordPutInput<THandle>;\n  /** Lock writes to this record set. */\n  readOnly?: boolean;\n  /** Per-set ACL scope tags intersecting with schema `scopeTags` and field `acl.scopeTags`. */\n  scopeTags?: readonly string[];\n  /** Row visibility predicate evaluated against upstream-visible record fields. */\n  where?: (record: Partial<LensRecordValue<THandle>>, id: string, ctx: LensReadContext) => boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string = string"
+          ]
+        },
         "platejs/react:EditorReference": {
           "aliases": [],
           "documentation": "Nominal identity shared by every Plate editor specialization.",
@@ -21364,7 +21717,7 @@
           "kind": "interface",
           "name": "EditorRootProps",
           "runtime": false,
-          "signature": "interface EditorRootProps<E extends EditorReference = Editor> {\n  /** Native authored input and projection for this mounted view. */\n  authored?: NoInfer<E> extends {\n    read: {\n      authored: unknown;\n    };\n  } ? EditorViewOptions['authored'] : never;\n  children: React$1.ReactNode;\n  editor: E | null;\n  /** Observe every published editor commit. */\n  onCommit?: (context: CommitContext<E>) => void;\n  /** Observe canonical node changes for this editor. */\n  onNodeChange?: (context: NodeChangeContext<E>) => void;\n  /** Observe commits that change this root's selection. */\n  onSelectionChange?: (context: SelectionChangeContext<E>) => void;\n  /** Observe canonical text changes for this editor. */\n  onTextChange?: (context: TextChangeContext<E>) => void;\n  /** Observe commits that change the full serializable document value. */\n  onValueChange?: (context: ValueChangeContext<E>) => void;\n  /** Whether this editor is the primary editor for its controller. */\n  primary?: boolean;\n  readOnly?: boolean;\n  suppressInstanceWarning?: boolean;\n}",
+          "signature": "interface EditorRootProps<E extends EditorReference = Editor> {\n  /** Native authored input and projection for this mounted view. */\n  authored?: NoInfer<E> extends {\n    read: {\n      authored: unknown;\n    };\n  } ? EditorViewOptions['authored'] : never;\n  children: React$1.ReactNode;\n  editor: E | null;\n  /** Bidirectional writable lens projecting this mounted view. */\n  lens?: EditorLens;\n  /** Observe every published editor commit. */\n  onCommit?: (context: CommitContext<E>) => void;\n  /** Observe canonical node changes for this editor. */\n  onNodeChange?: (context: NodeChangeContext<E>) => void;\n  /** Observe commits that change this root's selection. */\n  onSelectionChange?: (context: SelectionChangeContext<E>) => void;\n  /** Observe canonical text changes for this editor. */\n  onTextChange?: (context: TextChangeContext<E>) => void;\n  /** Observe commits that change the full serializable document value. */\n  onValueChange?: (context: ValueChangeContext<E>) => void;\n  /** Whether this editor is the primary editor for its controller. */\n  primary?: boolean;\n  readOnly?: boolean;\n  suppressInstanceWarning?: boolean;\n}",
           "source": null,
           "typeParameters": [
             "E extends EditorReference = Editor"
@@ -22637,7 +22990,7 @@
           "kind": "type",
           "name": "EditorViewOptions",
           "runtime": false,
-          "signature": "type EditorViewOptions<TRoot extends RootKey = RootKey> = {\n  /**\n   * How this view treats suggestions. An `intent` view edits the document\n   * with its review marks: `edit` applies writes as written and `propose`\n   * records them as suggestions. A `preview` view reads the document with\n   * every pending change accepted (`proposed`) or rejected (`accepted`) and\n   * throws on a plain edit, though some other writes still change the\n   * document, such as an update that makes a decision, undo and redo, and\n   * remote collaboration changes. Outside a transaction, its\n   * `read.selection()` names places of that preview.\n   */\n  authored?: Readonly<{\n    intent: 'edit' | 'propose';\n    preview?: never;\n  }> | Readonly<{\n    intent?: never;\n    preview: 'accepted' | 'proposed';\n  }>;\n  /**\n   * Author of every recorded write through this view, such as an AI's\n   * suggestions in a person's editor. Omit it to keep the source view's\n   * author, or the editor's when no view names one. It is fixed for the\n   * life of the view, and a non-empty string without a NUL character,\n   * because authored changes store it.\n   */\n  authorId?: string;\n  /**\n   * Immutable document the view reads instead of the source editor's value.\n   * Reads, plugin reads and plugin APIs resolve against it through the source\n   * editor's schema and plugins. The view is read-only, has no selection or\n   * last commit, and never notifies subscribers. The document must satisfy the\n   * source editor's schema.\n   */\n  document?: EditorDocumentValue;\n  readOnly?: boolean;\n  /** Named secondary root. Omit for the primary document. */\n  root?: NamedRootKey<TRoot>;\n  /**\n   * Confine this headless view to recording suggestions for its pinned author\n   * out of human undo, blocking direct writes, history mutations, and mounting\n   * in a DOM/React surface. Inherited monotonically by derived views.\n   */\n  writePolicy?: 'propose-only';\n};",
+          "signature": "type EditorViewOptions<TRoot extends RootKey = RootKey> = {\n  /**\n   * How this view treats suggestions. An `intent` view edits the document\n   * with its review marks: `edit` applies writes as written and `propose`\n   * records them as suggestions. A `preview` view reads the document with\n   * every pending change accepted (`proposed`) or rejected (`accepted`) and\n   * throws on a plain edit, though some other writes still change the\n   * document, such as an update that makes a decision, undo and redo, and\n   * remote collaboration changes. Outside a transaction, its\n   * `read.selection()` names places of that preview.\n   */\n  authored?: Readonly<{\n    intent: 'edit' | 'propose';\n    preview?: never;\n  }> | Readonly<{\n    intent?: never;\n    preview: 'accepted' | 'proposed';\n  }>;\n  /**\n   * Author of every recorded write through this view, such as an AI's\n   * suggestions in a person's editor. Omit it to keep the source view's\n   * author, or the editor's when no view names one. It is fixed for the\n   * life of the view, and a non-empty string without a NUL character,\n   * because authored changes store it.\n   */\n  authorId?: string;\n  /**\n   * Immutable document the view reads instead of the source editor's value.\n   * Reads, plugin reads and plugin APIs resolve against it through the source\n   * editor's schema and plugins. The view is read-only, has no selection or\n   * last commit, and never notifies subscribers. The document must satisfy the\n   * source editor's schema.\n   */\n  document?: EditorDocumentValue;\n  /**\n   * Bidirectional view lens projecting and confining reads and writes over\n   * document roots, blocks, subtrees, and typed records.\n   */\n  lens?: EditorLens;\n  readOnly?: boolean;\n  /** Named secondary root. Omit for the primary document. */\n  root?: NamedRootKey<TRoot>;\n  /**\n   * Confine this headless view to recording suggestions for its pinned author\n   * out of human undo, blocking direct writes, history mutations, and mounting\n   * in a DOM/React surface. Inherited monotonically by derived views.\n   */\n  writePolicy?: 'propose-only';\n};",
           "source": null,
           "typeParameters": [
             "TRoot extends RootKey = RootKey"
@@ -24203,6 +24556,91 @@
           "signature": "type LeafPosition = Readonly<{\n  end: number;\n  isFirst?: true;\n  isLast?: true;\n  start: number;\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:LensBlockContext": {
+          "aliases": [],
+          "documentation": "Context passed to per-block `where`, `writable`, and `canRemove` callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensBlockContext",
+          "runtime": false,
+          "signature": "type LensBlockContext = LensReadContext & Readonly<{\n  /** Zero-based index of `block` within `siblings` (in the upstream lens's frame). */\n  childIndex: number;\n  /** Sibling blocks in the same parent array. */\n  siblings: readonly ReadElement[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LensReadContext": {
+          "aliases": [],
+          "documentation": "Pure read context exposed to lens visibility, admission, and preparation callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensReadContext",
+          "runtime": false,
+          "signature": "type LensReadContext = Readonly<{\n  /** Evaluate a reactive index (`defineIndex`) within this lens's upstream frame. */\n  index: EditorIndexReader;\n  /** Read records within this lens's upstream frame. */\n  records: IndexReadRecordsApi;\n  /** Active root key being evaluated (`'main'` or named root). */\n  root: RootKey;\n  /** Pure schema inspection view. */\n  schema: IndexSchemaView;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LensRecordFieldAccess": {
+          "aliases": [],
+          "documentation": "Per-field access mode inside `defineRecordLens`: `'read'` (visible only) or `'write'` (visible + writable).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensRecordFieldAccess",
+          "runtime": false,
+          "signature": "type LensRecordFieldAccess = 'read' | 'write';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LensRecordFieldKey": {
+          "aliases": [],
+          "documentation": "Field key union for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensRecordFieldKey",
+          "runtime": false,
+          "signature": "type LensRecordFieldKey<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? Extract<keyof RecordValueOfSpec<THandle['spec']>, string> : string;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs/react:LensRecordPutInput": {
+          "aliases": [],
+          "documentation": "Resolved record `put` input shape for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensRecordPutInput",
+          "runtime": false,
+          "signature": "type LensRecordPutInput<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? RecordPutInputOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs/react:LensRecordValue": {
+          "aliases": [],
+          "documentation": "Resolved record value shape for a `RecordSetHandle` or untyped set name.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensRecordValue",
+          "runtime": false,
+          "signature": "type LensRecordValue<THandle extends RecordSetHandle | string> = THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string"
+          ]
+        },
+        "platejs/react:LensRecordWriteContext": {
+          "aliases": [],
+          "documentation": "Context passed to `admitWrite` inside `defineRecordLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LensRecordWriteContext",
+          "runtime": false,
+          "signature": "type LensRecordWriteContext<THandle extends RecordSetHandle | string = string> = Readonly<{\n  /** Projected record before the write (`undefined` on create). */\n  before: Partial<LensRecordValue<THandle>> | undefined;\n  /** Field keys modified by this operation. */\n  changedFields: ReadonlyArray<LensRecordFieldKey<THandle>>;\n  ctx: LensReadContext;\n  id: string;\n  kind: 'create' | 'drop' | 'patch';\n  /** Proposed next projected or prepared fields (`undefined` on drop). */\n  next: Partial<LensRecordValue<THandle>> | undefined;\n  set: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "THandle extends RecordSetHandle | string = string"
+          ]
         },
         "platejs/react:LineHeightPlugin": {
           "aliases": [],

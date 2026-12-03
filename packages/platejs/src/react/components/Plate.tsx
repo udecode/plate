@@ -4,15 +4,18 @@ import type {
   EditorCommit,
   EditorCommitContext,
   EditorDocumentValue,
+  EditorLens,
   EditorNodeChangeContext,
   EditorTextChangeContext,
   EditorViewOptions,
   Selection,
 } from '../../facade';
 import {
+  createEditorView,
   didCommitChangePersistedValue,
   getCommitDocumentValue,
   isDocumentView,
+  isEditorLensView,
   isRootSelectionChanged,
   projectEditorViewCommit,
   runEditorObserver,
@@ -70,6 +73,9 @@ export interface EditorRootProps<E extends EditorReference = Editor> {
     : never;
   children: React.ReactNode;
   editor: E | null;
+
+  /** Bidirectional writable lens projecting this mounted view. */
+  lens?: EditorLens;
 
   /** Observe every published editor commit. */
   onCommit?: (context: CommitContext<E>) => void;
@@ -270,6 +276,12 @@ function PlateEditorObservers({
       }
     };
 
+    if (isEditorLensView(editor)) {
+      return editor.subscribeCommit((commit) => {
+        observeCommit(commit);
+      });
+    }
+
     return subscribePublishedCommits(
       editor,
       (commit) => {
@@ -287,6 +299,7 @@ function PlateInner({
   children,
   containerRef,
   editor,
+  lens,
   primary,
   readOnly,
   onCommit,
@@ -298,7 +311,17 @@ function PlateInner({
   authored?: EditorViewOptions['authored'];
   containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const currentEditor = editor ?? failInvariant('Expected value to be defined');
+  const rawEditor = editor ?? failInvariant('Expected value to be defined');
+  const currentEditor = React.useMemo(
+    () =>
+      lens
+        ? (createEditorView(
+            rawEditor as unknown as Parameters<typeof createEditorView>[0],
+            { lens }
+          ) as unknown as Editor)
+        : rawEditor,
+    [lens, rawEditor]
+  );
   const modelRevision = usePlateModelRevision(currentEditor);
   const decorations = React.useMemo(() => {
     void modelRevision;

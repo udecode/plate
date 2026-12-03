@@ -58,6 +58,7 @@ import { toInternalRoot, toPublicRoot } from './public-root';
 import { diffRecordJsonFieldKeys } from './record-policy';
 import { resolveRecordSetName } from './record-schema';
 import {
+  EMPTY_RECORD_STORE,
   getRecordText,
   getValueRecords,
   NO_RECORD_OPS,
@@ -1772,6 +1773,15 @@ export const createEditorCommit = <V extends Value>(
   if (admission) EDITOR_COMMIT_ADMISSIONS.set(commit, admission);
   if (carried?.length) EDITOR_COMMIT_CARRIED.set(commit, carried);
   if (facts !== NO_FACTS) EDITOR_COMMIT_FACTS.set(commit, facts);
+  if (sessionRecordsBefore !== undefined || sessionRecordsAfter !== undefined) {
+    EDITOR_COMMIT_SESSION_RECORDS.set(
+      commit,
+      Object.freeze({
+        after: sessionRecordsAfter ?? EMPTY_RECORD_STORE,
+        before: sessionRecordsBefore ?? EMPTY_RECORD_STORE,
+      })
+    );
+  }
   if (split) {
     EDITOR_COMMIT_UNSETTLES.set(commit, () => split.takeBack);
     EDITOR_COMMIT_RESTS.set(commit, split.rest);
@@ -1786,6 +1796,17 @@ export const createEditorCommit = <V extends Value>(
 
   return Object.freeze(commit);
 };
+
+const EDITOR_COMMIT_SESSION_RECORDS = new WeakMap<
+  EditorCommit,
+  Readonly<{ after: RecordStore; before: RecordStore }>
+>();
+
+/** Return the before/after session record stores attached to `commit`, if any. */
+export const getEditorCommitSessionRecords = (
+  commit: EditorCommit
+): Readonly<{ after: RecordStore; before: RecordStore }> | undefined =>
+  EDITOR_COMMIT_SESSION_RECORDS.get(commit);
 
 const selectionIsInRoot = (
   selection: Selection,

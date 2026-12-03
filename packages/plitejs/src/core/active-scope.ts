@@ -3,10 +3,30 @@ import type {
   EditorDocumentValue,
   Selection,
 } from '../interfaces/editor';
+import type { IndexSchemaView } from '../interfaces/index-engine';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
 } from './editor-runtime';
+
+export type LensIndexHost = Readonly<{
+  createSchemaView: (owner: Editor) => IndexSchemaView;
+  readIndex: (
+    editor: Editor,
+    handle: unknown,
+    key?: string | number
+  ) => unknown;
+}>;
+
+let lensIndexHost: LensIndexHost | null = null;
+
+/** Register index-engine callbacks for lens stage reads (avoids circular imports). */
+export const registerLensIndexHost = (host: LensIndexHost): void => {
+  lensIndexHost = host;
+};
+
+/** Return the registered index-engine host, if initialized. */
+export const getLensIndexHost = (): LensIndexHost | null => lensIndexHost;
 
 export type ActiveProjectionLane =
   | 'accepted'
@@ -30,12 +50,22 @@ export type ActiveRootScope = Readonly<{
   currentChildrenRoot: string;
 }>;
 
+export type ActiveLensProjection = Readonly<{
+  document: EditorDocumentValue;
+  indexRevision: number;
+  readRecords: unknown;
+  session: object;
+  sessionRecords: unknown;
+  subscribeDirty?: (listener: () => void) => () => void;
+}>;
+
 export type ActiveScopeFrame = Readonly<{
   activeChildrenRoot: string | undefined;
   activeReadViewWrapper: (<T>(fn: () => T) => T) | undefined;
   activeUpdateRoot: string | undefined;
   authoredUpdateView: Editor | undefined;
   documentViewReadDepth: number;
+  lensProjection: ActiveLensProjection | undefined;
   readProjection: ActiveReadProjection | undefined;
   readProjectionRoot: string | undefined;
   readSelection: ActiveReadSelection | undefined;
@@ -49,6 +79,7 @@ const EMPTY_ACTIVE_SCOPE_FRAME: ActiveScopeFrame = Object.freeze({
   activeUpdateRoot: undefined,
   authoredUpdateView: undefined,
   documentViewReadDepth: 0,
+  lensProjection: undefined,
   readProjection: undefined,
   readProjectionRoot: undefined,
   readSelection: undefined,

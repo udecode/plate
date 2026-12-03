@@ -227,7 +227,7 @@ export const isSuggestExternalRecordWriteAllowed = (
   return true;
 };
 
-const AUTHORED_INTERNAL_RECORD_SETS: ReadonlySet<string> = new Set([
+export const AUTHORED_INTERNAL_RECORD_SETS: ReadonlySet<string> = new Set([
   'authored-contexts',
   'authored-events',
   'authored-landed',

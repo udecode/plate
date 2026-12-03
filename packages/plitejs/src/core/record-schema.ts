@@ -140,6 +140,42 @@ export const assertRecordFieldExists = (
  * (typed `fields`, active `mixins`, dormant-field legality, `orderField`,
  * and `unknownFields` policy).
  */
+type OmittedRequiredFieldsEntry = Readonly<{
+  allowedSpecs: ReadonlySet<CompiledSchemaRecordSet> | undefined;
+  isOmitted: (setName: string, fieldKey: string) => boolean;
+}>;
+
+const ACTIVE_OMITTED_REQUIRED_FIELDS_STACK: OmittedRequiredFieldsEntry[] = [];
+
+/** Temporarily allow omitted required record fields (used when opening projected lens branches). */
+export const withOmittedRequiredRecordFields = <T>(
+  isOmitted: (setName: string, fieldKey: string) => boolean,
+  fn: () => T,
+  allowedSpecs?: ReadonlySet<CompiledSchemaRecordSet>
+): T => {
+  ACTIVE_OMITTED_REQUIRED_FIELDS_STACK.push({ allowedSpecs, isOmitted });
+  try {
+    return fn();
+  } finally {
+    ACTIVE_OMITTED_REQUIRED_FIELDS_STACK.pop();
+  }
+};
+
+const isRequiredFieldOmitted = (
+  spec: CompiledSchemaRecordSet,
+  setName: string,
+  fieldKey: string
+): boolean => {
+  const entry = ACTIVE_OMITTED_REQUIRED_FIELDS_STACK.at(-1);
+
+  if (!entry) return false;
+  if (entry.allowedSpecs !== undefined && !entry.allowedSpecs.has(spec)) {
+    return false;
+  }
+
+  return entry.isOmitted(setName, fieldKey);
+};
+
 export const validateRecordAgainstSet = (
   spec: CompiledSchemaRecordSet,
   setName: string,
@@ -181,7 +217,11 @@ export const validateRecordAgainstSet = (
 
   if (spec.fields) {
     for (const [key, field] of spec.fields) {
-      if (field.descriptor.required && !Object.hasOwn(record, key)) {
+      if (
+        field.descriptor.required &&
+        !Object.hasOwn(record, key) &&
+        !isRequiredFieldOmitted(spec, setName, key)
+      ) {
         throw new Error(
           `Missing required field "${key}" on record "${id}" in "${setName}".`
         );
@@ -195,7 +235,11 @@ export const validateRecordAgainstSet = (
 
       if (!mixinFields) continue;
       for (const [key, field] of mixinFields) {
-        if (field.descriptor.required && !Object.hasOwn(record, key)) {
+        if (
+          field.descriptor.required &&
+          !Object.hasOwn(record, key) &&
+          !isRequiredFieldOmitted(spec, setName, key)
+        ) {
           throw new Error(
             `Missing required mixin "${tag}" field "${key}" on record "${id}" in "${setName}".`
           );
