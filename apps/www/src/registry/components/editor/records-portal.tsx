@@ -77,10 +77,10 @@ function readCell(row: PortalProjectedRow, columnId: string) {
 function statusTone(value: string) {
   const text = value.toLowerCase();
   if (/approv|done|paid|accept/u.test(text)) {
-    return 'bg-editor-insert/12 text-editor-insert';
+    return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
   }
   if (/submit|pending|review/u.test(text)) {
-    return 'bg-highlight/25 text-foreground';
+    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
   }
   if (/change|reject|denied|block/u.test(text)) {
     return 'bg-destructive/10 text-destructive';
@@ -174,7 +174,7 @@ function FeedbackLine({ feedback }: { feedback: PortalFeedback | null }) {
         'flex items-start gap-1.5 rounded-md px-2.5 py-1.5 text-xs',
         feedback.tone === 'error'
           ? 'bg-destructive/10 text-destructive'
-          : 'bg-editor-insert/10 text-editor-insert'
+          : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       )}
       data-slot="database-portal-feedback"
       role={feedback.tone === 'error' ? 'alert' : 'status'}

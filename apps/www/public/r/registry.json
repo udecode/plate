@@ -5687,8 +5687,6 @@
         "cn"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/diff-colors.json",
-        "https://platejs.org/r/highlight-style.json",
         "button",
         "input",
         "textarea"
