@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-import-popover-and-dropzone",
+      "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Upgrade ImportToolbarButton to a zero-dependency import popover with drag-and-drop auto-detection, insert-at-cursor mode, and size guards",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["import-toolbar-button", "docx-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-mobile-webview-bridge-demo",
       "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
       "status": "draft",

@@ -1,6 +1,13 @@
 'use client';
 
-import { ArrowUpToLineIcon, Loader2Icon } from 'lucide-react';
+import { cn } from 'cn';
+import {
+  ArrowUpToLineIcon,
+  FileUpIcon,
+  Loader2Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import {
   createEditor,
   HtmlPlugin,
@@ -9,38 +16,60 @@ import {
   type EditorApplicationSchema,
   type EditorDocumentValue,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx/import';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { parseHtml } from 'platejs/html';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import { useEditor, useEditorReadOnly, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
-import { useFilePicker } from 'use-file-picker';
 
+import { Button } from '@/components/ui/button';
 import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
+  FloatingPopover,
+  FloatingPopoverContent,
+  FloatingPopoverTrigger,
+} from '@/registry/components/editor/floating-popover';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
+type ImportFormat = 'docx' | 'html' | 'markdown';
+type ImportMode = 'insert' | 'replace';
+
+const DOCX_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const FORMAT_LABELS = { docx: 'Word', html: 'HTML', markdown: 'Markdown' };
 const MAX_DETAIL_WARNINGS = 2;
+const MAX_DOCX_IMPORT_BYTES = 32 * 1024 * 1024;
+const MAX_TEXT_IMPORT_BYTES = 5 * 1024 * 1024;
+const FORMAT_CHOICES = new Intl.ListFormat('en', { type: 'disjunction' });
 
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-const readDocxSource = (
-  file: Blob | { arrayBuffer: () => Promise<ArrayBuffer> }
-): Promise<ArrayBuffer | Blob> =>
-  file instanceof Blob ? Promise.resolve(file) : file.arrayBuffer();
+const detectFormat = (file: File): ImportFormat | null => {
+  const name = file.name.toLowerCase();
+  const extension = name.includes('.')
+    ? name.slice(name.lastIndexOf('.') + 1)
+    : '';
+  const type = file.type.toLowerCase();
 
-const toastLosses = <
+  if (extension === 'docx') return 'docx';
+  if (extension === 'md' || extension === 'mdx' || extension === 'markdown') {
+    return 'markdown';
+  }
+  if (extension === 'html' || extension === 'htm') return 'html';
+  if (type === DOCX_MIME_TYPE) return 'docx';
+  if (type === 'text/markdown') return 'markdown';
+  if (type === 'text/html') return 'html';
+
+  return null;
+};
+
+const describeLosses = <
   D extends Readonly<{ impact?: string; message?: string; severity: string }>,
 >(
   diagnostics: readonly D[],
@@ -104,7 +133,8 @@ const toastLosses = <
         : `Imported with ${plural(other, 'warning')}.`
     );
   }
-  if (messages.length > 0) toast.warning(messages.join(' '));
+
+  return messages;
 };
 
 export function ImportToolbarButton({
@@ -124,13 +154,23 @@ export function ImportToolbarButton({
   const htmlInstalled = model.plugin(HtmlPlugin).installed;
   const markdownInstalled = model.plugin(MarkdownPlugin).installed;
   const [open, setOpen] = React.useState(false);
+  const [mode, setMode] = React.useState<ImportMode>('replace');
+  const [isDragging, setIsDragging] = React.useState(false);
   const [isImporting, setIsImporting] = React.useState(false);
+  const [lastImport, setLastImport] = React.useState<{
+    fileName: string;
+    warnings: readonly string[];
+  } | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const suppressFinalFocusRef = React.useRef(false);
   const inFlightRef = React.useRef(false);
   const mountedRef = React.useRef(true);
   const abortControllerRef = React.useRef<AbortController | null>(null);
-  // File pickers resolve after later renders; read props and context from here.
+  // Picked and dropped files resolve after later renders; read props and
+  // context from here.
   const latestRef = React.useRef({
     docxSource,
+    editor,
     model,
     onImport,
     plugins,
@@ -142,6 +182,7 @@ export function ImportToolbarButton({
   React.useLayoutEffect(() => {
     latestRef.current = {
       docxSource,
+      editor,
       model,
       onImport,
       plugins,
@@ -159,6 +200,28 @@ export function ImportToolbarButton({
       abortControllerRef.current?.abort();
     };
   }, []);
+
+  const formats = [
+    { extensions: ['.docx'], format: 'docx', label: 'Word (.docx)' },
+    ...(markdownInstalled
+      ? [
+          {
+            extensions: ['.md', '.mdx', '.markdown'],
+            format: 'markdown',
+            label: 'Markdown (.md)',
+          },
+        ]
+      : []),
+    ...(htmlInstalled
+      ? [
+          {
+            extensions: ['.html', '.htm'],
+            format: 'html',
+            label: 'HTML (.html)',
+          },
+        ]
+      : []),
+  ];
 
   const createImportedEditor = (initialValue: EditorDocumentValue) => {
     const latest = latestRef.current;
@@ -178,328 +241,433 @@ export function ImportToolbarButton({
     });
   };
 
-  const runImport = async (
-    plainFiles: readonly File[],
-    fallbackError: string,
-    task: (file: File) => Promise<void>
+  const importMarkdown = async (
+    file: File,
+    importMode: ImportMode,
+    warn: (...messages: string[]) => void
   ) => {
-    const file = plainFiles[0];
+    const text = await file.text();
 
+    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    const latest = latestRef.current;
+    const markdown = latest.editor.plugin(MarkdownPlugin);
+
+    if (!latest.model.plugin(MarkdownPlugin).installed || !markdown.installed) {
+      return false;
+    }
+    const result =
+      importMode === 'insert'
+        ? markdown.api.parseSlice(text, { lossPolicy: 'allow' })
+        : parseMarkdown(text, {
+            lossPolicy: 'allow',
+            plugins: latest.plugins,
+            ...(latest.schema ? { schema: latest.schema } : {}),
+          });
+
+    if (!result.ok) {
+      toast.error(
+        result.diagnostics.find(({ severity }) => severity === 'error')
+          ?.message ?? 'The Markdown document could not be imported.'
+      );
+
+      return false;
+    }
+
+    if ('slice' in result) {
+      if (!latest.editor.update.slice.replace(result.slice)) {
+        toast.error('The Markdown could not be inserted at the cursor.');
+
+        return false;
+      }
+    } else {
+      latest.onImport(createImportedEditor(result.document));
+      latest.docxSource?.replaceSource(null);
+    }
+    warn(
+      ...describeLosses(result.diagnostics, (diagnostic) => {
+        if (diagnostic.code === 'markdown-unsupported-node') {
+          return diagnostic.action === 'unwrapped' &&
+            diagnostic.nodeType === 'link'
+            ? { format: true, name: 'link' }
+            : { name: diagnostic.nodeType };
+        }
+        if (diagnostic.code === 'markdown-unsafe-content') {
+          return { name: diagnostic.nodeType };
+        }
+        if (diagnostic.code === 'markdown-property-omitted') {
+          return { format: true, name: diagnostic.key };
+        }
+
+        return undefined;
+      })
+    );
+
+    return true;
+  };
+
+  const importHtml = async (
+    file: File,
+    importMode: ImportMode,
+    warn: (...messages: string[]) => void
+  ) => {
+    const text = await file.text();
+
+    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    const latest = latestRef.current;
+
+    if (!latest.model.plugin(HtmlPlugin).installed) return false;
+    const result =
+      importMode === 'insert'
+        ? latest.editor.api.html.parseSlice(text, { lossPolicy: 'allow' })
+        : parseHtml(text, {
+            lossPolicy: 'allow',
+            plugins: latest.plugins,
+            ...(latest.schema ? { schema: latest.schema } : {}),
+          });
+
+    if (!result.ok) {
+      toast.error(
+        result.diagnostics.find(({ severity }) => severity === 'error')
+          ?.message ?? 'The HTML document could not be imported.'
+      );
+
+      return false;
+    }
+
+    if ('slice' in result) {
+      if (!latest.editor.update.slice.replace(result.slice)) {
+        toast.error('The HTML could not be inserted at the cursor.');
+
+        return false;
+      }
+    } else {
+      latest.onImport(createImportedEditor(result.document));
+      latest.docxSource?.replaceSource(null);
+    }
+    warn(
+      ...describeLosses(result.diagnostics, (diagnostic) => {
+        if (diagnostic.code === 'html-unsafe-content') {
+          if (diagnostic.kind === 'element') {
+            return diagnostic.source?.tag
+              ? { name: diagnostic.source.tag }
+              : undefined;
+          }
+          if (diagnostic.kind === 'style') {
+            return { format: true, name: 'style' };
+          }
+          if (diagnostic.kind === 'url') {
+            return diagnostic.action === 'unwrapped'
+              ? { format: true, name: 'link' }
+              : { name: diagnostic.source?.tag ?? 'url' };
+          }
+
+          return { name: diagnostic.source?.tag ?? 'embedded content' };
+        }
+        if (diagnostic.code === 'html-unsupported-content') {
+          if (diagnostic.kind === 'element') {
+            return diagnostic.source?.tag
+              ? { name: diagnostic.source.tag }
+              : undefined;
+          }
+          if (diagnostic.kind === 'style') {
+            return {
+              format: true,
+              name:
+                diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
+            };
+          }
+          const attribute =
+            diagnostic.source?.kind === 'tree'
+              ? diagnostic.source.attribute
+              : undefined;
+          const name =
+            attribute ??
+            diagnostic.model?.property ??
+            (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
+
+          return name ? { format: true, name } : undefined;
+        }
+
+        return undefined;
+      })
+    );
+
+    return true;
+  };
+
+  const importWord = async (
+    file: File,
+    importMode: ImportMode,
+    warn: (...messages: string[]) => void
+  ) => {
+    const { fromDocxComments, importDocx } =
+      await import('platejs/docx/import');
+
+    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    const latest = latestRef.current;
+    const controller = new AbortController();
+
+    abortControllerRef.current = controller;
+    const result = await importDocx(file, {
+      lossPolicy: 'allow',
+      plugins: latest.plugins,
+      retainSource: importMode === 'replace' && latest.docxSource !== null,
+      ...(latest.schema ? { schema: latest.schema } : {}),
+      signal: controller.signal,
+    }).finally(() => {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+    });
+    const retainedSource =
+      result.ok && 'source' in result ? result.source : null;
+    let sourceAdopted = false;
+
+    try {
+      if (!mountedRef.current || latestRef.current.readOnly) return false;
+
+      if (!result.ok) {
+        toast.error(
+          result.diagnostics.find(({ severity }) => severity === 'error')
+            ?.message ?? 'The Word document could not be imported.'
+        );
+
+        return false;
+      }
+
+      const losses = describeLosses(
+        result.diagnostics.filter(
+          (diagnostic) =>
+            !('feature' in diagnostic) || diagnostic.feature !== 'comment-range'
+        ),
+        (diagnostic) => {
+          if (!('feature' in diagnostic) || !diagnostic.feature) {
+            return undefined;
+          }
+          // Tracked revisions import as proposed text or with degraded
+          // metadata, so "Not imported" would misstate the loss.
+          if (
+            diagnostic.code === 'lossy-content' &&
+            diagnostic.feature === 'tracked-revision'
+          ) {
+            return undefined;
+          }
+
+          return {
+            format:
+              diagnostic.code === 'property-dropped' ||
+              (diagnostic.code === 'unsupported-content' &&
+                (diagnostic.action === 'unwrapped' ||
+                  diagnostic.action === 'replaced')),
+            name: diagnostic.feature,
+          };
+        }
+      );
+
+      if (importMode === 'insert') {
+        // The live editor has no review state for this file, so tracked
+        // changes are applied before insertion instead of leaving orphan marks.
+        const tracked = Object.keys(result.document.records ?? {}).some((key) =>
+          key.startsWith('authored-')
+        );
+        const nodes = tracked
+          ? projectAuthoredDocument(result.document, { projection: 'proposed' })
+              .document.children
+          : result.document.children;
+
+        latest.editor.update((tx) => tx.nodes.insert(nodes));
+        if (tracked) {
+          warn(
+            'Tracked changes were applied as text when inserting at cursor. Use Replace to keep tracked changes.'
+          );
+        }
+        warn(...losses);
+        const skipped = result.comments.length;
+
+        if (skipped > 0) {
+          warn(
+            `${plural(skipped, 'Word comment')} ${skipped === 1 ? 'was' : 'were'} skipped when inserting at cursor. Use Replace to keep comments.`
+          );
+        }
+
+        return true;
+      }
+
+      let adopted: ImportedDocxComments | null = null;
+      let importedEditor: Editor;
+      let commentsInstalled = false;
+
+      try {
+        importedEditor = createImportedEditor(result.document);
+        commentsInstalled = importedEditor.plugin(CommentsPlugin).installed;
+
+        if (commentsInstalled) {
+          adopted = fromDocxComments(importedEditor, result.comments);
+
+          const comments = importedEditor.plugin(CommentsPlugin);
+
+          comments.api.applyRemote({ upserts: adopted.upserts });
+        }
+      } catch {
+        toast.error(
+          'The Word document and its comments could not be imported.'
+        );
+
+        return false;
+      }
+
+      const adoptedUsers: Record<string, { id: string; name: string }> = {
+        ...adopted?.users,
+      };
+      const authoredPortal = importedEditor.plugin(AuthoredPlugin);
+
+      if (authoredPortal.installed) {
+        for (const change of authoredPortal.read.changes().items) {
+          if (
+            change.authorId &&
+            !Object.hasOwn(adoptedUsers, change.authorId)
+          ) {
+            adoptedUsers[change.authorId] = {
+              id: change.authorId,
+              name: change.authorId,
+            };
+          }
+        }
+      }
+      const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
+
+      if (hasAdoptedUsers && latest.userDirectory.writable) {
+        latest.userDirectory.mergeUsers(adoptedUsers);
+      }
+
+      latest.onImport(importedEditor);
+      if (!mountedRef.current) return false;
+      if (latest.docxSource && 'source' in result) {
+        latest.docxSource.replaceSource(
+          retainedSource,
+          adopted?.originals ?? null
+        );
+        sourceAdopted = true;
+      }
+
+      if (hasAdoptedUsers && !latest.userDirectory.writable) {
+        warn(
+          'Word comment author names could not be saved without a UserDirectoryProvider.'
+        );
+      }
+
+      warn(...losses);
+      const imported = adopted?.imported ?? 0;
+      const skipped = commentsInstalled
+        ? (adopted?.skipped ?? result.comments.length)
+        : result.comments.length;
+
+      if (imported > 0) {
+        toast.success(`Imported ${plural(imported, 'Word comment')}.`);
+      }
+      if (skipped > 0) {
+        warn(
+          commentsInstalled
+            ? `${plural(skipped, 'Word comment')} could not be attached.`
+            : `${plural(skipped, 'Word comment')} require the Comments plugin.`
+        );
+      }
+
+      return true;
+    } finally {
+      if (!sourceAdopted) retainedSource?.dispose();
+    }
+  };
+
+  const importFile = async (file: File | undefined) => {
     if (!file || inFlightRef.current || latestRef.current.readOnly) return;
+    const format = detectFormat(file);
+
+    if (
+      !format ||
+      (format === 'markdown' && !markdownInstalled) ||
+      (format === 'html' && !htmlInstalled)
+    ) {
+      toast.error(
+        `Unsupported file type. Choose a ${FORMAT_CHOICES.format(
+          formats.map(({ label }) => label)
+        )} file.`
+      );
+
+      return;
+    }
+
+    const limit =
+      format === 'docx' ? MAX_DOCX_IMPORT_BYTES : MAX_TEXT_IMPORT_BYTES;
+
+    if (typeof file.size === 'number' && file.size > limit) {
+      toast.error(
+        `The ${FORMAT_LABELS[format]} file exceeds the ${limit / 1024 / 1024} MB limit.`
+      );
+
+      return;
+    }
+
+    const warnings: string[] = [];
+    const warn = (...messages: string[]) => {
+      if (messages.length === 0) return;
+      toast.warning(messages.join(' '));
+      warnings.push(...messages);
+    };
+
     inFlightRef.current = true;
     setIsImporting(true);
 
     try {
-      await task(file);
+      const task =
+        format === 'docx'
+          ? importWord
+          : format === 'html'
+            ? importHtml
+            : importMarkdown;
+
+      if ((await task(file, mode, warn)) && mountedRef.current) {
+        setLastImport(
+          warnings.length > 0
+            ? { fileName: file.name, warnings: [...new Set(warnings)] }
+            : null
+        );
+      }
     } catch {
-      if (mountedRef.current) toast.error(fallbackError);
+      if (mountedRef.current) {
+        toast.error(
+          `The ${FORMAT_LABELS[format]} document could not be imported.`
+        );
+      }
     } finally {
       inFlightRef.current = false;
       if (mountedRef.current) setIsImporting(false);
     }
   };
 
-  const { openFilePicker: openMdFilePicker } = useFilePicker({
-    accept: ['.md', '.mdx', '.markdown'],
-    multiple: false,
-    readFilesContent: false,
-    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
-      runImport(
-        plainFiles,
-        'The Markdown document could not be imported.',
-        async (file) => {
-          const text = await file.text();
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) suppressFinalFocusRef.current = false;
+    setIsDragging(false);
+    setOpen(nextOpen);
+  };
 
-          if (!mountedRef.current || latestRef.current.readOnly) return;
-          const latest = latestRef.current;
-          const markdown = latest.model.plugin(MarkdownPlugin);
+  const browse = () => {
+    // Focusing the editor while the OS file chooser opens would steal focus
+    // back from it.
+    suppressFinalFocusRef.current = true;
+    setOpen(false);
+    fileInputRef.current?.click();
+  };
 
-          if (!markdown.installed) return;
-          const result = markdown.api.parse(text, { lossPolicy: 'allow' });
-
-          if (!result.ok) {
-            toast.error(
-              result.diagnostics.find(({ severity }) => severity === 'error')
-                ?.message ?? 'The Markdown document could not be imported.'
-            );
-
-            return;
-          }
-
-          latest.onImport(createImportedEditor(result.document));
-          latest.docxSource?.replaceSource(null);
-          toastLosses(result.diagnostics, (diagnostic) => {
-            if (diagnostic.code === 'markdown-unsupported-node') {
-              return diagnostic.action === 'unwrapped' &&
-                diagnostic.nodeType === 'link'
-                ? { format: true, name: 'link' }
-                : { name: diagnostic.nodeType };
-            }
-            if (diagnostic.code === 'markdown-unsafe-content') {
-              return { name: diagnostic.nodeType };
-            }
-            if (diagnostic.code === 'markdown-property-omitted') {
-              return { format: true, name: diagnostic.key };
-            }
-
-            return undefined;
-          });
-        }
-      ),
-  });
-
-  const { openFilePicker: openHtmlFilePicker } = useFilePicker({
-    accept: ['.html', '.htm'],
-    multiple: false,
-    readFilesContent: false,
-    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
-      runImport(
-        plainFiles,
-        'The HTML document could not be imported.',
-        async (file) => {
-          const text = await file.text();
-
-          if (!mountedRef.current || latestRef.current.readOnly) return;
-          const latest = latestRef.current;
-
-          if (!latest.model.plugin(HtmlPlugin).installed) return;
-          const result = latest.model.api.html.parse(text, {
-            lossPolicy: 'allow',
-          });
-
-          if (!result.ok) {
-            toast.error(
-              result.diagnostics.find(({ severity }) => severity === 'error')
-                ?.message ?? 'The HTML document could not be imported.'
-            );
-
-            return;
-          }
-
-          latest.onImport(createImportedEditor(result.document));
-          latest.docxSource?.replaceSource(null);
-          toastLosses(result.diagnostics, (diagnostic) => {
-            if (diagnostic.code === 'html-unsafe-content') {
-              if (diagnostic.kind === 'element') {
-                return diagnostic.source?.tag
-                  ? { name: diagnostic.source.tag }
-                  : undefined;
-              }
-              if (diagnostic.kind === 'style') {
-                return { format: true, name: 'style' };
-              }
-              if (diagnostic.kind === 'url') {
-                return diagnostic.action === 'unwrapped'
-                  ? { format: true, name: 'link' }
-                  : { name: diagnostic.source?.tag ?? 'url' };
-              }
-
-              return { name: diagnostic.source?.tag ?? 'embedded content' };
-            }
-            if (diagnostic.code === 'html-unsupported-content') {
-              if (diagnostic.kind === 'element') {
-                return diagnostic.source?.tag
-                  ? { name: diagnostic.source.tag }
-                  : undefined;
-              }
-              if (diagnostic.kind === 'style') {
-                return {
-                  format: true,
-                  name:
-                    diagnostic.owner !== 'core:html'
-                      ? diagnostic.owner
-                      : 'style',
-                };
-              }
-              const attribute =
-                diagnostic.source?.kind === 'tree'
-                  ? diagnostic.source.attribute
-                  : undefined;
-              const name =
-                attribute ??
-                diagnostic.model?.property ??
-                (diagnostic.owner !== 'core:html'
-                  ? diagnostic.owner
-                  : undefined);
-
-              return name ? { format: true, name } : undefined;
-            }
-
-            return undefined;
-          });
-        }
-      ),
-  });
-
-  const { openFilePicker: openDocxFilePicker } = useFilePicker({
-    accept: ['.docx'],
-    multiple: false,
-    readFilesContent: false,
-    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
-      runImport(
-        plainFiles,
-        'The Word document could not be imported.',
-        async (file) => {
-          const [{ fromDocxComments, importDocx }, source] = await Promise.all([
-            import('platejs/docx/import'),
-            readDocxSource(file),
-          ]);
-
-          if (!mountedRef.current || latestRef.current.readOnly) return;
-          const latest = latestRef.current;
-          const controller = new AbortController();
-
-          abortControllerRef.current = controller;
-          const result = await importDocx(source, {
-            lossPolicy: 'allow',
-            plugins: latest.plugins,
-            retainSource: latest.docxSource !== null,
-            ...(latest.schema ? { schema: latest.schema } : {}),
-            signal: controller.signal,
-          }).finally(() => {
-            if (abortControllerRef.current === controller) {
-              abortControllerRef.current = null;
-            }
-          });
-          const retainedSource =
-            result.ok && 'source' in result ? result.source : null;
-          let sourceAdopted = false;
-
-          try {
-            if (!mountedRef.current || latestRef.current.readOnly) return;
-
-            if (!result.ok) {
-              toast.error(
-                result.diagnostics.find(({ severity }) => severity === 'error')
-                  ?.message ?? 'The Word document could not be imported.'
-              );
-
-              return;
-            }
-
-            let adopted: ImportedDocxComments | null = null;
-            let importedEditor: Editor;
-            let commentsInstalled = false;
-
-            try {
-              importedEditor = createImportedEditor(result.document);
-              commentsInstalled =
-                importedEditor.plugin(CommentsPlugin).installed;
-
-              if (commentsInstalled) {
-                adopted = fromDocxComments(importedEditor, result.comments);
-
-                const comments = importedEditor.plugin(CommentsPlugin);
-
-                comments.api.applyRemote({ upserts: adopted.upserts });
-              }
-            } catch {
-              toast.error(
-                'The Word document and its comments could not be imported.'
-              );
-
-              return;
-            }
-
-            const adoptedUsers: Record<string, { id: string; name: string }> = {
-              ...adopted?.users,
-            };
-            const authoredPortal = importedEditor.plugin(AuthoredPlugin);
-
-            if (authoredPortal.installed) {
-              for (const change of authoredPortal.read.changes().items) {
-                if (
-                  change.authorId &&
-                  !Object.hasOwn(adoptedUsers, change.authorId)
-                ) {
-                  adoptedUsers[change.authorId] = {
-                    id: change.authorId,
-                    name: change.authorId,
-                  };
-                }
-              }
-            }
-            const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
-
-            if (hasAdoptedUsers && latest.userDirectory.writable) {
-              latest.userDirectory.mergeUsers(adoptedUsers);
-            }
-
-            latest.onImport(importedEditor);
-            if (!mountedRef.current) return;
-            if (latest.docxSource && 'source' in result) {
-              latest.docxSource.replaceSource(
-                retainedSource,
-                adopted?.originals ?? null
-              );
-              sourceAdopted = true;
-            }
-
-            if (hasAdoptedUsers && !latest.userDirectory.writable) {
-              toast.warning(
-                'Word comment author names could not be saved without a UserDirectoryProvider.'
-              );
-            }
-
-            toastLosses(
-              result.diagnostics.filter(
-                (diagnostic) =>
-                  !('feature' in diagnostic) ||
-                  diagnostic.feature !== 'comment-range'
-              ),
-              (diagnostic) => {
-                if (!('feature' in diagnostic) || !diagnostic.feature) {
-                  return undefined;
-                }
-                // Tracked revisions import as proposed text or with degraded
-                // metadata, so "Not imported" would misstate the loss.
-                if (
-                  diagnostic.code === 'lossy-content' &&
-                  diagnostic.feature === 'tracked-revision'
-                ) {
-                  return undefined;
-                }
-
-                return {
-                  format:
-                    diagnostic.code === 'property-dropped' ||
-                    (diagnostic.code === 'unsupported-content' &&
-                      (diagnostic.action === 'unwrapped' ||
-                        diagnostic.action === 'replaced')),
-                  name: diagnostic.feature,
-                };
-              }
-            );
-            const imported = adopted?.imported ?? 0;
-            const skipped = commentsInstalled
-              ? (adopted?.skipped ?? result.comments.length)
-              : result.comments.length;
-
-            if (imported > 0) {
-              toast.success(
-                `Imported ${imported} Word comment${imported === 1 ? '' : 's'}.`
-              );
-            }
-            if (skipped > 0) {
-              toast.warning(
-                commentsInstalled
-                  ? `${skipped} Word comment${skipped === 1 ? '' : 's'} could not be attached.`
-                  : `${skipped} Word comment${skipped === 1 ? '' : 's'} require the Comments plugin.`
-              );
-            }
-          } finally {
-            if (!sourceAdopted) retainedSource?.dispose();
-          }
-        }
-      ),
-  });
+  const disabled = readOnly || isImporting;
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger>
+    <FloatingPopover open={open} onOpenChange={handleOpenChange} modal={false}>
+      <FloatingPopoverTrigger>
         <ToolbarButton
+          className="relative"
           aria-busy={isImporting || undefined}
-          disabled={readOnly || isImporting}
+          disabled={disabled}
           pressed={open}
           tooltip="Import"
           isDropdown
@@ -509,49 +677,176 @@ export function ImportToolbarButton({
           ) : (
             <ArrowUpToLineIcon className="size-4" />
           )}
+          {lastImport && (
+            <span
+              className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
+              aria-hidden
+              data-slot="import-warning-dot"
+            />
+          )}
         </ToolbarButton>
-      </DropdownMenuTrigger>
+      </FloatingPopoverTrigger>
 
-      <DropdownMenuContent
+      <input
+        ref={fileInputRef}
+        accept={formats.flatMap(({ extensions }) => extensions).join(',')}
+        className="hidden"
+        tabIndex={-1}
+        type="file"
+        aria-hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+
+          event.currentTarget.value = '';
+          void importFile(file);
+        }}
+      />
+
+      <FloatingPopoverContent
         align="start"
+        aria-label="Import options"
+        className="w-80 rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
         onFinalFocus={(event) => {
           event.preventDefault();
+          if (suppressFinalFocusRef.current) {
+            suppressFinalFocusRef.current = false;
+
+            return;
+          }
           editor.api.dom.focus();
         }}
       >
-        <DropdownMenuGroup>
-          {htmlInstalled && (
-            <DropdownMenuItem
-              disabled={isImporting}
-              onSelect={() => {
-                openHtmlFilePicker();
-              }}
+        <div className="flex flex-col gap-3 p-3.5">
+          <div className="flex flex-col gap-1.5">
+            <div
+              className="grid grid-cols-2 gap-0.5 rounded-md bg-muted p-0.5"
+              aria-label="Import destination"
+              data-slot="import-destination"
+              role="group"
             >
-              Import from HTML
-            </DropdownMenuItem>
-          )}
-
-          {markdownInstalled && (
-            <DropdownMenuItem
-              disabled={isImporting}
-              onSelect={() => {
-                openMdFilePicker();
-              }}
+              {(
+                [
+                  ['replace', 'Replace'],
+                  ['insert', 'Insert at cursor'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  className="rounded-[5px] px-2 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                  aria-pressed={mode === value}
+                  disabled={disabled}
+                  type="button"
+                  onClick={() => setMode(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p
+              className="text-xs text-muted-foreground"
+              data-slot="import-hint"
             >
-              Import from Markdown
-            </DropdownMenuItem>
-          )}
+              {mode === 'replace'
+                ? 'Replaces the document and keeps Word comments, tracked changes, and layout.'
+                : 'Inserts content at the cursor with undo support.'}
+            </p>
+          </div>
 
-          <DropdownMenuItem
-            disabled={isImporting}
-            onSelect={() => {
-              openDocxFilePicker();
+          <div
+            className={cn(
+              'flex flex-col items-center gap-2 rounded-md border border-dashed px-4 py-5 text-center transition-colors',
+              'data-[state=dragging]:border-primary data-[state=dragging]:bg-primary/5',
+              disabled && 'opacity-50'
+            )}
+            data-slot="import-dropzone"
+            data-state={isDragging ? 'dragging' : 'idle'}
+            onDragLeave={(event) => {
+              if (
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              ) {
+                return;
+              }
+              setIsDragging(false);
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+              if (!disabled) setIsDragging(true);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setIsDragging(false);
+              if (disabled) return;
+              const file = event.dataTransfer.files[0];
+
+              setOpen(false);
+              void importFile(file);
             }}
           >
-            Import from Word
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            <FileUpIcon
+              className={cn(
+                'size-5 text-muted-foreground transition-colors',
+                isDragging && 'text-primary'
+              )}
+            />
+            <p className="text-sm text-foreground">
+              Drop a file here or{' '}
+              <button
+                className="font-medium underline underline-offset-4 outline-none hover:text-primary focus-visible:rounded-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
+                disabled={disabled}
+                type="button"
+                onClick={browse}
+              >
+                browse
+              </button>
+            </p>
+            <div className="flex flex-wrap justify-center gap-1">
+              {formats.map(({ extensions, format }) => (
+                <span
+                  key={format}
+                  className="rounded-sm border bg-muted/50 px-1.5 py-px font-mono text-[11px] text-muted-foreground"
+                  data-slot="import-format"
+                >
+                  {extensions[0]}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {lastImport && (
+          <div className="border-t px-3.5 py-2.5" data-slot="import-warnings">
+            <div className="flex items-center gap-2">
+              <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
+              <p
+                className="min-w-0 flex-1 truncate text-xs font-medium"
+                title={lastImport.fileName}
+              >
+                {lastImport.fileName}
+              </p>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {plural(lastImport.warnings.length, 'warning')}
+              </span>
+              <Button
+                className="-mr-1 shrink-0"
+                aria-label="Dismiss import warnings"
+                size="icon-xs"
+                type="button"
+                variant="ghost"
+                onClick={() => setLastImport(null)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            <ul className="mt-1.5 flex max-h-28 list-disc flex-col gap-1 overflow-y-auto pl-5 text-xs text-muted-foreground">
+              {lastImport.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }

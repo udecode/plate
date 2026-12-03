@@ -143,8 +143,8 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['use-file-picker@2.1.2'],
-    description: 'A toolbar button to import editor content from a file.',
+    description:
+      'An anchored import popover for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.',
     files: [
       {
         path: 'components/editor/import-toolbar-button.tsx',
@@ -153,10 +153,11 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/docx', title: 'DOCX' }],
-      examples: ['basic-nodes-demo'],
+      examples: ['docx-demo', 'export-demo'],
       label: 'New',
     },
     name: 'import-toolbar-button',
+    registryDependencies: ['@plate/editor'],
     title: 'Import Toolbar Button',
     type: 'registry:component',
   },

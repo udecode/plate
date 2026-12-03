@@ -1,5 +1,5 @@
 {
-  "generation": "11e6869239ecd81b798ad1611d62df3020355b664f3a0b42dcbcf8e227733023",
+  "generation": "9d6044a46e8d48b4a37bd13c72f54ce6658368f353d4c181393acf0b1d609f13",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -318,17 +318,7 @@
           ]
         },
         {
-          "dependencies": [
-            "use-file-picker@2.1.2",
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "platejs",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "sonner",
-            "unified@^11.0.5"
-          ],
-          "description": "A toolbar button to import editor content from a file.",
+          "description": "An anchored import popover for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.",
           "files": [
             {
               "path": "components/editor/import-toolbar-button.tsx",
@@ -344,18 +334,31 @@
               }
             ],
             "examples": [
-              "basic-nodes-demo"
+              "docx-demo",
+              "export-demo"
             ],
             "label": "New"
           },
           "name": "import-toolbar-button",
           "title": "Import Toolbar Button",
           "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "sonner",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
+            "@plate/editor",
             "@plate/docx-source",
-            "@plate/editor-dropdown-menu",
+            "@plate/floating-popover",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -10103,7 +10106,6 @@
             "registry": false
           },
           "dependencies": [
-            "@platejs/test",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -10989,17 +10991,7 @@
           ]
         },
         {
-          "dependencies": [
-            "use-file-picker@2.1.2",
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "platejs",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "sonner",
-            "unified@^11.0.5"
-          ],
-          "description": "A toolbar button to import editor content from a file.",
+          "description": "An anchored import popover for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.",
           "files": [
             {
               "path": "components/editor/import-toolbar-button.tsx",
@@ -11015,18 +11007,31 @@
               }
             ],
             "examples": [
-              "basic-nodes-demo"
+              "docx-demo",
+              "export-demo"
             ],
             "label": "New"
           },
           "name": "import-toolbar-button",
           "title": "Import Toolbar Button",
           "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "sonner",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
+            "@plate/editor",
             "@plate/docx-source",
-            "@plate/editor-dropdown-menu",
+            "@plate/floating-popover",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -20772,7 +20777,6 @@
             "registry": false
           },
           "dependencies": [
-            "@platejs/test",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],

@@ -314,9 +314,9 @@
     {
       "name": "import-toolbar-button",
       "title": "Import Toolbar Button",
-      "description": "A toolbar button to import editor content from a file.",
+      "description": "An anchored import popover for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.",
       "dependencies": [
-        "use-file-picker@2.1.2",
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",
@@ -325,10 +325,12 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor.json",
         "https://platejs.org/r/docx-source.json",
-        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/user-directory.json"
+        "https://platejs.org/r/user-directory.json",
+        "button"
       ],
       "files": [
         {
@@ -345,7 +347,8 @@
           }
         ],
         "examples": [
-          "basic-nodes-demo"
+          "docx-demo",
+          "export-demo"
         ],
         "label": "New"
       },

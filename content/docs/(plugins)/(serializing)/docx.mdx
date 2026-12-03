@@ -5,7 +5,7 @@ description: Paste Word content, import bounded DOCX files, and export an explic
 
 Use `WordPastePlugin` for clipboard content. Use `importDocx` and `exportDocx` for files. The three operations have separate entrypoints and dependencies.
 
-<ComponentPreview name="docx-demo" caption="Paste Word content or import and export a .docx file to inspect round-trip fidelity and warnings." />
+<ComponentPreview name="docx-demo" caption="Paste Word content or open Import and Export to drop a .docx, .md, or .html file and inspect round-trip fidelity and warnings." />
 
 <PackageInfo>
 
@@ -530,4 +530,4 @@ See [Authored Changes](/docs/authored-changes) for the editor's accepted, propos
 
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake (`propose` and `direct` redline modes with `lossy-content` diagnostics) and `@plate-pro/disclosure` for clean audience DOCX exports. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake (`propose` and `direct` redline modes with `lossy-content` diagnostics), `@plate-pro/playbooks` for counterparty redline ingestion and clause round-trips, and `@plate-pro/disclosure` for clean audience DOCX exports. Plate Business adds `@plate-business/security-kernel` for signed `pcr1.` comparison receipts and clause-lock `onAdmit` gates, plus `plate verify` CI probes (`CHANGE-REQUEST-WORD-REDLINE-FIDELITY`). See [Pricing](/pricing).

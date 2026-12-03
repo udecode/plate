@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-import-popover-and-dropzone",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-import-popover-and-dropzone.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Upgrade ImportToolbarButton to a zero-dependency import popover with drag-and-drop auto-detection, insert-at-cursor mode, and size guards",
+  "targets": [
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "docx-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-import-toolbar-upgrade-importtoolbarbutton-zero-dependency-841b41c7",
+      "kind": "behavior",
+      "summary": "Remove the `use-file-picker` dependency and upgrade `ImportToolbarButton` into an anchored popover with drag-and-drop format auto-detection (`.docx`, `.md`, `.html`), `Replace` vs `Insert at cursor` mode, pre-read size guards, inspectable import warnings, and a richer default `docx-demo` sample document.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["import-toolbar-button", "docx-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-import-popover-and-dropzone",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

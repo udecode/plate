@@ -2220,7 +2220,23 @@
             "type": "EditorApplicationSchema"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+        "source": "apps/www/src/registry/components/editor/import-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "import-destination",
+              "import-dropzone",
+              "import-format",
+              "import-hint",
+              "import-warning-dot",
+              "import-warnings"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
       }
     ],
     "inert-remote-media": [

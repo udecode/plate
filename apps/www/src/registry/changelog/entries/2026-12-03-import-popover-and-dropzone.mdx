@@ -1,0 +1,14 @@
+---
+id: 2026-12-03-import-popover-and-dropzone
+date: 2026-12-03
+status: draft
+kind: behavior
+summary: 'Upgrade ImportToolbarButton to a zero-dependency import popover with drag-and-drop auto-detection, insert-at-cursor mode, and size guards'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-import-toolbar-upgrade-importtoolbarbutton-zero-dependency-841b41c7","kind":"behavior","migrationNotes":[]} -->
+
+- **`import-toolbar-button`**, **`docx-demo`**: Remove the `use-file-picker` dependency and upgrade `ImportToolbarButton` into an anchored popover with drag-and-drop format auto-detection (`.docx`, `.md`, `.html`), `Replace` vs `Insert at cursor` mode, pre-read size guards, inspectable import warnings, and a richer default `docx-demo` sample document.
