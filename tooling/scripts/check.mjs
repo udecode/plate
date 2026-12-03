@@ -1764,6 +1764,17 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'private-agent',
+    land: true,
+    quick: true,
+    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    private: true,
+    run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    affected: touches('private-apps/agent/'),
+    key: [],
+    filesOnly: true,
+  },
+  {
     name: 'private-api',
     land: true,
     quick: true,

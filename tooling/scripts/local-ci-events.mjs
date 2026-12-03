@@ -721,6 +721,7 @@ const STEP_AREAS = {
   'plite-test': ['packages/plitejs', 'packages/platejs', 'packages/test'],
   'plitejs-test': ['packages/plitejs'],
   'sync-simulation': ['packages/plitejs'],
+  'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
   'sync-template-potion': ['private-apps/potion'],
   'table-grid': ['packages/platejs'],

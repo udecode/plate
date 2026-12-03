@@ -413,7 +413,7 @@ export function UnlockedCatalog({
             >
               {t.flagshipHeading}
             </h3>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {PRO_TEMPLATES.map((template) => (
                 <div
                   key={template.name}

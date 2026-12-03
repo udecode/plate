@@ -57,12 +57,19 @@ Use `plate-deploy-expo` to build, validate, and submit iOS and Android binaries 
 
 ## Plate Agent
 
-**Availability:** Early access ([Live demo](/blocks/agent-starter-demo))
+**Availability:** Early access ([Live demo](https://agent.ziad-beyens.workers.dev) · [Interactive preview](/blocks/agent-starter-demo))
 
-Plate Agent is a turnkey Next.js 16, AI SDK v7, and `@shadcn/react` Agent Workspace blueprint delivered as the `@plate-pro/agent-starter` slice layered on MIT `@plate/agent-starter`.
+Plate Agent is a turnkey Next.js 16, AI SDK v7, and `@shadcn/react` Agent Workspace blueprint available both as a standalone repository (`plate-plus/agent`) and as the composable `@plate-pro/agent-starter` slice layered on MIT `@plate/agent-starter`.
 
-- **Stack:** Next.js 16 App Router, AI SDK v7, `@shadcn/react`, copied `@plate/agent-starter` (`PromptEditor`, multi-question `ask_user` Questionnaire, live Docs, Board, Ink, and Table artifacts), D1 or Postgres persistence, atomic Upstash rate limiting, signed session auth, and `@plate-pro/collab-do` room tokens.
-- **Install and deploy:**
+- **Stack:** Next.js 16 App Router, AI SDK v7, `@shadcn/react`, copied `@plate/agent-starter` (`PromptEditor`, multi-question `ask_user` Questionnaire, live Docs, Board, Ink, and Table artifacts), Better Auth, Cloudflare D1 or Postgres persistence, atomic Upstash rate limiting, and `@plate-pro/collab-do` Durable Object rooms.
+- **Clone and deploy:**
+
+```bash
+git clone https://github.com/plate-plus/agent.git
+cd agent
+```
+
+Or add the slices into an existing Next.js 16 app:
 
 ```bash
 npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter

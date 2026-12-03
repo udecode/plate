@@ -28,6 +28,7 @@ export const stepOutput = (log, step) => {
 
 const STEP_ROOTS = {
   'plite-app-typecheck': 'apps/plite',
+  'private-agent': 'private-apps/agent',
   'private-api': 'api',
   'private-paper': 'private-apps/paper',
   'private-potion': 'private-apps/potion',

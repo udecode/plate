@@ -214,6 +214,17 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     repoUrl: 'https://github.com/plate-plus/paper',
     title: 'Paper',
   },
+  {
+    availability: 'early-access',
+    cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
+    demoHref: 'https://agent.ziad-beyens.workers.dev',
+    description:
+      'Next.js 16 + AI SDK v7 agent workspace blueprint with rich PromptEditor, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence, and Durable Object sync.',
+    docsHref: '/docs/pro/templates',
+    name: 'agent',
+    repoUrl: 'https://github.com/plate-plus/agent',
+    title: 'Plate Agent',
+  },
 ];
 
 export const PRO_SLICES: readonly ProSliceItem[] = [
