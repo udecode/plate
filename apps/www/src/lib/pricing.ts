@@ -40,12 +40,24 @@ export type PricingTier = {
   secondaryCtaLabel?: string;
 };
 
-export type PricingComparisonRow = {
-  business: string;
-  enterprise: string;
-  feature: string;
-  free: string;
-  pro: string;
+type PricingLocalizedText = { cn: string; en: string };
+
+export type PricingMatrixTone = 'custom' | 'early' | 'no' | 'yes';
+
+export type PricingMatrixCell = {
+  tone: PricingMatrixTone;
+  label?: PricingLocalizedText;
+  note?: PricingLocalizedText;
+};
+
+export type PricingMatrixGroup = {
+  id: string;
+  label: PricingLocalizedText;
+  rows: ReadonlyArray<{
+    cells: Record<PricingTierId, PricingMatrixCell>;
+    id: string;
+    label: PricingLocalizedText;
+  }>;
 };
 
 export type PricingFaqItem = {
@@ -406,69 +418,261 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
   },
 ];
 
-export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
+const MATRIX_NO: PricingMatrixCell = { tone: 'no' };
+
+const MATRIX_EARLY: PricingMatrixCell = {
+  label: { cn: '早期访问', en: 'Early access' },
+  tone: 'early',
+};
+
+const MATRIX_INCLUDED: PricingMatrixCell = {
+  label: { cn: '已包含', en: 'Included' },
+  tone: 'yes',
+};
+
+const MATRIX_ZERO_PII: PricingMatrixCell = {
+  label: { cn: '零 PII', en: 'Zero PII' },
+  note: {
+    cn: 'Plate 不托管你的生产服务器，也不接触客户 PII',
+    en: 'Plate never hosts your production servers or touches customer PII',
+  },
+  tone: 'yes',
+};
+
+const MATRIX_ONE_ORG: PricingMatrixCell = {
+  label: { cn: '1 组织', en: '1 org' },
+  note: {
+    cn: '不限开发者与自有应用，不含 OEM 再分发',
+    en: 'Unlimited devs & own apps, no OEM redistribution',
+  },
+  tone: 'custom',
+};
+
+const MATRIX_PERPETUAL: PricingMatrixCell = {
+  label: { cn: '永久保留', en: 'Perpetual' },
+  note: {
+    cn: '不续费也保留已安装代码',
+    en: 'Keep installed code (perpetual fallback)',
+  },
+  tone: 'yes',
+};
+
+const MATRIX_BLUEPRINTS: PricingMatrixCell = {
+  label: { cn: '已上线 + 早期', en: 'Live + early' },
+  note: {
+    cn: `Potion 已上线；Paper 与 ${PRO_SLICE_COUNT} 个切片为早期访问`,
+    en: `Potion live; Paper & ${PRO_SLICE_COUNT} slices in early access`,
+  },
+  tone: 'early',
+};
+
+export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
   {
-    business: 'Included',
-    enterprise: 'Included',
-    feature: 'All MIT packages, codecs & copied shadcn UI',
-    free: 'Included',
-    pro: 'Included',
+    id: 'core',
+    label: { cn: '核心与许可', en: 'Core & licensing' },
+    rows: [
+      {
+        cells: {
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
+          free: {
+            label: { cn: 'MIT', en: 'MIT' },
+            note: {
+              cn: '每个 platejs 包、插件、编解码器与复制式 shadcn UI',
+              en: 'Every platejs package, plugin, codec & copied shadcn UI',
+            },
+            tone: 'yes',
+          },
+          pro: MATRIX_INCLUDED,
+        },
+        id: 'mit',
+        label: { cn: 'MIT 包与复制式 UI', en: 'MIT packages & copied UI' },
+      },
+      {
+        cells: {
+          business: {
+            label: { cn: '$4,990/年', en: '$4,990/yr' },
+            note: {
+              cn: '仅按年计费，Beta 价（约 $416/月）',
+              en: 'Annual only, Beta rate (~$416/mo)',
+            },
+            tone: 'custom',
+          },
+          enterprise: {
+            label: { cn: '定制', en: 'Custom' },
+            note: {
+              cn: '定制年度发票，异步报价',
+              en: 'Custom annual invoice, async quote',
+            },
+            tone: 'custom',
+          },
+          free: { label: { cn: '$0', en: '$0' }, tone: 'custom' },
+          pro: {
+            label: { cn: '$1,490/年', en: '$1,490/yr' },
+            note: {
+              cn: '仅按年计费，Beta 价（约 $124/月）',
+              en: 'Annual only, Beta rate (~$124/mo)',
+            },
+            tone: 'custom',
+          },
+        },
+        id: 'billing',
+        label: { cn: '计费', en: 'Billing' },
+      },
+      {
+        cells: {
+          business: MATRIX_ONE_ORG,
+          enterprise: {
+            label: { cn: '多实体 + OEM', en: 'Multi-entity + OEM' },
+            note: {
+              cn: '多实体组织范围与 OEM 再分发',
+              en: 'Multi-entity org scope & OEM redistribution',
+            },
+            tone: 'yes',
+          },
+          free: { label: { cn: '不限', en: 'Unlimited' }, tone: 'yes' },
+          pro: MATRIX_ONE_ORG,
+        },
+        id: 'scope',
+        label: { cn: '组织与应用范围', en: 'Org & app scope' },
+      },
+      {
+        cells: {
+          business: MATRIX_ZERO_PII,
+          enterprise: MATRIX_ZERO_PII,
+          free: { label: { cn: '自托管', en: 'Self-hosted' }, tone: 'yes' },
+          pro: MATRIX_ZERO_PII,
+        },
+        id: 'hosting',
+        label: { cn: '托管与客户 PII', en: 'Hosting & customer PII' },
+      },
+      {
+        cells: {
+          business: MATRIX_PERPETUAL,
+          enterprise: {
+            label: { cn: '按合同', en: 'Contract' },
+            note: { cn: '按合同条款', en: 'Contract terms' },
+            tone: 'custom',
+          },
+          free: { label: { cn: '永久 MIT', en: 'MIT forever' }, tone: 'yes' },
+          pro: MATRIX_PERPETUAL,
+        },
+        id: 'cancel',
+        label: { cn: '不续费时', en: 'If you cancel' },
+      },
+    ],
   },
   {
-    business: 'Annual ($4,990/yr, Beta rate)',
-    enterprise: 'Custom annual invoice (async)',
-    feature: 'Billing',
-    free: '$0 forever',
-    pro: 'Annual ($1,490/yr, Beta rate)',
+    id: 'blueprints',
+    label: { cn: '蓝图与工作流', en: 'Blueprints & workflows' },
+    rows: [
+      {
+        cells: {
+          business: MATRIX_BLUEPRINTS,
+          enterprise: MATRIX_BLUEPRINTS,
+          free: MATRIX_NO,
+          pro: MATRIX_BLUEPRINTS,
+        },
+        id: 'blueprints',
+        label: {
+          cn: `活体蓝图（Potion、Paper、${PRO_SLICE_COUNT} 个切片）`,
+          en: `Living blueprints (Potion, Paper, ${PRO_SLICE_COUNT} slices)`,
+        },
+      },
+      {
+        cells: {
+          business: MATRIX_EARLY,
+          enterprise: MATRIX_EARLY,
+          free: MATRIX_NO,
+          pro: {
+            ...MATRIX_EARLY,
+            note: {
+              cn: 'Cloudflare DO/D1、Expo EAS、Vercel',
+              en: 'Cloudflare DO/D1, Expo EAS, Vercel',
+            },
+          },
+        },
+        id: 'deploy',
+        label: {
+          cn: '自托管部署与升级技能',
+          en: 'Self-host deploy & upgrade skills',
+        },
+      },
+      {
+        cells: {
+          business: MATRIX_EARLY,
+          enterprise: MATRIX_EARLY,
+          free: MATRIX_NO,
+          pro: MATRIX_EARLY,
+        },
+        id: 'playwright',
+        label: {
+          cn: 'Playwright UI 与 IME 测试套件',
+          en: 'Playwright UI & IME suites',
+        },
+      },
+    ],
   },
   {
-    business: '1 org (unlimited devs & own apps)',
-    enterprise: 'Multi-entity & OEM redistribution',
-    feature: 'Org & app scope',
-    free: 'Unlimited',
-    pro: '1 org (unlimited devs & own apps)',
-  },
-  {
-    business: 'Zero customer PII',
-    enterprise: 'Zero customer PII',
-    feature: 'Hosting & customer data',
-    free: 'Self-hosted',
-    pro: 'Zero customer PII',
-  },
-  {
-    business: 'Included (early access)',
-    enterprise: 'Included + OEM rights',
-    feature: `Living blueprints (Potion, Paper, and ${PRO_SLICE_COUNT} @plate-pro/* slices)`,
-    free: 'No',
-    pro: 'Included (Potion live; slices early access)',
-  },
-  {
-    business: 'Included (early access)',
-    enterprise: 'Included',
-    feature: '1-command Cloudflare DO/Expo EAS/Vercel deploy & upgrade skills',
-    free: 'No',
-    pro: 'Included (early access)',
-  },
-  {
-    business: 'Included (early access)',
-    enterprise: 'Included',
-    feature: 'Self-hosted server redaction, agent sandboxes & audit modules',
-    free: 'No',
-    pro: 'No',
-  },
-  {
-    business: 'Included (early access)',
-    enterprise: 'Included + optional air-gapped CI',
-    feature: `plate verify CI formal counterexample engine & ${BUSINESS_CANARY_COUNT} security canaries`,
-    free: 'No',
-    pro: 'No',
-  },
-  {
-    business: 'Keep installed code (perpetual fallback)',
-    enterprise: 'Contract terms',
-    feature: 'If you do not renew',
-    free: 'MIT forever',
-    pro: 'Keep installed code (perpetual fallback)',
+    id: 'security',
+    label: { cn: '服务端安全与 CI', en: 'Server security & CI' },
+    rows: [
+      {
+        cells: {
+          business: MATRIX_EARLY,
+          enterprise: MATRIX_EARLY,
+          free: MATRIX_NO,
+          pro: MATRIX_NO,
+        },
+        id: 'redaction',
+        label: {
+          cn: '服务端脱敏、字段 ACL 与审计模块',
+          en: 'Server redaction, field ACLs & audit modules',
+        },
+      },
+      {
+        cells: {
+          business: MATRIX_EARLY,
+          enterprise: MATRIX_EARLY,
+          free: MATRIX_NO,
+          pro: MATRIX_NO,
+        },
+        id: 'agents',
+        label: { cn: '沙箱化 AI 智能体写入', en: 'Sandboxed AI agent writes' },
+      },
+      {
+        cells: {
+          business: MATRIX_EARLY,
+          enterprise: MATRIX_EARLY,
+          free: MATRIX_NO,
+          pro: MATRIX_NO,
+        },
+        id: 'verify',
+        label: {
+          cn: `plate verify CI 与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀`,
+          en: `plate verify CI & ${BUSINESS_CANARY_COUNT} security canaries`,
+        },
+      },
+      {
+        cells: {
+          business: MATRIX_NO,
+          enterprise: {
+            ...MATRIX_INCLUDED,
+            note: {
+              cn: 'OEM 与客户源码再分发、定制 DPA、安全问卷、可选离线 plate verify',
+              en: 'OEM & client redistribution, custom DPA, security questionnaires, optional air-gapped plate verify',
+            },
+          },
+          free: MATRIX_NO,
+          pro: MATRIX_NO,
+        },
+        id: 'oem',
+        label: {
+          cn: 'OEM 授权、DPA 与离线 CI',
+          en: 'OEM rights, DPA & air-gapped CI',
+        },
+      },
+    ],
   },
 ];
 

@@ -6,7 +6,9 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
+  ClockIcon,
   CopyIcon,
+  MinusIcon,
   ScaleIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -34,12 +36,15 @@ import {
   FOUNDING_PLUS_SUMMARY,
   getTierCheckoutHref,
   PLATE_SALES_EMAIL,
-  PRICING_COMPARISON_ROWS,
   PRICING_FAQ,
+  PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
   PRO_SLICE_GROUPS,
+  type PricingMatrixCell,
+  type PricingMatrixTone,
   type PricingTier,
+  type PricingTierId,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -63,7 +68,7 @@ const COPY = {
     canarySummary:
       '由 @plate-business/security-proof 与 plate verify CI 运行的必败信任边界检查。',
     canaryTitle: `${BUSINESS_CANARY_COUNT} 项确定性 Business 安全金丝雀`,
-    capability: '能力对比',
+    capability: '能力',
     catalogHeading: 'Pro 与 Business 包含内容',
     catalogSubtitle: '展开查看每个切片与每项安全检查。',
     checkoutCanceledBody:
@@ -74,6 +79,7 @@ const COPY = {
       '订阅已生效。请前往账户页生成组织 API 密钥并邀请团队 GitHub 成员。',
     checkoutSuccessTitle: '订阅成功',
     compareHeading: '方案对比',
+    compareLink: '对比 Plate 与 Tiptap、Lexical 及其他 6 款编辑器',
     copyIntakeButton: '复制 AI 采购评估提示词',
     copyIntakeCopied: '已复制提示词',
     dismissBanner: '关闭提示',
@@ -88,6 +94,12 @@ const COPY = {
     inspectCanaries: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全检查`,
     inspectSlices: `查看全部 ${PRO_SLICE_COUNT} 个切片`,
     legalHeading: '许可与法律',
+    legend: {
+      custom: '定制 / 说明',
+      early: '早期访问',
+      no: '不包含',
+      yes: '已包含 / 已上线',
+    },
     legalLinks: {
       businessDocs: 'Plate Business 文档',
       license: '商业许可',
@@ -145,6 +157,7 @@ const COPY = {
       'Your subscription is active. Open your account to mint org API keys and invite teammates.',
     checkoutSuccessTitle: 'Subscription active',
     compareHeading: 'Compare plans',
+    compareLink: 'Compare Plate vs. Tiptap, Lexical & 6 other editors',
     copyIntakeButton: 'Copy AI intake prompt',
     copyIntakeCopied: 'Copied intake prompt',
     dismissBanner: 'Dismiss notice',
@@ -160,6 +173,12 @@ const COPY = {
     inspectCanaries: `Inspect all ${BUSINESS_CANARY_COUNT} canaries`,
     inspectSlices: `Inspect all ${PRO_SLICE_COUNT} slices`,
     legalHeading: 'License and legal',
+    legend: {
+      custom: 'Custom / info',
+      early: 'Early access',
+      no: 'Not included',
+      yes: 'Included / live',
+    },
     legalLinks: {
       businessDocs: 'Plate Business docs',
       license: 'Commercial License',
@@ -198,6 +217,109 @@ const COPY = {
     trustHeading: 'Three failure modes you should not vibe-code from scratch',
   },
 } as const;
+
+const EMERALD_PILL =
+  'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400';
+
+const EMERALD_CHECK = 'text-emerald-600 dark:text-emerald-400';
+
+const PRO_TINT =
+  'bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 dark:from-emerald-950/50 dark:to-emerald-950/50';
+
+const TIER_BADGE: Record<PricingTierId, string> = {
+  business:
+    'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  enterprise: 'border-border bg-transparent text-foreground/80',
+  free: 'border-border bg-transparent text-foreground/80',
+  pro: 'border-emerald-500/30 bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950',
+};
+
+const TONE_PILL: Record<Exclude<PricingMatrixTone, 'no'>, string> = {
+  custom: 'border-border bg-background/60 text-foreground',
+  early:
+    'border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-400',
+  yes: EMERALD_PILL,
+};
+
+const TONE_ICON = {
+  custom: null,
+  early: ClockIcon,
+  yes: CheckIcon,
+} as const;
+
+const LEGEND_TONES = ['yes', 'early', 'custom', 'no'] as const;
+
+function MatrixPill({
+  cell,
+  locale,
+}: {
+  cell: PricingMatrixCell;
+  locale: PricingLocale;
+}) {
+  const t = COPY[locale];
+
+  if (cell.tone === 'no') {
+    return (
+      <span
+        className="relative inline-flex text-muted-foreground/50"
+        title={t.legend.no}
+      >
+        <MinusIcon aria-hidden className="size-4" />
+        <span className="sr-only">{t.legend.no}</span>
+      </span>
+    );
+  }
+
+  const Icon = TONE_ICON[cell.tone];
+  const note = cell.note?.[locale];
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap tabular-nums',
+        TONE_PILL[cell.tone],
+        note &&
+          'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
+      )}
+      title={note}
+    >
+      {Icon && (
+        <Icon aria-hidden className="size-3 shrink-0" strokeWidth={2.5} />
+      )}
+      {cell.label?.[locale] ?? t.legend[cell.tone]}
+    </span>
+  );
+}
+
+function MatrixLegend({ locale }: { locale: PricingLocale }) {
+  const t = COPY[locale];
+
+  return (
+    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+      {LEGEND_TONES.map((tone) => {
+        const Icon = tone === 'no' ? MinusIcon : TONE_ICON[tone];
+
+        return (
+          <li key={tone} className="inline-flex items-center gap-1.5">
+            <span
+              className={cn(
+                'inline-flex size-4 items-center justify-center rounded-full border',
+                tone === 'no'
+                  ? 'border-border text-muted-foreground/60'
+                  : TONE_PILL[tone]
+              )}
+            >
+              {Icon && (
+                <Icon aria-hidden className="size-2.5" strokeWidth={3} />
+              )}
+            </span>
+            {t.legend[tone]}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function formatTierHeadlinePrice(
   tier: PricingTier,
@@ -307,7 +429,12 @@ function CatalogTrigger({
     <AccordionTrigger className="items-center gap-4 rounded-none px-5 py-4 hover:no-underline">
       <span className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-baseline lg:gap-3">
         <span className="flex items-center gap-2.5">
-          <span className="inline-flex h-5 min-w-7 items-center justify-center rounded-md border bg-muted px-1.5 font-mono text-xs text-foreground tabular-nums">
+          <span
+            className={cn(
+              'inline-flex h-5 min-w-7 items-center justify-center rounded-md border px-1.5 font-mono text-xs font-medium tabular-nums',
+              EMERALD_PILL
+            )}
+          >
             {count}
           </span>
           <span className="text-base font-semibold text-foreground">
@@ -405,7 +532,7 @@ export function PricingPageClient({
             const secondaryClassName = cn(
               'w-full text-foreground shadow-none',
               isHighlighted &&
-                'hover:bg-background/70 dark:hover:bg-background/40'
+                'hover:bg-emerald-500/10 dark:hover:bg-emerald-500/10'
             );
 
             return (
@@ -413,7 +540,9 @@ export function PricingPageClient({
                 key={tier.id}
                 className={cn(
                   'row-span-6 grid grid-rows-subgrid gap-0 p-5',
-                  isHighlighted ? 'bg-muted' : 'bg-card'
+                  isHighlighted
+                    ? 'bg-card bg-linear-to-b from-emerald-50/85 to-emerald-50/40 dark:from-emerald-950/45 dark:to-emerald-950/20'
+                    : 'bg-card'
                 )}
                 data-pricing-tier={tier.id}
               >
@@ -423,9 +552,9 @@ export function PricingPageClient({
                     <Badge
                       className={cn(
                         'shrink-0 rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
-                        !isHighlighted && 'text-muted-foreground'
+                        TIER_BADGE[tier.id]
                       )}
-                      variant={isHighlighted ? 'default' : 'outline'}
+                      variant="outline"
                     >
                       {tier.badge}
                     </Badge>
@@ -455,7 +584,11 @@ export function PricingPageClient({
                 <div className="mt-4 flex flex-col gap-1">
                   <Button
                     asChild
-                    className="w-full shadow-none"
+                    className={cn(
+                      'w-full shadow-none',
+                      isHighlighted &&
+                        'bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400'
+                    )}
                     variant={isHighlighted ? 'default' : 'outline'}
                   >
                     {isInternalHref ? (
@@ -534,7 +667,12 @@ export function PricingPageClient({
                         key={highlight}
                         className="flex items-start gap-2 leading-5 text-foreground/90"
                       >
-                        <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <CheckIcon
+                          className={cn(
+                            'mt-0.5 size-4 shrink-0',
+                            EMERALD_CHECK
+                          )}
+                        />
                         <span>{highlight}</span>
                       </li>
                     ))}
@@ -566,7 +704,7 @@ export function PricingPageClient({
         <ul className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-muted-foreground">
           {t.terms.map((term) => (
             <li key={term} className="flex items-center gap-1.5">
-              <CheckIcon className="size-3.5 shrink-0 text-foreground" />
+              <CheckIcon className={cn('size-3.5 shrink-0', EMERALD_CHECK)} />
               <span>{term}</span>
             </li>
           ))}
@@ -736,7 +874,9 @@ export function PricingPageClient({
               <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm text-muted-foreground sm:grid-cols-2">
                 {FOUNDING_PLUS_SUMMARY.rules.map((rule) => (
                   <li key={rule} className="flex items-start gap-2">
-                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
+                    <CheckIcon
+                      className={cn('mt-0.5 size-4 shrink-0', EMERALD_CHECK)}
+                    />
                     <span>{rule}</span>
                   </li>
                 ))}
@@ -804,82 +944,173 @@ export function PricingPageClient({
             </Button>
           </div>
 
-          {AGENT_RISK_MODES.map((risk, index) => {
+          {AGENT_RISK_MODES.map((risk) => {
             const [headline, ...rest] = risk.split(': ');
+            const rawDetail = rest.join(': ');
+            const detail =
+              rawDetail.length > 0
+                ? `${rawDetail[0].toUpperCase()}${rawDetail.slice(1)}`
+                : rawDetail;
 
             return (
               <div
                 key={headline}
-                className="flex flex-col rounded-xl border bg-card p-5 text-sm"
+                className="flex flex-col overflow-hidden rounded-xl border bg-card"
               >
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  0{index + 1}
-                </span>
-                <h3 className="mt-2 font-semibold text-foreground">
-                  {headline}
-                </h3>
-                <p className="mt-2 leading-relaxed text-muted-foreground">
-                  {rest.join(': ')}
-                </p>
+                <div className="flex items-start gap-2 border-b border-dashed bg-muted/30 px-4 py-3">
+                  <XIcon
+                    aria-hidden
+                    className="mt-0.5 size-3.5 shrink-0 text-rose-500/80"
+                    strokeWidth={2.5}
+                  />
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {headline}
+                  </h3>
+                </div>
+                <div className="flex flex-1 items-start gap-2 px-4 py-3.5">
+                  <span
+                    className={cn(
+                      'mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border',
+                      EMERALD_PILL
+                    )}
+                  >
+                    <CheckIcon
+                      aria-hidden
+                      className="size-2.5"
+                      strokeWidth={3}
+                    />
+                  </span>
+                  <p className="text-sm leading-relaxed text-foreground/90">
+                    {detail}
+                  </p>
+                </div>
               </div>
             );
           })}
         </section>
 
         <section aria-labelledby="compare-heading" className="mt-16">
-          <h2
-            className="text-2xl font-semibold tracking-tight"
-            id="compare-heading"
-          >
-            {t.compareHeading}
-          </h2>
-          <div className="mt-5 overflow-x-auto rounded-xl border">
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <h2
+              className="text-2xl font-semibold tracking-tight"
+              id="compare-heading"
+            >
+              {t.compareHeading}
+            </h2>
+            <Link
+              className="inline-flex items-center gap-1 self-start text-sm font-medium text-emerald-700 underline-offset-4 hover:underline sm:self-auto dark:text-emerald-400"
+              href={hrefWithLocale('/docs/comparison', locale)}
+            >
+              {t.compareLink}
+              <ArrowRightIcon aria-hidden className="size-3.5" />
+            </Link>
+          </div>
+          <div className="mt-4">
+            <MatrixLegend locale={locale} />
+          </div>
+          <div className="relative mt-3 overflow-x-auto rounded-xl border bg-card [--cap-w:136px] md:[--cap-w:240px]">
+            <table className="w-full border-separate border-spacing-0 text-left text-sm">
               <thead>
-                <tr className="border-b bg-muted/40">
-                  <th className="w-1/4 px-4 py-3 font-medium">
+                <tr>
+                  <th
+                    className="sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-b bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:shadow-none"
+                    scope="col"
+                  >
                     {t.capability}
                   </th>
-                  <th className="px-4 py-3 font-medium">Free</th>
-                  <th className="px-4 py-3 font-medium">
-                    Pro{' '}
-                    <span className="font-normal text-muted-foreground">
-                      $1,490/yr
-                    </span>
-                  </th>
-                  <th className="px-4 py-3 font-medium">
-                    Business{' '}
-                    <span className="font-normal text-muted-foreground">
-                      $4,990/yr
-                    </span>
-                  </th>
-                  <th className="px-4 py-3 font-medium">Enterprise</th>
+                  {PRICING_TIERS.map((tier) => {
+                    const price = formatTierHeadlinePrice(tier, t);
+                    const isPro = tier.id === 'pro';
+
+                    return (
+                      <th
+                        key={tier.id}
+                        aria-label={`${tier.name} ${price.primary}${price.unit ?? ''}`}
+                        className={cn(
+                          'min-w-[104px] border-b px-2 py-2.5 text-center',
+                          isPro &&
+                            cn('border-x border-x-emerald-500/30', PRO_TINT)
+                        )}
+                        scope="col"
+                      >
+                        <span className="flex flex-col items-center gap-1">
+                          <span
+                            className={cn(
+                              'text-xs font-semibold whitespace-nowrap text-foreground',
+                              isPro &&
+                                'inline-flex items-center rounded-md bg-emerald-600 px-2 py-0.5 text-white dark:bg-emerald-500 dark:text-emerald-950'
+                            )}
+                          >
+                            {tier.name}
+                          </span>
+                          <span className="text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums">
+                            {price.primary}
+                            {price.unit}
+                          </span>
+                        </span>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
-              <tbody>
-                {PRICING_COMPARISON_ROWS.map((row) => (
-                  <tr
-                    key={row.feature}
-                    className="border-b align-top last:border-b-0 even:bg-muted/20"
-                  >
-                    <td className="px-4 py-3 font-medium text-foreground">
-                      {row.feature}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.free}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.pro}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.business}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.enterprise}
-                    </td>
+              {PRICING_MATRIX_GROUPS.map((group) => (
+                <tbody key={group.id}>
+                  <tr>
+                    <th
+                      className="border-b bg-muted/50 p-0 text-left"
+                      colSpan={PRICING_TIERS.length + 1}
+                      scope="colgroup"
+                    >
+                      <span className="sticky left-0 inline-block px-3 py-1.5 font-mono text-xs font-medium tracking-wider whitespace-nowrap text-muted-foreground uppercase">
+                        {group.label[locale]}
+                      </span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
+                  {group.rows.map((row, index) => {
+                    const last = index === group.rows.length - 1;
+
+                    return (
+                      <tr key={row.id}>
+                        <th
+                          className={cn(
+                            'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:shadow-none',
+                            !last && 'border-b border-border/60'
+                          )}
+                          scope="row"
+                        >
+                          {row.label[locale]}
+                        </th>
+                        {PRICING_TIERS.map((tier) => {
+                          const isPro = tier.id === 'pro';
+
+                          return (
+                            <td
+                              key={tier.id}
+                              className={cn(
+                                'px-2 py-2 text-center',
+                                isPro &&
+                                  cn(
+                                    'border-x border-x-emerald-500/30',
+                                    PRO_TINT
+                                  ),
+                                !last &&
+                                  (isPro
+                                    ? 'border-b border-b-emerald-500/15'
+                                    : 'border-b border-border/60')
+                              )}
+                            >
+                              <MatrixPill
+                                cell={row.cells[tier.id]}
+                                locale={locale}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              ))}
             </table>
           </div>
         </section>
