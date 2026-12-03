@@ -57,6 +57,7 @@ export const leftWithNoGridPart = <N extends object>(
 
 /** @internal */
 export type GridRoles = Readonly<{
+  columnSizesKeyOf: (node: object) => string | null;
   holdsParts: (node: object) => boolean;
   isPart: (node: object) => boolean;
   roleOf: (node: object) => 'cell' | 'grid' | 'row' | null;
@@ -82,6 +83,7 @@ export const gridRolesOf = (schema: CompiledEditorSchema): GridRoles => {
     const roleOf = (node: object) => gridOf(node)?.role ?? null;
 
     roles = {
+      columnSizesKeyOf: (node) => gridOf(node)?.columnSizes?.key ?? null,
       holdsParts: (node) => {
         const role = roleOf(node);
 

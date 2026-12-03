@@ -416,15 +416,18 @@ const hasGridChangeConflict = (
 
   if (struck(table, marks) && now.size > 0) return true;
 
+  const columnSizesKey = gridRoles.columnSizesKeyOf(table);
   const widthChanges = new Set<string>();
 
-  for (const mark of marks(table)) {
-    if (
-      !own.has(mark.change) &&
-      mark.kind === 'format' &&
-      mark.key === 'columnWidths'
-    ) {
-      widthChanges.add(mark.change);
+  if (columnSizesKey !== null) {
+    for (const mark of marks(table)) {
+      if (
+        !own.has(mark.change) &&
+        mark.kind === 'format' &&
+        mark.key === columnSizesKey
+      ) {
+        widthChanges.add(mark.change);
+      }
     }
   }
   if (widthChanges.size > 1) return true;
@@ -460,6 +463,8 @@ const hasGridChangeConflict = (
       for (const change of cellStructural) columnStructuralChanges.add(change);
     }
   }
+
+  if (columnStructuralChanges.size > 1) return true;
 
   if (widthChanges.size > 0) {
     for (const change of columnStructuralChanges) {
