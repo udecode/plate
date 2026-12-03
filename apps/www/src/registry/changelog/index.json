@@ -77,6 +77,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-artifact-fork-remix-demo",
+      "href": "/registry/changelog/2026-12-03-artifact-fork-remix-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Artifact Fork Remix version scrubber component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["artifact-fork-remix", "artifact-fork-remix-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-blackout-redaction-demo",
       "href": "/registry/changelog/2026-12-03-blackout-redaction-demo.json",
       "status": "draft",

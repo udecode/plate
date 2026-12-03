@@ -901,6 +901,31 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.',
+    files: [
+      {
+        path: 'components/editor/artifact-fork-remix-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/artifact-fork-remix.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/diff', title: 'Diff' },
+        { route: '/docs/suggestion', title: 'Suggestion' },
+      ],
+      examples: ['artifact-fork-remix-demo'],
+      label: 'New',
+    },
+    name: 'artifact-fork-remix',
+    title: 'Artifact Fork & Remix',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

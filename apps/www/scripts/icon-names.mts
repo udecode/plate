@@ -339,6 +339,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiPokerDiamondsLine',
     tabler: 'IconSquareRotated',
   },
+  Diff: {
+    hugeicons: 'GitCompareIcon',
+    lucide: 'Diff',
+    phosphor: 'GitDiffIcon',
+    remixicon: 'RiGitPullRequestLine',
+    tabler: 'IconFileDiff',
+  },
   Download: {
     hugeicons: 'DownloadIcon',
     lucide: 'DownloadIcon',
@@ -947,6 +954,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'SquareSplitHorizontalIcon',
     remixicon: 'RiSplitCellsHorizontal',
     tabler: 'IconLayoutColumns',
+  },
+  Star: {
+    hugeicons: 'StarIcon',
+    lucide: 'Star',
+    phosphor: 'StarIcon',
+    remixicon: 'RiStarLine',
+    tabler: 'IconStar',
   },
   StickyNote: {
     hugeicons: 'StickyNote03Icon',

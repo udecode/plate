@@ -25,6 +25,8 @@
     ],
     "agent-composer": ["2026-12-03-agent-composer"],
     "agent-composer-demo": ["2026-12-03-agent-composer"],
+    "artifact-fork-remix": ["2026-12-03-artifact-fork-remix-demo"],
+    "artifact-fork-remix-demo": ["2026-12-03-artifact-fork-remix-demo"],
     "blackout-redaction": ["2026-12-03-blackout-redaction-demo"],
     "blackout-redaction-demo": ["2026-12-03-blackout-redaction-demo"],
     "block-placeholder": [

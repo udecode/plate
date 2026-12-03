@@ -1779,6 +1779,56 @@
       "type": "registry:component"
     },
     {
+      "name": "artifact-fork-remix",
+      "title": "Artifact Fork & Remix",
+      "description": "Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/bubble.json",
+        "https://platejs.org/r/message.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "input",
+        "popover",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/artifact-fork-remix-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-fork-remix-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/artifact-fork-remix.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-fork-remix.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/diff",
+            "title": "Diff"
+          },
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "artifact-fork-remix-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "voice-suggestions",
       "title": "Voice Suggestions",
       "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",

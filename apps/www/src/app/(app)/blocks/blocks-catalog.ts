@@ -258,6 +258,13 @@ const VIRAL_BLOCKS = [
     slug: 'card-studio-demo',
     title: 'Physical Card Studio',
   },
+  {
+    description:
+      'Scrub, bookmark and diff an AI artifact, share a redacted link, and remix any version in one click.',
+    docHref: '/docs/diff',
+    slug: 'artifact-fork-remix-demo',
+    title: 'Artifact Fork & Remix',
+  },
 ].map((block): Block => ({ ...block, category: 'viral', tier: 'MIT' }));
 
 export const BLOCKS = [...SLICE_BLOCKS, ...VIRAL_BLOCKS];

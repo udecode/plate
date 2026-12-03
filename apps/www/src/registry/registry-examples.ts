@@ -1103,6 +1103,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.',
+      files: [
+        {
+          path: 'examples/artifact-fork-remix-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/diff',
+            title: 'Diff',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestion',
+          },
+        ],
+      },
+      name: 'artifact-fork-remix-demo',
+      title: 'Artifact fork & remix',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

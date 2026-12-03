@@ -1,5 +1,5 @@
 {
-  "generation": "4a9d2c184320df7641cf64d53cea97047c59c74913f7d33a346cba80083fdeb6",
+  "generation": "e9d912330f6baaf4db438c24c027d4b105378319e527aa40da30fb75beed2c45",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1815,6 +1815,57 @@
             "popover",
             "separator",
             "textarea"
+          ]
+        },
+        {
+          "description": "Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.",
+          "files": [
+            {
+              "path": "components/editor/artifact-fork-remix-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/artifact-fork-remix-engine.ts"
+            },
+            {
+              "path": "components/editor/artifact-fork-remix.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/artifact-fork-remix.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "artifact-fork-remix-demo"
+            ],
+            "label": "New"
+          },
+          "name": "artifact-fork-remix",
+          "title": "Artifact Fork & Remix",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/bubble",
+            "@plate/message",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button",
+            "input",
+            "popover",
+            "switch"
           ]
         },
         {
@@ -9609,6 +9660,35 @@
           ]
         },
         {
+          "description": "Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.",
+          "files": [
+            {
+              "path": "examples/artifact-fork-remix-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "registry": false
+          },
+          "name": "artifact-fork-remix-demo",
+          "title": "Artifact fork & remix",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/artifact-fork-remix"
+          ]
+        },
+        {
           "description": "A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.",
           "files": [
             {
@@ -14057,6 +14137,57 @@
             "popover",
             "separator",
             "textarea"
+          ]
+        },
+        {
+          "description": "Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.",
+          "files": [
+            {
+              "path": "components/editor/artifact-fork-remix-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/artifact-fork-remix-engine.ts"
+            },
+            {
+              "path": "components/editor/artifact-fork-remix.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/artifact-fork-remix.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "artifact-fork-remix-demo"
+            ],
+            "label": "New"
+          },
+          "name": "artifact-fork-remix",
+          "title": "Artifact Fork & Remix",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/bubble",
+            "@plate/message",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button",
+            "input",
+            "popover",
+            "switch"
           ]
         },
         {
@@ -21846,6 +21977,35 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/card-studio"
+          ]
+        },
+        {
+          "description": "Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.",
+          "files": [
+            {
+              "path": "examples/artifact-fork-remix-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "registry": false
+          },
+          "name": "artifact-fork-remix-demo",
+          "title": "Artifact fork & remix",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/artifact-fork-remix"
           ]
         },
         {

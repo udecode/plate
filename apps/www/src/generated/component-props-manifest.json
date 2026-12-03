@@ -1288,6 +1288,44 @@
         ]
       }
     ],
+    "artifact-fork-remix": [
+      {
+        "name": "ArtifactForkRemixWorkspace",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-fork-remix.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-fork-canvas",
+              "artifact-fork-card",
+              "artifact-fork-chat",
+              "artifact-fork-composer",
+              "artifact-fork-diff-ribbon",
+              "artifact-fork-event",
+              "artifact-fork-lineage",
+              "artifact-fork-redaction",
+              "artifact-fork-remix",
+              "artifact-fork-save",
+              "artifact-fork-scrubber",
+              "artifact-fork-share",
+              "artifact-fork-status",
+              "artifact-fork-toolbar"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Chat beside a shared Plate artifact with a version scrubber, bookmarks, tracked word diffs between any two revisions, a redacted `#fork=` share link, and one-click remix into a viewer-local editable copy."
+      }
+    ],
     "blackout-redaction": [
       {
         "name": "BlackoutClientView",
