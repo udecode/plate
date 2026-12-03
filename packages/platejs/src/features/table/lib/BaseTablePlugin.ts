@@ -65,6 +65,7 @@ import {
   isAuthoredPreviewView,
   isAuthoredProposeActive,
   planTableColumnMove,
+  planTableColumnSort,
   planTableRowMove,
   resolveDirectTableTarget,
   type TableReadState,
@@ -115,9 +116,13 @@ import {
   resetImportedTableCellSpans,
 } from './internal/tableCellHtml';
 import {
+  extractTableTextGrid,
   parseImplicitTabSeparatedTable,
   parseTabSeparated,
+  serializeCsv,
+  serializeMarkdownTable,
   serializePlainTable,
+  serializeTabSeparated,
 } from './internal/tabularText';
 import {
   computeEqualColumnWidths,
@@ -134,20 +139,29 @@ import type {
   TableAxisInsertOptions,
   TableAxisMoveOptions,
   TableBorderStates,
+  TableBorderStyle,
   TableBorderTarget,
   TableCellBackgroundOptions,
   TableCellBorder,
   TableCellBorders,
   TableCellInfo,
   TableCellReadOptions,
+  TableCellVerticalAlign,
+  TableCellVerticalAlignOptions,
   TableCreateOptions,
+  TableDensity,
   TableDistributeColumnsOptions,
   TableHeaderOptions,
+  TableLayout,
   TableNodeTarget,
   TableResizeOptions,
   TableResizeTarget,
   TableSelectOptions,
+  TableSerializeOptions,
   TableSetBordersOptions,
+  TableSortColumnOptions,
+  TableSortColumnTargetOptions,
+  TableStyleOptions,
   TableTargetOptions,
   TableToggleBordersOptions,
   TableToggleHeaderOptions,
@@ -220,6 +234,37 @@ const parsePositiveHtmlCssNumber = (value: string | null | undefined) => {
   return parsed !== undefined && parsed > 0 ? parsed : undefined;
 };
 
+const TABLE_CELL_VERTICAL_ALIGNS = ['top', 'middle', 'bottom'] as const;
+const TABLE_BORDER_STYLES = ['grid', 'horizontal', 'none'] as const;
+const TABLE_DENSITIES = ['comfortable', 'compact'] as const;
+const TABLE_LAYOUTS = ['default', 'wide', 'full'] as const;
+
+const isTableCellVerticalAlign = (
+  value: unknown
+): value is TableCellVerticalAlign =>
+  value === 'top' || value === 'middle' || value === 'bottom';
+
+const isTableBorderStyle = (value: unknown): value is TableBorderStyle =>
+  value === 'grid' || value === 'horizontal' || value === 'none';
+
+const isTableDensity = (value: unknown): value is TableDensity =>
+  value === 'comfortable' || value === 'compact';
+
+const isTableLayout = (value: unknown): value is TableLayout =>
+  value === 'default' || value === 'wide' || value === 'full';
+
+const defaultBorderWidthForStyle = (
+  borderStyle: TableBorderStyle | undefined,
+  direction: BorderDirection
+): number => {
+  if (borderStyle === 'none') return 0;
+  if (borderStyle === 'horizontal') {
+    return direction === 'top' || direction === 'bottom' ? 1 : 0;
+  }
+
+  return 1;
+};
+
 const MAX_MERGED_EMPTY_CELLS = 100_000;
 
 export const BaseTableCellPlugin = definePlugin(PLUGINS.tableCell, {
@@ -241,6 +286,10 @@ export const BaseTableCellPlugin = definePlugin(PLUGINS.tableCell, {
         rowSpan: property.number({
           validate: isPositiveSafeInteger,
           validationVersion: 1,
+        }),
+        verticalAlign: property.enum(TABLE_CELL_VERTICAL_ALIGNS, {
+          default: 'top',
+          omitDefault: true,
         }),
       },
       blockContent: false,
@@ -266,7 +315,8 @@ export const BaseTableCellPlugin = definePlugin(PLUGINS.tableCell, {
             'borders',
             'colSpan',
             'header',
-            'rowSpan'
+            'rowSpan',
+            'verticalAlign'
           );
 
           return {
@@ -549,11 +599,26 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
     element: {
       content: schema.content.element(BaseTableRowPlugin, { min: 1 }),
       properties: {
+        borderStyle: property.enum(TABLE_BORDER_STYLES, {
+          default: 'grid',
+          omitDefault: true,
+        }),
         columnWidths: property.json({
           validate: isTableColumnSizes,
           validationVersion: 1,
         }),
+        density: property.enum(TABLE_DENSITIES, {
+          default: 'comfortable',
+          omitDefault: true,
+        }),
+        layout: property.enum(TABLE_LAYOUTS, {
+          default: 'default',
+          omitDefault: true,
+        }),
         marginLeft: property.number(),
+        stickyColumn: property.boolean({ default: false, omitDefault: true }),
+        stickyHeader: property.boolean({ default: false, omitDefault: true }),
+        striped: property.boolean({ default: false, omitDefault: true }),
       },
       structure: { columnSizes: 'columnWidths', kind: 'grid', role: 'grid' },
     },
@@ -658,6 +723,14 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                   : 1;
               const borders = toDocxCellBorders(cellChild.borders);
 
+              const docxVerticalAlign =
+                cellChild.verticalAlign === 'middle'
+                  ? ('center' as const)
+                  : cellChild.verticalAlign === 'bottom' ||
+                      cellChild.verticalAlign === 'top'
+                    ? cellChild.verticalAlign
+                    : undefined;
+
               cells.push({
                 ...(typeof cellChild.backgroundColor === 'string' &&
                 cellChild.backgroundColor.trim()
@@ -668,6 +741,9 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                 ...(colSpan > 1 ? { colSpan } : {}),
                 ...(cellChild.header === true ? { header: true } : {}),
                 ...(rowSpan > 1 ? { rowSpan } : {}),
+                ...(docxVerticalAlign
+                  ? { verticalAlign: docxVerticalAlign }
+                  : {}),
               });
             }
 
@@ -725,7 +801,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
           ),
       },
       html: {
-        decode: ({ element }) => {
+        decode: ({ element, preserve }) => {
           resetImportedTableCellSpans(element as HTMLTableElement);
 
           const colgroupColumns = Array.from(
@@ -1005,17 +1081,90 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
             ? widths.map((width) => width ?? null)
             : undefined;
           const marginLeft = parseHtmlCssNumber(element.style.marginLeft);
+          const rawBorderStyle = element.getAttribute(
+            'data-editor-html-border-style'
+          );
+          const borderStyle = isTableBorderStyle(rawBorderStyle)
+            ? (preserve('data-editor-html-border-style'),
+              rawBorderStyle === 'grid' ? undefined : rawBorderStyle)
+            : undefined;
+          const rawDensity = element.getAttribute('data-editor-html-density');
+          const density = isTableDensity(rawDensity)
+            ? (preserve('data-editor-html-density'),
+              rawDensity === 'comfortable' ? undefined : rawDensity)
+            : undefined;
+          const rawLayout = element.getAttribute('data-editor-html-layout');
+          const layout = isTableLayout(rawLayout)
+            ? (preserve('data-editor-html-layout'),
+              rawLayout === 'default' ? undefined : rawLayout)
+            : undefined;
+          const readHtmlBoolean = (attrName: string) => {
+            const raw = element.getAttribute(attrName);
+
+            if (raw === 'true') {
+              preserve(attrName);
+
+              return true;
+            }
+            if (raw === 'false') {
+              preserve(attrName);
+            }
+
+            return undefined;
+          };
+          const striped = readHtmlBoolean('data-editor-html-striped');
+          const stickyHeader = readHtmlBoolean(
+            'data-editor-html-sticky-header'
+          );
+          const stickyColumn = readHtmlBoolean(
+            'data-editor-html-sticky-column'
+          );
 
           return {
+            ...(borderStyle ? { borderStyle } : {}),
             ...(columnWidths === undefined ? {} : { columnWidths }),
+            ...(density ? { density } : {}),
+            ...(layout ? { layout } : {}),
             ...(marginLeft === undefined ? {} : { marginLeft }),
+            ...(stickyColumn ? { stickyColumn } : {}),
+            ...(stickyHeader ? { stickyHeader } : {}),
+            ...(striped ? { striped } : {}),
           };
         },
         encode: ({ content, node, preserve }) => {
           // Without a `colgroup`, a table has no column widths.
-          preserve('columnWidths', 'marginLeft');
+          preserve(
+            'borderStyle',
+            'columnWidths',
+            'density',
+            'layout',
+            'marginLeft',
+            'stickyColumn',
+            'stickyHeader',
+            'striped'
+          );
+
+          const attributes = {
+            ...(node.borderStyle && node.borderStyle !== 'grid'
+              ? { 'data-editor-html-border-style': node.borderStyle }
+              : {}),
+            ...(node.density && node.density !== 'comfortable'
+              ? { 'data-editor-html-density': node.density }
+              : {}),
+            ...(node.layout && node.layout !== 'default'
+              ? { 'data-editor-html-layout': node.layout }
+              : {}),
+            ...(node.stickyColumn
+              ? { 'data-editor-html-sticky-column': 'true' }
+              : {}),
+            ...(node.stickyHeader
+              ? { 'data-editor-html-sticky-header': 'true' }
+              : {}),
+            ...(node.striped ? { 'data-editor-html-striped': 'true' } : {}),
+          };
 
           return {
+            ...(Object.keys(attributes).length > 0 ? { attributes } : {}),
             children: [
               ...(node.columnWidths && node.columnWidths.length > 0
                 ? [
@@ -1614,11 +1763,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         return anchor ? cellInfo(context, anchor, state.view.root()) : null;
       };
       const resolvedBorder = (
-        border: TableCellBorder | undefined
+        border: TableCellBorder | undefined,
+        borderStyle: TableBorderStyle | undefined,
+        direction: BorderDirection
       ): Required<TableCellBorder> => ({
         color: border?.color ?? 'currentColor',
         style: border?.style ?? 'solid',
-        width: border?.width ?? 1,
+        width:
+          border?.width ?? defaultBorderWidthForStyle(borderStyle, direction),
       });
       const cellInfo = (
         context: TableContext,
@@ -1657,17 +1809,42 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 : 0),
             0
           );
+        const tableBorderStyle = isTableBorderStyle(context.table.borderStyle)
+          ? context.table.borderStyle
+          : undefined;
         const firstRow = anchor.row === 0;
         const firstColumn = anchor.col === 0;
 
         return Object.freeze({
           borders: Object.freeze({
-            bottom: resolvedBorder(cell.borders?.bottom),
+            bottom: resolvedBorder(
+              cell.borders?.bottom,
+              tableBorderStyle,
+              'bottom'
+            ),
             ...(firstColumn
-              ? { left: resolvedBorder(cell.borders?.left) }
+              ? {
+                  left: resolvedBorder(
+                    cell.borders?.left,
+                    tableBorderStyle,
+                    'left'
+                  ),
+                }
               : {}),
-            right: resolvedBorder(cell.borders?.right),
-            ...(firstRow ? { top: resolvedBorder(cell.borders?.top) } : {}),
+            right: resolvedBorder(
+              cell.borders?.right,
+              tableBorderStyle,
+              'right'
+            ),
+            ...(firstRow
+              ? {
+                  top: resolvedBorder(
+                    cell.borders?.top,
+                    tableBorderStyle,
+                    'top'
+                  ),
+                }
+              : {}),
           }),
           col: anchor.col,
           colSpan: anchor.colSpan,
@@ -1683,6 +1860,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         anchor: TableGridAnchor,
         direction: BorderDirection
       ) => {
+        const borderStyle = isTableBorderStyle(view.table.borderStyle)
+          ? view.table.borderStyle
+          : undefined;
+
         if (direction === 'top' && anchor.row > 0) {
           const above = getTableSelectionNeighbor(
             view.context,
@@ -1691,16 +1872,25 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           );
           const entry = above && view.context.entryAt(above.row, above.col);
 
-          return (entry?.[0].borders?.bottom?.width ?? 1) > 0;
+          return (
+            (entry?.[0].borders?.bottom?.width ??
+              defaultBorderWidthForStyle(borderStyle, 'bottom')) > 0
+          );
         }
         if (direction === 'left' && anchor.col > 0) {
           const left = getTableSelectionNeighbor(view.context, anchor, 'left');
           const entry = left && view.context.entryAt(left.row, left.col);
 
-          return (entry?.[0].borders?.right?.width ?? 1) > 0;
+          return (
+            (entry?.[0].borders?.right?.width ??
+              defaultBorderWidthForStyle(borderStyle, 'right')) > 0
+          );
         }
 
-        return (anchor.cell.borders?.[direction]?.width ?? 1) > 0;
+        return (
+          (anchor.cell.borders?.[direction]?.width ??
+            defaultBorderWidthForStyle(borderStyle, direction)) > 0
+        );
       };
       const mixed = (values: readonly boolean[]) =>
         values.every(Boolean)
@@ -1829,10 +2019,70 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             state,
             options
           ) !== null,
+        canSortColumn: (options: TableSortColumnTargetOptions = {}) =>
+          planTableColumnSort(
+            viewEditor,
+            getTableSchemaTypes(editor, type),
+            state,
+            options
+          ) !== null,
         selection: (options: TableTargetOptions = {}) => {
           const view = selectionView(options);
 
           return view ? toPublicTableSelection(view) : null;
+        },
+        serialize: ({ at, format }: TableSerializeOptions): string | null => {
+          if (format !== 'csv' && format !== 'markdown' && format !== 'tsv') {
+            throw new TypeError(
+              "Table serialize format must be 'csv', 'markdown', or 'tsv'."
+            );
+          }
+
+          let targetTable: Element | null = null;
+          let targetBounds: TableSelectionView['bounds'] | undefined;
+
+          if (at !== undefined && !SelectionApi.isNode(at)) {
+            const direct = state.nodes.get(at, { match: ElementApi.isElement });
+
+            if (direct?.[0].type === type) {
+              targetTable = direct[0];
+            } else {
+              const view = selectionView({ at });
+
+              if (!view) return null;
+              if (
+                view.anchors.length > 1 &&
+                !isRectangularTableSelection(view)
+              ) {
+                return null;
+              }
+              targetTable = view.table;
+              targetBounds = view.bounds;
+            }
+          } else {
+            const view = selectionView({ at });
+
+            if (!view) return null;
+            if (view.anchors.length > 1) {
+              if (!isRectangularTableSelection(view)) return null;
+              targetTable = view.table;
+              targetBounds = view.bounds;
+            } else {
+              targetTable = view.table;
+            }
+          }
+
+          const rows = extractTableTextGrid(
+            targetTable,
+            state.nodes.isContent,
+            targetBounds
+          );
+
+          if (rows.length === 0) return null;
+          if (format === 'csv') return serializeCsv(rows);
+          if (format === 'markdown') return serializeMarkdownTable(rows);
+
+          return serializeTabSeparated(rows);
         },
       };
     },
@@ -1922,8 +2172,15 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         ) => {
           const physical = resolvePhysicalEdge(view, anchor, direction);
           const borders = physical?.entry[0].borders;
+          const borderStyle = isTableBorderStyle(view.table.borderStyle)
+            ? view.table.borderStyle
+            : undefined;
+          const resolvedDirection = physical?.direction ?? direction;
 
-          return (borders?.[physical?.direction ?? direction]?.width ?? 1) > 0;
+          return (
+            (borders?.[resolvedDirection]?.width ??
+              defaultBorderWidthForStyle(borderStyle, resolvedDirection)) > 0
+          );
         };
         const directionsForBorder = (
           view: TableSelectionView,
@@ -2417,6 +2674,265 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               }
 
               return changed;
+            }
+          ),
+          setCellVerticalAlign: txLocate(
+            locateAt(0),
+            ({ at, verticalAlign }: TableCellVerticalAlignOptions): boolean => {
+              if (
+                verticalAlign !== null &&
+                !isTableCellVerticalAlign(verticalAlign)
+              ) {
+                throw new TypeError(
+                  "Table cell verticalAlign must be 'top', 'middle', 'bottom', or null."
+                );
+              }
+              if (tx.view.isReadOnly() || isAuthoredPreviewView(activeEditor)) {
+                return false;
+              }
+              const view = selectionView({ at });
+
+              if (!view) return false;
+              const authored = activeEditor.plugin(AuthoredPlugin);
+
+              if (authored.installed && authored.read.gridLocked(view.table)) {
+                return false;
+              }
+
+              const normalized =
+                verticalAlign === null || verticalAlign === 'top'
+                  ? undefined
+                  : verticalAlign;
+              let changed = false;
+
+              for (const [cell, path] of view.cellEntries) {
+                const current =
+                  cell.verticalAlign === 'middle' ||
+                  cell.verticalAlign === 'bottom'
+                    ? cell.verticalAlign
+                    : undefined;
+
+                if (current === normalized) continue;
+                changed = true;
+                if (normalized === undefined) {
+                  tx.nodes.unset('verticalAlign', { at: path });
+                } else {
+                  tx.nodes.set({ verticalAlign: normalized }, { at: path });
+                }
+              }
+
+              return changed;
+            }
+          ),
+          setStyle: txLocate(
+            locateAt(0),
+            (options: TableStyleOptions): boolean => {
+              const {
+                at,
+                borderStyle,
+                density,
+                layout,
+                stickyColumn,
+                stickyHeader,
+                striped,
+              } = options;
+
+              if (
+                borderStyle !== undefined &&
+                borderStyle !== null &&
+                !isTableBorderStyle(borderStyle)
+              ) {
+                throw new TypeError(
+                  "Table borderStyle must be 'grid', 'horizontal', 'none', or null."
+                );
+              }
+              if (
+                density !== undefined &&
+                density !== null &&
+                !isTableDensity(density)
+              ) {
+                throw new TypeError(
+                  "Table density must be 'comfortable', 'compact', or null."
+                );
+              }
+              if (
+                layout !== undefined &&
+                layout !== null &&
+                !isTableLayout(layout)
+              ) {
+                throw new TypeError(
+                  "Table layout must be 'default', 'wide', 'full', or null."
+                );
+              }
+              if (
+                stickyColumn !== undefined &&
+                typeof stickyColumn !== 'boolean'
+              ) {
+                throw new TypeError('Table stickyColumn must be a boolean.');
+              }
+              if (
+                stickyHeader !== undefined &&
+                typeof stickyHeader !== 'boolean'
+              ) {
+                throw new TypeError('Table stickyHeader must be a boolean.');
+              }
+              if (striped !== undefined && typeof striped !== 'boolean') {
+                throw new TypeError('Table striped must be a boolean.');
+              }
+              if (tx.view.isReadOnly() || isAuthoredPreviewView(activeEditor)) {
+                return false;
+              }
+              const resolved = resolveDirectTableTarget(
+                tx,
+                getTableSchemaTypes(editor, type),
+                at
+              );
+
+              if (!resolved) return false;
+              const [table, tablePath] = resolved.tableEntry;
+              const authored = activeEditor.plugin(AuthoredPlugin);
+
+              if (authored.installed && authored.read.gridLocked(table)) {
+                return false;
+              }
+
+              const setPatch: Record<string, unknown> = {};
+              const unsetKeys: Array<
+                | 'borderStyle'
+                | 'density'
+                | 'layout'
+                | 'stickyColumn'
+                | 'stickyHeader'
+                | 'striped'
+              > = [];
+
+              if (borderStyle !== undefined) {
+                const next =
+                  borderStyle === null || borderStyle === 'grid'
+                    ? undefined
+                    : borderStyle;
+                const current =
+                  table.borderStyle === 'horizontal' ||
+                  table.borderStyle === 'none'
+                    ? table.borderStyle
+                    : undefined;
+
+                if (current !== next) {
+                  if (next === undefined) unsetKeys.push('borderStyle');
+                  else setPatch.borderStyle = next;
+                }
+              }
+              if (density !== undefined) {
+                const next =
+                  density === null || density === 'comfortable'
+                    ? undefined
+                    : density;
+                const current =
+                  table.density === 'compact' ? table.density : undefined;
+
+                if (current !== next) {
+                  if (next === undefined) unsetKeys.push('density');
+                  else setPatch.density = next;
+                }
+              }
+              if (layout !== undefined) {
+                const next =
+                  layout === null || layout === 'default' ? undefined : layout;
+                const current =
+                  table.layout === 'wide' || table.layout === 'full'
+                    ? table.layout
+                    : undefined;
+
+                if (current !== next) {
+                  if (next === undefined) unsetKeys.push('layout');
+                  else setPatch.layout = next;
+                }
+              }
+              if (striped !== undefined) {
+                const current = table.striped === true;
+
+                if (current !== striped) {
+                  if (striped) setPatch.striped = true;
+                  else unsetKeys.push('striped');
+                }
+              }
+              if (stickyHeader !== undefined) {
+                const current = table.stickyHeader === true;
+
+                if (current !== stickyHeader) {
+                  if (stickyHeader) setPatch.stickyHeader = true;
+                  else unsetKeys.push('stickyHeader');
+                }
+              }
+              if (stickyColumn !== undefined) {
+                const current = table.stickyColumn === true;
+
+                if (current !== stickyColumn) {
+                  if (stickyColumn) setPatch.stickyColumn = true;
+                  else unsetKeys.push('stickyColumn');
+                }
+              }
+
+              if (
+                Object.keys(setPatch).length === 0 &&
+                unsetKeys.length === 0
+              ) {
+                return false;
+              }
+              if (Object.keys(setPatch).length > 0) {
+                tx.nodes.set(setPatch, { at: tablePath });
+              }
+              for (const key of unsetKeys) {
+                tx.nodes.unset(key, { at: tablePath });
+              }
+
+              return true;
+            }
+          ),
+          sortColumn: txLocate(
+            locateAt(0),
+            (options: TableSortColumnOptions = {}): boolean => {
+              const plan = planTableColumnSort(
+                activeEditor,
+                getTableSchemaTypes(editor, type),
+                tx,
+                options
+              );
+
+              if (!plan || !plan.changed) return false;
+              const { desiredKeys, slots, tablePath } = plan;
+
+              for (let index = 0; index < slots.length; index++) {
+                const targetSlot = slots[index];
+                const desiredKey = desiredKeys[index];
+
+                if (targetSlot === undefined || desiredKey === undefined) {
+                  continue;
+                }
+                const liveTable = tx.nodes.get(tablePath, {
+                  type: BaseTableSchemaPlugin,
+                })?.[0];
+
+                if (!liveTable) return false;
+                const currentSlot = liveTable.children.findIndex(
+                  (child) =>
+                    ElementApi.isElement(child) && tx.key(child) === desiredKey
+                );
+
+                if (currentSlot === -1 || currentSlot === targetSlot) continue;
+                tx.nodes.move({
+                  at: [...tablePath, currentSlot],
+                  to: [...tablePath, targetSlot],
+                });
+                if (currentSlot > targetSlot + 1) {
+                  tx.nodes.move({
+                    at: [...tablePath, targetSlot + 1],
+                    to: [...tablePath, currentSlot],
+                  });
+                }
+              }
+
+              return true;
             }
           ),
           setBorders: txLocate(

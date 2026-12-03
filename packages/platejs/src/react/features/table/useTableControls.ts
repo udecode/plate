@@ -129,6 +129,11 @@ export type TableControlsResult = Readonly<{
   ) => React.ButtonHTMLAttributes<HTMLButtonElement> & {
     'data-table-extend-bar': 'column' | 'row';
   };
+  getInsertButtonProps: (
+    axis: 'column' | 'row'
+  ) => React.ComponentPropsWithRef<'button'> & {
+    'data-table-insert-line': 'column' | 'row';
+  };
   getPlaced: () => TableControlsPlaced | null;
   gridLocked: boolean;
   hasMultiRowSelection: boolean;
@@ -251,6 +256,13 @@ export const useTableControls = ({
 
     return tableNodeKey && view?.tableKey === tableNodeKey ? view.focus : null;
   });
+  const hasMultiCellSelection = useEditorSelector((innerEditor) => {
+    const view = innerEditor.plugin(TablePlugin).read.selection();
+
+    return Boolean(
+      tableNodeKey && view?.tableKey === tableNodeKey && view.cells.length > 1
+    );
+  });
   const hasMultiRowSelection = useEditorSelector((innerEditor) => {
     const view = innerEditor.plugin(TablePlugin).read.selection();
 
@@ -294,9 +306,23 @@ export const useTableControls = ({
   const columnResizeRef = React.useRef<HTMLDivElement>(null);
   const rowResizeRef = React.useRef<HTMLDivElement>(null);
   const columnHandleRef = React.useRef<HTMLDivElement>(null);
+  const columnInsertRef = React.useRef<HTMLButtonElement>(null);
+  const rowInsertRef = React.useRef<HTMLButtonElement>(null);
   const dragIndicatorRef = React.useRef<HTMLDivElement>(null);
   const hoverIndicatorRef = React.useRef<HTMLDivElement>(null);
   const resizeStartWidthsRef = React.useRef<readonly number[] | null>(null);
+  const insertGapRef = React.useRef<{
+    column: {
+      anchor: TableControlsAxisAnchor | null;
+      before: boolean;
+      fallback: number;
+    } | null;
+    row: {
+      anchor: TableControlsAxisAnchor | null;
+      before: boolean;
+      fallback: number;
+    } | null;
+  }>({ column: null, row: null });
 
   const activeRef = React.useRef<TableEdgeTarget | null>(null);
   const placedRef = React.useRef<TableControlsPlaced | null>(null);
@@ -447,32 +473,34 @@ export const useTableControls = ({
     return widths.length - 1;
   };
 
-  const getColumnCells = (colIndex: number) => {
-    const table = tableRef.current;
-
-    if (!table) return [];
-    const widths = getRenderedWidths();
-    const rect = table.getBoundingClientRect();
-    const middle = columnOffset(colIndex, widths) + (widths[colIndex] ?? 0) / 2;
-    const x = isRtlTable(table) ? rect.right - middle : rect.left + middle;
-
-    return Array.from(
-      table.querySelectorAll<HTMLTableCellElement>(TABLE_CELL_SELECTOR)
-    ).filter((cell) => {
-      if (cell.closest('table') !== table) return false;
-      const cellRect = cell.getBoundingClientRect();
-
-      return cellRect.left <= x && x < cellRect.right;
+  const getColumnCellPaths = (colIndex: number): Path[] => {
+    if (!tableNodeKey || colIndex < 0) return [];
+    const tableEntry = editor.read.nodes.get(tableNodeKey, {
+      type: TablePlugin,
     });
+
+    if (!tableEntry) return [];
+    const [table, tablePath] = tableEntry;
+    const grid = compileTableGrid(table);
+
+    if (colIndex >= grid.width) return [];
+
+    const seen = new Set<string>();
+    const paths: Path[] = [];
+
+    for (let rowIndex = 0; rowIndex < grid.height; rowIndex++) {
+      const anchor = grid.slots[rowIndex]?.[colIndex];
+
+      if (!anchor) continue;
+      const key = `${anchor.row}:${anchor.col}`;
+
+      if (seen.has(key)) continue;
+      seen.add(key);
+      paths.push([...tablePath, ...anchor.path]);
+    }
+
+    return paths;
   };
-
-  const getColumnCellPaths = (colIndex: number): Path[] =>
-    getColumnCells(colIndex).flatMap((cell) => {
-      const node = editor.api.dom.resolveNode(cell);
-      const path = node ? editor.read.nodes.path(node) : null;
-
-      return path ? [path] : [];
-    });
 
   const getColumnCellEntries = (colIndex: number) =>
     getColumnCellPaths(colIndex).flatMap((path) => {
@@ -491,6 +519,43 @@ export const useTableControls = ({
           : info.col + info.colSpan - 1 === colIndex
       )?.path ?? null
     );
+  };
+
+  const getRowInsertTarget = (
+    rowIndex: number,
+    before: boolean
+  ): Path | null => {
+    if (!tableNodeKey || rowIndex < 0) return null;
+    const tableEntry = editor.read.nodes.get(tableNodeKey, {
+      type: TablePlugin,
+    });
+
+    if (!tableEntry) return null;
+    const [table, tablePath] = tableEntry;
+    const grid = compileTableGrid(table);
+
+    if (rowIndex >= grid.height) return null;
+
+    const seen = new Set<string>();
+
+    for (let colIndex = 0; colIndex < grid.width; colIndex++) {
+      const anchor = grid.slots[rowIndex]?.[colIndex];
+
+      if (!anchor) continue;
+      const key = `${anchor.row}:${anchor.col}`;
+
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (
+        before
+          ? anchor.row === rowIndex
+          : anchor.row + anchor.rowSpan - 1 === rowIndex
+      ) {
+        return [...tablePath, ...anchor.path];
+      }
+    }
+
+    return null;
   };
 
   const getColumnDeleteTarget = (colIndex: number) => {
@@ -556,8 +621,11 @@ export const useTableControls = ({
 
   const hide = () => {
     placedRef.current = null;
+    insertGapRef.current = { column: null, row: null };
     placeBox(columnResizeRef.current, null);
     placeBox(rowResizeRef.current, null);
+    placeBox(columnInsertRef.current, null);
+    placeBox(rowInsertRef.current, null);
     if (!menuOpenRef.current) placeBox(columnHandleRef.current, null);
     paintIndicator(hoverIndicatorRef, null);
   };
@@ -617,6 +685,79 @@ export const useTableControls = ({
                 : tableRect.left + gripMiddle) - origin.left,
           }
     );
+
+    const showInsertControls =
+      !readOnly &&
+      !authoredPreview &&
+      !gridLocked &&
+      !resizingRef.current &&
+      !columnDragRef.current &&
+      !hasMultiCellSelection;
+
+    if (showInsertControls) {
+      const colGap =
+        target.colAtStart && info.col === 0
+          ? { before: true, fallback: 0, x: startX - origin.left }
+          : previousCol
+            ? { before: true, fallback: info.col, x: startX - origin.left }
+            : info.col + info.colSpan < columnCount
+              ? {
+                  before: false,
+                  fallback: info.col + info.colSpan - 1,
+                  x: endX - origin.left,
+                }
+              : null;
+
+      if (colGap && getColumnInsertTarget(colGap.fallback, colGap.before)) {
+        insertGapRef.current.column = {
+          anchor: getAxisAnchor('column', colGap.fallback),
+          before: colGap.before,
+          fallback: colGap.fallback,
+        };
+        placeBox(columnInsertRef.current, {
+          left: colGap.x,
+          top: tableRect.top - origin.top,
+        });
+      } else {
+        insertGapRef.current.column = null;
+        placeBox(columnInsertRef.current, null);
+      }
+
+      const rowGap =
+        target.rowAtStart && info.row === 0
+          ? { before: true, fallback: 0, y: rect.top - origin.top }
+          : previousRow
+            ? { before: true, fallback: info.row, y: rect.top - origin.top }
+            : info.row + info.rowSpan < rowCount
+              ? {
+                  before: false,
+                  fallback: info.row + info.rowSpan - 1,
+                  y: rect.bottom - origin.top,
+                }
+              : null;
+
+      if (rowGap && getRowInsertTarget(rowGap.fallback, rowGap.before)) {
+        insertGapRef.current.row = {
+          anchor: getAxisAnchor('row', rowGap.fallback),
+          before: rowGap.before,
+          fallback: rowGap.fallback,
+        };
+        placeBox(rowInsertRef.current, {
+          left:
+            (rtl
+              ? tableRect.right - controlColumnWidth
+              : tableRect.left + controlColumnWidth) - origin.left,
+          top: rowGap.y,
+        });
+      } else {
+        insertGapRef.current.row = null;
+        placeBox(rowInsertRef.current, null);
+      }
+    } else {
+      insertGapRef.current = { column: null, row: null };
+      placeBox(columnInsertRef.current, null);
+      placeBox(rowInsertRef.current, null);
+    }
 
     return placed;
   };
@@ -808,7 +949,10 @@ export const useTableControls = ({
     if (!beginResize(event, handle)) return;
     resizingRef.current = true;
     heldRef.current = false;
+    insertGapRef.current = { column: null, row: null };
     placeBox(columnHandleRef.current, null);
+    placeBox(columnInsertRef.current, null);
+    placeBox(rowInsertRef.current, null);
     paintIndicator(hoverIndicatorRef, null);
     if (handle.rowIndex === undefined) {
       const startWidths = getRenderedWidths();
@@ -853,6 +997,181 @@ export const useTableControls = ({
       at: tableNodeKey,
       ...resize(delta),
     });
+  };
+
+  const autoFitColumn = (colIndex: number): boolean => {
+    const domTable = tableRef.current;
+
+    if (
+      !tableNodeKey ||
+      !domTable ||
+      !columnsResizable ||
+      readOnly ||
+      authoredPreview ||
+      gridLocked ||
+      callbacksRef.current.isAxisLocked?.('column', colIndex)
+    ) {
+      return false;
+    }
+
+    const tableEntry = editor.read.nodes.get(tableNodeKey, {
+      type: TablePlugin,
+    });
+
+    if (!tableEntry) return false;
+    const [table] = tableEntry;
+    const grid = compileTableGrid(table);
+
+    if (colIndex < 0 || colIndex >= grid.width) return false;
+
+    const doc = domTable.ownerDocument;
+    const win = doc.defaultView;
+
+    if (!win) return false;
+
+    const eligibleDomCells: HTMLTableCellElement[] = [];
+    const seen = new Set<string>();
+
+    for (let rowIndex = 0; rowIndex < grid.height; rowIndex++) {
+      const anchor = grid.slots[rowIndex]?.[colIndex];
+
+      if (!anchor || anchor.col !== colIndex || anchor.colSpan !== 1) continue;
+      const key = `${anchor.row}:${anchor.col}`;
+
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const domNode = editor.api.dom.resolveDOMNode(anchor.cell);
+
+      if (domNode instanceof win.HTMLTableCellElement) {
+        eligibleDomCells.push(domNode);
+      }
+    }
+
+    if (eligibleDomCells.length === 0) return false;
+
+    const probe = doc.createElement('div');
+    const baseProbeCss =
+      'position:fixed;top:-9999px;left:-9999px;visibility:hidden;pointer-events:none;width:max-content;white-space:nowrap;box-sizing:border-box;';
+
+    probe.style.cssText = baseProbeCss;
+
+    const prepared = eligibleDomCells.map((cell) => {
+      const cellStyle = win.getComputedStyle(cell);
+      const inner = cell.firstElementChild;
+      const innerStyle =
+        inner instanceof win.HTMLElement ? win.getComputedStyle(inner) : null;
+      const horizontalChrome =
+        Number.parseFloat(cellStyle.paddingLeft || '0') +
+        Number.parseFloat(cellStyle.paddingRight || '0') +
+        Number.parseFloat(cellStyle.borderLeftWidth || '0') +
+        Number.parseFloat(cellStyle.borderRightWidth || '0') +
+        Number.parseFloat(innerStyle?.paddingLeft || '0') +
+        Number.parseFloat(innerStyle?.paddingRight || '0');
+      const source = inner ?? cell;
+      const clone = source.cloneNode(true) as HTMLElement;
+
+      clone
+        .querySelectorAll('[data-editor-root-chrome-ignore="true"]')
+        .forEach((ignored) => ignored.remove());
+
+      const item = doc.createElement('div');
+
+      item.setAttribute(
+        'style',
+        `width:max-content;white-space:nowrap;font:${cellStyle.font};font-size:${cellStyle.fontSize};font-family:${cellStyle.fontFamily};font-weight:${cellStyle.fontWeight};letter-spacing:${cellStyle.letterSpacing};`
+      );
+      clone.setAttribute(
+        'style',
+        `${clone.getAttribute('style') ?? ''};width:max-content;padding:0;margin:0;`
+      );
+      item.append(clone);
+
+      return { horizontalChrome, item };
+    });
+
+    let measuredMax = 0;
+
+    probe.append(...prepared.map(({ item }) => item));
+    doc.body.append(probe);
+    try {
+      for (const { horizontalChrome, item } of prepared) {
+        const contentWidth = item.getBoundingClientRect().width;
+
+        measuredMax = Math.max(measuredMax, contentWidth + horizontalChrome);
+      }
+    } finally {
+      probe.remove();
+    }
+
+    const tablePlugin = editor.plugin(TablePlugin);
+    const { defaultTableWidth, minColumnWidth } = tablePlugin.store.get();
+    const containerWidth =
+      wrapperRef.current?.clientWidth ||
+      domTable.parentElement?.clientWidth ||
+      0;
+    const maxFitWidth =
+      containerWidth > 0
+        ? Math.max(
+            minColumnWidth,
+            Math.min(480, Math.floor(containerWidth * 0.65))
+          )
+        : 480;
+    const nextWidth = Math.round(
+      Math.max(minColumnWidth, Math.min(maxFitWidth, measuredMax + 8))
+    );
+
+    const existingWidths = tablePlugin.api.columnWidths(table);
+    const seeded =
+      resolveMeasuredTableColumnWidths({
+        columnCount: existingWidths.length,
+        defaultTableWidth,
+        domTable,
+        storedWidths: table.columnWidths,
+      }) ?? existingWidths;
+
+    const currentWidth = Math.round(
+      seeded[colIndex] ?? existingWidths[colIndex] ?? 0
+    );
+
+    if (
+      currentWidth === nextWidth &&
+      table.columnWidths?.[colIndex] === nextWidth
+    ) {
+      return false;
+    }
+
+    const columns: [
+      { colIndex: number; width: number },
+      ...Array<{ colIndex: number; width: number }>,
+    ] = [{ colIndex, width: nextWidth }];
+
+    if (!table.columnWidths || table.columnWidths.length < seeded.length) {
+      for (let index = 0; index < seeded.length; index++) {
+        const width = seeded[index];
+
+        if (index === colIndex || width === undefined) continue;
+        columns.push({ colIndex: index, width: Math.round(width) });
+      }
+    } else {
+      for (let index = 0; index < seeded.length; index++) {
+        const width = seeded[index];
+
+        if (index === colIndex || width === undefined) continue;
+        if (
+          table.columnWidths[index] === null ||
+          table.columnWidths[index] === undefined
+        ) {
+          columns.push({ colIndex: index, width: Math.round(width) });
+        }
+      }
+    }
+
+    return Boolean(
+      tablePlugin.update.resize({
+        at: tableNodeKey,
+        columns,
+      })
+    );
   };
 
   const isCellEmpty = React.useCallback(
@@ -1152,8 +1471,11 @@ export const useTableControls = ({
       drag.locked = Boolean(
         callbacksRef.current.isAxisLocked?.('column', from)
       );
+      insertGapRef.current = { column: null, row: null };
       placeBox(columnResizeRef.current, null);
       placeBox(rowResizeRef.current, null);
+      placeBox(columnInsertRef.current, null);
+      placeBox(rowInsertRef.current, null);
       paintIndicator(hoverIndicatorRef, null);
     } else if (fromChanged) {
       drag.locked = Boolean(
@@ -1327,6 +1649,7 @@ export const useTableControls = ({
     baseColSizes,
     columnsResizable,
     element,
+    hasMultiCellSelection,
     menuOpen,
     resizeEndVersion,
     rowsResizable,
@@ -1348,6 +1671,18 @@ export const useTableControls = ({
   const setColumnHandleNode = React.useCallback(
     (node: HTMLDivElement | null) => {
       columnHandleRef.current = node;
+    },
+    []
+  );
+  const setColumnInsertNode = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      columnInsertRef.current = node;
+    },
+    []
+  );
+  const setRowInsertNode = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      rowInsertRef.current = node;
     },
     []
   );
@@ -1455,9 +1790,23 @@ export const useTableControls = ({
           widen ? TABLE_RESIZE_STEP : -TABLE_RESIZE_STEP
         );
       },
+      onDoubleClick: (event) => {
+        const colIndex = placedRef.current?.colIndex;
+
+        if (!columnsResizable || colIndex === undefined) return;
+        // native-override: prevent native word selection across adjacent cells on double-click auto-fit
+        event.preventDefault();
+        event.stopPropagation();
+        autoFitColumn(colIndex);
+      },
       onPointerDown: (event) => {
         const colIndex = placedRef.current?.colIndex;
 
+        if (event.detail >= 2) {
+          // native-override: suppress drag-resize and text selection on the second pointerdown of a double-click auto-fit
+          event.preventDefault();
+          return;
+        }
         if (columnsResizable && colIndex !== undefined) {
           startResize(event, { colIndex });
         }
@@ -1475,6 +1824,49 @@ export const useTableControls = ({
     getColumnDeleteTarget,
     getColumnInsertTarget,
     getExtendBarProps,
+    getInsertButtonProps: (axis) => ({
+      'data-table-insert-line': axis,
+      ref: axis === 'column' ? setColumnInsertNode : setRowInsertNode,
+      type: 'button',
+      onClick: (event) => {
+        event.stopPropagation();
+        const gap = insertGapRef.current[axis];
+
+        if (!gap || readOnly || authoredPreview || gridLocked) return;
+        const liveIndex = resolveAxisIndex(axis, gap.anchor, gap.fallback);
+
+        if (liveIndex === null) return;
+        if (callbacksRef.current.isAxisLocked?.(axis, liveIndex)) return;
+        const targetPath =
+          axis === 'column'
+            ? getColumnInsertTarget(liveIndex, gap.before)
+            : getRowInsertTarget(liveIndex, gap.before);
+
+        if (!targetPath) return;
+        const tableUpdate = editor.plugin(TablePlugin).update;
+
+        if (axis === 'column') {
+          tableUpdate.insertColumn({
+            at: targetPath,
+            before: gap.before,
+            select: true,
+          });
+        } else {
+          tableUpdate.insertRow({
+            at: targetPath,
+            before: gap.before,
+            select: true,
+          });
+        }
+        focusWithinRef.current = false;
+        hide();
+        editor.api.dom.focus();
+      },
+      onMouseDown: (event) => {
+        // native-override: keep editor focus and cell selection intact when clicking an overlay insert pill
+        event.preventDefault();
+      },
+    }),
     getPlaced: () => placedRef.current,
     gridLocked,
     hasMultiRowSelection,

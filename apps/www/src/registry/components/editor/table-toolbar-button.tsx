@@ -2,12 +2,21 @@
 
 import { cn } from 'cn';
 import {
+  AlignVerticalJustifyCenterIcon,
   ArrowDown,
+  ArrowDownAZIcon,
+  ArrowDownToLineIcon,
+  ArrowDownZAIcon,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpToLineIcon,
+  CheckIcon,
+  ClipboardCopyIcon,
+  Columns3Icon,
   Combine,
   Grid3x3Icon,
+  SlidersHorizontalIcon,
   Table,
   Trash2Icon,
   Ungroup,
@@ -20,9 +29,14 @@ import * as React from 'react';
 
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -82,14 +96,62 @@ export function TableToolbarButton() {
     { dependsOn: ['document', 'selection', 'authored'] }
   );
 
+  const selectedTable = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
+
+      return table.installed
+        ? (table.read.selection()?.table[0] ?? null)
+        : null;
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
+  const canSortSelection = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
+
+      return table.installed && table.read.canSortColumn();
+    },
+    { dependsOn: ['document', 'selection', 'authored'] }
+  );
+
   const [open, setOpen] = React.useState(false);
   const [tableRtl, setTableRtl] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const isDisabled = readOnly || authoredPreview;
   const canMutateTable = tableSelected && !tableGridLocked && !isDisabled;
   const canMerge = canMutateTable && canMergeSelection;
   const canSplit = canMutateTable && canSplitSelection;
+  const canSort = canMutateTable && canSortSelection;
+
+  React.useEffect(
+    () => () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    },
+    []
+  );
 
   if (!installed) return null;
+
+  const copy = (format: 'csv' | 'markdown') => {
+    const text = editor.plugin(TablePlugin).read.serialize({ format });
+
+    if (text === null || !navigator.clipboard) return;
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(true);
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => {
+          copiedTimerRef.current = null;
+          setCopied(false);
+        }, 1500);
+      })
+      .catch(() => {});
+  };
 
   return (
     <DropdownMenu
@@ -113,10 +175,10 @@ export function TableToolbarButton() {
         <ToolbarButton
           disabled={isDisabled}
           pressed={open}
-          tooltip="Table"
+          tooltip={copied ? 'Copied!' : 'Table'}
           isDropdown
         >
-          <Table />
+          {copied ? <CheckIcon /> : <Table />}
         </ToolbarButton>
       </DropdownMenuTrigger>
 
@@ -176,6 +238,23 @@ export function TableToolbarButton() {
                 <Ungroup />
                 Split cell
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {VERTICAL_ALIGN_ITEMS.map((item) => (
+                <DropdownMenuItem
+                  key={item.value}
+                  className="min-w-[180px]"
+                  onSelect={() => {
+                    if (editor.read.view.isReadOnly()) return;
+
+                    editor.plugin(TablePlugin).update.setCellVerticalAlign({
+                      verticalAlign: item.value,
+                    });
+                  }}
+                >
+                  {item.icon}
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
 
@@ -276,8 +355,173 @@ export function TableToolbarButton() {
                 <XIcon />
                 Delete column
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="min-w-[180px]"
+                disabled={!canSort}
+                onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
+                  editor
+                    .plugin(TablePlugin)
+                    .update.sortColumn({ direction: 'asc' });
+                }}
+              >
+                <ArrowDownAZIcon />
+                Sort A → Z
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-w-[180px]"
+                disabled={!canSort}
+                onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
+                  editor
+                    .plugin(TablePlugin)
+                    .update.sortColumn({ direction: 'desc' });
+                }}
+              >
+                <ArrowDownZAIcon />
+                Sort Z → A
+              </DropdownMenuItem>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger
+              className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+              disabled={!canMutateTable}
+            >
+              <SlidersHorizontalIcon className="size-4" />
+              <span>Style</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-[200px]">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Borders</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={selectedTable?.borderStyle ?? 'grid'}
+                  onValueChange={(nextValue) => {
+                    const match = BORDER_STYLE_ITEMS.find(
+                      (item) => item.value === nextValue
+                    );
+
+                    if (match) {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.setStyle({ borderStyle: match.value });
+                    }
+                  }}
+                >
+                  {BORDER_STYLE_ITEMS.map((item) => (
+                    <DropdownMenuRadioItem key={item.value} value={item.value}>
+                      {item.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Display</DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  checked={selectedTable?.striped === true}
+                  onCheckedChange={() => {
+                    editor
+                      .plugin(TablePlugin)
+                      .update.setStyle({ striped: !selectedTable?.striped });
+                  }}
+                >
+                  Alternating rows
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={selectedTable?.density === 'compact'}
+                  onCheckedChange={() => {
+                    editor.plugin(TablePlugin).update.setStyle({
+                      density:
+                        selectedTable?.density === 'compact'
+                          ? 'comfortable'
+                          : 'compact',
+                    });
+                  }}
+                >
+                  Compact density
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={selectedTable?.stickyHeader === true}
+                  onCheckedChange={() => {
+                    editor.plugin(TablePlugin).update.setStyle({
+                      stickyHeader: !selectedTable?.stickyHeader,
+                    });
+                  }}
+                >
+                  Sticky header
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={selectedTable?.stickyColumn === true}
+                  onCheckedChange={() => {
+                    editor.plugin(TablePlugin).update.setStyle({
+                      stickyColumn: !selectedTable?.stickyColumn,
+                    });
+                  }}
+                >
+                  Freeze first column
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Width</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={selectedTable?.layout ?? 'default'}
+                  onValueChange={(nextValue) => {
+                    const match = LAYOUT_ITEMS.find(
+                      (item) => item.value === nextValue
+                    );
+
+                    if (match) {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.setStyle({ layout: match.value });
+                    }
+                  }}
+                >
+                  {LAYOUT_ITEMS.map((item) => (
+                    <DropdownMenuRadioItem key={item.value} value={item.value}>
+                      {item.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
+                  editor
+                    .plugin(TablePlugin)
+                    .update.distributeColumns({ width: null });
+                }}
+              >
+                <Columns3Icon />
+                Distribute columns
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+
+          <DropdownMenuItem
+            className="min-w-[180px]"
+            disabled={!tableSelected}
+            onSelect={() => copy('markdown')}
+          >
+            <ClipboardCopyIcon />
+            Copy as Markdown
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="min-w-[180px]"
+            disabled={!tableSelected}
+            onSelect={() => copy('csv')}
+          >
+            <ClipboardCopyIcon />
+            Copy as CSV
+          </DropdownMenuItem>
 
           <DropdownMenuItem
             className="min-w-[180px]"
@@ -296,6 +540,28 @@ export function TableToolbarButton() {
     </DropdownMenu>
   );
 }
+
+const VERTICAL_ALIGN_ITEMS = [
+  { icon: <ArrowUpToLineIcon />, label: 'Align top', value: 'top' },
+  {
+    icon: <AlignVerticalJustifyCenterIcon />,
+    label: 'Align middle',
+    value: 'middle',
+  },
+  { icon: <ArrowDownToLineIcon />, label: 'Align bottom', value: 'bottom' },
+] as const;
+
+const BORDER_STYLE_ITEMS = [
+  { label: 'Grid', value: 'grid' },
+  { label: 'Horizontal lines', value: 'horizontal' },
+  { label: 'Borderless', value: 'none' },
+] as const;
+
+const LAYOUT_ITEMS = [
+  { label: 'Default', value: 'default' },
+  { label: 'Wide', value: 'wide' },
+  { label: 'Full width', value: 'full' },
+] as const;
 
 const TABLE_PICKER_DIMENSION = 8;
 

@@ -31,6 +31,24 @@ export type TableCellBorders = Readonly<{
 /** Physical edge direction of a cell border. */
 export type BorderDirection = 'bottom' | 'left' | 'right' | 'top';
 
+/** Vertical content alignment inside a table cell. */
+export type TableCellVerticalAlign = 'bottom' | 'middle' | 'top';
+
+/** Table-level border preset applied when a cell has no explicit edge override. */
+export type TableBorderStyle = 'grid' | 'horizontal' | 'none';
+
+/** Table-level cell padding density preset. */
+export type TableDensity = 'comfortable' | 'compact';
+
+/** Table-level horizontal layout width mode. */
+export type TableLayout = 'default' | 'full' | 'wide';
+
+/** Direction for sorting table body rows by a column. */
+export type TableSortDirection = 'asc' | 'desc';
+
+/** Text serialization format supported by `read.serialize`. */
+export type TableSerializeFormat = 'csv' | 'markdown' | 'tsv';
+
 /** Target pointing to a table, row, or cell node. */
 export type TableNodeTarget = NodeTarget<
   TableElement | TableRowElement | TableCellElement
@@ -110,6 +128,38 @@ export type TableDistributeColumnsOptions = {
 /** Options for setting or clearing cell background color via `update.setCellBackground`. */
 export type TableCellBackgroundOptions = TableTargetOptions & {
   color: string | null;
+};
+
+/** Options for setting or clearing vertical cell alignment via `update.setCellVerticalAlign`. */
+export type TableCellVerticalAlignOptions = TableTargetOptions & {
+  verticalAlign: TableCellVerticalAlign | null;
+};
+
+/** Options for updating table-level presentation properties via `update.setStyle`. */
+export type TableStyleOptions = {
+  at?: TableNodeTarget;
+  borderStyle?: TableBorderStyle | null;
+  density?: TableDensity | null;
+  layout?: TableLayout | null;
+  stickyColumn?: boolean;
+  stickyHeader?: boolean;
+  striped?: boolean;
+};
+
+/** Options for checking whether a table column can be sorted via `read.canSortColumn`. */
+export type TableSortColumnTargetOptions = {
+  at?: TableNodeTarget;
+  colIndex?: number;
+};
+
+/** Options for sorting table body rows by a column via `update.sortColumn`. */
+export type TableSortColumnOptions = TableSortColumnTargetOptions & {
+  direction?: TableSortDirection;
+};
+
+/** Options for serializing a table or rectangular cell selection via `read.serialize`. */
+export type TableSerializeOptions = TableTargetOptions & {
+  format: TableSerializeFormat;
 };
 
 /** Target edge group for border mutations. */

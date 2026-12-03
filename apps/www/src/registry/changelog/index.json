@@ -116,6 +116,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-table-ux-craft",
+      "href": "/registry/changelog/2026-12-03-table-ux-craft.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add hover row/column insert pills, double-click auto-fit, vertical alignment, border/stripe/density/sticky/layout options, column sorting, CSV/Markdown copy, and realistic table demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table", "table-toolbar-button", "table-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-clause-playbook",
       "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
       "status": "draft",

@@ -38,6 +38,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiAlignRight',
     tabler: 'IconAlignRight',
   },
+  AlignVerticalJustifyCenter: {
+    hugeicons: 'AlignVerticalJustifyCenterIcon',
+    lucide: 'AlignVerticalJustifyCenterIcon',
+    phosphor: 'AlignCenterVerticalIcon',
+    remixicon: 'RiAlignVertically',
+    tabler: 'IconLayoutAlignCenter',
+  },
   Apple: {
     hugeicons: 'Apple01Icon',
     lucide: 'AppleIcon',
@@ -52,12 +59,26 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiArrowDownLine',
     tabler: 'IconArrowDown',
   },
+  ArrowDownAZ: {
+    hugeicons: 'ArrowDownAZIcon',
+    lucide: 'ArrowDownAZIcon',
+    phosphor: 'SortAscendingIcon',
+    remixicon: 'RiSortAsc',
+    tabler: 'IconSortAZ',
+  },
   ArrowDownToLine: {
     hugeicons: 'Download04Icon',
     lucide: 'ArrowDownToLine',
     phosphor: 'ArrowLineDownIcon',
     remixicon: 'RiDownloadLine',
     tabler: 'IconArrowBarToDown',
+  },
+  ArrowDownZA: {
+    hugeicons: 'SortingZAIcon',
+    lucide: 'ArrowDownZAIcon',
+    phosphor: 'SortDescendingIcon',
+    remixicon: 'RiSortDesc',
+    tabler: 'IconSortZA',
   },
   ArrowLeft: {
     hugeicons: 'ArrowLeft02Icon',
@@ -226,6 +247,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'CircleIcon',
     remixicon: 'RiCircleLine',
     tabler: 'IconCircle',
+  },
+  ClipboardCopy: {
+    hugeicons: 'ClipboardCopyIcon',
+    lucide: 'ClipboardCopyIcon',
+    phosphor: 'ClipboardTextIcon',
+    remixicon: 'RiClipboardLine',
+    tabler: 'IconClipboardCopy',
   },
   Code2: {
     hugeicons: 'SourceCodeIcon',
@@ -814,6 +842,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'GearIcon',
     remixicon: 'RiSettingsLine',
     tabler: 'IconSettings',
+  },
+  SlidersHorizontal: {
+    hugeicons: 'SlidersHorizontalIcon',
+    lucide: 'SlidersHorizontalIcon',
+    phosphor: 'SlidersHorizontalIcon',
+    remixicon: 'RiEqualizerLine',
+    tabler: 'IconAdjustmentsHorizontal',
   },
   Smile: {
     hugeicons: 'SmileIcon',

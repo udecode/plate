@@ -63,9 +63,17 @@ import {
   parseBasesQuerySpec,
 } from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
-import { TableCellElement, TableElement, TableRowElement } from './table';
+import {
+  TableCellElement,
+  TableDataToolsContext,
+  TableElement,
+  TableRowElement,
+} from './table';
 
 const LedgerTableContext = React.createContext<LedgerEvaluation | null>(null);
+// Sorting would rewrite rows under cell references like =B2, and the ledger
+// ships its own formula-safe CSV export.
+const LEDGER_DATA_TOOLS = { csv: false, sort: false };
 const EMPTY_RECORDS: readonly WorkspaceRecord[] = [];
 
 export function LedgerTableElement(
@@ -142,70 +150,72 @@ export function LedgerTableElement(
 
   return (
     <LedgerTableContext value={evaluation}>
-      <TableElement {...props}>
-        {props.children}
-        {hasSummaries && evaluation.colCount > 0 && (
-          <tr
-            className="text-xs text-muted-foreground select-none"
-            contentEditable={false}
-            data-editor-root-chrome-ignore="true"
-            data-ledger-summary-row="true"
-          >
-            {hasControls && (
-              <td
-                aria-hidden="true"
-                className="border-0 bg-transparent p-0"
-                data-table-control-col=""
-              />
-            )}
-            {evaluation.summaries.map((summary, idx) => (
-              <td
-                key={summary.col}
-                className="border-e border-t border-border bg-muted/40 px-3 py-1.5 align-middle last:border-e-0"
-              >
-                <div className="flex flex-col gap-1">
-                  {summary.sum && (
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-mono font-medium text-foreground">
-                        SUM {formatRoundedDecimal(summary.sum.value, 2)}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        AVG{' '}
-                        {summary.avg
-                          ? formatRoundedDecimal(summary.avg.value, 2)
-                          : '-'}{' '}
-                        · N={summary.count}
-                      </span>
-                    </div>
-                  )}
-                  {idx === 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
-                        <Radical className="size-3.5 shrink-0" />
-                        Ledger ({evaluation.formulaCount} fx)
-                      </span>
-                      <button
-                        aria-label="Copy formula-safe CSV"
-                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                        data-ledger-export-csv="true"
-                        type="button"
-                        onClick={handleExportCsv}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }}
-                      >
-                        <DownloadIcon className="size-3" />
-                        {copiedCsv ? 'Copied CSV' : 'CSV'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </td>
-            ))}
-          </tr>
-        )}
-      </TableElement>
+      <TableDataToolsContext value={LEDGER_DATA_TOOLS}>
+        <TableElement {...props}>
+          {props.children}
+          {hasSummaries && evaluation.colCount > 0 && (
+            <tr
+              className="text-xs text-muted-foreground select-none"
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+              data-ledger-summary-row="true"
+            >
+              {hasControls && (
+                <td
+                  aria-hidden="true"
+                  className="border-0 bg-transparent p-0"
+                  data-table-control-col=""
+                />
+              )}
+              {evaluation.summaries.map((summary, idx) => (
+                <td
+                  key={summary.col}
+                  className="border-e border-t border-border bg-muted/40 px-3 py-1.5 align-middle last:border-e-0"
+                >
+                  <div className="flex flex-col gap-1">
+                    {summary.sum && (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-mono font-medium text-foreground">
+                          SUM {formatRoundedDecimal(summary.sum.value, 2)}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          AVG{' '}
+                          {summary.avg
+                            ? formatRoundedDecimal(summary.avg.value, 2)
+                            : '-'}{' '}
+                          · N={summary.count}
+                        </span>
+                      </div>
+                    )}
+                    {idx === 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
+                          <Radical className="size-3.5 shrink-0" />
+                          Ledger ({evaluation.formulaCount} fx)
+                        </span>
+                        <button
+                          aria-label="Copy formula-safe CSV"
+                          className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                          data-ledger-export-csv="true"
+                          type="button"
+                          onClick={handleExportCsv}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                        >
+                          <DownloadIcon className="size-3" />
+                          {copiedCsv ? 'Copied CSV' : 'CSV'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </td>
+              ))}
+            </tr>
+          )}
+        </TableElement>
+      </TableDataToolsContext>
     </LedgerTableContext>
   );
 }

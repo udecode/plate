@@ -9,10 +9,21 @@ import {
   SelectionApi,
 } from '../../../../core';
 import { isEditorDraftView, isProposeOnlyView } from '../../../../facade';
-import type { TableAxisMoveOptions, TableNodeTarget } from '../types';
+import type {
+  TableAxisMoveOptions,
+  TableNodeTarget,
+  TableSortColumnOptions,
+  TableSortColumnTargetOptions,
+} from '../types';
 import { createDetachedTableContext } from './context';
 import { getTableColumnSizes, getTableSpanIndex } from './grid';
 import { readTableSelection } from './selection';
+import { extractTableCellText } from './tabularText';
+
+const TABLE_SORT_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
 
 export type TableSchemaTypes = Readonly<{
   cellType: string;
@@ -307,5 +318,191 @@ export const planTableRowMove = (
     tablePath,
     targetRow,
     toPath: [...tablePath, targetRow],
+  };
+};
+
+const sortableNumberPattern =
+  /^([$€£¥]?)\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(%|ms|s|kb|mb|gb|tb|px|x)?$/i;
+
+const parseSortableNumber = (
+  text: string
+): Readonly<{ unit: string; value: number }> | null => {
+  const match = sortableNumberPattern.exec(text);
+
+  if (!match) return null;
+  const [, prefix = '', rawNumber = '', suffix = ''] = match;
+  const value = Number(rawNumber.replaceAll(',', ''));
+
+  if (!Number.isFinite(value)) return null;
+
+  return {
+    unit: `${prefix}|${suffix.toLowerCase()}`,
+    value,
+  };
+};
+
+const validateSortTargetOptions = (
+  options: TableSortColumnTargetOptions & { direction?: unknown }
+) => {
+  if (
+    options.colIndex !== undefined &&
+    (!Number.isSafeInteger(options.colIndex) || options.colIndex < 0)
+  ) {
+    throw new TypeError(
+      'Table column sort index must be a non-negative safe integer.'
+    );
+  }
+  if (
+    options.direction !== undefined &&
+    options.direction !== 'asc' &&
+    options.direction !== 'desc'
+  ) {
+    throw new TypeError("Table sort direction must be 'asc' or 'desc'.");
+  }
+};
+
+export type TableColumnSortPlan = Readonly<{
+  changed: boolean;
+  colIndex: number;
+  desiredKeys: readonly string[];
+  slots: readonly number[];
+  tablePath: Path;
+}>;
+
+export const planTableColumnSort = (
+  editor: Editor,
+  types: TableSchemaTypes,
+  state: TableReadState,
+  options: TableSortColumnOptions = {}
+): TableColumnSortPlan | null => {
+  validateSortTargetOptions(options);
+  if (!canMutateTableStructure(editor, state)) return null;
+
+  const resolved = resolveDirectTableTarget(state, types, options.at);
+
+  if (!resolved) return null;
+  const [table, tablePath] = resolved.tableEntry;
+
+  if (!canMutateTableStructure(editor, state, table)) return null;
+
+  const tableContext = createDetachedTableContext(table, tablePath);
+
+  if (tableContext.grid.problems.length > 0) return null;
+
+  const { grid } = tableContext;
+  const colIndex = options.colIndex ?? resolved.selectionCol;
+
+  if (colIndex === null || colIndex >= grid.width) return null;
+
+  let firstBodyRowIndex = table.children.length;
+
+  for (let rowIndex = 0; rowIndex < table.children.length; rowIndex++) {
+    const row = table.children[rowIndex];
+
+    if (!ElementApi.isElement(row) || !state.nodes.isContent(row)) continue;
+    const contentCells = row.children.filter(
+      (cell): cell is Element =>
+        ElementApi.isElement(cell) && state.nodes.isContent(cell)
+    );
+
+    if (
+      contentCells.length > 0 &&
+      contentCells.every((cell) => cell.header === true)
+    ) {
+      continue;
+    }
+    firstBodyRowIndex = rowIndex;
+    break;
+  }
+
+  const sortableSlots: number[] = [];
+
+  for (
+    let rowIndex = firstBodyRowIndex;
+    rowIndex < table.children.length;
+    rowIndex++
+  ) {
+    const row = table.children[rowIndex];
+
+    if (!ElementApi.isElement(row) || !state.nodes.isContent(row)) continue;
+    sortableSlots.push(rowIndex);
+  }
+
+  if (sortableSlots.length < 2) return null;
+
+  const spans = getTableSpanIndex(table);
+
+  for (const rowIndex of sortableSlots) {
+    if (spans.spannedRows.has(rowIndex)) return null;
+    const anchor = tableContext.anchorAt(rowIndex, colIndex);
+
+    if (
+      !anchor ||
+      anchor.row !== rowIndex ||
+      anchor.col !== colIndex ||
+      anchor.colSpan > 1 ||
+      anchor.rowSpan > 1
+    ) {
+      return null;
+    }
+    const { cell } = anchor;
+
+    if (!state.nodes.isContent(cell)) {
+      return null;
+    }
+  }
+
+  const direction = options.direction ?? 'asc';
+  const entries = sortableSlots.map((rowIndex, order) => {
+    const row = table.children[rowIndex] as Element;
+    const anchor = tableContext.anchorAt(rowIndex, colIndex);
+    const text = anchor
+      ? extractTableCellText(anchor.cell, state.nodes.isContent).trim()
+      : '';
+    const parsed = text.length > 0 ? parseSortableNumber(text) : null;
+
+    return {
+      blank: text.length === 0,
+      key: state.key(row),
+      order,
+      parsed,
+      rowIndex,
+      text,
+    };
+  });
+
+  const nonEmpty = entries.filter((entry) => !entry.blank);
+  const firstUnit = nonEmpty[0]?.parsed?.unit;
+  const numericMode =
+    nonEmpty.length > 0 &&
+    firstUnit !== undefined &&
+    nonEmpty.every(
+      (entry) => entry.parsed !== null && entry.parsed.unit === firstUnit
+    );
+  const sign = direction === 'desc' ? -1 : 1;
+
+  const sorted = [...entries].sort((left, right) => {
+    if (left.blank && right.blank) return left.order - right.order;
+    if (left.blank) return 1;
+    if (right.blank) return -1;
+
+    const comparison =
+      numericMode && left.parsed !== null && right.parsed !== null
+        ? left.parsed.value - right.parsed.value
+        : TABLE_SORT_COLLATOR.compare(left.text, right.text);
+
+    if (comparison !== 0) return comparison * sign;
+
+    return left.order - right.order;
+  });
+
+  const changed = sorted.some((entry, index) => entry.order !== index);
+
+  return {
+    changed,
+    colIndex,
+    desiredKeys: sorted.map((entry) => entry.key),
+    slots: sortableSlots,
+    tablePath,
   };
 };

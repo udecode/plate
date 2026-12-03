@@ -8,89 +8,115 @@ jsx;
 export const createTable = (spanning?: boolean) => (
   <fragment>
     <htable>
-      {spanning ? (
+      {spanning && (
         <htr>
           <hth colSpan={4}>
             <hp>
-              <htext bold>插件</htext>
-            </hp>
-          </hth>
-        </htr>
-      ) : (
-        <htr>
-          <hth>
-            <hp>
-              <htext bold>插件</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>元素</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>内联</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>空元素</htext>
+              <htext bold>第四季度生产服务 SLA</htext>
             </hp>
           </hth>
         </htr>
       )}
-
+      <htr>
+        <hth>
+          <hp>
+            <htext bold>服务</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>负责人</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>p95 延迟</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>可用性</htext>
+          </hp>
+        </hth>
+      </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>标题</htext>
+            <htext bold>实时同步</htext>
           </hp>
         </htd>
         <htd>
-          <hp>
-            <htext />
-          </hp>
+          <hp>陈美雅</hp>
         </htd>
         <htd>
-          <hp>
-            <htext />
-          </hp>
+          <hp>18 ms</hp>
         </htd>
         <htd>
-          <hp>否</hp>
+          <hp>99.98%</hp>
         </htd>
       </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>图片</htext>
+            <htext bold>文档 API</htext>
           </hp>
         </htd>
         <htd>
-          <hp>是</hp>
+          <hp>李明</hp>
         </htd>
         <htd>
-          <hp>否</hp>
+          <hp>42 ms</hp>
         </htd>
         <htd>
-          <hp>是</hp>
+          <hp>99.95%</hp>
         </htd>
       </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>提及</htext>
+            <htext bold>搜索索引</htext>
           </hp>
         </htd>
         <htd>
-          <hp>是</hp>
+          <hp>林思雨</hp>
         </htd>
         <htd>
-          <hp>是</hp>
+          <hp>95 ms</hp>
         </htd>
         <htd>
-          <hp>是</hp>
+          <hp>99.91%</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>
+            <htext bold>导出任务</htext>
+          </hp>
+        </htd>
+        <htd>
+          <hp>金诺</hp>
+        </htd>
+        <htd>
+          <hp>210 ms</hp>
+        </htd>
+        <htd>
+          <hp>99.84%</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>
+            <htext bold>认证网关</htext>
+          </hp>
+        </htd>
+        <htd>
+          <hp>王丽娜</hp>
+        </htd>
+        <htd>
+          <hp>12 ms</hp>
+        </htd>
+        <htd>
+          <hp>99.99%</hp>
         </htd>
       </htr>
     </htable>
@@ -101,7 +127,8 @@ export const tableValue: Value = (
   <fragment>
     <hheading level={2}>表格</hheading>
     <hp>
-      创建可自定义的表格，具有可调整大小的列和行，让您能够设计结构化布局。
+      悬停边框即可插入行或列，双击列边缘自动适配宽度，在列菜单中排序，并在表格选项中设置边框、斑马纹或紧凑密度，再复制为
+      CSV 或 Markdown。
     </hp>
     {createTable()}
   </fragment>

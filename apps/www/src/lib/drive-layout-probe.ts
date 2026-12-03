@@ -495,6 +495,7 @@ function collectSurfaceInsetIssues(
       const rect = candidate.getBoundingClientRect();
       if (Math.min(rect.width, rect.height) < MIN_SURFACE_SIZE) continue;
       const style = getStyle(candidate);
+      if (style.display === 'inline') continue;
       if (hasRadius(style) && hasFullBorder(style)) {
         surfaces.add(candidate);
       }

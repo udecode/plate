@@ -1,4 +1,161 @@
+import {
+  type Descendant,
+  type Element,
+  ElementApi,
+  NodeApi,
+} from '../../../../core';
+import type { TableSelectionBounds } from '../types';
+import { compileTableGrid } from './grid';
+
 const fieldEnd = /[\t\n\r]/;
+const csvSpecial = /[",\n\r]/;
+const gfmHtmlTagStart = /<(?=[!/A-Za-z?])/g;
+const gfmLineBreak = /\r\n|\r|\n/g;
+const gfmPipeWithSlashes = /(\\*)\|/g;
+
+const readContentText = (
+  node: Descendant,
+  isContent: (node: Descendant) => boolean
+): string => {
+  if (!isContent(node)) return '';
+  if (!ElementApi.isElement(node)) return NodeApi.string(node);
+
+  return node.children
+    .map((child) => readContentText(child, isContent))
+    .join('');
+};
+
+/** Extract cell text joining content block children with `\n` while skipping non-content descendants. */
+export const extractTableCellText = (
+  cell: { readonly children: readonly Descendant[] },
+  isContent: (node: Descendant) => boolean = () => true
+): string => {
+  const blocks: string[] = [];
+
+  for (const child of cell.children) {
+    if (!isContent(child)) continue;
+    blocks.push(readContentText(child, isContent));
+  }
+
+  return blocks.join('\n');
+};
+
+/** Extract a 2D logical string grid from a table or rectangular selection bounds, skipping non-content rows and columns. */
+export const extractTableTextGrid = (
+  table: Element,
+  isContent: (node: Descendant) => boolean = () => true,
+  bounds?: TableSelectionBounds
+): string[][] => {
+  const grid = compileTableGrid(table);
+
+  if (grid.height === 0 || grid.width === 0) return [];
+  const minRow = bounds ? Math.max(0, bounds.minRow) : 0;
+  const maxRow = bounds
+    ? Math.min(grid.height - 1, bounds.maxRow)
+    : grid.height - 1;
+  const minCol = bounds ? Math.max(0, bounds.minCol) : 0;
+  const maxCol = bounds
+    ? Math.min(grid.width - 1, bounds.maxCol)
+    : grid.width - 1;
+
+  const contentRows: number[] = [];
+
+  for (let rowIndex = minRow; rowIndex <= maxRow; rowIndex++) {
+    const row = table.children[rowIndex];
+
+    if (ElementApi.isElement(row) && isContent(row)) {
+      contentRows.push(rowIndex);
+    }
+  }
+  if (contentRows.length === 0) return [];
+
+  const contentCols: number[] = [];
+
+  for (let colIndex = minCol; colIndex <= maxCol; colIndex++) {
+    if (
+      contentRows.some((rowIndex) => {
+        const slot = grid.slots[rowIndex]?.[colIndex];
+
+        return Boolean(slot && isContent(slot.cell));
+      })
+    ) {
+      contentCols.push(colIndex);
+    }
+  }
+  if (contentCols.length === 0) return [];
+
+  return contentRows.map((rowIndex) =>
+    contentCols.map((colIndex) => {
+      const slot = grid.slots[rowIndex]?.[colIndex];
+
+      if (
+        !slot ||
+        slot.row !== rowIndex ||
+        slot.col !== colIndex ||
+        !isContent(slot.cell)
+      ) {
+        return '';
+      }
+
+      return extractTableCellText(slot.cell, isContent);
+    })
+  );
+};
+
+const padTabularRows = (rows: ReadonlyArray<readonly string[]>): string[][] => {
+  const maxCols = rows.reduce((max, row) => Math.max(max, row.length), 0);
+
+  if (rows.length === 0 || maxCols === 0) return [];
+
+  return rows.map((row) =>
+    row.length === maxCols
+      ? [...row]
+      : [...row, ...Array.from({ length: maxCols - row.length }, () => '')]
+  );
+};
+
+/** Serialize a rectangular 2D string grid as RFC 4180 CSV with CRLF record separators. */
+export const serializeCsv = (
+  rows: ReadonlyArray<readonly string[]>
+): string => {
+  const normalized = padTabularRows(rows);
+
+  if (normalized.length === 0) return '';
+
+  return normalized
+    .map((row) =>
+      row
+        .map((field) =>
+          csvSpecial.test(field) ? `"${field.replaceAll('"', '""')}"` : field
+        )
+        .join(',')
+    )
+    .join('\r\n');
+};
+
+const escapeGfmCell = (value: string): string =>
+  value
+    .replace(
+      gfmPipeWithSlashes,
+      (_, slashes: string) => `${slashes}${slashes}\\|`
+    )
+    .replace(gfmHtmlTagStart, '&lt;')
+    .replace(gfmLineBreak, '<br>');
+
+/** Serialize a 2D string grid as a GFM Markdown pipe table. */
+export const serializeMarkdownTable = (
+  rows: ReadonlyArray<readonly string[]>
+): string => {
+  const normalized = padTabularRows(rows);
+
+  if (normalized.length === 0) return '';
+  const [header, ...body] = normalized;
+  const formatRow = (row: readonly string[]) =>
+    `| ${row.map(escapeGfmCell).join(' | ')} |`;
+  const divider = `| ${header.map(() => '---').join(' | ')} |`;
+
+  return [formatRow(header), divider, ...body.map(formatRow)].join('\n');
+};
 
 // Spreadsheets write a bare field such as `"quoted"` or `6"` unquoted, so a
 // quote only opens a quoted field when the field also needed quoting.

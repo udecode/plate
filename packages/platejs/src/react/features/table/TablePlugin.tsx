@@ -28,7 +28,10 @@ import {
   readTableSelection,
   type TableSelectionView,
 } from '../../../features/table/lib/internal/selection';
-import { serializeTabSeparated } from '../../../features/table/lib/internal/tabularText';
+import {
+  extractTableTextGrid,
+  serializeTabSeparated,
+} from '../../../features/table/lib/internal/tabularText';
 import { failInvariant } from '../../../internal/failInvariant';
 import {
   type Editor,
@@ -64,22 +67,10 @@ const writeTableSelection = (
 
   if (!view || view.cellEntries.length <= 1) return 'unhandled';
   if (!isRectangularTableSelection(view)) return 'rejected';
-  const { bounds, grid } = view;
-  const tsv = serializeTabSeparated(
-    grid.slots
-      .slice(bounds.minRow, bounds.maxRow + 1)
-      .map((slots, offset) =>
-        slots
-          .slice(bounds.minCol, bounds.maxCol + 1)
-          .map((anchor, column) =>
-            anchor?.row === bounds.minRow + offset &&
-            anchor.col === bounds.minCol + column
-              ? anchor.cell.children
-                  .map((block) => NodeApi.string(block))
-                  .join('\n')
-              : ''
-          )
-      )
+  const tsv = editor.read((state) =>
+    serializeTabSeparated(
+      extractTableTextGrid(view.table, state.nodes.isContent, view.bounds)
+    )
   );
 
   try {

@@ -3523,6 +3523,36 @@
         ]
       }
     ],
+    "table-static": [
+      {
+        "name": "TableElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/table-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-table-border-style"
+          },
+          {
+            "name": "data-table-density"
+          },
+          {
+            "name": "data-table-layout"
+          },
+          {
+            "name": "data-table-sticky-column"
+          },
+          {
+            "name": "data-table-sticky-header"
+          },
+          {
+            "name": "data-table-striped"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseTablePlugin>"
+        ]
+      }
+    ],
     "toc": [
       {
         "name": "TocElement",

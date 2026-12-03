@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-table-ux-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-table-ux-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add hover row/column insert pills, double-click auto-fit, vertical alignment, border/stripe/density/sticky/layout options, column sorting, CSV/Markdown copy, and realistic table demo",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-demo",
+      "files": [
+        "apps/www/src/registry/examples/demo.tsx",
+        "apps/www/src/registry/examples/values/table-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-table-hover-row-column-insert-6e55780c",
+      "kind": "new",
+      "summary": "Add hover row/column insert pills, double-click auto-fit, vertical alignment, border/stripe/density/sticky/layout options, column sorting, CSV/Markdown copy, and realistic table demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "table-toolbar-button", "table-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-table-ux-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,5 +1,9 @@
 import type { Descendant } from '../../../../core';
-import type { TableCellBorder, TableCellBorders } from '../types';
+import type {
+  TableCellBorder,
+  TableCellBorders,
+  TableCellVerticalAlign,
+} from '../types';
 
 type TableCellSpan = {
   readonly colSpan?: number;
@@ -11,6 +15,7 @@ type MutableTableCellSpan = {
 type TableCellHtmlProperties = TableCellSpan & {
   readonly backgroundColor?: string;
   readonly borders?: TableCellBorders;
+  readonly verticalAlign?: TableCellVerticalAlign;
 };
 
 const borderDirections = ['bottom', 'left', 'right', 'top'] as const;
@@ -414,6 +419,18 @@ export const getTableCellHtmlProps = (element?: Descendant) => {
   };
 };
 
+const parseHtmlVerticalAlign = (
+  value: string | null | undefined
+): TableCellVerticalAlign | undefined => {
+  const normalized = value?.trim().toLowerCase();
+
+  if (normalized === 'top') return 'top';
+  if (normalized === 'middle' || normalized === 'center') return 'middle';
+  if (normalized === 'bottom') return 'bottom';
+
+  return undefined;
+};
+
 export const getTableCellHtmlMappingProps = (
   cell: TableCellHtmlProperties
 ) => ({
@@ -427,6 +444,10 @@ export const getTableCellHtmlMappingProps = (
     borderLeft: serializeBorder(cell.borders?.left),
     borderRight: serializeBorder(cell.borders?.right),
     borderTop: serializeBorder(cell.borders?.top),
+    verticalAlign:
+      cell.verticalAlign && cell.verticalAlign !== 'top'
+        ? cell.verticalAlign
+        : undefined,
   },
 });
 
@@ -442,10 +463,15 @@ export const parseTableCellHtml = (element: HTMLElement) => {
   );
   const colSpan = getImportedTableCellColSpan(element);
   const rowSpan = parseHtmlRowSpan(element);
+  const verticalAlign = parseHtmlVerticalAlign(
+    element.style.verticalAlign || element.getAttribute('valign')
+  );
+
   return {
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(Object.keys(borders).length > 0 ? { borders } : {}),
     ...(colSpan > 1 ? { colSpan } : {}),
     ...(rowSpan ? { rowSpan } : {}),
+    ...(verticalAlign && verticalAlign !== 'top' ? { verticalAlign } : {}),
   };
 };

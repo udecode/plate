@@ -10,19 +10,21 @@ docs:
 
 <ComponentPreview
   name="table-demo"
-  caption="Try pressing Tab across cells, Shift+Arrow to select a cell range, or dragging row and column edge handles."
+  caption="Hover row or column borders for quick + inserts, double-click a column border to auto-fit width, open Table options for border, stripe, density, sticky, layout, and CSV/Markdown copy controls, or sort from any column handle."
 />
 
 <PackageInfo>
 
 ## Features
 
-- Insert, duplicate, clear, and remove tables, rows, and columns, including bottom and right `+` edge bars that click to add or drag to add and crop empty rows and columns.
+- Insert, duplicate, clear, and remove tables, rows, and columns, including hover `+` insert buttons between rows and columns and bottom/right `+` extend bars that click to add or drag to add and crop empty axes.
 - Select cells with the pointer, `Shift+Arrow`, 3-stage `Cmd+A` (cell text, then table, then document), or programmatic `update.select`.
-- Merge and split cells while preserving rich content, and toggle header rows, columns, or cells with distinct `<th>` styling.
-- Copy and paste cell rectangles, and format multi-cell selections directly from the floating toolbar.
-- Resize fluid or fixed-width columns and rows with pointer, touch, or keyboard separator controls, distribute columns evenly, and format cell backgrounds and borders.
-- Reorder, duplicate, clear, toggle headers, color, and select rows and columns from symmetric hover row and column handles.
+- Merge and split cells while preserving rich content, align cell content vertically (`top`, `middle`, `bottom`), and toggle header rows, columns, or cells with distinct `<th>` styling.
+- Style tables with `borderStyle` (`grid`, `horizontal`, `none`), alternating `striped` rows, `density` (`comfortable`, `compact`), `stickyHeader`, `stickyColumn`, and `layout` (`default`, `wide`, `full`).
+- Sort body rows ascending or descending by any unspanned column (`update.sortColumn`) with numeric-aware ordering that keeps leading header rows pinned and blank cells last.
+- Copy and paste cell rectangles, serialize tables or rectangular selections to CSV, Markdown, or TSV (`read.serialize`), and format multi-cell selections directly from the floating toolbar.
+- Resize fluid or fixed-width columns and rows with pointer, touch, or keyboard separator controls, double-click a column border to auto-fit width, distribute columns evenly, and format cell backgrounds and borders.
+- Reorder, sort, duplicate, clear, toggle headers, color, and select rows and columns from symmetric hover row and column handles.
 
 </PackageInfo>
 
@@ -289,8 +291,10 @@ In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table ty
 | `table.read.canSplit(options?)` | `boolean` | Whether one spanning cell can split under the current policy and view permissions. |
 | `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `table.read.canMoveRow(options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `table.read.canSortColumn(options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
+| `table.read.serialize(options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
 
-Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), and `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`).
+Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), and `serialize` (`TableSerializeOptions`).
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -320,6 +324,9 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | `table.update.merge(options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
 | `table.update.split(options?)` | `TableTargetOptions` | Split one spanning cell. |
 | `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
+| `table.update.setCellVerticalAlign(options)` | `TableCellVerticalAlignOptions` | Set or clear vertical alignment (`'top' \| 'middle' \| 'bottom' \| null`) on exact selected cells. |
+| `table.update.setStyle(options)` | `TableStyleOptions` | Update optional table-level presentation properties (`borderStyle`, `density`, `layout`, `striped`, `stickyHeader`, `stickyColumn`), unsetting omitted defaults. |
+| `table.update.sortColumn(options?)` | `TableSortColumnOptions` | Sort content body rows ascending or descending by a column while keeping leading header rows pinned, blank cells last, and non-content rows anchored. |
 | `table.update.setBorders(options)` | `TableSetBordersOptions` | Replace or clear border formatting. |
 | `table.update.toggleBorders(options)` | `TableToggleBordersOptions` | Toggle a border predicate uniformly while preserving custom color and style. |
 | `table.update.resize(options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
@@ -340,7 +347,7 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 Import `useTableControls` from `platejs/table/react` to drive custom table chrome without copying geometry or pointer logic. Pass `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`.
 
-The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and accepts an optional `isAxisLocked` callback so lock rules stay outside the table package.
+The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and accepts an optional `isAxisLocked` callback so lock rules stay outside the table package.
 
 ### `useTableResize`
 

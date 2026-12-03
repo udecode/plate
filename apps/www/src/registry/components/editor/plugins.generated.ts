@@ -264,8 +264,14 @@ export interface TableElement extends Element {
   readonly children: readonly (TableRowElement)[];
   readonly type: "table";
   readonly authored?: readonly (EditorJsonValue)[];
+  readonly borderStyle?: "grid" | "horizontal" | "none";
   readonly columnWidths?: readonly (null | number)[];
+  readonly density?: "comfortable" | "compact";
+  readonly layout?: "default" | "wide" | "full";
   readonly marginLeft?: number;
+  readonly stickyColumn?: boolean;
+  readonly stickyHeader?: boolean;
+  readonly striped?: boolean;
 }
 
 export interface TableCellElement extends Element {
@@ -277,6 +283,7 @@ export interface TableCellElement extends Element {
   readonly colSpan?: number;
   readonly header?: boolean;
   readonly rowSpan?: number;
+  readonly verticalAlign?: "top" | "middle" | "bottom";
 }
 
 export interface TableRowElement extends Element {

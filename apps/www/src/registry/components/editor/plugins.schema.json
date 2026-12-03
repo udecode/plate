@@ -1334,11 +1334,24 @@
         },
         "contentRoots": [],
         "construction": {
-          "materializedPropertyIds": [],
+          "materializedPropertyIds": [
+            "element:borderStyle@9770f1a5a4483949",
+            "element:density@08e6e37a56164028",
+            "element:layout@a84eb6d1f34e1d2a",
+            "element:stickyColumn@852433c30ede711b",
+            "element:stickyHeader@e7963bf723803a6a",
+            "element:striped@64c91a2f0762daa9"
+          ],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:borderStyle@9770f1a5a4483949",
             "element:columnWidths@ee103944498d7d99",
-            "element:marginLeft@da82a82a76b6f0f1"
+            "element:density@08e6e37a56164028",
+            "element:layout@a84eb6d1f34e1d2a",
+            "element:marginLeft@da82a82a76b6f0f1",
+            "element:stickyColumn@852433c30ede711b",
+            "element:stickyHeader@e7963bf723803a6a",
+            "element:striped@64c91a2f0762daa9"
           ]
         },
         "groups": [
@@ -1349,8 +1362,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:borderStyle@9770f1a5a4483949",
           "element:columnWidths@ee103944498d7d99",
-          "element:marginLeft@da82a82a76b6f0f1"
+          "element:density@08e6e37a56164028",
+          "element:layout@a84eb6d1f34e1d2a",
+          "element:marginLeft@da82a82a76b6f0f1",
+          "element:stickyColumn@852433c30ede711b",
+          "element:stickyHeader@e7963bf723803a6a",
+          "element:striped@64c91a2f0762daa9"
         ],
         "slice": {
           "preserveContext": false,
@@ -1415,7 +1434,8 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [
-            "element:header@e1fcb0f762cb1e47"
+            "element:header@e1fcb0f762cb1e47",
+            "element:verticalAlign@f697f5c8ee92eeb9"
           ],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
@@ -1423,7 +1443,8 @@
             "element:borders@1161f7efe55c616d",
             "element:colSpan@263bf74d05ba194a",
             "element:header@e1fcb0f762cb1e47",
-            "element:rowSpan@2d38017411f2ba58"
+            "element:rowSpan@2d38017411f2ba58",
+            "element:verticalAlign@f697f5c8ee92eeb9"
           ]
         },
         "groups": [
@@ -1437,7 +1458,8 @@
           "element:borders@1161f7efe55c616d",
           "element:colSpan@263bf74d05ba194a",
           "element:header@e1fcb0f762cb1e47",
-          "element:rowSpan@2d38017411f2ba58"
+          "element:rowSpan@2d38017411f2ba58",
+          "element:verticalAlign@f697f5c8ee92eeb9"
         ],
         "slice": {
           "preserveContext": false,
@@ -1834,10 +1856,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:36f665226cc311f2",
+  "fingerprint": "fnv1a64:f862d365181970c5",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:36f665226cc311f2",
+    "fingerprint": "fnv1a64:f862d365181970c5",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2040,6 +2062,36 @@
       },
       {
         "descriptor": {
+          "default": "grid",
+          "kind": "enum",
+          "omitDefault": true,
+          "required": false,
+          "values": [
+            "grid",
+            "horizontal",
+            "none"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borderStyle@9770f1a5a4483949",
+        "key": "borderStyle",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
           "kind": "boolean",
           "omitDefault": false,
           "required": false
@@ -2105,6 +2157,35 @@
         "exclusiveGroupIds": [],
         "id": "element:columnWidths@ee103944498d7d99",
         "key": "columnWidths",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "default": "comfortable",
+          "kind": "enum",
+          "omitDefault": true,
+          "required": false,
+          "values": [
+            "comfortable",
+            "compact"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:density@08e6e37a56164028",
+        "key": "density",
         "lifecycle": {
           "copy": "preserve",
           "inclusive": null,
@@ -2364,6 +2445,36 @@
         "target": {
           "kind": "type",
           "type": "equation"
+        }
+      },
+      {
+        "descriptor": {
+          "default": "default",
+          "kind": "enum",
+          "omitDefault": true,
+          "required": false,
+          "values": [
+            "default",
+            "wide",
+            "full"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:layout@a84eb6d1f34e1d2a",
+        "key": "layout",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
         }
       },
       {
@@ -2971,6 +3082,81 @@
       },
       {
         "descriptor": {
+          "default": false,
+          "kind": "boolean",
+          "omitDefault": true,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyColumn@852433c30ede711b",
+        "key": "stickyColumn",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "default": false,
+          "kind": "boolean",
+          "omitDefault": true,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyHeader@e7963bf723803a6a",
+        "key": "stickyHeader",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "default": false,
+          "kind": "boolean",
+          "omitDefault": true,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:striped@64c91a2f0762daa9",
+        "key": "striped",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "table",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
           "kind": "string",
           "omitDefault": false,
           "required": false
@@ -3254,6 +3440,36 @@
         "target": {
           "kind": "type",
           "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "default": "top",
+          "kind": "enum",
+          "omitDefault": true,
+          "required": false,
+          "values": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:verticalAlign@f697f5c8ee92eeb9",
+        "key": "verticalAlign",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "tableCell",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
         }
       },
       {

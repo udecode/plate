@@ -1,21 +1,36 @@
 import { cn } from 'cn';
+import { ElementApi } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
   BaseTableRowPlugin,
 } from 'platejs/table';
-import * as React from 'react';
+import type * as React from 'react';
+
+function countLeadingHeaderRows(children: readonly unknown[]): number {
+  const firstBodyRow = children.findIndex(
+    (row) =>
+      !ElementApi.isElement(row) ||
+      !row.children.some((cell) => ElementApi.isElement(cell)) ||
+      row.children.some(
+        (cell) => ElementApi.isElement(cell) && cell.header !== true
+      )
+  );
+
+  return firstBodyRow === -1 ? children.length : firstBodyRow;
+}
 
 export function TableElementStatic({
   children,
   ...props
 }: EditorElementProps<typeof BaseTablePlugin>) {
+  const { element } = props;
   const columnCount = props.editor
     .plugin(BaseTablePlugin)
-    .api.columnWidths(props.element).length;
-  const columnWidths = Array.isArray(props.element.columnWidths)
-    ? props.element.columnWidths
+    .api.columnWidths(element).length;
+  const columnWidths = Array.isArray(element.columnWidths)
+    ? element.columnWidths
     : undefined;
   const hasAnyExplicitWidths = Boolean(
     columnWidths?.some((width) => typeof width === 'number' && width > 0)
@@ -34,23 +49,31 @@ export function TableElementStatic({
           .slice(0, columnCount)
           .reduce<number>((sum, width) => sum + (width ?? 0), 0)
       : null;
+  const expanded = element.layout === 'wide' || element.layout === 'full';
 
   return (
     <EditorElement
       {...props}
       className="overflow-x-auto py-5"
-      style={{ paddingInlineStart: props.element.marginLeft }}
+      style={{ paddingInlineStart: element.marginLeft }}
     >
       <div
         className={cn(
           'group/table relative',
-          hasAllExplicitWidths ? 'w-fit' : 'w-full'
+          hasAllExplicitWidths && !expanded ? 'w-fit' : 'w-full'
         )}
       >
         <table
           className="me-0 table h-px table-fixed border-collapse"
+          data-table-border-style={element.borderStyle}
+          data-table-density={element.density}
+          data-table-layout={element.layout}
+          data-table-sticky-column={element.stickyColumn || undefined}
+          data-table-sticky-header={element.stickyHeader || undefined}
+          data-table-striped={element.striped || undefined}
           style={{
             borderCollapse: 'collapse',
+            minWidth: expanded ? '100%' : undefined,
             width: totalWidth ? `${totalWidth}px` : '100%',
           }}
         >
@@ -95,25 +118,52 @@ export function TableCellElementStatic(
   const { editor, element, path } = props;
   const isHeader = element.header === true;
   const table = editor.plugin(BaseTablePlugin);
+  const tableElement =
+    path.length >= 2
+      ? editor.read.nodes.get(path.slice(0, -2), { type: BaseTablePlugin })?.[0]
+      : undefined;
+  const compact = tableElement?.density === 'compact';
+  const striped = tableElement?.striped === true;
+  const stickyColumn = tableElement?.stickyColumn === true;
+  const leadingHeaderRows = tableElement
+    ? countLeadingHeaderRows(tableElement.children)
+    : 0;
 
   const info = table.read.cell({ at: path });
   const { borders, size } = info ?? {
     borders: undefined,
     size: { minHeight: 0, width: 0 },
   };
+  const bodyRowIndex = (info?.row ?? 0) - leadingHeaderRows;
+  const isStriped =
+    striped && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
+  const isFrozen = stickyColumn && info?.col === 0;
+  const { verticalAlign } = element;
 
   return (
     <EditorElement
       {...props}
       as={isHeader ? 'th' : 'td'}
       className={cn(
-        'relative h-full overflow-visible border-none p-0',
+        isFrozen
+          ? 'sticky start-0 z-25 shadow-[inset_-1px_0_0_var(--border)] rtl:shadow-[inset_1px_0_0_var(--border)]'
+          : 'relative',
+        'h-full overflow-visible border-none p-0',
         element.backgroundColor
           ? 'bg-(--cellBackground)'
           : isHeader
-            ? 'bg-muted/50'
-            : 'bg-background',
+            ? isFrozen
+              ? 'bg-muted'
+              : 'bg-muted/50'
+            : isStriped
+              ? isFrozen
+                ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
+                : 'bg-muted/30'
+              : 'bg-background',
         isHeader && 'text-start font-medium *:m-0',
+        verticalAlign === 'top' && 'align-top',
+        verticalAlign === 'middle' && 'align-middle',
+        verticalAlign === 'bottom' && 'align-bottom',
         'before:size-full',
         "before:absolute before:box-border before:select-none before:content-['']",
         borders?.bottom?.width && 'before:border-b before:border-b-border',
@@ -129,11 +179,17 @@ export function TableCellElementStatic(
       attributes={{
         ...props.attributes,
         colSpan: info?.colSpan ?? element.colSpan ?? 1,
+        'data-table-col': isFrozen ? '0' : undefined,
         rowSpan: info?.rowSpan ?? element.rowSpan ?? 1,
       }}
     >
       <div
-        className="relative z-20 box-border h-full px-3 py-2"
+        className={cn(
+          'relative z-20 box-border h-full',
+          compact ? 'px-2.5 py-1 text-[13px]' : 'px-3 py-2',
+          verticalAlign === 'middle' && 'flex flex-col justify-center',
+          verticalAlign === 'bottom' && 'flex flex-col justify-end'
+        )}
         style={{
           minHeight: (info?.rowSpan ?? 1) === 1 ? size.minHeight : undefined,
         }}
