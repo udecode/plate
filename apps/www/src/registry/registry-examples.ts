@@ -1344,7 +1344,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.',
+        'Switch between Engineering, Sales, and Guest views in a Q4 launch brief to see live GitHub, Linear, and HubSpot smart chips adapt per viewer.',
       files: [
         { path: 'examples/smart-chip-demo.tsx', type: 'registry:example' },
       ],

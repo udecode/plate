@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-smart-chip-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-smart-chip-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign smart-chip demo into a Q4 launch brief with a segmented viewer switcher and live per-viewer field projection",
+  "targets": [
+    {
+      "name": "smart-chip-demo",
+      "files": ["apps/www/src/registry/examples/smart-chip-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-smart-chip-redesign-demo-into-q4-edb4f47c",
+      "kind": "behavior",
+      "summary": "Redesign smart-chip demo into a Q4 launch brief with a segmented viewer switcher and live per-viewer field projection",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["smart-chip-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-smart-chip-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

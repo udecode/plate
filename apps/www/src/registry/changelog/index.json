@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-smart-chip-demo",
+      "href": "/registry/changelog/2026-12-03-polish-smart-chip-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign smart-chip demo into a Q4 launch brief with a segmented viewer switcher and live per-viewer field projection",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["smart-chip-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-table-craft",
       "href": "/registry/changelog/2026-12-03-records-table-craft.json",
       "status": "draft",

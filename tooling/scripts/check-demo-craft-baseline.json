@@ -15,7 +15,6 @@
     "apps/www/src/registry/examples/procedure-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/records-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/smart-chip-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/version-history-demo.tsx": ["loc>300"]
   },
@@ -33,9 +32,6 @@
     "apps/www/src/registry/examples/ink-demo.tsx": ["JSON.stringify({"],
     "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [
       "localStorage.setItem(storageKey(), JSON.stringify(innerValue));"
-    ],
-    "apps/www/src/registry/examples/smart-chip-demo.tsx": [
-      "{JSON.stringify(editor.read.value(), null, 2)}"
     ]
   }
 }

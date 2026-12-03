@@ -1,5 +1,5 @@
 {
-  "generation": "17dbd33897e7713239dc98d2f888df94a84053b788773a4996dd97d6d2c1255c",
+  "generation": "11e6869239ecd81b798ad1611d62df3020355b664f3a0b42dcbcf8e227733023",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9213,7 +9213,7 @@
           ]
         },
         {
-          "description": "Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.",
+          "description": "Switch between Engineering, Sales, and Guest views in a Q4 launch brief to see live GitHub, Linear, and HubSpot smart chips adapt per viewer.",
           "files": [
             {
               "path": "examples/smart-chip-demo.tsx",
@@ -9242,9 +9242,9 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/link",
+            "@plate/list",
             "@plate/smart-chip",
-            "button",
-            "popover"
+            "button"
           ]
         },
         {
@@ -19882,7 +19882,7 @@
           ]
         },
         {
-          "description": "Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.",
+          "description": "Switch between Engineering, Sales, and Guest views in a Q4 launch brief to see live GitHub, Linear, and HubSpot smart chips adapt per viewer.",
           "files": [
             {
               "path": "examples/smart-chip-demo.tsx",
@@ -19911,9 +19911,9 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/link",
+            "@plate/list",
             "@plate/smart-chip",
-            "button",
-            "popover"
+            "button"
           ]
         },
         {

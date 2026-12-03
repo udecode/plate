@@ -1,16 +1,11 @@
 'use client';
 
-import { Code2Icon, LockIcon } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import { LockIcon } from 'lucide-react';
+import type { Descendant, EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -19,8 +14,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
+import { ListKit } from '@/registry/components/editor/list';
 import {
-  type SmartChipCatalogItem,
   createSmartChipStore,
   SmartChipCombobox,
   SmartChipElement,
@@ -29,7 +24,6 @@ import {
   SmartChipToolbarButton,
 } from '@/registry/components/editor/smart-chip';
 import {
-  type SmartChipFieldName,
   type SmartChipProviderId,
   type SmartChipResolution,
   type SmartChipResolvedData,
@@ -39,293 +33,246 @@ import {
 } from '@/registry/components/editor/smart-chip-engine';
 import { SmartChipRules } from '@/registry/components/editor/smart-chip-plugin';
 
-type DemoViewerId = 'eng-lead' | 'external-guest' | 'sales-ae';
-
-const DEMO_VIEWERS: ReadonlyArray<
-  Readonly<{
-    allowedFields: Readonly<
-      Record<SmartChipProviderId, readonly SmartChipFieldName[]>
-    >;
-    connectedProviders: ReadonlySet<SmartChipProviderId>;
-    id: DemoViewerId;
-    label: string;
-  }>
-> = [
+const VIEWERS = [
   {
-    allowedFields: {
+    fields: {
       github: ['title', 'status', 'assignee', 'ci', 'updatedAt'],
       hubspot: ['title', 'status', 'stage'],
       linear: ['title', 'status', 'assignee', 'priority', 'updatedAt'],
     },
-    connectedProviders: new Set(['github', 'linear', 'hubspot']),
-    id: 'eng-lead',
-    label: 'Engineering Lead',
+    id: 'Engineering',
+    providers: ['github', 'linear', 'hubspot'],
   },
   {
-    allowedFields: {
+    fields: {
       github: ['status'],
       hubspot: ['title', 'status', 'stage', 'amount', 'owner', 'updatedAt'],
       linear: ['title', 'status', 'priority'],
     },
-    connectedProviders: new Set(['linear', 'hubspot']),
-    id: 'sales-ae',
-    label: 'Sales AE',
+    id: 'Sales',
+    providers: ['linear', 'hubspot'],
   },
   {
-    allowedFields: {
-      github: [],
-      hubspot: [],
-      linear: [],
-    },
-    connectedProviders: new Set(),
-    id: 'external-guest',
-    label: 'External Guest',
+    fields: { github: [], hubspot: [], linear: [] },
+    id: 'Guest',
+    providers: [],
   },
-];
+] as const;
 
-const DEMO_RECORDS: Readonly<Record<string, SmartChipResolvedData>> = {
-  'https://app.hubspot.com/contacts/482190/record/0-3/9042': {
+const PROVIDERS = VIEWERS[0].providers;
+const PR = 'https://github.com/acme/checkout/pull/412';
+const ISSUE = 'https://github.com/acme/checkout/issues/438';
+const LINEAR = 'https://linear.app/acme/issue/ENG-142';
+const DEAL = 'https://app.hubspot.com/contacts/482190/record/0-3/9042';
+
+const RECORDS: Readonly<Record<string, SmartChipResolvedData>> = {
+  [DEAL]: {
     amount: '$240,000 ARR',
     owner: 'Elena Morales',
     stage: 'Legal Review',
     status: { label: 'Negotiation', tone: 'in_progress' },
-    title: 'Northstar Financial — Enterprise Renewal',
+    title: 'Northstar Financial Renewal',
     updatedAt: '12m ago',
   },
-  'https://github.com/acme/checkout/pull/412': {
-    assignee: { name: 'Maya Chen' },
-    ci: { label: '14/14 checks passing', state: 'passing' },
-    status: { label: 'Merged', tone: 'merged' },
-    title: 'Add idempotency key validation to webhook handler',
-    updatedAt: '8m ago',
-  },
-  'https://github.com/acme/checkout/issues/438': {
+  [ISSUE]: {
     assignee: { name: 'Devon Park' },
     ci: { label: '1 check failing', state: 'failing' },
     status: { label: 'Open', tone: 'open' },
-    title: 'Retry queue spikes during regional failover',
+    title: 'Failover retry queue spike',
     updatedAt: '34m ago',
   },
-  'https://linear.app/acme/issue/ENG-142': {
+  [LINEAR]: {
     assignee: { name: 'Samir Patel' },
     priority: 'High',
     status: { label: 'In Progress', tone: 'in_progress' },
-    title: 'Enforce per-viewer token isolation on unfurl proxy',
+    title: 'Per-viewer OAuth token proxy',
     updatedAt: '4m ago',
+  },
+  [PR]: {
+    assignee: { name: 'Maya Chen' },
+    ci: { label: '14/14 checks passing', state: 'passing' },
+    status: { label: 'Merged', tone: 'merged' },
+    title: 'Webhook idempotency checks',
+    updatedAt: '8m ago',
   },
 };
 
-const DEMO_CATALOG: readonly SmartChipCatalogItem[] = [
-  {
-    description: 'GitHub PR #412',
-    label: 'acme/checkout#412',
-    provider: 'github',
-    url: 'https://github.com/acme/checkout/pull/412',
-  },
-  {
-    description: 'GitHub Issue #438',
-    label: 'acme/checkout#438',
-    provider: 'github',
-    url: 'https://github.com/acme/checkout/issues/438',
-  },
-  {
-    description: 'Linear Issue',
-    label: 'ENG-142',
-    provider: 'linear',
-    url: 'https://linear.app/acme/issue/ENG-142',
-  },
-  {
-    description: 'HubSpot Deal',
-    label: 'HubSpot Deal #9042',
-    provider: 'hubspot',
-    url: 'https://app.hubspot.com/contacts/482190/record/0-3/9042',
-  },
-];
+const CATALOG = [PR, ISSUE, LINEAR, DEAL].flatMap((url) => {
+  const parsed = parseSmartChipUrl(url);
+  return parsed
+    ? [{ label: parsed.fallbackLabel, provider: parsed.provider, url }]
+    : [];
+});
 
-const INITIAL_VALUE: EditorDocumentValue = {
+const chip = (url: string) => ({
+  children: [{ text: '' }],
+  type: 'smartChip',
+  url,
+});
+
+const p = (...parts: Array<Descendant | string>) => ({
+  children: parts.map((part) =>
+    typeof part === 'string' ? { text: part } : part
+  ),
+  type: 'paragraph',
+});
+
+const bullet = (lead: string, url: string, rest: string) => ({
+  children: [{ bold: true, text: lead }, chip(url), { text: rest }],
+  indent: 1,
+  listType: 'bulleted',
+  type: 'paragraph',
+});
+
+const heading = (level: number, text: string) => ({
+  ...p(text),
+  level,
+  type: 'heading',
+});
+
+const BRIEF: EditorDocumentValue = {
   children: [
-    {
-      children: [{ text: 'Q4 Release Readiness' }],
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        { text: 'Webhook hardening shipped in ' },
-        {
-          children: [{ text: '' }],
-          type: 'smartChip',
-          url: 'https://github.com/acme/checkout/pull/412',
-        },
-        { text: ' while proxy isolation is tracked under ' },
-        {
-          children: [{ text: '' }],
-          type: 'smartChip',
-          url: 'https://linear.app/acme/issue/ENG-142',
-        },
-        { text: ' ahead of closing ' },
-        {
-          children: [{ text: '' }],
-          type: 'smartChip',
-          url: 'https://app.hubspot.com/contacts/482190/record/0-3/9042',
-        },
-        { text: '.' },
-      ],
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          text: 'Paste any GitHub PR, Linear issue, or HubSpot deal URL or type @ to insert a live chip. Press Undo once to revert a pasted chip to a plain link.',
-        },
-      ],
-      type: 'paragraph',
-    },
+    heading(1, 'Q4 Checkout Launch'),
+    p(
+      'Checkout v3 opens to enterprise accounts on November 18. Traffic ramps from 10% to 100% once retry stability clears and legal sign-off closes.'
+    ),
+    heading(2, 'Release Status'),
+    bullet('Shipped: ', PR, ' prevents duplicate charges.'),
+    bullet('Blocker: ', ISSUE, ' must close before the 25% ramp.'),
+    bullet('In flight: ', LINEAR, ' enters security review.'),
+    heading(2, 'Commercial Handoff'),
+    p(
+      chip(DEAL),
+      ' is the first account moving to the new checkout. Go-live follows legal sign-off, and support owns the runbook from launch day.'
+    ),
   ],
 };
 
-function resolveForViewer(
-  viewerId: DemoViewerId,
-  urls: readonly string[],
+function resolveChip(
+  viewerKey: string,
+  url: string,
   appearance: 'card' | 'inline'
-): Readonly<Record<string, SmartChipResolution>> {
+): SmartChipResolution {
   const viewer =
-    DEMO_VIEWERS.find((entry) => entry.id === viewerId) ?? DEMO_VIEWERS[0];
-  const output: Record<string, SmartChipResolution> = {};
-
-  for (const url of urls) {
-    const parsed = parseSmartChipUrl(url);
-    if (!parsed) {
-      output[url] = collapseInaccessibleResolution('not_found');
-      continue;
-    }
-
-    if (!viewer.connectedProviders.has(parsed.provider)) {
-      output[url] = {
-        provider: parsed.provider,
-        status: 'unauthorized',
-      };
-      continue;
-    }
-
-    const rawRecord = DEMO_RECORDS[parsed.canonicalUrl];
-    const allowedFields = viewer.allowedFields[parsed.provider];
-    if (!rawRecord || allowedFields.length === 0) {
-      output[url] = collapseInaccessibleResolution('forbidden');
-      continue;
-    }
-
-    output[url] = {
-      appearance,
-      data: projectSmartChipFields(rawRecord, allowedFields),
-      fetchedAt: Date.now(),
-      kind: parsed.kind,
-      provider: parsed.provider,
-      resourceId: parsed.resourceId,
-      status: 'resolved',
-    };
+    VIEWERS.find((entry) => viewerKey.startsWith(entry.id)) ?? VIEWERS[2];
+  const parsed = parseSmartChipUrl(url);
+  const record = parsed && RECORDS[parsed.canonicalUrl];
+  if (!parsed || !record) return collapseInaccessibleResolution('not_found');
+  if (!viewerKey.includes(parsed.provider)) {
+    return { provider: parsed.provider, status: 'unauthorized' };
   }
+  const fields = viewer.fields[parsed.provider];
+  if (fields.length === 0) return collapseInaccessibleResolution('forbidden');
 
-  return output;
+  return {
+    appearance,
+    data: projectSmartChipFields(record, fields),
+    fetchedAt: Date.now(),
+    kind: parsed.kind,
+    provider: parsed.provider,
+    resourceId: parsed.resourceId,
+    status: 'resolved',
+  };
 }
 
 export default function SmartChipDemo() {
-  const [viewerId, setViewerId] = React.useState<DemoViewerId>('eng-lead');
-
+  const [access, setAccess] = React.useState<
+    Readonly<{ id: string; providers: readonly SmartChipProviderId[] }>
+  >(VIEWERS[0]);
   const [store] = React.useState(() =>
     createSmartChipStore({
       batchWindowMs: 0,
       resolveBatch: ({ appearance, urls, viewerKey }) =>
         Promise.resolve(
-          resolveForViewer(viewerKey as DemoViewerId, urls, appearance)
+          Object.fromEntries(
+            urls.map((url) => [url, resolveChip(viewerKey, url, appearance)])
+          )
         ),
-      viewerKey: 'eng-lead',
+      viewerKey: `${VIEWERS[0].id}:${PROVIDERS.join(',')}`,
     })
   );
 
-  const handleViewerChange = (nextViewer: DemoViewerId) => {
-    setViewerId(nextViewer);
-    store.setViewerKey(nextViewer);
+  const viewAs = (next: typeof access) => {
+    setAccess(next);
+    store.setViewerKey(`${next.id}:${next.providers.join(',')}`);
   };
 
-  const plugins = React.useMemo(
-    () => [
+  const editor = useCreateEditor({
+    initialValue: BRIEF,
+    plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
+      ...ListKit,
       ...LinkKit,
       SmartChipPlugin.configure({
         component: SmartChipElement,
         inputRules: [SmartChipRules.paste()],
         slots: {
           afterEditable: (slotProps) => (
-            <SmartChipCombobox {...slotProps} items={DEMO_CATALOG} />
+            <SmartChipCombobox {...slotProps} items={CATALOG} />
           ),
         },
       }),
     ],
-    []
-  );
-
-  const editor = useCreateEditor({
-    initialValue: INITIAL_VALUE,
-    plugins,
   });
-
-  const [jsonOpen, setJsonOpen] = React.useState(false);
 
   return (
     <SmartChipProvider
-      onConnectProvider={() => handleViewerChange('eng-lead')}
+      onConnectProvider={(provider) =>
+        viewAs({
+          ...access,
+          providers: access.providers.includes(provider)
+            ? access.providers
+            : [...access.providers, provider],
+        })
+      }
       store={store}
     >
       <EditorRoot editor={editor}>
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                <LockIcon className="size-3.5" />
-                Viewer:
-              </span>
-              {DEMO_VIEWERS.map((viewer) => (
-                <Button
-                  key={viewer.id}
-                  onClick={() => handleViewerChange(viewer.id)}
-                  size="xs"
-                  type="button"
-                  variant={viewerId === viewer.id ? 'default' : 'ghost'}
-                >
-                  {viewer.label}
-                </Button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <SmartChipToolbarButton />
-              <Popover onOpenChange={setJsonOpen} open={jsonOpen}>
-                <PopoverTrigger asChild>
-                  <Button size="xs" type="button" variant="outline">
-                    <Code2Icon className="mr-1 size-3.5" />
-                    Document JSON
+        <div className="mx-auto w-full max-w-4xl p-4">
+          <div className="overflow-hidden rounded-xl border border-border bg-background">
+            <div className="flex h-11 items-center justify-between gap-2 border-b border-border px-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+                  <LockIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {access.providers.length} of {PROVIDERS.length} apps
+                    connected
+                  </span>
+                </span>
+                <SmartChipToolbarButton />
+              </div>
+              <div
+                aria-label="View as"
+                className="inline-flex shrink-0 rounded-lg bg-muted p-0.5"
+                role="group"
+              >
+                {VIEWERS.map((viewer) => (
+                  <Button
+                    aria-pressed={access.id === viewer.id}
+                    className="h-7 px-2.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:hover:bg-background dark:aria-pressed:bg-input/50 dark:aria-pressed:hover:bg-input/50"
+                    key={viewer.id}
+                    onClick={() => viewAs(viewer)}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {viewer.id}
                   </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-[420px] p-3">
-                  <p className="mb-2 text-xs text-muted-foreground">
-                    Stored nodes hold only canonical URLs. Live titles, CI
-                    badges, and ARR amounts stay out-of-band per viewer.
-                  </p>
-                  <pre className="max-h-64 overflow-auto rounded bg-muted p-2 font-mono text-xs leading-relaxed">
-                    {JSON.stringify(editor.read.value(), null, 2)}
-                  </pre>
-                </PopoverContent>
-              </Popover>
+                ))}
+              </div>
             </div>
-          </div>
 
-          <EditorContainer>
             <EditorFrame>
-              <Editor placeholder="Paste a GitHub PR, Linear issue, or HubSpot deal URL, or type @..." />
+              <EditorContainer>
+                <Editor
+                  className="pt-6 pb-16"
+                  placeholder="Type @ to insert a live chip, or paste a GitHub, Linear, or HubSpot URL..."
+                  variant="default"
+                />
+              </EditorContainer>
             </EditorFrame>
-          </EditorContainer>
+          </div>
         </div>
       </EditorRoot>
     </SmartChipProvider>
