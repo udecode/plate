@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 
 import { PLATEJS_TEST_SHARDS } from './platejs-test-shards.mjs';
 import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
+import { PLITEJS_TEST_SHARDS } from './plitejs-test-shards.mjs';
 import { failureFile } from './step-failures.mjs';
 import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
@@ -720,6 +721,9 @@ const STEP_AREAS = {
   'plite-docs': ['docs/plite', 'packages/plitejs'],
   'plite-test': ['packages/plitejs', 'packages/platejs', 'packages/test'],
   'plitejs-test': ['packages/plitejs'],
+  ...Object.fromEntries(
+    PLITEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/plitejs']])
+  ),
   'sync-simulation': ['packages/plitejs'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],

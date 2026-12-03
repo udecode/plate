@@ -57,6 +57,10 @@ import {
   PLITE_BROWSER_SHARDS,
   shardAffected,
 } from './plite-browser-shards.mjs';
+import {
+  PLITEJS_TEST_SHARD_NAMES,
+  PLITEJS_TEST_SHARDS,
+} from './plitejs-test-shards.mjs';
 import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
 import { TEST_SLOW_SHARDS, testSlowShardOf } from './test-slow-shards.mjs';
 import { workerBudget } from './worker-budget.mjs';
@@ -128,6 +132,56 @@ const isPackageCodeOrConfig = (pkg) => (file) =>
   !PROSE.test(file);
 const turboPackageTestCommand = (filter, fallbackCores) =>
   `pnpm turbo run test --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+const SHARED_PLITEJS_PREFIXES = [
+  'packages/plitejs/package.json',
+  'packages/plitejs/turbo.json',
+  'tooling/entrypoints/',
+  'tooling/scripts/plitejs-test-shards.mjs',
+  'tooling/scripts/run-entrypoint-package-task.mjs',
+  'tooling/scripts/run-entrypoint-task.mjs',
+];
+const plitejsShardCommand = (shard, fallbackCores = shard.cores) => {
+  const tasks = shard.partitions
+    .filter(
+      (partition) => getPackageRuntimeTestFiles('plitejs', partition).length > 0
+    )
+    .map((partition) => `test:partition:${partition}`);
+  return `pnpm turbo run ${tasks.join(' ')} --filter=plitejs --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+};
+const plitejsShardAffected = (shard) => {
+  const ownedPartitions = new Set(shard.partitions);
+  return (files) =>
+    files.some((file) => {
+      if (SHARED_PLITEJS_PREFIXES.some((prefix) => matches(prefix, file))) {
+        return true;
+      }
+      if (shard.extraOwns.some((prefix) => matches(prefix, file))) {
+        return true;
+      }
+      if (
+        shard.ownsPackageManifests &&
+        /^packages\/[^/]+\/(?:package\.json|README\.md|Readme\.md)$/u.test(file)
+      ) {
+        return true;
+      }
+      if (!file.startsWith('packages/plitejs/') || PROSE.test(file)) {
+        return false;
+      }
+      if (
+        file.startsWith('packages/plitejs/scripts/') ||
+        file.startsWith('packages/plitejs/type-tests/')
+      ) {
+        return false;
+      }
+      if (file.startsWith('packages/plitejs/test/') && TEST.test(file)) {
+        const entrypoint = classifyPackageFile('plitejs', join(root, file));
+        return ownedPartitions.has(
+          entrypointTaskPartition('plitejs', entrypoint)
+        );
+      }
+      return true;
+    });
+};
 const SHARED_PLATEJS_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/turbo.json',
@@ -704,27 +758,14 @@ export const steps = [
     ),
     key: [],
   },
-  {
-    name: 'plitejs-test',
-    cores: 4,
+  ...PLITEJS_TEST_SHARDS.map((shard) => ({
+    name: shard.name,
+    cores: shard.cores,
     private: true,
-    run: turboPackageTestCommand('plitejs', 4),
-    affected: (files) =>
-      touches(
-        '.changeset/',
-        'apps/plite/tests/plite-browser/',
-        'apps/www/src/app/(app)/examples/plite/',
-        'content/docs/',
-        'packages/plitejs/',
-        'tooling/entrypoints/',
-        'tooling/scripts/run-entrypoint-package-task.mjs',
-        'tooling/scripts/run-entrypoint-task.mjs'
-      )(files) ||
-      files.some((file) =>
-        /^packages\/[^/]+\/(?:package\.json|README\.md|Readme\.md)$/u.test(file)
-      ),
+    run: plitejsShardCommand(shard, shard.cores),
+    affected: plitejsShardAffected(shard),
     key: [],
-  },
+  })),
   ...PLATEJS_TEST_SHARDS.map((shard) => ({
     name: shard.name,
     cores: shard.cores,
@@ -755,7 +796,11 @@ export const steps = [
   {
     name: 'package-tests',
     land: true,
-    partOf: ['plitejs-test', ...PLATEJS_TEST_SHARD_NAMES, 'test-package-test'],
+    partOf: [
+      ...PLITEJS_TEST_SHARD_NAMES,
+      ...PLATEJS_TEST_SHARD_NAMES,
+      'test-package-test',
+    ],
     onlyAffectedFiles: true,
     cores: 2,
     private: true,
@@ -1759,7 +1804,11 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
-    affected: touches('private-apps/paper/'),
+    affected: touches(
+      'private-apps/paper/',
+      'api/pro/registry/floating-discussion/',
+      'api/pro/registry/change-requests/'
+    ),
     key: [],
     filesOnly: true,
   },
@@ -1770,7 +1819,11 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
-    affected: touches('private-apps/agent/'),
+    affected: touches(
+      'private-apps/agent/',
+      'api/pro/registry/agent-starter/',
+      'api/pro/registry/collab-do/'
+    ),
     key: [],
     filesOnly: true,
   },
@@ -1987,7 +2040,7 @@ export const manualOnly = {
   'plite:browser:test':
     'Runs the @platejs/test package tests, which the test-package-test step runs.',
   'plite:test':
-    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test, platejs-test-* shard and test-package-test steps cover.',
+    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
   'plite:typecheck':
     'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
   'templates:check':
@@ -1998,11 +2051,11 @@ export const manualOnly = {
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
   'test:plite':
-    'Alias for plite:test, which the plitejs-test, platejs-test-* shard and test-package-test steps cover.',
+    'Alias for plite:test, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
   'test:plite:browser':
     'Runs Plite browser proof, which the plite-browser-* shard steps cover.',
   'test:plite:full':
-    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test-* shard, test-package-test and plite-browser-* shard steps cover.',
+    'Runs plite:test and Plite browser proof, which the plitejs-test-* shard, platejs-test-* shard, test-package-test and plite-browser-* shard steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slowest':
