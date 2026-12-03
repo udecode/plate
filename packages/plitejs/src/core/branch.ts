@@ -79,7 +79,9 @@ import {
   getRecordSetVersion,
   getValueRecords,
   hasValueRecords,
+  preserveValueRecords,
   readRecord,
+  withValueRecords,
 } from './record-store';
 import { EditorRefusalError } from './refusal';
 import { schemaSetValuedResolver } from './schema-compiler';
@@ -460,7 +462,9 @@ export type CreateBranchContext = Readonly<{
 const withExplicitRecords = <V extends Value>(
   doc: EditorDocumentValue<V>
 ): EditorDocumentValue<V> =>
-  hasValueRecords(doc) ? doc : { ...doc, records: {} };
+  hasValueRecords(doc)
+    ? doc
+    : withValueRecords({ ...doc, records: {} }, getValueRecords(doc));
 
 /**
  * Create an isolated copy-on-write document branch from `sourceEditor` (or a view).
@@ -568,13 +572,25 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
     metaSource: EditorDocumentValue
   ): EditorDocumentValue => {
     if (metaSource.meta !== undefined) {
-      return { ...doc, meta: metaSource.meta };
+      return preserveValueRecords(
+        doc,
+        withValueRecords(
+          { ...doc, meta: metaSource.meta },
+          getValueRecords(doc)
+        )
+      );
     }
     if (doc.meta === undefined) return doc;
 
-    const { meta: _ignored, ...rest } = doc;
+    const { meta: _ignored, records, ...rest } = doc;
 
-    return rest;
+    return preserveValueRecords(
+      doc,
+      withValueRecords(
+        records === undefined ? rest : { ...rest, records },
+        getValueRecords(doc)
+      )
+    );
   };
 
   const parentReg = !detached
