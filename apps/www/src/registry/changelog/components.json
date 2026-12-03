@@ -293,6 +293,9 @@
     "screenshot-to-table-demo": ["2026-12-03-screenshot-to-table-demo"],
     "sketch-to-block": ["2026-12-03-sketch-to-block-demo"],
     "sketch-to-block-demo": ["2026-12-03-sketch-to-block-demo"],
+    "records-tableio": ["2026-12-03-table-io"],
+    "records-tableio-static": ["2026-12-03-table-io"],
+    "table-io-demo": ["2026-12-03-table-io"],
     "table-toolbar-button": [
       "2026-12-03-table-ux-craft",
       "2026-12-02-ui-toolbar-escape-and-parity",

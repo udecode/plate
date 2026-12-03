@@ -1,5 +1,5 @@
 {
-  "generation": "919e6698d376eded59c467c3cd63c0537919ced750b8c4a1aaeac43ae6ac877c",
+  "generation": "a7e8eae69c8d347e9ea315059b2af0aa1ca641d6c7f3742f386d010167506594",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5920,6 +5920,93 @@
         {
           "files": [
             {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/tableio-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/tableio-engine.ts"
+            },
+            {
+              "path": "components/editor/records-tableio-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio-static.tsx"
+            },
+            {
+              "path": "components/editor/records-tableio.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio.tsx"
+            }
+          ],
+          "name": "records-tableio",
+          "type": "registry:component",
+          "description": "Schema-mapped CSV, XLSX, and Airtable table importer with column inference, primary-key Merge with CSV dry-run diffs, and multi-sheet styled XLSX workbook export.",
+          "title": "Table Import & Styled XLSX Export",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "table-io-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/tableio-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/tableio-engine.ts"
+            },
+            {
+              "path": "components/editor/records-tableio-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio-static.tsx"
+            }
+          ],
+          "name": "records-tableio-static",
+          "type": "registry:component",
+          "description": "Static server renderer for Table I/O merge diff reports with summary pills and cell before-and-after previews.",
+          "title": "Table Import & Export Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "table-io-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -7698,6 +7785,32 @@
             "@plate/lock",
             "@plate/row-automations",
             "@plate/table"
+          ]
+        },
+        {
+          "description": "A revenue operations workspace importing Q4 renewal CSV updates, an Airtable deals base with a duplicate-key conflict, and a formula-bearing .xlsx workbook through a column mapper and primary-key Merge with CSV dry-run diff, then exporting a styled multi-sheet .xlsx package.",
+          "files": [
+            {
+              "path": "examples/table-io-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/tableio-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "table-io-demo",
+          "title": "Table Import & Styled XLSX Export",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/records-tableio"
           ]
         },
         {
@@ -17282,6 +17395,93 @@
         {
           "files": [
             {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/tableio-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/tableio-engine.ts"
+            },
+            {
+              "path": "components/editor/records-tableio-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio-static.tsx"
+            },
+            {
+              "path": "components/editor/records-tableio.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio.tsx"
+            }
+          ],
+          "name": "records-tableio",
+          "type": "registry:component",
+          "description": "Schema-mapped CSV, XLSX, and Airtable table importer with column inference, primary-key Merge with CSV dry-run diffs, and multi-sheet styled XLSX workbook export.",
+          "title": "Table Import & Styled XLSX Export",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "table-io-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/tableio-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/tableio-engine.ts"
+            },
+            {
+              "path": "components/editor/records-tableio-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-tableio-static.tsx"
+            }
+          ],
+          "name": "records-tableio-static",
+          "type": "registry:component",
+          "description": "Static server renderer for Table I/O merge diff reports with summary pills and cell before-and-after previews.",
+          "title": "Table Import & Export Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "table-io-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -19060,6 +19260,32 @@
             "@plate/lock",
             "@plate/row-automations",
             "@plate/table"
+          ]
+        },
+        {
+          "description": "A revenue operations workspace importing Q4 renewal CSV updates, an Airtable deals base with a duplicate-key conflict, and a formula-bearing .xlsx workbook through a column mapper and primary-key Merge with CSV dry-run diff, then exporting a styled multi-sheet .xlsx package.",
+          "files": [
+            {
+              "path": "examples/table-io-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/tableio-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "table-io-demo",
+          "title": "Table Import & Styled XLSX Export",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/records-tableio"
           ]
         },
         {

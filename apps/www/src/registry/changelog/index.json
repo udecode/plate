@@ -506,6 +506,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-table-io",
+      "href": "/registry/changelog/2026-12-03-table-io.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add schema-mapped CSV, XLSX, and Airtable table import, Merge with CSV dry-run diffs, and styled multi-sheet XLSX export",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["records-tableio", "records-tableio-static", "table-io-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-table-ux-craft",
       "href": "/registry/changelog/2026-12-03-table-ux-craft.json",
       "status": "draft",

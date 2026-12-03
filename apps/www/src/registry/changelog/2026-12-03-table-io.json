@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-table-io",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-table-io.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add schema-mapped CSV, XLSX, and Airtable table import, Merge with CSV dry-run diffs, and styled multi-sheet XLSX export",
+  "targets": [
+    {
+      "name": "records-tableio",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "apps/www/src/registry/components/editor/records-tableio.tsx",
+        "apps/www/src/registry/components/editor/tableio-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-tableio-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "apps/www/src/registry/components/editor/tableio-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-io-demo",
+      "files": [
+        "apps/www/src/registry/examples/table-io-demo.tsx",
+        "apps/www/src/registry/examples/values/tableio-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-records-tableio-schema-mapped-csv-xlsx-439408cb",
+      "kind": "new",
+      "summary": "Add schema-mapped CSV, XLSX, and Airtable table import, Merge with CSV dry-run diffs, and styled multi-sheet XLSX export",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records-tableio", "records-tableio-static", "table-io-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-table-io",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

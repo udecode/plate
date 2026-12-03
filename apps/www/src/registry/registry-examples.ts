@@ -319,6 +319,20 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A revenue operations workspace importing Q4 renewal CSV updates, an Airtable deals base with a duplicate-key conflict, and a formula-bearing .xlsx workbook through a column mapper and primary-key Merge with CSV dry-run diff, then exporting a styled multi-sheet .xlsx package.',
+    files: [
+      { path: 'examples/table-io-demo.tsx', type: 'registry:example' },
+      { path: 'examples/values/tableio-presets.ts', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [{ route: '/docs/table' }],
+    },
+    name: 'table-io-demo',
+    title: 'Table Import & Styled XLSX Export',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

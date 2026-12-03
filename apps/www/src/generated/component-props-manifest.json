@@ -3895,6 +3895,255 @@
         ]
       }
     ],
+    "records-tableio": [
+      {
+        "name": "TableIoStatic",
+        "props": [
+          {
+            "name": "plan",
+            "required": true,
+            "type": "TableMergeDiffPlan"
+          },
+          {
+            "name": "sourceName",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "table",
+            "required": true,
+            "type": "RelationalTableInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-io-static"
+            ]
+          }
+        ],
+        "description": "Server-safe merge report for one dry-run plan against its target table."
+      },
+      {
+        "name": "TableIoWorkbench",
+        "props": [
+          {
+            "name": "baseline",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "sources",
+            "required": true,
+            "type": "readonly TableIoSource[]"
+          },
+          {
+            "name": "title",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "columnFormats",
+            "required": false,
+            "type": "StyledXlsxExportOptions['columnFormats']"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "table-io-workbench"
+            ]
+          },
+          {
+            "name": "data-table-stats"
+          }
+        ],
+        "description": "Import, merge, and export workbench for a relational workspace."
+      },
+      {
+        "name": "TableMergeDiffRows",
+        "props": [
+          {
+            "name": "columnNames",
+            "required": true,
+            "type": "ReadonlyMap<string, string>"
+          },
+          {
+            "name": "plan",
+            "required": true,
+            "type": "TableMergeDiffPlan"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "type": "number",
+            "default": "50"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-action"
+          },
+          {
+            "name": "data-merge-change"
+          },
+          {
+            "name": "data-merge-row"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-merge-diff"
+            ]
+          }
+        ],
+        "description": "Per-row dry-run actions with cell-level before and after values."
+      },
+      {
+        "name": "TableMergeSummaryPills",
+        "props": [
+          {
+            "name": "summary",
+            "required": true,
+            "type": "TableMergeDiffSummary"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-summary"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-merge-summary"
+            ]
+          }
+        ],
+        "description": "Counts of each dry-run action, as compact pills."
+      }
+    ],
+    "records-tableio-static": [
+      {
+        "name": "TableIoStatic",
+        "props": [
+          {
+            "name": "plan",
+            "required": true,
+            "type": "TableMergeDiffPlan"
+          },
+          {
+            "name": "sourceName",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "table",
+            "required": true,
+            "type": "RelationalTableInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-io-static"
+            ]
+          }
+        ],
+        "description": "Server-safe merge report for one dry-run plan against its target table."
+      },
+      {
+        "name": "TableMergeDiffRows",
+        "props": [
+          {
+            "name": "columnNames",
+            "required": true,
+            "type": "ReadonlyMap<string, string>"
+          },
+          {
+            "name": "plan",
+            "required": true,
+            "type": "TableMergeDiffPlan"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "type": "number",
+            "default": "50"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-action"
+          },
+          {
+            "name": "data-merge-change"
+          },
+          {
+            "name": "data-merge-row"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-merge-diff"
+            ]
+          }
+        ],
+        "description": "Per-row dry-run actions with cell-level before and after values."
+      },
+      {
+        "name": "TableMergeSummaryPills",
+        "props": [
+          {
+            "name": "summary",
+            "required": true,
+            "type": "TableMergeDiffSummary"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-merge-summary"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "table-merge-summary"
+            ]
+          }
+        ],
+        "description": "Counts of each dry-run action, as compact pills."
+      }
+    ],
     "reference": [
       {
         "name": "BacklinksPanel",

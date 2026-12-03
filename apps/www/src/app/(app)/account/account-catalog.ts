@@ -85,6 +85,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Role-scoped database portals & Row Owners',
       },
       {
+        id: 'table-io-quarantine-and-redacted-xlsx',
+        title: 'Quarantined table imports & redacted XLSX exports',
+      },
+      {
         id: 'synced-component-acl-and-quorum',
         title: 'Multi-root synced component ACL & quorum',
       },

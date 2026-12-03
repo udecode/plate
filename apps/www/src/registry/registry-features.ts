@@ -1534,6 +1534,60 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/tableio-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-tableio-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/records-tableio.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-tableio',
+    type: 'registry:component',
+    description:
+      'Schema-mapped CSV, XLSX, and Airtable table importer with column inference, primary-key Merge with CSV dry-run diffs, and multi-sheet styled XLSX workbook export.',
+    title: 'Table Import & Styled XLSX Export',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['table-io-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/tableio-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-tableio-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-tableio-static',
+    type: 'registry:component',
+    description:
+      'Static server renderer for Table I/O merge diff reports with summary pills and cell before-and-after previews.',
+    title: 'Table Import & Export Static',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['table-io-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/playbook-engine.ts',
         type: 'registry:lib',
       },
