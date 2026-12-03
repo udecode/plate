@@ -359,6 +359,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-fix-mobile-floating-toolbar-overflow",
+      "href": "/registry/changelog/2026-12-03-fix-mobile-floating-toolbar-overflow.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Prevent floating toolbar groups from shrinking and overlapping on narrow viewports",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["toolbar", "floating-toolbar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

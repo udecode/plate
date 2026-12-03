@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-fix-mobile-floating-toolbar-overflow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-fix-mobile-floating-toolbar-overflow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Prevent floating toolbar groups from shrinking and overlapping on narrow viewports",
+  "targets": [
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-toolbar-prevent-floating-groups-from-d0b394a9",
+      "kind": "fix",
+      "summary": "Prevent floating toolbar groups from shrinking and overlapping on narrow viewports",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["toolbar", "floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-fix-mobile-floating-toolbar-overflow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

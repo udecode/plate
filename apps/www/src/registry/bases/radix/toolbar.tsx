@@ -101,7 +101,7 @@ export function ToolbarButton({
     <ToolbarPrimitive.Button
       className={cn(
         toggleVariants({ size, variant }),
-        'cursor-pointer',
+        'shrink-0 cursor-pointer',
         isDropdown && 'justify-between gap-1 pe-1',
         className
       )}
@@ -242,11 +242,11 @@ export function ToolbarGroup({
     <div
       className={cn(
         'group/toolbar-group',
-        'relative hidden has-[button]:flex',
+        'relative hidden shrink-0 has-[button]:flex',
         className
       )}
     >
-      <div className="flex items-center">{children}</div>
+      <div className="flex shrink-0 items-center">{children}</div>
 
       <div
         className="mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!"

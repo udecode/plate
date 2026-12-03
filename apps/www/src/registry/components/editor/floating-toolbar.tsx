@@ -336,7 +336,7 @@ function KeyboardToolbar({
       data-slot="keyboard-toolbar"
       onOverlayOpenChange={setOwnedOverlayOpen}
       style={{ top: viewportBottom }}
-      className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap print:hidden"
+      className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}
     </Toolbar>,
@@ -685,7 +685,7 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md print:hidden"
+      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}
     </Toolbar>
