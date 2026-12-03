@@ -7043,6 +7043,7 @@
       "title": "Upload Files",
       "description": "Upload files through a browser-local or R2-backed gateway.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],

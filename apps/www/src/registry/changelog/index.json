@@ -727,6 +727,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-upload-slot-ux-and-demo",
+      "href": "/registry/changelog/2026-12-03-upload-slot-ux-and-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add direct slot file drop, inline Embed link, determinate progress bars, and failure details to UploadElement and upgrade upload-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["upload", "upload-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-voice-ledger-demo",
       "href": "/registry/changelog/2026-12-03-voice-ledger-demo.json",
       "status": "draft",

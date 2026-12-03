@@ -1,5 +1,5 @@
 {
-  "generation": "9bd030484f6494d5db435f576b628b2fa44ae07d27fc916ce5a2e38d3f206236",
+  "generation": "289777105bafa43b248ea1e6f7fbff21d17cfe264355779eb93f27eba7e9bc23",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7159,6 +7159,7 @@
           "title": "Upload Files",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -18658,6 +18659,7 @@
           "title": "Upload Files",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],

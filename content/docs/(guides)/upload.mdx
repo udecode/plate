@@ -24,10 +24,11 @@ This local development preview stores files in the `plate-dev` R2 bucket.
 ### Browser-local
 
 This preview keeps files in the current browser tab and releases them when the
-editor unmounts. Use the simulated upload time slider to inspect progress and
-cancellation; zero completes immediately.
+editor unmounts. Use the simulated upload time slider, failure toggle, and
+sample button to inspect progress, cancellation, and in-place retry; zero
+completes immediately.
 
-<ComponentPreview name="upload-demo" provider="browser" caption="Drop or pick an image or file to see draft upload progress, retry, and insertion into the editor." />
+<ComponentPreview name="upload-demo" provider="browser" caption="Drop, pick, or trigger a sample image or file to inspect draft progress, cancellation, inline link embedding, and in-place retry." />
 
 ## Installation
 
@@ -175,10 +176,13 @@ draft for each other file after it. When those drafts do not fit there,
 `submit` refuses the batch as `does-not-fit`.
 Without a placement option, `submit` inserts at the selection and replaces the
 selection's block when it is empty, as a paste does.
-Cancellation leaves an idle draft. A failed live task keeps its `File` for
-in-place retry through `update.retry(draftKey)`, which skips batch admission and
-reuses the uploaded URL when only completion failed. The copied `UploadElement`
-keeps failed image previews visible and shows sibling **Retry** and **Replace**
+Cancellation leaves an idle draft. Dragging files onto an idle or failed draft
+fills that slot in place, and idle slots offer an inline **Embed link** action
+when the matching media plugin is installed. A failed live task keeps its `File`
+for in-place retry through `update.retry(draftKey)`, which skips batch
+admission and reuses the uploaded URL when only completion failed. The copied
+`UploadElement` shows determinate upload progress, keeps failed image previews
+visible with the failure reason, and shows sibling **Retry** and **Replace**
 buttons. Reloaded drafts have no local file and need a new file selection.
 
 The copied `UploadElement` subscribes to the task keyed by the draft
@@ -382,4 +386,4 @@ plugins.
 
 ## Pro and Business
 
-Plate Pro includes Cloudflare R2 `files-sdk` upload wiring inside the `Potion` flagship template and `plate-deploy-cloudflare` deploy skill. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for SSRF-hardened raster media inlining into zero-network compliance PDFs. See [Pricing](/pricing).
+[Plate Pro](/docs/pro) includes Cloudflare R2 `files-sdk` upload wiring inside the `Potion` and `Paper` [Pro Templates](/docs/pro/templates) and the `plate-deploy-cloudflare` deploy skill. [Plate Business](/docs/business) adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for SSRF-hardened raster media inlining into zero-network compliance PDFs and [Plate Verify CI](/docs/business/verify) for automated remote-media allowlist and import quarantine checks. See [Pricing](/pricing).

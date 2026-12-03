@@ -5149,6 +5149,9 @@
         "source": "apps/www/src/registry/components/editor/upload.tsx",
         "dataAttributes": [
           {
+            "name": "data-drag-over"
+          },
+          {
             "name": "data-selected"
           }
         ],

@@ -2,8 +2,22 @@
 
 import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
-import { AudioLines, FileUp, Film, ImageIcon, Loader2Icon } from 'lucide-react';
+import {
+  AudioLines,
+  FileUp,
+  Film,
+  ImageIcon,
+  LinkIcon,
+  Loader2Icon,
+} from 'lucide-react';
+import { ElementApi } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
+import {
+  BaseAudioPlugin,
+  BaseFilePlugin,
+  BaseImagePlugin,
+  BaseVideoPlugin,
+} from 'platejs/media';
 import {
   EditorElement,
   useEditor,
@@ -30,24 +44,36 @@ const CONTENT: Record<
   {
     content: React.ReactNode;
     icon: React.ReactNode;
+    noun: string;
   }
 > = {
   audio: {
     content: 'Add an audio file',
     icon: <AudioLines />,
+    noun: 'audio',
   },
   file: {
     content: 'Add a file',
     icon: <FileUp />,
+    noun: 'file',
   },
   image: {
     content: 'Add an image',
     icon: <ImageIcon />,
+    noun: 'image',
   },
   video: {
     content: 'Add a video',
     icon: <Film />,
+    noun: 'video',
   },
+};
+
+const MEDIA_PLUGINS = {
+  audio: BaseAudioPlugin,
+  file: BaseFilePlugin,
+  image: BaseImagePlugin,
+  video: BaseVideoPlugin,
 };
 
 const toPickerAccept = (accept: readonly string[] | null) => {
@@ -65,8 +91,36 @@ const toPickerAccept = (accept: readonly string[] | null) => {
   return accept.map((token) => token.trim());
 };
 
+const carriesFiles = (dataTransfer: DataTransfer | null) =>
+  dataTransfer !== null && Array.from(dataTransfer.types).includes('Files');
+
+const deriveFileName = (url: string) => {
+  try {
+    const segment = new URL(url).pathname.split('/').findLast(Boolean);
+
+    return segment ? decodeURIComponent(segment) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const fileNames = (files: readonly File[]) =>
   files.map((file) => file.name).join(', ');
+
+const describeFailure = (failure: UploadFailure | null | undefined) => {
+  switch (failure?.code) {
+    case 'completion-error':
+    case 'upload-error': {
+      return failure.error instanceof Error ? failure.error.message : undefined;
+    }
+    case 'invalid-url': {
+      return 'Invalid upload URL';
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
 
 const showUploadFailure = (failure: UploadFailure) => {
   if (failure.phase === 'admission') {
@@ -132,6 +186,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const locked = useIsLocked(nodeKey);
   const disabled = readOnly || locked;
   const { api, update } = editor.plugin(UploadPlugin);
+  const media = editor.plugin(MEDIA_PLUGINS[element.kind]);
   const accept = usePluginStore(UploadPlugin, 'accept', element.kind);
   const task = usePluginStore(UploadPlugin, 'task', nodeKey);
   const state = React.useSyncExternalStore(
@@ -142,13 +197,22 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     React.useCallback(() => task?.getSnapshot() ?? null, [task]),
     () => null
   );
+  const [dragOver, setDragOver] = React.useState(false);
+  const [embedding, setEmbedding] = React.useState(false);
+  const [link, setLink] = React.useState('');
+  const slotRef = React.useRef<HTMLDivElement>(null);
   const currentContent = CONTENT[element.kind];
   const currentFile = task?.file;
   const progress = Math.round((state?.progress.fraction ?? 0) * 100);
   const loading = state?.status === 'uploading';
   const failed = state?.status === 'failed';
+  const failureDetail = failed ? describeFailure(state.failure) : undefined;
   const isImage = element.kind === 'image';
   const canPick = accept !== null;
+  const canDrop = !disabled && canPick && !loading;
+  const showDragOver = dragOver && canDrop;
+  const canEmbed = !loading && !failed && !disabled && media.installed;
+  const showEmbedForm = embedding && canEmbed;
   const showImagePreview =
     isImage && (loading || failed) && Boolean(currentFile);
 
@@ -166,30 +230,199 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     },
   });
 
+  const closeEmbed = () => {
+    setEmbedding(false);
+    setLink('');
+  };
+
+  const embedLink = () => {
+    const trimmed = link.trim();
+    const normalized = trimmed ? media.api.normalizeUrl(trimmed) : undefined;
+
+    if (!normalized) {
+      toast.error('Invalid URL');
+      return;
+    }
+
+    const fileName =
+      element.kind === 'file' ? deriveFileName(normalized.url) : undefined;
+
+    editor.update((tx) => {
+      const entry = tx.nodes.get(nodeKey);
+
+      if (
+        disabled ||
+        !entry ||
+        !ElementApi.isElement(entry[0]) ||
+        entry[0].type !== element.type
+      ) {
+        return;
+      }
+
+      tx.nodes.set(
+        {
+          ...normalized,
+          ...(fileName === undefined ? {} : { name: fileName }),
+          type: media.schema.type,
+        },
+        { at: nodeKey }
+      );
+      tx.nodes.unset('kind', { at: nodeKey });
+    });
+    closeEmbed();
+    editor.api.dom.focus();
+  };
+
+  // Native listeners run on the slot before Plite's editor-root drag/drop listeners,
+  // so dropping files onto an idle or failed draft fills it in place instead of inserting a sibling.
+  React.useEffect(() => {
+    const slot = slotRef.current;
+
+    if (!slot || !canDrop) return undefined;
+
+    const claimFileDrag = (event: DragEvent) => {
+      if (!carriesFiles(event.dataTransfer)) return false;
+
+      editor.api.dom.drag.indicate(null);
+      // native-override: HTML5 file drags need preventDefault to accept the drop
+      event.preventDefault();
+      event.stopPropagation();
+
+      return true;
+    };
+
+    const handleDragOver = (event: DragEvent) => {
+      if (!claimFileDrag(event)) return;
+
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      setDragOver(true);
+    };
+
+    const handleDragLeave = (event: DragEvent) => {
+      if (!slot.contains(event.relatedTarget as Node | null)) {
+        setDragOver(false);
+      }
+    };
+
+    const handleDrop = (event: DragEvent) => {
+      setDragOver(false);
+      if (!claimFileDrag(event) || !event.dataTransfer) return;
+
+      update.submit(event.dataTransfer.files, { slot: nodeKey });
+    };
+
+    slot.addEventListener('dragover', handleDragOver);
+    slot.addEventListener('dragleave', handleDragLeave);
+    slot.addEventListener('drop', handleDrop);
+
+    return () => {
+      slot.removeEventListener('dragover', handleDragOver);
+      slot.removeEventListener('dragleave', handleDragLeave);
+      slot.removeEventListener('drop', handleDrop);
+    };
+  }, [canDrop, editor, nodeKey, update]);
+
+  const actionClassName =
+    'flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+  const frostedClassName =
+    'cursor-pointer rounded-md bg-background/85 px-2 py-1 text-xs font-medium text-foreground shadow-xs ring-1 ring-border backdrop-blur-sm transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-50';
+
   return (
     <EditorElement className="relative my-1" {...props}>
-      <div contentEditable={false}>
-        {failed && currentFile && !isImage && (
+      <div
+        ref={slotRef}
+        className="relative"
+        contentEditable={false}
+        data-drag-over={showDragOver}
+      >
+        {showEmbedForm && (
+          <form
+            className="flex w-full items-center gap-2 rounded-md bg-muted p-1.5 ps-3 ring-1 ring-primary/40"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              embedLink();
+            }}
+          >
+            <LinkIcon className="size-4 shrink-0 text-muted-foreground" />
+            <input
+              aria-label={`${currentContent.noun} link`}
+              autoFocus
+              className="h-8 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+              onChange={(event) => setLink(event.target.value)}
+              onKeyDown={(event) => {
+                // Editor hotkeys must not act on keys typed into the link field.
+                event.stopPropagation();
+                if (event.key !== 'Escape') return;
+
+                event.preventDefault();
+                closeEmbed();
+              }}
+              placeholder={`Paste ${currentContent.noun} link...`}
+              type="url"
+              value={link}
+            />
+            <button
+              className={cn(
+                actionClassName,
+                'bg-primary text-primary-foreground hover:bg-primary/90'
+              )}
+              type="submit"
+            >
+              Embed
+            </button>
+            <button
+              className={cn(
+                actionClassName,
+                'text-muted-foreground hover:bg-background hover:text-foreground'
+              )}
+              onClick={closeEmbed}
+              type="button"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+
+        {!showEmbedForm && failed && currentFile && !isImage && (
           <div
-            className={cn(
-              'flex w-full select-none items-center justify-between gap-3 rounded-sm bg-muted p-3 text-start data-[selected=true]:bg-primary/10'
-            )}
+            className="flex w-full items-center justify-between gap-3 rounded-md bg-muted p-3 text-start select-none data-[selected=true]:bg-primary/10"
             data-selected={selected}
           >
             <div className="flex min-w-0 items-center">
-              <div className="relative me-3 flex text-muted-foreground/80 [&_svg]:size-6">
+              <div className="relative me-3 flex shrink-0 text-muted-foreground/80 [&_svg]:size-6">
                 {currentContent.icon}
               </div>
               <div className="min-w-0 text-sm text-muted-foreground">
-                <div className="truncate">{currentFile.name}</div>
-                <div className="mt-1 text-destructive" role="status">
-                  Upload failed
+                <div className="truncate text-foreground/90">
+                  {currentFile.name}
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
+                  <span
+                    className="shrink-0 font-medium text-destructive"
+                    role="status"
+                  >
+                    Upload failed
+                  </span>
+                  {failureDetail && (
+                    <>
+                      <span aria-hidden className="text-muted-foreground/50">
+                        ·
+                      </span>
+                      <span className="truncate" title={failureDetail}>
+                        {failureDetail}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
-                className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className={cn(
+                  actionClassName,
+                  'bg-primary text-primary-foreground hover:bg-primary/90'
+                )}
                 disabled={disabled}
                 onClick={() => update.retry(nodeKey)}
                 type="button"
@@ -197,7 +430,10 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                 Retry
               </button>
               <button
-                className="cursor-pointer rounded-sm bg-background px-2 py-1 text-xs font-medium text-foreground ring-1 ring-border hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                className={cn(
+                  actionClassName,
+                  'bg-background text-foreground ring-1 ring-border hover:bg-accent'
+                )}
                 disabled={disabled || !canPick}
                 onClick={() => openFilePicker()}
                 type="button"
@@ -208,49 +444,97 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
           </div>
         )}
 
-        {(!failed || !currentFile) && !showImagePreview && (
-          <button
+        {!showEmbedForm && (!failed || !currentFile) && !showImagePreview && (
+          <div
             className={cn(
-              'flex w-full cursor-pointer select-none items-center rounded-sm bg-muted p-3 pe-9 text-start hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60 data-[selected=true]:bg-primary/10'
+              'flex w-full select-none items-center gap-2 rounded-md bg-muted pe-2 transition-colors data-[selected=true]:bg-primary/10',
+              !loading && !disabled && canPick && 'hover:bg-primary/10',
+              (disabled || !canPick) && !loading && 'opacity-60'
             )}
             data-selected={selected}
-            disabled={loading || disabled || !canPick}
-            onClick={() => openFilePicker()}
-            type="button"
           >
-            <div className="relative me-3 flex text-muted-foreground/80 [&_svg]:size-6">
-              {currentContent.icon}
-            </div>
-            <div className="text-sm whitespace-nowrap text-muted-foreground">
-              <div>{currentFile?.name ?? currentContent.content}</div>
-
-              {loading && !isImage && currentFile && (
-                <div className="mt-1 flex items-center gap-1.5">
-                  <div>{formatBytes(currentFile.size)}</div>
-                  <div>–</div>
-                  <div className="flex items-center">
-                    <Loader2Icon className="me-1 size-3.5 animate-spin text-muted-foreground" />
-                    {progress}%
-                  </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <button
+                className="flex min-w-0 cursor-pointer items-center p-3 text-start disabled:cursor-not-allowed"
+                disabled={loading || disabled || !canPick}
+                onClick={() => openFilePicker()}
+                type="button"
+              >
+                <div className="relative me-3 flex shrink-0 text-muted-foreground/80 [&_svg]:size-6">
+                  {currentContent.icon}
                 </div>
+                <div className="min-w-0 text-sm text-muted-foreground">
+                  <div
+                    className={cn('truncate', loading && 'text-foreground/90')}
+                  >
+                    {currentFile?.name ?? currentContent.content}
+                  </div>
+
+                  {loading && !isImage && currentFile && (
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+                      <span>{formatBytes(currentFile.size)}</span>
+                      <span aria-hidden className="text-muted-foreground/50">
+                        ·
+                      </span>
+                      <span className="tabular-nums">{progress}%</span>
+                    </div>
+                  )}
+                </div>
+              </button>
+              {loading && !isImage && currentFile && (
+                <ProgressBar
+                  className="ms-12 me-1 -mt-1 mb-3 bg-foreground/10"
+                  fillClassName="bg-primary"
+                  label={`Uploading ${currentFile.name}`}
+                  progress={progress}
+                />
               )}
             </div>
-          </button>
+
+            {canEmbed && (
+              <button
+                className={cn(
+                  actionClassName,
+                  'text-muted-foreground hover:bg-background hover:text-foreground'
+                )}
+                onClick={() => setEmbedding(true)}
+                type="button"
+              >
+                <LinkIcon className="size-3.5" />
+                Embed link
+              </button>
+            )}
+
+            {loading && !readOnly && (
+              <button
+                aria-label="Cancel upload"
+                className={cn(
+                  actionClassName,
+                  'text-muted-foreground hover:bg-background hover:text-foreground'
+                )}
+                onClick={() => api.cancel(nodeKey)}
+                type="button"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         )}
 
-        {showImagePreview && currentFile && (
+        {!showEmbedForm && showImagePreview && currentFile && (
           <ImageProgress
             failed={failed}
+            failureDetail={failureDetail}
             file={currentFile}
             loading={loading}
             progress={progress}
           />
         )}
 
-        {loading && !readOnly && (
+        {!showEmbedForm && isImage && loading && !readOnly && (
           <button
             aria-label="Cancel upload"
-            className="absolute end-2 top-2 rounded-sm bg-background/80 p-1 text-xs text-foreground"
+            className={cn(frostedClassName, 'absolute end-2 top-2')}
             onClick={() => api.cancel(nodeKey)}
             type="button"
           >
@@ -258,10 +542,13 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
           </button>
         )}
 
-        {isImage && failed && currentFile && (
+        {!showEmbedForm && isImage && failed && currentFile && (
           <div className="absolute end-2 top-2 flex items-center gap-1.5">
             <button
-              className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className={cn(
+                frostedClassName,
+                'bg-primary text-primary-foreground ring-primary hover:bg-primary/90'
+              )}
               disabled={disabled}
               onClick={() => update.retry(nodeKey)}
               type="button"
@@ -269,13 +556,23 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
               Retry
             </button>
             <button
-              className="cursor-pointer rounded-sm bg-background/90 px-2 py-1 text-xs font-medium text-foreground shadow-xs ring-1 ring-border hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+              className={frostedClassName}
               disabled={disabled || !canPick}
               onClick={() => openFilePicker()}
               type="button"
             >
               Replace
             </button>
+          </div>
+        )}
+
+        {showDragOver && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary/70 bg-background/90 text-sm font-medium text-primary"
+          >
+            <FileUp className="size-4" />
+            Drop to upload
           </div>
         )}
       </div>
@@ -285,27 +582,57 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   );
 }
 
-function ImageProgress({
+function ProgressBar({
   className,
-  failed = false,
-  file,
-  loading = true,
-  progress = 0,
+  fillClassName,
+  label,
+  progress,
 }: {
-  file: File;
   className?: string;
-  failed?: boolean;
-  loading?: boolean;
-  progress?: number;
+  fillClassName?: string;
+  label: string;
+  progress: number;
+}) {
+  return (
+    <div
+      aria-label={label}
+      aria-valuemax={100}
+      aria-valuemin={0}
+      aria-valuenow={progress}
+      className={cn('h-1 overflow-hidden rounded-full', className)}
+      role="progressbar"
+    >
+      <div
+        className={cn(
+          'h-full rounded-full transition-[width] duration-200 ease-out',
+          fillClassName
+        )}
+        style={{ width: `${progress}%` }}
+      />
+    </div>
+  );
+}
+
+function ImageProgress({
+  failed,
+  failureDetail,
+  file,
+  loading,
+  progress,
+}: {
+  failed: boolean;
+  failureDetail: string | undefined;
+  file: File;
+  loading: boolean;
+  progress: number;
 }) {
   const previewUrl = useObjectUrl(file);
 
   return (
     <div
       className={cn(
-        'relative',
-        (!previewUrl || failed) && 'min-h-16 rounded-sm bg-muted',
-        className
+        'relative overflow-hidden rounded-md',
+        (!previewUrl || failed) && 'min-h-16 bg-muted'
       )}
       contentEditable={false}
     >
@@ -313,7 +640,8 @@ function ImageProgress({
         /* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] This local blob preview owns and revokes its object URL. */
         <img
           className={cn(
-            'h-auto w-full rounded-sm object-cover',
+            'h-auto w-full rounded-md object-cover transition-opacity',
+            loading && 'opacity-85',
             failed && 'opacity-70'
           )}
           alt={file.name}
@@ -321,19 +649,32 @@ function ImageProgress({
         />
       )}
       {loading && (
-        <div className="absolute end-1 bottom-1 flex items-center gap-2 rounded-full bg-black/50 px-1 py-0.5">
-          <Loader2Icon className="size-3.5 animate-spin text-muted-foreground" />
-          <span className="text-xs font-medium text-white">
-            {Math.round(progress)}%
+        <div className="absolute inset-x-0 bottom-0 flex items-center gap-2.5 bg-black/55 px-3 py-2 text-white backdrop-blur-sm">
+          <Loader2Icon className="size-3.5 shrink-0 animate-spin text-white" />
+          <ProgressBar
+            className="flex-1 bg-white/25"
+            fillClassName="bg-white"
+            label={`Uploading ${file.name}`}
+            progress={progress}
+          />
+          <span className="w-9 text-end text-xs font-medium tabular-nums">
+            {progress}%
           </span>
         </div>
       )}
       {failed && (
-        <div
-          className="absolute start-2 bottom-2 rounded-sm bg-destructive/90 px-2 py-0.5 text-xs font-medium text-white"
-          role="status"
-        >
-          Upload failed
+        <div className="absolute inset-x-0 bottom-0 flex min-w-0 items-center gap-2 bg-black/60 px-3 py-2 text-xs text-white backdrop-blur-sm">
+          <span
+            className="shrink-0 rounded-sm bg-destructive px-1.5 py-0.5 font-medium text-white"
+            role="status"
+          >
+            Upload failed
+          </span>
+          {failureDetail && (
+            <span className="truncate text-white/85" title={failureDetail}>
+              {failureDetail}
+            </span>
+          )}
         </div>
       )}
     </div>

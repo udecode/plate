@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-upload-slot-ux-and-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-upload-slot-ux-and-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add direct slot file drop, inline Embed link, determinate progress bars, and failure details to UploadElement and upgrade upload-demo",
+  "targets": [
+    {
+      "name": "upload",
+      "files": ["apps/www/src/registry/components/editor/upload.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "upload-demo",
+      "files": ["apps/www/src/registry/examples/upload-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-upload-direct-slot-file-drop-911f5bb1",
+      "kind": "behavior",
+      "summary": "Add direct slot file drop, inline Embed link, determinate progress bars, and failure details to UploadElement and upgrade upload-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["upload", "upload-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-upload-slot-ux-and-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
