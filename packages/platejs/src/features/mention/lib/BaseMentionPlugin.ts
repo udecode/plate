@@ -56,10 +56,24 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ node }) => {
+          if (node.kind !== 'mention' || !isNonBlankString(node.ref)) {
+            return undefined;
+          }
+
+          return {
+            children: [{ text: '' }],
+            ...(isNonBlankString(node.label) ? { label: node.label } : {}),
+            ref: node.ref,
+            type,
+          };
+        },
         encode: ({ node }) => ({
-          kind: 'text',
-          text: `@${node.label ?? node.ref}`,
+          kind: 'mention',
+          ...(isNonBlankString(node.label) ? { label: node.label } : {}),
+          ref: node.ref,
         }),
+        node: 'mention',
       },
       plainText: {
         encode: ({ node }) => `@${node.label ?? node.ref}`,

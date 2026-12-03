@@ -1,6 +1,13 @@
-import { type Editor, NodeApi, type Range } from '../../../core';
+import {
+  type Descendant,
+  type Editor,
+  ElementApi,
+  NodeApi,
+  type Range,
+} from '../../../core';
 import {
   BaseCommentsPlugin,
+  type CommentData,
   type CommentRemoteUpsert,
   type CommentThread,
   encodeCommentAnchor,
@@ -10,9 +17,9 @@ import {
   formatWordCommentUser,
   getStoredDocxCommentEditor,
 } from '../../internal/docxComments';
-import type { DocxComment } from '../../internal/types';
+import type { DocxComment, DocxCommentReaction } from '../../internal/types';
 
-export type { DocxCommentUser };
+export type { DocxCommentReaction, DocxCommentUser };
 
 /** Result of adapting imported `DocxComment[]` into `BaseCommentsPlugin` remote upserts. */
 export type ImportedDocxComments = Readonly<{
@@ -28,11 +35,47 @@ export type ImportedDocxComments = Readonly<{
   users: Readonly<Record<string, DocxCommentUser>>;
 }>;
 
-const docxCommentText = (comment: DocxComment) =>
+const hasInlineVoidContent = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((node) => {
+    if (!ElementApi.isElement(node)) return false;
+    if (typeof (node as Record<string, unknown>).ref === 'string') return true;
+
+    return hasInlineVoidContent(node.children);
+  });
+
+const docxCommentHasContent = (comment: DocxComment) =>
   comment.body
     .map((node) => NodeApi.string(node))
     .join('\n')
-    .trim();
+    .trim().length > 0 || hasInlineVoidContent(comment.body);
+
+const toCommentReactionData = (
+  reactions: readonly DocxCommentReaction[] | undefined
+): CommentData | undefined => {
+  if (!reactions || reactions.length === 0) return undefined;
+
+  return Object.freeze({
+    reactions: Object.freeze(
+      reactions.map((reaction) =>
+        Object.freeze({
+          ...(reaction.author
+            ? {
+                author: Object.freeze({
+                  ...(reaction.author.initials
+                    ? { initials: reaction.author.initials }
+                    : {}),
+                  name: reaction.author.name,
+                }),
+              }
+            : {}),
+          ...(reaction.createdAt ? { createdAt: reaction.createdAt } : {}),
+          emoji: reaction.emoji,
+          ...(reaction.userId ? { userId: reaction.userId } : {}),
+        })
+      )
+    ),
+  });
+};
 
 /**
  * Convert imported `DocxComment[]` records into anchor-resolved
@@ -120,7 +163,7 @@ export const fromDocxComments = (
     const seenMessageIds = new Set<string>();
     const kept = [root, ...group.filter((comment) => comment !== root)].filter(
       (comment) => {
-        if (seenMessageIds.has(comment.id) || !docxCommentText(comment)) {
+        if (seenMessageIds.has(comment.id) || !docxCommentHasContent(comment)) {
           return false;
         }
         seenMessageIds.add(comment.id);
@@ -152,12 +195,17 @@ export const fromDocxComments = (
     const encodedAnchor = encodeCommentAnchor(storedEditor, range);
     if (!encodedAnchor) return;
 
-    const messages = kept.map((comment) => ({
-      body: structuredClone(comment.body),
-      createdAt: timestamp(comment.createdAt),
-      id: `word:${comment.id}`,
-      userId: registerUser(comment),
-    }));
+    const messages = kept.map((comment) => {
+      const data = toCommentReactionData(comment.reactions);
+
+      return {
+        body: structuredClone(comment.body),
+        createdAt: timestamp(comment.createdAt),
+        ...(data ? { data } : {}),
+        id: `word:${comment.id}`,
+        userId: registerUser(comment),
+      };
+    });
     const primary = kept[0];
     const { userId } = messages[0];
     const { createdAt } = messages[0];

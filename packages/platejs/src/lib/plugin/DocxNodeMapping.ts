@@ -137,6 +137,13 @@ export type DocxInline =
       kind: 'wordField';
       /** Cached display text shown inside the field result. */
       text?: string;
+    }>
+  | Readonly<{
+      kind: 'mention';
+      /** Display label rendered after `@` when present. */
+      label?: string;
+      /** Stable mention target identifier (user ID, email, or entity ref). */
+      ref: string;
     }>;
 
 /** Table cell in the DOCX export intermediate representation. */
@@ -355,6 +362,13 @@ export type DocxImportInline =
       kind: 'wordField';
       /** Cached display text decoded from the field result. */
       text: string;
+    }>
+  | Readonly<{
+      kind: 'mention';
+      /** Display label decoded from `@label` when present. */
+      label?: string;
+      /** Stable mention target identifier decoded from the Word mention tag or `mailto:` anchor. */
+      ref: string;
     }>;
 
 /** Block node in the DOCX import intermediate representation. */

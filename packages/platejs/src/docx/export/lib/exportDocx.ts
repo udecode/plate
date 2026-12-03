@@ -85,6 +85,7 @@ import type {
 
 export {
   type DocxCommentAuthor,
+  type DocxCommentReaction,
   type ExportedDocxComments,
   toDocxComments,
   type ToDocxCommentsOptions,

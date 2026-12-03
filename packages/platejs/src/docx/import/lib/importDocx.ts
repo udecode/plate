@@ -103,6 +103,7 @@ import { fromDocxCellBorders } from '../../internal/tableBorders';
 import type {
   DocxComment,
   DocxCommentAuthor,
+  DocxCommentReaction,
   DocxDiagnostic,
   DocxErrorDiagnostic,
   DocxImportLimits,
@@ -144,6 +145,7 @@ import {
 
 export { DocxSource } from '../../internal/source';
 export {
+  type DocxCommentReaction,
   type DocxCommentUser,
   fromDocxComments,
   type ImportedDocxComments,
@@ -300,6 +302,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
     repairs: readonly DocxSchemaRepairDiagnostic[];
   }>;
   hasFootnotes: boolean;
+  hasMention: boolean;
   hasTable: boolean;
   hasToc: boolean;
   hasWordField: boolean;
@@ -1073,18 +1076,19 @@ const compileDocxImportTarget = <V extends Value>(
             let lastTextLeaf: Descendant | undefined;
 
             const pushInlineVoid = (node: Descendant) => {
-              if (pendingStarts.length > 0) {
-                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
-                  flushPendingStartsOnto(
-                    lastTextLeaf,
-                    lastTextLeaf.text.length
-                  );
-                } else {
-                  const before: Descendant = { text: '' };
+              if (out.length === 0 || !TextApi.isText(out.at(-1))) {
+                const before: Descendant = { text: '' };
 
+                if (pendingStarts.length > 0) {
                   flushPendingStartsOnto(before, 0);
-                  out.push(before);
                 }
+                out.push(before);
+              } else if (
+                pendingStarts.length > 0 &&
+                lastTextLeaf &&
+                TextApi.isText(lastTextLeaf)
+              ) {
+                flushPendingStartsOnto(lastTextLeaf, lastTextLeaf.text.length);
               }
               out.push(node);
               const after: Descendant = { text: '' };
@@ -1329,7 +1333,92 @@ const compileDocxImportTarget = <V extends Value>(
                 }
                 continue;
               }
+              if (inline.kind === 'mention') {
+                const decoder = elementDecoders.get('mention');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: (items) => decodeIrInlines(items),
+                    node: {
+                      kind: 'mention',
+                      ...(inline.label !== undefined
+                        ? { label: inline.label }
+                        : {}),
+                      ref: inline.ref,
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      pushInlineVoid(wrapped);
+                    }
+                    continue;
+                  }
+                }
+                const fallbackText = `@${inline.label ?? inline.ref}`;
+                const leaf: Descendant = withAuthored(
+                  { text: fallbackText },
+                  inline.revisions
+                );
+
+                trackDecodedInline(leaf);
+                out.push(leaf);
+                lastTextLeaf = leaf;
+                continue;
+              }
               if (inline.kind === 'link') {
+                const mentionDecoder =
+                  part.endsWith('/comments.xml') &&
+                  inline.url.toLowerCase().startsWith('mailto:')
+                    ? elementDecoders.get('mention')
+                    : undefined;
+
+                if (mentionDecoder) {
+                  const linkText = inline.children
+                    .map((child) => (child.kind === 'text' ? child.text : ''))
+                    .join('')
+                    .trim();
+                  const mailtoRef = inline.url.slice('mailto:'.length).trim();
+
+                  if (linkText.startsWith('@') && mailtoRef.length > 0) {
+                    const label = linkText.slice(1).trim();
+                    const ctx = readFormatContext(mentionDecoder.owner);
+                    const decoded = mentionDecoder.decode({
+                      ...ctx,
+                      decodeBlocks: (items) => decodeIrBlocks(items),
+                      decodeInlines: (items) => decodeIrInlines(items),
+                      node: {
+                        kind: 'mention',
+                        ...(label.length > 0 && label !== mailtoRef
+                          ? { label }
+                          : {}),
+                        ref: mailtoRef,
+                      },
+                      report: makeReport(),
+                    });
+
+                    if (decoded) {
+                      const items = Array.isArray(decoded)
+                        ? decoded
+                        : [decoded];
+
+                      for (const item of items) {
+                        const wrapped = withAuthored(item, inline.revisions);
+
+                        pushInlineVoid(wrapped);
+                      }
+                      continue;
+                    }
+                  }
+                }
                 const urlDecision = decideUrl('navigation', inline.url);
 
                 if (!urlDecision.ok && urlDecision.reason !== 'empty') {
@@ -4813,6 +4902,7 @@ const compileDocxImportTarget = <V extends Value>(
           hasFootnotes:
             elementDecoders.has('footnoteReference') &&
             elementDecoders.has('footnoteDefinition'),
+          hasMention: elementDecoders.has('mention'),
           hasTable: elementDecoders.has('table'),
           hasToc: elementDecoders.has('toc'),
           hasWordField: elementDecoders.has('wordField'),
@@ -5106,6 +5196,10 @@ const readCommentRecords = (
   }
 
   const dateUtcByDurableId = new Map<string, string>();
+  const reactionsByDurableId = new Map<
+    string,
+    readonly DocxCommentReaction[]
+  >();
   const extensibleDoc = parseOptionalXml(entries, commentsExtensiblePart);
 
   if (extensibleDoc) {
@@ -5114,8 +5208,50 @@ const readCommentRecords = (
       const durableId = xmlGetAttribute(item, 'durableId');
       const dateUtc = xmlGetAttribute(item, 'dateUtc');
 
-      if (durableId && dateUtc) {
-        dateUtcByDurableId.set(durableId.toUpperCase(), dateUtc);
+      if (!durableId) continue;
+      const normalizedDurableId = durableId.toUpperCase();
+
+      if (dateUtc) {
+        dateUtcByDurableId.set(normalizedDurableId, dateUtc);
+      }
+      const parsedReactions: DocxCommentReaction[] = [];
+
+      for (const descendant of xmlElements(item)) {
+        if (descendant.local !== 'reaction') continue;
+        const emoji = xmlGetAttribute(descendant, 'emoji')?.trim();
+
+        if (!emoji) continue;
+        const authorName = xmlGetAttribute(descendant, 'author')?.trim();
+        const authorInitials = xmlGetAttribute(descendant, 'initials')?.trim();
+        const reactionDateRaw = xmlGetAttribute(descendant, 'dateUtc')?.trim();
+        const parsedReactionDate = reactionDateRaw
+          ? Date.parse(reactionDateRaw)
+          : Number.NaN;
+        const reactionUserId = xmlGetAttribute(descendant, 'userId')?.trim();
+
+        parsedReactions.push(
+          Object.freeze({
+            ...(authorName
+              ? {
+                  author: Object.freeze({
+                    ...(authorInitials ? { initials: authorInitials } : {}),
+                    name: authorName,
+                  }),
+                }
+              : {}),
+            ...(Number.isFinite(parsedReactionDate)
+              ? { createdAt: new Date(parsedReactionDate).toISOString() }
+              : {}),
+            emoji,
+            ...(reactionUserId ? { userId: reactionUserId } : {}),
+          })
+        );
+      }
+      if (parsedReactions.length > 0) {
+        reactionsByDurableId.set(
+          normalizedDurableId,
+          Object.freeze(parsedReactions)
+        );
       }
     }
   }
@@ -5170,6 +5306,10 @@ const readCommentRecords = (
         ? new Date(parsedFallbackDate).toISOString()
         : null;
 
+    const extensibleReactions = durableId
+      ? reactionsByDurableId.get(durableId.toUpperCase())
+      : undefined;
+
     metadataById.set(id, {
       author: author
         ? { ...(initials ? { initials } : {}), name: author }
@@ -5180,6 +5320,7 @@ const readCommentRecords = (
       parentId: extension?.parent
         ? (idByParagraph.get(extension.parent) ?? null)
         : null,
+      ...(extensibleReactions ? { reactions: extensibleReactions } : {}),
       resolved: extension?.done ?? null,
     });
   }
@@ -5869,6 +6010,7 @@ const importBoundedDocx = <V extends Value>(
     limits,
     numbering: mainNumbering,
     part: mainDocumentPart,
+    preserveMentions: target.hasMention,
     preserveTableStyles: target.hasTable,
     preserveToc: target.hasToc,
     preserveWordFields: target.hasWordField,
@@ -5880,35 +6022,9 @@ const importBoundedDocx = <V extends Value>(
     suppressMissingFootnoteRefDiagnostic: reportedMissingFootnotePart,
   });
 
-  // Reconcile XML inventory entries by exact startCodeUnit against TOC markup consumed by readWordStory.
-  for (const entry of pkg.xmlInventory) {
-    if (
-      entry.location.part !== mainDocumentPart &&
-      !(target.hasFootnotes && entry.location.part === parts.footnotesPart) &&
-      entry.location.part !== parts.commentsPart
-    ) {
-      continue;
-    }
-    if (
-      entry.location.part === mainDocumentPart &&
-      entry.location.startCodeUnit !== undefined &&
-      mainStory.consumedInventoryStarts.has(entry.location.startCodeUnit)
-    ) {
-      continue;
-    }
-    diagnostics.push(
-      Object.freeze({
-        action: entry.action,
-        code: 'unsupported-content' as const,
-        feature: entry.feature,
-        impact: entry.lossy ? ('lossy' as const) : ('lossless' as const),
-        message: `DOCX ${entry.feature} content was ${entry.action}.`,
-        part: entry.location.part,
-        severity: 'warning' as const,
-        sourceLocation: entry.location,
-      })
-    );
-  }
+  const consumedInventoryByPart = new Map<string, Set<number>>([
+    [mainDocumentPart, new Set(mainStory.consumedInventoryStarts)],
+  ]);
 
   diagnostics.push(...mainStory.diagnostics);
 
@@ -5968,10 +6084,24 @@ const importBoundedDocx = <V extends Value>(
         limits,
         numbering: footnoteNumbering,
         part: parts.footnotesPart,
+        preserveMentions: target.hasMention,
+        preserveWordFields: target.hasWordField,
         resolveListItem: numberingResolver.forProperties,
         revisionBudget,
         styles: styleIndex,
       });
+
+      if (noteStory.consumedInventoryStarts.size > 0) {
+        let consumed = consumedInventoryByPart.get(parts.footnotesPart);
+
+        if (!consumed) {
+          consumed = new Set();
+          consumedInventoryByPart.set(parts.footnotesPart, consumed);
+        }
+        for (const start of noteStory.consumedInventoryStarts) {
+          consumed.add(start);
+        }
+      }
 
       const noteLimitError = noteStory.diagnostics.find(
         (diagnostic): diagnostic is DocxErrorDiagnostic =>
@@ -6274,10 +6404,24 @@ const importBoundedDocx = <V extends Value>(
         limits,
         numbering: commentNumbering,
         part: parts.commentsPart,
+        preserveMentions: target.hasMention,
+        preserveWordFields: target.hasWordField,
         resolveListItem: numberingResolver.forProperties,
         revisionBudget,
         styles: styleIndex,
       });
+
+      if (commentStory.consumedInventoryStarts.size > 0) {
+        let consumed = consumedInventoryByPart.get(parts.commentsPart);
+
+        if (!consumed) {
+          consumed = new Set();
+          consumedInventoryByPart.set(parts.commentsPart, consumed);
+        }
+        for (const start of commentStory.consumedInventoryStarts) {
+          consumed.add(start);
+        }
+      }
 
       diagnostics.push(...commentStory.diagnostics);
       if (commentStory.revisions.length > 0) {
@@ -6454,6 +6598,37 @@ const importBoundedDocx = <V extends Value>(
       });
     }
   );
+
+  // Reconcile XML inventory entries by exact startCodeUnit against markup consumed by story readers.
+  for (const entry of pkg.xmlInventory) {
+    if (
+      entry.location.part !== mainDocumentPart &&
+      !(target.hasFootnotes && entry.location.part === parts.footnotesPart) &&
+      entry.location.part !== parts.commentsPart
+    ) {
+      continue;
+    }
+    const consumedStarts = consumedInventoryByPart.get(entry.location.part);
+
+    if (
+      entry.location.startCodeUnit !== undefined &&
+      consumedStarts?.has(entry.location.startCodeUnit)
+    ) {
+      continue;
+    }
+    diagnostics.push(
+      Object.freeze({
+        action: entry.action,
+        code: 'unsupported-content' as const,
+        feature: entry.feature,
+        impact: entry.lossy ? ('lossy' as const) : ('lossless' as const),
+        message: `DOCX ${entry.feature} content was ${entry.action}.`,
+        part: entry.location.part,
+        severity: 'warning' as const,
+        sourceLocation: entry.location,
+      })
+    );
+  }
 
   throwIfDocxAborted(signal, target.abortError);
   try {

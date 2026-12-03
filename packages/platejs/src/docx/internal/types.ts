@@ -34,6 +34,14 @@ export type DocxCommentAuthor = Readonly<{
   name: string;
 }>;
 
+/** Modern Word comment reaction stored in `word/commentsExtensible.xml` (`w16cex`). */
+export type DocxCommentReaction = Readonly<{
+  author?: DocxCommentAuthor | null;
+  createdAt?: string | null;
+  emoji: string;
+  userId?: string | null;
+}>;
+
 export type DocxComment = Readonly<{
   author: DocxCommentAuthor | null;
   body: Value;
@@ -41,6 +49,7 @@ export type DocxComment = Readonly<{
   durableId: string | null;
   id: string;
   parentId: string | null;
+  reactions?: readonly DocxCommentReaction[];
   resolved: boolean | null;
   target: Readonly<{ range: Range }> | null;
 }>;

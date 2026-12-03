@@ -157,6 +157,12 @@ export type CompiledInline =
       text: string;
     }>
   | Readonly<{
+      kind: 'mention';
+      label?: string;
+      ref: string;
+      reviewRun?: ReviewRun;
+    }>
+  | Readonly<{
       id: number;
       kind: 'commentRangeStart';
     }>
@@ -413,6 +419,12 @@ type PendingInline =
       kind: 'wordField';
       reviewRun?: ReviewRun;
       text: string;
+    }
+  | {
+      kind: 'mention';
+      label?: string;
+      ref: string;
+      reviewRun?: ReviewRun;
     }
   | {
       id: number;
@@ -1111,7 +1123,8 @@ const attachReviewRunToInlines = (
       inline.kind === 'lineBreak' ||
       inline.kind === 'inlineImage' ||
       inline.kind === 'footnoteReference' ||
-      inline.kind === 'wordField'
+      inline.kind === 'wordField' ||
+      inline.kind === 'mention'
     ) {
       return inline.reviewRun ? inline : { ...inline, reviewRun };
     }
@@ -1841,6 +1854,14 @@ const compileStorySync = (
             instruction: inline.instruction,
             kind: 'wordField',
             text: inline.text ?? '',
+          });
+          break;
+        }
+        case 'mention': {
+          out.push({
+            kind: 'mention',
+            ...(inline.label !== undefined ? { label: inline.label } : {}),
+            ref: inline.ref,
           });
           break;
         }
@@ -3045,7 +3066,8 @@ const compileStorySync = (
             inline.kind === 'lineBreak' ||
             inline.kind === 'inlineImage' ||
             inline.kind === 'footnoteReference' ||
-            inline.kind === 'wordField') &&
+            inline.kind === 'wordField' ||
+            inline.kind === 'mention') &&
           inline.reviewRun
         ) {
           emittedReviewRuns.add(inline.reviewRun);
@@ -3138,7 +3160,8 @@ const compileStorySync = (
               inline.kind === 'lineBreak' ||
               inline.kind === 'inlineImage' ||
               inline.kind === 'footnoteReference' ||
-              inline.kind === 'wordField') &&
+              inline.kind === 'wordField' ||
+              inline.kind === 'mention') &&
             inline.reviewRun
           ) {
             emittedReviewRuns.add(inline.reviewRun);
@@ -3981,6 +4004,15 @@ const resolveInlinesAsync = async (
           kind: 'wordField',
           ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
           text: inline.text,
+        });
+        break;
+      }
+      case 'mention': {
+        out.push({
+          kind: 'mention',
+          ...(inline.label !== undefined ? { label: inline.label } : {}),
+          ref: inline.ref,
+          ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
         });
         break;
       }

@@ -13,10 +13,14 @@ import {
   getStoredDocxCommentEditor,
   isWordCommentUserId,
 } from '../../internal/docxComments';
-import type { DocxComment, DocxCommentAuthor } from '../../internal/types';
+import type {
+  DocxComment,
+  DocxCommentAuthor,
+  DocxCommentReaction,
+} from '../../internal/types';
 import type { DocxExportOptions } from './exportDocx';
 
-export type { DocxCommentAuthor };
+export type { DocxCommentAuthor, DocxCommentReaction };
 
 /** Options for converting `BaseCommentsPlugin` threads into `DocxComment[]` for `exportDocx`. */
 export type ToDocxCommentsOptions = Readonly<{
@@ -101,6 +105,81 @@ const isValidStoredRange = (
   }
 
   return true;
+};
+
+const readMessageReactions = (
+  data: Readonly<Record<string, unknown>> | undefined,
+  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined
+): readonly DocxCommentReaction[] | undefined => {
+  const raw = data?.reactions;
+
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+
+  const reactions: DocxCommentReaction[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const emoji =
+      typeof entry.emoji === 'string' && entry.emoji.trim().length > 0
+        ? entry.emoji.trim()
+        : null;
+
+    if (!emoji) continue;
+    const userId =
+      typeof entry.userId === 'string' && entry.userId.trim().length > 0
+        ? entry.userId.trim()
+        : null;
+    const createdAt =
+      typeof entry.createdAt === 'string' && entry.createdAt.trim().length > 0
+        ? entry.createdAt.trim()
+        : null;
+    const rawAuthor =
+      entry.author &&
+      typeof entry.author === 'object' &&
+      !Array.isArray(entry.author)
+        ? (entry.author as Record<string, unknown>)
+        : null;
+    const explicitName =
+      typeof rawAuthor?.name === 'string' && rawAuthor.name.trim().length > 0
+        ? rawAuthor.name.trim()
+        : null;
+    const explicitInitials =
+      typeof rawAuthor?.initials === 'string' &&
+      rawAuthor.initials.trim().length > 0
+        ? rawAuthor.initials.trim()
+        : undefined;
+    const resolvedAuthor = explicitName
+      ? Object.freeze({
+          ...(explicitInitials ? { initials: explicitInitials } : {}),
+          name: explicitName,
+        })
+      : userId
+        ? (() => {
+            const profile = getAuthor?.(userId);
+            const name = profile?.name.trim();
+
+            if (!name) return null;
+            const initials = profile?.initials?.trim();
+
+            return Object.freeze({
+              ...(initials ? { initials } : {}),
+              name,
+            });
+          })()
+        : null;
+
+    reactions.push(
+      Object.freeze({
+        ...(resolvedAuthor ? { author: resolvedAuthor } : {}),
+        ...(createdAt ? { createdAt } : {}),
+        emoji,
+        ...(userId ? { userId } : {}),
+      })
+    );
+  }
+
+  return reactions.length > 0 ? Object.freeze(reactions) : undefined;
 };
 
 /**
@@ -208,6 +287,7 @@ export const toDocxComments = (
               ? null
               : false
           : null;
+      const reactions = readMessageReactions(message.data, getAuthor);
       const comment: DocxComment = Object.freeze({
         author,
         body: message.body,
@@ -215,6 +295,7 @@ export const toDocxComments = (
         durableId: original?.durableId ?? null,
         id: original?.id ?? key,
         parentId: index === 0 ? null : parentId,
+        ...(reactions ? { reactions } : {}),
         resolved,
         target:
           index > 0 &&

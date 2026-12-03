@@ -71,7 +71,10 @@ import {
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
 import { BaseCodeBlockPlugin } from '../src/features/code-block';
-import { BaseCommentsPlugin } from '../src/features/comments';
+import {
+  BaseCommentsPlugin,
+  encodeCommentAnchor,
+} from '../src/features/comments';
 import { BaseFieldPlugin } from '../src/features/field';
 import {
   BaseFootnoteDefinitionPlugin,
@@ -82,6 +85,7 @@ import { BaseLinkPlugin } from '../src/features/link';
 import { BaseListPlugin } from '../src/features/list';
 import { BaseLockPlugin } from '../src/features/lock';
 import { BaseImagePlugin } from '../src/features/media';
+import { BaseMentionPlugin } from '../src/features/mention';
 import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
 import { BaseParagraphPlugin } from '../src/lib';
@@ -8828,7 +8832,155 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 65;
+  // Case 66: Modern Word comment @mentions and w16cex reactions round-trip cleanly with retainSource.
+  {
+    const mentionPlugins66 = [
+      BaseParagraphPlugin,
+      BaseLinkPlugin,
+      BaseMentionPlugin,
+      BaseCommentsPlugin,
+    ];
+    const ed66 = createEditor({
+      initialValue: [
+        {
+          children: [
+            { text: 'Owner: ' },
+            {
+              children: [{ text: '' }],
+              label: 'Elena Park',
+              ref: 'elena',
+              type: 'mention',
+            },
+            { text: '.' },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      plugins: mentionPlugins66,
+      userId: 'marcus',
+    });
+
+    const anchor66 = encodeCommentAnchor(ed66, {
+      anchor: { offset: 0, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    });
+
+    if (!anchor66) {
+      throw new Error('Case 66 failed to encode comment anchor');
+    }
+    ed66.plugin(BaseCommentsPlugin).api.applyRemote({
+      upserts: [
+        {
+          anchor: anchor66,
+          thread: {
+            createdAt: '2026-12-03T10:55:00.000Z',
+            excerpt: 'Owner',
+            id: 'thread-66',
+            messages: [
+              {
+                body: [
+                  {
+                    children: [
+                      { text: 'Ping ' },
+                      {
+                        children: [{ text: '' }],
+                        label: 'Elena Park',
+                        ref: 'elena',
+                        type: 'mention',
+                      },
+                      { text: '' },
+                    ],
+                    type: 'paragraph',
+                  },
+                ],
+                createdAt: '2026-12-03T10:55:00.000Z',
+                data: {
+                  reactions: [
+                    {
+                      author: { initials: 'EP', name: 'Elena Park' },
+                      createdAt: '2026-12-03T11:00:00.000Z',
+                      emoji: '👍',
+                      userId: 'elena',
+                    },
+                  ],
+                },
+                id: 'msg-66',
+                userId: 'marcus',
+              },
+            ],
+            resolution: null,
+            target: { type: 'range' },
+            userId: 'marcus',
+          },
+        },
+      ],
+    });
+    const adapted66 = toDocxComments(ed66, {
+      getAuthor: (id) =>
+        id === 'marcus'
+          ? { initials: 'MC', name: 'Marcus Chen' }
+          : { initials: 'EP', name: 'Elena Park' },
+      projection: 'proposed',
+    });
+    const exp66 = await exportDocx(ed66, {
+      comments: adapted66.comments,
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp66.ok) {
+      throw new Error(
+        `Case 66 mention/reaction export failed: ${JSON.stringify(exp66.diagnostics)}`
+      );
+    }
+    const imp66 = await importDocx(exp66.blob, {
+      lossPolicy: 'reject',
+      plugins: mentionPlugins66,
+      retainSource: true,
+    });
+
+    if (!imp66.ok || imp66.source === null) {
+      throw new Error(
+        `Case 66 mention/reaction import failed: ${JSON.stringify(imp66.diagnostics)}`
+      );
+    }
+    if (
+      imp66.comments[0]?.reactions?.[0]?.emoji !== '👍' ||
+      imp66.comments[0]?.reactions?.[0]?.userId !== 'elena'
+    ) {
+      throw new Error(
+        `Case 66 reactions mismatch: ${JSON.stringify(imp66.comments)}`
+      );
+    }
+    const re66 = createEditor({
+      initialValue: imp66.document,
+      plugins: mentionPlugins66,
+      userId: 'marcus',
+    });
+    const adopted66 = fromDocxComments(re66, imp66.comments);
+
+    if (adopted66.imported !== 1) {
+      throw new Error(
+        `Case 66 fromDocxComments mismatch: ${JSON.stringify(adopted66)}`
+      );
+    }
+    re66
+      .plugin(BaseCommentsPlugin)
+      .api.applyRemote({ upserts: adopted66.upserts });
+    const reactions66 = (
+      re66.plugin(BaseCommentsPlugin).api.getThreads()[0]?.messages[0]?.data as
+        | { reactions?: ReadonlyArray<{ emoji?: string }> }
+        | undefined
+    )?.reactions;
+
+    if (reactions66?.[0]?.emoji !== '👍') {
+      throw new Error(
+        `Case 66 rehydrated reaction mismatch: ${JSON.stringify(reactions66)}`
+      );
+    }
+  }
+
+  return cases.length + 66;
 };
 
 const main = async () => {

@@ -1,4 +1,10 @@
-import { type NamedRootKey, NodeApi, type Value } from '../../core';
+import {
+  type Descendant,
+  ElementApi,
+  type NamedRootKey,
+  NodeApi,
+  type Value,
+} from '../../core';
 import { MAIN_ROOT_KEY } from '../../facade';
 import type {
   CommentData,
@@ -132,6 +138,22 @@ export const isValidChangeTarget = (
 };
 
 /** Validate the external canonical record before it becomes live state. */
+const hasCommentInlineContent = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((node) => {
+    if (!ElementApi.isElement(node)) return false;
+    const { ref } = node as Record<string, unknown>;
+
+    if (typeof ref === 'string' && ref.trim().length > 0) return true;
+
+    return hasCommentInlineContent(node.children);
+  });
+
+const hasCommentBodyContent = (body: Value): boolean =>
+  body
+    .map((node) => NodeApi.string(node))
+    .join('\n')
+    .trim().length > 0 || hasCommentInlineContent(body);
+
 export const validateThread = (input: unknown): CommentThread => {
   if (
     !record(input) ||
@@ -167,10 +189,7 @@ export const validateThread = (input: unknown): CommentThread => {
       (message.editedAt !== undefined && !timestamp(message.editedAt)) ||
       (message.data !== undefined && !record(message.data)) ||
       !NodeApi.isNodeList(message.body, { deep: true }) ||
-      !(message.body as Value)
-        .map((node) => NodeApi.string(node))
-        .join('\n')
-        .trim()
+      !hasCommentBodyContent(message.body as Value)
     ) {
       throw new Error('Invalid comment message');
     }

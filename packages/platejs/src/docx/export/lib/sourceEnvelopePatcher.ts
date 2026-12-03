@@ -786,6 +786,7 @@ const normalizeCommentForUnit = (
   durableId: comment.durableId,
   id: comment.id,
   parentId: comment.parentId,
+  ...(comment.reactions ? { reactions: comment.reactions } : {}),
   resolved: comment.resolved,
   target: comment.target
     ? {

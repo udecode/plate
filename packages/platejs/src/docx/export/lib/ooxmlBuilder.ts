@@ -254,7 +254,8 @@ const collectReviewInfoFromBlocks = (
         inline.kind === 'inlineEquation' ||
         inline.kind === 'lineBreak' ||
         inline.kind === 'footnoteReference' ||
-        inline.kind === 'wordField'
+        inline.kind === 'wordField' ||
+        inline.kind === 'mention'
       ) {
         addRun(inline.reviewRun);
       } else if (inline.kind === 'link') {
@@ -1750,6 +1751,31 @@ export const buildOoxmlPackage = (
           out.push(wrapReviewRun(fieldXml, inline.reviewRun));
           break;
         }
+        case 'mention': {
+          const mentionText = `@${inline.label ?? inline.ref}`;
+          const mentionRun = el('w:r', undefined, [
+            el(
+              'w:t',
+              mentionText.startsWith(' ') || mentionText.endsWith(' ')
+                ? { 'xml:space': 'preserve' }
+                : undefined,
+              [mentionText]
+            ),
+          ]);
+          const mentionSdt = el('w:sdt', undefined, [
+            el('w:sdtPr', undefined, [
+              el('w:tag', {
+                'w:val': `editor:mention:${encodeURIComponent(inline.ref)}`,
+              }),
+            ]),
+            el('w:sdtContent', undefined, [
+              wrapReviewRun(mentionRun, inline.reviewRun),
+            ]),
+          ]);
+
+          out.push(mentionSdt);
+          break;
+        }
         case 'commentRangeStart': {
           out.push(el('w:commentRangeStart', { 'w:id': inline.id }));
           break;
@@ -3018,7 +3044,8 @@ export const buildOoxmlPackage = (
         inline.kind === 'inlineEquation' ||
         inline.kind === 'inlineImage' ||
         inline.kind === 'footnoteReference' ||
-        inline.kind === 'wordField'
+        inline.kind === 'wordField' ||
+        inline.kind === 'mention'
       ) {
         return inline.reviewRun ? inline : { ...inline, reviewRun: run };
       }
@@ -3868,13 +3895,61 @@ export const buildOoxmlPackage = (
         const parsedDate = comment.createdAt
           ? Date.parse(comment.createdAt)
           : Number.NaN;
+        const reactionNodes =
+          comment.reactions && comment.reactions.length > 0
+            ? [
+                el('w16cex:extLst', undefined, [
+                  el(
+                    'w16cex:ext',
+                    {
+                      uri: 'http://schemas.microsoft.com/office/word/2020/wordml/cex/reactions',
+                    },
+                    [
+                      el(
+                        'w16cex:reactions',
+                        undefined,
+                        comment.reactions.map((reaction) => {
+                          const parsedReactionDate = reaction.createdAt
+                            ? Date.parse(reaction.createdAt)
+                            : Number.NaN;
 
-        return el('w16cex:commentExtensible', {
-          ...(Number.isFinite(parsedDate)
-            ? { 'w16cex:dateUtc': new Date(parsedDate).toISOString() }
-            : {}),
-          'w16cex:durableId': resolvedDurableId,
-        });
+                          return el('w16cex:reaction', {
+                            ...(reaction.author?.name
+                              ? { 'w16cex:author': reaction.author.name }
+                              : {}),
+                            ...(Number.isFinite(parsedReactionDate)
+                              ? {
+                                  'w16cex:dateUtc': new Date(
+                                    parsedReactionDate
+                                  ).toISOString(),
+                                }
+                              : {}),
+                            'w16cex:emoji': reaction.emoji,
+                            ...(reaction.author?.initials
+                              ? { 'w16cex:initials': reaction.author.initials }
+                              : {}),
+                            ...(reaction.userId
+                              ? { 'w16cex:userId': reaction.userId }
+                              : {}),
+                          });
+                        })
+                      ),
+                    ]
+                  ),
+                ]),
+              ]
+            : undefined;
+
+        return el(
+          'w16cex:commentExtensible',
+          {
+            ...(Number.isFinite(parsedDate)
+              ? { 'w16cex:dateUtc': new Date(parsedDate).toISOString() }
+              : {}),
+            'w16cex:durableId': resolvedDurableId,
+          },
+          reactionNodes
+        );
       }
     );
 

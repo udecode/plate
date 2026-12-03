@@ -203,6 +203,12 @@ export type WordInlineNode =
       text: string;
     }>
   | Readonly<{
+      kind: 'mention';
+      label?: string;
+      ref: string;
+      revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
       id: string;
       kind: 'commentStart';
       revisions: readonly ActiveWordRevision[];
@@ -380,6 +386,8 @@ export type ReadWordStoryOptions = Readonly<{
   numbering: ReadonlyMap<XmlElement, DocxListItem>;
   /** Package part name for diagnostics (e.g. `word/document.xml`). */
   part: string;
+  /** Whether a mention plugin will decode recognized Word mention tags into editable nodes. */
+  preserveMentions?: boolean;
   /** Whether a table plugin will keep cell backgrounds (enables contrast against cell fill). */
   preserveTableStyles?: boolean;
   /** Whether a TOC plugin will collapse recognized TOC blocks (suppresses cached-entry property-dropped warnings). */
@@ -972,6 +980,8 @@ const collectWordInlinePlainText = (
       out += collectWordInlinePlainText(item.children);
     } else if (item.kind === 'wordField') {
       out += item.text;
+    } else if (item.kind === 'mention') {
+      out += `@${item.label ?? item.ref}`;
     }
   }
 
@@ -1014,6 +1024,7 @@ export const readWordStory = (
     limits,
     numbering,
     part,
+    preserveMentions = false,
     preserveTableStyles = false,
     preserveToc = false,
     preserveWordFields = false,
@@ -2179,7 +2190,8 @@ export const readWordStory = (
       }
 
       if (isWordElement(child, 'sdt')) {
-        const checked = findCheckboxInSdtPr(wordChild(child, 'sdtPr'));
+        const sdtPr = wordChild(child, 'sdtPr');
+        const checked = findCheckboxInSdtPr(sdtPr);
 
         if (checked !== undefined) {
           out.push({
@@ -2189,7 +2201,52 @@ export const readWordStory = (
           });
           continue;
         }
+        const sdtTag = wordAttr(wordChild(sdtPr, 'tag'), 'val');
         const sdtContent = wordChild(child, 'sdtContent');
+
+        if (sdtTag?.startsWith('editor:mention:') && sdtContent) {
+          const encodedRef = sdtTag.slice('editor:mention:'.length);
+          let ref = encodedRef;
+
+          try {
+            ref = decodeURIComponent(encodedRef);
+          } catch {
+            // Keep raw value when percent-encoding is malformed.
+          }
+          if (ref.trim().length > 0) {
+            if (preserveMentions) {
+              recordConsumedElement(child);
+            }
+            const mentionInlines: WordInlineNode[] = [];
+
+            readInlineContainer(
+              sdtContent,
+              mentionInlines,
+              paragraphStyle,
+              inHyperlink,
+              { stack: [] }
+            );
+            const rawText = collectWordInlinePlainText(mentionInlines).trim();
+            const label = rawText.startsWith('@')
+              ? rawText.slice(1).trim()
+              : rawText;
+            const innerRevisions =
+              mentionInlines.length > 0 &&
+              mentionInlines[0] &&
+              'revisions' in mentionInlines[0]
+                ? mentionInlines[0].revisions
+                : currentRevisions();
+
+            activeFieldTarget(out, fieldState).push({
+              kind: 'mention',
+              ...(label.length > 0 && label !== ref ? { label } : {}),
+              ref,
+              revisions:
+                innerRevisions.length > 0 ? innerRevisions : currentRevisions(),
+            });
+            continue;
+          }
+        }
 
         if (sdtContent) {
           readInlineContainer(
