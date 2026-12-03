@@ -1,0 +1,52 @@
+---
+title: Synced Block
+description: Sync reusable content blocks, voting tables, and status trackers across documents with conflict checks and fanout.
+---
+
+<ComponentPreview
+  name="synced-block-demo"
+  height="560px"
+  caption="Cast the deciding vote, type in the launch gate, or change a milestone status in either document. The same block updates in the other document."
+/>
+
+<ProSliceInfo name="synced-block" />
+
+## What it solves
+
+- Ships a shared-root Plate plugin and zero-dependency engine for two-way synced portals, structured voting tables, and status trackers.
+- Rejects cyclic or over-depth embeds and enforces server-side vote integrity and quorum permissions on writes.
+- Runs a Cloudflare Worker and D1 hub with optimistic revision checks, host tracking, terminal unsync-all detachment, and echo-free Durable Object fanout.
+- Reconciles offline documents on reconnect and flattens synced trees safely for static or export rendering.
+- Keeps D1 storage, principal authentication, tenant isolation, and Durable Object dispatch inside your own infrastructure.
+
+## Quickstart
+
+```ts
+import {
+  createD1SyncedComponentStore,
+  createSyncedComponentWorkerHandler,
+  type D1LikeDatabase,
+  type SyncedWorkerAuthorizeResult,
+} from '@/lib/synced-block/synced-block-worker';
+
+export function createSyncedHub(
+  db: D1LikeDatabase,
+  authorize: (request: Request) => Promise<SyncedWorkerAuthorizeResult>
+) {
+  return createSyncedComponentWorkerHandler({
+    authorize,
+    store: createD1SyncedComponentStore(db),
+  });
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/synced-block` or `npx @platejs/cli sync @plate-pro/synced-block` also copies `@lib/synced-block/README.md` into your repository. That private reference documents every exported engine, plugin, and Worker symbol, D1 schema and Durable Object fanout setup, HTTP contracts, and coding-agent integration notes.
+
+## Related
+
+- [Sync](/docs/sync)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

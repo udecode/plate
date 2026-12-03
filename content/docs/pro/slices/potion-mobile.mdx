@@ -1,0 +1,44 @@
+---
+title: Potion Mobile
+description: Ship an Expo mobile companion with Better Auth Bearer sessions, SQLite offline sync, biometric locks, and WebView crash recovery.
+---
+
+<ProSliceInfo name="potion-mobile" />
+
+## What it solves
+
+- Manages native Bearer authentication, SecureStore session persistence, short-lived document room tokens, and biometric locking without WebView cookie breakage.
+- Caches documents in local SQLite for instant native document lists, full-text search, and coalesced offline mutation sync with conflict handling.
+- Bridges a reusable `react-native-webview` editor surface with automatic content replay after iOS Jetsam or Android renderer termination.
+- Secures mobile WebSocket upgrades and document endpoints in your own Cloudflare Worker gateway with strict origin checks and zero third-party hosting.
+
+## Quickstart
+
+```ts
+import * as SecureStore from 'expo-secure-store';
+import * as SQLite from 'expo-sqlite';
+import { createPotionMobileAuthClient } from '@/lib/mobile/mobile-auth';
+import { createPotionOfflineStore } from '@/lib/mobile/offline-sqlite-store';
+import { createPotionMobileShellController } from '@/lib/mobile/potion-mobile-shell';
+
+const db = await SQLite.openDatabaseAsync('potion.db');
+const offlineStore = createPotionOfflineStore(db);
+await offlineStore.init();
+const auth = createPotionMobileAuthClient({
+  apiBaseUrl: 'https://api.example.com',
+  scheme: 'potion',
+  secureStore: SecureStore,
+});
+const shell = createPotionMobileShellController({ auth, getWebView: () => webViewRef.current, offlineStore });
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/potion-mobile` or updating with `npx @platejs/cli sync @plate-pro/potion-mobile` also copies `README.md` into your repository. That private reference documents the SQLite schema, Worker gateway routes, WebView bridge options, and Expo deployment notes.
+
+## Related
+
+- [Mobile WebView](/docs/mobile)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

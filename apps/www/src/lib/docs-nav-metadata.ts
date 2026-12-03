@@ -125,7 +125,7 @@ export function getSidebarSectionCategory(
   return title ? SECTION_CATEGORY_BY_TITLE[title] : undefined;
 }
 
-const FOLDED_PARENT_HREFS = new Set(['/docs/installation', '/docs/pro']);
+const FOLDED_PARENT_HREFS = new Set(['/docs/installation']);
 
 export function foldNestedNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
   const folded: SidebarNavItem[] = [];

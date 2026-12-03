@@ -1,0 +1,50 @@
+---
+title: Compliance PDF
+description: Render irreversibly redacted, zero-network, metadata-scrubbed, and cryptographically attested PDFs inside your own infrastructure.
+---
+
+<BusinessModuleInfo name="compliance-pdf" />
+
+`@plate-business/compliance-pdf` installs a copy-owned PDF export worker into `src/server/plate-security/compliance-pdf/`. It replaces cookie-forwarding headless browser print routes and CSS black-box overlays with irreversible AST redaction, zero outbound browser traffic, and verifiable cryptographic receipts.
+
+## What it enforces
+
+- **Irreversible AST redaction before render:** Strips restricted blocks, sections, tabs, comments, and authored suggestions from the document tree before generating HTML or Typst output, so hidden text never enters the PDF file.
+- **Zero-network browser and Typst renderers:** Ships offline, JavaScript-disabled adapters for Cloudflare Browser Rendering (`createCloudflareBrowserRenderer`) and Node Playwright (`createPlaywrightRenderer`), plus a zero-browser Typst renderer (`createTypstComplianceRenderer`) supporting PDF/A-2b archival output.
+- **SSRF-hardened media inlining:** Resolves private images through your own storage callback (such as R2 or S3) or an explicit allowlist, blocks loopback and cloud metadata addresses, and rejects non-raster formats such as SVG before rendering.
+- **Forensic watermarks, metadata scrubbing, and signed attestations:** Stamps recipient and document-hash watermarks, scrubs `/Info` and `/ID` PDF metadata in place, logs exports to your WORM `AuditStore`, and returns an Ed25519 or HMAC-SHA256 attestation verifiable with `verifyCompliancePdfAttestation`.
+- **Audience-redacted slide deck PDFs:** `renderComplianceDeckPdf` strips speaker notes, hidden slides, restricted sections, and off-frame board items before rendering 16:9 landscape decks and separates the recipient payload from server-only audit metadata.
+- **Honest scope limits:** `renderCompliancePdf` enforces your configured `RedactionPolicy` and `MediaInlineOptions` at export time; supply your application `plugins` (or `createStaticEditor`) so custom blocks serialize accurately, and use a Chromium HTML renderer for `renderComplianceDeckPdf`.
+
+## Quickstart
+
+```ts
+import { createPlaywrightRenderer, renderCompliancePdf } from '@/server/plate-security/compliance-pdf';
+import { kernel, syncServer } from '@/server/security';
+
+export const result = await renderCompliancePdf({
+  attestationKey: { algorithm: 'hmac-sha256', secret: process.env.PDF_SIGNING_SECRET! },
+  auditStore: kernel.auditStore,
+  grant,
+  plugins: editorPlugins,
+  policyVersion: kernel.profile.policyVersion,
+  redaction: kernel.redactionPolicy ?? {},
+  renderer: createPlaywrightRenderer({ browser }),
+  room: 'contract-42',
+  server: syncServer,
+  watermark: { recipient: 'auditor@acme.com' },
+});
+```
+
+## Private reference included
+
+Running `npx @platejs/cli sync @plate-business/compliance-pdf` also copies `src/server/plate-security/compliance-pdf/README.md` into your repository. That private manual documents every renderer adapter, SSRF and media-inlining option, WORM export logging, PDF metadata scrubbing details, and `plate-security-hardening` skill notes.
+
+## Related
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Security Proof](/docs/business/security-proof)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

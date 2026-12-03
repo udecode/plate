@@ -34,6 +34,7 @@ const TRAILING_SLASH_REGEX = /\/$/;
 const CONTENT_DIR = path.join(process.cwd(), '../../content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
 const PLITE_META_FILE = path.join(CONTENT_DIR, 'plite/meta.json');
+const PRO_META_FILE = path.join(CONTENT_DIR, 'pro/meta.json');
 const SOURCE_FILES = [
   path.join(process.cwd(), '.source/index.ts'),
   path.join(process.cwd(), '.source/server.ts'),
@@ -674,12 +675,18 @@ async function checkPlateDocsHouseStyle(
   const pliteMeta = JSON.parse(await fs.readFile(PLITE_META_FILE, 'utf-8')) as {
     pages?: string[];
   };
+  const proMeta = JSON.parse(await fs.readFile(PRO_META_FILE, 'utf-8')) as {
+    pages?: string[];
+  };
   const plitePages = pliteMeta.pages ?? [];
+  const proPages = proMeta.pages ?? [];
   const metaPageHrefs = collectMetaPageHrefs(meta.pages);
   const pliteMetaPageHrefs = collectMetaPageHrefs(plitePages);
+  const proMetaPageHrefs = collectMetaPageHrefs(proPages);
   const allMetaLabels = new Map<string, string>([
     ...collectMetaPageLabels(meta.pages),
     ...collectMetaPageLabels(plitePages),
+    ...collectMetaPageLabels(proPages),
   ]);
   const registryFallbackUrls = new Set([
     ...registry.items
@@ -715,6 +722,7 @@ async function checkPlateDocsHouseStyle(
     const rel = path.relative(CONTENT_DIR, file);
     const route = sourcePathToDocsRoute(rel);
     const isPlite = rel.startsWith('plite/');
+    const isCommercial = rel.startsWith('pro/') || rel.startsWith('business/');
     const isPlugin = rel.includes('(plugins)/');
     const isApi = rel.startsWith('api/');
     const isExample = rel.startsWith('examples/');
@@ -729,7 +737,16 @@ async function checkPlateDocsHouseStyle(
       findings.push(
         `${rel}: orphan EN Plite page "${route}" missing from content/docs/plite/meta.json pages`
       );
-    } else if (!isPlite && !isArchive && !metaPageHrefs.has(route)) {
+    } else if (isCommercial && !isArchive && !proMetaPageHrefs.has(route)) {
+      findings.push(
+        `${rel}: orphan EN Pro/Business page "${route}" missing from content/docs/pro/meta.json pages`
+      );
+    } else if (
+      !isPlite &&
+      !isCommercial &&
+      !isArchive &&
+      !metaPageHrefs.has(route)
+    ) {
       findings.push(
         `${rel}: orphan EN page "${route}" missing from content/docs/meta.json pages`
       );

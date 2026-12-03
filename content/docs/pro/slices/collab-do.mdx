@@ -1,0 +1,44 @@
+---
+title: Cloudflare DO Collab
+description: Run hibernatable Cloudflare Durable Object collaboration rooms with signed tokens, D1 snapshots, and an MCP agent endpoint.
+---
+
+<ProSliceInfo name="collab-do" />
+
+## What it solves
+
+- Runs hibernatable real-time document rooms on Cloudflare Durable Objects with SQLite storage and durable presence leases.
+- Signs and verifies scoped room tokens for human collaborators and propose-only AI agents, with optional token revocation checks.
+- Flushes debounced document snapshots to your D1 database or storage projection hook without losing edits across hibernation or socket disconnects.
+- Exposes a Streamable HTTP MCP endpoint inside the room so agents connect over Bearer auth with per-actor visibility filtering and tool allowlists.
+- Keeps Durable Object namespaces, D1 bindings, signing secrets, and authorization policy inside your own Cloudflare Worker.
+
+## Quickstart
+
+```ts
+import type { RoomState } from 'platejs/sync/cloudflare';
+
+import { PlateDocumentRoomController } from '@/lib/sync/document-room';
+import { signRoomToken } from '@/lib/sync/room-token';
+
+export function createDocumentRoom(state: RoomState, signingSecret: string) {
+  return new PlateDocumentRoomController({ signingSecret, state });
+}
+
+export function issueToken(documentId: string, secret: string) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+
+  return signRoomToken({ access: 'edit', actor: 'user-1', documentId, exp }, secret);
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/collab-do` or `npx @platejs/cli sync @plate-pro/collab-do` also copies `@lib/sync/README.md` into your repository. That private reference documents every exported class and helper, Cloudflare Durable Object and D1 binding setup, MCP request contracts, and coding-agent integration notes.
+
+## Related
+
+- [Sync](/docs/sync)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

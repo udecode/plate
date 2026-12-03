@@ -155,7 +155,7 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
         className="no-scrollbar w-(--sidebar-menu-width) gap-0 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 pt-6 pb-16"
       >
         {view.backLink ? (
-          <div className="mb-5 border-b border-border/60 pb-4">
+          <div className="mb-5 shrink-0 border-b border-border/60 pb-4">
             <Link
               className="inline-flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               href={hrefWithLocale(view.backLink.href, locale)}

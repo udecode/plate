@@ -1,0 +1,50 @@
+---
+title: GitSync
+description: Edit Git-backed Markdown and MDX files visually with diff-minimal commits, atomic GitHub or GitLab PR workflows, and webhook reconciliation.
+---
+
+<ComponentPreview
+  name="gitsync-demo"
+  height="560px"
+  caption="Edit a paragraph or toggle an RFC checklist item to inspect the minimal unified diff, untouched frontmatter comments, and offline link checks."
+/>
+
+<ProSliceInfo name="gitsync" />
+
+## What it solves
+
+- Patches only edited sections, frontmatter fields, and checklist items in `.md` and `.mdx` files while leaving untouched prose, YAML or TOML comments, reference links, and MDX blocks byte-identical.
+- Commits changes atomically to PR branches on GitHub Apps or GitLab projects with optimistic head checks, protected-branch refusal, and three-way unit conflict detection.
+- Reconciles inbound GitHub and GitLab webhooks with constant-time signature checks, body-hash replay protection, and D1 binding persistence.
+- Runs inside your own Cloudflare Worker so repository contents, GitHub App private keys, and webhook secrets never leave your environment.
+
+## Quickstart
+
+```ts
+import { createD1GitSyncStore, createGitSyncWorkerHandler, type D1LikeDatabase, type GitSyncAuthPrincipal } from '@/lib/gitsync/gitsync-worker';
+
+export function buildGitSyncHandler(
+  db: D1LikeDatabase,
+  env: { GITHUB_TOKEN: string; GITHUB_WEBHOOK_SECRET: string },
+  authorize: (req: Request) => Promise<GitSyncAuthPrincipal | null>
+) {
+  return createGitSyncWorkerHandler({
+    authorize,
+    githubInstallationToken: env.GITHUB_TOKEN,
+    githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
+    protectedBranches: ['main'],
+    store: createD1GitSyncStore(db),
+  });
+}
+```
+
+## Private reference included
+
+Installing this slice with `npx shadcn@latest add @plate-pro/gitsync` or `npx @platejs/cli sync @plate-pro/gitsync` also copies `@/lib/gitsync/README.md` into your repository. That private reference documents every exported symbol, D1 binding schema, GitHub App and GitLab adapter option, and coding-agent integration note.
+
+## Related
+
+- [Markdown](/docs/markdown)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

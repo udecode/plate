@@ -1,0 +1,50 @@
+---
+title: Document Tabs
+description: Organize nested multi-tab documents, compile per-tab Markdown and llms.txt feeds, and serve scoped bundles from your own Worker.
+---
+
+<ComponentPreview
+  name="document-tabs-demo"
+  height="560px"
+  caption="Switch between nested tabs, click cross-tab links, or toggle paged and pageless tab layouts inside a single document."
+/>
+
+<ProSliceInfo name="document-tabs" />
+
+## What it solves
+
+- Manages nested document tabs up to three levels deep with per-tab paged or pageless layout settings and heading-based splits.
+- Compiles multi-tab documents into `/llms.txt`, `/llms-full.txt`, and per-tab `.md` files with canonical cross-tab links.
+- Builds current-tab or full-workspace Markdown, print-ready HTML, and ZIP export archives with zero Node runtime dependencies.
+- Runs a fail-closed Cloudflare Worker and D1 store inside your own account so document storage and authorization stay under your control.
+
+## Quickstart
+
+```ts
+import {
+  createD1DocumentTabsStore,
+  createDocumentTabsWorkerHandler,
+} from '@/lib/document-tabs/document-tabs-worker';
+
+export function buildTabsHandler(db: D1Database) {
+  return createDocumentTabsWorkerHandler({
+    authorize: async (request) => {
+      const actor = await verifyBearer(request);
+      return actor ? { actor, ok: true } : { ok: false, status: 401 };
+    },
+    baseUrl: 'https://docs.example.com',
+    store: createD1DocumentTabsStore(db),
+  });
+}
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/document-tabs` or updating with `npx @platejs/cli sync @plate-pro/document-tabs` also copies `README.md` into your repository. That private reference covers the D1 schema, Worker routes, compiler options, and agent integration notes.
+
+## Related
+
+- [Table of Contents](/docs/toc)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

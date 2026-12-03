@@ -1,0 +1,54 @@
+---
+title: Procedures
+description: Compile revision-pinned runbooks with Stop-Step gates, conditional branches, workflow callout actions, and auditable human or agent execution.
+---
+
+<ComponentPreview
+  name="procedure-demo"
+  height="560px"
+  caption="Switch between Run and Template modes, trigger an agent step before checking the Stop Step to see it blocked, then complete prerequisites and finish the run."
+/>
+
+<ProSliceInfo name="procedures" />
+
+## What it solves
+
+- Compiles Plate runbook templates and rule sets into revision-pinned snapshots so active runs reject template drift mid-execution.
+- Enforces ordered Stop-Step prerequisites before downstream steps, gated callout actions, or run completion can proceed.
+- Validates role-scoped field submissions and gates workflow callout actions on required steps, filled fields, actor roles, explicit confirmation, and idempotency keys.
+- Exposes typed agent tools that emit trace events and coalesce duplicate in-flight actions while keeping execution state and action side effects in your backend.
+- Provides builder helpers to construct and validate schema-valid workflow callouts before publishing a procedure template.
+
+## Quickstart
+
+```ts
+import type { EditorDocumentValue } from 'platejs';
+import {
+  compileProcedureTemplate,
+  type ProcedureRules,
+  startProcedureRun,
+  transitionProcedureStep,
+} from '@/lib/procedures/procedure-blueprint';
+
+export async function beginRunbook(
+  template: EditorDocumentValue,
+  rules: ProcedureRules,
+  actor: string
+) {
+  const result = await compileProcedureTemplate(template, rules);
+  if (!result.ok) return result;
+  const run = startProcedureRun(result.compiled, { actor });
+  return transitionProcedureStep(result.compiled, run, { actor, checked: true, stepId: 'step-1' });
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/procedures` or `npx @platejs/cli sync @plate-pro/procedures` also copies `@lib/procedures/README.md` into your repository. That private reference documents every exported blueprint and builder symbol, transition error codes, agent tool contracts, and coding-agent integration notes.
+
+## Related
+
+- [Callout](/docs/callout)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

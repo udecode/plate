@@ -10,7 +10,8 @@ export type DocsSidebarLane =
   | 'components'
   | 'docs'
   | 'plite'
-  | 'plugins';
+  | 'plugins'
+  | 'pro';
 
 export type DocsSidebarRoot = {
   href: string;
@@ -32,13 +33,17 @@ export type DocsSidebarView = {
 };
 
 const LANE_TO_CATEGORY: Record<
-  Exclude<DocsSidebarLane, 'plite'>,
+  Exclude<DocsSidebarLane, 'plite' | 'pro'>,
   DocsCategory
 > = {
   api: 'api',
   components: 'component',
   docs: 'guide',
   plugins: 'plugin',
+};
+
+const NESTED_ROOT_EXTRA_PREFIXES: Record<string, readonly string[]> = {
+  '/docs/pro': ['/docs/business'],
 };
 
 const isUnder = (pathname: string, href: string) =>
@@ -51,13 +56,19 @@ function normalizePathname(pathname: string) {
 function findNestedRoot(sidebar: DocsSidebar, pathname: string) {
   const path = normalizePathname(pathname);
   let root: DocsSidebarRoot | undefined;
+  let bestPrefixLength = -1;
 
   for (const candidate of sidebar.nested) {
-    if (
-      isUnder(path, candidate.href) &&
-      (!root || candidate.href.length > root.href.length)
-    ) {
-      root = candidate;
+    const prefixes = [
+      candidate.href,
+      ...(NESTED_ROOT_EXTRA_PREFIXES[candidate.href] ?? []),
+    ];
+
+    for (const prefix of prefixes) {
+      if (isUnder(path, prefix) && prefix.length > bestPrefixLength) {
+        root = candidate;
+        bestPrefixLength = prefix.length;
+      }
     }
   }
 
@@ -92,7 +103,7 @@ export function isDocsNavItemExpanded(item: SidebarNavItem, pathname: string) {
 function detectMainLane(
   sections: SidebarNavItem[],
   pathname: string
-): Exclude<DocsSidebarLane, 'plite'> {
+): Exclude<DocsSidebarLane, 'plite' | 'pro'> {
   if (isUnder(pathname, '/docs/api')) return 'api';
   if (isUnder(pathname, '/docs/components')) return 'components';
   if (isUnder(pathname, '/docs/plugins')) return 'plugins';
@@ -111,7 +122,7 @@ function detectMainLane(
 
 function selectMainLaneSections(
   sections: SidebarNavItem[],
-  lane: Exclude<DocsSidebarLane, 'plite'>
+  lane: Exclude<DocsSidebarLane, 'plite' | 'pro'>
 ): SidebarNavItem[] {
   const category = LANE_TO_CATEGORY[lane];
 
@@ -143,7 +154,7 @@ export function selectDocsSidebar(
         title: `${sidebar.main.title} Docs`,
         titleCn: `${sidebar.main.title} 文档`,
       },
-      lane: 'plite',
+      lane: nestedRoot.href === '/docs/pro' ? 'pro' : 'plite',
       nested: { title: nestedRoot.title },
       rootHrefs,
       sections: nestedRoot.sections,
@@ -164,5 +175,9 @@ export function selectDocsSidebar(
 }
 
 export function isMainDocsHref(sidebar: DocsSidebar | undefined, href: string) {
-  return sidebar !== undefined && !findNestedRoot(sidebar, href);
+  if (!sidebar) return false;
+
+  const nestedRoot = findNestedRoot(sidebar, href);
+
+  return !nestedRoot || nestedRoot.href !== '/docs/plite';
 }

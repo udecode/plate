@@ -72,12 +72,15 @@ function pageTreeNodeToNavItem(node: PageTreeNode): SidebarNavItem | null {
   if (node.type === 'separator') return null;
 
   if (node.type === 'folder' && node.root) {
-    return {
+    const href = getRootHref(node);
+    const overlay = getDocsNavMeta(href);
+
+    return withDocsOverlay({
       description: nodeNameToString(node.description),
-      href: getRootHref(node),
+      href,
       opensRoot: true,
-      title: nodeNameToString(node.name),
-    };
+      title: overlay?.title ?? nodeNameToString(node.name),
+    });
   }
 
   if (node.type === 'page') {

@@ -1,0 +1,46 @@
+---
+title: Playwright Suite
+description: Run real-browser Playwright checks for typing, IME input, slash menus, tables, Ink strokes, two-tab sync, and mobile viewports.
+---
+
+<ProSliceInfo name="playwright-suite" />
+
+## What it solves
+
+- Verifies real browser editing across ASCII typing, IME composition commits, slash command insertion, and table Tab navigation.
+- Exercises Ink canvas stroke input, two-tab real-time sync convergence, and narrow mobile viewport editing after upgrades.
+- Accepts standard Playwright `Page` instances with configurable routes and selectors so it drops straight into your existing test runner.
+- Runs locally and in your own CI pipelines without sending app builds or traffic to external hosts.
+
+## Quickstart
+
+```ts
+import { expect, test } from '@playwright/test';
+
+import {
+  runMobileViewportProof,
+  runSlashCommandProof,
+  runTypingAndImeProof,
+} from '../tests/e2e/plate-proof-suite';
+
+const config = { baseUrl: 'http://localhost:3000', editorPath: '/editor' };
+
+test('verifies core editor flows', async ({ page }) => {
+  const typing = await runTypingAndImeProof(page, config);
+  const slash = await runSlashCommandProof(page, config);
+  const mobile = await runMobileViewportProof(page, config);
+
+  expect([typing, slash, mobile].every((r) => r.passed)).toBe(true);
+});
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/playwright-suite` or updating with `npx @platejs/cli sync @plate-pro/playwright-suite` also copies `plate-proof-suite.md` beside the test helper in your repository. That private reference documents every proof function, selector override, timeout, and CI integration note.
+
+## Related
+
+- [Unit Testing](/docs/unit-testing)
+- [Plate Business Verify](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

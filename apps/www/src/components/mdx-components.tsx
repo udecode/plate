@@ -44,6 +44,7 @@ import { BadgeList, BadgePopover } from './badge-popover';
 import { Code } from './code';
 import { CodeBlockCommand } from './code-block-command';
 import { CodeBlockWrapper } from './code-block-wrapper';
+import { BusinessModuleInfo, ProSliceInfo } from './commercial-doc-info';
 import { ComponentExample } from './component-example';
 import { ComponentPreview } from './component-preview';
 import { ComponentSource } from './component-source';
@@ -111,6 +112,7 @@ export const mdxComponents = {
   BadgeList,
   BadgePopover,
   blockquote: Typography.Blockquote,
+  BusinessModuleInfo,
   Button,
   Callout,
   Card,
@@ -145,6 +147,7 @@ export const mdxComponents = {
   PackageInfo,
   PlateUiChangelog,
   pre: Typography.Pre,
+  ProSliceInfo,
   QuickstartPrompt,
   ReleaseIndex,
   SpecList,

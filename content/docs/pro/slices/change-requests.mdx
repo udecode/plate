@@ -1,0 +1,53 @@
+---
+title: Change Requests
+description: Import Word .docx tracked changes into live Plate review sessions and batch-decide proposals by author.
+---
+
+<ComponentPreview
+  name="mobile-diff-demo"
+  height="560px"
+  caption="Step through the five tracked suggestions in the review bar, accept or reject changes, and use Reset to restore the initial change request."
+/>
+
+<ProSliceInfo name="change-requests" />
+
+## What it solves
+
+- Imports `.docx` redlines in either direct mode, preserving native Word author marks, or propose mode against the live editor document.
+- Surfaces lossy-content diagnostics separately from general warnings so teams can reject or flag fidelity gaps before review starts.
+- Groups pending review items by author with per-author change and group counts for inbox views and reviewer dashboards.
+- Applies bulk accept or reject decisions for a single author or across every open proposal in one call.
+- Runs directly in your app runtime alongside Plate diff and authored review plugins, with file storage and permissions under your control.
+
+## Quickstart
+
+```ts
+import type { Editor } from 'platejs';
+import type { DocxImportOptions } from 'platejs/docx/import';
+import { importWordRedlines } from '@/lib/change-requests/change-request-intake';
+import { decideAuthorChangeRequest, summarizeChangeRequest } from '@/lib/change-requests/change-request-review';
+
+export async function reviewWordRedlines(
+  editor: Editor,
+  source: ArrayBuffer,
+  plugins: DocxImportOptions['plugins']
+) {
+  const result = await importWordRedlines({ editor, mode: 'propose', plugins, source });
+  if (!result.ok) return result;
+  const summary = summarizeChangeRequest(editor);
+  const firstAuthor = summary.authors[0]?.authorId;
+  if (firstAuthor) decideAuthorChangeRequest(editor, { action: 'accept', authorId: firstAuthor });
+  return summary;
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/change-requests` or `npx @platejs/cli sync @plate-pro/change-requests` also copies `@lib/change-requests/README.md` into your repository. That private reference documents every exported intake and review symbol, failure stage contracts, lossy diagnostic handling, and coding-agent integration notes.
+
+## Related
+
+- [Diff & Merge](/docs/diff)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

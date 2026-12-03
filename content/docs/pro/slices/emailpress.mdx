@@ -1,0 +1,53 @@
+---
+title: EmailPress
+description: Publish one Plate issue to web, RSS, and email-client HTML with Cloudflare D1 subscriber gating, Resend batching, and one-click unsubscribe.
+---
+
+<ComponentPreview
+  name="emailpress-demo"
+  height="560px"
+  caption="Edit the issue subject and Bento blocks in Compose, then switch to Preview to inspect email client output, tier gating, and Gmail clip headroom."
+/>
+
+<ProSliceInfo name="emailpress" />
+
+## What it solves
+
+- Compiles one Plate issue into canonical web HTML, public RSS XML, plain text, and table-based email HTML tuned for Outlook, Gmail, and dark mode with live Gmail clip-size tracking.
+- Enforces subscriber tier gating and channel visibility across web posts, RSS feeds, and email dispatches so paid blocks never leak into public feeds or unauthenticated pages.
+- Ships a self-hosted Cloudflare Worker with D1 storage, a zero-dependency Resend batch and broadcast adapter, signed subscriber sessions, and RFC 8058 one-click unsubscribe endpoints.
+- Keeps your subscriber list, issue archive, signing secrets, and provider API keys inside your own Cloudflare account.
+
+## Quickstart
+
+```ts
+import { D1NewsletterStore, createEmailPressWorkerHandler, createResendBroadcastAdapter, type D1DatabaseLike } from '@/lib/emailpress/emailpress-worker';
+
+export function buildEmailPressHandler(
+  db: D1DatabaseLike,
+  env: { RESEND_KEY: string; SESSION_SECRET: string; UNSUB_SECRET: string },
+  authorizeAdmin: (req: Request) => Promise<boolean>
+) {
+  return createEmailPressWorkerHandler({
+    authorizeAdmin,
+    deliveryAdapter: createResendBroadcastAdapter({ apiKey: env.RESEND_KEY }),
+    fromAddress: 'news@example.com',
+    publicationBaseUrl: 'https://news.example.com',
+    publicationName: 'Acme Weekly',
+    sessionSecret: env.SESSION_SECRET,
+    store: new D1NewsletterStore(db),
+    unsubscribeSecret: env.UNSUB_SECRET,
+  });
+}
+```
+
+## Private reference included
+
+Installing this slice with `npx shadcn@latest add @plate-pro/emailpress` or `npx @platejs/cli sync @plate-pro/emailpress` also copies `@/lib/emailpress/README.md` into your repository. That private reference documents every exported symbol, D1 table setup, Resend batching contract, and coding-agent integration note.
+
+## Related
+
+- [Import & Export](/docs/serializing)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

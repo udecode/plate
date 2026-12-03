@@ -22,8 +22,11 @@ export type ProSliceItem = {
   demoHref?: string;
   description: string;
   docHref: string;
+  files: readonly string[];
+  infra: string;
   name: string;
   registryDependencies: readonly string[];
+  relatedPluginHref: string;
   title: string;
 };
 
@@ -36,6 +39,9 @@ export type SkillCatalogItem = {
 
 export type BusinessModuleItem = {
   description: string;
+  docHref: string;
+  files: readonly string[];
+  infra: string;
   name: string;
   registryDependencies: readonly string[];
   title: string;
@@ -80,9 +86,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/approvals-demo',
     description:
       'Lock-invariant Plate AST approvals, CODEOWNERS quorum sign-offs, Verified freshness Cron, and D1 Worker handler.',
-    docHref: '/docs/lock',
+    docHref: '/docs/pro/slices/approvals',
+    files: [
+      '@lib/approvals/approval-engine.ts',
+      '@lib/approvals/approval-workflow.ts',
+      '@lib/approvals/approval-worker.ts',
+      '@lib/approvals/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 + Cron Trigger',
     name: 'approvals',
     registryDependencies: [],
+    relatedPluginHref: '/docs/lock',
     title: 'Formal Approvals & Verified Freshness',
   },
   {
@@ -90,9 +104,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/board-demo',
     description:
       'Visual canvas workspace with BaseBoardPlugin, seven shape plugins, confined spatial agent tools, and overlay sync.',
-    docHref: '/docs/board',
+    docHref: '/docs/pro/slices/board-workspace',
+    files: [
+      '@lib/board/board-workspace.ts',
+      '@lib/board/board-overlay.ts',
+      '@lib/board/board-agent-tools.ts',
+      '@lib/board/README.md',
+    ],
+    infra: 'Browser + Cloudflare DO room (optional AI agent)',
     name: 'board-workspace',
     registryDependencies: ['@plate/board', '@plate-pro/collab-do'],
+    relatedPluginHref: '/docs/board',
     title: 'Board Workspace & Spatial Agent',
   },
   {
@@ -100,9 +122,16 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/mobile-diff-demo',
     description:
       'Word .docx tracked-change intake (propose and direct redline modes) and multi-author change-request review helpers.',
-    docHref: '/docs/diff',
+    docHref: '/docs/pro/slices/change-requests',
+    files: [
+      '@lib/change-requests/change-request-intake.ts',
+      '@lib/change-requests/change-request-review.ts',
+      '@lib/change-requests/README.md',
+    ],
+    infra: 'Browser or Node.js / Edge Worker',
     name: 'change-requests',
     registryDependencies: ['@plate/diff', '@plate/suggestion-review-bar'],
+    relatedPluginHref: '/docs/diff',
     title: 'Change Requests & Word Redlines',
   },
   {
@@ -110,16 +139,31 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/citations-demo',
     description:
       'BibTeX/CSL-JSON parser, cross-reference indexer, and multi-target Typst, CSP-locked Tufte HTML, and Word OOXML SEQ/REF citation compiler Worker.',
-    docHref: '/docs/footnote',
+    docHref: '/docs/pro/slices/citations',
+    files: [
+      '@lib/citations/citations-engine.ts',
+      '@lib/citations/citation-compiler.ts',
+      '@lib/citations/citations-worker.ts',
+      '@lib/citations/README.md',
+    ],
+    infra: 'Cloudflare Worker or Node.js',
     name: 'citations',
     registryDependencies: [],
+    relatedPluginHref: '/docs/footnote',
     title: 'Multi-Target Citations & BibTeX/CSL',
   },
   {
     category: 'collaboration',
     description:
       'Hibernatable Cloudflare Durable Object DocumentRoom with SQLite storage, debounced D1 projection, signed tokens, and MCP endpoint.',
-    docHref: '/docs/sync',
+    docHref: '/docs/pro/slices/collab-do',
+    files: [
+      '@lib/sync/document-room.ts',
+      '@lib/sync/room-token.ts',
+      '@lib/sync/agent-room-mcp.ts',
+      '@lib/sync/README.md',
+    ],
+    infra: 'Cloudflare Workers + Durable Objects (SQLite) + D1',
     name: 'collab-do',
     registryDependencies: [
       '@plate/remote-cursor-overlay',
@@ -127,6 +171,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@plate/sync-review',
       '@plate/agent-trace-drawer',
     ],
+    relatedPluginHref: '/docs/sync',
     title: 'Cloudflare DO Collab & MCP Room',
   },
   {
@@ -134,9 +179,16 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/context-chips-demo',
     description:
       'Multi-source @ context registry, server-side mention expander with untrusted-data framing, and parameterized command runner.',
-    docHref: '/docs/prompt-editor',
+    docHref: '/docs/pro/slices/context-chips',
+    files: [
+      '@lib/plate-pro/context-sources.ts',
+      '@lib/plate-pro/context-expander.ts',
+      '@lib/plate-pro/README.md',
+    ],
+    infra: 'Browser + server route or Edge Worker',
     name: 'context-chips',
     registryDependencies: ['@plate/prompt-editor', '@plate/command-bar'],
+    relatedPluginHref: '/docs/prompt-editor',
     title: 'Context Chips & Command Bar',
   },
   {
@@ -144,9 +196,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/records-demo',
     description:
       'Structured table/board/cards contracts, exact-decimal calculated ledger engine, frontmatter query evaluator, and D1/Postgres handler.',
-    docHref: '/docs/table',
+    docHref: '/docs/pro/slices/database-block',
+    files: [
+      '@lib/database/database-block.ts',
+      '@lib/database/records-engine.ts',
+      '@lib/database/records-handler.ts',
+      '@lib/database/README.md',
+    ],
+    infra: 'Cloudflare Worker (D1) or Postgres + DO room',
     name: 'database-block',
     registryDependencies: ['@plate/editor', '@plate-pro/collab-do'],
+    relatedPluginHref: '/docs/table',
     title: 'Database Block & Records Engine',
   },
   {
@@ -154,27 +214,51 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/deck-demo',
     description:
       'Plate AST slide projector, 4 themes, standalone CSP HTML decks, 16:9 Chromium PDF/handouts, and DO presenter sync room.',
-    docHref: '/docs/deck',
+    docHref: '/docs/pro/slices/deck',
+    files: [
+      '@lib/deck/deck-projection.ts',
+      '@lib/deck/deck-compiler.ts',
+      '@lib/deck/deck-room.ts',
+      '@lib/deck/README.md',
+    ],
+    infra: 'Cloudflare Worker + Durable Object + Browser Rendering (PDF)',
     name: 'deck',
     registryDependencies: [],
+    relatedPluginHref: '/docs/deck',
     title: 'Slide Deck Compiler & Presenter Room',
   },
   {
     category: 'governance',
     description:
       'Audience document projection across headings and tabs, clean DOCX/HTML/Markdown export, and counterparty sub-room reconciliation.',
-    docHref: '/docs/lock',
+    docHref: '/docs/pro/slices/disclosure',
+    files: [
+      '@lib/disclosure/disclosure.ts',
+      '@lib/disclosure/counterparty-room.ts',
+      '@lib/disclosure/README.md',
+    ],
+    infra: 'Node.js or Cloudflare Worker / DO sub-rooms',
     name: 'disclosure',
     registryDependencies: [],
+    relatedPluginHref: '/docs/lock',
     title: 'Audience Disclosure & Clean Export',
   },
   {
     category: 'publishing',
     description:
       'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, and Typst/Chromium PDF Worker.',
-    docHref: '/docs/static',
+    docHref: '/docs/pro/slices/docs-press',
+    files: [
+      '@lib/press/page-css.ts',
+      '@lib/press/typst-compiler.ts',
+      '@lib/press/llms-compiler.ts',
+      '@lib/press/pdf-worker.ts',
+      '@lib/press/README.md',
+    ],
+    infra: 'Cloudflare Worker + Browser Rendering or Typst sidecar',
     name: 'docs-press',
     registryDependencies: [],
+    relatedPluginHref: '/docs/static',
     title: 'Docs Publisher & PDF Press Worker',
   },
   {
@@ -182,9 +266,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/document-tabs-demo',
     description:
       '3-level nested document tabs engine, multi-tab /llms.txt and .md compiler with cross-tab links, and Cloudflare Worker/D1 handler.',
-    docHref: '/docs/toc',
+    docHref: '/docs/pro/slices/document-tabs',
+    files: [
+      '@lib/document-tabs/document-tabs-engine.ts',
+      '@lib/document-tabs/document-tabs-workspace.ts',
+      '@lib/document-tabs/document-tabs-worker.ts',
+      '@lib/document-tabs/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1',
     name: 'document-tabs',
     registryDependencies: ['@plate/document-tabs'],
+    relatedPluginHref: '/docs/toc',
     title: 'Nested Document Tabs Workspace',
   },
   {
@@ -192,9 +284,16 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/emailpress-demo',
     description:
       'Dual web and Outlook/Gmail/dark-mode email HTML compiler, Resend Batch/Broadcast adapter, subscriber gating, and RFC 8058 unsubscribe.',
-    docHref: '/docs/serializing',
+    docHref: '/docs/pro/slices/emailpress',
+    files: [
+      '@lib/emailpress/emailpress-compiler.ts',
+      '@lib/emailpress/emailpress-worker.ts',
+      '@lib/emailpress/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 + Resend API',
     name: 'emailpress',
     registryDependencies: ['@plate/emailpress'],
+    relatedPluginHref: '/docs/serializing',
     title: 'Newsletter & Email Dual-Publisher',
   },
   {
@@ -202,13 +301,20 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/discussion-demo',
     description:
       'Wide-screen margin comment and authored-suggestion density controller with fail-closed realtime comment sync.',
-    docHref: '/docs/discussion',
+    docHref: '/docs/pro/slices/floating-discussion',
+    files: [
+      '@lib/discussion/floating-discussion-layout.ts',
+      '@lib/discussion/comment-sync-bridge.ts',
+      '@lib/discussion/README.md',
+    ],
+    infra: 'Browser + any Plate SyncServer or DO room',
     name: 'floating-discussion',
     registryDependencies: [
       '@plate/comment',
       '@plate/discussion',
       '@plate/suggestion',
     ],
+    relatedPluginHref: '/docs/discussion',
     title: 'Floating Discussion & Comment Sync',
   },
   {
@@ -216,9 +322,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/gitsync-demo',
     description:
       'Source-span .md/.mdx diff-minimal patcher, GitHub App and GitLab provider adapters, webhook verifiers, 3-way conflict detector, and Worker/D1 sync handler.',
-    docHref: '/docs/markdown',
+    docHref: '/docs/pro/slices/gitsync',
+    files: [
+      '@lib/gitsync/gitsync-engine.ts',
+      '@lib/gitsync/git-provider.ts',
+      '@lib/gitsync/gitsync-worker.ts',
+      '@lib/gitsync/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 + GitHub App or GitLab token',
     name: 'gitsync',
     registryDependencies: [],
+    relatedPluginHref: '/docs/markdown',
     title: 'Git/MDX Sync & Living RFCs',
   },
   {
@@ -226,9 +340,19 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/guardrails-demo',
     description:
       'Evasion-resistant rulepack engine, Vale importer, LanguageTool and grounded LLM adapters with DLP scrubbing, and Check Worker.',
-    docHref: '/docs/lint',
+    docHref: '/docs/pro/slices/guardrails',
+    files: [
+      '@lib/guardrails/guardrails-engine.ts',
+      '@lib/guardrails/rulepack-compiler.ts',
+      '@lib/guardrails/languagetool-adapter.ts',
+      '@lib/guardrails/llm-guardrail-adapter.ts',
+      '@lib/guardrails/guardrails-worker.ts',
+      '@lib/guardrails/README.md',
+    ],
+    infra: 'Cloudflare Worker or Node.js (optional LanguageTool / LLM)',
     name: 'guardrails',
     registryDependencies: [],
+    relatedPluginHref: '/docs/lint',
     title: 'Compliance Guardrails & Check Worker',
   },
   {
@@ -236,7 +360,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/ink-demo',
     description:
       'End-to-end handwriting annotation and server-side AI review loop combining BaseInkPlugin with sync server agents.',
-    docHref: '/docs/ink',
+    docHref: '/docs/pro/slices/ink-loop',
+    files: [
+      '@lib/ink/ink-review-agent.ts',
+      '@lib/ink/ink-loop-worker.ts',
+      '@lib/ink/README.md',
+    ],
+    infra: 'Cloudflare Worker + Durable Object + vision LLM',
     name: 'ink-loop',
     registryDependencies: [
       '@plate/ink',
@@ -244,6 +374,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@plate/suggestion',
       '@plate-pro/collab-do',
     ],
+    relatedPluginHref: '/docs/ink',
     title: 'Ink-Loop Handwriting Review Room',
   },
   {
@@ -251,33 +382,57 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/playbook-demo',
     description:
       'Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, and Worker API.',
-    docHref: '/docs/diff',
+    docHref: '/docs/pro/slices/playbooks',
+    files: [
+      '@lib/playbooks/playbook-engine.ts',
+      '@lib/playbooks/playbook-roundtrip.ts',
+      '@lib/playbooks/playbook-workspace.ts',
+      '@lib/playbooks/playbook-handler.ts',
+      '@lib/playbooks/README.md',
+    ],
+    infra: 'Cloudflare Worker or Node.js + D1/KV',
     name: 'playbooks',
     registryDependencies: [
       '@plate-pro/change-requests',
       '@plate-pro/disclosure',
     ],
+    relatedPluginHref: '/docs/diff',
     title: 'Clause Playbooks & Redline Round-Trip',
   },
   {
     category: 'workspace',
     description:
       'Runnable Playwright browser suite covering typing, IME composition, slash menus, tables, two-tab sync, Ink, and mobile viewports.',
-    docHref: '/docs/unit-testing',
+    docHref: '/docs/pro/slices/playwright-suite',
+    files: [
+      '~/tests/e2e/plate-proof-suite.ts',
+      '~/tests/e2e/plate-proof-suite.md',
+    ],
+    infra: 'Playwright test runner (local or CI)',
     name: 'playwright-suite',
     registryDependencies: ['@plate/editor'],
+    relatedPluginHref: '/docs/unit-testing',
     title: 'Playwright UI & IME Proof Suite',
   },
   {
     category: 'workspace',
     description:
       'Expo + react-native-webview mobile companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, and native tabs.',
-    docHref: '/docs/mobile',
+    docHref: '/docs/pro/slices/potion-mobile',
+    files: [
+      '@lib/mobile/mobile-auth.ts',
+      '@lib/mobile/offline-sqlite-store.ts',
+      '@lib/mobile/mobile-sync-gateway.ts',
+      '@lib/mobile/potion-mobile-shell.ts',
+      '@lib/mobile/README.md',
+    ],
+    infra: 'Expo + react-native-webview + Cloudflare DO sync',
     name: 'potion-mobile',
     registryDependencies: [
       '@plate/mobile-webview-bridge',
       '@plate-pro/collab-do',
     ],
+    relatedPluginHref: '/docs/mobile',
     title: 'Potion Mobile Companion (Expo)',
   },
   {
@@ -285,9 +440,16 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/procedure-demo',
     description:
       'Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, and human+agent run tools.',
-    docHref: '/docs/callout',
+    docHref: '/docs/pro/slices/procedures',
+    files: [
+      '@lib/procedures/procedure-blueprint.ts',
+      '@lib/procedures/procedure-builder.ts',
+      '@lib/procedures/README.md',
+    ],
+    infra: 'Browser + Node.js or Cloudflare Worker',
     name: 'procedures',
     registryDependencies: ['@plate/callout', '@plate/procedure-runner'],
+    relatedPluginHref: '/docs/callout',
     title: 'Procedures & Workflow Run Engine',
   },
   {
@@ -295,9 +457,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/smart-chip-demo',
     description:
       'Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot OAuth connectors with raw-byte webhook HMAC verification, and per-viewer Worker handlers.',
-    docHref: '/docs/link',
+    docHref: '/docs/pro/slices/smart-chips',
+    files: [
+      '@lib/smart-chips/smart-chip-engine.ts',
+      '@lib/smart-chips/smart-chip-connectors.ts',
+      '@lib/smart-chips/smart-chip-worker.ts',
+      '@lib/smart-chips/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1/KV + OAuth provider credentials',
     name: 'smart-chips',
     registryDependencies: ['@plate/smart-chip'],
+    relatedPluginHref: '/docs/link',
     title: 'Live External Smart Chips',
   },
   {
@@ -305,9 +475,18 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/reference-demo',
     description:
       'Location-only D1 backlink index with epoch guards, cycle-bounded transclusion resolver, and workspace citation drift scanner.',
-    docHref: '/docs/reference',
+    docHref: '/docs/pro/slices/sources',
+    files: [
+      '@lib/sources/shared.ts',
+      '@lib/sources/backlink-index.ts',
+      '@lib/sources/transclusion.ts',
+      '@lib/sources/citation-drift.ts',
+      '@lib/sources/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1',
     name: 'sources',
     registryDependencies: [],
+    relatedPluginHref: '/docs/reference',
     title: 'Backlink Index & Transclusion',
   },
   {
@@ -315,9 +494,17 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/synced-block-demo',
     description:
       'Two-way synced-block and Loop component engine, shared-root Plate plugin, D1 hub with CAS revisions, voting, and DO fanout.',
-    docHref: '/docs/sync',
+    docHref: '/docs/pro/slices/synced-block',
+    files: [
+      '@lib/synced-block/synced-block-engine.ts',
+      '@lib/synced-block/synced-block.ts',
+      '@lib/synced-block/synced-block-worker.ts',
+      '@lib/synced-block/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 + Durable Object fanout',
     name: 'synced-block',
     registryDependencies: ['@plate/editor', '@plate-pro/collab-do'],
+    relatedPluginHref: '/docs/sync',
     title: 'Synced Blocks & Loop Components',
   },
   {
@@ -325,9 +512,16 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     demoHref: '/blocks/template-demo',
     description:
       'Freeze-time template compiler (if/else clauses, repeating rows, CSV mail-merge) plus D1 Workers for intake forms and sequential signing.',
-    docHref: '/docs/field',
+    docHref: '/docs/pro/slices/templates',
+    files: [
+      '@lib/templates/template-compiler.ts',
+      '@lib/templates/template-worker.ts',
+      '@lib/templates/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1',
     name: 'templates',
     registryDependencies: ['@plate/template'],
+    relatedPluginHref: '/docs/field',
     title: 'Locked Templates & Batch Mail-Merge',
   },
 ];
@@ -367,6 +561,13 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   {
     description:
       'Unified server security policy kernel: wire-level redaction, multi-root tab and synced-block ACLs, propose-only agent sandboxes, mutation budgets, revision-pinned approvals, and SHA-256 WORM audit chains.',
+    docHref: '/docs/business/security-kernel',
+    files: [
+      'src/server/plate-security/security-kernel/index.ts',
+      'src/server/plate-security/security-kernel/*.ts',
+      'src/server/plate-security/security-kernel/README.md',
+    ],
+    infra: 'Self-hosted Cloudflare Workers / Node.js / VPC sync server',
     name: 'security-kernel',
     registryDependencies: [],
     title: 'Plate Business Security Kernel',
@@ -374,12 +575,25 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   {
     description:
       'Zero-network Compliance PDF worker: irreversible AST redaction, SSRF-hardened media inlining, offline Chromium/Typst rendering, forensic watermarks, metadata scrub, and signed SHA-256 attestation.',
+    docHref: '/docs/business/compliance-pdf',
+    files: [
+      'src/server/plate-security/compliance-pdf/index.ts',
+      'src/server/plate-security/compliance-pdf/*.ts',
+      'src/server/plate-security/compliance-pdf/README.md',
+    ],
+    infra: 'Self-hosted Cloudflare Worker / Playwright / Typst (zero egress)',
     name: 'compliance-pdf',
     registryDependencies: ['@plate-business/security-kernel'],
     title: 'Compliance PDF Worker',
   },
   {
     description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox.`,
+    docHref: '/docs/business/security-proof',
+    files: [
+      'src/server/plate-security/security-proof/index.ts',
+      'src/server/plate-security/security-proof/README.md',
+    ],
+    infra: 'Local runner or GitHub Actions / CI',
     name: 'security-proof',
     registryDependencies: [
       '@plate-business/security-kernel',

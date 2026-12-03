@@ -1,0 +1,52 @@
+---
+title: Floating Discussion
+description: Align wide-screen margin comment and suggestion cards and sync thread updates across realtime collaboration rooms.
+---
+
+<ComponentPreview
+  name="discussion-demo"
+  height="560px"
+  caption="Click a block discussion indicator to inspect and resolve comments and suggestions together in one popover."
+/>
+
+<ProSliceInfo name="floating-discussion" />
+
+## What it solves
+
+- Places unresolved range comments, authored suggestion groups, and pending composers into a collision-free margin column pinned to the active card.
+- Adapts column placement and card width across pageless and paged layouts with `expanded`, `minimal`, and `hidden` density modes.
+- Builds bidirectional hover highlight CSS rules that link margin cards back to their anchored text or suggestion spans.
+- Validates, size-bounds, broadcasts, and reconciles realtime comment thread updates across connected room peers.
+- Keeps comment persistence, user identity, and per-peer broadcast authorization inside your own database and sync server.
+
+## Quickstart
+
+```ts
+import { BaseCommentsPlugin } from 'platejs/comments';
+
+import { bindSyncCommentUpdates, type SyncCommentEditorLike } from '@/lib/discussion/comment-sync-bridge';
+import { resolveFloatingDiscussionColumn } from '@/lib/discussion/floating-discussion-layout';
+
+export function setupDiscussion(editor: SyncCommentEditorLike) {
+  const column = resolveFloatingDiscussionColumn({
+    editableOffsetLeft: 0,
+    editableOffsetWidth: 1200,
+    editablePaddingRight: 360,
+    isPaged: false,
+  });
+  const unsubscribe = bindSyncCommentUpdates(editor, { commentsPlugin: BaseCommentsPlugin });
+
+  return { column, unsubscribe };
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/floating-discussion` or `npx @platejs/cli sync @plate-pro/floating-discussion` also copies `@lib/discussion/README.md` into your repository. That private reference documents every exported layout and sync-bridge symbol, payload limits, failure handling, and coding-agent integration notes.
+
+## Related
+
+- [Discussion](/docs/discussion)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

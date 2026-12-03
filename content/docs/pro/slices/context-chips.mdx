@@ -1,0 +1,53 @@
+---
+title: Context Chips
+description: Search multi-source @ context chips, expand server-side mentions within byte budgets, and execute validated parameterized commands.
+---
+
+<ComponentPreview
+  name="context-chips-demo"
+  height="560px"
+  caption="Type @ to search files, diffs, and people, press Enter to attach context chips, or trigger a command to pass structured arguments."
+/>
+
+<ProSliceInfo name="context-chips" />
+
+## What it solves
+
+- Searches files, documents, diffs, and custom workspace adapters in parallel while isolating per-source timeouts and errors.
+- Resolves inline mention chips on the server with bounded byte budgets and extracts clean Markdown from Plate documents before model calls.
+- Wraps expanded context payloads in explicit untrusted-data boundaries so document content cannot spoof prompt instructions.
+- Validates typed text and select arguments for parameterized commands while narrowing tool allowlists to caller permissions.
+- Runs inside your own API routes and Workers with zero third-party prompt proxy.
+
+## Quickstart
+
+```ts
+import { expandPromptContext } from '@/lib/plate-pro/context-expander';
+import { createContextSourceRegistry } from '@/lib/plate-pro/context-sources';
+
+const registry = createContextSourceRegistry([
+  {
+    id: 'docs',
+    kinds: ['doc'],
+    label: 'Documents',
+    resolvePreview: ({ id }) => loadDocMarkdown(id),
+    search: (query) => searchWorkspaceDocs(query),
+  },
+]);
+
+const expanded = await expandPromptContext({
+  message: 'Summarize <mention ref="doc:q4-plan">Q4 Plan</mention>',
+  resolveRef: async (ref) => (await registry.resolvePreview(ref.raw))?.preview,
+});
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/context-chips` or updating with `npx @platejs/cli sync @plate-pro/context-chips` also copies `README.md` into your repository. That private reference documents every exported type, budget limit, adapter hook, and agent integration note.
+
+## Related
+
+- [Prompt Editor](/docs/prompt-editor)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

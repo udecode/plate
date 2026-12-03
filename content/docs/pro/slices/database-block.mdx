@@ -1,0 +1,48 @@
+---
+title: Database Block
+description: Embed structured table, board, and card views with exact-decimal ledger formulas and frontmatter queries over your own database.
+---
+
+<ComponentPreview
+  name="records-demo"
+  height="560px"
+  caption="Edit frontmatter records or switch between table, board, and cards views to see formulas, filters, and column summaries recalculate live."
+/>
+
+<ProSliceInfo name="database-block" />
+
+## What it solves
+
+- Adds typed database and query block schemas for table, board, cards, and list views inside Plate documents.
+- Evaluates spreadsheet formulas and column summaries with exact decimal arithmetic so totals stay free of floating-point drift.
+- Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export.
+- Ships a fail-closed Web-Standard HTTP handler that authorizes every query against your own D1, Postgres, or API data layer.
+
+## Quickstart
+
+```ts
+import { createRecordsQueryHandler } from '@/lib/database/records-handler';
+
+export const handleRecordsRequest = createRecordsQueryHandler({
+  authorize: async (request) => {
+    const user = await verifySession(request);
+    if (!user) return { ok: false, status: 401 };
+    return {
+      ok: true,
+      principal: { actor: user.id, tenantId: user.orgId },
+    };
+  },
+  loadRecords: (principal) => loadWorkspaceRecords(principal.tenantId),
+});
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/database-block` or updating with `npx @platejs/cli sync @plate-pro/database-block` also copies `README.md` into your repository. That private reference covers every exported plugin, formula contract, HTTP endpoint, and agent integration note.
+
+## Related
+
+- [Table](/docs/table)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

@@ -1,0 +1,52 @@
+---
+title: Locked Templates
+description: Compile conditional clauses, repeating table rows, intake forms, CSV mail-merge packets, and sequential signing workflows inside your Worker.
+---
+
+<ComponentPreview
+  name="template-demo"
+  height="560px"
+  caption="Switch between Author, Intake, and Mail Merge tabs to test conditional clauses, schema-driven form entry, and per-recipient merge packets."
+/>
+
+<ProSliceInfo name="templates" />
+
+## What it solves
+
+- Compiles locked Plate templates at freeze time by evaluating conditional clauses, expanding repeating table rows, and substituting inline variables while preserving locked boilerplate.
+- Generates typed intake schemas and per-recipient batch mail-merge packets with formula-neutralized CSV summaries for downstream operations.
+- Drives freeze-at-send sequential multi-party signing in Cloudflare D1 with role-ordered turn enforcement, optimistic revision checks, and SHA-256 baseline pinning.
+- Executes entirely inside your own Worker and D1 database so contracts, recipient rows, and signed answers stay within your infrastructure.
+
+## Quickstart
+
+```ts
+import {
+  createD1TemplateStore,
+  createTemplateWorkerHandler,
+  type D1LikeDatabase,
+  type TemplateWorkerAuthorizeResult,
+} from '@/lib/templates/template-worker';
+
+export function buildTemplateHandler(
+  db: D1LikeDatabase,
+  authorize: (req: Request) => Promise<TemplateWorkerAuthorizeResult>
+) {
+  return createTemplateWorkerHandler({
+    authorize,
+    compileOptions: { prefillRole: 'app' },
+    store: createD1TemplateStore(db),
+  });
+}
+```
+
+## Private reference included
+
+Installing this slice with `npx shadcn@latest add @plate-pro/templates` or `npx @platejs/cli sync @plate-pro/templates` also copies `@/lib/templates/README.md` into your repository. That private reference documents every exported symbol, D1 table schema, HTTP route contract, and coding-agent integration note.
+
+## Related
+
+- [Field](/docs/field)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

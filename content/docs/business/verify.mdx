@@ -1,0 +1,76 @@
+---
+title: Plate Verify CI
+description: Run zero-PII formal editor, sync-security, AI-sandbox, and Chromium IME checks in local CI and GitHub Actions.
+---
+
+`plate verify` runs Plate Business verification suites inside your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure, and active runs authenticate with `PLATE_VERIFY_KEY` or an offline Ed25519 license JWT (`PLATE_VERIFY_JWT`).
+
+## What it checks
+
+- **`editor` suite:** Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, and Markdown round-trips.
+- **`sync-security` suite:** Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, and `suggest`-only confinement.
+- **`ai-sandbox` suite:** Runs deterministic, zero-LLM-cost confinement checks against server agents to verify hidden and locked block isolation, `suggest`-only writes, stale-revision refusal, and media URL allowlists.
+- **`browser-ime` suite (opt-in):** Runs headless Chromium IME composition, dead-key commit, and clipboard paste round-trip probes against an ephemeral harness or `--url <previewUrl>`.
+- **Monotonic baselines and shrunk counterexamples:** Tracks existing findings with `--baseline`, shrinks new failures to minimal reproducible cases, replays them with `--replay`, emits regression tests with `--emit-test`, and writes SARIF 2.1.0 for GitHub Code Scanning.
+- **Honest scope limits:** `browser-ime` verifies Chromium Blink CDP IME composition, preedit event ordering, dead-key commits, and clipboard paste round-trips only. It does not claim physical Android Gboard, iOS UIKit keyboard, WebKit, or Gecko coverage.
+
+## Quickstart
+
+```yaml title=".github/workflows/plate-verify.yml"
+name: Plate Verify
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: udecode/plate-verify-action@v1
+        with:
+          entry: src/editor.ts
+          suites: editor,sync-security,ai-sandbox
+          sarif-file: .plate-verify/results.sarif
+        env:
+          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+```
+
+## CLI flags and exit codes
+
+Run `plate verify` directly from your shell or CI scripts via `@platejs/cli`:
+
+```bash
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
+  --suite editor,sync-security,ai-sandbox \
+  --format sarif \
+  --out .plate-verify/results.sarif
+```
+
+| Flag | Purpose |
+| --- | --- |
+| `--export <name>` | Select one named plugin tuple export when an entry file exports multiple kits. |
+| `--suite <list>` | Comma-separated suites from `editor`, `sync-security`, `ai-sandbox`, and `browser-ime` (default: `editor,sync-security,ai-sandbox`). |
+| `--config <path>` | Load a `plate-verify.config.ts` file exporting `securityProfile` from [`@plate-business/security-proof`](/docs/business/security-proof) and [`@plate-business/security-kernel`](/docs/business/security-kernel). |
+| `--url <url>`, `--selector <css>` | Target a running preview URL and editable CSS selector in `browser-ime` mode. |
+| `--format <fmt>`, `--out <file>` | Write `text`, `json`, or `sarif` output to stdout or a file; `--summary-out <file>` writes a GitHub Step Summary. |
+| `--baseline <path>`, `--init-baseline`, `--update-baseline` | Enforce a monotonic non-growing baseline, seed a new one, or prune resolved entries. |
+| `--seed <int>`, `--cases <int>`, `--steps <int>` | Control deterministic PRNG fuzzing (defaults: seed `1337`, `12` cases, `10` steps). |
+| `--replay <file>`, `--emit-test <dir>` | Replay one shrunk counterexample JSON locally or emit standalone regression test files. |
+| `--offline`, `--license-jwt <jwt>` | Verify an Ed25519 license JWT locally with zero outbound network calls for air-gapped VPCs. |
+
+Exit codes:
+
+- `0`: All selected suites passed with zero new findings.
+- `1`: One or more findings were detected, or a monotonic baseline check failed.
+- `2`: Configuration, entry-loading, license verification, or inconclusive positive-control error.
+
+## Related
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Compliance PDF](/docs/business/compliance-pdf)
+- [Security Proof](/docs/business/security-proof)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

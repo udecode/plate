@@ -1,4 +1,11 @@
 import {
+  BUSINESS_MODULES,
+  getBusinessModuleInstallCommand,
+  getProSliceInstallCommand,
+  getProSliceSyncCommand,
+  PRO_SLICES,
+} from '../app/(app)/account/account-catalog.ts';
+import {
   type EditorComparisonLocale,
   renderEditorComparisonMatrixMarkdown,
   renderEditorMythsComparisonMarkdown,
@@ -63,6 +70,8 @@ const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
 const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
 const EDITOR_COMPARISON_TAG_REGEX =
   /<Editor(ComparisonMatrix|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
+const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
+const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
 const EDITOR_COMPARISON_RENDERERS = {
   ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
   MythsComparison: renderEditorMythsComparisonMarkdown,
@@ -292,6 +301,49 @@ function renderKeyTableMarkdown(inner: string) {
   return ['| Shortcut | Action |', '| --- | --- |', ...rows].join('\n');
 }
 
+function renderProSliceInfoMarkdown(name: string | undefined) {
+  const slice = PRO_SLICES.find((item) => item.name === name);
+
+  if (!slice) return '';
+
+  const deps =
+    slice.registryDependencies.length > 0
+      ? slice.registryDependencies.map((dep) => `\`${dep}\``).join(', ')
+      : 'None (standalone)';
+  const files = slice.files.map((file) => `\`${file}\``).join(', ');
+
+  return [
+    `- **Package:** \`@plate-pro/${slice.name}\` (Plate Pro)`,
+    `- **Infrastructure:** ${slice.infra}`,
+    `- **Registry dependencies:** ${deps}`,
+    `- **Installed files:** ${files}`,
+    `- **Install:** \`${getProSliceInstallCommand(slice.name)}\``,
+    `- **3-way upgrade:** \`${getProSliceSyncCommand(slice.name)}\``,
+    '- **Setup & pricing:** [Pro Installation](/docs/pro/installation), [Pricing](/pricing), [Account](/account)',
+  ].join('\n');
+}
+
+function renderBusinessModuleInfoMarkdown(name: string | undefined) {
+  const mod = BUSINESS_MODULES.find((item) => item.name === name);
+
+  if (!mod) return '';
+
+  const deps =
+    mod.registryDependencies.length > 0
+      ? mod.registryDependencies.map((dep) => `\`${dep}\``).join(', ')
+      : 'None (standalone)';
+  const files = mod.files.map((file) => `\`${file}\``).join(', ');
+
+  return [
+    `- **Module:** \`@plate-business/${mod.name}\` (Plate Business)`,
+    `- **Infrastructure:** ${mod.infra}`,
+    `- **Registry dependencies:** ${deps}`,
+    `- **Installed files:** ${files}`,
+    `- **Install / sync:** \`${getBusinessModuleInstallCommand(mod.name)}\``,
+    '- **Setup & pricing:** [Pro Installation](/docs/pro/installation), [Pricing](/pricing), [Account](/account)',
+  ].join('\n');
+}
+
 export function replaceMdxPrimitives(
   markdown: string,
   renderers?: MdxPrimitiveRenderers
@@ -372,6 +424,12 @@ export function replaceMdxPrimitives(
 
         return EDITOR_COMPARISON_RENDERERS[kind](locale);
       }
+    )
+    .replace(PRO_SLICE_INFO_TAG_REGEX, (_match, attributes: string) =>
+      renderProSliceInfoMarkdown(readTagAttribute(attributes, 'name'))
+    )
+    .replace(BUSINESS_MODULE_INFO_TAG_REGEX, (_match, attributes: string) =>
+      renderBusinessModuleInfoMarkdown(readTagAttribute(attributes, 'name'))
     )
     .replace(/\n{3,}/g, '\n\n');
 

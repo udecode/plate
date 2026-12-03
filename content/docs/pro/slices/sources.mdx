@@ -1,0 +1,48 @@
+---
+title: Sources & Backlinks
+description: Index location-only workspace backlinks, resolve bounded transclusions, and detect or re-anchor drifted citations across documents.
+---
+
+<ComponentPreview
+  name="reference-demo"
+  height="560px"
+  caption="Inspect backlinks and unlinked mentions, preview transcluded blocks, and edit source text to trigger citation drift badges and re-anchor updates."
+/>
+
+<ProSliceInfo name="sources" />
+
+## What it solves
+
+- Maintains a location-only workspace backlink index in memory or Cloudflare D1 that survives document renames and rejects out-of-order writes.
+- Finds unlinked mentions of document titles and aliases across accepted document text without exposing pending deletions.
+- Resolves document and block transclusions with depth limits, node budgets, cycle protection, and relative heading shifts.
+- Scans workspaces for drifted citations and builds immutable patch updates to refresh pinned blocks, quotes, and revisions inside your own storage layer.
+
+## Quickstart
+
+```ts
+import { createWorkspaceBacklinkIndex } from '@/lib/sources/backlink-index';
+import { scanWorkspaceCitationDrift } from '@/lib/sources/citation-drift';
+import { resolveTransclusion } from '@/lib/sources/transclusion';
+
+const index = createWorkspaceBacklinkIndex({ d1: env.DB });
+await index.indexDocument({ document, documentId: 'doc-spec', title: 'Spec' });
+
+const backlinks = await index.getBacklinks('doc-policy');
+const transclusion = await resolveTransclusion(
+  { blockId: 'clause-4', targetDocumentId: 'doc-policy' },
+  workspace
+);
+const driftReport = await scanWorkspaceCitationDrift(workspace);
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/sources` or updating with `npx @platejs/cli sync @plate-pro/sources` also copies `README.md` into your repository. That private reference covers the D1 schema, transclusion limits, drift patch APIs, and agent integration notes.
+
+## Related
+
+- [Reference](/docs/reference)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

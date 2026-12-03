@@ -1,0 +1,52 @@
+---
+title: Board Workspace
+description: Add a collaborative whiteboard workspace with shape plugins, confined spatial AI agent tools, and live canvas overlays.
+---
+
+<ComponentPreview
+  name="board-demo"
+  height="560px"
+  caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline."
+/>
+
+<ProSliceInfo name="board-workspace" />
+
+## What it solves
+
+- Bundles a ready-to-use board plugin stack covering frames, sticky notes, geometric shapes, text, arrows, images, strokes, and authored tracking.
+- Exposes structured read and batch-edit tools so AI agents inspect canvas bounds and propose atomic board edits without bypassing human review.
+- Projects live agent cursors, focus regions, and shape highlights into viewport coordinates and renders them as a pointer-transparent SVG overlay.
+- Combines board tools with document agent tools under one unified catalog with tool-name collision detection.
+- Keeps model selection, authentication, sync room hosting, and visibility policies inside your own application and server.
+
+## Quickstart
+
+```ts
+import { createBoardAgent } from '@/lib/board/board-agent-tools';
+import {
+  createBoardWorkspaceEditor,
+  createInitialBoardValue,
+} from '@/lib/board/board-workspace';
+
+export async function readSprintBoard() {
+  const editor = createBoardWorkspaceEditor(createInitialBoardValue('Sprint map'));
+  const agent = createBoardAgent(editor, {
+    access: 'suggest',
+    authorId: 'agent:planner',
+    filter: 'allow-all',
+  });
+
+  return agent.execute('board_read', { boardId: 'board-main' });
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/board-workspace` or `npx @platejs/cli sync @plate-pro/board-workspace` also copies `@lib/board/README.md` into your repository. That private reference documents every exported helper and type, sync server overlay wiring, tool limits, and coding-agent integration notes.
+
+## Related
+
+- [Board](/docs/board)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

@@ -12,9 +12,7 @@
     "[Node.js](/docs/installation/node)",
     "[Releases](/docs/releases)",
     "---Pro & Business---",
-    "[Plate Pro](/docs/pro)",
-    "[Templates](/docs/pro/templates)",
-    "[Installation](/docs/pro/installation)",
+    "pro",
     "[Plate Business](/docs/business)",
     "[License](/docs/license)",
     "---For Coding Agents---",
@@ -1272,6 +1270,7 @@
       "API": "API",
       "Blocks": "块元素",
       "Building Plugins": "构建插件",
+      "Collaboration": "协作",
       "Collaboration & Review": "协作与审阅",
       "Components": "组件",
       "Core Concepts": "核心概念",
@@ -1280,16 +1279,20 @@
       "Engine": "引擎",
       "For Coding Agents": "编程智能体",
       "Get Started": "开始",
+      "Governance": "治理",
       "Guides": "指南",
       "Inline": "行内元素",
       "Marks & Styles": "标记与样式",
       "Node Components": "节点组件",
       "Overview": "概览",
+      "Plate Business": "Plate Business",
       "Plugins": "插件",
       "Pro & Business": "Pro 与 Business",
+      "Publishing": "发布",
       "Serializing": "序列化",
       "Testing & Debugging": "测试与调试",
-      "Visual & Canvas": "可视化与画布"
+      "Visual & Canvas": "可视化与画布",
+      "Workspace": "工作区"
     }
   }
 }

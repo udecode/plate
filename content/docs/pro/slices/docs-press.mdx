@@ -1,0 +1,46 @@
+---
+title: Docs Press
+description: Publish agent-ready llms.txt and Markdown endpoints alongside self-hosted CSS @page and Typst PDF exports from one Plate workspace.
+---
+
+<ProSliceInfo name="docs-press" />
+
+## What it solves
+
+- Compiles a multi-page Plate workspace into `/llms.txt`, `/llms-full.txt`, per-page `.md`, and optional HTML using one consistent document snapshot and authored projection.
+- Negotiates `Accept: text/markdown` requests and exposes alternate Markdown discovery headers so coding agents fetch clean text without scraping rendered HTML.
+- Generates print-ready PDFs inside your own Cloudflare Worker using either offline Chromium Browser Run with CSS `@page` margin boxes or a zero-browser Typst compiler backend for archival PDF standards.
+- Keeps every workspace document, bearer credential, and rendered PDF inside your own infrastructure with zero outbound network access during PDF rendering.
+
+## Quickstart
+
+```ts
+import type { EditorDocumentValue } from 'platejs';
+import {
+  compileDocsPressWorkspace,
+  createDocsPressHandler,
+  type CompileDocsPressOptions,
+} from '@/lib/press/llms-compiler';
+
+export async function buildDocsHandler(
+  document: EditorDocumentValue,
+  plugins: CompileDocsPressOptions['plugins']
+) {
+  const compiled = await compileDocsPressWorkspace(
+    { baseUrl: 'https://docs.example.com', pages: [{ document, slug: 'intro' }], title: 'Docs' },
+    { includeHtml: true, plugins, projection: 'accepted' }
+  );
+  return createDocsPressHandler(compiled);
+}
+```
+
+## Private reference included
+
+Installing this slice with `npx shadcn@latest add @plate-pro/docs-press` or `npx @platejs/cli sync @plate-pro/docs-press` also copies `@/lib/press/README.md` into your repository. That private reference documents every exported symbol, HTTP route, Browser Run or Typst binding setup, and coding-agent integration note.
+
+## Related
+
+- [Static Rendering](/docs/static)
+- [Compliance PDF](/docs/business/compliance-pdf)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)
