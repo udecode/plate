@@ -104,7 +104,9 @@ function DocxEditor() {
     }
     const { fromDocxComments, importDocx } =
       await import('platejs/docx/import');
+    const existingUsers = directory.getUsers();
     const result = await importDocx(file, {
+      getAuthor: (userId) => existingUsers[userId],
       lossPolicy: 'allow',
       plugins: DocxImportKit,
       retainSource: true,
@@ -128,7 +130,11 @@ function DocxEditor() {
     next.plugin(CommentsPlugin).api.applyRemote({ upserts: adopted.upserts });
     for (const { authorId } of next.plugin(AuthoredPlugin).read.changes()
       .items) {
-      if (authorId && !Object.hasOwn(users, authorId)) {
+      if (
+        authorId &&
+        !Object.hasOwn(users, authorId) &&
+        !Object.hasOwn(existingUsers, authorId)
+      ) {
         users[authorId] = { id: authorId, name: authorId };
       }
     }

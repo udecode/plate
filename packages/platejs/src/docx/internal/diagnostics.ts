@@ -7,6 +7,7 @@ const NON_BLOCKING_LOSSY_FEATURES: ReadonlySet<string> = new Set([
   'list-start',
   'named-root',
   'quote-structure',
+  'revision-author',
 ]);
 
 /**

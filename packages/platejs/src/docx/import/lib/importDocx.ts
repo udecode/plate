@@ -101,6 +101,7 @@ import {
 } from '../../internal/sourceEnvelope';
 import type {
   DocxComment,
+  DocxCommentAuthor,
   DocxDiagnostic,
   DocxErrorDiagnostic,
   DocxImportLimits,
@@ -148,6 +149,7 @@ export {
 } from './docxComments';
 export type {
   DocxComment,
+  DocxCommentAuthor,
   DocxDiagnostic,
   DocxErrorDiagnostic,
   DocxImportLimits,
@@ -157,6 +159,13 @@ export type {
 
 export type DocxImportOptions<TRetainSource extends boolean = false> =
   Readonly<{
+    /**
+     * Resolve display name and optional initials for a Plate `userId` when
+     * verifying tracked-change author bindings in `customXml/item1.xml` against
+     * visible Word `w:author` names. Falls back to raw `userId` when omitted or
+     * when the callback returns `null`, `undefined`, or a blank name.
+     */
+    getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
     limits?: Partial<DocxImportLimits>;
     lossPolicy?: 'allow' | 'reject';
     plugins: readonly RuntimePluginReference[];
@@ -259,7 +268,8 @@ type DocxImportTarget<V extends Value> = Readonly<{
     nativeRawReview: EditorDocumentValue,
     wordRevisionAuthors: ReadonlySet<string>,
     hasUnbackedPendingMarks: boolean,
-    hasReviewBindings: boolean
+    hasReviewBindings: boolean,
+    resolveAuthorName?: (userId: string) => string
   ) => boolean;
   decodeStory: (
     blocks: readonly WordBlockNode[],
@@ -2368,7 +2378,8 @@ const compileDocxImportTarget = <V extends Value>(
             nativeRawReview,
             wordRevisionAuthors,
             hasUnbackedPendingMarks,
-            hasReviewBindings
+            hasReviewBindings,
+            resolveAuthorName = (userId: string) => userId
           ) => {
             if (hasUnbackedPendingMarks) return false;
             const linkDecoder = elementDecoders.get('link');
@@ -3945,7 +3956,8 @@ const compileDocxImportTarget = <V extends Value>(
                 ins: new Map<string, string[]>(),
                 touchedText: new Map<string, string[]>(),
                 voids: new Map<string, number>(),
-              }
+              },
+              mapAuthor: (userId: string) => string = (userId) => userId
             ): {
               del: Map<string, string[]>;
               dual: Map<string, string[]>;
@@ -3983,15 +3995,17 @@ const compileDocxImportTarget = <V extends Value>(
                     const { author, kind } = member as Record<string, unknown>;
 
                     if (typeof author !== 'string') continue;
-                    if (kind === 'insert') ownIns.add(author);
-                    else if (kind === 'delete') ownDel.add(author);
+                    const resolved = mapAuthor(author);
+
+                    if (kind === 'insert') ownIns.add(resolved);
+                    else if (kind === 'delete') ownDel.add(resolved);
                     else if (
                       kind === 'format' ||
                       kind === 'wrap' ||
                       kind === 'unwrap' ||
                       kind === 'as'
                     ) {
-                      ownFormat.add(author);
+                      ownFormat.add(resolved);
                     }
                   }
                 }
@@ -4060,7 +4074,8 @@ const compileDocxImportTarget = <V extends Value>(
                       insAuthors,
                       delAuthors,
                       isVoidOrObj ? ancestorFormatAuthors : formatAuthors,
-                      out
+                      out,
+                      mapAuthor
                     );
                   }
                 }
@@ -4098,10 +4113,15 @@ const compileDocxImportTarget = <V extends Value>(
               );
 
               for (const author of reviewAuthors) {
-                if (!nativeAuthors.has(author)) return false;
+                if (!nativeAuthors.has(resolveAuthorName(author))) return false;
               }
               const reviewAuthorText = collectAuthorEditSegments(
-                review.children
+                review.children,
+                new Set(),
+                new Set(),
+                new Set(),
+                undefined,
+                resolveAuthorName
               );
               const nativeAuthorText = collectAuthorEditSegments(
                 nativeRawReview.children
@@ -5317,6 +5337,7 @@ const importBoundedDocx = <V extends Value>(
   limits: DocxImportLimits,
   lossPolicy: 'allow' | 'reject',
   retainSource: boolean,
+  resolveAuthorName: (userId: string) => string,
   signal?: AbortSignal
 ): BoundedDocxImportOutcome<V> => {
   const parts = resolveDocxPackageParts(pkg.entries, pkg.mainDocumentPart);
@@ -5829,7 +5850,8 @@ const importBoundedDocx = <V extends Value>(
               native.document,
               new Set(mainStory.revisions.map((rev) => rev.authorId)),
               substituted.hasUnbackedPendingMarks,
-              review.bindings.size > 0
+              review.bindings.size > 0,
+              resolveAuthorName
             )
           ) {
             diagnostics.push(
@@ -6134,10 +6156,33 @@ const sourceIneligibleDiagnostic = (
     severity: 'warning' as const,
   });
 
+const createImportAuthorResolver = (
+  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined
+): ((userId: string) => string) => {
+  if (!getAuthor) return (userId) => userId;
+  const cache = new Map<string, string>();
+
+  return (userId: string) => {
+    const cached = cache.get(userId);
+
+    if (cached !== undefined) return cached;
+    const raw = getAuthor(userId);
+    const trimmed = typeof raw?.name === 'string' ? raw.name.trim() : '';
+    const resolved = trimmed.length > 0 ? trimmed : userId;
+
+    cache.set(userId, resolved);
+
+    return resolved;
+  };
+};
+
 const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
   target: DocxImportTarget<V>,
   source: ArrayBuffer | Blob,
   options: Readonly<{
+    getAuthor:
+      | ((userId: string) => DocxCommentAuthor | null | undefined)
+      | undefined;
     limits: DocxImportLimits;
     lossPolicy: 'allow' | 'reject';
     retainSource: TRetainSource;
@@ -6153,12 +6198,14 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
     );
 
     throwIfDocxAborted(options.signal, target.abortError);
+    const resolveAuthorName = createImportAuthorResolver(options.getAuthor);
     const result = importBoundedDocx(
       target,
       pkg,
       options.limits,
       options.lossPolicy,
       options.retainSource,
+      resolveAuthorName,
       options.signal
     );
 
@@ -6256,6 +6303,7 @@ export function importDocx<const TRetainSource extends boolean = false>(
       : source.slice(0, source.size);
 
   return runDocxImport(target, capturedSource, {
+    getAuthor: options.getAuthor,
     limits,
     lossPolicy,
     retainSource,

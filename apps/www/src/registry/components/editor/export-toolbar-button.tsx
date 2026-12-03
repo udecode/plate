@@ -649,10 +649,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           !cleanCopy &&
           commentsInstalled &&
           model.plugin(CommentsPlugin).installed;
-        const users = hasComments ? userDirectory.getUsers() : undefined;
+        const users =
+          hasComments || resolvedWordProjection === 'review'
+            ? userDirectory.getUsers()
+            : undefined;
+        const getAuthor = users ? (userId: string) => users[userId] : undefined;
         const exportedComments = hasComments
           ? toDocxComments(model, {
-              getAuthor: (userId) => users?.[userId],
+              getAuthor,
               originals: docxSourceRef.current?.importedComments,
               projection: resolvedWordProjection,
             })
@@ -668,6 +672,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
               : undefined;
         const result = await exportDocx(model, {
           ...(exportedComments ? { comments: exportedComments.comments } : {}),
+          ...(getAuthor ? { getAuthor } : {}),
           lossPolicy: 'allow',
           ...(pageNumber ? { pageNumber: true } : {}),
           ...(resolvedPageSize ? { pageSize: resolvedPageSize } : {}),
@@ -1030,7 +1035,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           )}
 
           <p
-            className="truncate text-xs text-muted-foreground"
+            className="text-xs leading-relaxed break-words text-muted-foreground"
             data-slot="export-summary"
             title={preflightSummary}
           >

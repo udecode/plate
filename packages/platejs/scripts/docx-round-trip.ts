@@ -8073,10 +8073,165 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           );
         }
       }
+
+      // 57-58: Symmetric getAuthor round-trip, Word Desktop Windows Live people.xml resilience,
+      // spoofed people.xml + customXml rejection, and duplicate display name diagnostic.
+      {
+        const ed = createEditor({
+          initialValue: [
+            { children: [{ text: 'Contract clause' }], type: 'paragraph' },
+          ],
+          plugins: [...REVIEW_PLUGINS],
+          userId: 'elena',
+        });
+
+        createEditorView(ed, {
+          authored: { intent: 'propose' },
+          authorId: 'elena',
+        }).update.text.insert(' one', { at: { offset: 15, path: [0, 0] } });
+        createEditorView(ed, {
+          authored: { intent: 'propose' },
+          authorId: 'marcus',
+        }).update.text.insert('Two: ', { at: { offset: 0, path: [0, 0] } });
+
+        const users: Record<string, { name: string }> = {
+          ceo: { name: 'Chief Executive' },
+          elena: { name: 'Elena Park' },
+          marcus: { name: 'Marcus Chen' },
+        };
+        const exp = await exportDocx(ed, {
+          getAuthor: (id) => users[id],
+          lossPolicy: 'reject',
+          projection: 'review',
+        });
+
+        if (!exp.ok) {
+          throw new Error(
+            `Case 57 export failed: ${JSON.stringify(exp.diagnostics)}`
+          );
+        }
+        const expPkg = await readBoundedDocxPackage(
+          exp.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
+        );
+        const expDoc = readPart(expPkg, 'word/document.xml') ?? '';
+
+        if (
+          !expDoc.includes('w:author="Elena Park"') ||
+          !expDoc.includes('w:author="Marcus Chen"')
+        ) {
+          throw new Error(
+            'Case 57 did not write resolved getAuthor display names'
+          );
+        }
+
+        // Simulate Word Desktop rewriting people.xml with Windows Live hex ID.
+        const winLiveEntries = new Map(expPkg.entries);
+
+        winLiveEntries.set(
+          'word/people.xml',
+          enc.encode(
+            readEntryText(winLiveEntries, 'word/people.xml').replace(
+              'w15:providerId="None" w15:userId="Elena Park"',
+              'w15:providerId="Windows Live" w15:userId="AABBCCDDEEFF"'
+            )
+          )
+        );
+        const strictImp = await importDocx(
+          await writeDocxPackage(winLiveEntries),
+          {
+            getAuthor: (id) => users[id],
+            lossPolicy: 'reject',
+            plugins: [...REVIEW_PLUGINS],
+          }
+        );
+
+        if (!strictImp.ok) {
+          throw new Error(
+            `Case 57 strict getAuthor import failed: ${JSON.stringify(strictImp.diagnostics)}`
+          );
+        }
+        const restored = createEditor({
+          initialValue: strictImp.document,
+          plugins: [...REVIEW_PLUGINS],
+          userId: 'elena',
+        });
+        const restoredAuthors = new Set(
+          restored
+            .plugin(AuthoredPlugin)
+            .read.changes()
+            .items.map((item) => item.authorId)
+        );
+
+        if (!restoredAuthors.has('elena') || !restoredAuthors.has('marcus')) {
+          throw new Error('Case 57 failed to restore canonical userIds');
+        }
+
+        // Case 58: Spoofed customXml + forged people.xml must be rejected.
+        const spoofEntries = new Map(expPkg.entries);
+        const origItem1 = readEntryText(spoofEntries, 'customXml/item1.xml');
+        const forgedItem1 = origItem1.replaceAll(
+          '&quot;elena&quot;',
+          '&quot;ceo&quot;'
+        );
+
+        if (forgedItem1 === origItem1) {
+          throw new Error(
+            'Case 58 failed to locate elena in customXml/item1.xml'
+          );
+        }
+        spoofEntries.set('customXml/item1.xml', enc.encode(forgedItem1));
+        spoofEntries.set(
+          'word/people.xml',
+          enc.encode(
+            readEntryText(spoofEntries, 'word/people.xml').replace(
+              'w15:userId="Elena Park"',
+              'w15:userId="ceo"'
+            )
+          )
+        );
+        const spoofImp = await importDocx(
+          await writeDocxPackage(spoofEntries),
+          {
+            getAuthor: (id) => users[id],
+            lossPolicy: 'allow',
+            plugins: [...REVIEW_PLUGINS],
+          }
+        );
+
+        if (
+          !spoofImp.ok ||
+          !spoofImp.diagnostics.some(
+            (d) => d.code === 'lossy-content' && d.feature === 'authored-review'
+          )
+        ) {
+          throw new Error(
+            'Case 58 failed to reject spoofed customXml/people.xml'
+          );
+        }
+
+        // Duplicate display name warning diagnostic.
+        const dupExp = await exportDocx(ed, {
+          getAuthor: () => ({ name: 'Same Reviewer' }),
+          lossPolicy: 'reject',
+          projection: 'review',
+        });
+
+        if (
+          !dupExp.ok ||
+          !dupExp.diagnostics.some(
+            (d) => d.code === 'lossy-content' && d.feature === 'revision-author'
+          )
+        ) {
+          throw new Error(
+            'Case 58 failed to warn on duplicate getAuthor display names'
+          );
+        }
+      }
     }
   }
 
-  return cases.length + 56;
+  return cases.length + 58;
 };
 
 const main = async () => {

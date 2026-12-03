@@ -487,6 +487,7 @@ export type PreserveDocxSourceOptions = Readonly<{
   compiled?: CompiledDocxDocument;
   currentComments?: readonly DocxComment[];
   currentDocument?: EditorDocumentValue;
+  dirtyRevisionAuthors?: boolean;
   hasCommentsOption?: boolean;
   hasMarginsOption?: boolean;
   hasPageNumberOption?: boolean;
@@ -531,6 +532,7 @@ export const preserveDocxSource = async (
       compiled: options.compiled,
       currentComments: options.currentComments ?? [],
       currentDocument: options.currentDocument,
+      dirtyRevisionAuthors: options.dirtyRevisionAuthors,
       hasCommentsOption: options.hasCommentsOption ?? false,
       hasMarginsOption: options.hasMarginsOption ?? false,
       hasPageNumberOption: options.hasPageNumberOption ?? false,

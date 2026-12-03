@@ -28,8 +28,14 @@ export type DocxSourceLocation = Readonly<{
   startCodeUnit: number;
 }>;
 
+/** Author display name and optional initials used for DOCX comments and tracked changes. */
+export type DocxCommentAuthor = Readonly<{
+  initials?: string;
+  name: string;
+}>;
+
 export type DocxComment = Readonly<{
-  author: Readonly<{ initials?: string; name: string }> | null;
+  author: DocxCommentAuthor | null;
   body: Value;
   createdAt: string | null;
   durableId: string | null;

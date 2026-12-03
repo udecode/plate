@@ -13,14 +13,10 @@ import {
   getStoredDocxCommentEditor,
   isWordCommentUserId,
 } from '../../internal/docxComments';
-import type { DocxComment } from '../../internal/types';
+import type { DocxComment, DocxCommentAuthor } from '../../internal/types';
 import type { DocxExportOptions } from './exportDocx';
 
-/** Author name and optional initials supplied when exporting Plate comments to DOCX. */
-export type DocxCommentAuthor = Readonly<{
-  initials?: string;
-  name: string;
-}>;
+export type { DocxCommentAuthor };
 
 /** Options for converting `BaseCommentsPlugin` threads into `DocxComment[]` for `exportDocx`. */
 export type ToDocxCommentsOptions = Readonly<{

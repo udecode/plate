@@ -13000,13 +13000,13 @@
           "kind": "type",
           "name": "DocxComment",
           "runtime": false,
-          "signature": "type DocxComment = Readonly<{\n  author: Readonly<{\n    initials?: string;\n    name: string;\n  }> | null;\n  body: Value;\n  createdAt: string | null;\n  durableId: string | null;\n  id: string;\n  parentId: string | null;\n  resolved: boolean | null;\n  target: Readonly<{\n    range: Range;\n  }> | null;\n}>;",
+          "signature": "type DocxComment = Readonly<{\n  author: DocxCommentAuthor | null;\n  body: Value;\n  createdAt: string | null;\n  durableId: string | null;\n  id: string;\n  parentId: string | null;\n  resolved: boolean | null;\n  target: Readonly<{\n    range: Range;\n  }> | null;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/docx/export:DocxCommentAuthor": {
           "aliases": [],
-          "documentation": "Author name and optional initials supplied when exporting Plate comments to DOCX.",
+          "documentation": "Author display name and optional initials used for DOCX comments and tracked changes.",
           "entrypoint": "platejs/docx/export",
           "kind": "type",
           "name": "DocxCommentAuthor",
@@ -13055,7 +13055,7 @@
           "kind": "type",
           "name": "DocxExportOptions",
           "runtime": false,
-          "signature": "type DocxExportOptions = Readonly<{\n  /** Fetch remote HTTP(S) images during export. @default false */\n  allowRemoteImages?: boolean;\n  /** Word comments whose ranges address the editor's stored document. */\n  comments?: readonly DocxComment[];\n  /**\n   * Font family for the document body. Passing it rebuilds an unchanged\n   * `source` instead of returning its original file. Overridden by\n   * `styles.body.run.fontFamily` when both are provided.\n   */\n  fontFamily?: string;\n  /**\n   * `reject` fails the export when content would be dropped, such as an image\n   * DOCX cannot embed, an unmapped element or mark, or a comment without a\n   * representable range; `allow` returns the file with warnings. A removed link\n   * destination keeps its text, and named roots, metadata and other properties\n   * DOCX cannot represent are warnings under both policies.\n   *\n   * @default 'reject'\n   */\n  lossPolicy?: 'allow' | 'reject';\n  /** Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  margins?: Margins;\n  /** Page orientation. @default 'portrait' */\n  orientation?: 'landscape' | 'portrait';\n  /**\n   * Number the pages in a footer, left-aligned in the document font. Setting\n   * it to `true` rebuilds an unchanged `source`. The page-number footer\n   * replaces the source's default footer and fills its empty first-page and\n   * even-page footers.\n   *\n   * @default false\n   */\n  pageNumber?: boolean;\n  /** Page dimensions in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  pageSize?: PageSize;\n  /** Visible document projection to export. */\n  projection: 'accepted' | 'proposed' | 'review';\n  /** Cooperative cancellation signal. */\n  signal?: AbortSignal;\n  /**\n   * Retained import source used for exact or source-aware export. `null`, as\n   * returned for a package exact reuse does not admit, generates the document\n   * from editor content.\n   */\n  source?: DocxSource | null;\n  /**\n   * Optional typed visual style preset applied over neutral Word defaults.\n   * Passing it rebuilds an unchanged `source` instead of returning its\n   * original file.\n   */\n  styles?: DocxExportStyles;\n  /** Document metadata title. */\n  title?: string;\n}>;",
+          "signature": "type DocxExportOptions = Readonly<{\n  /** Fetch remote HTTP(S) images during export. @default false */\n  allowRemoteImages?: boolean;\n  /** Word comments whose ranges address the editor's stored document. */\n  comments?: readonly DocxComment[];\n  /**\n   * Font family for the document body. Passing it rebuilds an unchanged\n   * `source` instead of returning its original file. Overridden by\n   * `styles.body.run.fontFamily` when both are provided.\n   */\n  fontFamily?: string;\n  /**\n   * Resolve display name and optional initials for a tracked-change author\n   * `userId`. Used for `w:author` attributes and `word/people.xml`. Falls back\n   * to raw `userId` when omitted or when the callback returns `null`,\n   * `undefined`, or a blank name.\n   */\n  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;\n  /**\n   * `reject` fails the export when content would be dropped, such as an image\n   * DOCX cannot embed, an unmapped element or mark, or a comment without a\n   * representable range; `allow` returns the file with warnings. A removed link\n   * destination keeps its text, and named roots, metadata and other properties\n   * DOCX cannot represent are warnings under both policies.\n   *\n   * @default 'reject'\n   */\n  lossPolicy?: 'allow' | 'reject';\n  /** Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  margins?: Margins;\n  /** Page orientation. @default 'portrait' */\n  orientation?: 'landscape' | 'portrait';\n  /**\n   * Number the pages in a footer, left-aligned in the document font. Setting\n   * it to `true` rebuilds an unchanged `source`. The page-number footer\n   * replaces the source's default footer and fills its empty first-page and\n   * even-page footers.\n   *\n   * @default false\n   */\n  pageNumber?: boolean;\n  /** Page dimensions in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  pageSize?: PageSize;\n  /** Visible document projection to export. */\n  projection: 'accepted' | 'proposed' | 'review';\n  /** Cooperative cancellation signal. */\n  signal?: AbortSignal;\n  /**\n   * Retained import source used for exact or source-aware export. `null`, as\n   * returned for a package exact reuse does not admit, generates the document\n   * from editor content.\n   */\n  source?: DocxSource | null;\n  /**\n   * Optional typed visual style preset applied over neutral Word defaults.\n   * Passing it rebuilds an unchanged `source` instead of returning its\n   * original file.\n   */\n  styles?: DocxExportStyles;\n  /** Document metadata title. */\n  title?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -13187,7 +13187,18 @@
           "kind": "type",
           "name": "DocxComment",
           "runtime": false,
-          "signature": "type DocxComment = Readonly<{\n  author: Readonly<{\n    initials?: string;\n    name: string;\n  }> | null;\n  body: Value;\n  createdAt: string | null;\n  durableId: string | null;\n  id: string;\n  parentId: string | null;\n  resolved: boolean | null;\n  target: Readonly<{\n    range: Range;\n  }> | null;\n}>;",
+          "signature": "type DocxComment = Readonly<{\n  author: DocxCommentAuthor | null;\n  body: Value;\n  createdAt: string | null;\n  durableId: string | null;\n  id: string;\n  parentId: string | null;\n  resolved: boolean | null;\n  target: Readonly<{\n    range: Range;\n  }> | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/docx/import:DocxCommentAuthor": {
+          "aliases": [],
+          "documentation": "Author display name and optional initials used for DOCX comments and tracked changes.",
+          "entrypoint": "platejs/docx/import",
+          "kind": "type",
+          "name": "DocxCommentAuthor",
+          "runtime": false,
+          "signature": "type DocxCommentAuthor = Readonly<{\n  initials?: string;\n  name: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -13242,7 +13253,7 @@
           "kind": "type",
           "name": "DocxImportOptions",
           "runtime": false,
-          "signature": "type DocxImportOptions<TRetainSource extends boolean = false> = Readonly<{\n  limits?: Partial<DocxImportLimits>;\n  lossPolicy?: 'allow' | 'reject';\n  plugins: readonly PluginReference[];\n  schema?: EditorApplicationSchema;\n  signal?: AbortSignal;\n}> & ([TRetainSource] extends [true] ? Readonly<{\n  /**\n   * Retain the admitted package and import correspondence for later\n   * export. `source` is null when a part falls outside the passive\n   * vocabulary exact reuse admits; a `source-unavailable` warning\n   * names it.\n   */\n  retainSource: true;\n}> : Readonly<{\n  /**\n   * Retain the admitted package and import correspondence for later\n   * export. `source` is null when a part falls outside the passive\n   * vocabulary exact reuse admits; a `source-unavailable` warning\n   * names it.\n   */\n  retainSource?: TRetainSource;\n}>);",
+          "signature": "type DocxImportOptions<TRetainSource extends boolean = false> = Readonly<{\n  /**\n   * Resolve display name and optional initials for a Plate `userId` when\n   * verifying tracked-change author bindings in `customXml/item1.xml` against\n   * visible Word `w:author` names. Falls back to raw `userId` when omitted or\n   * when the callback returns `null`, `undefined`, or a blank name.\n   */\n  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;\n  limits?: Partial<DocxImportLimits>;\n  lossPolicy?: 'allow' | 'reject';\n  plugins: readonly PluginReference[];\n  schema?: EditorApplicationSchema;\n  signal?: AbortSignal;\n}> & ([TRetainSource] extends [true] ? Readonly<{\n  /**\n   * Retain the admitted package and import correspondence for later\n   * export. `source` is null when a part falls outside the passive\n   * vocabulary exact reuse admits; a `source-unavailable` warning\n   * names it.\n   */\n  retainSource: true;\n}> : Readonly<{\n  /**\n   * Retain the admitted package and import correspondence for later\n   * export. `source` is null when a part falls outside the passive\n   * vocabulary exact reuse admits; a `source-unavailable` warning\n   * names it.\n   */\n  retainSource?: TRetainSource;\n}>);",
           "source": null,
           "typeParameters": [
             "TRetainSource extends boolean = false"

@@ -38,7 +38,10 @@ import {
   withPlateFormatCompilation,
 } from '../../../lib/editor/withPlite';
 import { throwIfDocxAborted } from '../../internal/abort';
-import { isDocxExportContentLoss } from '../../internal/diagnostics';
+import {
+  docxLossyContent,
+  isDocxExportContentLoss,
+} from '../../internal/diagnostics';
 import { readBoundedDocxPackage } from '../../internal/docxPackage';
 import {
   acquireDocxSource,
@@ -48,6 +51,7 @@ import {
 } from '../../internal/source';
 import type {
   DocxComment,
+  DocxCommentAuthor,
   DocxDiagnostic,
   DocxErrorDiagnostic,
   DocxWarningDiagnostic,
@@ -111,6 +115,13 @@ export type DocxExportOptions = Readonly<{
    */
   fontFamily?: string;
   /**
+   * Resolve display name and optional initials for a tracked-change author
+   * `userId`. Used for `w:author` attributes and `word/people.xml`. Falls back
+   * to raw `userId` when omitted or when the callback returns `null`,
+   * `undefined`, or a blank name.
+   */
+  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
+  /**
    * `reject` fails the export when content would be dropped, such as an image
    * DOCX cannot embed, an unmapped element or mark, or a comment without a
    * representable range; `allow` returns the file with warnings. A removed link
@@ -167,6 +178,9 @@ export type DocxDocumentExportOptions = DocxExportOptions &
 type CapturedOutputOptions = Readonly<{
   allowRemoteImages: boolean;
   fontFamily: string | undefined;
+  getAuthor:
+    | ((userId: string) => DocxCommentAuthor | null | undefined)
+    | undefined;
   lossPolicy: 'allow' | 'reject';
   margins: Margins | undefined;
   orientation: 'landscape' | 'portrait' | undefined;
@@ -185,6 +199,7 @@ const snapshotOutputOptions = (
   Object.freeze({
     allowRemoteImages: options.allowRemoteImages === true,
     fontFamily: options.fontFamily,
+    getAuthor: options.getAuthor,
     lossPolicy: options.lossPolicy ?? 'reject',
     margins:
       options.margins === undefined
@@ -321,6 +336,85 @@ const mapCommentRanges = (
     })
   );
 
+const createExportAuthorResolver = (
+  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined
+) => {
+  const cache = new Map<string, string>();
+  const userIdsByName = new Map<string, Set<string>>();
+
+  const resolve = (userId: string): string => {
+    const cached = cache.get(userId);
+
+    if (cached !== undefined) return cached;
+    const raw = getAuthor?.(userId);
+    const trimmed = typeof raw?.name === 'string' ? raw.name.trim() : '';
+    const resolved = trimmed.length > 0 ? trimmed : userId;
+
+    cache.set(userId, resolved);
+    let ids = userIdsByName.get(resolved);
+
+    if (!ids) {
+      ids = new Set();
+      userIdsByName.set(resolved, ids);
+    }
+    ids.add(userId);
+
+    return resolved;
+  };
+
+  const diagnostics = (): readonly DocxDiagnostic[] => {
+    const out: DocxDiagnostic[] = [];
+
+    for (const [displayName, ids] of userIdsByName) {
+      if (ids.size > 1) {
+        out.push(
+          docxLossyContent({
+            feature: 'revision-author',
+            message: `Multiple tracked-change author IDs (${[...ids].join(', ')}) resolved to the same Word display name "${displayName}".`,
+          })
+        );
+      }
+    }
+
+    return out;
+  };
+
+  return { diagnostics, resolve };
+};
+
+const collectStoredAuthorIds = (
+  stored: EditorDocumentValue
+): ReadonlySet<string> => {
+  const authors = new Set<string>();
+  const visit = (nodes: readonly Descendant[]) => {
+    for (const node of nodes) {
+      const record = node as Record<string, unknown>;
+
+      if (Array.isArray(record.authored)) {
+        for (const member of record.authored) {
+          if (
+            member &&
+            typeof member === 'object' &&
+            typeof (member as Record<string, unknown>).author === 'string'
+          ) {
+            authors.add((member as Record<string, unknown>).author as string);
+          }
+        }
+      }
+      if (ElementApi.isElement(node)) {
+        visit(node.children);
+      }
+    }
+  };
+
+  visit(stored.children);
+  for (const nodes of Object.values(stored.roots ?? {})) {
+    visit(nodes);
+  }
+
+  return authors;
+};
+
 const captureExportFromSnapshot = (
   editor: Editor,
   snapshot: CapturedExportSnapshot,
@@ -330,11 +424,13 @@ const captureExportFromSnapshot = (
     authored,
     compiledSchema,
     detached,
+    resolveAuthor,
     schema,
   }: Readonly<{
     authored: NativeAuthoredDocumentCapability | undefined;
     compiledSchema: CompiledEditorSchema;
     detached: boolean;
+    resolveAuthor: (userId: string) => string;
     schema: EditorStateSchemaApi;
   }>
 ): ExportCapture => {
@@ -348,6 +444,7 @@ const captureExportFromSnapshot = (
                 liveTable.api.columnWidths(table as TableElement),
             }
           : {}),
+        resolveAuthor,
         ...(authored
           ? {
               reviewOf: (node: unknown) =>
@@ -557,6 +654,7 @@ type SourceExportResolution =
   | Readonly<{ kind: 'exact'; lease: DocxSourceLease }>
   | Readonly<{
       diagnostics: readonly DocxDiagnostic[];
+      dirtyRevisionAuthors: boolean;
       kind: 'render';
       lease?: DocxSourceLease;
     }>;
@@ -564,7 +662,11 @@ type SourceExportResolution =
 const renderWithoutSource = (
   diagnostics: readonly DocxDiagnostic[]
 ): SourceExportResolution =>
-  Object.freeze({ diagnostics: Object.freeze(diagnostics), kind: 'render' });
+  Object.freeze({
+    diagnostics: Object.freeze(diagnostics),
+    dirtyRevisionAuthors: false,
+    kind: 'render',
+  });
 
 const omittedCommentsDiagnostic: DocxDiagnostic = Object.freeze({
   code: 'source-part-omitted',
@@ -591,7 +693,8 @@ const resolveSourceExport = (
   stored: EditorDocumentValue,
   options: CapturedOutputOptions,
   hasCommentsOption: boolean,
-  comments: readonly DocxComment[]
+  comments: readonly DocxComment[],
+  resolvedRevisionAuthors: ReadonlySet<string>
 ): SourceExportResolution => {
   if (!options.source) return renderWithoutSource([]);
   const acquisition = acquireDocxSource(options.source);
@@ -624,7 +727,19 @@ const resolveSourceExport = (
   if (hasCommentsOption && !dequal(comments, lease.comments)) {
     reasons.push('comments-changed');
   }
+  const baselineAuthors = new Set(lease.envelope?.revisionAuthors);
+  let dirtyRevisionAuthors = false;
+
+  if (options.getAuthor && resolvedRevisionAuthors.size > 0) {
+    for (const resolvedName of resolvedRevisionAuthors) {
+      if (!baselineAuthors.has(resolvedName)) {
+        dirtyRevisionAuthors = true;
+        break;
+      }
+    }
+  }
   if (
+    dirtyRevisionAuthors ||
     options.title !== undefined ||
     options.margins !== undefined ||
     options.orientation !== undefined ||
@@ -655,6 +770,7 @@ const resolveSourceExport = (
       })),
       ...omitted,
     ]),
+    dirtyRevisionAuthors,
     kind: 'render',
     lease,
   });
@@ -709,6 +825,7 @@ type SyncDocxCaptureResult =
       capturedComments: readonly DocxComment[];
       capturedDocument: EditorDocumentValue;
       diagnostics: DocxDiagnostic[];
+      dirtyRevisionAuthors: boolean;
       kind: 'render';
       lease?: DocxSourceLease;
       pending: PendingCompiledDocx;
@@ -732,12 +849,21 @@ const prepareSyncDocxExport = (
   comments: readonly DocxComment[],
   detachedSchema?: CompiledEditorSchema
 ): SyncDocxCaptureResult => {
+  const authorResolver = createExportAuthorResolver(captured.getAuthor);
+  const resolvedRevisionAuthors = new Set<string>();
+
+  if (captured.projection === 'review') {
+    for (const authorId of collectStoredAuthorIds(snapshot.stored)) {
+      resolvedRevisionAuthors.add(authorResolver.resolve(authorId));
+    }
+  }
   const sourceResolution = resolveSourceExport(
     schemaIdentity,
     snapshot.stored,
     captured,
     hasCommentsOption,
-    comments
+    comments,
+    resolvedRevisionAuthors
   );
   const metadata = metadataDiagnostics(snapshot.stored);
 
@@ -760,7 +886,11 @@ const prepareSyncDocxExport = (
       },
       snapshot.stored
     );
-    const exactDiagnostics = [...metadata, ...tableReviewDiagnostics];
+    const exactDiagnostics = [
+      ...metadata,
+      ...tableReviewDiagnostics,
+      ...authorResolver.diagnostics(),
+    ];
     const rejected = rejectedLoss(exactDiagnostics, captured.lossPolicy);
 
     return {
@@ -782,7 +912,10 @@ const prepareSyncDocxExport = (
     snapshot,
     captured.projection,
     comments,
-    captureContext
+    {
+      ...captureContext,
+      resolveAuthor: authorResolver.resolve,
+    }
   );
   const pending = compileDocxAstSync(editor, {
     comments: capture.comments,
@@ -794,6 +927,7 @@ const prepareSyncDocxExport = (
   const diagnostics: DocxDiagnostic[] = [
     ...sourceResolution.diagnostics,
     ...metadata,
+    ...authorResolver.diagnostics(),
     ...listDiagnostics(capture.document, pending.mainStory.renderedRoots),
     ...pending.quoteDiagnostics,
     ...snapshot.diagnostics,
@@ -804,6 +938,7 @@ const prepareSyncDocxExport = (
     capturedComments: capture.comments,
     capturedDocument: capture.document,
     diagnostics,
+    dirtyRevisionAuthors: sourceResolution.dirtyRevisionAuthors,
     kind: 'render',
     ...(sourceResolution.lease ? { lease: sourceResolution.lease } : {}),
     pending,
@@ -970,6 +1105,7 @@ export async function exportDocx(
     capturedComments,
     capturedDocument,
     diagnostics,
+    dirtyRevisionAuthors,
     lease,
     pending,
     stored,
@@ -1041,6 +1177,7 @@ export async function exportDocx(
               compiled,
               currentComments: capturedComments,
               currentDocument: capturedDocument,
+              dirtyRevisionAuthors,
               hasCommentsOption,
               hasMarginsOption: captured.margins !== undefined,
               hasPageNumberOption: Boolean(captured.pageNumber),

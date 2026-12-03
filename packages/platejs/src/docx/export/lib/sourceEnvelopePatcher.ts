@@ -913,6 +913,7 @@ export type EnvelopePatchContext = Readonly<{
   compiled: CompiledDocxDocument;
   currentComments: readonly DocxComment[];
   currentDocument: EditorDocumentValue;
+  dirtyRevisionAuthors?: boolean;
   hasCommentsOption: boolean;
   hasMarginsOption: boolean;
   hasPageNumberOption: boolean;
@@ -944,6 +945,7 @@ export const tryPatchDocxEnvelope = (
     compiled,
     currentComments,
     currentDocument,
+    dirtyRevisionAuthors = false,
     hasCommentsOption,
     hasMarginsOption,
     hasPageNumberOption,
@@ -1197,7 +1199,8 @@ export const tryPatchDocxEnvelope = (
 
         const disclosureBlocked =
           candidateUnit.hasHiddenText ||
-          (projection !== 'review' && candidateUnit.hasRevisions);
+          (projection !== 'review' && candidateUnit.hasRevisions) ||
+          (dirtyRevisionAuthors && candidateUnit.hasRevisions);
 
         const hashesClean = candidateUnit.blockIds.every((_id, k) => {
           const item = currentChildren[i + k];

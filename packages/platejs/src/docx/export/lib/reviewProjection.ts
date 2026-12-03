@@ -102,6 +102,7 @@ const holdsMarks = (node: Descendant): boolean =>
 
 export type ReviewProjectionContext = Readonly<{
   readColumnWidths?: (table: EditorElement) => readonly number[] | undefined;
+  resolveAuthor?: (userId: string) => string;
   reviewOf?: (node: unknown) => AuthoredDocumentReview;
   schema: EditorStateSchemaApi;
   tableType?: string;
@@ -294,6 +295,7 @@ export const findTableReviewDiagnostics = (
 export const createReviewProjection = (
   {
     readColumnWidths,
+    resolveAuthor = (userId: string) => userId,
     reviewOf: readReview,
     schema,
     tableType,
@@ -346,7 +348,7 @@ export const createReviewProjection = (
       revisionIds.set(change, id);
     }
 
-    return { at, author, id };
+    return { at, author: resolveAuthor(author), id };
   };
   const build = (
     nodes: readonly Descendant[],

@@ -489,7 +489,9 @@ export function ImportToolbarButton({
     const controller = new AbortController();
 
     abortControllerRef.current = controller;
+    const existingUsers = latest.userDirectory.getUsers();
     const result = await importDocx(file, {
+      getAuthor: (userId) => existingUsers[userId],
       lossPolicy: 'allow',
       plugins: latest.plugins,
       retainSource: importMode === 'replace' && latest.docxSource !== null,
@@ -640,7 +642,11 @@ export function ImportToolbarButton({
 
       if (authoredPortal.installed) {
         for (const group of authoredPortal.read.groups()) {
-          if (group.authorId && !Object.hasOwn(adoptedUsers, group.authorId)) {
+          if (
+            group.authorId &&
+            !Object.hasOwn(adoptedUsers, group.authorId) &&
+            !Object.hasOwn(existingUsers, group.authorId)
+          ) {
             adoptedUsers[group.authorId] = {
               id: group.authorId,
               name: group.authorId,
