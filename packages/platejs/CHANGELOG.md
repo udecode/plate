@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.17
+
+### Patch Changes
+
+- [`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575) by [@zbeyens](https://github.com/zbeyens) –
+  - Re-export `defineIndex`, `EditorIndexCycleError`, `useEditorIndex`, and reactive index types from `platejs` and `platejs/react`.
+  - Export `tocHeadingsIndex` from `platejs/toc`, and back `BaseTocPlugin` and `BaseFootnotePlugin` reads with incremental reactive indexes.
+
 ## 54.0.0-beta.16
 
 ### Patch Changes
