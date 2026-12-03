@@ -59,7 +59,8 @@
       }
     ],
     "examples": [
-      "records-demo"
+      "records-demo",
+      "screenshot-to-table-demo"
     ]
   },
   "type": "registry:component"

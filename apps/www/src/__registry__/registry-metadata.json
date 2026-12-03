@@ -1,5 +1,5 @@
 {
-  "generation": "00f8fe65cc0e15d85dabadbcd598745739c915d4e964eafa61868678627a913f",
+  "generation": "bf983b83e21a4f905e812639aec209909253cb634610e59a872d115cad9bb551",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1351,6 +1351,51 @@
           "registryDependencies": [
             "@plate/toolbar",
             "button",
+            "popover",
+            "switch"
+          ]
+        },
+        {
+          "description": "Screenshot-to-table intake: drop a receipt, whiteboard, or invoice photo onto a doc to scan it and stream a calculated LedgerTableKit table row by row with OWASP CWE-1236 safe CSV export and optional BYOK vision extraction.",
+          "files": [
+            {
+              "path": "components/editor/screenshot-to-table-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/screenshot-to-table-engine.ts"
+            },
+            {
+              "path": "components/editor/screenshot-to-table.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/screenshot-to-table.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "examples": [
+              "screenshot-to-table-demo"
+            ],
+            "label": "New"
+          },
+          "name": "screenshot-to-table",
+          "title": "Screenshot-to-Table",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/records",
+            "@plate/media-image",
+            "@plate/toolbar",
+            "button",
+            "input",
             "popover",
             "switch"
           ]
@@ -5494,7 +5539,8 @@
             ],
             "examples": [
               "table-demo",
-              "records-demo"
+              "records-demo",
+              "screenshot-to-table-demo"
             ]
           },
           "dependencies": [
@@ -5552,7 +5598,8 @@
               }
             ],
             "examples": [
-              "records-demo"
+              "records-demo",
+              "screenshot-to-table-demo"
             ]
           },
           "dependencies": [
@@ -8000,6 +8047,43 @@
             "@plate/fixed-toolbar",
             "@plate/history-toolbar-button",
             "@plate/tone-morph",
+            "@plate/toolbar"
+          ]
+        },
+        {
+          "description": "Drop a receipt, whiteboard, or invoice photo onto a doc and watch a calculated Plate ledger table stream in row by row with live formulas and OWASP-safe CSV export.",
+          "files": [
+            {
+              "path": "examples/screenshot-to-table-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "registry": false
+          },
+          "name": "screenshot-to-table-demo",
+          "title": "Screenshot-to-table",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/records",
+            "@plate/screenshot-to-table",
             "@plate/toolbar"
           ]
         },
@@ -12210,6 +12294,51 @@
           ]
         },
         {
+          "description": "Screenshot-to-table intake: drop a receipt, whiteboard, or invoice photo onto a doc to scan it and stream a calculated LedgerTableKit table row by row with OWASP CWE-1236 safe CSV export and optional BYOK vision extraction.",
+          "files": [
+            {
+              "path": "components/editor/screenshot-to-table-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/screenshot-to-table-engine.ts"
+            },
+            {
+              "path": "components/editor/screenshot-to-table.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/screenshot-to-table.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "examples": [
+              "screenshot-to-table-demo"
+            ],
+            "label": "New"
+          },
+          "name": "screenshot-to-table",
+          "title": "Screenshot-to-Table",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/records",
+            "@plate/media-image",
+            "@plate/toolbar",
+            "button",
+            "input",
+            "popover",
+            "switch"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -16346,7 +16475,8 @@
             ],
             "examples": [
               "table-demo",
-              "records-demo"
+              "records-demo",
+              "screenshot-to-table-demo"
             ]
           },
           "dependencies": [
@@ -16404,7 +16534,8 @@
               }
             ],
             "examples": [
-              "records-demo"
+              "records-demo",
+              "screenshot-to-table-demo"
             ]
           },
           "dependencies": [
@@ -18852,6 +18983,43 @@
             "@plate/fixed-toolbar",
             "@plate/history-toolbar-button",
             "@plate/tone-morph",
+            "@plate/toolbar"
+          ]
+        },
+        {
+          "description": "Drop a receipt, whiteboard, or invoice photo onto a doc and watch a calculated Plate ledger table stream in row by row with live formulas and OWASP-safe CSV export.",
+          "files": [
+            {
+              "path": "examples/screenshot-to-table-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "registry": false
+          },
+          "name": "screenshot-to-table-demo",
+          "title": "Screenshot-to-table",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/records",
+            "@plate/screenshot-to-table",
             "@plate/toolbar"
           ]
         },

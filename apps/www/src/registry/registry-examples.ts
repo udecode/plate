@@ -638,6 +638,28 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Drop a receipt, whiteboard, or invoice photo onto a doc and watch a calculated Plate ledger table stream in row by row with live formulas and OWASP-safe CSV export.',
+      files: [
+        {
+          path: 'examples/screenshot-to-table-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/table',
+            title: 'Table',
+          },
+        ],
+      },
+      name: 'screenshot-to-table-demo',
+      title: 'Screenshot-to-table',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {

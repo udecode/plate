@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-screenshot-to-table-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-screenshot-to-table-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add screenshot-to-table photo drop component and calculated ledger demo",
+  "targets": [
+    {
+      "name": "screenshot-to-table",
+      "files": [
+        "apps/www/src/registry/components/editor/screenshot-to-table-engine.ts",
+        "apps/www/src/registry/components/editor/screenshot-to-table.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "screenshot-to-table-demo",
+      "files": ["apps/www/src/registry/examples/screenshot-to-table-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-screenshot-to-table-photo-drop-calculated-ledger-74767bdc",
+      "kind": "new",
+      "summary": "Add `ScreenshotToTableKit`, `ScreenshotToTableProvider`, `ScreenshotDropSurface`, `ScreenshotSampleDock`, `ScreenshotAddPhotoButton`, `ScreenshotCsvPopover`, and `ScreenshotVisionPopover` to drop, paste, or pick a receipt, whiteboard, or invoice photo, scan it inline, stream a calculated `LedgerTableKit` table row by row in one undoable batch, and export OWASP CWE-1236 safe CSV with optional BYOK vision extraction",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["screenshot-to-table"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-screenshot-to-table-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-screenshot-to-table-demo-2",
+      "kind": "remove",
+      "summary": "Add an Offsite Expense Log demo pairing photo drag-and-drop with live calculated ledger tables, draggable sample photos, and formula-safe CSV export",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["screenshot-to-table-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-screenshot-to-table-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

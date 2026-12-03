@@ -1357,7 +1357,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-demo', 'records-demo'],
+      examples: ['table-demo', 'records-demo', 'screenshot-to-table-demo'],
     },
   },
   {
@@ -1390,7 +1390,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['records-demo'],
+      examples: ['records-demo', 'screenshot-to-table-demo'],
     },
   },
   {

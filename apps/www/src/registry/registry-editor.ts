@@ -666,6 +666,29 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Screenshot-to-table intake: drop a receipt, whiteboard, or invoice photo onto a doc to scan it and stream a calculated LedgerTableKit table row by row with OWASP CWE-1236 safe CSV export and optional BYOK vision extraction.',
+    files: [
+      {
+        path: 'components/editor/screenshot-to-table-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/screenshot-to-table.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/table', title: 'Table' }],
+      examples: ['screenshot-to-table-demo'],
+      label: 'New',
+    },
+    name: 'screenshot-to-table',
+    registryDependencies: ['@plate/records'],
+    title: 'Screenshot-to-Table',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

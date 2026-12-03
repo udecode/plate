@@ -264,6 +264,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-screenshot-to-table-demo",
+      "href": "/registry/changelog/2026-12-03-screenshot-to-table-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add screenshot-to-table photo drop component and calculated ledger demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["screenshot-to-table", "screenshot-to-table-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-table-ux-craft",
       "href": "/registry/changelog/2026-12-03-table-ux-craft.json",
       "status": "draft",

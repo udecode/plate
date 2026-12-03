@@ -1326,6 +1326,50 @@
       "type": "registry:component"
     },
     {
+      "name": "screenshot-to-table",
+      "title": "Screenshot-to-Table",
+      "description": "Screenshot-to-table intake: drop a receipt, whiteboard, or invoice photo onto a doc to scan it and stream a calculated LedgerTableKit table row by row with OWASP CWE-1236 safe CSV export and optional BYOK vision extraction.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/records.json",
+        "https://platejs.org/r/media-image.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "input",
+        "popover",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/screenshot-to-table-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/screenshot-to-table-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/screenshot-to-table.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/screenshot-to-table.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table",
+            "title": "Table"
+          }
+        ],
+        "examples": [
+          "screenshot-to-table-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "voice-suggestions",
       "title": "Voice Suggestions",
       "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
@@ -5428,7 +5472,8 @@
         ],
         "examples": [
           "table-demo",
-          "records-demo"
+          "records-demo",
+          "screenshot-to-table-demo"
         ]
       },
       "type": "registry:component"
@@ -5488,7 +5533,8 @@
           }
         ],
         "examples": [
-          "records-demo"
+          "records-demo",
+          "screenshot-to-table-demo"
         ]
       },
       "type": "registry:component"

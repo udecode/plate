@@ -3835,6 +3835,57 @@
         ]
       }
     ],
+    "screenshot-to-table": [
+      {
+        "name": "ScreenshotDropSurface",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/screenshot-to-table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "screenshot-drop-overlay",
+              "screenshot-drop-surface"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Drop, paste and drag-over handling around the editor frame."
+      },
+      {
+        "name": "ScreenshotSampleDock",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/screenshot-to-table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "screenshot-cue",
+              "screenshot-sample",
+              "screenshot-sample-dock"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Floating tray of sample photos: click one, or drag it onto the page."
+      }
+    ],
     "select-editor": [
       {
         "name": "SelectEditor",
