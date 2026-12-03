@@ -196,6 +196,7 @@ export type CompiledBlockCommon = Readonly<{
   commentMarkers?: readonly CompiledCommentMarker[];
   isCheckedTaskContinuation?: boolean;
   listItem?: DocxListItem;
+  mainBlockIndex?: number;
   reviewBlockEnd?: readonly string[];
   reviewBlockStart?: readonly string[];
 }>;
@@ -4027,6 +4028,9 @@ const resolveBlocksAsync = async (
         ? { isCheckedTaskContinuation: true }
         : {}),
       ...(block.listItem ? { listItem: block.listItem } : {}),
+      ...(block.mainBlockIndex !== undefined
+        ? { mainBlockIndex: block.mainBlockIndex }
+        : {}),
       ...(block.reviewBlockStart
         ? { reviewBlockStart: block.reviewBlockStart }
         : {}),

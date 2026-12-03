@@ -10,7 +10,9 @@ import {
   DocxPackageError,
   readBoundedDocxPackage,
   resolveDocxImportLimits,
+  type BoundedDocxPackage,
 } from '../../internal/docxPackage';
+import { decodeXml } from '../../internal/packageParts';
 import {
   describeDocxSourceViolation,
   detectRasterType,
@@ -18,6 +20,12 @@ import {
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import type { DocxDiagnostic, DocxErrorDiagnostic } from '../../internal/types';
+import {
+  isWordElement,
+  parseXmlTree,
+  wordAttr,
+  xmlElements,
+} from '../../internal/xmlTree';
 
 // Raster types Word displays; the writer declares a content type for each.
 const WORD_RASTER_EXTENSIONS: ReadonlyMap<string, string> = new Map([
@@ -287,20 +295,83 @@ export const resolveDocxLinkUrl = (url: string): DocxLinkResolution => {
   };
 };
 
+const NON_REVIEW_DISALLOWED_ELEMENTS = new Set([
+  'del',
+  'delInstrText',
+  'delText',
+  'ins',
+  'moveFrom',
+  'moveFromRangeEnd',
+  'moveFromRangeStart',
+  'moveTo',
+  'moveToRangeEnd',
+  'moveToRangeStart',
+]);
+
+const STORY_PART_PATTERN =
+  /^word\/(?:document|header\d+|footer\d+|endnotes|footnotes|comments)\.xml$/i;
+
+const isToggleDisabled = (value: string | undefined): boolean =>
+  value === '0' ||
+  value?.toLowerCase() === 'false' ||
+  value?.toLowerCase() === 'off';
+
+const findNonReviewDisclosureLeak = (
+  pkg: BoundedDocxPackage
+): Readonly<{ detail: string; part: string }> | null => {
+  for (const [part, bytes] of pkg.entries) {
+    if (!STORY_PART_PATTERN.test(part) && part !== pkg.mainDocumentPart) {
+      continue;
+    }
+    let doc: ReturnType<typeof parseXmlTree>;
+
+    try {
+      doc = parseXmlTree(decodeXml(bytes));
+    } catch {
+      return { detail: 'a story XML part could not be parsed', part };
+    }
+    for (const el of xmlElements(doc)) {
+      if (!isWordElement(el, el.local)) continue;
+      if (
+        NON_REVIEW_DISALLOWED_ELEMENTS.has(el.local) ||
+        el.local.endsWith('Change')
+      ) {
+        return {
+          detail: `it contains tracked revision markup <w:${el.local}> in a non-review export`,
+          part,
+        };
+      }
+      if (
+        (el.local === 'vanish' || el.local === 'webHidden') &&
+        !isToggleDisabled(wordAttr(el, 'val'))
+      ) {
+        return {
+          detail: `it contains hidden text markup <w:${el.local}> in a non-review export`,
+          part,
+        };
+      }
+    }
+  }
+
+  return null;
+};
+
 /**
  * Check written output against the same passive vocabulary that admits a
- * retained source, so nothing unsafe leaves the exporter.
+ * retained source, and enforce non-review disclosure safety so no active,
+ * revision, or hidden-text content leaves the exporter unexpectedly.
  */
 export const checkDocxOutput = async (
   blob: Blob,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: Readonly<{ projection?: 'accepted' | 'proposed' | 'review' }>
 ): Promise<DocxErrorDiagnostic | null> => {
+  let pkg: BoundedDocxPackage;
   let violations: ReturnType<typeof findDocxSourceViolations>;
 
   try {
-    violations = findDocxSourceViolations(
-      await readBoundedDocxPackage(blob, OUTPUT_LIMITS, signal)
-    );
+    pkg = await readBoundedDocxPackage(blob, OUTPUT_LIMITS, signal);
+    violations = findDocxSourceViolations(pkg);
   } catch (error) {
     if (error instanceof DocxPackageError) return error.diagnostic;
 
@@ -308,14 +379,32 @@ export const checkDocxOutput = async (
   }
   const [violation] = violations;
 
-  return violation
-    ? Object.freeze({
+  if (violation) {
+    return Object.freeze({
+      code: 'invalid-package' as const,
+      message: `The generated DOCX was withheld because ${describeDocxSourceViolation(
+        violation
+      )}.`,
+      part: violation.part,
+      severity: 'error' as const,
+    });
+  }
+
+  if (
+    options?.projection === 'accepted' ||
+    options?.projection === 'proposed'
+  ) {
+    const leak = findNonReviewDisclosureLeak(pkg);
+
+    if (leak) {
+      return Object.freeze({
         code: 'invalid-package' as const,
-        message: `The generated DOCX was withheld because ${describeDocxSourceViolation(
-          violation
-        )}.`,
-        part: violation.part,
+        message: `The generated DOCX was withheld because ${leak.detail}.`,
+        part: leak.part,
         severity: 'error' as const,
-      })
-    : null;
+      });
+    }
+  }
+
+  return null;
 };

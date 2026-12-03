@@ -28,6 +28,7 @@ import {
 import { toDocxComments } from '../src/docx/export/lib/docxComments';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
 import { renderLatexToOmml } from '../src/docx/export/lib/mathOmml';
+import { checkDocxOutput } from '../src/docx/export/lib/outputSafety';
 import { fromDocxComments } from '../src/docx/import/lib/docxComments';
 import { importDocx } from '../src/docx/import/lib/importDocx';
 import {
@@ -7545,9 +7546,537 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         ])
       );
     }
+
+    // 50-56. Atomic M-to-N OOXML envelope patching, twin alignment, per-ID/transitive GC,
+    // final-package review fingerprints, Strict fallback, disclosure safety, and layout overrides.
+    {
+      const dec = new TextDecoder();
+      const enc = new TextEncoder();
+      const W_NS =
+        'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const R_NS =
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+      const readPart = (
+        pkg: Awaited<ReturnType<typeof readBoundedDocxPackage>>,
+        name: string
+      ) => {
+        const bytes = pkg.entries.get(name);
+
+        return bytes ? dec.decode(bytes) : null;
+      };
+      const readEntryText = (
+        map: ReadonlyMap<string, Uint8Array>,
+        name: string
+      ) => dec.decode(map.get(name) ?? new Uint8Array());
+
+      const seedBase = async () => {
+        const seeded = await exportDocx(
+          createEditor({
+            initialValue: [{ children: [{ text: 'SEED' }], type: 'paragraph' }],
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'proposed' }
+        );
+
+        if (!seeded.ok) throw new Error('Case 50 seed export failed');
+        const pkg = await readBoundedDocxPackage(
+          seeded.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
+        );
+
+        return new Map(pkg.entries);
+      };
+
+      // 50 & 52: Multi-section styled contract + in-place <w:p> patch + CT_Numbering order + per-ID endnotes + transitive chart GC.
+      {
+        const entries = await seedBase();
+        const replaceEntry = (name: string, fn: (xml: string) => string) => {
+          entries.set(name, enc.encode(fn(readEntryText(entries, name))));
+        };
+
+        replaceEntry('word/theme/theme1.xml', (xml) =>
+          xml.replace(/val="[0-9A-F]{6}"/i, 'val="2468AC"')
+        );
+        replaceEntry('word/styles.xml', (xml) =>
+          xml.replace(
+            '</w:styles>',
+            '<w:style w:type="paragraph" w:styleId="ClauseStyle"><w:name w:val="ClauseStyle"/></w:style></w:styles>'
+          )
+        );
+        replaceEntry('word/numbering.xml', (xml) =>
+          xml.replace(
+            '</w:numbering>',
+            '<w:abstractNum w:abstractNumId="9"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num></w:numbering>'
+          )
+        );
+        entries.set(
+          'word/header1.xml',
+          enc.encode(
+            `<w:hdr xmlns:w="${W_NS}"><w:p><w:r><w:t>Sec1Hdr</w:t></w:r></w:p></w:hdr>`
+          )
+        );
+        entries.set(
+          'word/header2.xml',
+          enc.encode(
+            `<w:hdr xmlns:w="${W_NS}"><w:p><w:r><w:t>Sec2Hdr</w:t></w:r></w:p></w:hdr>`
+          )
+        );
+        entries.set(
+          'word/charts/chart1.xml',
+          enc.encode(
+            '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea/></c:chart></c:chartSpace>'
+          )
+        );
+        entries.set(
+          'word/charts/chart2.xml',
+          enc.encode(
+            '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea/></c:chart></c:chartSpace>'
+          )
+        );
+        entries.set(
+          'word/endnotes.xml',
+          enc.encode(
+            `<w:endnotes xmlns:w="${W_NS}"><w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:r><w:t>AliveEndnote</w:t></w:r></w:p></w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>DeadEndnote</w:t></w:r></w:p></w:endnote></w:endnotes>`
+          )
+        );
+        replaceEntry('word/_rels/document.xml.rels', (xml) =>
+          xml.replace(
+            '</Relationships>',
+            `<Relationship Id="rIdH1" Type="${R_NS}/header" Target="header1.xml"/><Relationship Id="rIdH2" Type="${R_NS}/header" Target="header2.xml"/><Relationship Id="rIdC1" Type="${R_NS}/chart" Target="charts/chart1.xml"/><Relationship Id="rIdC2" Type="${R_NS}/chart" Target="charts/chart2.xml"/><Relationship Id="rIdEN" Type="${R_NS}/endnotes" Target="endnotes.xml"/></Relationships>`
+          )
+        );
+        replaceEntry('[Content_Types].xml', (xml) =>
+          xml.replace(
+            '</Types>',
+            '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/><Override PartName="/word/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/><Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/></Types>'
+          )
+        );
+        const makeChartPara = (label: string, relId: string, docPrId: number) =>
+          `<w:p><w:r><w:t>${label}</w:t></w:r><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><wp:inline><wp:extent cx="9525" cy="9525"/><wp:docPr id="${docPrId}" name="${label}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${relId}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+
+        replaceEntry('word/document.xml', (xml) =>
+          xml
+            .replace(
+              '<w:sectPr>',
+              '<w:sectPr><w:headerReference w:type="default" r:id="rIdH2"/>'
+            )
+            .replace(
+              /<w:p>[\s\S]*?<\/w:p>/,
+              `<w:p><w:pPr><w:pStyle w:val="ClauseStyle"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="9"/></w:numPr></w:pPr><w:r><w:t>Before typo fix</w:t></w:r></w:p>` +
+                `<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr><w:r><w:t>Keep note</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>${makeChartPara(
+                  'KeepChart',
+                  'rIdC1',
+                  20
+                )}${makeChartPara(
+                  'DropChart',
+                  'rIdC2',
+                  21
+                )}<w:p><w:r><w:t>Drop note</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p>`
+            )
+        );
+
+        const imp = await importDocx(await writeDocxPackage(entries), {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) {
+          throw new Error(
+            `Case 50 import failed: ${JSON.stringify(imp.diagnostics)}`
+          );
+        }
+        const nextChildren = [
+          {
+            ...(imp.document.children[0] as Record<string, unknown>),
+            children: [{ text: 'After typo fix' }],
+          },
+          imp.document.children[1],
+          imp.document.children[2],
+          {
+            children: [{ text: 'New list item' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ];
+        const exp = await exportDocx(
+          createEditor({
+            initialValue: { ...imp.document, children: nextChildren as never },
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'review', source: imp.source }
+        );
+
+        imp.source.dispose();
+        if (!exp.ok) {
+          throw new Error(
+            `Case 50 export failed: ${JSON.stringify(exp.diagnostics)}`
+          );
+        }
+        const outPkg = await readBoundedDocxPackage(
+          exp.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
+        );
+        const docXml = readPart(outPkg, 'word/document.xml') ?? '';
+        const numXml = readPart(outPkg, 'word/numbering.xml') ?? '';
+        const enXml = readPart(outPkg, 'word/endnotes.xml') ?? '';
+        const ctXml = readPart(outPkg, '[Content_Types].xml') ?? '';
+
+        const failedChecks = Object.entries({
+          afterText: docXml.includes('After typo fix'),
+          aliveEndnote: enXml.includes('AliveEndnote'),
+          chart1: outPkg.entries.has('word/charts/chart1.xml'),
+          chart2CtGone: !ctXml.includes('/word/charts/chart2.xml'),
+          chart2Gone: !outPkg.entries.has('word/charts/chart2.xml'),
+          clauseStyle: docXml.includes('ClauseStyle'),
+          deadEndnoteGone: !enXml.includes('DeadEndnote'),
+          hdr1: Boolean(
+            readPart(outPkg, 'word/header1.xml')?.includes('Sec1Hdr')
+          ),
+          hdr2: Boolean(
+            readPart(outPkg, 'word/header2.xml')?.includes('Sec2Hdr')
+          ),
+          numId9: docXml.includes('<w:numId w:val="9"/>'),
+          numId10: numXml.includes('w:numId="10"'),
+          numOrder:
+            numXml.lastIndexOf('<w:abstractNum ') < numXml.indexOf('<w:num '),
+          theme: Boolean(
+            readPart(outPkg, 'word/theme/theme1.xml')?.includes('2468AC')
+          ),
+        })
+          .filter(([, ok]) => !ok)
+          .map(([name]) => name);
+
+        if (failedChecks.length > 0) {
+          throw new Error(
+            `Case 50/52 failed checks: ${failedChecks.join(', ')}`
+          );
+        }
+      }
+
+      // 51: Equal-twin deletion keeps the surviving twin by element ID.
+      {
+        const entries = await seedBase();
+        const doc = readEntryText(entries, 'word/document.xml').replace(
+          /<w:p>[\s\S]*?<\/w:p>/,
+          '<w:p><w:bookmarkStart w:id="5" w:name="TwinA"/><w:r><w:t>Duplicate</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p>' +
+            '<w:p><w:bookmarkStart w:id="6" w:name="TwinB"/><w:r><w:t>Duplicate</w:t></w:r><w:bookmarkEnd w:id="6"/></w:p>'
+        );
+
+        entries.set('word/document.xml', enc.encode(doc));
+        const imp = await importDocx(await writeDocxPackage(entries), {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) throw new Error('Case 51 import failed');
+        const exp = await exportDocx(
+          createEditor({
+            initialValue: {
+              ...imp.document,
+              children: imp.document.children.slice(1),
+            },
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'review', source: imp.source }
+        );
+
+        imp.source.dispose();
+        if (!exp.ok) throw new Error('Case 51 export failed');
+        const outDoc =
+          readPart(
+            await readBoundedDocxPackage(exp.blob, DEFAULT_DOCX_IMPORT_LIMITS),
+            'word/document.xml'
+          ) ?? '';
+
+        if (outDoc.includes('TwinA') || !outDoc.includes('TwinB')) {
+          throw new Error('Case 51 equal-twin ID alignment failed');
+        }
+      }
+
+      // 53: Final-package customXml/item1.xml fingerprints pass strict re-import after editing a retained review file.
+      {
+        const ed = createEditor({
+          initialValue: [
+            { children: [{ text: 'Clause A' }], type: 'paragraph' },
+            { children: [{ text: 'Clause B' }], type: 'paragraph' },
+          ],
+          plugins: [...REVIEW_PLUGINS],
+          userId: 'elena',
+        });
+
+        createEditorView(ed, {
+          authored: { intent: 'propose' },
+        }).update.text.insert(' revised', { at: { offset: 8, path: [1, 0] } });
+        const initial = await exportDocx(ed, { projection: 'review' });
+
+        if (!initial.ok) throw new Error('Case 53 initial export failed');
+        const imp = await importDocx(initial.blob, {
+          lossPolicy: 'reject',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) throw new Error('Case 53 import failed');
+        const ed2 = createEditor({
+          initialValue: imp.document,
+          plugins: [...REVIEW_PLUGINS],
+        });
+
+        ed2.update.text.insert(' updated', { at: { offset: 8, path: [0, 0] } });
+        const edited = await exportDocx(ed2, {
+          projection: 'review',
+          source: imp.source,
+        });
+
+        imp.source.dispose();
+        if (!edited.ok) throw new Error('Case 53 edited export failed');
+        const reopened = await importDocx(edited.blob, {
+          lossPolicy: 'reject',
+          plugins: [...REVIEW_PLUGINS],
+        });
+
+        if (!reopened.ok) {
+          throw new Error(
+            `Case 53 strict re-import failed (stale fingerprint?): ${JSON.stringify(reopened.diagnostics)}`
+          );
+        }
+      }
+
+      // 54: Strict OOXML source reuses exact bytes unchanged and regenerates cleanly to Transitional on edit.
+      {
+        const strictEntries = await seedBase();
+        const strictWord = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+
+        strictEntries.set(
+          'word/document.xml',
+          enc.encode(
+            readEntryText(strictEntries, 'word/document.xml').replaceAll(
+              W_NS,
+              strictWord
+            )
+          )
+        );
+        const strictBlob = await writeDocxPackage(strictEntries);
+        const imp = await importDocx(strictBlob, {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) {
+          throw new Error('Case 54 Strict import failed');
+        }
+        const exact = await exportDocx(
+          createEditor({
+            initialValue: imp.document,
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'review', source: imp.source }
+        );
+
+        if (!exact.ok) throw new Error('Case 54 exact export failed');
+        const edited = await exportDocx(
+          createEditor({
+            initialValue: [
+              { children: [{ text: 'Strict edited' }], type: 'paragraph' },
+            ],
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'review', source: imp.source }
+        );
+
+        imp.source.dispose();
+        if (!edited.ok) throw new Error('Case 54 edited export failed');
+        const editedDoc =
+          readPart(
+            await readBoundedDocxPackage(
+              edited.blob,
+              DEFAULT_DOCX_IMPORT_LIMITS
+            ),
+            'word/document.xml'
+          ) ?? '';
+
+        if (editedDoc.includes(strictWord) || !editedDoc.includes(W_NS)) {
+          throw new Error(
+            'Case 54 Strict edit did not regenerate cleanly to Transitional'
+          );
+        }
+      }
+
+      // 55: Non-review disclosure safety strips w:vanish, w:del, and header revisions, and checkDocxOutput rejects leaks.
+      {
+        const entries = await seedBase();
+
+        entries.set(
+          'word/header1.xml',
+          enc.encode(
+            `<w:hdr xmlns:w="${W_NS}"><w:p><w:del w:id="4" w:author="Ada" w:date="2026-12-03T00:00:00Z"><w:r><w:delText>LEAK_HDR</w:delText></w:r></w:del><w:r><w:t>SafeHdr</w:t></w:r></w:p></w:hdr>`
+          )
+        );
+        entries.set(
+          'word/_rels/document.xml.rels',
+          enc.encode(
+            readEntryText(entries, 'word/_rels/document.xml.rels').replace(
+              '</Relationships>',
+              `<Relationship Id="rIdH" Type="${R_NS}/header" Target="header1.xml"/></Relationships>`
+            )
+          )
+        );
+        entries.set(
+          '[Content_Types].xml',
+          enc.encode(
+            readEntryText(entries, '[Content_Types].xml').replace(
+              '</Types>',
+              '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>'
+            )
+          )
+        );
+        entries.set(
+          'word/document.xml',
+          enc.encode(
+            readEntryText(entries, 'word/document.xml')
+              .replace(
+                /<w:p>[\s\S]*?<\/w:p>/,
+                '<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>LEAK_VANISH</w:t></w:r><w:r><w:t>Clean</w:t></w:r></w:p>'
+              )
+              .replace(
+                '<w:sectPr>',
+                '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/>'
+              )
+          )
+        );
+        const rawBlob = await writeDocxPackage(entries);
+        const leakCheck = await checkDocxOutput(rawBlob, undefined, {
+          projection: 'proposed',
+        });
+
+        if (!leakCheck) {
+          throw new Error(
+            'Case 55 checkDocxOutput failed to reject w:vanish/w:del in proposed mode'
+          );
+        }
+        const imp = await importDocx(rawBlob, {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) throw new Error('Case 55 import failed');
+        const cleanExp = await exportDocx(
+          createEditor({
+            initialValue: imp.document,
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          { projection: 'proposed', source: imp.source }
+        );
+
+        imp.source.dispose();
+        if (!cleanExp.ok) {
+          throw new Error(
+            `Case 55 clean proposed export failed: ${JSON.stringify(cleanExp.diagnostics)}`
+          );
+        }
+        const outPkg = await readBoundedDocxPackage(
+          cleanExp.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
+        );
+
+        if (
+          readPart(outPkg, 'word/document.xml')?.includes('LEAK_VANISH') ||
+          readPart(outPkg, 'word/header1.xml')?.includes('LEAK_HDR')
+        ) {
+          throw new Error(
+            'Case 55 leaked hidden or deleted text under proposed projection'
+          );
+        }
+      }
+
+      // 56: Explicit pageSize, margins, orientation, and pageNumber patch preserved sections.
+      {
+        const entries = await seedBase();
+
+        entries.set(
+          'word/header1.xml',
+          enc.encode(
+            `<w:hdr xmlns:w="${W_NS}"><w:p><w:r><w:t>KeepHdr</w:t></w:r></w:p></w:hdr>`
+          )
+        );
+        entries.set(
+          'word/_rels/document.xml.rels',
+          enc.encode(
+            readEntryText(entries, 'word/_rels/document.xml.rels').replace(
+              '</Relationships>',
+              `<Relationship Id="rIdH" Type="${R_NS}/header" Target="header1.xml"/></Relationships>`
+            )
+          )
+        );
+        entries.set(
+          '[Content_Types].xml',
+          enc.encode(
+            readEntryText(entries, '[Content_Types].xml').replace(
+              '</Types>',
+              '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>'
+            )
+          )
+        );
+        entries.set(
+          'word/document.xml',
+          enc.encode(
+            readEntryText(entries, 'word/document.xml').replace(
+              '<w:sectPr>',
+              '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/>'
+            )
+          )
+        );
+        const imp = await importDocx(await writeDocxPackage(entries), {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imp.ok || !imp.source) throw new Error('Case 56 import failed');
+        const exp = await exportDocx(
+          createEditor({
+            initialValue: imp.document,
+            plugins: [...REVIEW_PLUGINS],
+          }),
+          {
+            margins: { bottom: 720, left: 720, right: 720, top: 720 },
+            orientation: 'landscape',
+            pageNumber: true,
+            pageSize: { height: 15_840, width: 12_240 },
+            projection: 'review',
+            source: imp.source,
+          }
+        );
+
+        imp.source.dispose();
+        if (!exp.ok) throw new Error('Case 56 layout override export failed');
+        const outPkg = await readBoundedDocxPackage(
+          exp.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
+        );
+        const outDoc = readPart(outPkg, 'word/document.xml') ?? '';
+
+        if (
+          !outDoc.includes('w:orient="landscape"') ||
+          !outDoc.includes('w:left="720"') ||
+          !outDoc.includes('footerReference') ||
+          !readPart(outPkg, 'word/header1.xml')?.includes('KeepHdr')
+        ) {
+          throw new Error(
+            'Case 56 layout override on preserved section failed'
+          );
+        }
+      }
+    }
   }
 
-  return cases.length + 49;
+  return cases.length + 56;
 };
 
 const main = async () => {

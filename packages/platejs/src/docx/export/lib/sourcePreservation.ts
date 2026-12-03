@@ -1,9 +1,11 @@
+import type { EditorDocumentValue } from '../../../core';
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
   DocxPackageError,
   readBoundedDocxPackage,
   readRawZipEntries,
   writeDocxPackage,
+  type BoundedDocxPackage,
 } from '../../internal/docxPackage';
 import {
   contentTypeFor,
@@ -20,7 +22,7 @@ import {
   docxRootPartOnEdit,
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
-import type { DocxDiagnostic } from '../../internal/types';
+import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import {
   parseXmlTree,
   serializeXmlTree,
@@ -39,8 +41,14 @@ import {
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
-import { FOOTER_FILE_NAME } from './ooxmlBuilder';
+import type { CompiledDocxDocument } from './compileAst';
+import {
+  buildFinalReviewPartEntries,
+  FOOTER_FILE_NAME,
+  type BuiltOoxmlPackage,
+} from './ooxmlBuilder';
 import { OUTPUT_LIMITS } from './outputSafety';
+import { tryPatchDocxEnvelope } from './sourceEnvelopePatcher';
 
 const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -474,10 +482,25 @@ const yieldFooterNameToSource = (
   generatedEntries.set(`word/${to}`, value);
 };
 
+export type PreserveDocxSourceOptions = Readonly<{
+  built?: BuiltOoxmlPackage;
+  compiled?: CompiledDocxDocument;
+  currentComments?: readonly DocxComment[];
+  currentDocument?: EditorDocumentValue;
+  hasCommentsOption?: boolean;
+  hasMarginsOption?: boolean;
+  hasPageNumberOption?: boolean;
+  hasPageSizeOrOrientationOption?: boolean;
+  hasStyleOverride?: boolean;
+  projection?: 'accepted' | 'proposed' | 'review';
+  sourcePackage?: BoundedDocxPackage;
+}>;
+
 export const preserveDocxSource = async (
   generated: Blob | ReadonlyMap<string, Uint8Array>,
   source: DocxSourceLease,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: PreserveDocxSourceOptions
 ): Promise<
   Readonly<{ blob: Blob; diagnostics: readonly DocxDiagnostic[] }>
 > => {
@@ -487,12 +510,140 @@ export const preserveDocxSource = async (
       ? generated
       : writeDocxPackage(generated, { signal });
   const [sourcePackage, generatedEntries] = await Promise.all([
-    readBoundedDocxPackage(source.blob, source.limits, signal),
+    options?.sourcePackage
+      ? Promise.resolve(options.sourcePackage)
+      : readBoundedDocxPackage(source.blob, source.limits, signal),
     generated instanceof Blob
       ? readRawZipEntries(generated, signal)
       : Promise.resolve(new Map(generated)),
   ]);
   throwIfDocxAborted(signal);
+
+  if (
+    options?.built &&
+    options.compiled &&
+    options.currentDocument &&
+    options.projection &&
+    !options.hasStyleOverride
+  ) {
+    const patched = tryPatchDocxEnvelope(source, {
+      built: options.built,
+      compiled: options.compiled,
+      currentComments: options.currentComments ?? [],
+      currentDocument: options.currentDocument,
+      hasCommentsOption: options.hasCommentsOption ?? false,
+      hasMarginsOption: options.hasMarginsOption ?? false,
+      hasPageNumberOption: options.hasPageNumberOption ?? false,
+      hasPageSizeOrOrientationOption:
+        options.hasPageSizeOrOrientationOption ?? false,
+      projection: options.projection,
+      sourcePackage,
+    });
+
+    if (patched) {
+      throwIfDocxAborted(signal);
+      const patchedBlob = await writeDocxPackage(patched.entries, { signal });
+
+      throwIfDocxAborted(signal);
+      try {
+        await readBoundedDocxPackage(patchedBlob, OUTPUT_LIMITS, signal);
+        throwIfDocxAborted(signal);
+
+        return Object.freeze({
+          blob: patchedBlob,
+          diagnostics: patched.diagnostics,
+        });
+      } catch (error) {
+        if (signal?.aborted) throwIfDocxAborted(signal);
+        if (!(error instanceof DocxPackageError)) throw error;
+      }
+    } else if (
+      options.compiled.reviewBindings.length > 0 ||
+      options.compiled.reviewRecords !== undefined
+    ) {
+      // Envelope patching declined while skipReviewPart was set; restore generated review part before legacy overlay.
+      const restored = buildFinalReviewPartEntries(
+        generatedEntries,
+        'word/document.xml',
+        options.compiled.reviewBindings,
+        options.compiled.reviewRecords
+      );
+
+      if (restored) {
+        generatedEntries.set(
+          'customXml/item1.xml',
+          encodeXml(restored.itemXml)
+        );
+        generatedEntries.set(
+          'customXml/itemProps1.xml',
+          encodeXml(restored.itemPropsXml)
+        );
+        generatedEntries.set(
+          'customXml/_rels/item1.xml.rels',
+          encodeXml(restored.itemRelsXml)
+        );
+        const relsBytes = generatedEntries.get('word/_rels/document.xml.rels');
+
+        if (relsBytes) {
+          const relsDoc = parseXmlTree(decodeXml(relsBytes));
+          const hasReviewRel = xmlElements(relsDoc).some(
+            (el) =>
+              el.local === 'Relationship' &&
+              xmlGetAttribute(el, 'Target') === '../customXml/item1.xml'
+          );
+
+          if (!hasReviewRel) {
+            xmlAppendChild(
+              relsDoc.root,
+              xmlCreateElement(
+                'Relationship',
+                relsDoc.root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
+                [
+                  xmlAttr('Id', nextRelationshipId(relsDoc, 'rIdReview')),
+                  xmlAttr(
+                    'Type',
+                    `${OFFICE_RELATIONSHIPS_NAMESPACE}/customXml`
+                  ),
+                  xmlAttr('Target', '../customXml/item1.xml'),
+                ]
+              )
+            );
+            generatedEntries.set(
+              'word/_rels/document.xml.rels',
+              encodeXml(serializeXmlTree(relsDoc, true))
+            );
+          }
+        }
+        const ctBytes = generatedEntries.get('[Content_Types].xml');
+
+        if (ctBytes) {
+          const ctDoc = parseXmlTree(decodeXml(ctBytes));
+          const hasOverride = xmlElements(ctDoc).some(
+            (el) =>
+              el.local === 'Override' &&
+              xmlGetAttribute(el, 'PartName') === '/customXml/itemProps1.xml'
+          );
+
+          if (!hasOverride) {
+            xmlAppendChild(
+              ctDoc.root,
+              xmlCreateElement('Override', ctDoc.root.uri, [
+                xmlAttr('PartName', '/customXml/itemProps1.xml'),
+                xmlAttr(
+                  'ContentType',
+                  'application/vnd.openxmlformats-officedocument.customXmlProperties+xml'
+                ),
+              ])
+            );
+            generatedEntries.set(
+              '[Content_Types].xml',
+              encodeXml(serializeXmlTree(ctDoc, true))
+            );
+          }
+        }
+      }
+    }
+  }
   yieldFooterNameToSource(sourcePackage.entries, generatedEntries);
   throwIfDocxAborted(signal);
   const sourceContentTypesSource = sourcePackage.entries.get(

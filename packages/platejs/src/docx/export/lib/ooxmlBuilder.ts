@@ -392,7 +392,7 @@ type NumberingOverride = Readonly<{
 }>;
 
 class DocxNumberingRegistry {
-  private lastId = 0;
+  private lastId: number;
   private readonly objects: NumberingObject[] = [];
   private readonly overrides: NumberingOverride[] = [];
   private readonly plateLists = new Map<string, PlateListNumbering>();
@@ -401,6 +401,10 @@ class DocxNumberingRegistry {
     PlateListNumbering
   >();
   private readonly taskIds = new Map<boolean, number>();
+
+  constructor(initialId = 0) {
+    this.lastId = initialId;
+  }
 
   private createSimple(
     type: 'ol' | 'ul',
@@ -663,12 +667,6 @@ const sortRunProps = (slots: RunPropSlot[]): XmlRaw[] =>
     )
     .map((slot) => slot.xml);
 
-const revisionAttrs = ({ at, author, id }: DocxRevision) => ({
-  'w:author': author,
-  ...(at > 0 ? { 'w:date': new Date(at).toISOString() } : {}),
-  'w:id': id,
-});
-
 type RelationshipEntry = Readonly<{
   id: string;
   target: string;
@@ -700,15 +698,33 @@ type TableRowSpanState = {
   rowSpan: number;
 };
 
+export type BuildOoxmlIdSeeds = Readonly<{
+  abstractNumId?: number;
+  bookmarkId?: number;
+  docPrId?: number;
+  mediaPaths?: ReadonlySet<string>;
+  numId?: number;
+  relIdOffset?: number;
+  revisionId?: number;
+}>;
+
 export type BuildOoxmlOptions = Readonly<{
   fontFamily?: string;
+  idSeeds?: BuildOoxmlIdSeeds;
   margins?: Margins;
   orientation?: 'landscape' | 'portrait';
   pageNumber?: boolean;
   pageSize?: PageSize;
   signal?: AbortSignal;
+  skipReviewPart?: boolean;
   styles?: DocxExportStyles;
   title?: string;
+}>;
+
+export type BuiltOoxmlPackage = Readonly<{
+  bodyChildMainBlockIndices: ReadonlyArray<number | null>;
+  entries: Map<string, Uint8Array>;
+  nextBookmarkId: number;
 }>;
 
 const buildFontTableXml = (customFonts: readonly FontEntry[]): string => {
@@ -965,14 +981,20 @@ const buildFooterPageNumberXml = (): string =>
 const xmlTextEncoder = new TextEncoder();
 
 /**
- * Emit a complete map of OOXML package entries directly from a
- * `CompiledDocxDocument` using `xmlWriter.ts`.
+ * Emit OOXML package entries plus top-level body block provenance indices for
+ * source-aware envelope patching.
  */
-export const buildOoxmlEntries = (
+export const buildOoxmlPackage = (
   compiled: CompiledDocxDocument,
   options: BuildOoxmlOptions
-): Map<string, Uint8Array> => {
-  const { signal, styles } = options;
+): BuiltOoxmlPackage => {
+  const { idSeeds, signal, styles } = options;
+  const revisionIdOffset = idSeeds?.revisionId ?? 0;
+  const revisionAttrs = ({ at, author, id }: DocxRevision) => ({
+    'w:author': author,
+    ...(at > 0 ? { 'w:date': new Date(at).toISOString() } : {}),
+    'w:id': id + revisionIdOffset,
+  });
 
   throwIfDocxAborted(signal);
 
@@ -1032,16 +1054,21 @@ export const buildOoxmlEntries = (
       : DEFAULT_BODY_FONT_SIZE_HALF_PT;
 
   const wordStyles = new WordStyles(styles, registerFont);
-  const numbering = new DocxNumberingRegistry();
+  const numbering = new DocxNumberingRegistry(
+    Math.max(0, idSeeds?.abstractNumId ?? 0, idSeeds?.numId ?? 0)
+  );
 
   // Pre-register heading/summary bookmarks so forward TOC links resolve.
+  let nextBookmarkId =
+    idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0;
   const bookmarks = new Map<string, Readonly<{ id: number; name: string }>>();
   const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
     for (const block of blocks) {
       if (block.kind === 'paragraph' && block.bookmark) {
         if (!bookmarks.has(block.bookmark)) {
-          const id = bookmarks.size;
+          const id = nextBookmarkId;
 
+          nextBookmarkId += 1;
           bookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
@@ -1058,14 +1085,13 @@ export const buildOoxmlEntries = (
 
   registerBookmarks(compiled.blocks);
 
-  let nextReviewBookmarkId = bookmarks.size;
   const reviewBookmarkIds = new Map<string, number>();
   const getReviewBookmarkId = (name: string): number => {
     let id = reviewBookmarkIds.get(name);
 
     if (id === undefined) {
-      id = nextReviewBookmarkId;
-      nextReviewBookmarkId += 1;
+      id = nextBookmarkId;
+      nextBookmarkId += 1;
       reviewBookmarkIds.set(name, id);
     }
 
@@ -1081,7 +1107,7 @@ export const buildOoxmlEntries = (
     { id: 'rId5', target: 'fontTable.xml', type: NS.fontTable },
     { id: 'rId6', target: 'theme/theme1.xml', type: NS.themes },
   ];
-  let nextDocRelId = 7;
+  let nextDocRelId = Math.max(7, (idSeeds?.relIdOffset ?? 6) + 1);
   const commentRels: RelationshipEntry[] = [];
   let nextCommentRelId = 1;
   const footnoteRels: RelationshipEntry[] = [];
@@ -1130,13 +1156,20 @@ export const buildOoxmlEntries = (
 
   // Embedded media files
   const mediaFiles = new Map<string, Uint8Array>();
-  let nextMediaId = 0;
+  let nextMediaId = idSeeds?.docPrId ?? 0;
   const embedImage = (
     image: ResolvedDocxImage,
     relTarget: StoryRelTarget
   ): Readonly<{ fileName: string; id: number; relId: string }> => {
     nextMediaId += 1;
-    const fileName = `image-${nanoid()}.${image.extension}`;
+    let fileName = `image-${nanoid()}.${image.extension}`;
+
+    while (
+      idSeeds?.mediaPaths?.has(`word/media/${fileName}`.toLowerCase()) ||
+      mediaFiles.has(`word/media/${fileName}`)
+    ) {
+      fileName = `image-${nanoid()}.${image.extension}`;
+    }
 
     mediaFiles.set(`word/media/${fileName}`, image.bytes);
     const relId = addRel(relTarget, NS.images, `media/${fileName}`, 'Internal');
@@ -2773,11 +2806,13 @@ export const buildOoxmlEntries = (
 
   const buildBlocksXml = (
     blocks: readonly CompiledBlock[],
-    scope: ScopeContext
+    scope: ScopeContext,
+    onEmitted?: (block: CompiledBlock, count: number) => void
   ): XmlRaw[] => {
     const out: XmlRaw[] = [];
 
     for (const block of blocks) {
+      const beforeCount = out.length;
       const listPlacement = block.listItem
         ? numbering.allocate(block.listItem)
         : undefined;
@@ -3358,17 +3393,32 @@ export const buildOoxmlEntries = (
           break;
         }
       }
+      if (onEmitted) {
+        onEmitted(block, out.length - beforeCount);
+      }
     }
 
     return out;
   };
 
-  const bodyBlocksXml = buildBlocksXml(compiled.blocks, {
-    inQuote: false,
-    maximumWidth: availableDocumentSpace,
-    relTarget: 'document',
-  });
+  const bodyChildMainBlockIndices: Array<number | null> = [];
+  const bodyBlocksXml = buildBlocksXml(
+    compiled.blocks,
+    {
+      inQuote: false,
+      maximumWidth: availableDocumentSpace,
+      relTarget: 'document',
+    },
+    (block, count) => {
+      for (let i = 0; i < count; i += 1) {
+        bodyChildMainBlockIndices.push(block.mainBlockIndex ?? null);
+      }
+    }
+  );
   const bodyContent = bodyBlocksXml.length > 0 ? bodyBlocksXml : [el('w:p')];
+  if (bodyBlocksXml.length === 0) {
+    bodyChildMainBlockIndices.push(null);
+  }
 
   const sectPr = el('w:sectPr', undefined, [
     footerRelId
@@ -3789,8 +3839,8 @@ export const buildOoxmlEntries = (
   let reviewItemRelsXml: string | undefined;
 
   if (
-    compiled.reviewBindings.length > 0 ||
-    compiled.reviewRecords !== undefined
+    !options.skipReviewPart &&
+    (compiled.reviewBindings.length > 0 || compiled.reviewRecords !== undefined)
   ) {
     const documentRelsXmlForFp = buildRelationshipsXml(documentRels);
     const xmlDoc = parseXmlTree(documentXml);
@@ -4007,8 +4057,111 @@ export const buildOoxmlEntries = (
 
   throwIfDocxAborted(signal);
 
-  return entries;
+  return Object.freeze({
+    bodyChildMainBlockIndices: Object.freeze(bodyChildMainBlockIndices),
+    entries,
+    nextBookmarkId,
+  });
 };
+
+/**
+ * Compute and write `customXml/item1.xml` review fingerprints over the final
+ * merged OOXML package entries.
+ */
+export const buildFinalReviewPartEntries = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  mainDocumentPart: string,
+  reviewBindings: CompiledDocxDocument['reviewBindings'],
+  reviewRecords: CompiledDocxDocument['reviewRecords']
+): Readonly<{
+  itemPropsXml: string;
+  itemRelsXml: string;
+  itemXml: string;
+}> | null => {
+  if (reviewBindings.length === 0 && reviewRecords === undefined) return null;
+
+  const decoder = new TextDecoder();
+  const docBytes = entries.get(mainDocumentPart);
+
+  if (!docBytes) return null;
+
+  const xmlDoc = parseXmlTree(decoder.decode(docBytes));
+  const stylesBytes = entries.get('word/styles.xml');
+  const numberingBytes = entries.get('word/numbering.xml');
+  const relsBytes = entries.get('word/_rels/document.xml.rels');
+  const xmlStyles = stylesBytes
+    ? parseXmlTree(decoder.decode(stylesBytes))
+    : undefined;
+  const xmlNumbering = numberingBytes
+    ? parseXmlTree(decoder.decode(numberingBytes))
+    : undefined;
+  const xmlRels = relsBytes
+    ? parseXmlTree(decoder.decode(relsBytes))
+    : undefined;
+  const fingerprints = reviewBindingFingerprints(
+    reviewBindingBookmarks(
+      xmlDoc,
+      new Set(reviewBindings.map(({ name }) => name))
+    ),
+    reviewPackageKeys(
+      xmlDoc,
+      {
+        ...(xmlNumbering ? { numbering: xmlNumbering } : {}),
+        ...(xmlRels ? { relationships: xmlRels } : {}),
+        ...(xmlStyles ? { styles: xmlStyles } : {}),
+      },
+      (path) => entries.get(path)
+    )
+  );
+  const filteredBindings = reviewBindings.flatMap(({ name, nodes }) => {
+    const fingerprint = fingerprints.get(name);
+
+    return fingerprint === undefined ? [] : [{ fingerprint, name, nodes }];
+  });
+
+  if (filteredBindings.length === 0 && reviewRecords === undefined) {
+    return null;
+  }
+
+  const reviewPart: ReviewPart = {
+    bindings: filteredBindings,
+    ...(reviewRecords === undefined ? {} : { records: reviewRecords }),
+    version: 1,
+  };
+
+  return Object.freeze({
+    itemPropsXml: xmlDocument(
+      el(
+        'ds:datastoreItem',
+        { 'ds:itemID': REVIEW_ITEM_ID, 'xmlns:ds': NS.customXml },
+        [
+          el('ds:schemaRefs', undefined, [
+            el('ds:schemaRef', { 'ds:uri': REVIEW_PART_NAMESPACE }),
+          ]),
+        ]
+      )
+    ),
+    itemRelsXml: buildRelationshipsXml([
+      {
+        id: 'rId1',
+        target: 'itemProps1.xml',
+        type: `${NS.r}/customXmlProps`,
+      },
+    ]),
+    itemXml: xmlDocument(
+      el('review', { xmlns: REVIEW_PART_NAMESPACE }, JSON.stringify(reviewPart))
+    ),
+  });
+};
+
+/**
+ * Emit a complete map of OOXML package entries directly from a
+ * `CompiledDocxDocument` using `xmlWriter.ts`.
+ */
+export const buildOoxmlEntries = (
+  compiled: CompiledDocxDocument,
+  options: BuildOoxmlOptions
+): Map<string, Uint8Array> => buildOoxmlPackage(compiled, options).entries;
 
 /**
  * Emit a complete OOXML `.docx` Blob directly from a `CompiledDocxDocument`

@@ -39,6 +39,7 @@ import {
 } from '../../../lib/editor/withPlite';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { isDocxExportContentLoss } from '../../internal/diagnostics';
+import { readBoundedDocxPackage } from '../../internal/docxPackage';
 import {
   acquireDocxSource,
   docxSourceSchemaMatches,
@@ -59,6 +60,7 @@ import {
 import {
   buildOoxmlDocx,
   buildOoxmlEntries,
+  buildOoxmlPackage,
   toWordLevelRules,
   type Margins,
   type PageSize,
@@ -68,6 +70,7 @@ import {
   createReviewProjection,
   findTableReviewDiagnostics,
 } from './reviewProjection';
+import { computeDocxIdSeeds } from './sourceEnvelopePatcher';
 import { preserveDocxSource } from './sourcePreservation';
 import type {
   DocxCalloutVariantStyle,
@@ -703,6 +706,8 @@ type SyncDocxCaptureResult =
       result: DocxExportResult;
     }>
   | Readonly<{
+      capturedComments: readonly DocxComment[];
+      capturedDocument: EditorDocumentValue;
       diagnostics: DocxDiagnostic[];
       kind: 'render';
       lease?: DocxSourceLease;
@@ -796,6 +801,8 @@ const prepareSyncDocxExport = (
   ];
 
   return {
+    capturedComments: capture.comments,
+    capturedDocument: capture.document,
     diagnostics,
     kind: 'render',
     ...(sourceResolution.lease ? { lease: sourceResolution.lease } : {}),
@@ -959,7 +966,14 @@ export async function exportDocx(
     return prepared.result;
   }
 
-  const { diagnostics, lease, pending, stored } = prepared;
+  const {
+    capturedComments,
+    capturedDocument,
+    diagnostics,
+    lease,
+    pending,
+    stored,
+  } = prepared;
 
   try {
     const compiled = await resolveCompiledDocxDocument(pending, {
@@ -988,13 +1002,67 @@ export async function exportDocx(
       };
 
       if (lease) {
-        const entries = buildOoxmlEntries(compiled, ooxmlOptions);
+        const hasStyleOverride =
+          captured.styles !== undefined || captured.fontFamily !== undefined;
+        const canAttemptEnvelope = Boolean(
+          lease.envelope &&
+          !lease.envelope.isStrict &&
+          lease.envelope.bodyUnits.length > 0 &&
+          !hasStyleOverride
+        );
+
+        let preserved: Readonly<{
+          blob: Blob;
+          diagnostics: readonly DocxDiagnostic[];
+        }>;
+
+        if (canAttemptEnvelope && lease.envelope) {
+          const sourcePackage = await readBoundedDocxPackage(
+            lease.blob,
+            lease.limits,
+            captured.signal
+          );
+
+          throwIfDocxAborted(captured.signal);
+          const idSeeds = computeDocxIdSeeds(sourcePackage, lease.envelope);
+          const built = buildOoxmlPackage(compiled, {
+            ...ooxmlOptions,
+            idSeeds,
+            skipReviewPart: true,
+          });
+
+          throwIfDocxAborted(captured.signal);
+          preserved = await preserveDocxSource(
+            built.entries,
+            lease,
+            captured.signal,
+            {
+              built,
+              compiled,
+              currentComments: capturedComments,
+              currentDocument: capturedDocument,
+              hasCommentsOption,
+              hasMarginsOption: captured.margins !== undefined,
+              hasPageNumberOption: Boolean(captured.pageNumber),
+              hasPageSizeOrOrientationOption:
+                captured.pageSize !== undefined ||
+                captured.orientation !== undefined,
+              hasStyleOverride,
+              projection: captured.projection,
+              sourcePackage,
+            }
+          );
+        } else {
+          const entries = buildOoxmlEntries(compiled, ooxmlOptions);
+
+          throwIfDocxAborted(captured.signal);
+          preserved = await preserveDocxSource(entries, lease, captured.signal);
+        }
 
         throwIfDocxAborted(captured.signal);
         const { blob: preservedBlob, diagnostics: preservationDiagnostics } =
-          await preserveDocxSource(entries, lease, captured.signal);
+          preserved;
 
-        throwIfDocxAborted(captured.signal);
         blob = preservedBlob;
         diagnostics.push(...preservationDiagnostics);
       } else {
@@ -1006,7 +1074,9 @@ export async function exportDocx(
     }
 
     throwIfDocxAborted(captured.signal);
-    const outputFailure = await checkDocxOutput(blob, captured.signal);
+    const outputFailure = await checkDocxOutput(blob, captured.signal, {
+      projection: captured.projection,
+    });
 
     throwIfDocxAborted(captured.signal);
     if (outputFailure) {
