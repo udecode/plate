@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.20
+
+### Patch Changes
+
+- [`9ab5607`](https://github.com/udecode/plate/commit/9ab560723c5105609a0f971dfa850e4d805908f9) by [@zbeyens](https://github.com/zbeyens) – Add the `v53-to-v54` codemod (`plate codemod v53-to-v54`) to consolidate `@platejs/*` imports into `platejs/*`, rename v53 shell components, hooks, plugins, and literal element types, and clean up migrated `package.json` dependencies.
+
 ## 54.0.0-beta.19
 
 ## 54.0.0-beta.18

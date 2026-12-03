@@ -1,5 +1,19 @@
 # platejs
 
+## 54.0.0-beta.20
+
+### Patch Changes
+
+- [`0d86b26`](https://github.com/udecode/plate/commit/0d86b26e19a64e98b0a24824f863bd3d6f7730c7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add optional library-agnostic structured-block payloads (`blocks`, `EditorBlockToolSchema`, `EditorBlockToolAdapter`, `EditorReadBlock.data`) to `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, `registerEditorTools`, and `useEditorAgent` while preserving WebMCP `'suggest'` confinement and default-deny `allowRemoteMediaUrl` checks
+  - Allow Plate `definePlugin` schemas to declare typed `schema.records` sets and enforce `BaseLockPlugin` admission checks on locked document-scoped record mutations
+
+- [`b37a7d5`](https://github.com/udecode/plate/commit/b37a7d5d410b8c5110b6d0dad2ab743b03d13758) by [@zbeyens](https://github.com/zbeyens) – Wire Plate `editor.branch()` runtime cloning (preserving `userId`, plugin stores, dynamic runtime installs, and structural sharing), re-export `isEditorBranch()` and `EditorBranch*` types from `platejs`, and allow direct `createEditorAgent` edits on isolated document branches without pending-suggestion aborts.
+
+- [`4913782`](https://github.com/udecode/plate/commit/49137823e614c0ef02165eea0f61391e026d6820) by [@zbeyens](https://github.com/zbeyens) –
+  - Forward `schema.records` declarations from `definePlugin` into the compiled editor schema so plugins can register typed CRDT record sets with `defineRecordSet`.
+
 ## 54.0.0-beta.19
 
 ## 54.0.0-beta.18
