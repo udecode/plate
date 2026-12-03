@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.21
+
+### Patch Changes
+
+- [`3263784`](https://github.com/udecode/plate/commit/3263784e029063fd39f7d15e49599de290ebc638) by [@zbeyens](https://github.com/zbeyens) –
+  - Re-export Plite writable bidirectional lens APIs (`defineLens`, `defineRecordLens`, `composeLenses`, `EditorLensError`) and support `<EditorRoot lens>` and lens-confined `createEditorAgent` views
+
 ## 54.0.0-beta.20
 
 ### Patch Changes
