@@ -37,4 +37,17 @@ export const registryLib: Registry['items'] = [
     name: 'turn-into-block',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency Managed Workspace Policy parser, mode lattice, tag-only context ref parser, Unicode/Spotlighting sanitizer, egress URL guard, and local editor agent policy hook.',
+    files: [
+      {
+        path: 'lib/agent-policy-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'agent-policy',
+    type: 'registry:lib',
+  },
 ];

@@ -118,6 +118,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Agent composer skills, DLP & steer receipts',
       },
       {
+        id: 'agent-workspace-trust-kernel',
+        title: 'Agent workspace trust kernel & managed policy',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
@@ -308,6 +312,8 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     files: [
       '@lib/plate-pro/context-sources.ts',
       '@lib/plate-pro/context-expander.ts',
+      '@lib/plate-pro/agent-policy-engine.ts',
+      '@lib/plate-pro/workspace-policy-presets.ts',
       '@lib/plate-pro/README.md',
     ],
     infra: 'Browser + server route or Edge Worker',
@@ -712,7 +718,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

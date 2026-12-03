@@ -1,5 +1,5 @@
 {
-  "generation": "ba6fa390582f13628d1d47ffd3fbd2a5fe44cd9aed2bafcd4a07f36ddc2cc176",
+  "generation": "c62ec43414b82f1bafeaebcfddc8dfdbbc5e4482b83bb91197e47f1769993584",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7255,6 +7255,18 @@
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ]
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency Managed Workspace Policy parser, mode lattice, tag-only context ref parser, Unicode/Spotlighting sanitizer, egress URL guard, and local editor agent policy hook.",
+          "files": [
+            {
+              "path": "lib/agent-policy-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-policy",
+          "type": "registry:lib"
         },
         {
           "cssVars": {
@@ -19211,6 +19223,18 @@
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ]
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency Managed Workspace Policy parser, mode lattice, tag-only context ref parser, Unicode/Spotlighting sanitizer, egress URL guard, and local editor agent policy hook.",
+          "files": [
+            {
+              "path": "lib/agent-policy-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-policy",
+          "type": "registry:lib"
         },
         {
           "cssVars": {

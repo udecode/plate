@@ -7149,6 +7149,18 @@
       "type": "registry:lib"
     },
     {
+      "name": "agent-policy",
+      "description": "Zero-dependency Managed Workspace Policy parser, mode lattice, tag-only context ref parser, Unicode/Spotlighting sanitizer, egress URL guard, and local editor agent policy hook.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/agent-policy-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
       "name": "highlight-style",
       "files": [],
       "cssVars": {
