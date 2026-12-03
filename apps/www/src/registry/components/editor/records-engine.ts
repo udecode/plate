@@ -1588,9 +1588,9 @@ function matchesCriteria(
     return cs <= spec.decimalValue;
   }
   if (typeof candidate === 'string' && spec.decimalValue === null) {
-    const cmp = candidate
-      .toLowerCase()
-      .localeCompare(spec.rawRhs.toLowerCase());
+    const aLower = candidate.toLowerCase();
+    const bLower = spec.rawRhs.toLowerCase();
+    const cmp = aLower < bLower ? -1 : aLower > bLower ? 1 : 0;
     if (spec.op === '>') return cmp > 0;
     if (spec.op === '>=') return cmp >= 0;
     if (spec.op === '<') return cmp < 0;
@@ -6901,7 +6901,11 @@ export function evaluateWorkbook(
 
     const globalKey = `${sheet.id}:${cell.ref}`;
     if (visiting.has(globalKey)) {
-      cycleRefs.add(globalKey);
+      let inCycle = false;
+      for (const vKey of visiting) {
+        if (vKey === globalKey) inCycle = true;
+        if (inCycle) cycleRefs.add(vKey);
+      }
       return {
         col: cell.col,
         colSpan: cell.colSpan,
@@ -6990,7 +6994,12 @@ export function evaluateWorkbook(
         { ...options?.limits, maxSteps: remainingSteps }
       );
       workCount += evalRes.steps;
-      if (workCount > maxSteps) budgetExceeded = true;
+      if (
+        workCount > maxSteps ||
+        (isFormulaError(evalRes.value) && evalRes.value.error === '#BUDGET!')
+      ) {
+        budgetExceeded = true;
+      }
       evalValue = evalRes.value;
     }
 
@@ -7084,14 +7093,26 @@ export function evaluateWorkbook(
                 } else if (
                   dep.kind === 'sheet' &&
                   dep.sheet &&
-                  dep.refKind === 'cell'
+                  dep.refKind === 'ref'
                 ) {
+                  const normSheet = dep.sheet.trim().toLowerCase();
                   targetSheet =
-                    sheetByKey.get(dep.sheet) ??
-                    sheetByKey.get(dep.sheet.toLowerCase());
-                  depCell = targetSheet?.rawByRef.get(
-                    normalizeCellRef(dep.name) ?? dep.name.toUpperCase()
-                  );
+                    sheetByKey.get(dep.sheet) ?? sheetByKey.get(normSheet);
+                  if (targetSheet) {
+                    const targetCol = targetSheet.slugToCol.get(
+                      dep.name.toLowerCase()
+                    );
+                    if (targetCol !== undefined) {
+                      depCell = targetSheet.rawByCoord.get(
+                        `${frame.cell.row}:${targetCol}`
+                      );
+                    } else {
+                      const normRef = normalizeCellRef(dep.name);
+                      depCell = normRef
+                        ? targetSheet.rawByRef.get(normRef)
+                        : undefined;
+                    }
+                  }
                 }
                 const dKey =
                   targetSheet && depCell
