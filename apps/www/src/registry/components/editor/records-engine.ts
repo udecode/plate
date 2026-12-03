@@ -7115,6 +7115,7 @@ type PreparedWorkbookSheet = Readonly<{
   columnSlugs: readonly string[];
   evaluatedByCoord: Map<string, LedgerCellResult>;
   evaluatedByRef: Map<string, LedgerCellResult>;
+  excludedRowIndices: ReadonlySet<number>;
   hasHeaderRow: boolean;
   id: string;
   name: string;
@@ -7123,6 +7124,7 @@ type PreparedWorkbookSheet = Readonly<{
   rawByRef: Map<string, RawGridCell>;
   rawGrid: ReadonlyArray<readonly RawGridCell[]>;
   rowCount: number;
+  rowIds: readonly string[];
   slugToCol: Map<string, number>;
 }>;
 
@@ -7185,10 +7187,20 @@ export function evaluateWorkbook(
     const rawGrid: RawGridCell[][] = [];
     const rawByCoord = new Map<string, RawGridCell>();
     const rawByRef = new Map<string, RawGridCell>();
+    const rowIds: string[] = [];
+    const excludedRowIndices = new Set<number>();
     let maxCol = 0;
 
     for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
       const rowNode = rawRows[rowIndex] as LedgerTableNodeLike | undefined;
+      rowIds.push(
+        typeof rowNode?.id === 'string' && rowNode.id.trim()
+          ? rowNode.id.trim()
+          : `row-${rowIndex}`
+      );
+      if (isAuthoredRowExcluded(rowNode, authoredMode)) {
+        excludedRowIndices.add(rowIndex);
+      }
       const rowCells = Array.isArray(rowNode?.children) ? rowNode.children : [];
       const placedRow: RawGridCell[] = [];
       let colCursor = 0;
@@ -7282,6 +7294,7 @@ export function evaluateWorkbook(
       columnSlugs,
       evaluatedByCoord: new Map(),
       evaluatedByRef: new Map(),
+      excludedRowIndices,
       hasHeaderRow,
       id: sheetInput.id,
       name: sheetInput.name,
@@ -7290,6 +7303,7 @@ export function evaluateWorkbook(
       rawByRef,
       rawGrid,
       rowCount: rawRows.length,
+      rowIds,
       slugToCol,
     };
     preparedSheets.push(prepared);
@@ -7434,9 +7448,10 @@ export function evaluateWorkbook(
       }
       if (
         !positional &&
-        sheet.id === callerSheetId &&
-        r === callerCell.row &&
-        targetCol === callerCell.col
+        (sheet.excludedRowIndices.has(r) ||
+          (sheet.id === callerSheetId &&
+            r === callerCell.row &&
+            targetCol === callerCell.col))
       ) {
         continue;
       }
@@ -7857,6 +7872,7 @@ export function evaluateWorkbook(
       let count = 0;
       const colSlug = sheet.columnSlugs[c] ?? `col_${c + 1}`;
       for (let r = dataStartRow; r < sheet.rowCount; r += 1) {
+        if (sheet.excludedRowIndices.has(r)) continue;
         const cell = sheet.evaluatedByCoord.get(`${r}:${c}`);
         if (!cell || cell.row !== r || cell.col !== c) continue;
         if (cell.isFormula) {
@@ -7920,6 +7936,46 @@ export function evaluateWorkbook(
       });
     }
 
+    const footerRowIndices = new Set<number>();
+    for (let r = dataStartRow; r < sheet.rowCount; r += 1) {
+      if (sheet.excludedRowIndices.has(r)) continue;
+      let formulaCellsInRow = 0;
+      let topLevelTotalFormulas = 0;
+      let nonEmptyNonFormulaNumeric = 0;
+      let firstNonEmptyText = '';
+      for (let c = 0; c < sheet.colCount; c += 1) {
+        const cell = sheet.evaluatedByCoord.get(`${r}:${c}`);
+        if (!cell || cell.row !== r || cell.col !== c) continue;
+        const colSlug = sheet.columnSlugs[c] ?? `col_${c + 1}`;
+        if (cell.isFormula) {
+          formulaCellsInRow += 1;
+          const parsed = sheet.parsedAstByRef.get(cell.ref);
+          if (
+            parsed?.ok &&
+            isTopLevelColumnTotalFormula(parsed.ast, c, colSlug, r)
+          ) {
+            topLevelTotalFormulas += 1;
+          }
+        } else if (cell.rawText) {
+          if (!firstNonEmptyText) firstNonEmptyText = cell.rawText;
+          if (scalarToScaled(cell.value) !== null) {
+            nonEmptyNonFormulaNumeric += 1;
+          }
+        }
+      }
+      const isAggregateFooter =
+        formulaCellsInRow > 0 &&
+        topLevelTotalFormulas === formulaCellsInRow &&
+        nonEmptyNonFormulaNumeric === 0;
+      const isLabeledTotalFooter =
+        r === sheet.rowCount - 1 &&
+        FOOTER_LABEL_RE.test(firstNonEmptyText) &&
+        (topLevelTotalFormulas > 0 || nonEmptyNonFormulaNumeric > 0);
+      if (isAggregateFooter || isLabeledTotalFooter) {
+        footerRowIndices.add(r);
+      }
+    }
+
     sheetsOut[sheet.id] = {
       ...(budgetExceeded ? { budgetExceeded: true } : {}),
       cellByCoord: sheet.evaluatedByCoord,
@@ -7928,9 +7984,12 @@ export function evaluateWorkbook(
       columnHeaders: sheet.columnHeaders,
       columnSlugs: sheet.columnSlugs,
       errorCount,
+      excludedRowIndices: sheet.excludedRowIndices,
+      footerRowIndices,
       formulaCount,
       hasHeaderRow: sheet.hasHeaderRow,
       rowCount: sheet.rowCount,
+      rowIds: sheet.rowIds,
       rows,
       summaries,
       workCount,
