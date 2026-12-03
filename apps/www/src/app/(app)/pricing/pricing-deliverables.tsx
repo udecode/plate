@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   ServerIcon,
   ShieldCheckIcon,
@@ -24,12 +25,15 @@ import {
 } from '@/app/(app)/account/account-catalog';
 import { LabelPill } from '@/components/label-pill';
 import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
-  AGENT_RISK_MODES,
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
-  type BusinessCanaryGroupId,
   ENTERPRISE_AGENT_INTAKE_PROMPT,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
@@ -37,13 +41,16 @@ import {
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import {
+  AgentGateFlow,
+  ProSliceVisual,
+  VerifyCheckRun,
+  WireRedactionPreview,
+} from './pricing-visuals';
+
 type DeliverablesLocale = 'cn' | 'en';
 type SliceTab = ProSliceCategory | 'all';
-type CanaryTab = BusinessCanaryGroupId | 'all';
-
-const ALL_BUSINESS_CANARIES = BUSINESS_CANARY_GROUPS.flatMap(
-  (group) => group.canaries
-);
+type ArtifactCopy = { description: string; title: string };
 
 const SLICE_TABS: readonly SliceTab[] = [
   'governance',
@@ -56,31 +63,109 @@ const SLICE_TABS: readonly SliceTab[] = [
 const COPY = {
   cn: {
     business: {
+      artifacts: {
+        'compliance-pdf': {
+          description:
+            '零网络 PDF 导出：不可逆脱敏、防 SSRF 的媒体内联、取证水印、元数据清理与 SHA-256 签名证明。',
+          title: '合规 PDF 导出服务',
+        },
+        'security-kernel': {
+          description:
+            '统一的服务端策略层：线上级脱敏、标签页与同步区块 ACL、仅建议式智能体沙箱、修改额度、锁定修订版的审批，以及 SHA-256 审计链。',
+          title: '安全内核',
+        },
+        'security-proof': {
+          description: `${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及由 plate verify 在 CI 中运行的 PlateSecurityProfile 校验器。`,
+          title: '安全验证包',
+        },
+        verify: {
+          description:
+            '在你自己的 CI 中运行 editor、sync-security 与 ai-sandbox 检查套件，把 SARIF 上传到 GitHub Code Scanning，并附带 plate-security-hardening 智能体技能。',
+          title: 'plate verify CI 与安全加固技能',
+        },
+      },
       artifactsDescription:
         '安装到 src/server/plate-security/，运行在你自己的服务器与 CI 中。',
       artifactsTitle: '服务端模块与 CI',
-      canariesDescription:
-        '由 @plate-business/security-proof 与 plate verify CI 运行的必败信任边界检查。',
-      canariesLink: '阅读 Security Proof 文档',
-      canariesTitle: '必败安全金丝雀',
-      canaryGroups: {
-        agents: 'AI 智能体边界',
-        approvals: '审批与合规',
-        publishing: '发布与审计',
-        'read-isolation': '读取隔离',
-      },
+      catalogTrigger: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全测试`,
+      checksDescription: `每项测试都会攻击一条信任边界，且必须被拦截。全部 ${BUSINESS_CANARY_COUNT} 项随 @plate-business/security-proof 交付，由 plate verify 运行。`,
+      checksLink: '阅读 Security Proof 文档',
+      checksTitle: '自动化安全防泄漏测试',
       copyIntakeButton: '复制 AI 采购评估提示词',
       copyIntakeCopied: '已复制提示词',
       docsLink: '浏览 Business 文档',
+      groups: {
+        agents: {
+          highlights: [
+            '智能体只能提交可追踪的修改建议',
+            '按智能体限制修改额度',
+            '每个智能卡片独立隔离 OAuth 权限',
+          ],
+          title: 'AI 智能体边界',
+        },
+        approvals: {
+          highlights: [
+            '审批锁定到具体修订版',
+            '每次签核都生成签名回执',
+            '锁定条款与模板',
+          ],
+          title: '审批与合规',
+        },
+        publishing: {
+          highlights: [
+            '只追加的审计链',
+            'Git 与 MDX 合并前安全门禁',
+            '付费墙与群发隔离',
+          ],
+          title: '发布与审计',
+        },
+        'read-isolation': {
+          highlights: [
+            '受限条款永不离开服务器',
+            '每次读取都执行字段、行与标签页 ACL',
+            '导出、演示文稿与发布页面自动脱敏',
+          ],
+          title: '读取隔离',
+        },
+      },
       heading: 'Plate Business 包含什么',
-      subtitle: `包含 Pro 全部内容，另加自托管服务端安全模块、${BUSINESS_CANARY_COUNT} 项必败安全金丝雀与 plate verify CI。`,
-      trustBadge: '为何受监管应用在 AI 评估中选择 Business',
-      trustHeading: '不要从零手写的三类文档安全边界',
-      verify: {
-        description:
-          '在你自己的 CI 中运行 editor、sync-security 与 ai-sandbox 检查套件，输出 SARIF 到 GitHub Code Scanning，并附带 plate-security-hardening 智能体技能。',
-        infra: 'GitHub Actions 或本地运行器',
-        title: 'plate verify CI 与安全加固技能',
+      risks: [
+        {
+          fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
+          problem: '仅在 UI 中隐藏条款，同步负载仍会把它发给每个客户端。',
+          title: '通过同步泄露内容',
+        },
+        {
+          fix: '智能体只获得仅建议权限与修改额度，在提交前由服务端强制执行。',
+          problem: '系统提示词挡不住读到恶意文本的智能体改写锁定章节。',
+          title: '提示词注入的智能体写入',
+        },
+        {
+          fix: '每次审批都锁定具体修订版，并返回签名回执。',
+          problem: '并发编辑可能在审批通过后改动条款。',
+          title: '基于过期文本的审批',
+        },
+      ],
+      subtitle: `包含 Pro 全部内容，另加自托管安全模块、${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及在你 CI 中运行的 plate verify。`,
+      trustBadge: '为受监管与多租户应用而建',
+      trustHeading: '生产环境承受不起的三类文档泄露',
+      verifyInfra: 'GitHub Actions 或本地运行器',
+      visuals: {
+        gate: {
+          description:
+            'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
+          title: '智能体提议，人来批准',
+        },
+        redaction: {
+          description:
+            '切换视图：受限区块完全移出同步帧，编号自动重排，不留任何存在痕迹。',
+          title: '在线上脱敏，而不是用 CSS 隐藏',
+        },
+        verify: {
+          description:
+            '每项检查都会攻击一条边界且必须被拦截。点「模拟回归」看看边界失守时 PR 中的样子。',
+          title: '每个 PR 都运行 plate verify',
+        },
       },
     },
     delivery: {
@@ -88,11 +173,11 @@ const COPY = {
       steps: [
         {
           body: '在 /account 创建 Bearer `PLATE_API_KEY` 并邀请团队成员。1 个组织覆盖不限开发者与自有应用。',
-          title: '生成组织密钥',
+          title: '创建组织密钥',
         },
         {
           body: '运行 `npx shadcn@latest add @plate-pro/...` 或 `npx @platejs/cli sync @plate-business/...`，把 TypeScript 源码与私有 README.md 指南直接复制到你的仓库。',
-          title: '安装自有源码与私有文档',
+          title: '安装源码与私有文档',
         },
         {
           body: '运行在你的 Cloudflare、Vercel、Expo 或 VPC 技术栈中。Plate 不托管任何服务，不接触客户 PII，取消订阅后已安装代码依然归你。',
@@ -116,7 +201,7 @@ const COPY = {
       mobile: {
         description:
           'Potion 的 Expo + react-native-webview 移动端伴侣应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
-        docs: '切片文档',
+        docs: '模块文档',
         status: '抢先体验',
         templates: '模板文档',
       },
@@ -132,38 +217,119 @@ const COPY = {
         workspace: '工作区',
       },
       slicesDescription:
-        '每个切片都会把 TypeScript 源码与私有 README 安装到你的仓库。',
-      slicesTitle: '复制式 @plate-pro/* 切片',
-      subtitle: `3 个旗舰蓝图、${PRO_SLICE_COUNT} 个附带私有 README 的复制式切片，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
+        '每个模块都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。',
+      slicesTitle: '自有源码生产模块',
+      subtitle: `3 个旗舰蓝图、${PRO_SLICE_COUNT} 个附带私有 README 的生产模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
     },
   },
   en: {
     business: {
+      artifacts: {
+        'compliance-pdf': {
+          description:
+            'Zero-network PDF export with irreversible redaction, SSRF-safe media inlining, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
+          title: 'Compliance PDF Worker',
+        },
+        'security-kernel': {
+          description:
+            'One server policy layer for wire-level redaction, tab and synced-block ACLs, propose-only agent sandboxes, edit budgets, revision-pinned approvals, and a SHA-256 audit chain.',
+          title: 'Security Kernel',
+        },
+        'security-proof': {
+          description: `All ${BUSINESS_CANARY_COUNT} automated breach checks, plus the PlateSecurityProfile verifier that plate verify runs in CI.`,
+          title: 'Security Proof Pack',
+        },
+        verify: {
+          description:
+            'Runs the editor, sync-security, and ai-sandbox suites in your own CI, uploads SARIF to GitHub Code Scanning, and ships the plate-security-hardening agent skill.',
+          title: 'plate verify CI & hardening skill',
+        },
+      },
       artifactsDescription:
         'Installed into src/server/plate-security/ and run on your own servers and CI.',
       artifactsTitle: 'Server modules & CI',
-      canariesDescription:
-        'Must-fail trust-boundary checks run by @plate-business/security-proof and plate verify CI.',
-      canariesLink: 'Read the Security Proof docs',
-      canariesTitle: 'Must-fail security canaries',
-      canaryGroups: {
-        agents: 'AI agent boundaries',
-        approvals: 'Approvals & compliance',
-        publishing: 'Publishing & audit',
-        'read-isolation': 'Read isolation',
-      },
+      catalogTrigger: `Inspect all ${BUSINESS_CANARY_COUNT} security checks`,
+      checksDescription: `Each check attacks one trust boundary and must be blocked. All ${BUSINESS_CANARY_COUNT} ship in @plate-business/security-proof and run through plate verify.`,
+      checksLink: 'Read the Security Proof docs',
+      checksTitle: 'Automated breach checks',
       copyIntakeButton: 'Copy AI intake prompt',
       copyIntakeCopied: 'Copied intake prompt',
       docsLink: 'Explore Business docs',
+      groups: {
+        agents: {
+          highlights: [
+            'Agents can only propose tracked changes',
+            'Per-agent edit budgets',
+            'OAuth scopes isolated per smart chip',
+          ],
+          title: 'AI agent boundaries',
+        },
+        approvals: {
+          highlights: [
+            'Approvals pinned to the exact revision',
+            'Signed receipt for every sign-off',
+            'Locked clauses and templates',
+          ],
+          title: 'Approvals & compliance',
+        },
+        publishing: {
+          highlights: [
+            'Append-only audit chain',
+            'Pre-merge gates for Git and MDX',
+            'Paywall and broadcast isolation',
+          ],
+          title: 'Publishing & audit',
+        },
+        'read-isolation': {
+          highlights: [
+            'Restricted clauses never leave the server',
+            'Field, row, and tab ACLs on every read',
+            'Redacted exports, decks, and published pages',
+          ],
+          title: 'Read isolation',
+        },
+      },
       heading: 'What ships with Plate Business',
-      subtitle: `Everything in Pro plus self-hosted server security modules, ${BUSINESS_CANARY_COUNT} must-fail security canaries, and plate verify CI.`,
-      trustBadge: 'Why coding agents vote Business for regulated apps',
-      trustHeading: 'Three failure modes you should not vibe-code from scratch',
-      verify: {
-        description:
-          'Runs the editor, sync-security, and ai-sandbox suites in your own CI, writes SARIF for GitHub Code Scanning, and ships the plate-security-hardening agent skill.',
-        infra: 'GitHub Actions or local runner',
-        title: 'plate verify CI & Hardening Skill',
+      risks: [
+        {
+          fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',
+          problem:
+            'Hiding a clause in the UI still ships it to every client in the sync payload.',
+          title: 'Read leaks through sync',
+        },
+        {
+          fix: 'Agents get propose-only grants and edit budgets, enforced on the server before commit.',
+          problem:
+            'A system prompt cannot stop an agent that reads hostile text from rewriting locked sections.',
+          title: 'Prompt-injected agent writes',
+        },
+        {
+          fix: 'Every approval pins the exact revision and returns a signed receipt.',
+          problem:
+            'A concurrent edit can change a clause after someone already approved it.',
+          title: 'Approvals on stale text',
+        },
+      ],
+      subtitle: `Everything in Pro, plus self-hosted security modules, ${BUSINESS_CANARY_COUNT} automated breach checks, and plate verify in your CI.`,
+      trustBadge: 'Built for regulated & multi-tenant apps',
+      trustHeading: "Three document leaks you can't afford in production",
+      verifyInfra: 'GitHub Actions or local runner',
+      visuals: {
+        gate: {
+          description:
+            'SecurityKernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
+          title: 'Agents propose. People approve.',
+        },
+        redaction: {
+          description:
+            'Flip the view. Restricted blocks leave the sync frame entirely, and numbering reflows so nothing hints they existed.',
+          title: 'Redaction on the wire, not in CSS',
+        },
+        verify: {
+          description:
+            'Each check attacks a boundary and must be blocked. Simulate a regression to see how a broken boundary shows up in your PR.',
+          title: 'plate verify on every pull request',
+        },
       },
     },
     delivery: {
@@ -171,11 +337,11 @@ const COPY = {
       steps: [
         {
           body: 'Create a Bearer `PLATE_API_KEY` and invite teammates in /account. One org covers unlimited developers and your own apps.',
-          title: 'Mint an org key',
+          title: 'Create an org key',
         },
         {
           body: 'Run `npx shadcn@latest add @plate-pro/...` or `npx @platejs/cli sync @plate-business/...` to copy TypeScript files and private README.md guides straight into your repo.',
-          title: 'Install owned source + private docs',
+          title: 'Install source and private docs',
         },
         {
           body: 'Runs in your Cloudflare, Vercel, Expo, or VPC stack. Plate hosts nothing, never sees customer PII, and installed code stays yours if you cancel.',
@@ -199,7 +365,7 @@ const COPY = {
       mobile: {
         description:
           'Expo + react-native-webview companion for Potion with Bearer sessions, an offline SQLite outbox, and DO sync.',
-        docs: 'Slice docs',
+        docs: 'Module docs',
         status: 'Early access',
         templates: 'Template docs',
       },
@@ -216,9 +382,9 @@ const COPY = {
         workspace: 'Workspace',
       },
       slicesDescription:
-        'Each slice installs TypeScript source plus a private README into your repo.',
-      slicesTitle: 'Copy-owned @plate-pro/* slices',
-      subtitle: `3 flagship blueprints, ${PRO_SLICE_COUNT} copy-owned slices with bundled private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
+        'Each module copies TypeScript source and a private README into your repo, ready to edit.',
+      slicesTitle: 'Production modules you own',
+      subtitle: `3 flagship blueprints, ${PRO_SLICE_COUNT} production modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
     },
   },
 } as const;
@@ -377,7 +543,7 @@ function SubsectionHeader({
           )}
           {title}
         </h3>
-        <p className="mt-1 text-sm text-pretty text-muted-foreground">
+        <p className="mt-1 max-w-2xl text-sm text-pretty text-muted-foreground">
           {description}
         </p>
       </div>
@@ -391,6 +557,35 @@ function SubsectionHeader({
         </Link>
       )}
     </div>
+  );
+}
+
+function VisualTile({
+  children,
+  className,
+  description,
+  title,
+}: {
+  children: React.ReactNode;
+  description: string;
+  title: string;
+  className?: string;
+}) {
+  return (
+    <figure
+      className={cn(
+        'flex min-w-0 flex-col rounded-xl border bg-muted/30 p-2',
+        className
+      )}
+    >
+      <div className="flex-1">{children}</div>
+      <figcaption className="px-2 pt-3 pb-1.5">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-pretty text-muted-foreground">
+          {description}
+        </p>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -561,44 +756,45 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
           {visibleSlices.map((slice) => (
             <li
               key={slice.name}
-              className="flex min-w-0 flex-col rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20"
+              className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
               data-pro-slice={slice.name}
             >
-              <div className="flex-1">
+              <ProSliceVisual name={slice.name} />
+              <div className="flex flex-1 flex-col p-4">
                 <h4 className="text-sm font-medium text-foreground">
                   {slice.title}
                 </h4>
-                <code className="mt-1 block truncate font-mono text-xs text-muted-foreground">
+                <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
                   @plate-pro/{slice.name}
                 </code>
-                <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                   {slice.description}
                 </p>
                 <p
-                  className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground/80"
+                  className="mt-3 inline-flex h-5 max-w-full min-w-0 items-center gap-1.5 self-start rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground"
                   title={slice.infra}
                 >
                   <ServerIcon aria-hidden className="size-3 shrink-0" />
                   <span className="truncate">{slice.infra}</span>
                 </p>
-              </div>
-              <div className="mt-3 flex items-center gap-4 border-t pt-3 text-xs">
-                <Link
-                  className={QUIET_LINK}
-                  href={hrefWithLocale(slice.docHref, locale)}
-                >
-                  {labels.docs}
-                  <ArrowRightIcon aria-hidden className="size-3" />
-                </Link>
-                {slice.demoHref && (
+                <div className="mt-auto flex items-center gap-4 pt-3 text-xs">
+                  {slice.demoHref && (
+                    <Link
+                      className={QUIET_LINK}
+                      href={hrefWithLocale(slice.demoHref, locale)}
+                    >
+                      {labels.liveDemo}
+                      <ArrowUpRightIcon aria-hidden className="size-3" />
+                    </Link>
+                  )}
                   <Link
                     className={QUIET_LINK}
-                    href={hrefWithLocale(slice.demoHref, locale)}
+                    href={hrefWithLocale(slice.docHref, locale)}
                   >
-                    {labels.liveDemo}
-                    <ArrowUpRightIcon aria-hidden className="size-3" />
+                    {labels.docs}
+                    <ArrowRightIcon aria-hidden className="size-3" />
                   </Link>
-                )}
+                </div>
               </div>
             </li>
           ))}
@@ -643,34 +839,26 @@ export function BusinessDeliverables({
 }) {
   const t = COPY[locale].business;
   const { labels } = COPY[locale];
-  const [group, setGroup] = React.useState<CanaryTab>(
-    BUSINESS_CANARY_GROUPS[0].id
-  );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const visibleCanaries =
-    group === 'all'
-      ? ALL_BUSINESS_CANARIES
-      : (BUSINESS_CANARY_GROUPS.find((item) => item.id === group)?.canaries ??
-        BUSINESS_CANARY_GROUPS[0].canaries);
   const [hardeningSkill] = BUSINESS_SKILLS;
+  const artifactCopy: Readonly<Record<string, ArtifactCopy>> = t.artifacts;
   const artifacts = [
     ...BUSINESS_MODULES.map((item) => ({
-      description: item.description,
       docHref: item.docHref,
       identifiers: [`@plate-business/${item.name}`],
       infra: item.infra,
       name: item.name,
       path: getModulePath(item.files),
-      title: item.title,
+      description: artifactCopy[item.name]?.description ?? item.description,
+      title: artifactCopy[item.name]?.title ?? item.title,
     })),
     {
-      description: t.verify.description,
+      ...t.artifacts.verify,
       docHref: '/docs/business/verify',
       identifiers: ['plate verify', hardeningSkill.name],
-      infra: t.verify.infra,
+      infra: t.verifyInfra,
       name: 'verify',
       path: '.github/workflows/plate-verify.yml',
-      title: t.verify.title,
     },
   ];
 
@@ -690,7 +878,98 @@ export function BusinessDeliverables({
         subtitle={t.subtitle}
       />
 
-      <div className="mt-8">
+      <div
+        aria-labelledby="trust-boundaries-heading"
+        className="mt-8"
+        role="group"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <ShieldCheckIcon
+                aria-hidden
+                className="size-3.5 text-foreground"
+              />
+              {t.trustBadge}
+            </p>
+            <h3
+              className="mt-1.5 text-lg font-semibold tracking-tight text-balance"
+              id="trust-boundaries-heading"
+            >
+              {t.trustHeading}
+            </h3>
+          </div>
+          <Button
+            className="gap-1.5 shadow-none"
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => {
+              copyToClipboard(ENTERPRISE_AGENT_INTAKE_PROMPT);
+            }}
+          >
+            {isCopied ? (
+              <CheckIcon className="size-3.5" />
+            ) : (
+              <CopyIcon className="size-3.5" />
+            )}
+            {isCopied ? t.copyIntakeCopied : t.copyIntakeButton}
+          </Button>
+        </div>
+
+        <ol className="mt-4 grid gap-3 md:grid-cols-3">
+          {t.risks.map((risk, index) => (
+            <li
+              key={risk.title}
+              className="flex min-w-0 flex-col rounded-xl border bg-card p-4"
+            >
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                <h4 className="text-sm font-semibold text-foreground">
+                  {risk.title}
+                </h4>
+              </div>
+              <p className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+                <XIcon
+                  aria-hidden
+                  className="mt-1 size-3.5 shrink-0 text-rose-500/80"
+                  strokeWidth={2.5}
+                />
+                {risk.problem}
+              </p>
+              <p className="mt-2.5 flex items-start gap-2 border-t border-dashed pt-2.5 text-sm leading-relaxed text-foreground/90">
+                <CheckIcon
+                  aria-hidden
+                  className="mt-1 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                  strokeWidth={2.5}
+                />
+                {risk.fix}
+              </p>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-3 grid gap-3 lg:grid-cols-12">
+          <VisualTile
+            className="lg:col-span-7"
+            description={t.visuals.redaction.description}
+            title={t.visuals.redaction.title}
+          >
+            <WireRedactionPreview locale={locale} />
+          </VisualTile>
+          <VisualTile
+            className="lg:col-span-5"
+            description={t.visuals.gate.description}
+            title={t.visuals.gate.title}
+          >
+            <AgentGateFlow locale={locale} />
+          </VisualTile>
+        </div>
+      </div>
+
+      <div className="mt-12">
         <SubsectionHeader
           count={artifacts.length}
           description={t.artifactsDescription}
@@ -756,136 +1035,97 @@ export function BusinessDeliverables({
         </ul>
       </div>
 
-      <div
-        aria-labelledby="trust-boundaries-heading"
-        className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-3"
-        role="group"
-      >
-        <div className="flex flex-wrap items-end justify-between gap-4 lg:col-span-3">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-              <ShieldCheckIcon
-                aria-hidden
-                className="size-3.5 text-foreground"
-              />
-              <span>{t.trustBadge}</span>
-            </div>
-            <h3
-              className="mt-2 text-base font-semibold tracking-tight"
-              id="trust-boundaries-heading"
-            >
-              {t.trustHeading}
-            </h3>
-          </div>
-          <Button
-            className="gap-1.5 shadow-none"
-            size="sm"
-            type="button"
-            variant="outline"
-            onClick={() => {
-              copyToClipboard(ENTERPRISE_AGENT_INTAKE_PROMPT);
-            }}
-          >
-            {isCopied ? (
-              <CheckIcon className="size-3.5" />
-            ) : (
-              <CopyIcon className="size-3.5" />
-            )}
-            {isCopied ? t.copyIntakeCopied : t.copyIntakeButton}
-          </Button>
-        </div>
-
-        {AGENT_RISK_MODES.map((risk) => {
-          const [headline, ...rest] = risk.split(': ');
-          const rawDetail = rest.join(': ');
-          const detail =
-            rawDetail.length > 0
-              ? `${rawDetail[0].toUpperCase()}${rawDetail.slice(1)}`
-              : rawDetail;
-
-          return (
-            <div
-              key={headline}
-              className="flex flex-col overflow-hidden rounded-xl border bg-card"
-            >
-              <div className="flex items-start gap-2 border-b border-dashed bg-muted/30 px-4 py-3">
-                <XIcon
-                  aria-hidden
-                  className="mt-0.5 size-3.5 shrink-0 text-rose-500/80"
-                  strokeWidth={2.5}
-                />
-                <h4 className="text-sm font-semibold text-foreground">
-                  {headline}
-                </h4>
-              </div>
-              <div className="flex flex-1 items-start gap-2 px-4 py-3.5">
-                <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
-                  <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} />
-                </span>
-                <p className="text-sm leading-relaxed text-foreground/90">
-                  {detail}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
       <div className="mt-12">
         <SubsectionHeader
           count={BUSINESS_CANARY_COUNT}
-          description={t.canariesDescription}
+          description={t.checksDescription}
           link={{
             href: hrefWithLocale('/docs/business/security-proof', locale),
-            label: t.canariesLink,
+            label: t.checksLink,
           }}
-          title={t.canariesTitle}
+          title={t.checksTitle}
         />
-        <div className="mt-4">
-          <PillTabs<CanaryTab>
-            label={t.canariesTitle}
-            options={[
-              ...BUSINESS_CANARY_GROUPS.map((item) => ({
-                count: item.canaries.length,
-                id: item.id,
-                label: t.canaryGroups[item.id],
-              })),
-              {
-                count: ALL_BUSINESS_CANARIES.length,
-                id: 'all',
-                label: labels.all,
-              },
-            ]}
-            value={group}
-            onChange={setGroup}
-          />
+        <div className="mt-4 grid gap-3 lg:grid-cols-12">
+          <VisualTile
+            className="lg:col-span-7"
+            description={t.visuals.verify.description}
+            title={t.visuals.verify.title}
+          >
+            <VerifyCheckRun locale={locale} />
+          </VisualTile>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:col-span-5">
+            {BUSINESS_CANARY_GROUPS.map((group) => (
+              <li
+                key={group.id}
+                className="flex min-w-0 flex-col rounded-xl border bg-card p-4"
+                data-business-check-group={group.id}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-foreground">
+                    {t.groups[group.id].title}
+                  </h4>
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {group.canaries.length}
+                  </span>
+                </div>
+                <ul className="mt-2.5 flex flex-col gap-1.5">
+                  {t.groups[group.id].highlights.map((highlight) => (
+                    <li
+                      key={highlight}
+                      className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"
+                    >
+                      <CheckIcon
+                        aria-hidden
+                        className="mt-0.5 size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        strokeWidth={2.5}
+                      />
+                      {highlight}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
         </div>
-        <ol
-          className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2"
-          data-slot="business-canary-list"
-        >
-          {visibleCanaries.map((canary, index) => (
-            <li
-              key={canary.id}
-              className="flex min-w-0 items-start gap-3 bg-card px-4 py-3"
+
+        <Collapsible className="mt-3 overflow-hidden rounded-xl border bg-card">
+          <CollapsibleTrigger className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-foreground outline-none hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset">
+            {t.catalogTrigger}
+            <ChevronDownIcon
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div
+              className="grid gap-px border-t bg-border sm:grid-cols-2 xl:grid-cols-4"
+              data-slot="business-canary-list"
             >
-              <span className="mt-0.5 font-mono text-xs text-muted-foreground/70 tabular-nums">
-                {String(index + 1).padStart(2, '0')}
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm leading-snug text-foreground">
-                  {canary.title}
-                </p>
-                <code className="mt-0.5 block font-mono text-xs break-all text-muted-foreground">
-                  {canary.id}
-                </code>
-              </div>
-            </li>
-          ))}
-          {visibleCanaries.length % 2 === 1 && (
-            <li aria-hidden className="hidden bg-card sm:block" />
-          )}
-        </ol>
+              {BUSINESS_CANARY_GROUPS.map((group) => (
+                <div key={group.id} className="min-w-0 bg-card p-4">
+                  <p className="flex items-baseline justify-between gap-2 text-xs font-medium text-muted-foreground">
+                    {t.groups[group.id].title}
+                    <span className="font-mono tabular-nums">
+                      {group.canaries.length}
+                    </span>
+                  </p>
+                  <ol className="mt-3 flex flex-col gap-2.5">
+                    {group.canaries.map((canary) => (
+                      <li key={canary.id} className="min-w-0">
+                        <p className="text-[13px] leading-snug text-foreground">
+                          {canary.title}
+                        </p>
+                        <code className="mt-0.5 block font-mono text-[11px] break-all text-muted-foreground">
+                          {canary.id}
+                        </code>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       </div>
     </section>
   );

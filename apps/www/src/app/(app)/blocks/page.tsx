@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 
 import { siteConfig } from '@/config/site';
 
-import { BLOCK_DEMOS } from './blocks-catalog';
+import { BLOCKS } from './blocks-catalog';
 import { BlocksGallery } from './blocks-gallery';
 
 const title = 'Blocks';
-const description = `Copy-owned Plate editor workspaces: Potion and Paper templates plus ${BLOCK_DEMOS.length} live interactive demos for collaboration, governance, publishing, and workspace apps.`;
+const description = `${BLOCKS.length} live, interactive Plate editor blocks for collaboration, workspace, governance and publishing apps, plus the Potion and Paper templates. Install with one command and own the code.`;
 const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
 
 export const metadata: Metadata = {

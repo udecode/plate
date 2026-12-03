@@ -79,8 +79,8 @@ const COPY = {
     foundingBadge: 'Founding Plus 永久权益保障',
     freeBillingNote: 'MIT 永久开源',
     heroSubtitle:
-      '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供生产级蓝图与服务端安全验证。',
-    heroTitle: '完全拥有你的编辑器，只为活体蓝图与服务端安全验证付费。',
+      '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供生产级蓝图、自有源码模块与服务端安全。',
+    heroTitle: '完全拥有你的编辑器，只为生产级蓝图与服务端安全付费。',
     legalHeading: '许可与法律',
     legend: {
       custom: '定制 / 说明',
@@ -100,8 +100,8 @@ const COPY = {
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
     openLegacyPortal: '打开 v53 Plus 门户',
     seeDeliverables: {
-      business: `查看模块与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀`,
-      pro: `查看蓝图与 ${PRO_SLICE_COUNT} 个切片`,
+      business: `查看模块与 ${BUSINESS_CANARY_COUNT} 项安全测试`,
+      pro: `查看蓝图与 ${PRO_SLICE_COUNT} 个模块`,
     },
     terms: [
       '仅按年计费，无月付方案',
@@ -138,9 +138,9 @@ const COPY = {
     foundingBadge: 'Founding Plus grandfathering',
     freeBillingNote: 'MIT open source forever',
     heroSubtitle:
-      'Every core package, plugin, codec, and copied UI component stays MIT. Paid tiers add production blueprints and server-side proof.',
+      'Every core package, plugin, codec, and copied UI component stays MIT. Paid plans add production blueprints, source modules you own, and server-side security.',
     heroTitle:
-      'Own your editor. Pay only for living blueprints and server proof.',
+      'Own your editor. Pay only for production blueprints and server-side security.',
     legalHeading: 'License and legal',
     legend: {
       custom: 'Custom / info',
@@ -164,8 +164,8 @@ const COPY = {
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
     openLegacyPortal: 'Open v53 Plus portal',
     seeDeliverables: {
-      business: `See modules & ${BUSINESS_CANARY_COUNT} canaries`,
-      pro: `See blueprints & ${PRO_SLICE_COUNT} slices`,
+      business: `See modules & ${BUSINESS_CANARY_COUNT} breach checks`,
+      pro: `See blueprints & ${PRO_SLICE_COUNT} modules`,
     },
     terms: [
       'Annual billing only, no monthly plan',
