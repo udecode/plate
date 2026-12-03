@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.20
+
+### Patch Changes
+
+- [`b37a7d5`](https://github.com/udecode/plate/commit/b37a7d5d410b8c5110b6d0dad2ab743b03d13758) by [@zbeyens](https://github.com/zbeyens) – Add first-class copy-on-write document branches via `editor.branch()` and `isEditorBranch()`, with ABA-free `checkpoint()`/`restore()`, causal `diff()`, and three-way `rebase()`/`merge()` over tree edits, mutable CRDT records, immutable records, shared state, and offline `sync()` rooms.
+
 ## 54.0.0-beta.19
 
 ### Patch Changes
