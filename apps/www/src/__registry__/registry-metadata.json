@@ -1,5 +1,5 @@
 {
-  "generation": "850be6e178ecf8353493707be25ee68b2126715d47e03097730a68e93ecf460f",
+  "generation": "e064df91320c4494e9c2bb35574c379371ee2e57d35add31cb764b6701d54a61",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7510,7 +7510,7 @@
           ]
         },
         {
-          "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
+          "description": "Two teammates co-edit launch notes in one native sync room: live remote cursors, offline queueing with reconnect, kept conflict review, and an AI co-author that drafts the rollback plan.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -7530,6 +7530,7 @@
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
+            "@plate/list",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
@@ -18184,7 +18185,7 @@
           ]
         },
         {
-          "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
+          "description": "Two teammates co-edit launch notes in one native sync room: live remote cursors, offline queueing with reconnect, kept conflict review, and an AI co-author that drafts the rollback plan.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -18204,6 +18205,7 @@
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
+            "@plate/list",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",

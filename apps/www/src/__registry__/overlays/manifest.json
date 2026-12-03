@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "850be6e178ecf8353493707be25ee68b2126715d47e03097730a68e93ecf460f",
+  "generation": "e064df91320c4494e9c2bb35574c379371ee2e57d35add31cb764b6701d54a61",
   "itemCount": 255,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -302,7 +302,7 @@
     "r/code-static.json": "444449280149d7f41d6ab8842df51192f42da1bfaa05dcd261d3d55551f1dfb8",
     "r/code-syntax-style.json": "3fb8a35e0e06905f66d14a816d6048ece5ea155cd46927c89d54de8b280125c1",
     "r/code.json": "f6681df4d010ee4102a4bfa8e7ef00c614b8e9effb72867a1a8482bb3e806cc2",
-    "r/collaboration-demo.json": "b5901a5bf6250a1aa9973e2956efdba34bf8b1f0ce87c9ca90da692d2e0b0c9c",
+    "r/collaboration-demo.json": "c4e83ed039e70323a1b3207c87763662a36ef74e928556a6cc129d4c0e8021c6",
     "r/column-static.json": "c3203ee9d522748dc206f4d8f9c018f4688a7a37b6473946ed7927b046a974a4",
     "r/column.json": "00210daf57ed1a23b01ca4780699094f4b41a8c814931bdc20e1920f5afb0f68",
     "r/command-argument-popover.json": "621d847314287d92592259d397d66f98dae1e8bb06de4b0fda22d827b13b8726",
@@ -462,7 +462,7 @@
     "r/records.json": "076a44bbcdda67e7a7e0351a581acbbcd17895be753421f5ae54f116ade5ec3e",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "af23337544588182b439666ab3879f16366fad2732fc29106582293df297cc55",
+    "r/registry.json": "2d97191781fcfbc77701014d508e439fb54a8f3fae75708056b2ee96c85ad3da",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",

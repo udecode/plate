@@ -7416,7 +7416,7 @@
     },
     {
       "name": "collaboration-demo",
-      "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
+      "description": "Two teammates co-edit launch notes in one native sync room: live remote cursors, offline queueing with reconnect, kept conflict review, and an AI co-author that drafts the rollback plan.",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
         "platejs",
@@ -7427,6 +7427,7 @@
       "registryDependencies": [
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/list.json",
         "https://platejs.org/r/remote-cursor-overlay.json",
         "https://platejs.org/r/sync-review.json",
         "https://platejs.org/r/sync-status-indicator.json",

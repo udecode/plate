@@ -62,6 +62,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-collaboration-demo",
+      "href": "/registry/changelog/2026-12-03-polish-collaboration-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign collaboration-demo into a framed Checkout v3 launch notes workspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["collaboration-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-mobile-webview-bridge-demo",
       "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
       "status": "draft",

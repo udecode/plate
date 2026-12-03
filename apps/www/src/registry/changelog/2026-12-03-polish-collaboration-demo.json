@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-collaboration-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-collaboration-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign collaboration-demo into a framed Checkout v3 launch notes workspace",
+  "targets": [
+    {
+      "name": "collaboration-demo",
+      "files": ["apps/www/src/registry/examples/collaboration-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-collaboration-redesign-demo-into-framed-22f52d4a",
+      "kind": "behavior",
+      "summary": "Open on Checkout v3 launch notes in a single framed split-pane workspace with live peer carets matching cursor colors, offline queued-edit counts, and an AI co-author that drafts the rollback plan.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["collaboration-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-collaboration-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -422,7 +422,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.',
+      'Two teammates co-edit launch notes in one native sync room: live remote cursors, offline queueing with reconnect, kept conflict review, and an AI co-author that drafts the rollback plan.',
     files: [
       {
         path: 'examples/collaboration-demo.tsx',
