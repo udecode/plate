@@ -68,8 +68,101 @@ type Epoch = {
   readonly blocks: Entered[];
   note: Entered | undefined;
   readonly samples: InkSample[];
+  snapped: 'hold' | 'shift' | false;
   readonly start: number;
   readonly voidBlock?: EnteredVoid;
+};
+
+const HOLD_SNAP_MS = 350;
+const HOLD_SNAP_RADIUS = 6;
+const HOLD_SNAP_MIN_LENGTH = 28;
+const HOLD_SNAP_MIN_STRAIGHTNESS = 0.88;
+const AXIS_SNAP_SLOPE = Math.tan((8 * Math.PI) / 180);
+const STRAIGHT_STEP_PX = 12;
+
+const snapAxisEndpoint = (start: Point, end: Point): Point => {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+
+  if (
+    Math.abs(dx) >= Math.abs(dy) &&
+    Math.abs(dy) <= Math.abs(dx) * AXIS_SNAP_SLOPE
+  ) {
+    return [roundPixel(end[0]), roundPixel(start[1])];
+  }
+  if (
+    Math.abs(dy) > Math.abs(dx) &&
+    Math.abs(dx) <= Math.abs(dy) * AXIS_SNAP_SLOPE
+  ) {
+    return [roundPixel(start[0]), roundPixel(end[1])];
+  }
+
+  return [roundPixel(end[0]), roundPixel(end[1])];
+};
+
+const canStraightenStroke = (samples: readonly InkSample[]): boolean => {
+  if (samples.length < 3) return false;
+
+  const first = samples[0];
+  const last = samples.at(-1);
+
+  if (!last) return false;
+  const dx = last[0] - first[0];
+  const dy = last[1] - first[1];
+  const chord = Math.hypot(dx, dy);
+
+  if (chord < HOLD_SNAP_MIN_LENGTH) return false;
+
+  let pathLength = 0;
+  let maxDeviation = 0;
+
+  for (let i = 1; i < samples.length; i += 1) {
+    const prev = samples[i - 1];
+    const curr = samples[i];
+
+    pathLength += Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+    const cross = Math.abs(
+      dx * (curr[1] - first[1]) - dy * (curr[0] - first[0])
+    );
+    const deviation = cross / chord;
+
+    if (deviation > maxDeviation) maxDeviation = deviation;
+  }
+
+  if (pathLength === 0 || chord / pathLength < HOLD_SNAP_MIN_STRAIGHTNESS) {
+    return false;
+  }
+
+  return maxDeviation <= Math.max(12, chord * 0.14);
+};
+
+const buildStraightSamples = (
+  start: InkSample,
+  endPoint: Point,
+  endPressure: number,
+  endTime: number
+): InkSample[] => {
+  const dist = Math.hypot(endPoint[0] - start[0], endPoint[1] - start[1]);
+  const steps = Math.max(2, Math.ceil(dist / STRAIGHT_STEP_PX));
+  const safeEndTime = Math.max(start[3], endTime);
+  const next: InkSample[] = [];
+
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const prevTime = next.at(-1)?.[3] ?? start[3];
+    const rawTime = start[3] + (safeEndTime - start[3]) * t;
+
+    next.push(
+      roundSample([
+        start[0] + (endPoint[0] - start[0]) * t,
+        start[1] + (endPoint[1] - start[1]) * t,
+        start[2] + (endPressure - start[2]) * t,
+        Math.max(prevTime, rawTime),
+      ])
+    );
+  }
+
+  return next;
 };
 
 const heldBy = (epoch: Epoch) =>
@@ -277,6 +370,50 @@ export const attachInkCapture = ({
   let changedSinceCut = new Map<NodeKey, number>();
   let dropBefore = Number.NEGATIVE_INFINITY;
   let savedAt: number | undefined;
+  let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+  let dwellPoint: Point | null = null;
+
+  const clearDwell = () => {
+    if (dwellTimer !== null) {
+      clearTimeout(dwellTimer);
+      dwellTimer = null;
+    }
+    dwellPoint = null;
+  };
+
+  const scheduleDwell = (point: Point) => {
+    if (
+      dwellPoint &&
+      Math.hypot(point[0] - dwellPoint[0], point[1] - dwellPoint[1]) <=
+        HOLD_SNAP_RADIUS
+    ) {
+      return;
+    }
+    clearDwell();
+    dwellPoint = point;
+    dwellTimer = setTimeout(() => {
+      dwellTimer = null;
+      if (!contact || !epoch || epoch.snapped) return;
+      if (!canStraightenStroke(epoch.samples)) return;
+
+      const first = epoch.samples[0];
+      const last = epoch.samples.at(-1);
+
+      if (!last) return;
+      const snappedEnd = snapAxisEndpoint(
+        [first[0], first[1]],
+        [last[0], last[1]]
+      );
+
+      epoch.samples.splice(
+        0,
+        epoch.samples.length,
+        ...buildStraightSamples(first, snappedEnd, last[2], last[3])
+      );
+      epoch.snapped = 'hold';
+      draw();
+    }, HOLD_SNAP_MS);
+  };
 
   const originOf = (): InkLayerOrigin => {
     const { left, top } = layer.getBoundingClientRect();
@@ -452,10 +589,36 @@ export const attachInkCapture = ({
   };
 
   const seal = () => {
+    clearDwell();
     const done = epoch;
 
     epoch = null;
     if (!done) return;
+
+    if (
+      done.snapped &&
+      !done.voidBlock &&
+      contact &&
+      done.samples.length >= 2
+    ) {
+      const origin = originOf();
+      const radius = contact.brush.size / 2;
+      const points = done.samples.map(([x, y]): Point => [x, y]);
+
+      for (const { block, box } of blocksAt(origin)) {
+        if (
+          !done.blocks.some((entered) => entered.block.key === block.key) &&
+          footprintEnters(points, radius, box)
+        ) {
+          const entered = enter(block, origin);
+
+          if (entered) done.blocks.push(entered);
+        }
+      }
+      if (done.blocks.length === 0 && !done.note) {
+        done.note = nearestTo(points[0], origin);
+      }
+    }
 
     const input = contact && inputOf(done, contact.brush);
 
@@ -553,27 +716,47 @@ export const attachInkCapture = ({
         blocks: [],
         note: undefined,
         samples: [],
+        snapped: false as const,
         start: event.timeStamp,
         voidBlock: activeVoid,
       };
       const [last] = open.samples.slice(-1);
+      const nextPressure = inkPressure(
+        event,
+        last && {
+          distance: Math.hypot(point[0] - last[0], point[1] - last[1]),
+          pressure: last[2],
+        },
+        brush.size
+      );
+      const nextTime = Math.max(last?.[3] ?? 0, event.timeStamp - open.start);
 
       epoch = open;
+      if (
+        open.samples.length > 0 &&
+        (event.shiftKey || open.snapped === 'hold')
+      ) {
+        clearDwell();
+        if (event.shiftKey && open.snapped !== 'hold') open.snapped = 'shift';
+
+        const first = open.samples[0];
+        const snappedEnd = snapAxisEndpoint([first[0], first[1]], point);
+
+        open.samples.splice(
+          0,
+          open.samples.length,
+          ...buildStraightSamples(first, snappedEnd, nextPressure, nextTime)
+        );
+
+        return;
+      }
+      if (open.snapped === 'shift' && !event.shiftKey) {
+        open.snapped = false;
+      }
       open.samples.push(
-        roundSample([
-          point[0],
-          point[1],
-          inkPressure(
-            event,
-            last && {
-              distance: Math.hypot(point[0] - last[0], point[1] - last[1]),
-              pressure: last[2],
-            },
-            brush.size
-          ),
-          Math.max(last?.[3] ?? 0, event.timeStamp - open.start),
-        ])
+        roundSample([point[0], point[1], nextPressure, nextTime])
       );
+      if (!open.snapped) scheduleDwell(point);
 
       return;
     }
@@ -601,6 +784,7 @@ export const attachInkCapture = ({
       blocks: [],
       note: undefined,
       samples: [],
+      snapped: false as const,
       start: event.timeStamp,
     };
     const [last] = open.samples.slice(-1);
@@ -615,24 +799,46 @@ export const attachInkCapture = ({
     if (open.samples.length === 0 && open.blocks.length === 0) {
       open.note = nearestTo(point, origin);
     }
-    open.samples.push(
-      roundSample([
-        point[0],
-        point[1],
-        inkPressure(
-          event,
-          last && {
-            distance: Math.hypot(point[0] - last[0], point[1] - last[1]),
-            pressure: last[2],
-          },
-          brush.size
-        ),
-        Math.max(last?.[3] ?? 0, event.timeStamp - open.start),
-      ])
+
+    const nextPressure = inkPressure(
+      event,
+      last && {
+        distance: Math.hypot(point[0] - last[0], point[1] - last[1]),
+        pressure: last[2],
+      },
+      brush.size
     );
+    const nextTime = Math.max(last?.[3] ?? 0, event.timeStamp - open.start);
+
+    if (
+      open.samples.length > 0 &&
+      (event.shiftKey || open.snapped === 'hold')
+    ) {
+      clearDwell();
+      if (event.shiftKey && open.snapped !== 'hold') open.snapped = 'shift';
+
+      const first = open.samples[0];
+      const snappedEnd = snapAxisEndpoint([first[0], first[1]], point);
+
+      open.samples.splice(
+        0,
+        open.samples.length,
+        ...buildStraightSamples(first, snappedEnd, nextPressure, nextTime)
+      );
+
+      return;
+    }
+    if (open.snapped === 'shift' && !event.shiftKey) {
+      open.snapped = false;
+    }
+    open.samples.push(
+      roundSample([point[0], point[1], nextPressure, nextTime])
+    );
+    if (!open.snapped) scheduleDwell(point);
   };
 
   const cancel = () => {
+    clearDwell();
     epoch = null;
     contact = null;
     changedSinceCut = new Map();

@@ -40,9 +40,10 @@ const heldKeys = new WeakMap<object, string>();
  * which marks are picked.
  * While the lasso is on, Backspace or Delete removes the picked marks that
  * are still shown (not digitized) in one undo step, and Escape clears the
- * pick, before the editor handles the key. A key with Alt, Control or Meta, an
- * input method's key, a key another handler took and the repeats of a key held
- * after the press that acted stay out of the pick.
+ * pick, before the editor handles the key. When Draw is active with no lasso
+ * pick, Escape exits Draw (`setTool(null)`). A key with Alt, Control or Meta,
+ * an input method's key, a key another handler took and the repeats of a key
+ * held after the press that acted stay out of the handler.
  */
 export const InkPlugin = toReactPlugin(BaseInkPlugin, {
   api: ({ editor, viewStore }) => ({
@@ -166,24 +167,40 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         return undefined;
       }
 
-      const picks = editor.read((state) => {
-        const { digitizedMode, picked, tool } = viewStoreOf(state).get();
+      const { hasActiveTool, picks } = editor.read((state) => {
+        const { digitizedMode, hidden, picked, tool } =
+          viewStoreOf(state).get();
+        const active = tool !== null && !hidden;
 
-        if (tool?.type !== 'lasso' || picked.length === 0) return [];
+        if (tool?.type !== 'lasso' || picked.length === 0) {
+          return { hasActiveTool: active, picks: [] as string[] };
+        }
 
         const shown = new Set(read.shownMarks().map((mark) => mark.id));
 
-        return picked.filter((id) => {
-          const mark = read.mark(id);
+        return {
+          hasActiveTool: active,
+          picks: picked.filter((id) => {
+            const mark = read.mark(id);
 
-          if (!mark) return false;
-          if (removes) return shown.has(id) && read.canRemoveMark(id);
+            if (!mark) return false;
+            if (removes) return shown.has(id) && read.canRemoveMark(id);
 
-          return shown.has(id) || digitizedMode !== 'hide';
-        });
+            return shown.has(id) || digitizedMode !== 'hide';
+          }),
+        };
       });
 
-      if (picks.length === 0) return undefined;
+      if (picks.length === 0) {
+        if (!removes && hasActiveTool) {
+          heldKeys.set(editor, event.key);
+          api.setTool(null);
+
+          return true;
+        }
+
+        return undefined;
+      }
       heldKeys.set(editor, event.key);
       if (!removes) {
         api.setPicked([]);

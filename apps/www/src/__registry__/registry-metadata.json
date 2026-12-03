@@ -1,5 +1,5 @@
 {
-  "generation": "29485f46c8db22a501c3b0a7a10bbe79386c1572163fb513c026744833f19e6f",
+  "generation": "c7b0c85f7c5d3fb81dc524b00587ffd4857c9e450541bc8b93caf5af65600402",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -8084,6 +8084,7 @@
             "@plate/editor-plugins",
             "@plate/fixed-toolbar",
             "@plate/fixed-toolbar-buttons",
+            "@plate/history-toolbar-button",
             "@plate/ink",
             "@plate/ink-dock",
             "@plate/ink-switch-toolbar-button",
@@ -19322,6 +19323,7 @@
             "@plate/editor-plugins",
             "@plate/fixed-toolbar",
             "@plate/fixed-toolbar-buttons",
+            "@plate/history-toolbar-button",
             "@plate/ink",
             "@plate/ink-dock",
             "@plate/ink-switch-toolbar-button",

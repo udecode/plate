@@ -8,9 +8,13 @@ docs:
 
 <ComponentPreview name="ink-demo" caption="Turn on Draw to sketch or highlight over text and images, then click Send to pass markup to Agent chat." />
 
-Open [the full-page Ink demo](/blocks/ink-demo) to test drawing over text and media, blended highlighters, stylus eraser-end erasing, atomic delete and undo, and 1-tap Send to `AgentChat` with local persistence. The demo saves its document and comment threads under one local storage key. Configure your AI Gateway API key in Settings (or `AI_GATEWAY_API_KEY` on the server) before sending ink to the agent.
+Open [the full-page Ink demo](/blocks/ink-demo) to test drawing over text and media, straight-line snapping (`Shift` or pause), blended highlighters, stylus eraser-end erasing, atomic delete and undo, and 1-tap Send to `AgentChat` with local persistence. The demo saves its document and comment threads under one local storage key. Configure your AI Gateway API key in Settings (or `AI_GATEWAY_API_KEY` on the server) before sending ink to the agent.
 
-To see client-side handwriting synthesis on top of `InkPlugin`, open [the PenGPT notebook demo](/blocks/pengpt-demo) (`npx shadcn@latest add @plate/pengpt`), which adds a ruled `PenSheetPlugin` canvas and runs a 6 MB handwriting model in a browser Web Worker.
+Explore sibling Ink demos built on `InkPlugin`:
+
+- [PenGPT notebook](/blocks/pengpt-demo) (`npx shadcn@latest add @plate/pengpt`): adds a ruled `PenSheetPlugin` canvas and runs a 6 MB handwriting model in a browser Web Worker.
+- [Ink-to-action gestures](/blocks/ink-gestures-demo) (`npx shadcn@latest add @plate/ink-gestures`): turns scratch-outs, vertical splits, and circled phrases into tracked inline suggestions.
+- [Blackout marker redaction](/blocks/blackout-redaction-demo) (`npx shadcn@latest add @plate/blackout-redaction`): drags an opaque marker over sensitive text and toggles a stripped client view.
 
 <PackageInfo>
 
@@ -224,13 +228,14 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 | Input | Result |
 | --- | --- |
 | Drag with Pen or Highlighter | Draws one stroke with a pen or primary mouse button and saves it on pointer up as one undo step, without moving the caret. |
+| Hold `Shift` while dragging, or pause at the end of a straight stroke | Snaps the live stroke into a straight line (locking to horizontal or vertical within 8°) for crisp underlines, strikethroughs, highlighters, and margin bars. |
 | Drag with stylus eraser end | Previews touched shown marks with an SVG eraser ring and removes them atomically on pointer up as one undo step, without switching the selected tool. |
 | Touch drag with a finger | Scrolls the page natively unless **Finger draws** (`setFingerDraws(true)`) is enabled; an Apple Pencil touch always draws and preempts an active touch contact. |
 | Drag with Eraser | Shows the SVG eraser ring, fades touched removable shown marks while dragging, and removes them atomically on pointer up in one undo step. Cancels cleanly on `pointercancel` or window blur and skips digitized marks. |
 | Drag with Lasso | Draws a loop that picks marks with more than half their samples inside it and focuses the Editable. While `digitizedMode` is `'dim'` or `'show'`, lassoing digitized marks offers **Bring back**. |
 | `Backspace` or `Delete` with Lasso active | Removes picked shown marks that pass `read.canRemoveMark(id)`, in one undo step. |
 | Click `[data-ink-passthrough]` control while Draw is active | Clicks through to review triggers and buttons (such as discussion triggers and suggestion accept/reject buttons) without saving a dot. |
-| `Escape` | Clears the current lasso pick. |
+| `Escape` | Closes an open brush flyout first, clears the current lasso pick next, and exits Draw (`setTool(null)`) when no pick is active. |
 | Switching to read-only or Authored Preview | Turns the active Draw tool off and blocks drawing, erasing, lasso deletion, and ink agent writes. |
 
 ## Plugins
@@ -279,4 +284,6 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/ink-loop`](/docs/pro/slices/ink-loop) for an end-to-end handwriting annotation and server-side AI review room built on `BaseInkPlugin`, `createSyncServerAgent({ ink: true })`, and [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/ink-loop`](/docs/pro/slices/ink-loop) for an end-to-end handwriting annotation and server-side AI review room built on `BaseInkPlugin`, `createSyncServerAgent({ ink: true })`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
+
+Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.inkLoop`) for revision-pinned ink review execution gates with domain-separated `pir1.` signed receipts, separation-of-duties approval checks, wire-level ink passage and round redaction isolation, and tamper-evident WORM audit chains, paired with [`plate verify`](/docs/business/verify) CI coverage (`ink-loop-review-gate`). See [Pricing](/pricing).

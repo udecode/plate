@@ -1155,6 +1155,7 @@ export const steps = [
     affected: runsScript(
       'packages/platejs/scripts/ink-invariants.ts',
       'packages/platejs/src/features/ink/',
+      'packages/platejs/src/react/features/ink/',
       'packages/platejs/src/ai/lib/editorAgent.ts',
       'packages/plitejs/src/core/record-policy.ts'
     ),

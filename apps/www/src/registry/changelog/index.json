@@ -136,6 +136,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-ink-craft-and-demo",
+      "href": "/registry/changelog/2026-12-03-ink-craft-and-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add Escape-to-exit on InkDock and redesign ink-demo into an editorial review workspace with Undo, Redo, and Reset",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink-dock", "ink-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-multi-sector-demo-presets",
       "href": "/registry/changelog/2026-12-03-multi-sector-demo-presets.json",
       "status": "draft",

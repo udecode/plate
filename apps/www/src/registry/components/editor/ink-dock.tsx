@@ -523,6 +523,47 @@ export function InkDock() {
     };
   }, [closeFlyout, editableRef, pill, showFlyout]);
 
+  React.useEffect(() => {
+    if (!showTools || showFlyout) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== 'Escape' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing
+      ) {
+        return;
+      }
+
+      const { target } = event;
+      const ours =
+        target === document.body ||
+        (target instanceof Node &&
+          (!!pill?.contains(target) ||
+            !!editorContainerOf(editableRef.current)?.contains(target)));
+
+      if (!ours) return;
+
+      const ink = editor.plugin(InkPlugin);
+
+      event.preventDefault();
+      if (ink.viewStore.get('picked').length > 0) {
+        ink.api.setPicked([]);
+      } else {
+        ink.api.setTool(null);
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [editableRef, editor, pill, showFlyout, showTools]);
+
   const flashSent = () => {
     if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
     setSentFlash(true);

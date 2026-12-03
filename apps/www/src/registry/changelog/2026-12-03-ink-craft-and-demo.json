@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-ink-craft-and-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-ink-craft-and-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add Escape-to-exit on InkDock and redesign ink-demo into an editorial review workspace with Undo, Redo, and Reset",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-demo",
+      "files": ["apps/www/src/registry/examples/ink-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-ink-dock-escape-exit-inkdock-redesign-ede2de66",
+      "kind": "behavior",
+      "summary": "Add Escape-to-exit on InkDock and redesign ink-demo into an editorial review workspace with Undo, Redo, and Reset",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock", "ink-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ink-craft-and-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
