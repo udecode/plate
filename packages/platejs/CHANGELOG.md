@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.18
+
+### Patch Changes
+
+- [`00f2e7d`](https://github.com/udecode/plate/commit/00f2e7d33a48eaee4fdbdbef9bb1893af0d6cfee) by [@felixfeng33](https://github.com/felixfeng33) –
+  - Show `BlockPlaceholderPlugin` placeholders on a focused single empty block when `EditorContent` does not set a `placeholder` prop.
+
 ## 54.0.0-beta.17
 
 ### Patch Changes

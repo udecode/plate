@@ -140,7 +140,7 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Breaking Changes\n\n- Release the Plate v2 beta, a rewrite of Plate v53 that is not a drop-in upgrade. ([`b50ef8e`](https://github.com/udecode/plate/commit/b50ef8e37d3f81bcc14d606c4588a2f3f02c501b))\n\n  - The `@platejs/*` feature packages, such as `@platejs/table` and `@platejs/ai`, are now part of `platejs`, so install `platejs` alone.\n  - The editor runs on `plitejs` instead of Slate.\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5038) · [`v54.0.0-beta.17...v54.0.0-beta.2`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.17...platejs%4054.0.0-beta.2) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Breaking Changes\n\n- Release the Plate v2 beta, a rewrite of Plate v53 that is not a drop-in upgrade. ([`b50ef8e`](https://github.com/udecode/plate/commit/b50ef8e37d3f81bcc14d606c4588a2f3f02c501b))\n\n  - The `@platejs/*` feature packages, such as `@platejs/table` and `@platejs/ai`, are now part of `platejs`, so install `platejs` alone.\n  - The editor runs on `plitejs` instead of Slate.\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5038) · [`v54.0.0-beta.18...v54.0.0-beta.2`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.18...platejs%4054.0.0-beta.2) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -157,7 +157,24 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n-   - Re-export `defineIndex`, `EditorIndexCycleError`, `useEditorIndex`, and reactive index types from `platejs` and `platejs/react`. ([`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575))\n  - Export `tocHeadingsIndex` from `platejs/toc`, and back `BaseTocPlugin` and `BaseFootnotePlugin` reads with incremental reactive indexes.\n\n`plitejs`\n\n### Bug Fixes\n\n-   - Add `defineIndex`, `EditorIndexCycleError`, `editor.read.index` / `state.index` / `tx.index`, `useEditorIndex`, and index `dependsOn` entries for demand-driven reactive document and typed-record indexes with Salsa early cutoff, keyed DAGs, and incremental record bucket tables. ([`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5388) · [`v54.0.0-beta.16...v54.0.0-beta.17`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.16...platejs%4054.0.0-beta.17) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n-   - Show `BlockPlaceholderPlugin` placeholders on a focused single empty block when `EditorContent` does not set a `placeholder` prop. ([`00f2e7d`](https://github.com/udecode/plate/commit/00f2e7d33a48eaee4fdbdbef9bb1893af0d6cfee))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5391) · [`v54.0.0-beta.17...v54.0.0-beta.18`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.17...platejs%4054.0.0-beta.18) · By [@felixfeng33](https://github.com/felixfeng33)",
+    "contributors": [
+      {
+        "url": "https://github.com/felixfeng33",
+        "username": "@felixfeng33"
+      }
+    ],
+    "date": "2026-12-03",
+    "packageTag": "platejs@54.0.0-beta.18",
+    "tag": "v54.0.0-beta.18",
+    "title": "v54.0.0-beta.18",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5391",
+    "url": "https://github.com/udecode/plate/pull/5391"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n-   - Re-export `defineIndex`, `EditorIndexCycleError`, `useEditorIndex`, and reactive index types from `platejs` and `platejs/react`. ([`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575))\n  - Export `tocHeadingsIndex` from `platejs/toc`, and back `BaseTocPlugin` and `BaseFootnotePlugin` reads with incremental reactive indexes.\n\n`plitejs`\n\n### Bug Fixes\n\n-   - Add `defineIndex`, `EditorIndexCycleError`, `editor.read.index` / `state.index` / `tx.index`, `useEditorIndex`, and index `dependsOn` entries for demand-driven reactive document and typed-record indexes with Salsa early cutoff, keyed DAGs, and incremental record bucket tables. ([`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575))\n\n[`v54.0.0-beta.16...v54.0.0-beta.17`](https://github.com/udecode/plate/compare/v54.0.0-beta.16...v54.0.0-beta.17) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -170,7 +187,7 @@
     "title": "v54.0.0-beta.17",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5388",
-    "url": "https://github.com/udecode/plate/pull/5388"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.17"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
