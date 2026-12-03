@@ -376,6 +376,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-pagination-demo",
+      "href": "/registry/changelog/2026-12-03-polish-pagination-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign pagination demo into a Q4 platform renewal proposal workspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["pagination-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-pengpt-demo",
       "href": "/registry/changelog/2026-12-03-polish-pengpt-demo.json",
       "status": "draft",

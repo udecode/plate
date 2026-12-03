@@ -243,6 +243,13 @@
       "2026-12-02-mobile-webview-bridge",
       "2026-12-02-wave-2a-product-demos"
     ],
+    "pagination-demo": [
+      "2026-12-03-polish-pagination-demo",
+      "2026-11-28-pagination-native-dom",
+      "2026-11-27-fix-pagination-demo-link-weight",
+      "2026-10-28-pagination-demo-list-callout",
+      "2026-10-28-pagination-demo-named-fonts"
+    ],
     "pengpt-demo": [
       "2026-12-03-polish-pengpt-demo",
       "2026-12-02-pengpt-demo",
@@ -2342,12 +2349,6 @@
       "2026-08-17-flat-editor-registry"
     ],
     "list-focused-demo": ["2026-11-28-list-indent-api-and-task-ui"],
-    "pagination-demo": [
-      "2026-11-28-pagination-native-dom",
-      "2026-11-27-fix-pagination-demo-link-weight",
-      "2026-10-28-pagination-demo-list-callout",
-      "2026-10-28-pagination-demo-named-fonts"
-    ],
     "field-serialization-demo": [
       "2026-11-28-reads-selector-hooks",
       "2026-11-27-field-focused-demos"

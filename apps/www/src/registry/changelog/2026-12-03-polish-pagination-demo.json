@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-pagination-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-pagination-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign pagination demo into a Q4 platform renewal proposal workspace",
+  "targets": [
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/pagination-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-pagination-redesign-demo-into-q4-25ba47d0",
+      "kind": "behavior",
+      "summary": "Replace the feature-checklist fixture with a Q4 Platform Renewal Proposal featuring running headers and footers, a page-count pill, paper preset selector, print button, and zero-remount Pageless toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pagination-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-pagination-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

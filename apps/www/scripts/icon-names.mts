@@ -787,6 +787,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiAddLine',
     tabler: 'IconPlus',
   },
+  Printer: {
+    hugeicons: 'PrinterIcon',
+    lucide: 'PrinterIcon',
+    phosphor: 'PrinterIcon',
+    remixicon: 'RiPrinterLine',
+    tabler: 'IconPrinter',
+  },
   Quote: {
     hugeicons: 'QuoteDownIcon',
     lucide: 'Quote',
@@ -849,6 +856,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ScissorsIcon',
     remixicon: 'RiScissorsLine',
     tabler: 'IconCut',
+  },
+  ScrollText: {
+    hugeicons: 'ScrollTextIcon',
+    lucide: 'ScrollTextIcon',
+    phosphor: 'ScrollIcon',
+    remixicon: 'RiArticleLine',
+    tabler: 'IconScript',
   },
   Search: {
     hugeicons: 'SearchIcon',

@@ -1406,6 +1406,10 @@ export const demoExamples: Registry['items'] = (
         'Plate content on measured pages, with plugin elements, marks, comments and drag handles.',
       files: [
         { path: 'examples/pagination-demo.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/pagination-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [{ route: '/docs/pagination', title: 'Pagination' }],
