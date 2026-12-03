@@ -35,13 +35,14 @@ const MEMBERS_ONLY_MD_RE = /^\s*<!--\s*members-only\s*-->\s*$/i;
 
 /**
  * Server-safe copied plugin attaching per-block channel (`both` | `web` |
- * `email`) and subscriber-tier visibility (`minTier` / `tiers`) onto normal
- * block elements while excluding inline nodes and structural sub-blocks.
+ * `email`) and subscriber-tier visibility (`minTier` / `tiers`) onto non-inline
+ * block elements (skipping structural sub-blocks in editor injection and
+ * compilation).
  */
 export const BaseEmailPressAudiencePlugin = definePlugin(
   EMAILPRESS_AUDIENCE_KEY,
   {
-    schema: ({ targetElementTypes }) => ({
+    schema: {
       properties: {
         audience: schema.elementProperty(
           property.json({
@@ -51,26 +52,12 @@ export const BaseEmailPressAudiencePlugin = definePlugin(
           }),
           {
             copy: 'preserve',
-            target:
-              targetElementTypes.length > 0
-                ? target.and(
-                    target.not(target.group('inline')),
-                    target.not(target.types(targetElementTypes))
-                  )
-                : target.not(target.group('inline')),
+            target: target.group('core:block-content'),
             typeChange: 'preserve-if-allowed',
           }
         ),
       },
-    }),
-    targetPlugins: [
-      'column',
-      'detailsSummary',
-      'paywall',
-      'tableCell',
-      'tableHeaderCell',
-      'tableRow',
-    ],
+    },
     formats: ({ defineFormats }) =>
       defineFormats({
         docx: {

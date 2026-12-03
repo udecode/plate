@@ -681,7 +681,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "d19e6cfe5a95e8f5f5a73bff214e35cabffb5581c8737f83a793f91ac1024b9b",
+  "generation": "1353123d134e1fb6549ea116fadcdad6159b0647746f0cb83c8a3395ba0b670c",
   "itemCount": 293,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "0b80164c9cf01e50d2725a95bb4f16e6f34a42d8b081a4a352ac1538580d58ec",
@@ -1297,8 +1297,8 @@
     "r/chat-doc-artifact-demo.json": "cd715f303e607bdd1796e04066f8b6b9f863da27ae7b40a3d184b9cee3f2ef8f",
     "r/chat-table-morph.json": "2324403ccf30bdcb7b3ba46338c264fb5f61e500f966e815eb9598cc25d0b274",
     "r/chrome-webmcp.json": "9b1bb3744c85c4a76c9f589fcd247abebad08acd374070229f1ef158aa153a93",
-    "r/citation-static.json": "73ef6454fbafeaaf777001b6f846158228e65239cf3279c7c7f015818186ad36",
-    "r/citation.json": "763b353f8e4a69484d49e0c0001c9d5ca6cddaa4a18ff8197286714c1da3ec61",
+    "r/citation-static.json": "3d4871c97d0e14afdc395690a7d0981cc1c2db846244b613be2ed0561098bacc",
+    "r/citation.json": "f815b0829a1a3513c5beaf09aef0be005059d90a5c9188ce76b1d903f73174f6",
     "r/clear-formatting-toolbar-button.json": "dbaf5ac35a65a2960a6f8ceacaaa67636b90f3164ea90a2cb059bfe1f8d2f829",
     "r/code-block-codemirror.json": "cd8ae5e86a5354a7961eb8a4c5c08816748c2aac5e86e8371a0e15dec282fc41",
     "r/code-block-container.json": "1752cf6b82c77c2081f6f2887f3351f1e28508170ab5f1f3ebc68168e566e668",
@@ -1359,7 +1359,7 @@
     "r/editor-tooltip.json": "3baec7354d5c06316e4f6d5f89d84e9f6cd0cfe86c3c2603b5411e228ebf175f",
     "r/editor.json": "deab4c866a28d9c8059f3e757d2f4d321a71baf5c0a4c57c557dbcc966e7372a",
     "r/element-pick-composer.json": "247488c4fb1ecac79a5f194dcabfc3c683a5dea5dee9088e97ba4cb0831d2bb1",
-    "r/emailpress.json": "bee6da9d2e98ecc7d29f53681ee8618b1261e4da96db34e0cd0497ddfe36985c",
+    "r/emailpress.json": "7d4a73fbeac5655bdf1ba26deedc53462941bd6aa08e3c27b6d622e6ee78100f",
     "r/emoji-data.json": "d9bd95e022acbb05d429d3a4837229931b3e07cd314e0f5fe95da5578131a2b9",
     "r/emoji-picker.json": "fc5b29178ecd31b70263944f98af8f7c0a5b380687aafe590bf38b2cf65f38ce",
     "r/emoji-toolbar-button.json": "b4b311487adea07cc1f58ab19786d786b5a08104ca48fdc158361d4a3c35683d",
@@ -1516,7 +1516,7 @@
     "r/table-static.json": "657c215f6d91fd2192da32ac09b07239795d6b3b3fa8554a37f37aebe9419740",
     "r/table-toolbar-button.json": "9c97189f711b7dff685f138298cb36f742ceb5782642fc705c127a291b38de60",
     "r/table.json": "ce2f16d669366a58665b26783140090a175559ed0d9a6c6940eda086562d50c7",
-    "r/template.json": "fd34786403b298f66b75fdd9445ea81844d8da64b6e3144ee8688ab5bc503d27",
+    "r/template.json": "4705dd327b92527694334b54146c6892ac769273c43f62fe1e5d554d7b75c264",
     "r/toc-static.json": "cce83dd8fc9b26d5a91aa1cf9846cd45eed8bdd4d9da2d5e4c810b21608bed26",
     "r/toc.json": "7b22be9c3cf94ce8fcb9b3b0c38384c871ae5df5d6674431f406a6cd962edf4b",
     "r/tone-morph.json": "f52deeb61cab7d34eb7de46ca925e84631f3235c0e0a6e17c3e07fa18c7f79bd",

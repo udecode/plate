@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-fix-wave2-plugin-injection",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-fix-wave2-plugin-injection.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix static anchor emission and remove full-document walks in citation, template, and emailpress plugins",
+  "targets": [
+    {
+      "name": "citation",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citation.tsx",
+        "apps/www/src/registry/components/editor/citations-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citation-static",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citations-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-compiler.ts",
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template-static.tsx",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emailpress",
+      "files": [
+        "apps/www/src/registry/components/editor/emailpress-compiler.ts",
+        "apps/www/src/registry/components/editor/emailpress-plugin.ts",
+        "apps/www/src/registry/components/editor/emailpress-static.tsx",
+        "apps/www/src/registry/components/editor/emailpress.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-citation-fix-anchor-emission-remove-82c5141f",
+      "kind": "fix",
+      "summary": "Fix static anchor emission and remove full-document walks in citation, template, and emailpress plugins",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["citation", "citation-static", "template", "emailpress"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-fix-wave2-plugin-injection",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

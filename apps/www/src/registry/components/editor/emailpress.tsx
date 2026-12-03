@@ -16,7 +16,6 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
-  useEditorSelector,
   useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
@@ -75,59 +74,45 @@ function formatAudienceLabel(audience: EmailPressAudience): string {
   return parts.join(' · ') || 'All channels';
 }
 
+const AUDIENCE_EXCLUDED_TYPES = new Set([
+  'column',
+  'paywall',
+  'summary',
+  'tableCell',
+  'tableHeaderCell',
+  'tableRow',
+]);
+
 export const EmailPressAudiencePlugin = toReactPlugin(
   BaseEmailPressAudiencePlugin
 ).extend({
-  render: {
-    useViewElementAttributes() {
-      return useEditorSelector(
-        (editor) => {
-          const items: Array<{
-            attributes: Record<string, string>;
-            key: NonNullable<ReturnType<typeof editor.key>>;
-          }> = [];
-          const walk = (
-            nodes: readonly unknown[],
-            basePath: readonly number[]
-          ) => {
-            for (let i = 0; i < nodes.length; i += 1) {
-              const node = nodes[i];
-              if (!node || typeof node !== 'object' || Array.isArray(node)) {
-                continue;
-              }
-              const path = [...basePath, i];
-              const record = node as Record<string, unknown>;
-              if (isEmailPressAudience(record.audience)) {
-                const key = editor.key(path);
-                if (key) {
-                  const label = formatAudienceLabel(record.audience);
-                  const isPaid =
-                    record.audience.minTier &&
-                    record.audience.minTier !== 'public';
-                  items.push({
-                    attributes: {
-                      'aria-label': `Audience: ${label}`,
-                      className: isPaid
-                        ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2.5'
-                        : record.audience.channels === 'email'
-                          ? 'border-l-2 border-blue-500/70 bg-blue-500/5 pl-2.5'
-                          : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 pl-2.5',
-                      'data-audience-label': label,
-                    },
-                    key,
-                  });
-                }
-              }
-              if (Array.isArray(record.children)) {
-                walk(record.children, path);
-              }
-            }
-          };
-          walk(editor.read.value().children, []);
-          return items;
-        },
-        { dependsOn: ['properties', 'structure'] }
-      );
+  editOnly: { inject: true },
+  inject: {
+    isBlock: true,
+    nodeProps: {
+      nodeKey: 'audience',
+      transformProps: ({ element, nodeValue }) => {
+        if (
+          !element ||
+          AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
+          !isEmailPressAudience(nodeValue)
+        ) {
+          return {};
+        }
+
+        const label = formatAudienceLabel(nodeValue);
+        const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
+
+        return {
+          'aria-label': `Audience: ${label}`,
+          className: isPaid
+            ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2.5'
+            : nodeValue.channels === 'email'
+              ? 'border-l-2 border-blue-500/70 bg-blue-500/5 pl-2.5'
+              : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 pl-2.5',
+          'data-audience-label': label,
+        };
+      },
     },
   },
 });

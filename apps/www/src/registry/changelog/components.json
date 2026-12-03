@@ -1,6 +1,20 @@
 {
   "schemaVersion": 1,
   "components": {
+    "citation": [
+      "2026-12-04-fix-wave2-plugin-injection",
+      "2026-12-03-reactive-index-components"
+    ],
+    "citation-static": ["2026-12-04-fix-wave2-plugin-injection"],
+    "template": [
+      "2026-12-04-fix-wave2-plugin-injection",
+      "2026-12-02-simplify-workflow-demos",
+      "2026-12-02-template"
+    ],
+    "emailpress": [
+      "2026-12-04-fix-wave2-plugin-injection",
+      "2026-12-02-polish-emailpress-demo"
+    ],
     "agent-artifact-workspace": [
       "2026-12-03-add-agent-artifact-workspace",
       "2026-12-03-add-artifact-ux",
@@ -500,7 +514,6 @@
       "2026-12-03-records-table-craft",
       "2026-12-02-simplify-workflow-demos"
     ],
-    "citation": ["2026-12-03-reactive-index-components"],
     "guardrails": [
       "2026-12-03-reactive-index-components",
       "2026-12-02-simplify-guardrails-playbook-demos"
@@ -1174,7 +1187,6 @@
     "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],
     "pengpt": ["2026-12-02-pengpt-demo"],
-    "emailpress": ["2026-12-02-polish-emailpress-demo"],
     "emailpress-demo": ["2026-12-02-polish-emailpress-demo"],
     "synced-block-demo": ["2026-12-02-polish-synced-block-demo"],
     "reference": [
@@ -1213,7 +1225,6 @@
       "2026-10-13-suggestions-review-tree",
       "2026-09-13-suggestion-examples"
     ],
-    "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
     "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
     "editor": [
       "2026-12-02-ui-print-sync-realm-hardening",

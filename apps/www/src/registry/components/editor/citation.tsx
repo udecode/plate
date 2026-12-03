@@ -58,7 +58,6 @@ import {
   formatBibliography,
   formatCitationCluster,
   indexDocumentCitations,
-  isCitationTarget,
   isValidCitationKeys,
   parseBibTeX,
 } from './citations-engine';
@@ -67,54 +66,7 @@ const citationDocumentIndex = defineIndex('citation.document', {
   compute: (ctx) => ctx.value() as CitationDocumentLike,
 });
 
-export const CitationTargetPlugin = toReactPlugin(
-  BaseCitationTargetPlugin
-).extend({
-  render: {
-    useViewElementAttributes() {
-      return useEditorSelector(
-        (editor) => {
-          const items: Array<{
-            attributes: Record<string, string>;
-            key: NonNullable<ReturnType<typeof editor.key>>;
-          }> = [];
-
-          const walk = (
-            nodes: readonly unknown[],
-            basePath: readonly number[]
-          ) => {
-            for (let i = 0; i < nodes.length; i += 1) {
-              const node = nodes[i];
-              if (!node || typeof node !== 'object' || Array.isArray(node)) {
-                continue;
-              }
-              const path = [...basePath, i];
-              const record = node as Record<string, unknown>;
-              if (isCitationTarget(record.citationTarget)) {
-                const key = editor.key(path);
-                if (key) {
-                  items.push({
-                    attributes: {
-                      'data-citation-target': record.citationTarget.label,
-                    },
-                    key,
-                  });
-                }
-              }
-              if (Array.isArray(record.children)) {
-                walk(record.children, path);
-              }
-            }
-          };
-
-          walk(editor.read.children(), []);
-          return items;
-        },
-        { dependsOn: ['properties', 'structure'] }
-      );
-    },
-  },
-});
+export const CitationTargetPlugin = toReactPlugin(BaseCitationTargetPlugin);
 export const CitationPlugin = toReactPlugin(BaseCitationPlugin);
 
 export type CitationWorkspaceContextValue = Readonly<{

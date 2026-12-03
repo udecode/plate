@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-04-fix-wave2-plugin-injection",
+      "href": "/registry/changelog/2026-12-04-fix-wave2-plugin-injection.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix static anchor emission and remove full-document walks in citation, template, and emailpress plugins",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["citation", "citation-static", "template", "emailpress"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-artifact-workspace",
       "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
       "status": "draft",

@@ -80,53 +80,59 @@ const formatCitationFallbackLabel = (
   return locator ? `[${joined}, ${locator}]` : `[${joined}]`;
 };
 
+const CITATION_TARGET_EXCLUDED_TYPES = new Set([
+  'footnoteDefinition',
+  'summary',
+  'tableCell',
+  'tableHeaderCell',
+  'tableRow',
+]);
+
 /**
  * Server-safe copied plugin declaring the `citationTarget` block property
  * (`{ label: 'fig-...' | 'tbl-...' | 'eq-...' | 'sec-...', caption?: string }`)
- * on non-inline blocks (excluding structural table/summary/footnote wrappers).
+ * on non-inline blocks (skipping structural table/summary/footnote wrappers
+ * during anchor injection).
  *
  * Uses `copy: 'drop'` and `split: 'drop'` so duplicating or splitting a block
  * never clones a unique cross-reference label, and declares
  * `render: { readsDocument: true }` so `EditorStatic` invalidates derived counters.
  */
 export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
+  inject: {
+    isBlock: true,
+    nodeProps: {
+      nodeKey: CITATION_TARGET_KEY,
+      transformProps: ({ element, nodeValue }) =>
+        element &&
+        !CITATION_TARGET_EXCLUDED_TYPES.has(element.type) &&
+        isCitationTarget(nodeValue)
+          ? {
+              'data-citation-target': nodeValue.label,
+              id: nodeValue.label,
+            }
+          : {},
+    },
+  },
   render: {
     readsDocument: true,
   },
-  schema: ({ targetElementTypes }) => {
-    const targetRule =
-      targetElementTypes.length > 0
-        ? target.and(
-            target.not(target.group('inline')),
-            target.not(target.types(targetElementTypes))
-          )
-        : target.not(target.group('inline'));
-
-    return {
-      properties: {
-        citationTarget: schema.elementProperty(
-          property.json({
-            validate: (value): value is CitationTarget =>
-              isCitationTarget(value),
-            validationVersion: 1,
-          }),
-          {
-            copy: 'drop',
-            split: 'drop',
-            target: targetRule,
-            typeChange: 'preserve-if-allowed',
-          }
-        ),
-      },
-    };
+  schema: {
+    properties: {
+      citationTarget: schema.elementProperty(
+        property.json({
+          validate: (value): value is CitationTarget => isCitationTarget(value),
+          validationVersion: 1,
+        }),
+        {
+          copy: 'drop',
+          split: 'drop',
+          target: target.group('core:block-content'),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+    },
   },
-  targetPlugins: [
-    'detailsSummary',
-    'footnoteDefinition',
-    'tableCell',
-    'tableHeaderCell',
-    'tableRow',
-  ],
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
@@ -157,20 +163,6 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
         match: [{ attributes: { [HTML_CITATION_TARGET_ATTR]: true } }],
       },
     }),
-}).extend({
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: CITATION_TARGET_KEY,
-      transformProps: ({ nodeValue }) =>
-        isCitationTarget(nodeValue)
-          ? {
-              'data-citation-target': nodeValue.label,
-              id: nodeValue.label,
-            }
-          : {},
-    },
-  },
 });
 
 /**

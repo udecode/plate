@@ -12,41 +12,38 @@ const HTML_TEMPLATE_RULE_ATTR = 'data-editor-html-template-rule';
 /**
  * Server-safe copied plugin declaring the `templateRule` block property
  * (`if` / `elseIf` / `else` conditional clauses and `repeat` rows/sections)
- * on non-inline blocks (excluding `tableCell`, `tableHeaderCell`, and `summary`).
+ * on non-inline blocks (skipping `summary`, `tableCell`, and `tableHeaderCell`
+ * in editor injection and compilation).
  *
  * `compileTemplate` strips `templateRule` from all surviving nodes so compiled
  * documents are plain Plate JSON accepted by `applyFieldValues`, `EditorStatic`,
  * and `exportDocx`.
  */
 export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
-  schema: ({ targetElementTypes }) => {
-    const ruleTarget =
-      targetElementTypes.length > 0
-        ? target.and(
-            target.not(target.group('inline')),
-            target.not(target.types(targetElementTypes))
-          )
-        : target.not(target.group('inline'));
-
-    return {
-      properties: {
-        templateRule: schema.elementProperty(
-          property.json({
-            validate: (value): value is TemplateClauseRule =>
-              isTemplateClauseRule(value),
-            validationVersion: 1,
-          }),
-          {
-            copy: 'preserve',
-            split: 'drop',
-            target: ruleTarget,
-            typeChange: 'preserve-if-allowed',
-          }
-        ),
-      },
-    };
+  schema: {
+    properties: {
+      templateRule: schema.elementProperty(
+        property.json({
+          validate: (value): value is TemplateClauseRule =>
+            isTemplateClauseRule(value),
+          validationVersion: 1,
+        }),
+        {
+          copy: 'preserve',
+          split: 'drop',
+          target: target.or(
+            target.group('core:block-content'),
+            target.and(
+              target.not(target.group('inline')),
+              target.not(target.group('textBlock')),
+              target.parent(target.group('core:block-content'))
+            )
+          ),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+    },
   },
-  targetPlugins: ['detailsSummary', 'tableCell', 'tableHeaderCell'],
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {

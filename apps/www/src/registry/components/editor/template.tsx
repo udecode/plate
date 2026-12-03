@@ -27,12 +27,7 @@ import {
 } from 'platejs/field';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin, useIsOwnLocked } from 'platejs/lock/react';
-import {
-  toReactPlugin,
-  useEditor,
-  useEditorSelector,
-  useModelEditor,
-} from 'platejs/react';
+import { toReactPlugin, useEditor, useModelEditor } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 
@@ -71,7 +66,7 @@ import {
   type TemplateDocumentInput,
   type TemplateMergeRow,
 } from './template-compiler';
-import { BaseTemplateRulePlugin } from './template-plugin';
+import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
 
 const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
   ...BaseBasicBlocksKit,
@@ -118,74 +113,53 @@ export function formatTemplateRuleLabel(rule: TemplateClauseRule): string {
   return parts.join(' · ');
 }
 
+const TEMPLATE_RULE_EXCLUDED_TYPES = new Set([
+  'summary',
+  'tableCell',
+  'tableHeaderCell',
+]);
+
 /**
- * React plugin for `templateRule` block properties. Attaches visual indicators
- * directly through `render.useViewElementAttributes` so `tableRow` and `details`
+ * React plugin for `templateRule` block properties. Attaches edit-only visual
+ * indicators directly through `inject.nodeProps` so `tableRow` and `details`
  * keep valid native HTML structure with zero wrapper DOM nodes.
  */
 export const TemplateRulePlugin = toReactPlugin(BaseTemplateRulePlugin).extend({
-  render: {
-    useViewElementAttributes() {
-      return useEditorSelector(
-        (editor) => {
-          const items: Array<{
-            attributes: Record<string, string>;
-            key: NonNullable<ReturnType<typeof editor.key>>;
-          }> = [];
+  editOnly: { inject: true },
+  inject: {
+    isBlock: true,
+    nodeProps: {
+      nodeKey: TEMPLATE_RULE_KEY,
+      transformProps: ({ element, nodeValue }) => {
+        if (
+          !element ||
+          TEMPLATE_RULE_EXCLUDED_TYPES.has(element.type) ||
+          !isTemplateClauseRule(nodeValue)
+        ) {
+          return {};
+        }
 
-          const walk = (
-            nodes: readonly unknown[],
-            basePath: readonly number[]
-          ) => {
-            for (let i = 0; i < nodes.length; i += 1) {
-              const node = nodes[i];
-              if (!node || typeof node !== 'object' || Array.isArray(node)) {
-                continue;
-              }
-              const path = [...basePath, i];
-              const record = node as Record<string, unknown>;
-              if (
-                record.templateRule !== undefined &&
-                isTemplateClauseRule(record.templateRule)
-              ) {
-                const key = editor.key(path);
-                if (key) {
-                  const rule = record.templateRule;
-                  const kind = rule.repeat
-                    ? 'repeat'
-                    : rule.else
-                      ? 'else'
-                      : rule.elseIf
-                        ? 'else-if'
-                        : 'if';
-                  const label = formatTemplateRuleLabel(rule);
-                  const isRow = record.type === 'tableRow';
-                  items.push({
-                    attributes: {
-                      'aria-label': label,
-                      className: isRow
-                        ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
-                        : kind === 'else'
-                          ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2'
-                          : 'border-l-2 border-indigo-500/70 bg-indigo-500/5 pl-2',
-                      'data-template-rule': kind,
-                      'data-template-rule-label': label,
-                    },
-                    key,
-                  });
-                }
-              }
-              if (Array.isArray(record.children)) {
-                walk(record.children, path);
-              }
-            }
-          };
+        const kind = nodeValue.repeat
+          ? 'repeat'
+          : nodeValue.else
+            ? 'else'
+            : nodeValue.elseIf
+              ? 'else-if'
+              : 'if';
+        const label = formatTemplateRuleLabel(nodeValue);
+        const isRow = element.type === 'tableRow';
 
-          walk(editor.read.children(), []);
-          return items;
-        },
-        { dependsOn: ['properties', 'structure'] }
-      );
+        return {
+          'aria-label': label,
+          className: isRow
+            ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
+            : kind === 'else'
+              ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2'
+              : 'border-l-2 border-indigo-500/70 bg-indigo-500/5 pl-2',
+          'data-template-rule': kind,
+          'data-template-rule-label': label,
+        };
+      },
     },
   },
 });
