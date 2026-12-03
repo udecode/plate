@@ -101,7 +101,15 @@ export const resolvePageMetrics = (
   settings: PageSettings,
   pageGap = DEFAULT_PAGE_GAP
 ): ResolvedPageMetrics => {
-  const size = PAGE_PRESET_SIZES[settings.preset];
+  const baseSize = settings.size
+    ? { height: settings.size.heightPx, width: settings.size.widthPx }
+    : PAGE_PRESET_SIZES[settings.preset];
+  const size =
+    settings.orientation === 'landscape' && baseSize.height > baseSize.width
+      ? { height: baseSize.width, width: baseSize.height }
+      : settings.orientation === 'portrait' && baseSize.width > baseSize.height
+        ? { height: baseSize.width, width: baseSize.height }
+        : baseSize;
   const margins = normalizePageMargins(settings.margins);
   const safeGap =
     Number.isFinite(pageGap) && pageGap >= 0 ? pageGap : DEFAULT_PAGE_GAP;
@@ -721,20 +729,49 @@ export const samePageSettings = (
   left: PageSettings,
   right: PageSettings
 ): boolean => {
+  if (left === right) return true;
   if (left.preset !== right.preset) return false;
-  if (typeof left.margins === 'number' && typeof right.margins === 'number') {
-    return left.margins === right.margins;
+  if (left.orientation !== right.orientation) return false;
+  if (left.differentFirstPage !== right.differentFirstPage) return false;
+  if (left.differentOddEven !== right.differentOddEven) return false;
+  if (
+    left.size?.widthPx !== right.size?.widthPx ||
+    left.size?.heightPx !== right.size?.heightPx
+  ) {
+    return false;
+  }
+  if (
+    left.columns?.count !== right.columns?.count ||
+    left.columns?.spacePx !== right.columns?.spacePx ||
+    left.columns?.separator !== right.columns?.separator
+  ) {
+    return false;
   }
 
   const l = normalizePageMargins(left.margins);
   const r = normalizePageMargins(right.margins);
 
-  return (
-    l.top === r.top &&
-    l.right === r.right &&
-    l.bottom === r.bottom &&
-    l.left === r.left
-  );
+  if (
+    l.top !== r.top ||
+    l.right !== r.right ||
+    l.bottom !== r.bottom ||
+    l.left !== r.left
+  ) {
+    return false;
+  }
+
+  if (
+    JSON.stringify(left.headerRoots ?? null) !==
+      JSON.stringify(right.headerRoots ?? null) ||
+    JSON.stringify(left.footerRoots ?? null) !==
+      JSON.stringify(right.footerRoots ?? null) ||
+    JSON.stringify(left.sections ?? null) !==
+      JSON.stringify(right.sections ?? null)
+  ) {
+    return false;
+  }
+
+  return true;
 };
 
 export const samePageLayoutSnapshot = (

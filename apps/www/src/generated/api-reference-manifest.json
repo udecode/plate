@@ -16715,6 +16715,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination:BasePaginationPlugin": {
+          "aliases": [],
+          "documentation": "Headless pagination plugin registering the shared `layout.page` state field for Node/server and DOCX pipelines.",
+          "entrypoint": "platejs/pagination",
+          "kind": "const",
+          "name": "BasePaginationPlugin",
+          "runtime": true,
+          "signature": "BasePaginationPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly page: {\n      readonly columns?: {\n        readonly count: number;\n        readonly separator?: boolean;\n        readonly spacePx?: number;\n      } | undefined;\n      readonly differentFirstPage?: boolean;\n      readonly differentOddEven?: boolean;\n      readonly footerRoots?: {\n        readonly default?: string;\n        readonly even?: string;\n        readonly first?: string;\n      } | undefined;\n      readonly headerRoots?: {\n        readonly default?: string;\n        readonly even?: string;\n        readonly first?: string;\n      } | undefined;\n      readonly margins: PageMargins;\n      readonly orientation?: PageOrientation;\n      readonly preset: PagePreset;\n      readonly sections?: readonly {\n        readonly afterBlockIndex?: number;\n        readonly breakType?: PageSectionBreak;\n        readonly columns?: {\n          readonly count: number;\n          readonly separator?: boolean;\n          readonly spacePx?: number;\n        } | undefined;\n        readonly differentFirstPage?: boolean;\n        readonly footerRoots?: {\n          readonly default?: string;\n          readonly even?: string;\n          readonly first?: string;\n        } | undefined;\n        readonly headerRoots?: {\n          readonly default?: string;\n          readonly even?: string;\n          readonly first?: string;\n        } | undefined;\n        readonly margins?: PageMargins;\n        readonly orientation?: PageOrientation;\n        readonly preset?: PagePreset;\n        readonly size?: {\n          readonly heightPx: number;\n          readonly widthPx: number;\n        } | undefined;\n      }[] | undefined;\n      readonly size?: {\n        readonly heightPx: number;\n        readonly widthPx: number;\n      } | undefined;\n    };\n  };\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly roots: {\n      'footer:*': Readonly<{\n        allowed: SchemaContentRule;\n        prefix?: readonly Readonly<{\n          element: string | Readonly<{\n            source: string;\n            type: string;\n          }>;\n          properties?: Readonly<Record<string, EditorJsonValue>>;\n        }>[] | undefined;\n      } & Readonly<{\n        default?: SchemaContentDefault;\n        max?: number;\n        min?: number;\n      }>>;\n      'header:*': Readonly<{\n        allowed: SchemaContentRule;\n        prefix?: readonly Readonly<{\n          element: string | Readonly<{\n            source: string;\n            type: string;\n          }>;\n          properties?: Readonly<Record<string, EditorJsonValue>>;\n        }>[] | undefined;\n      } & Readonly<{\n        default?: SchemaContentDefault;\n        max?: number;\n        min?: number;\n      }>>;\n    };\n  };\n  readonly name: \"pagination\";\n  readonly api: {\n    /** Return the current effective `PageSettings` (persisted state field or configured default). */\n    readonly getPage: () => PageSettings;\n    /** Update persisted document `PageSettings` (validated via `pageSettingsCodec`). */\n    readonly setPage: (page: PageSettings) => void;\n  };\n  readonly stateFields: true;\n}>> & Readonly<Record<never, never>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination:PAGE_SETTINGS_FIELD_KEY": {
+          "aliases": [],
+          "documentation": "Shared persisted state-field key for document page layout settings.",
+          "entrypoint": "platejs/pagination",
+          "kind": "const",
+          "name": "PAGE_SETTINGS_FIELD_KEY",
+          "runtime": true,
+          "signature": "PAGE_SETTINGS_FIELD_KEY = \"layout.page\"",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination:PageColumns": {
+          "aliases": [],
+          "documentation": "Multi-column section configuration in CSS pixels.",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageColumns",
+          "runtime": false,
+          "signature": "type PageColumns = Readonly<{\n  count: number;\n  separator?: boolean;\n  spacePx?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination:PageLayoutPage": {
           "aliases": [],
           "documentation": "Geometry of one rendered page sheet inside a paginated surface.",
@@ -16748,6 +16781,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination:PageOrientation": {
+          "aliases": [],
+          "documentation": "Page sheet orientation.",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageOrientation",
+          "runtime": false,
+          "signature": "type PageOrientation = 'landscape' | 'portrait';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination:PagePreset": {
           "aliases": [],
           "documentation": "Supported standard paper page sizes.",
@@ -16770,14 +16814,36 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination:PageSectionBreak": {
+          "aliases": [],
+          "documentation": "OOXML-compatible section break type before the next section.",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageSectionBreak",
+          "runtime": false,
+          "signature": "type PageSectionBreak = 'continuous' | 'evenPage' | 'nextPage' | 'oddPage';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination:PageSectionSettings": {
+          "aliases": [],
+          "documentation": "Per-section layout override matching Word `<w:sectPr>` sections.",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageSectionSettings",
+          "runtime": false,
+          "signature": "type PageSectionSettings = Readonly<{\n  /** Zero-based index of the last top-level block in this section (`undefined` on the final section). */\n  afterBlockIndex?: number;\n  breakType?: PageSectionBreak;\n  columns?: PageColumns;\n  differentFirstPage?: boolean;\n  footerRoots?: PageStoryRoots;\n  headerRoots?: PageStoryRoots;\n  margins?: PageMargins;\n  orientation?: PageOrientation;\n  preset?: PagePreset;\n  size?: PageSizePx;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination:PageSettings": {
           "aliases": [],
-          "documentation": "Page preset and margin configuration persisted for a paginated document.",
+          "documentation": "Page preset, margin, orientation, column, section, and header/footer configuration persisted for a paginated document.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageSettings",
           "runtime": false,
-          "signature": "type PageSettings = Readonly<{\n  margins: PageMargins;\n  preset: PagePreset;\n}>;",
+          "signature": "type PageSettings = Readonly<{\n  columns?: PageColumns;\n  differentFirstPage?: boolean;\n  differentOddEven?: boolean;\n  footerRoots?: PageStoryRoots;\n  headerRoots?: PageStoryRoots;\n  margins: PageMargins;\n  orientation?: PageOrientation;\n  preset: PagePreset;\n  sections?: readonly PageSectionSettings[];\n  size?: PageSizePx;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -16816,6 +16882,61 @@
             "TSettings extends PageSettings = PageSettings"
           ]
         },
+        "platejs/pagination:PageSizePx": {
+          "aliases": [],
+          "documentation": "Explicit page dimensions in CSS pixels (96 DPI).",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageSizePx",
+          "runtime": false,
+          "signature": "type PageSizePx = Readonly<{\n  heightPx: number;\n  widthPx: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination:PageStoryRoots": {
+          "aliases": [],
+          "documentation": "Named document roots backing editable header or footer stories for a section.",
+          "entrypoint": "platejs/pagination",
+          "kind": "type",
+          "name": "PageStoryRoots",
+          "runtime": false,
+          "signature": "type PageStoryRoots = Readonly<{\n  default?: string;\n  even?: string;\n  first?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination:paginationPageField": {
+          "aliases": [],
+          "documentation": "Canonical persisted page settings state field (`layout.page`), shared across\nsync peers, undo/redo history, `PaginationPlugin`, and `platejs/docx`.",
+          "entrypoint": "platejs/pagination",
+          "kind": "const",
+          "name": "paginationPageField",
+          "runtime": true,
+          "signature": "paginationPageField: EditorStateField<PageSettings | null>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PAGE_SETTINGS_FIELD_KEY": {
+          "aliases": [],
+          "documentation": "Shared persisted state-field key for document page layout settings.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "const",
+          "name": "PAGE_SETTINGS_FIELD_KEY",
+          "runtime": true,
+          "signature": "PAGE_SETTINGS_FIELD_KEY = \"layout.page\"",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PageColumns": {
+          "aliases": [],
+          "documentation": "Multi-column section configuration in CSS pixels.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageColumns",
+          "runtime": false,
+          "signature": "type PageColumns = Readonly<{\n  count: number;\n  separator?: boolean;\n  spacePx?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination/react:PageLayoutPage": {
           "aliases": [],
           "documentation": "Geometry of one rendered page sheet inside a paginated surface.",
@@ -16849,6 +16970,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination/react:PageOrientation": {
+          "aliases": [],
+          "documentation": "Page sheet orientation.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageOrientation",
+          "runtime": false,
+          "signature": "type PageOrientation = 'landscape' | 'portrait';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination/react:PagePreset": {
           "aliases": [],
           "documentation": "Supported standard paper page sizes.",
@@ -16871,14 +17003,36 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination/react:PageSectionBreak": {
+          "aliases": [],
+          "documentation": "OOXML-compatible section break type before the next section.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageSectionBreak",
+          "runtime": false,
+          "signature": "type PageSectionBreak = 'continuous' | 'evenPage' | 'nextPage' | 'oddPage';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PageSectionSettings": {
+          "aliases": [],
+          "documentation": "Per-section layout override matching Word `<w:sectPr>` sections.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageSectionSettings",
+          "runtime": false,
+          "signature": "type PageSectionSettings = Readonly<{\n  /** Zero-based index of the last top-level block in this section (`undefined` on the final section). */\n  afterBlockIndex?: number;\n  breakType?: PageSectionBreak;\n  columns?: PageColumns;\n  differentFirstPage?: boolean;\n  footerRoots?: PageStoryRoots;\n  headerRoots?: PageStoryRoots;\n  margins?: PageMargins;\n  orientation?: PageOrientation;\n  preset?: PagePreset;\n  size?: PageSizePx;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination/react:PageSettings": {
           "aliases": [],
-          "documentation": "Page preset and margin configuration persisted for a paginated document.",
+          "documentation": "Page preset, margin, orientation, column, section, and header/footer configuration persisted for a paginated document.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageSettings",
           "runtime": false,
-          "signature": "type PageSettings = Readonly<{\n  margins: PageMargins;\n  preset: PagePreset;\n}>;",
+          "signature": "type PageSettings = Readonly<{\n  columns?: PageColumns;\n  differentFirstPage?: boolean;\n  differentOddEven?: boolean;\n  footerRoots?: PageStoryRoots;\n  headerRoots?: PageStoryRoots;\n  margins: PageMargins;\n  orientation?: PageOrientation;\n  preset: PagePreset;\n  sections?: readonly PageSectionSettings[];\n  size?: PageSizePx;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -16917,6 +17071,28 @@
             "TSettings extends PageSettings = PageSettings"
           ]
         },
+        "platejs/pagination/react:PageSizePx": {
+          "aliases": [],
+          "documentation": "Explicit page dimensions in CSS pixels (96 DPI).",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageSizePx",
+          "runtime": false,
+          "signature": "type PageSizePx = Readonly<{\n  heightPx: number;\n  widthPx: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PageStoryRoots": {
+          "aliases": [],
+          "documentation": "Named document roots backing editable header or footer stories for a section.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PageStoryRoots",
+          "runtime": false,
+          "signature": "type PageStoryRoots = Readonly<{\n  default?: string;\n  even?: string;\n  first?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination/react:PaginationContent": {
           "aliases": [],
           "documentation": "`slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level\n`<EditorContent />` roots (default `'main'`) in a zero-remount\n`PaginationSurface` and passes unmatched or nested roots straight through\nuntouched.",
@@ -16939,6 +17115,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/pagination/react:paginationPageField": {
+          "aliases": [],
+          "documentation": "Canonical persisted page settings state field (`layout.page`), shared across\nsync peers, undo/redo history, `PaginationPlugin`, and `platejs/docx`.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "const",
+          "name": "paginationPageField",
+          "runtime": true,
+          "signature": "paginationPageField: EditorStateField<PageSettings | null>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination/react:PaginationPlugin": {
           "aliases": [],
           "documentation": "Native-DOM live pagination plugin for standard `<EditorContent />`.\nKeeps `<Editable>` mounted across Pageless <-> Paged toggles while\npersisting page preset/margins in the shared `layout.page` state field.",
@@ -16946,7 +17133,7 @@
           "kind": "const",
           "name": "PaginationPlugin",
           "runtime": true,
-          "signature": "PaginationPlugin: Plugin<Readonly<{\n  readonly name: \"pagination\";\n  readonly initialState: {\n    readonly enabled: boolean;\n    readonly page: {\n      readonly margins: PageMargins;\n      readonly preset: PagePreset;\n    };\n    readonly pageGap: number;\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n    readonly pageGap: number | null;\n  };\n  readonly activate: true;\n  readonly api: {\n    /** Return the current effective `PageSettings` (persisted state field or configured default). */\n    readonly getPage: () => PageSettings;\n    /** Return the current effective page gap in CSS pixels for this view. */\n    readonly getPageGap: () => number;\n    /** Return whether paged mode is currently enabled in this view. */\n    readonly isEnabled: () => boolean;\n    /** Enable or disable paged mode in this view without remounting `<Editable>`. */\n    readonly setEnabled: (enabled: boolean) => void;\n    /** Update persisted document `PageSettings` (validated via `pageSettingsCodec`). */\n    readonly setPage: (page: PageSettings) => void;\n    /** Update the vertical inter-page gap in CSS pixels for this view. */\n    readonly setPageGap: (pageGap: number) => void;\n    /** Toggle paged mode in this view without remounting `<Editable>`. */\n    readonly toggle: () => void;\n  };\n  readonly stateFields: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "PaginationPlugin: Plugin<Readonly<{\n  readonly name: \"pagination\";\n  readonly initialState: {\n    readonly enabled: boolean;\n    readonly page: {\n      readonly columns?: {\n        readonly count: number;\n        readonly separator?: boolean;\n        readonly spacePx?: number;\n      } | undefined;\n      readonly differentFirstPage?: boolean;\n      readonly differentOddEven?: boolean;\n      readonly footerRoots?: {\n        readonly default?: string;\n        readonly even?: string;\n        readonly first?: string;\n      } | undefined;\n      readonly headerRoots?: {\n        readonly default?: string;\n        readonly even?: string;\n        readonly first?: string;\n      } | undefined;\n      readonly margins: PageMargins;\n      readonly orientation?: PageOrientation;\n      readonly preset: PagePreset;\n      readonly sections?: readonly {\n        readonly afterBlockIndex?: number;\n        readonly breakType?: PageSectionBreak;\n        readonly columns?: {\n          readonly count: number;\n          readonly separator?: boolean;\n          readonly spacePx?: number;\n        } | undefined;\n        readonly differentFirstPage?: boolean;\n        readonly footerRoots?: {\n          readonly default?: string;\n          readonly even?: string;\n          readonly first?: string;\n        } | undefined;\n        readonly headerRoots?: {\n          readonly default?: string;\n          readonly even?: string;\n          readonly first?: string;\n        } | undefined;\n        readonly margins?: PageMargins;\n        readonly orientation?: PageOrientation;\n        readonly preset?: PagePreset;\n        readonly size?: {\n          readonly heightPx: number;\n          readonly widthPx: number;\n        } | undefined;\n      }[] | undefined;\n      readonly size?: {\n        readonly heightPx: number;\n        readonly widthPx: number;\n      } | undefined;\n    };\n    readonly pageGap: number;\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n    readonly pageGap: number | null;\n  };\n  readonly schema: {\n    readonly roots: {\n      'footer:*': Readonly<{\n        allowed: SchemaContentRule;\n        prefix?: readonly Readonly<{\n          element: string | Readonly<{\n            source: string;\n            type: string;\n          }>;\n          properties?: Readonly<Record<string, EditorJsonValue>>;\n        }>[] | undefined;\n      } & Readonly<{\n        default?: SchemaContentDefault;\n        max?: number;\n        min?: number;\n      }>>;\n      'header:*': Readonly<{\n        allowed: SchemaContentRule;\n        prefix?: readonly Readonly<{\n          element: string | Readonly<{\n            source: string;\n            type: string;\n          }>;\n          properties?: Readonly<Record<string, EditorJsonValue>>;\n        }>[] | undefined;\n      } & Readonly<{\n        default?: SchemaContentDefault;\n        max?: number;\n        min?: number;\n      }>>;\n    };\n  };\n  readonly activate: true;\n  readonly api: {\n    /** Return the current effective `PageSettings` (persisted state field or configured default). */\n    readonly getPage: () => PageSettings;\n    /** Return the current effective page gap in CSS pixels for this view. */\n    readonly getPageGap: () => number;\n    /** Return whether paged mode is currently enabled in this view. */\n    readonly isEnabled: () => boolean;\n    /** Enable or disable paged mode in this view without remounting `<Editable>`. */\n    readonly setEnabled: (enabled: boolean) => void;\n    /** Update persisted document `PageSettings` (validated via `pageSettingsCodec`). */\n    readonly setPage: (page: PageSettings) => void;\n    /** Update the vertical inter-page gap in CSS pixels for this view. */\n    readonly setPageGap: (pageGap: number) => void;\n    /** Toggle paged mode in this view without remounting `<Editable>`. */\n    readonly toggle: () => void;\n  };\n  readonly stateFields: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },

@@ -1,4 +1,5 @@
 import { dequal } from 'dequal';
+import { PAGE_SETTINGS_FIELD_KEY } from 'plitejs/pagination';
 
 import { type AuthoredMark, projectAuthoredDocument } from '../../../authored';
 import {
@@ -74,7 +75,15 @@ import {
   decodeXml,
   readContentTypes,
   relationshipPartFor,
+  readRelationships,
 } from '../../internal/packageParts';
+import {
+  buildPageSettingsFromWordSections,
+  encodeDocumentPageSettingsRecord,
+  type ParsedWordSection,
+  parseWordSectionProperties,
+  SHARED_STATE_RECORD_SET,
+} from '../../internal/pageLayout';
 import {
   createDocxNumberingResolver,
   readDocxNumbering,
@@ -301,8 +310,10 @@ type DocxImportTarget<V extends Value> = Readonly<{
     document: EditorDocumentValue<V>;
     repairs: readonly DocxSchemaRepairDiagnostic[];
   }>;
+  hasAuthored: boolean;
   hasFootnotes: boolean;
   hasMention: boolean;
+  hasPageLayout: boolean;
   hasTable: boolean;
   hasToc: boolean;
   hasWordField: boolean;
@@ -535,6 +546,9 @@ const compileDocxImportTarget = <V extends Value>(
         const generated = generatedKeysOf(compiled);
         const comparable = (document: EditorDocumentValue) =>
           coalesceAdjacentText(withoutKeys(document.children, generated));
+
+        const hasPageLayout =
+          compiled.roots.has('header:*') && compiled.roots.has('footer:*');
 
         const runtime = getPlateRuntime(editor);
         const getOperationContext = createPluginFormatOperationContext(
@@ -1386,7 +1400,16 @@ const compileDocxImportTarget = <V extends Value>(
                     .map((child) => (child.kind === 'text' ? child.text : ''))
                     .join('')
                     .trim();
-                  const mailtoRef = inline.url.slice('mailto:'.length).trim();
+                  const rawMailtoRef = inline.url
+                    .slice('mailto:'.length)
+                    .trim();
+                  let mailtoRef = rawMailtoRef;
+
+                  try {
+                    mailtoRef = decodeURIComponent(rawMailtoRef);
+                  } catch {
+                    // Keep raw value when percent-encoding is malformed.
+                  }
 
                   if (linkText.startsWith('@') && mailtoRef.length > 0) {
                     const label = linkText.slice(1).trim();
@@ -2226,6 +2249,29 @@ const compileDocxImportTarget = <V extends Value>(
                           : val === 'bottom'
                             ? 'bottom'
                             : undefined;
+                      const firstRowCells = visibleRows[0]?.cells ?? [];
+                      const colRevMap = new Map<string, ActiveWordRevision>();
+
+                      for (const c of firstRowCells) {
+                        if (c.revision) {
+                          colRevMap.set(
+                            `${c.revision.mode}:${c.revision.id}`,
+                            c.revision
+                          );
+                        }
+                      }
+                      const hasConflictingColumnRevisions = colRevMap.size > 1;
+
+                      if (hasConflictingColumnRevisions) {
+                        diagnostics.push(
+                          docxLossyContent({
+                            feature: 'table-column-revision',
+                            message:
+                              'A Word table with multiple pending column revisions cannot be represented as one grid change and was flattened.',
+                            part,
+                          })
+                        );
+                      }
                       const markedChildren = decoded.children.map(
                         (rowChild, idx) => {
                           const visibleRow = visibleRows[idx];
@@ -2246,10 +2292,17 @@ const compileDocxImportTarget = <V extends Value>(
                             if (hasCellRevs) {
                               markedRow = {
                                 ...markedRow,
-                                children: markedRow.children.map(
+                                children: markedRow.children.flatMap(
                                   (cellChild, cellIdx) => {
                                     const visibleCell =
                                       visibleRow.cells[cellIdx];
+
+                                    if (
+                                      hasConflictingColumnRevisions &&
+                                      visibleCell?.revision?.mode === 'delete'
+                                    ) {
+                                      return [];
+                                    }
                                     let markedCell: Descendant = cellChild;
 
                                     if (
@@ -2320,14 +2373,19 @@ const compileDocxImportTarget = <V extends Value>(
                                       }
                                     }
 
-                                    const cellRev = visibleCell?.revision;
+                                    const cellRev =
+                                      hasConflictingColumnRevisions
+                                        ? undefined
+                                        : visibleCell?.revision;
 
-                                    return cellRev
-                                      ? addAuthoredMarksDeep(
-                                          markedCell,
-                                          toAuthoredMarks([cellRev])
-                                        )
-                                      : markedCell;
+                                    return [
+                                      cellRev
+                                        ? addAuthoredMarksDeep(
+                                            markedCell,
+                                            toAuthoredMarks([cellRev])
+                                          )
+                                        : markedCell,
+                                    ];
                                   }
                                 ),
                               };
@@ -2369,22 +2427,23 @@ const compileDocxImportTarget = <V extends Value>(
                       );
                       let tableWithRows: Descendant = {
                         ...decoded,
+                        ...(hasConflictingColumnRevisions &&
+                        visibleColumnWidthsPx &&
+                        visibleColumnWidthsPx.length === firstRowCells.length &&
+                        'columnWidths' in decoded
+                          ? {
+                              columnWidths: visibleColumnWidthsPx.filter(
+                                (_w, idx) =>
+                                  firstRowCells[idx]?.revision?.mode !==
+                                  'delete'
+                              ),
+                            }
+                          : {}),
                         children: markedChildren,
                       };
 
                       // Align table.columnWidths with proposed widths and record accepted widths
                       // as a format mark when a single column insertion/deletion is present.
-                      const firstRowCells = visibleRows[0]?.cells ?? [];
-                      const colRevMap = new Map<string, ActiveWordRevision>();
-
-                      for (const c of firstRowCells) {
-                        if (c.revision) {
-                          colRevMap.set(
-                            `${c.revision.mode}:${c.revision.id}`,
-                            c.revision
-                          );
-                        }
-                      }
                       if (
                         colRevMap.size === 1 &&
                         visibleColumnWidthsPx &&
@@ -3174,7 +3233,12 @@ const compileDocxImportTarget = <V extends Value>(
               const payload: Record<string, unknown> = {};
 
               for (const key of Object.keys(record).sort()) {
-                if (INLINE_IGNORED_KEYS.has(key)) continue;
+                if (
+                  INLINE_IGNORED_KEYS.has(key) ||
+                  generated.element.has(key)
+                ) {
+                  continue;
+                }
                 const value = record[key];
 
                 if (value !== undefined) {
@@ -3591,7 +3655,12 @@ const compileDocxImportTarget = <V extends Value>(
               const payload: Record<string, unknown> = {};
 
               for (const key of Object.keys(record).sort()) {
-                if (BLOCK_CHECKED_OR_EPHEMERAL_KEYS.has(key)) continue;
+                if (
+                  BLOCK_CHECKED_OR_EPHEMERAL_KEYS.has(key) ||
+                  generated.element.has(key)
+                ) {
+                  continue;
+                }
                 const value = record[key];
 
                 if (value !== undefined) {
@@ -4240,6 +4309,7 @@ const compileDocxImportTarget = <V extends Value>(
                   ? Object.values(events)
                   : [];
               const verdicts = review.records?.['authored-verdicts'];
+              const allowedEventChanges = new Set<string>(liveChanges);
 
               if (verdicts && typeof verdicts === 'object') {
                 for (const entry of Object.values(verdicts)) {
@@ -4256,7 +4326,45 @@ const compileDocxImportTarget = <V extends Value>(
                   ) {
                     return false;
                   }
+                  allowedEventChanges.add(entry.change);
                 }
+              }
+
+              const nodeAuthorsByChange = new Map<string, Set<string>>();
+              const collectChangeAuthors = (value: unknown): void => {
+                if (Array.isArray(value)) {
+                  for (const item of value) collectChangeAuthors(item);
+
+                  return;
+                }
+                if (!value || typeof value !== 'object') return;
+                const rec = value as Record<string, unknown>;
+
+                if (
+                  typeof rec.change === 'string' &&
+                  typeof rec.author === 'string'
+                ) {
+                  let set = nodeAuthorsByChange.get(rec.change);
+
+                  if (!set) {
+                    set = new Set();
+                    nodeAuthorsByChange.set(rec.change, set);
+                  }
+                  set.add(rec.author);
+                }
+                if (Array.isArray(rec.authored)) {
+                  collectChangeAuthors(rec.authored);
+                }
+                if (Array.isArray(rec.over)) collectChangeAuthors(rec.over);
+                if (rec.member) collectChangeAuthors(rec.member);
+                if (Array.isArray(rec.children)) {
+                  collectChangeAuthors(rec.children);
+                }
+              };
+
+              collectChangeAuthors(review.children);
+              if (contexts && typeof contexts === 'object') {
+                collectChangeAuthors(Object.values(contexts));
               }
 
               if (eventEntries.length > 0) {
@@ -4268,6 +4376,8 @@ const compileDocxImportTarget = <V extends Value>(
                     typeof entry !== 'object' ||
                     Array.isArray(entry) ||
                     typeof entry.author !== 'string' ||
+                    typeof entry.change !== 'string' ||
+                    !allowedEventChanges.has(entry.change) ||
                     typeof entry.scope !== 'string' ||
                     typeof entry.clock !== 'number' ||
                     !Number.isSafeInteger(entry.clock) ||
@@ -4277,6 +4387,11 @@ const compileDocxImportTarget = <V extends Value>(
                     entry.lamport < 1 ||
                     entry.lamport > eventEntries.length
                   ) {
+                    return false;
+                  }
+                  const expectedAuthors = nodeAuthorsByChange.get(entry.change);
+
+                  if (expectedAuthors && !expectedAuthors.has(entry.author)) {
                     return false;
                   }
                   let clocks = scopeClocks.get(entry.scope);
@@ -4899,10 +5014,12 @@ const compileDocxImportTarget = <V extends Value>(
               repairs: Object.freeze(report.repairs.map(repairDiagnostic)),
             });
           },
+          hasAuthored: Boolean(authored),
           hasFootnotes:
             elementDecoders.has('footnoteReference') &&
             elementDecoders.has('footnoteDefinition'),
           hasMention: elementDecoders.has('mention'),
+          hasPageLayout,
           hasTable: elementDecoders.has('table'),
           hasToc: elementDecoders.has('toc'),
           hasWordField: elementDecoders.has('wordField'),
@@ -5872,9 +5989,11 @@ const importBoundedDocx = <V extends Value>(
   // OPC relationship-resolved header, footer, footnote, and endnote checks.
   const inspectStoryParts = (
     partNames: readonly string[],
-    feature: 'footer' | 'header'
+    feature: 'footer' | 'header',
+    decodedParts?: ReadonlySet<string>
   ) => {
     const nonEmpty = partNames.find((name) => {
+      if (decodedParts?.has(name)) return false;
       if (!pkg.xmlRoots.has(name)) return true;
       const doc = parseOptionalXml(pkg.entries, name);
 
@@ -5898,8 +6017,33 @@ const importBoundedDocx = <V extends Value>(
     });
   };
 
-  inspectStoryParts(parts.headerParts, 'header');
-  inspectStoryParts(parts.footerParts, 'footer');
+  if (!target.hasPageLayout) {
+    inspectStoryParts(parts.headerParts, 'header');
+    inspectStoryParts(parts.footerParts, 'footer');
+    let bodySectionCount = 0;
+
+    for (const child of xmlChildElements(body)) {
+      if (isWordElement(child, 'sectPr')) {
+        bodySectionCount += 1;
+      } else if (isWordElement(child, 'p')) {
+        const pPr = xmlFindChild(child, 'pPr');
+
+        if (pPr && xmlFindChild(pPr, 'sectPr')) bodySectionCount += 1;
+      }
+    }
+    if (bodySectionCount > 1) {
+      diagnostics.push(
+        docxUnsupportedContent({
+          action: 'dropped',
+          feature: 'section-layout',
+          impact: 'lossy',
+          message:
+            'DOCX multi-section page layout requires BasePaginationPlugin or PaginationPlugin.',
+          part: mainDocumentPart,
+        })
+      );
+    }
+  }
 
   const footnotesDoc = parseOptionalXml(pkg.entries, parts.footnotesPart);
   const footnoteNotes =
@@ -6252,14 +6396,23 @@ const importBoundedDocx = <V extends Value>(
 
   if (mainStory.revisions.length > 0 || review) {
     const reviewDropped = new Map<string, { count: number; message: string }>();
+    const reviewDecodeDiagnostics: DocxDiagnostic[] = [];
     const decodedReview = target.decodeStory(mainStory.blocks, {
-      diagnostics: [],
+      diagnostics: reviewDecodeDiagnostics,
       droppedProperties: reviewDropped,
       mode: 'review',
       part: mainDocumentPart,
       revisions: mainStory.revisions,
       selectedRevisionIds: revisionIds,
     });
+    for (const diag of reviewDecodeDiagnostics) {
+      if (
+        diag.code === 'lossy-content' &&
+        diag.feature === 'table-column-revision'
+      ) {
+        diagnostics.push(diag);
+      }
+    }
     const reviewNodesAll: readonly Descendant[] = [
       ...decodedReview.nodes,
       ...footnoteDefNodes,
@@ -6378,6 +6531,304 @@ const importBoundedDocx = <V extends Value>(
     diagnostics.push(repair);
   }
 
+  // Decode multi-section page layout (`w:sectPr`) and editable header/footer stories
+  // into `layout.page` + named `roots` when `BasePaginationPlugin` / `PaginationPlugin` is installed.
+  const decodedHeaderFooterParts = new Set<string>();
+
+  if (target.hasPageLayout) {
+    const mainRelTargetById = new Map<string, string>();
+
+    try {
+      for (const rel of readRelationships(pkg.entries, mainDocumentPart)) {
+        if (!rel.external && rel.targetPart) {
+          mainRelTargetById.set(rel.id, rel.targetPart);
+        }
+      }
+    } catch {
+      // Ignore malformed rels; unresolved references stay empty.
+    }
+
+    const bodyChildren = xmlChildElements(body);
+    const parsedSections: ParsedWordSection[] = [];
+    const blockEndForXmlIndex = (xmlIdx: number): number => {
+      let lastBlockEnd = -1;
+
+      for (const span of activeBodySpans) {
+        if (span.xmlStart <= xmlIdx && span.blockEnd > span.blockStart) {
+          lastBlockEnd = Math.max(lastBlockEnd, span.blockEnd - 1);
+        }
+      }
+
+      return lastBlockEnd;
+    };
+
+    for (let i = 0; i < bodyChildren.length; i += 1) {
+      const child = bodyChildren[i];
+
+      if (!child) continue;
+      if (isWordElement(child, 'p')) {
+        const pPr = xmlFindChild(child, 'pPr');
+        const sectPr = pPr ? xmlFindChild(pPr, 'sectPr') : undefined;
+
+        if (sectPr) {
+          parsedSections.push(
+            parseWordSectionProperties(
+              sectPr,
+              mainRelTargetById,
+              blockEndForXmlIndex(i)
+            )
+          );
+        }
+      } else if (isWordElement(child, 'sectPr')) {
+        parsedSections.push(
+          parseWordSectionProperties(child, mainRelTargetById)
+        );
+      }
+    }
+
+    const importedStoryRoots: Record<string, Value> = {};
+    const rootByPart = new Map<string, string>();
+    const storyCommentRanges = new Map<string, Range>();
+
+    let anyStoryHadRevisions = false;
+    const decodeHeaderFooterPart = (
+      partName: string,
+      kind: 'footer' | 'header',
+      sectionIndex: number,
+      slot: 'default' | 'even' | 'first'
+    ) => {
+      if (rootByPart.has(partName)) return;
+      const storyDoc = parseOptionalXml(pkg.entries, partName);
+
+      if (!storyDoc) return;
+      if (isEmptyXmlStory(storyDoc.root, styleIndex.mayParagraphDraw)) {
+        decodedHeaderFooterParts.add(partName);
+
+        return;
+      }
+      const storyHyperlinks = readPartHyperlinks(pkg.entries, partName);
+      const storyImages = readPartImages(pkg.entries, partName);
+      const storyNumbering = readDocxNumbering(storyDoc, {
+        numbering: numberingDoc,
+        styles: stylesDoc,
+      });
+      const story = readWordStory(storyDoc.root, {
+        allowImages: true,
+        ...(contentTypes ? { contentTypes } : {}),
+        entries: pkg.entries,
+        hyperlinks: storyHyperlinks,
+        imageBudget,
+        images: storyImages,
+        limits,
+        numbering: storyNumbering,
+        part: partName,
+        preserveMentions: target.hasMention,
+        preserveTableStyles: target.hasTable,
+        preserveWordFields: target.hasWordField,
+        resolveListItem: numberingResolver.forProperties,
+        revisionBudget,
+        styles: styleIndex,
+      });
+
+      if (story.consumedInventoryStarts.size > 0) {
+        let consumed = consumedInventoryByPart.get(partName);
+
+        if (!consumed) {
+          consumed = new Set();
+          consumedInventoryByPart.set(partName, consumed);
+        }
+        for (const start of story.consumedInventoryStarts) {
+          consumed.add(start);
+        }
+      }
+      diagnostics.push(...story.diagnostics);
+      const droppedStory = new Map<
+        string,
+        { count: number; message: string }
+      >();
+
+      for (const [feature, count] of story.droppedProperties) {
+        droppedStory.set(feature, {
+          count,
+          message: `DOCX ${feature} formatting was omitted.`,
+        });
+      }
+      const useReviewMode = Boolean(
+        story.revisions.length > 0 && target.hasAuthored
+      );
+      if (story.revisions.length > 0 && !target.hasAuthored) {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'tracked-revision',
+            message:
+              'DOCX tracked revisions in headers or footers require AuthoredPlugin and were flattened.',
+            part: partName,
+          })
+        );
+      }
+      if (useReviewMode) anyStoryHadRevisions = true;
+      const decodedStory = target.decodeStory(story.blocks, {
+        diagnostics,
+        droppedProperties: droppedStory,
+        mode: useReviewMode ? 'review' : 'proposed',
+        part: partName,
+        revisions: story.revisions,
+        selectedRevisionIds: new Set(story.revisions.map((r) => r.id)),
+      });
+
+      for (const [feature, { count, message }] of droppedStory) {
+        diagnostics.push(
+          docxPropertyDropped({
+            count,
+            feature,
+            message,
+            part: partName,
+          })
+        );
+      }
+
+      const fittedStory = target.fitReportedDocument(
+        {
+          children: rootValue(decodedStory.nodes, target.defaultBlockType),
+        },
+        decodedStory.endpoints
+      );
+
+      diagnostics.push(...fittedStory.repairs);
+      const rootKey = `${kind}:s${sectionIndex}:${slot}`;
+
+      importedStoryRoots[rootKey] = fittedStory.document.children;
+      rootByPart.set(partName, rootKey);
+      decodedHeaderFooterParts.add(partName);
+      fittedStory.commentRanges.forEach((range, commentId) => {
+        storyCommentRanges.set(commentId, {
+          anchor: { ...range.anchor, root: rootKey },
+          focus: { ...range.focus, root: rootKey },
+        });
+      });
+    };
+
+    parsedSections.forEach((section, sectionIndex) => {
+      for (const slot of ['default', 'first', 'even'] as const) {
+        const hPart = section.headerParts[slot];
+
+        if (hPart) decodeHeaderFooterPart(hPart, 'header', sectionIndex, slot);
+        const fPart = section.footerParts[slot];
+
+        if (fPart) decodeHeaderFooterPart(fPart, 'footer', sectionIndex, slot);
+      }
+    });
+
+    inspectStoryParts(parts.headerParts, 'header', decodedHeaderFooterParts);
+    inspectStoryParts(parts.footerParts, 'footer', decodedHeaderFooterParts);
+
+    for (const section of parsedSections) {
+      for (const unsupported of section.unsupportedFeatures) {
+        diagnostics.push(
+          unsupported.lossy
+            ? docxUnsupportedContent({
+                action: 'dropped',
+                feature: unsupported.feature,
+                impact: 'lossy',
+                message: unsupported.message,
+                part: mainDocumentPart,
+              })
+            : docxPropertyDropped({
+                count: 1,
+                feature: unsupported.feature,
+                message: unsupported.message,
+                part: mainDocumentPart,
+              })
+        );
+      }
+    }
+
+    let settingsPart: string | undefined;
+
+    try {
+      for (const rel of readRelationships(pkg.entries, mainDocumentPart)) {
+        if (
+          !rel.external &&
+          rel.targetPart &&
+          rel.type.toLowerCase().endsWith('/settings')
+        ) {
+          settingsPart = rel.targetPart;
+          break;
+        }
+      }
+    } catch {
+      // Ignore malformed rels.
+    }
+    const settingsDoc = parseOptionalXml(
+      pkg.entries,
+      settingsPart ?? 'word/settings.xml'
+    );
+    const evenAndOddEl = settingsDoc
+      ? xmlFindChild(settingsDoc.root, 'evenAndOddHeaders')
+      : undefined;
+    const evenAndOddVal = evenAndOddEl
+      ? wordAttr(evenAndOddEl, 'val')?.toLowerCase()
+      : undefined;
+    const evenAndOddHeaders =
+      evenAndOddEl !== undefined &&
+      evenAndOddVal !== '0' &&
+      evenAndOddVal !== 'false' &&
+      evenAndOddVal !== 'off';
+
+    const pageSettings = buildPageSettingsFromWordSections(
+      parsedSections,
+      rootByPart,
+      evenAndOddHeaders
+    );
+
+    if (pageSettings || Object.keys(importedStoryRoots).length > 0) {
+      const nextRoots =
+        Object.keys(importedStoryRoots).length > 0
+          ? {
+              ...resultDocument.roots,
+              ...importedStoryRoots,
+            }
+          : resultDocument.roots;
+      const nextRecords = pageSettings
+        ? {
+            ...resultDocument.records,
+            [SHARED_STATE_RECORD_SET]: {
+              ...resultDocument.records?.[SHARED_STATE_RECORD_SET],
+              [PAGE_SETTINGS_FIELD_KEY]:
+                encodeDocumentPageSettingsRecord(pageSettings),
+            },
+          }
+        : resultDocument.records;
+
+      resultDocument = {
+        ...resultDocument,
+        ...(nextRecords ? { records: nextRecords } : {}),
+        ...(nextRoots ? { roots: nextRoots } : {}),
+      } as EditorDocumentValue<V>;
+
+      if (storyCommentRanges.size > 0) {
+        const mergedRanges = new Map(resultCommentRanges);
+
+        storyCommentRanges.forEach((range, commentId) => {
+          if (!mergedRanges.has(commentId)) {
+            mergedRanges.set(commentId, range);
+          }
+        });
+        resultCommentRanges = mergedRanges;
+      }
+
+      if (anyStoryHadRevisions) {
+        const repairedWithStories = target.repairDocument(
+          resultDocument,
+          resultCommentRanges
+        );
+
+        resultDocument = repairedWithStories.document;
+        resultCommentRanges = repairedWithStories.commentRanges;
+      }
+    }
+  }
+
   // Decode comment bodies directly from word/comments.xml via the same story reader.
   const commentBodyById = new Map<string, Value>();
 
@@ -6487,8 +6938,16 @@ const importBoundedDocx = <V extends Value>(
   }
 
   const expandCollapsedCommentPoint = (point: Point): Range | null => {
-    const getNodeAt = (path: readonly number[]): Descendant | undefined => {
-      let current: readonly Descendant[] = resultDocument.children;
+    const getNodeAt = (
+      path: readonly number[],
+      root?: string
+    ): Descendant | undefined => {
+      let current: readonly Descendant[] =
+        root &&
+        resultDocument.roots &&
+        Object.hasOwn(resultDocument.roots, root)
+          ? (resultDocument.roots[root] ?? [])
+          : resultDocument.children;
       let node: Descendant | undefined;
 
       for (const index of path) {
@@ -6501,8 +6960,12 @@ const importBoundedDocx = <V extends Value>(
 
       return node;
     };
-    const snapTextLeaf = (path: Path, offset: number): Range | null => {
-      const node = getNodeAt(path);
+    const snapTextLeaf = (
+      path: Path,
+      offset: number,
+      root?: string
+    ): Range | null => {
+      const node = getNodeAt(path, root);
 
       if (!node || !TextApi.isText(node) || node.text.length === 0) {
         return null;
@@ -6524,24 +6987,25 @@ const importBoundedDocx = <V extends Value>(
         while (end < text.length && /\S/.test(text[end])) end += 1;
 
         return {
-          anchor: { offset: start, path },
-          focus: { offset: end, path },
+          anchor: { offset: start, path, ...(root ? { root } : {}) },
+          focus: { offset: end, path, ...(root ? { root } : {}) },
         };
       }
       const start = clamped < text.length ? clamped : clamped - 1;
 
       return {
-        anchor: { offset: start, path },
-        focus: { offset: start + 1, path },
+        anchor: { offset: start, path, ...(root ? { root } : {}) },
+        focus: { offset: start + 1, path, ...(root ? { root } : {}) },
       };
     };
 
-    const direct = snapTextLeaf(point.path, point.offset);
+    const pointRoot = point.root;
+    const direct = snapTextLeaf(point.path, point.offset, pointRoot);
 
     if (direct) return direct;
     if (point.path.length < 2) return null;
     const parentPath = point.path.slice(0, -1);
-    const parent = getNodeAt(parentPath);
+    const parent = getNodeAt(parentPath, pointRoot);
 
     if (!parent || !ElementApi.isElement(parent)) return null;
     const startIdx = point.path.at(-1) ?? 0;
@@ -6554,7 +7018,8 @@ const importBoundedDocx = <V extends Value>(
         if (TextApi.isText(child) && child.text.length > 0) {
           return snapTextLeaf(
             [...parentPath, idx],
-            idx < startIdx ? child.text.length : 0
+            idx < startIdx ? child.text.length : 0,
+            pointRoot
           );
         }
       }
@@ -6604,7 +7069,8 @@ const importBoundedDocx = <V extends Value>(
     if (
       entry.location.part !== mainDocumentPart &&
       !(target.hasFootnotes && entry.location.part === parts.footnotesPart) &&
-      entry.location.part !== parts.commentsPart
+      entry.location.part !== parts.commentsPart &&
+      !decodedHeaderFooterParts.has(entry.location.part)
     ) {
       continue;
     }

@@ -12,13 +12,21 @@ import {
   resolveDocxImportLimits,
   type BoundedDocxPackage,
 } from '../../internal/docxPackage';
-import { decodeXml } from '../../internal/packageParts';
+import {
+  contentTypeFor,
+  decodeXml,
+  readContentTypes,
+} from '../../internal/packageParts';
 import {
   describeDocxSourceViolation,
   detectRasterType,
   findDocxSourceViolations,
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
+import {
+  collectHiddenStyleInfo,
+  elementHasHiddenText,
+} from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxErrorDiagnostic } from '../../internal/types';
 import {
   isWordElement,
@@ -308,8 +316,16 @@ const NON_REVIEW_DISALLOWED_ELEMENTS = new Set([
   'moveToRangeStart',
 ]);
 
-const STORY_PART_PATTERN =
-  /^word\/(?:document|header\d+|footer\d+|endnotes|footnotes|comments)\.xml$/i;
+const STORY_CONTENT_TYPE_PATTERN =
+  /wordprocessingml\.(?:document\.main|header|footer|endnotes|footnotes|comments)\+xml$/i;
+const STORY_ROOT_LOCALS = new Set([
+  'comments',
+  'document',
+  'endnotes',
+  'footnotes',
+  'ftr',
+  'hdr',
+]);
 
 const isToggleDisabled = (value: string | undefined): boolean =>
   value === '0' ||
@@ -319,17 +335,44 @@ const isToggleDisabled = (value: string | undefined): boolean =>
 const findNonReviewDisclosureLeak = (
   pkg: BoundedDocxPackage
 ): Readonly<{ detail: string; part: string }> | null => {
+  const ctBytes = pkg.entries.get('[Content_Types].xml');
+  const contentTypes = ctBytes ? readContentTypes(ctBytes) : null;
+  const hiddenStyles = collectHiddenStyleInfo(pkg);
+
   for (const [part, bytes] of pkg.entries) {
-    if (!STORY_PART_PATTERN.test(part) && part !== pkg.mainDocumentPart) {
+    const ct = contentTypes ? contentTypeFor(contentTypes, part) : undefined;
+    const isDeclaredStory =
+      part === pkg.mainDocumentPart ||
+      (ct !== undefined && STORY_CONTENT_TYPE_PATTERN.test(ct));
+
+    if (!isDeclaredStory && !part.toLowerCase().endsWith('.xml')) {
       continue;
     }
+    if (
+      !isDeclaredStory &&
+      (part === '[Content_Types].xml' || part.toLowerCase().endsWith('.rels'))
+    ) {
+      continue;
+    }
+
     let doc: ReturnType<typeof parseXmlTree>;
 
     try {
       doc = parseXmlTree(decodeXml(bytes));
     } catch {
-      return { detail: 'a story XML part could not be parsed', part };
+      if (isDeclaredStory) {
+        return { detail: 'a story XML part could not be parsed', part };
+      }
+      continue;
     }
+
+    const isStoryRoot =
+      isDeclaredStory ||
+      (isWordElement(doc.root, doc.root.local) &&
+        STORY_ROOT_LOCALS.has(doc.root.local));
+
+    if (!isStoryRoot) continue;
+
     for (const el of xmlElements(doc)) {
       if (!isWordElement(el, el.local)) continue;
       if (
@@ -350,6 +393,13 @@ const findNonReviewDisclosureLeak = (
           part,
         };
       }
+    }
+    if (elementHasHiddenText(doc.root, hiddenStyles)) {
+      return {
+        detail:
+          'it contains style-hidden text (w:vanish or w:webHidden via styles.xml) in a non-review export',
+        part,
+      };
     }
   }
 

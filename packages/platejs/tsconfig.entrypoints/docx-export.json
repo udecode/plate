@@ -21,6 +21,9 @@
   "include": ["../src/docx/export/**/*"],
   "references": [
     {
+      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
+    },
+    {
       "path": "./authored.json"
     },
     {

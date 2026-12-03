@@ -430,6 +430,7 @@
     "lint:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention",
     "lint:partition:mention-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention-react",
     "lint:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs migrations",
+    "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination",
     "lint:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination-react",
     "lint:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs proxies",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs react",

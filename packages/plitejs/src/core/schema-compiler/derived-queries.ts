@@ -334,3 +334,33 @@ export const holdsUniqueKey = (
     matchesCompiledSchemaTarget(schema, property.target, { root: null, type })
   );
 };
+
+/** True for optional named-root family prefixes such as `'header:*'` or `'footer:*'`. */
+export const isWildcardSchemaRootName = (name: string): boolean =>
+  name.length > 2 && name.endsWith(':*');
+
+/** Resolve a concrete document root name against exact and `prefix:*` declared schema roots. */
+export const resolveCompiledSchemaRoot = (
+  schema: CompiledEditorSchema,
+  root: string
+) => {
+  if (isWildcardSchemaRootName(root)) {
+    return undefined;
+  }
+
+  const exact = schema.roots.get(root);
+
+  if (exact) return exact;
+
+  for (const [name, compiled] of schema.roots) {
+    if (
+      isWildcardSchemaRootName(name) &&
+      root.startsWith(name.slice(0, -1)) &&
+      root.length > name.length - 1
+    ) {
+      return compiled;
+    }
+  }
+
+  return undefined;
+};

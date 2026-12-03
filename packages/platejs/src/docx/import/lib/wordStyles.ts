@@ -387,6 +387,8 @@ type PartialRunFormat = {
   smallCaps?: boolean;
   strikethrough?: boolean;
   underline?: boolean;
+  vanish?: boolean;
+  webHidden?: boolean;
 };
 
 type PartialParagraphFormat = {
@@ -633,6 +635,7 @@ export const createWordStyleIndex = (
 ): WordStyleIndex => {
   const stylesById = new Map<string, RawStyle>();
   let defaultParagraphStyleId: string | undefined;
+  let defaultCharacterStyleId: string | undefined;
   let defaultTableStyleId: string | undefined;
   let docDefaultsPPr: XmlElement | undefined;
   let docDefaultsRPr: XmlElement | undefined;
@@ -672,6 +675,8 @@ export const createWordStyleIndex = (
 
       if (type === 'paragraph' && isDefault) {
         defaultParagraphStyleId = id;
+      } else if (type === 'character' && isDefault) {
+        defaultCharacterStyleId = id;
       } else if (type === 'table' && isDefault) {
         defaultTableStyleId = id;
       }
@@ -758,10 +763,29 @@ export const createWordStyleIndex = (
     return result;
   };
 
-  const docDefaultHidden = Boolean(
-    toggleState(wordChild(docDefaultsRPr, 'vanish')) ||
+  const docDefaultVanish = Boolean(
+    toggleState(wordChild(docDefaultsRPr, 'vanish'))
+  );
+  const docDefaultWebHidden = Boolean(
     toggleState(wordChild(docDefaultsRPr, 'webHidden'))
   );
+  const resolveChainHidden = (
+    chain: readonly RawStyle[],
+    base: Readonly<{ vanish: boolean; webHidden: boolean }>
+  ): { vanish: boolean; webHidden: boolean } => {
+    let { vanish, webHidden } = base;
+
+    for (const style of chain) {
+      if (!style.rPr) continue;
+      const v = toggleState(wordChild(style.rPr, 'vanish'));
+      const w = toggleState(wordChild(style.rPr, 'webHidden'));
+
+      if (v !== undefined) vanish = v;
+      if (w !== undefined) webHidden = w;
+    }
+
+    return { vanish, webHidden };
+  };
 
   const resolveParagraph = (
     pPr: XmlElement | undefined,
@@ -769,14 +793,21 @@ export const createWordStyleIndex = (
   ): ResolvedParagraphStyle => {
     const styleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
     const chain = collectChain(styleId);
+    const hiddenChain =
+      styleId !== undefined ? chain : collectChain(defaultParagraphStyleId);
+    const paraHidden = resolveChainHidden(hiddenChain, {
+      vanish: docDefaultVanish,
+      webHidden: docDefaultWebHidden,
+    });
 
     let headingLevel: 1 | 2 | 3 | 4 | 5 | 6 | undefined;
     let isBlockquote = false;
     let isCodeBlock = false;
     const mergedP: PartialParagraphFormat = {};
-    let mergedStyleRun: PartialRunFormat = docDefaultHidden
-      ? { hidden: true }
-      : {};
+    let mergedStyleRun: PartialRunFormat = {
+      vanish: paraHidden.vanish,
+      webHidden: paraHidden.webHidden,
+    };
 
     for (const style of chain) {
       if (style.semantic?.kind === 'heading') {
@@ -816,13 +847,7 @@ export const createWordStyleIndex = (
             false
           );
         } else {
-          // Even structural styles can set vanish/webHidden.
-          const vanish = toggleState(wordChild(style.rPr, 'vanish'));
-          const webHidden = toggleState(wordChild(style.rPr, 'webHidden'));
-
-          if (vanish !== undefined || webHidden !== undefined) {
-            mergedStyleRun.hidden = Boolean(vanish || webHidden);
-          }
+          // Hidden flags are resolved independently below across the full style chain.
         }
       }
     }
@@ -856,6 +881,8 @@ export const createWordStyleIndex = (
     }
 
     const directP = readParagraphPr(pPr, isListItem);
+    mergedStyleRun.vanish = paraHidden.vanish;
+    mergedStyleRun.webHidden = paraHidden.webHidden;
     const mergedIndentAttrs = {
       ...mergedP.indentUnsupportedAttrs,
       ...directP.indentUnsupportedAttrs,
@@ -904,6 +931,18 @@ export const createWordStyleIndex = (
   ): ResolvedRunStyle => {
     const rStyleId = wordAttr(wordChild(rPr, 'rStyle'), 'val');
     const charChain = collectChain(rStyleId);
+    const charHiddenChain =
+      rStyleId !== undefined
+        ? charChain
+        : collectChain(defaultCharacterStyleId);
+    const paraVanish = Boolean(paragraphStyle.styleRunFormat.vanish);
+    const paraWebHidden = Boolean(paragraphStyle.styleRunFormat.webHidden);
+    const charHidden = resolveChainHidden(charHiddenChain, {
+      vanish: paraVanish,
+      webHidden: paraWebHidden,
+    });
+    const directVanish = toggleState(wordChild(rPr, 'vanish'));
+    const directWebHidden = toggleState(wordChild(rPr, 'webHidden'));
     let format: PartialRunFormat = { ...paragraphStyle.styleRunFormat };
     let nameValPrefixWarning = false;
 
@@ -943,9 +982,11 @@ export const createWordStyleIndex = (
     // Apply direct run properties (OOXML XOR toggles apply against style toggles).
     const direct = readRunPr(rPr, true);
     const resolved = mergeRunFormat(format, direct, true);
+    const effectiveVanish = directVanish ?? charHidden.vanish;
+    const effectiveWebHidden = directWebHidden ?? charHidden.webHidden;
     const dropped: WordDroppedFeature[] = [];
 
-    if (resolved.hidden) {
+    if (effectiveVanish || effectiveWebHidden) {
       return {
         dropped,
         hidden: true,

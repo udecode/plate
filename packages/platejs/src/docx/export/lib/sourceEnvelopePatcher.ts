@@ -16,7 +16,11 @@ import {
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import {
+  collectHiddenStyleInfo,
   hashDocxBlock,
+  resolveRunHiddenFlags,
+  type DocxHiddenFlags,
+  type DocxHiddenStyleInfo,
   type DocxSourceBodyUnit,
   type DocxSourceEnvelope,
 } from '../../internal/sourceEnvelope';
@@ -286,16 +290,6 @@ const remapCommentIdsInElement = (
   return true;
 };
 
-const hasHiddenRunProperty = (rPr: XmlElement | undefined): boolean => {
-  if (!rPr) return false;
-
-  return xmlChildElements(rPr).some(
-    (child) =>
-      (isWordElement(child, 'vanish') || isWordElement(child, 'webHidden')) &&
-      !isToggleDisabled(wordAttr(child, 'val'))
-  );
-};
-
 const unwrapElementIntoParent = (el: XmlElement): void => {
   const { parent } = el;
 
@@ -311,16 +305,27 @@ const renameWordElement = (el: XmlElement, newLocal: string): void => {
   el.name = el.prefix ? `${el.prefix}:${newLocal}` : newLocal;
 };
 
+const STORY_XML_CONTENT_TYPE_PATTERN =
+  /wordprocessingml\.(?:header|footer|endnotes|footnotes|comments)\+xml$/i;
+
+const EMPTY_HIDDEN_STYLE_INFO: DocxHiddenStyleInfo = Object.freeze({
+  defaultCharacterHidden: Object.freeze({ vanish: false, webHidden: false }),
+  defaultParagraphHidden: Object.freeze({ vanish: false, webHidden: false }),
+  docDefaultHidden: Object.freeze({ vanish: false, webHidden: false }),
+  styleHiddenById: new Map(),
+});
+
 /**
- * Strip tracked revisions and hidden text from a preserved story XML tree
- * (`header*`, `footer*`, `endnotes`, or `<w:sectPr>`) for `accepted` / `proposed`
- * non-review exports.
+ * Strip tracked revisions and hidden text (direct or style-inherited) from a
+ * preserved story XML tree (`header*`, `footer*`, `endnotes`, or `<w:sectPr>`)
+ * for `accepted` / `proposed` non-review exports.
  */
-const sanitizeNonReviewElement = (
+export const sanitizeNonReviewElement = (
   root: XmlElement,
-  projection: 'accepted' | 'proposed'
+  projection: 'accepted' | 'proposed',
+  hiddenStyles: DocxHiddenStyleInfo = EMPTY_HIDDEN_STYLE_INFO
 ): void => {
-  const walk = (node: XmlElement): void => {
+  const walk = (node: XmlElement, inheritedFlags: DocxHiddenFlags): void => {
     for (const child of [...xmlChildElements(node)]) {
       if (isWordElement(child, child.local)) {
         if (child.local.endsWith('Change')) {
@@ -336,12 +341,31 @@ const sanitizeNonReviewElement = (
           xmlRemoveNode(child);
           continue;
         }
+        if (child.local === 'p') {
+          // ECMA-376 §17.3.1.29: w:pPr/w:rPr formats only the paragraph mark, not runs.
+          const pPr = wordChild(child, 'pPr');
+          const pStyleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
+          const paraFlags = pStyleId
+            ? (hiddenStyles.styleHiddenById.get(pStyleId) ??
+              hiddenStyles.defaultParagraphHidden)
+            : hiddenStyles.defaultParagraphHidden;
+
+          walk(child, paraFlags);
+          continue;
+        }
         if (child.local === 'r') {
-          if (hasHiddenRunProperty(wordChild(child, 'rPr'))) {
+          const rPr = wordChild(child, 'rPr');
+          const effective = resolveRunHiddenFlags(
+            inheritedFlags,
+            rPr,
+            hiddenStyles
+          );
+
+          if (effective.vanish || effective.webHidden) {
             xmlRemoveNode(child);
             continue;
           }
-          walk(child);
+          walk(child, inheritedFlags);
           continue;
         }
         if (
@@ -355,7 +379,7 @@ const sanitizeNonReviewElement = (
           if (projection === 'proposed') {
             xmlRemoveNode(child);
           } else {
-            walk(child);
+            walk(child, inheritedFlags);
             for (const desc of xmlElements(child)) {
               if (isWordElement(desc, 'delText')) {
                 renameWordElement(desc, 't');
@@ -371,7 +395,7 @@ const sanitizeNonReviewElement = (
           if (projection === 'accepted') {
             xmlRemoveNode(child);
           } else {
-            walk(child);
+            walk(child, inheritedFlags);
             unwrapElementIntoParent(child);
           }
           continue;
@@ -388,11 +412,11 @@ const sanitizeNonReviewElement = (
           continue;
         }
       }
-      walk(child);
+      walk(child, inheritedFlags);
     }
   };
 
-  walk(root);
+  walk(root, hiddenStyles.defaultParagraphHidden);
 };
 
 const paragraphPropsEqual = (
@@ -484,9 +508,28 @@ const unionRootNamespaces = (
   return true;
 };
 
+const stripHiddenStyleProps = (el: XmlElement): boolean => {
+  let stripped = false;
+
+  for (let i = el.children.length - 1; i >= 0; i -= 1) {
+    const child = el.children[i];
+
+    if (typeof child === 'string' || !('local' in child)) continue;
+    if (isWordElement(child, 'vanish') || isWordElement(child, 'webHidden')) {
+      el.children.splice(i, 1);
+      stripped = true;
+    } else if (stripHiddenStyleProps(child)) {
+      stripped = true;
+    }
+  }
+
+  return stripped;
+};
+
 const mergeStylesXml = (
   sourceBytes: Uint8Array,
-  generatedBytes: Uint8Array
+  generatedBytes: Uint8Array,
+  stripHidden: boolean
 ): Uint8Array => {
   const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
   const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
@@ -499,7 +542,7 @@ const mergeStylesXml = (
       if (styleId) existingIds.add(styleId);
     }
   }
-  let added = false;
+  let changed = stripHidden && stripHiddenStyleProps(sourceDoc.root);
 
   for (const child of xmlChildElements(generatedDoc.root)) {
     if (!isWordElement(child, 'style')) continue;
@@ -508,10 +551,10 @@ const mergeStylesXml = (
     if (!styleId || existingIds.has(styleId)) continue;
     existingIds.add(styleId);
     xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
-    added = true;
+    changed = true;
   }
 
-  return added ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
+  return changed ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
 };
 
 const mergeNumberingXml = (
@@ -816,6 +859,7 @@ const copyTransitiveSourcePart = (
   copiedParts: Set<string>,
   copiedContentTypes: Map<string, string>,
   options: Readonly<{
+    hiddenStyles?: DocxHiddenStyleInfo;
     projection: 'accepted' | 'proposed' | 'review';
     sanitizeStoryXml: boolean;
   }>
@@ -854,12 +898,16 @@ const copyTransitiveSourcePart = (
     if (
       options.sanitizeStoryXml &&
       options.projection !== 'review' &&
-      /^word\/(?:header|footer)\d+\.xml$/i.test(part)
+      STORY_XML_CONTENT_TYPE_PATTERN.test(ct)
     ) {
       try {
         const storyDoc = parseXmlTree(decodeXml(rawBytes));
 
-        sanitizeNonReviewElement(storyDoc.root, options.projection);
+        sanitizeNonReviewElement(
+          storyDoc.root,
+          options.projection,
+          options.hiddenStyles
+        );
         finalBytes = encodeXml(serializeXmlTree(storyDoc, true));
       } catch {
         return { ok: false, part, reason: 'unreachable' };
@@ -1421,6 +1469,7 @@ export const tryPatchDocxEnvelope = (
     }
   }
 
+  const hiddenStyles = collectHiddenStyleInfo(sourcePackage);
   // Start assembling the final entries map.
   const sourceContentTypes = readContentTypes(sourceCtBytes);
   const generatedContentTypes = readContentTypes(generatedCtBytes);
@@ -1552,7 +1601,7 @@ export const tryPatchDocxEnvelope = (
         }
       }
       if (projection !== 'review') {
-        sanitizeNonReviewElement(endnotesDoc.root, projection);
+        sanitizeNonReviewElement(endnotesDoc.root, projection, hiddenStyles);
       }
       const endnotePart = rel.targetPart;
       const endnoteCt = contentTypeFor(sourceContentTypes, endnotePart);
@@ -1652,7 +1701,13 @@ export const tryPatchDocxEnvelope = (
       if (kind === 'styles') {
         const genStyles = built.entries.get('word/styles.xml');
 
-        if (genStyles) mergedBytes = mergeStylesXml(srcBytes, genStyles);
+        if (genStyles) {
+          mergedBytes = mergeStylesXml(
+            srcBytes,
+            genStyles,
+            projection !== 'review'
+          );
+        }
       } else if (kind === 'numbering') {
         const genNum = built.entries.get('word/numbering.xml');
 
@@ -1744,7 +1799,7 @@ export const tryPatchDocxEnvelope = (
       finalEntries,
       copiedParts,
       copiedContentTypes,
-      { projection, sanitizeStoryXml: true }
+      { hiddenStyles, projection, sanitizeStoryXml: true }
     );
 
     if (!copied.ok) {
@@ -1769,9 +1824,12 @@ export const tryPatchDocxEnvelope = (
     }
     if (kind === 'customxml') continue;
 
-    // Only include generated hyperlinks/images/footers that are actually referenced in final document.xml!
+    // Only include generated hyperlinks/images/headers/footers that are actually referenced in final document.xml!
     if (
-      (kind === 'hyperlink' || kind === 'image' || kind === 'footer') &&
+      (kind === 'hyperlink' ||
+        kind === 'image' ||
+        kind === 'header' ||
+        kind === 'footer') &&
       !survivingDocRelIds.has(rel.id)
     ) {
       continue;
@@ -1807,6 +1865,12 @@ export const tryPatchDocxEnvelope = (
     const genBytes = built.entries.get(rel.targetPart);
 
     if (!genBytes) continue;
+    if (
+      (kind === 'header' || kind === 'footer') &&
+      copiedParts.has(targetPath.toLowerCase())
+    ) {
+      continue;
+    }
     finalEntries.set(targetPath, genBytes);
     const genCt = contentTypeFor(generatedContentTypes, rel.targetPart);
 

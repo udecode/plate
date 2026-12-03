@@ -90,6 +90,7 @@ import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
 import { BaseParagraphPlugin } from '../src/lib';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from '../src/math';
+import { BasePaginationPlugin } from '../src/pagination';
 
 const FULL_PLUGINS = [
   BaseParagraphPlugin,
@@ -8980,7 +8981,798 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 66;
+  // Case 67: Unified BasePaginationPlugin <-> platejs/docx multi-section layout (portrait + landscape,
+  // 2-column w:cols, editable header/footer named roots with dynamic fields and tracked changes).
+  {
+    const layoutPlugins67 = [
+      AuthoredPlugin,
+      BaseParagraphPlugin,
+      BaseFieldPlugin,
+      BasePaginationPlugin,
+    ];
+    const ed67 = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'Cover section.' }], type: 'paragraph' },
+          {
+            children: [{ text: 'Two-column landscape annex.' }],
+            type: 'paragraph',
+          },
+        ],
+        roots: {
+          'footer:s0': [
+            {
+              children: [
+                { text: 'Page ' },
+                {
+                  children: [{ text: '' }],
+                  fieldId: 'f_p67',
+                  kind: 'text',
+                  label: 'PAGE',
+                  role: 'word',
+                  type: 'field',
+                  value: '1',
+                  wordInstruction: 'PAGE',
+                },
+                { text: '' },
+              ],
+              type: 'paragraph',
+            },
+          ],
+          'header:s0': [
+            { children: [{ text: 'Acme Header' }], type: 'paragraph' },
+          ],
+        },
+      },
+      plugins: layoutPlugins67,
+      userId: 'elena',
+    });
+
+    ed67.plugin(BasePaginationPlugin).api.setPage({
+      margins: 72,
+      preset: 'letter',
+      sections: [
+        {
+          afterBlockIndex: 0,
+          footerRoots: { default: 'footer:s0' },
+          headerRoots: { default: 'header:s0' },
+          orientation: 'portrait',
+          preset: 'letter',
+        },
+        {
+          breakType: 'nextPage',
+          columns: { count: 2, separator: true, spacePx: 36 },
+          footerRoots: { default: 'footer:s0' },
+          headerRoots: { default: 'header:s0' },
+          orientation: 'landscape',
+          preset: 'letter',
+        },
+      ],
+    });
+    const suggestView67 = createEditorView(ed67, {
+      authored: { intent: 'propose' },
+      authorId: 'elena',
+    });
+
+    suggestView67.update((tx) => {
+      tx.text.insert(' Rev2', {
+        at: { offset: 11, path: [0, 0], root: 'header:s0' },
+      });
+    });
+
+    const exp67 = await exportDocx(ed67, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp67.ok) {
+      throw new Error(
+        `Case 67 layout export failed: ${JSON.stringify(exp67.diagnostics)}`
+      );
+    }
+    const imp67 = await importDocx(exp67.blob, {
+      lossPolicy: 'reject',
+      plugins: layoutPlugins67,
+      retainSource: true,
+    });
+
+    if (!imp67.ok || imp67.source === null) {
+      throw new Error(
+        `Case 67 layout import failed: ${JSON.stringify(imp67.diagnostics)}`
+      );
+    }
+    const re67 = createEditor({
+      initialValue: imp67.document,
+      plugins: layoutPlugins67,
+      userId: 'elena',
+    });
+    const page67 = re67.plugin(BasePaginationPlugin).api.getPage();
+
+    if (
+      page67.sections?.length !== 2 ||
+      page67.sections[1]?.orientation !== 'landscape' ||
+      page67.sections[1]?.columns?.count !== 2 ||
+      re67.plugin(AuthoredPlugin).read.changes().items.length < 1
+    ) {
+      throw new Error(
+        `Case 67 layout round-trip mismatch: ${JSON.stringify(page67)}`
+      );
+    }
+  }
+
+  // Case 68: Non-standard header part filename (`word/running-head.xml`) with w:del + w:vanish,
+  // styles.xml-hidden text, and non-allowlisted hyperlink scheme (`ms-msdt:`).
+  {
+    const base68 = await exportDocx(
+      { children: [{ children: [{ text: 'Body' }], type: 'paragraph' }] },
+      { plugins: [BaseParagraphPlugin], projection: 'proposed' }
+    );
+
+    if (!base68.ok) throw new Error('Case 68 base export failed.');
+    const pkg68 = await readBoundedDocxPackage(
+      base68.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec68 = new TextDecoder();
+    const docXml68 = dec68
+      .decode(pkg68.entries.get('word/document.xml'))
+      .replace(
+        '<w:sectPr>',
+        '<w:sectPr><w:headerReference w:type="default" r:id="rIdCustomHdr"/>'
+      );
+    const rels68 = dec68
+      .decode(pkg68.entries.get('word/_rels/document.xml.rels'))
+      .replace(
+        '</Relationships>',
+        '<Relationship Id="rIdCustomHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="running-head.xml"/></Relationships>'
+      );
+    const ct68 = dec68
+      .decode(pkg68.entries.get('[Content_Types].xml'))
+      .replace(
+        '</Types>',
+        '<Override PartName="/word/running-head.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>'
+      );
+    const entries68 = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg68.entries) entries68.set(k, v);
+    entries68.set('word/document.xml', docXml68);
+    entries68.set('word/_rels/document.xml.rels', rels68);
+    entries68.set('[Content_Types].xml', ct68);
+    entries68.set(
+      'word/running-head.xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Visible</w:t></w:r><w:del w:id="1" w:author="Alice" w:date="2026-12-03T00:00:00Z"><w:r><w:delText>SECRET_DEL</w:delText></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>SECRET_VANISH</w:t></w:r></w:p></w:hdr>'
+    );
+    const customHdrBlob = await writeDocxPackage(entries68);
+    const imp68 = await importDocx(customHdrBlob, {
+      lossPolicy: 'allow',
+      plugins: [BaseParagraphPlugin],
+      retainSource: true,
+    });
+
+    if (!imp68.ok || !imp68.source) {
+      throw new Error('Case 68 retained import failed.');
+    }
+    const ed68 = createEditor({
+      initialValue: imp68.document,
+      plugins: [BaseParagraphPlugin],
+    });
+    const acc68 = await exportDocx(ed68, {
+      projection: 'accepted',
+      source: imp68.source,
+    });
+    const prop68 = await exportDocx(ed68, {
+      projection: 'proposed',
+      source: imp68.source,
+    });
+
+    if (!acc68.ok || !prop68.ok) {
+      throw new Error('Case 68 non-review export failed.');
+    }
+    const propPkg68 = await readBoundedDocxPackage(
+      prop68.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const propHdrXml = dec68.decode(
+      propPkg68.entries.get('word/running-head.xml') ?? new Uint8Array()
+    );
+
+    if (
+      propHdrXml.includes('SECRET_DEL') ||
+      propHdrXml.includes('SECRET_VANISH') ||
+      propHdrXml.includes('<w:del') ||
+      propHdrXml.includes('<w:vanish')
+    ) {
+      throw new Error(
+        `Case 68 non-standard header leaked deleted/hidden text: ${propHdrXml}`
+      );
+    }
+
+    // Hostile ms-msdt: scheme must be rejected by source admission.
+    const msdtRels = dec68
+      .decode(pkg68.entries.get('word/_rels/document.xml.rels'))
+      .replace(
+        '</Relationships>',
+        '<Relationship Id="rIdBad" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="ms-msdt:/id" TargetMode="External"/></Relationships>'
+      );
+    const msdtEntries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg68.entries) msdtEntries.set(k, v);
+    msdtEntries.set('word/_rels/document.xml.rels', msdtRels);
+    const msdtImp = await importDocx(await writeDocxPackage(msdtEntries), {
+      lossPolicy: 'allow',
+      plugins: [BaseParagraphPlugin],
+      retainSource: true,
+    });
+
+    if (!msdtImp.ok || msdtImp.source !== null) {
+      throw new Error('Case 68 ms-msdt: hyperlink should refuse retainSource.');
+    }
+  }
+
+  // Case 69: Retained source + edited setPage & header/footer edits apply cleanly (never reverted),
+  // AND multi-section layout does not leak Section 0 columns/titlePg/size onto Section 1.
+  {
+    const plugins69 = [BaseParagraphPlugin, BasePaginationPlugin];
+    const ed69 = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'Sec 1 body' }], type: 'paragraph' },
+          { children: [{ text: 'Sec 2 body' }], type: 'paragraph' },
+        ],
+        roots: {
+          'header:a': [{ children: [{ text: 'Header A' }], type: 'paragraph' }],
+        },
+      },
+      plugins: plugins69,
+    });
+
+    ed69.plugin(BasePaginationPlugin).api.setPage({
+      margins: 72,
+      preset: 'letter',
+      sections: [
+        {
+          afterBlockIndex: 0,
+          columns: { count: 2, spacePx: 24 },
+          differentFirstPage: true,
+          headerRoots: { default: 'header:a' },
+          orientation: 'portrait',
+          preset: 'letter',
+          size: { heightPx: 1344, widthPx: 816 },
+        },
+        {
+          breakType: 'nextPage',
+          orientation: 'portrait',
+          preset: 'letter',
+        },
+      ],
+    });
+    const exp69 = await exportDocx(ed69, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp69.ok) throw new Error('Case 69 initial export failed.');
+    const imp69 = await importDocx(exp69.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins69,
+      retainSource: true,
+    });
+
+    if (!imp69.ok || !imp69.source) {
+      throw new Error('Case 69 initial import failed.');
+    }
+    const ed69b = createEditor({
+      initialValue: imp69.document,
+      plugins: plugins69,
+    });
+    const reExp69 = await exportDocx(ed69b, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!reExp69.ok) throw new Error('Case 69 re-export failed.');
+    const reImp69 = await importDocx(reExp69.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins69,
+    });
+
+    if (!reImp69.ok) throw new Error('Case 69 re-import failed.');
+    const page69 = createEditor({
+      initialValue: reImp69.document,
+      plugins: plugins69,
+    })
+      .plugin(BasePaginationPlugin)
+      .api.getPage();
+
+    if (
+      page69.sections?.[1]?.columns !== undefined ||
+      page69.sections?.[1]?.differentFirstPage !== undefined ||
+      page69.sections?.[1]?.headerRoots !== undefined ||
+      page69.sections?.[1]?.size !== undefined
+    ) {
+      throw new Error(
+        `Case 69 Section 0 properties leaked into Section 1: ${JSON.stringify(page69.sections)}`
+      );
+    }
+
+    // Editing setPage on a retained source must apply the new layout rather than reverting to source.
+    ed69b.plugin(BasePaginationPlugin).api.setPage({
+      margins: 48,
+      orientation: 'landscape',
+      preset: 'a4',
+    });
+    const edited69 = await exportDocx(ed69b, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+      source: imp69.source,
+    });
+
+    if (!edited69.ok) throw new Error('Case 69 edited layout export failed.');
+    const editedImp69 = await importDocx(edited69.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins69,
+    });
+
+    if (!editedImp69.ok) {
+      throw new Error('Case 69 edited layout import failed.');
+    }
+    const editedPage69 = createEditor({
+      initialValue: editedImp69.document,
+      plugins: plugins69,
+    })
+      .plugin(BasePaginationPlugin)
+      .api.getPage();
+
+    if (
+      editedPage69.orientation !== 'landscape' ||
+      editedPage69.preset !== 'a4' ||
+      editedPage69.margins !== 48
+    ) {
+      throw new Error(
+        `Case 69 retained source reverted setPage edits: ${JSON.stringify(editedPage69)}`
+      );
+    }
+  }
+
+  // Case 70: Complex Word PAGE field imports cleanly under lossPolicy: 'reject',
+  // tracked-deleted wordField/mention emits valid <w:delInstrText>/<w:delText>,
+  // and closed Plite schema rejects literal 'header:*' concrete root key.
+  {
+    const base70 = await exportDocx(
+      { children: [{ children: [{ text: 'Intro' }], type: 'paragraph' }] },
+      { plugins: [BaseParagraphPlugin], projection: 'proposed' }
+    );
+
+    if (!base70.ok) throw new Error('Case 70 base export failed.');
+    const pkg70 = await readBoundedDocxPackage(
+      base70.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec70 = new TextDecoder();
+    const complexXml = dec70
+      .decode(pkg70.entries.get('word/document.xml'))
+      .replace(
+        '<w:r><w:rPr/><w:t xml:space="preserve">Intro</w:t></w:r>',
+        '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
+      );
+    const entries70 = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg70.entries) entries70.set(k, v);
+    entries70.set('word/document.xml', complexXml);
+    const imp70 = await importDocx(await writeDocxPackage(entries70), {
+      lossPolicy: 'reject',
+      plugins: [BaseParagraphPlugin, BaseFieldPlugin],
+    });
+
+    if (!imp70.ok) {
+      throw new Error(
+        `Case 70 complex PAGE field failed reject import: ${JSON.stringify(imp70.diagnostics)}`
+      );
+    }
+
+    let wildcardAccepted = false;
+
+    try {
+      createEditor({
+        initialValue: {
+          children: [{ children: [{ text: 'Ok' }], type: 'paragraph' }],
+          roots: {
+            'header:*': [{ children: [{ text: 'Bad' }], type: 'paragraph' }],
+          },
+        },
+        plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      });
+      wildcardAccepted = true;
+    } catch {
+      wildcardAccepted = false;
+    }
+    if (wildcardAccepted) {
+      throw new Error('Case 70 literal "header:*" root must be rejected.');
+    }
+  }
+
+  // Case 71: Multi-span comment in header:* with >= 2 spans in main body,
+  // nested header authored-contexts without breaking verifyRestoredReview,
+  // and forged authored-events author rejected by verifyRestoredReview.
+  {
+    const plugins71 = [
+      BaseParagraphPlugin,
+      BaseBoldPlugin,
+      BasePaginationPlugin,
+      BaseCommentsPlugin,
+      AuthoredPlugin,
+    ];
+    const ed71 = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              { text: 'Main ' },
+              { bold: true, text: 'bold' },
+              { text: ' tail' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        roots: {
+          'header:s0': [
+            {
+              children: [
+                { text: 'Head ' },
+                { bold: true, text: 'mid' },
+                { text: ' end' },
+              ],
+              type: 'paragraph',
+            },
+          ],
+        },
+      },
+      plugins: plugins71,
+      userId: 'alice',
+    });
+
+    ed71.plugin(BasePaginationPlugin).api.setPage({
+      headerRoots: { default: 'header:s0' },
+      margins: 72,
+      preset: 'letter',
+    });
+    const aliceView = createEditorView(ed71, {
+      authored: { intent: 'propose' },
+      authorId: 'alice',
+    });
+    const bobView = createEditorView(ed71, {
+      authored: { intent: 'propose' },
+      authorId: 'bob',
+    });
+
+    aliceView.update((tx) => {
+      tx.text.insert(' Draft', {
+        at: { offset: 4, path: [0, 2], root: 'header:s0' },
+      });
+    });
+    bobView.update((tx) => {
+      tx.text.insert(' v2', {
+        at: { offset: 3, path: [0, 3], root: 'header:s0' },
+      });
+    });
+    bobView.update((tx) => {
+      tx.text.insert(' edited', {
+        at: { offset: 5, path: [0, 2] },
+      });
+    });
+
+    const exp71 = await exportDocx(ed71, {
+      comments: [
+        {
+          author: { name: 'Alice' },
+          body: [
+            {
+              children: [{ text: 'Multi-span header note' }],
+              type: 'paragraph',
+            },
+          ],
+          createdAt: '2026-12-03T12:00:00.000Z',
+          id: 'c-hdr-span',
+          parentId: null,
+          resolved: false,
+          target: {
+            range: {
+              anchor: { offset: 0, path: [0, 0], root: 'header:s0' },
+              focus: { offset: 4, path: [0, 2], root: 'header:s0' },
+            },
+          },
+        },
+      ],
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp71.ok) {
+      throw new Error(
+        `Case 71 multi-span header comment + nested header context export failed: ${JSON.stringify(exp71.diagnostics)}`
+      );
+    }
+    const imp71 = await importDocx(exp71.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins71,
+    });
+
+    if (!imp71.ok || imp71.comments.length !== 1) {
+      throw new Error(
+        `Case 71 strict re-import failed: ${JSON.stringify(imp71.diagnostics)}`
+      );
+    }
+    if (
+      imp71.diagnostics.some(
+        (d) => d.code === 'lossy-content' && d.feature === 'authored-review'
+      )
+    ) {
+      throw new Error(
+        `Case 71 review part should verify cleanly without authored-review fallback: ${JSON.stringify(imp71.diagnostics)}`
+      );
+    }
+
+    // Tamper authored-events author to 'mallory' and verify review part is rejected.
+    const pkg71 = await readBoundedDocxPackage(
+      exp71.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec71 = new TextDecoder();
+    const itemXml71 = dec71.decode(pkg71.entries.get('customXml/item1.xml'));
+    const parsedItem71 = parseXmlTree(itemXml71);
+    const rawJson71 = parsedItem71.root.children
+      .map((c) => ('value' in c ? c.value : ''))
+      .join('');
+    const payload71 = JSON.parse(rawJson71) as {
+      records?: Record<string, Record<string, Record<string, unknown>>>;
+    };
+    const eventBucket71 = payload71.records?.['authored-events'];
+    const firstEventKey71 = eventBucket71
+      ? Object.keys(eventBucket71)[0]
+      : undefined;
+    const firstEvent71 =
+      eventBucket71 && firstEventKey71
+        ? eventBucket71[firstEventKey71]
+        : undefined;
+
+    if (!firstEvent71) {
+      throw new Error('Case 71 expected authored-events in review part.');
+    }
+    firstEvent71.author = 'mallory';
+    const forgedPayload71 = JSON.stringify(payload71)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+    const forgedEntries71 = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg71.entries) forgedEntries71.set(k, v);
+    forgedEntries71.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${forgedPayload71}</review>`
+    );
+    const forgedImp71 = await importDocx(
+      await writeDocxPackage(forgedEntries71),
+      {
+        lossPolicy: 'allow',
+        plugins: plugins71,
+      }
+    );
+
+    if (
+      !forgedImp71.ok ||
+      !forgedImp71.diagnostics.some(
+        (d) => d.code === 'lossy-content' && d.feature === 'authored-review'
+      )
+    ) {
+      throw new Error(
+        `Case 71 forged authored-events author must trigger authored-review rejection: ${JSON.stringify(forgedImp71.diagnostics)}`
+      );
+    }
+  }
+
+  // Case 72: Round 2 panel regressions:
+  // (a) tracked-deleted PAGE field round-trips cleanly in review mode (`w:delInstrText`),
+  // (b) 3 breaks sharing afterBlockIndex: 0 preserve exact order (10, 20, 30, 40),
+  // (c) top-level pageSize/headerRoots defaults apply when sections omit them,
+  // (d) default paragraph style w:default="1" w:vanish never leaks in non-review exports.
+  {
+    const plugins72 = [
+      BaseParagraphPlugin,
+      BaseFieldPlugin,
+      BasePaginationPlugin,
+      AuthoredPlugin,
+    ];
+    const ed72 = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              { text: 'Page ' },
+              {
+                children: [{ text: '' }],
+                fieldId: 'f_del_page',
+                kind: 'text',
+                label: 'PAGE',
+                role: 'word',
+                type: 'field',
+                value: '1',
+                wordInstruction: 'PAGE',
+              },
+              { text: '' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: plugins72,
+      userId: 'alice',
+    });
+
+    createEditorView(ed72, {
+      authored: { intent: 'propose' },
+      authorId: 'alice',
+    }).update.nodes.remove({ at: [0, 1] });
+
+    const exp72 = await exportDocx(ed72, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp72.ok) {
+      throw new Error(
+        `Case 72a deleted PAGE field export failed: ${JSON.stringify(exp72.diagnostics)}`
+      );
+    }
+    const imp72 = await importDocx(exp72.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins72,
+    });
+
+    if (!imp72.ok) {
+      throw new Error(
+        `Case 72a deleted PAGE field strict re-import failed: ${JSON.stringify(imp72.diagnostics)}`
+      );
+    }
+
+    // (b) 3 breaks sharing afterBlockIndex: 0 keep exact margin order 10, 20, 30, 40.
+    const ed72b = createEditor({
+      initialValue: {
+        children: [{ children: [{ text: 'First' }], type: 'paragraph' }],
+        roots: {
+          'header:top': [
+            { children: [{ text: 'Top Default' }], type: 'paragraph' },
+          ],
+        },
+      },
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+    });
+
+    ed72b.plugin(BasePaginationPlugin).api.setPage({
+      headerRoots: { default: 'header:top' },
+      margins: 72,
+      preset: 'letter',
+      sections: [
+        { afterBlockIndex: 0, margins: 10 },
+        { afterBlockIndex: 0, margins: 20 },
+        { afterBlockIndex: 0, margins: 30 },
+        { margins: 40 },
+      ],
+    });
+    const exp72b = await exportDocx(ed72b, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp72b.ok) throw new Error('Case 72b multi-break export failed.');
+    const imp72b = await importDocx(exp72b.blob, {
+      lossPolicy: 'reject',
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+    });
+
+    if (!imp72b.ok) throw new Error('Case 72b multi-break import failed.');
+    const page72b = createEditor({
+      initialValue: imp72b.document,
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+    })
+      .plugin(BasePaginationPlugin)
+      .api.getPage();
+    const marginsOrder = page72b.sections?.map((s) => s.margins);
+
+    if (
+      JSON.stringify(marginsOrder) !== JSON.stringify([10, 20, 30, 40]) ||
+      !page72b.sections?.[0]?.headerRoots?.default
+    ) {
+      throw new Error(
+        `Case 72b/c section order or top-level default mismatch: ${JSON.stringify(page72b)}`
+      );
+    }
+
+    // (d) Default paragraph style (w:default="1") carrying w:vanish never leaks
+    // hidden text in non-review projections even when <w:p> omits <w:pStyle>.
+    const ed72d = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'SECRET_DEFAULT_STYLE' }], type: 'paragraph' },
+          { children: [{ text: 'Visible clause' }], type: 'paragraph' },
+        ],
+      },
+      plugins: [BaseParagraphPlugin],
+    });
+    const base72d = await exportDocx(ed72d, { projection: 'proposed' });
+
+    if (!base72d.ok) throw new Error('Case 72d seed export failed.');
+    const pkg72d = await readBoundedDocxPackage(
+      base72d.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec72d = new TextDecoder();
+    const styles72d = dec72d.decode(pkg72d.entries.get('word/styles.xml'));
+    const entries72d = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg72d.entries) entries72d.set(k, v);
+    entries72d.set(
+      'word/styles.xml',
+      styles72d
+        .replace(/w:default="1"/g, '')
+        .replace(
+          '</w:styles>',
+          '<w:style w:type="paragraph" w:default="1" w:styleId="HiddenDefault"><w:name w:val="HiddenDefault"/><w:rPr><w:vanish/></w:rPr></w:style></w:styles>'
+        )
+    );
+    const doc72dXml = dec72d.decode(pkg72d.entries.get('word/document.xml'));
+
+    entries72d.set(
+      'word/document.xml',
+      doc72dXml.replace(
+        /<w:body>[\s\S]*?<w:sectPr/,
+        '<w:body><w:p><w:r><w:t>SECRET_DEFAULT_STYLE</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t xml:space="preserve">Visible clause</w:t></w:r></w:p><w:sectPr'
+      )
+    );
+    const imp72d = await importDocx(await writeDocxPackage(entries72d), {
+      lossPolicy: 'allow',
+      plugins: [BaseParagraphPlugin],
+      retainSource: true,
+    });
+
+    if (!imp72d.ok || !imp72d.source) {
+      throw new Error('Case 72d retained import failed.');
+    }
+    const ed72dEdit = createEditor({
+      initialValue: imp72d.document,
+      plugins: [BaseParagraphPlugin],
+    });
+
+    for (const proj of ['accepted', 'proposed'] as const) {
+      const out72d = await exportDocx(ed72dEdit, {
+        projection: proj,
+        source: imp72d.source,
+      });
+
+      if (!out72d.ok) {
+        throw new Error(
+          `Case 72d ${proj} export failed: ${JSON.stringify(out72d.diagnostics)}`
+        );
+      }
+      const outPkg72d = await readBoundedDocxPackage(
+        out72d.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const outDoc72d = dec72d.decode(
+        outPkg72d.entries.get('word/document.xml')
+      );
+
+      if (
+        outDoc72d.includes('SECRET_DEFAULT_STYLE') ||
+        !outDoc72d.includes('Visible clause')
+      ) {
+        throw new Error(
+          `Case 72d leaked hidden text or dropped visible text under ${proj}.`
+        );
+      }
+    }
+  }
+
+  return cases.length + 72;
 };
 
 const main = async () => {

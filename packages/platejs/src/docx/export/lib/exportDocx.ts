@@ -1,4 +1,5 @@
 import { dequal } from 'dequal';
+import { PAGE_SETTINGS_FIELD_KEY, type PageSettings } from 'plitejs/pagination';
 
 import type { AuthoredProjectionDiagnostic } from '../../../authored';
 import {
@@ -12,7 +13,9 @@ import {
   type Element,
   ElementApi,
   type Path,
+  type Point,
   type Range,
+  RangeApi,
   SelectionApi,
 } from '../../../core';
 import {
@@ -43,6 +46,10 @@ import {
   isDocxExportContentLoss,
 } from '../../internal/diagnostics';
 import { readBoundedDocxPackage } from '../../internal/docxPackage';
+import {
+  collectPageLayoutStoryRoots,
+  readDocumentPageSettings,
+} from '../../internal/pageLayout';
 import {
   acquireDocxSource,
   docxSourceSchemaMatches,
@@ -317,6 +324,9 @@ type ExportCapture = Readonly<{
   comments: readonly DocxComment[];
   diagnostics: readonly DocxDiagnostic[];
   document: EditorDocumentValue;
+  locationMapForRoot?: ReturnType<
+    NativeAuthoredDocumentCapability['projectLocationMap']
+  > | null;
   review: ReturnType<typeof createReviewProjection> | undefined;
   snapshot: CapturedExportSnapshot;
 }>;
@@ -416,6 +426,355 @@ const collectStoredAuthorIds = (
   return authors;
 };
 
+const isHeaderOrFooterRoot = (key: string): boolean =>
+  key.startsWith('header:') || key.startsWith('footer:');
+
+const hasStoryRootChanges = (
+  currentRoots: Readonly<Record<string, readonly unknown[]>> | undefined,
+  baselineRoots: Readonly<Record<string, readonly unknown[]>> | undefined
+): boolean => {
+  const keys = new Set<string>();
+
+  for (const key of Object.keys(currentRoots ?? {})) {
+    if (isHeaderOrFooterRoot(key)) keys.add(key);
+  }
+  for (const key of Object.keys(baselineRoots ?? {})) {
+    if (isHeaderOrFooterRoot(key)) keys.add(key);
+  }
+  for (const key of keys) {
+    const curr =
+      currentRoots && Object.hasOwn(currentRoots, key)
+        ? currentRoots[key]
+        : null;
+    const base =
+      baselineRoots && Object.hasOwn(baselineRoots, key)
+        ? baselineRoots[key]
+        : null;
+
+    if (JSON.stringify(curr) !== JSON.stringify(base)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const readAuthoredNodeMarks = (
+  node: unknown
+): ReadonlyArray<Readonly<{ change?: string; kind?: string }>> => {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return [];
+  const raw = (node as Record<string, unknown>).authored;
+
+  return Array.isArray(raw)
+    ? (raw as ReadonlyArray<Readonly<{ change?: string; kind?: string }>>)
+    : [];
+};
+
+const collectLeafSpansInBlock = (
+  node: unknown,
+  path: readonly number[],
+  out: Array<Readonly<{ path: readonly number[]; text: string }>>
+): void => {
+  if (!node || typeof node !== 'object') return;
+  const rec = node as Record<string, unknown>;
+
+  if (typeof rec.text === 'string') {
+    out.push({ path, text: rec.text });
+
+    return;
+  }
+  if (Array.isArray(rec.children)) {
+    rec.children.forEach((child, idx) => {
+      collectLeafSpansInBlock(child, [...path, idx], out);
+    });
+  }
+};
+
+const flatOffsetInBlock = (
+  leaves: ReadonlyArray<Readonly<{ path: readonly number[]; text: string }>>,
+  relPath: readonly number[],
+  offset: number
+): number | null => {
+  const key = relPath.join(',');
+  let acc = 0;
+
+  for (const leaf of leaves) {
+    if (leaf.path.join(',') === key) {
+      return acc + Math.max(0, Math.min(offset, leaf.text.length));
+    }
+    acc += leaf.text.length;
+  }
+
+  return null;
+};
+
+const pointAtFlatOffsetInBlock = (
+  leaves: ReadonlyArray<Readonly<{ path: readonly number[]; text: string }>>,
+  blockIdx: number,
+  flatOffset: number,
+  root: string
+): Point | null => {
+  let acc = 0;
+
+  for (let i = 0; i < leaves.length; i += 1) {
+    const leaf = leaves[i];
+
+    if (!leaf) continue;
+    const end = acc + leaf.text.length;
+
+    if (flatOffset <= end || i === leaves.length - 1) {
+      return {
+        offset: Math.max(0, Math.min(flatOffset - acc, leaf.text.length)),
+        path: [blockIdx, ...leaf.path],
+        ...(root === 'main' ? {} : { root }),
+      };
+    }
+    acc = end;
+  }
+
+  return null;
+};
+
+const remapMovedCommentRange = (
+  stored: EditorDocumentValue,
+  range: Range
+): Range | null => {
+  const root = SelectionApi.root(range) ?? 'main';
+  const rootChildren =
+    root === 'main'
+      ? stored.children
+      : stored.roots && Object.hasOwn(stored.roots, root)
+        ? (stored.roots[root] ?? [])
+        : [];
+  const startBlockIdx = range.anchor.path[0];
+  const endBlockIdx = range.focus.path[0];
+
+  if (
+    startBlockIdx === undefined ||
+    endBlockIdx === undefined ||
+    startBlockIdx !== endBlockIdx
+  ) {
+    return null;
+  }
+  const sourceBlock = rootChildren[startBlockIdx];
+
+  if (!sourceBlock) return null;
+
+  const deleteChangeIds = new Set<string>();
+  const collectDeleteChanges = (node: unknown): void => {
+    for (const mark of readAuthoredNodeMarks(node)) {
+      if (mark.kind === 'delete' && typeof mark.change === 'string') {
+        deleteChangeIds.add(mark.change);
+      }
+    }
+    if (
+      node &&
+      typeof node === 'object' &&
+      Array.isArray((node as Record<string, unknown>).children)
+    ) {
+      for (const child of (node as Record<string, unknown>)
+        .children as unknown[]) {
+        collectDeleteChanges(child);
+      }
+    }
+  };
+
+  collectDeleteChanges(sourceBlock);
+  if (deleteChangeIds.size === 0) return null;
+
+  const sourceLeaves: Array<
+    Readonly<{ path: readonly number[]; text: string }>
+  > = [];
+
+  collectLeafSpansInBlock(sourceBlock, [], sourceLeaves);
+  const sourceText = sourceLeaves.map((l) => l.text).join('');
+  const [startEdge, endEdge] = RangeApi.edges(range);
+  const startFlat = flatOffsetInBlock(
+    sourceLeaves,
+    startEdge.path.slice(1),
+    startEdge.offset
+  );
+  const endFlat = flatOffsetInBlock(
+    sourceLeaves,
+    endEdge.path.slice(1),
+    endEdge.offset
+  );
+
+  if (startFlat === null || endFlat === null) return null;
+  const selectedText = sourceText.slice(startFlat, endFlat);
+
+  for (let idx = 0; idx < rootChildren.length; idx += 1) {
+    if (idx === startBlockIdx) continue;
+    const candidate = rootChildren[idx];
+    let hasPairedInsert = false;
+    const checkInsert = (node: unknown): void => {
+      for (const mark of readAuthoredNodeMarks(node)) {
+        if (
+          mark.kind === 'insert' &&
+          typeof mark.change === 'string' &&
+          deleteChangeIds.has(mark.change)
+        ) {
+          hasPairedInsert = true;
+        }
+      }
+      if (
+        !hasPairedInsert &&
+        node &&
+        typeof node === 'object' &&
+        Array.isArray((node as Record<string, unknown>).children)
+      ) {
+        for (const child of (node as Record<string, unknown>)
+          .children as unknown[]) {
+          checkInsert(child);
+        }
+      }
+    };
+
+    checkInsert(candidate);
+    if (!hasPairedInsert) continue;
+
+    const candLeaves: Array<
+      Readonly<{ path: readonly number[]; text: string }>
+    > = [];
+
+    collectLeafSpansInBlock(candidate, [], candLeaves);
+    const candText = candLeaves.map((l) => l.text).join('');
+
+    let targetStart: number;
+    let targetEnd: number;
+
+    if (candText === sourceText) {
+      targetStart = startFlat;
+      targetEnd = endFlat;
+    } else if (
+      selectedText.length > 0 &&
+      candText.slice(startFlat, endFlat) === selectedText
+    ) {
+      targetStart = startFlat;
+      targetEnd = endFlat;
+    } else if (selectedText.length > 0) {
+      const found = candText.indexOf(selectedText);
+
+      if (found === -1) continue;
+      targetStart = found;
+      targetEnd = found + selectedText.length;
+    } else {
+      continue;
+    }
+
+    const mappedStart = pointAtFlatOffsetInBlock(
+      candLeaves,
+      idx,
+      targetStart,
+      root
+    );
+    const mappedEnd = pointAtFlatOffsetInBlock(
+      candLeaves,
+      idx,
+      targetEnd,
+      root
+    );
+
+    if (!mappedStart || !mappedEnd) continue;
+
+    return RangeApi.isBackward(range)
+      ? { anchor: mappedEnd, focus: mappedStart }
+      : { anchor: mappedStart, focus: mappedEnd };
+  }
+
+  return null;
+};
+
+const safeProjectRange = (
+  locationMap: ReturnType<
+    NativeAuthoredDocumentCapability['projectLocationMap']
+  >,
+  stored: EditorDocumentValue,
+  projection: 'accepted' | 'proposed',
+  range: Range
+): Range | null => {
+  const root = SelectionApi.root(range) ?? 'main';
+
+  try {
+    const mapped = locationMap(root).range(range);
+
+    if (mapped) return mapped;
+    if (projection === 'proposed') {
+      const moved = remapMovedCommentRange(stored, range);
+
+      if (moved) {
+        return locationMap(root).range(moved);
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const remapPageSettingsForProjection = (
+  pageSettings: ReturnType<typeof readDocumentPageSettings>,
+  locationMap: ReturnType<
+    NativeAuthoredDocumentCapability['projectLocationMap']
+  > | null,
+  storedMainCount: number,
+  projectedMainCount: number
+): ReturnType<typeof readDocumentPageSettings> => {
+  if (
+    !pageSettings?.sections ||
+    pageSettings.sections.length < 2 ||
+    !locationMap
+  ) {
+    return pageSettings;
+  }
+
+  const mainMap = locationMap('main');
+  const remappedSections = pageSettings.sections.map((section, idx) => {
+    const isLast = idx === (pageSettings.sections?.length ?? 0) - 1;
+
+    if (isLast || section.afterBlockIndex === undefined) return section;
+    const bounded = Math.min(
+      Math.max(0, section.afterBlockIndex),
+      Math.max(0, storedMainCount - 1)
+    );
+    let mappedBlockIdx = -1;
+
+    for (let i = bounded; i >= 0; i -= 1) {
+      try {
+        const mappedPath = mainMap.path([i]);
+
+        if (mappedPath && mappedPath[0] !== undefined) {
+          mappedBlockIdx = mappedPath[0];
+          break;
+        }
+      } catch {
+        // Out of bounds block index; scan earlier blocks.
+      }
+    }
+
+    if (mappedBlockIdx < 0) {
+      return {
+        ...section,
+        afterBlockIndex: -1,
+      };
+    }
+
+    return {
+      ...section,
+      afterBlockIndex: Math.min(
+        mappedBlockIdx,
+        Math.max(0, projectedMainCount - 1)
+      ),
+    };
+  });
+
+  return {
+    ...pageSettings,
+    sections: remappedSections,
+  };
+};
+
 const captureExportFromSnapshot = (
   editor: Editor,
   snapshot: CapturedExportSnapshot,
@@ -470,7 +829,7 @@ const captureExportFromSnapshot = (
   const projected: DocxComment[] = [];
   const diagnostics: DocxDiagnostic[] = [];
   const locationMapForRoot =
-    comments.length > 0 && snapshot.stored !== snapshot.document && authored
+    snapshot.stored !== snapshot.document && authored
       ? authored.projectLocationMap(
           snapshot.stored,
           snapshot.document,
@@ -481,7 +840,7 @@ const captureExportFromSnapshot = (
 
   mapCommentRanges(comments, (range) =>
     locationMapForRoot
-      ? locationMapForRoot(SelectionApi.root(range) ?? 'main').range(range)
+      ? safeProjectRange(locationMapForRoot, snapshot.stored, projection, range)
       : range
   ).forEach((comment, index) => {
     // Like deciding a suggestion in Word, a projection drops a comment when
@@ -501,16 +860,20 @@ const captureExportFromSnapshot = (
     comments: Object.freeze(projected),
     diagnostics: Object.freeze(diagnostics),
     document: snapshot.document,
+    locationMapForRoot,
     review: undefined,
     snapshot,
   });
 };
 
 const metadataDiagnostics = (
-  document: EditorDocumentValue
+  document: EditorDocumentValue,
+  handledPageLayout: boolean
 ): readonly DocxDiagnostic[] => {
   const nativeMeta = Object.keys(document.meta ?? {}).filter(
-    (key) => key !== 'authored'
+    (key) =>
+      key !== 'authored' &&
+      !(handledPageLayout && key === PAGE_SETTINGS_FIELD_KEY)
   );
 
   return nativeMeta.length > 0
@@ -840,6 +1203,7 @@ type SyncDocxCaptureResult =
       dirtyRevisionAuthors: boolean;
       kind: 'render';
       lease?: DocxSourceLease;
+      pageSettings: PageSettings | null;
       pending: PendingCompiledDocx;
       stored: EditorDocumentValue;
     }>;
@@ -877,7 +1241,8 @@ const prepareSyncDocxExport = (
     comments,
     resolvedRevisionAuthors
   );
-  const metadata = metadataDiagnostics(snapshot.stored);
+  const pageSettings = readDocumentPageSettings(snapshot.stored);
+  const metadata = metadataDiagnostics(snapshot.stored, pageSettings !== null);
 
   if (sourceResolution.kind === 'exact') {
     throwIfDocxAborted(captured.signal);
@@ -929,18 +1294,29 @@ const prepareSyncDocxExport = (
       resolveAuthor: authorResolver.resolve,
     }
   );
+  const effectivePageSettings =
+    captured.projection === 'review'
+      ? pageSettings
+      : remapPageSettingsForProjection(
+          pageSettings,
+          capture.locationMapForRoot ?? null,
+          snapshot.stored.children.length,
+          capture.document.children.length
+        );
+  const storyRoots = collectPageLayoutStoryRoots(effectivePageSettings);
   const pending = compileDocxAstSync(editor, {
     comments: capture.comments,
     detachedSchema,
     document: capture.document,
     review: capture.review,
+    ...(storyRoots.size > 0 ? { storyRoots } : {}),
     styles: captured.styles,
   });
   const diagnostics: DocxDiagnostic[] = [
     ...sourceResolution.diagnostics,
     ...metadata,
     ...authorResolver.diagnostics(),
-    ...listDiagnostics(capture.document, pending.mainStory.renderedRoots),
+    ...listDiagnostics(capture.document, pending.renderedRoots),
     ...pending.quoteDiagnostics,
     ...snapshot.diagnostics,
     ...capture.diagnostics,
@@ -953,6 +1329,7 @@ const prepareSyncDocxExport = (
     dirtyRevisionAuthors: sourceResolution.dirtyRevisionAuthors,
     kind: 'render',
     ...(sourceResolution.lease ? { lease: sourceResolution.lease } : {}),
+    pageSettings: effectivePageSettings,
     pending,
     stored: snapshot.stored,
   };
@@ -1119,6 +1496,7 @@ export async function exportDocx(
     diagnostics,
     dirtyRevisionAuthors,
     lease,
+    pageSettings,
     pending,
     stored,
   } = prepared;
@@ -1143,6 +1521,7 @@ export async function exportDocx(
         margins: captured.margins,
         orientation: captured.orientation,
         pageNumber: captured.pageNumber,
+        ...(pageSettings ? { pageSettings } : {}),
         pageSize: captured.pageSize,
         signal: captured.signal,
         styles: captured.styles,
@@ -1152,11 +1531,21 @@ export async function exportDocx(
       if (lease) {
         const hasStyleOverride =
           captured.styles !== undefined || captured.fontFamily !== undefined;
+        const baselinePageSettings = readDocumentPageSettings(lease.document);
+        const hasPageSettingsChange =
+          JSON.stringify(pageSettings ?? null) !==
+          JSON.stringify(baselinePageSettings ?? null);
+        const hasStoryEdit = hasStoryRootChanges(
+          prepared.stored.roots,
+          lease.document.roots
+        );
+        const hasLayoutOrStoryEdit = hasPageSettingsChange || hasStoryEdit;
         const canAttemptEnvelope = Boolean(
           lease.envelope &&
           !lease.envelope.isStrict &&
           lease.envelope.bodyUnits.length > 0 &&
-          !hasStyleOverride
+          !hasStyleOverride &&
+          !hasLayoutOrStoryEdit
         );
 
         let preserved: Readonly<{
@@ -1205,7 +1594,15 @@ export async function exportDocx(
           const entries = buildOoxmlEntries(compiled, ooxmlOptions);
 
           throwIfDocxAborted(captured.signal);
-          preserved = await preserveDocxSource(entries, lease, captured.signal);
+          preserved = await preserveDocxSource(
+            entries,
+            lease,
+            captured.signal,
+            {
+              projection: captured.projection,
+              skipHeaderFooterPreservation: hasLayoutOrStoryEdit,
+            }
+          );
         }
 
         throwIfDocxAborted(captured.signal);

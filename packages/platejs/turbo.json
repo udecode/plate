@@ -70,6 +70,7 @@
         "lint:partition:mention",
         "lint:partition:mention-react",
         "lint:partition:migrations",
+        "lint:partition:pagination",
         "lint:partition:pagination-react",
         "lint:partition:proxies",
         "lint:partition:react",
@@ -1889,6 +1890,41 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:pagination": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*",
+        "$TURBO_ROOT$/oxfmt.config.ts",
+        "$TURBO_ROOT$/oxlint.config.ts",
+        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
+        "$TURBO_ROOT$/tooling/oxlint/anti-slop-plugin.mjs",
+        "$TURBO_ROOT$/tooling/oxlint/entrypoint-dag-plugin.mjs",
+        "$TURBO_ROOT$/tooling/oxlint/plate-plugin.mjs",
+        "$TURBO_ROOT$/tooling/scripts/finalize-plate-declarations.mjs",
+        "$TURBO_ROOT$/tooling/scripts/finding-baseline.mjs",
+        "$TURBO_ROOT$/tooling/scripts/private-files.mjs",
+        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.json",
+        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.private.json",
+        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
+        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:pagination-react": {
       "cache": true,
       "dependsOn": [],
@@ -1928,8 +1964,6 @@
         "src/dom/**",
         "src/history/**",
         "src/hyperscript/**",
-        "src/pagination/**",
-        "!src/pagination/react/**",
         "test/diff/**",
         "test/diff.*",
         "test/diff-*",
@@ -1942,12 +1976,6 @@
         "test/hyperscript/**",
         "test/hyperscript.*",
         "test/hyperscript-*",
-        "test/pagination/**",
-        "test/pagination.*",
-        "test/pagination-*",
-        "!test/pagination/react/**",
-        "!test/pagination/react.*",
-        "!test/pagination/react-*",
         "$TURBO_ROOT$/oxfmt.config.ts",
         "$TURBO_ROOT$/oxlint.config.ts",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
@@ -3801,6 +3829,7 @@
     "source-hash:partition:docx-export": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:pagination",
         "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:core",
@@ -3840,6 +3869,7 @@
     "source-hash:partition:docx-import": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:pagination",
         "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:core",
@@ -3861,6 +3891,7 @@
     "source-hash:partition:docx-internal": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:pagination",
         "source-hash:partition:authored",
         "source-hash:partition:core"
       ],
@@ -4286,12 +4317,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:pagination": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:pagination",
+        "source-hash:partition:core"
+      ],
+      "inputs": [
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
         "plitejs#source-hash:partition:pagination",
         "source-hash:partition:core",
-        "source-hash:partition:proxies",
+        "source-hash:partition:pagination",
         "source-hash:partition:react-core"
       ],
       "inputs": [
@@ -4313,7 +4364,6 @@
         "plitejs#source-hash:partition:diff",
         "plitejs#source-hash:partition:dom",
         "plitejs#source-hash:partition:history",
-        "plitejs#source-hash:partition:pagination",
         "plitejs#source-hash:partition:testing"
       ],
       "inputs": [
@@ -4321,8 +4371,6 @@
         "src/dom/**",
         "src/history/**",
         "src/hyperscript/**",
-        "src/pagination/**",
-        "!src/pagination/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -6441,6 +6489,7 @@
       "cache": true,
       "dependsOn": [
         "plitejs#source-hash:partition:core",
+        "plitejs#source-hash:partition:pagination",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
         "source-hash:partition:board",
@@ -6458,6 +6507,7 @@
         "source-hash:partition:markdown",
         "source-hash:partition:math",
         "source-hash:partition:mention",
+        "source-hash:partition:pagination",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-basic-styles",
         "source-hash:partition:standard-code-block",
@@ -6568,6 +6618,7 @@
       "cache": true,
       "dependsOn": [
         "plitejs#source-hash:partition:core",
+        "plitejs#source-hash:partition:pagination",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
         "source-hash:partition:comments",
@@ -7867,8 +7918,8 @@
         "plitejs#source-hash:partition:pagination",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:core",
+        "source-hash:partition:pagination",
         "source-hash:partition:pagination-react",
-        "source-hash:partition:proxies",
         "source-hash:partition:react",
         "source-hash:partition:react-core"
       ],
@@ -7929,8 +7980,6 @@
         "src/dom/**",
         "src/history/**",
         "src/hyperscript/**",
-        "src/pagination/**",
-        "!src/pagination/react/**",
         "test/diff/**",
         "test/diff.*",
         "test/diff-*",
@@ -7943,12 +7992,6 @@
         "test/hyperscript/**",
         "test/hyperscript.*",
         "test/hyperscript-*",
-        "test/pagination/**",
-        "test/pagination.*",
-        "test/pagination-*",
-        "!test/pagination/react/**",
-        "!test/pagination/react.*",
-        "!test/pagination/react-*",
         "$TURBO_ROOT$/config/plite-source-aliases.ts",
         "$TURBO_ROOT$/config/plite-source-test-setup.ts",
         "$TURBO_ROOT$/config/plite-test-jsx.js",

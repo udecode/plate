@@ -43,16 +43,26 @@ import {
 } from './page-slicer.internal';
 
 export type {
+  PageColumns,
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
+  PageOrientation,
   PagePreset,
   PageRect,
+  PageSectionBreak,
+  PageSectionSettings,
   PageSettings,
   PageSettingsJson,
   PageSettingsSource,
+  PageSizePx,
+  PageStoryRoots,
 } from './index';
-export { pageSettingsCodec } from './index';
+export {
+  PAGE_SETTINGS_FIELD_KEY,
+  pageSettingsCodec,
+  paginationPageField,
+} from './index';
 
 /** Props passed to page sheet, header, and footer renderers inside `PaginationSurface`. */
 export type PaginationRenderPageProps = Readonly<{

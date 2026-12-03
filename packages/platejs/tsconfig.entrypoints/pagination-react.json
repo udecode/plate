@@ -27,7 +27,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./pagination.json"
     },
     {
       "path": "./react-core.json"

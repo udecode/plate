@@ -1,7 +1,44 @@
-import type { EditorJsonValue, EditorStateField } from '..';
+import {
+  defineStateField,
+  type EditorJsonValue,
+  type EditorStateField,
+} from '..';
+
+/** Shared persisted state-field key for document page layout settings. */
+export const PAGE_SETTINGS_FIELD_KEY = 'layout.page';
 
 /** Supported standard paper page sizes. */
 export type PagePreset = 'a4' | 'letter';
+
+/** Page sheet orientation. */
+export type PageOrientation = 'landscape' | 'portrait';
+
+/** Explicit page dimensions in CSS pixels (96 DPI). */
+export type PageSizePx = Readonly<{
+  heightPx: number;
+  widthPx: number;
+}>;
+
+/** Multi-column section configuration in CSS pixels. */
+export type PageColumns = Readonly<{
+  count: number;
+  separator?: boolean;
+  spacePx?: number;
+}>;
+
+/** OOXML-compatible section break type before the next section. */
+export type PageSectionBreak =
+  | 'continuous'
+  | 'evenPage'
+  | 'nextPage'
+  | 'oddPage';
+
+/** Named document roots backing editable header or footer stories for a section. */
+export type PageStoryRoots = Readonly<{
+  default?: string;
+  even?: string;
+  first?: string;
+}>;
 
 /** Uniform or per-side page margins in CSS pixels. */
 export type PageMargins =
@@ -13,10 +50,33 @@ export type PageMargins =
       top: number;
     }>;
 
-/** Page preset and margin configuration persisted for a paginated document. */
+/** Per-section layout override matching Word `<w:sectPr>` sections. */
+export type PageSectionSettings = Readonly<{
+  /** Zero-based index of the last top-level block in this section (`undefined` on the final section). */
+  afterBlockIndex?: number;
+  breakType?: PageSectionBreak;
+  columns?: PageColumns;
+  differentFirstPage?: boolean;
+  footerRoots?: PageStoryRoots;
+  headerRoots?: PageStoryRoots;
+  margins?: PageMargins;
+  orientation?: PageOrientation;
+  preset?: PagePreset;
+  size?: PageSizePx;
+}>;
+
+/** Page preset, margin, orientation, column, section, and header/footer configuration persisted for a paginated document. */
 export type PageSettings = Readonly<{
+  columns?: PageColumns;
+  differentFirstPage?: boolean;
+  differentOddEven?: boolean;
+  footerRoots?: PageStoryRoots;
+  headerRoots?: PageStoryRoots;
   margins: PageMargins;
+  orientation?: PageOrientation;
   preset: PagePreset;
+  sections?: readonly PageSectionSettings[];
+  size?: PageSizePx;
 }>;
 
 /** JSON-serializable wire shape produced by `pageSettingsCodec.encode`. */
@@ -66,20 +126,24 @@ export type PageLayoutSnapshot = Readonly<{
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isPositiveFinite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+const isNonNegativeFinite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
 const decodePageMargins = (value: unknown): PageMargins => {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+  if (isNonNegativeFinite(value)) {
     return value;
   }
   if (!isRecord(value)) throw new Error('Invalid page margins.');
 
   const { bottom, left, right, top } = value;
 
-  if (
-    ![bottom, left, right, top].every(
-      (margin) =>
-        typeof margin === 'number' && Number.isFinite(margin) && margin >= 0
-    )
-  ) {
+  if (![bottom, left, right, top].every(isNonNegativeFinite)) {
     throw new Error('Invalid page margins.');
   }
 
@@ -91,6 +155,142 @@ const decodePageMargins = (value: unknown): PageMargins => {
   };
 };
 
+const decodePageOrientation = (value: unknown): PageOrientation | undefined => {
+  if (value === undefined) return undefined;
+  if (value !== 'portrait' && value !== 'landscape') {
+    throw new Error('Invalid page orientation.');
+  }
+
+  return value;
+};
+
+const decodePageSizePx = (value: unknown): PageSizePx | undefined => {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    !isPositiveFinite(value.widthPx) ||
+    !isPositiveFinite(value.heightPx)
+  ) {
+    throw new Error('Invalid page size.');
+  }
+
+  return {
+    heightPx: value.heightPx,
+    widthPx: value.widthPx,
+  };
+};
+
+const decodePageColumns = (value: unknown): PageColumns | undefined => {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    typeof value.count !== 'number' ||
+    !Number.isSafeInteger(value.count) ||
+    value.count < 1 ||
+    value.count > 12
+  ) {
+    throw new Error('Invalid page columns.');
+  }
+  if (value.spacePx !== undefined && !isNonNegativeFinite(value.spacePx)) {
+    throw new Error('Invalid page column spacing.');
+  }
+  if (value.separator !== undefined && typeof value.separator !== 'boolean') {
+    throw new Error('Invalid page column separator.');
+  }
+
+  return {
+    count: value.count,
+    ...(value.separator !== undefined ? { separator: value.separator } : {}),
+    ...(value.spacePx !== undefined ? { spacePx: value.spacePx } : {}),
+  };
+};
+
+const decodePageStoryRoots = (value: unknown): PageStoryRoots | undefined => {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error('Invalid page story roots.');
+
+  const out: { default?: string; even?: string; first?: string } = {};
+
+  for (const slot of ['default', 'even', 'first'] as const) {
+    const raw = value[slot];
+
+    if (raw === undefined) continue;
+    if (!isNonEmptyString(raw)) {
+      throw new Error(`Invalid page story root for "${slot}".`);
+    }
+    out[slot] = raw;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+const decodePageSectionBreak = (
+  value: unknown
+): PageSectionBreak | undefined => {
+  if (value === undefined) return undefined;
+  if (
+    value !== 'continuous' &&
+    value !== 'evenPage' &&
+    value !== 'nextPage' &&
+    value !== 'oddPage'
+  ) {
+    throw new Error('Invalid page section break type.');
+  }
+
+  return value;
+};
+
+const decodePageSectionSettings = (value: unknown): PageSectionSettings => {
+  if (!isRecord(value)) throw new Error('Invalid page section settings.');
+  if (
+    value.afterBlockIndex !== undefined &&
+    (typeof value.afterBlockIndex !== 'number' ||
+      !Number.isSafeInteger(value.afterBlockIndex) ||
+      value.afterBlockIndex < -1)
+  ) {
+    throw new Error('Invalid page section afterBlockIndex.');
+  }
+  if (
+    value.preset !== undefined &&
+    value.preset !== 'a4' &&
+    value.preset !== 'letter'
+  ) {
+    throw new Error('Invalid page section preset.');
+  }
+  if (
+    value.differentFirstPage !== undefined &&
+    typeof value.differentFirstPage !== 'boolean'
+  ) {
+    throw new Error('Invalid page section differentFirstPage.');
+  }
+
+  const breakType = decodePageSectionBreak(value.breakType);
+  const columns = decodePageColumns(value.columns);
+  const footerRoots = decodePageStoryRoots(value.footerRoots);
+  const headerRoots = decodePageStoryRoots(value.headerRoots);
+  const margins =
+    value.margins !== undefined ? decodePageMargins(value.margins) : undefined;
+  const orientation = decodePageOrientation(value.orientation);
+  const size = decodePageSizePx(value.size);
+
+  return {
+    ...(value.afterBlockIndex !== undefined
+      ? { afterBlockIndex: value.afterBlockIndex }
+      : {}),
+    ...(breakType !== undefined ? { breakType } : {}),
+    ...(columns !== undefined ? { columns } : {}),
+    ...(value.differentFirstPage !== undefined
+      ? { differentFirstPage: value.differentFirstPage }
+      : {}),
+    ...(footerRoots !== undefined ? { footerRoots } : {}),
+    ...(headerRoots !== undefined ? { headerRoots } : {}),
+    ...(margins !== undefined ? { margins } : {}),
+    ...(orientation !== undefined ? { orientation } : {}),
+    ...(value.preset !== undefined ? { preset: value.preset } : {}),
+    ...(size !== undefined ? { size } : {}),
+  };
+};
+
 const decodePageSettings = (value: unknown): PageSettings => {
   if (
     !isRecord(value) ||
@@ -98,10 +298,46 @@ const decodePageSettings = (value: unknown): PageSettings => {
   ) {
     throw new Error('Invalid page settings.');
   }
+  if (
+    value.differentFirstPage !== undefined &&
+    typeof value.differentFirstPage !== 'boolean'
+  ) {
+    throw new Error('Invalid page differentFirstPage.');
+  }
+  if (
+    value.differentOddEven !== undefined &&
+    typeof value.differentOddEven !== 'boolean'
+  ) {
+    throw new Error('Invalid page differentOddEven.');
+  }
+  if (value.sections !== undefined && !Array.isArray(value.sections)) {
+    throw new Error('Invalid page sections.');
+  }
+
+  const columns = decodePageColumns(value.columns);
+  const footerRoots = decodePageStoryRoots(value.footerRoots);
+  const headerRoots = decodePageStoryRoots(value.headerRoots);
+  const orientation = decodePageOrientation(value.orientation);
+  const sections = Array.isArray(value.sections)
+    ? value.sections.map(decodePageSectionSettings)
+    : undefined;
+  const size = decodePageSizePx(value.size);
 
   return {
+    ...(columns !== undefined ? { columns } : {}),
+    ...(value.differentFirstPage !== undefined
+      ? { differentFirstPage: value.differentFirstPage }
+      : {}),
+    ...(value.differentOddEven !== undefined
+      ? { differentOddEven: value.differentOddEven }
+      : {}),
+    ...(footerRoots !== undefined ? { footerRoots } : {}),
+    ...(headerRoots !== undefined ? { headerRoots } : {}),
     margins: decodePageMargins(value.margins),
+    ...(orientation !== undefined ? { orientation } : {}),
     preset: value.preset,
+    ...(sections !== undefined && sections.length > 0 ? { sections } : {}),
+    ...(size !== undefined ? { size } : {}),
   };
 };
 
@@ -111,3 +347,22 @@ export const pageSettingsCodec = Object.freeze({
   encode: (value: PageSettings) =>
     decodePageSettings(value) as PageSettingsJson,
 });
+
+/**
+ * Canonical persisted page settings state field (`layout.page`), shared across
+ * sync peers, undo/redo history, `PaginationPlugin`, and `platejs/docx`.
+ */
+export const paginationPageField: EditorStateField<PageSettings | null> =
+  defineStateField<PageSettings | null>({
+    collab: 'shared',
+    history: 'push',
+    initial: () => null,
+    key: PAGE_SETTINGS_FIELD_KEY,
+    persist: {
+      decode: (value) =>
+        value === null ? null : pageSettingsCodec.decode(value),
+      encode: (value) =>
+        value === null ? null : pageSettingsCodec.encode(value),
+      version: 1,
+    },
+  });

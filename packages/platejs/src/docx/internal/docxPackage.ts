@@ -772,7 +772,10 @@ const inspectXml = (
       name === mainDocumentPart ||
       (frames.length > 0 &&
         isWordNamespace(frames[0].uri) &&
-        (frames[0].local === 'footnotes' || frames[0].local === 'comments'));
+        (frames[0].local === 'footnotes' ||
+          frames[0].local === 'comments' ||
+          frames[0].local === 'hdr' ||
+          frames[0].local === 'ftr'));
     const disposition =
       storyPart && isWordNamespace(tag.uri)
         ? tag.local === 'txbxContent'

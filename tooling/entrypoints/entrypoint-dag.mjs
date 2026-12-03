@@ -311,7 +311,11 @@ export const entrypointDags = {
         directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
       ),
       'docx-internal': headless(
-        privateDirectory('docx/internal', ['authored', 'core'])
+        privateDirectory(
+          'docx/internal',
+          ['authored', 'core'],
+          ['plitejs/pagination']
+        )
       ),
       'docx/export': headless(
         directory(
@@ -325,19 +329,18 @@ export const entrypointDags = {
             'standard/list',
             'table',
           ],
-          [],
+          ['plitejs/pagination'],
           {
             peerDependencies: ['katex'],
           }
         )
       ),
       'docx/import': headless(
-        directory('docx/import', [
-          'authored',
-          'comments',
-          'core',
-          'docx-internal',
-        ])
+        directory(
+          'docx/import',
+          ['authored', 'comments', 'core', 'docx-internal'],
+          ['plitejs/pagination']
+        )
       ),
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])
@@ -391,7 +394,9 @@ export const entrypointDags = {
           'toc',
         ])
       ),
-      pagination: headless(directory('pagination', [], ['plitejs/pagination'])),
+      pagination: headless(
+        directory('pagination', ['core'], ['plitejs/pagination'])
+      ),
       'pagination/react': client(
         directory(
           'pagination/react',
@@ -484,7 +489,8 @@ export const entrypointDags = {
     taskPartitions: {
       core: ['core'],
       migrations: ['migrations'],
-      proxies: ['diff', 'dom', 'history', 'hyperscript', 'pagination'],
+      proxies: ['diff', 'dom', 'history', 'hyperscript'],
+      pagination: ['pagination'],
       'pagination-react': ['pagination/react'],
       react: ['react'],
       'react-core': ['react-core'],

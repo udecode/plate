@@ -20,6 +20,8 @@ export {
   holdsUniqueKey,
   internedUniquePropertiesOf,
   isSupportedGeneratedElementProperty,
+  isWildcardSchemaRootName,
+  resolveCompiledSchemaRoot,
   splitDroppedKeysOf,
   uniquePropertiesOf,
   uniqueRefusalOf,

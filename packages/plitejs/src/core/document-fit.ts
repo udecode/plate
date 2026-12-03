@@ -36,9 +36,11 @@ import {
   type RepresentationSchema,
 } from './representation';
 import { mintFreshReservedElementId } from './reserved-element-id';
-import type {
-  CompiledEditorSchema,
-  CompiledSchemaContentProgram,
+import {
+  type CompiledEditorSchema,
+  type CompiledSchemaContentProgram,
+  isWildcardSchemaRootName,
+  resolveCompiledSchemaRoot,
 } from './schema-compiler';
 import { EditorSchemaValidationError } from './schema-validation';
 import type { SliceFitterDelegate } from './slice-fit/compiled-slice-fitter';
@@ -442,6 +444,7 @@ export const compileDocumentFitter = <V extends Value>(
 
       if (schema) {
         for (const root of getVocabulary().rootNames) {
+          if (isWildcardSchemaRootName(root)) continue;
           const content = getRootContent(root, input);
 
           if (!content?.min) continue;
@@ -494,6 +497,7 @@ export const compileDocumentFitter = <V extends Value>(
       ]);
 
       for (const root of getVocabulary().rootNames) {
+        if (isWildcardSchemaRootName(root)) continue;
         if (getRootContent(root, input)?.min) {
           roots.set(root, readNamedRootChildren(input.roots, root) ?? []);
         }
@@ -647,7 +651,10 @@ export const compileDocumentFitter = <V extends Value>(
 
           for (const [root, children] of roots) {
             beginRoot(root);
-            if (root !== 'main' && !schema?.roots.has(root)) {
+            if (
+              root !== 'main' &&
+              (!schema || resolveCompiledSchemaRoot(schema, root) === undefined)
+            ) {
               firstPassProjectedContent.set(
                 root,
                 getRootContent(root, builder.value as EditorDocumentValue)
@@ -661,7 +668,8 @@ export const compileDocumentFitter = <V extends Value>(
             beginRoot(root);
             if (
               root !== 'main' &&
-              !schema?.roots.has(root) &&
+              (!schema ||
+                resolveCompiledSchemaRoot(schema, root) === undefined) &&
               getRootContent(root, builder.value as EditorDocumentValue) !==
                 firstPassProjectedContent.get(root)
             ) {

@@ -1640,16 +1640,18 @@ export const readWordStory = (
         continue;
       }
 
-      if (isWordElement(child, 'instrText')) {
+      if (
+        isWordElement(child, 'instrText') ||
+        isWordElement(child, 'delInstrText')
+      ) {
         const top = fieldState.stack.at(-1);
 
         if (top && !top.inResult) {
+          if (child.startCodeUnit !== undefined) {
+            top.inventoryStarts.push(child.startCodeUnit);
+          }
           top.instrText += xmlTextContent(child);
         }
-        continue;
-      }
-
-      if (isWordElement(child, 'delInstrText')) {
         continue;
       }
 

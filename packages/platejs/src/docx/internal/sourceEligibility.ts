@@ -365,12 +365,16 @@ const RASTER_TYPES = [...RASTER_SIGNATURES.keys()];
 export const detectRasterType = (bytes: Uint8Array) =>
   RASTER_TYPES.find((type) => RASTER_SIGNATURES.get(type)?.(bytes)) ?? null;
 
+const DOCX_HYPERLINK_SCHEMES = ['http', 'https', 'mailto', 'tel'] as const;
+
 /**
  * Word opens a hyperlink target without a document base, so the target must be
- * absolute and meet the shared navigation floor.
+ * absolute and use an explicit passive navigation scheme.
  */
 export const isDocxHyperlinkTarget = (target: string) => {
-  const decision = decideUrl('navigation', target);
+  const decision = decideUrl('navigation', target, {
+    allowedSchemes: DOCX_HYPERLINK_SCHEMES,
+  });
 
   return decision.ok && /^[a-z][a-z\d+.-]*:/iu.test(decision.url);
 };

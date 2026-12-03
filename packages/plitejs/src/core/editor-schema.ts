@@ -139,8 +139,10 @@ import type {
 } from './schema-compiler';
 import {
   getCompiledPropertyCandidates,
+  isWildcardSchemaRootName,
   matchesCompiledSchemaTarget,
   resolveCompiledSchemaProperty,
+  resolveCompiledSchemaRoot,
   toCompiledNodeContext,
   toCompiledTargetContext,
   unwrittenAs,
@@ -1648,7 +1650,11 @@ export const createEditorSchema = <V extends Value = Value>(
   const getDeclarativeRootProgram = (
     schema: CompiledEditorSchema,
     root: RootKey
-  ) => (root === 'main' ? schema.primaryRoot : schema.roots.get(root))?.content;
+  ) =>
+    (root === 'main'
+      ? schema.primaryRoot
+      : resolveCompiledSchemaRoot(schema, root)
+    )?.content;
 
   type OwnershipIndexEntry = Readonly<{
     index: ElementOwnedRootIndex;
@@ -1850,7 +1856,9 @@ export const createEditorSchema = <V extends Value = Value>(
     const editor = getEditor();
     const pending: RootKey[] = [
       'main',
-      ...schema.roots.keys(),
+      ...[...schema.roots.keys()].filter(
+        (name) => !isWildcardSchemaRootName(name)
+      ),
       ...(targetRoot === 'main' ? [] : [targetRoot]),
     ];
     const seen = new Set<RootKey>();
@@ -2152,7 +2160,11 @@ export const createEditorSchema = <V extends Value = Value>(
     if (root === 'main') return false;
     const schema = getDeclarativeSchema();
 
-    if (!schema || !schemaDeclaresSetRoots(schema) || schema.roots.has(root)) {
+    if (
+      !schema ||
+      !schemaDeclaresSetRoots(schema) ||
+      resolveCompiledSchemaRoot(schema, root) !== undefined
+    ) {
       return false;
     }
     const known = setRootAnswers.get(root);
@@ -5745,6 +5757,7 @@ export const createEditorSchema = <V extends Value = Value>(
     hasRoot: (name: string) => boolean
   ) => {
     for (const [name, root] of schema.roots) {
+      if (isWildcardSchemaRootName(name)) continue;
       if (!hasRoot(name) && root.content.min > 0) {
         throw createEditorSchemaValidationError(
           'invalid-root',
@@ -5797,7 +5810,7 @@ export const createEditorSchema = <V extends Value = Value>(
           elementOwnedRootLocation(value, projection.owner)
         );
       }
-      if (schema.roots.has(root)) {
+      if (resolveCompiledSchemaRoot(schema, root) !== undefined) {
         throw createEditorSchemaValidationError(
           'invalid-root',
           `Editor root "${root}" cannot be both named and element-owned.`,
@@ -5812,7 +5825,7 @@ export const createEditorSchema = <V extends Value = Value>(
       phase !== 'draft' &&
       children &&
       root !== 'main' &&
-      !schema.roots.has(root)
+      resolveCompiledSchemaRoot(schema, root) === undefined
     ) {
       assertUndeclaredRoot(schema, root, children);
     }

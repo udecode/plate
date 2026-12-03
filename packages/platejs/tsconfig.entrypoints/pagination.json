@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/pagination",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/pagination/react/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/pagination/**/*"],
+  "references": [
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
+    },
+    {
+      "path": "./core.json"
+    }
+  ]
+}

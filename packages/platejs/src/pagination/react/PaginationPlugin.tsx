@@ -19,11 +19,11 @@ import {
   type PageSettings,
   type PageSettingsSource,
   pageSettingsCodec,
+  paginationPageField,
 } from '..';
 import { getViewPresentation, type RootKey } from '../../facade';
 import {
   definePlugin,
-  defineStateField,
   useEditableRef,
   useEditor,
   usePluginStore,
@@ -66,25 +66,6 @@ export type PaginationContentProps = WrapContentProps &
     renderPage?: (props: PaginationRenderPageProps) => React.ReactNode;
     style?: React.CSSProperties;
   }>;
-
-/**
- * Canonical persisted page settings field (`preset`, `margins`), shared across
- * sync peers and tracked by undo/redo history. `null` falls back to
- * `PaginationPlugin`'s configured `initialState.page`.
- */
-const paginationPageField = defineStateField<PageSettings | null>({
-  collab: 'shared',
-  history: 'push',
-  initial: () => null,
-  key: 'layout.page',
-  persist: {
-    decode: (value) =>
-      value === null ? null : pageSettingsCodec.decode(value),
-    encode: (value) =>
-      value === null ? null : pageSettingsCodec.encode(value),
-    version: 1,
-  },
-});
 
 // Track mounted primary editable refs per Plate editor presentation as a stack
 // so `usePageLayout()` works anywhere inside `<EditorRoot>` and falls back cleanly
@@ -227,6 +208,12 @@ export const PaginationPlugin = definePlugin('pagination', {
   initialViewState: (): PaginationViewState => ({
     enabled: null,
     pageGap: null,
+  }),
+  schema: ({ plugins }) => ({
+    roots: {
+      'footer:*': plugins.blockContent(),
+      'header:*': plugins.blockContent(),
+    },
   }),
   slots: {
     wrapContent: PaginationContent,

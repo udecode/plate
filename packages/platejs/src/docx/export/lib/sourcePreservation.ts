@@ -22,6 +22,7 @@ import {
   docxRootPartOnEdit,
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
+import { collectHiddenStyleInfo } from '../../internal/sourceEnvelope';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import {
   parseXmlTree,
@@ -48,7 +49,10 @@ import {
   type BuiltOoxmlPackage,
 } from './ooxmlBuilder';
 import { OUTPUT_LIMITS } from './outputSafety';
-import { tryPatchDocxEnvelope } from './sourceEnvelopePatcher';
+import {
+  sanitizeNonReviewElement,
+  tryPatchDocxEnvelope,
+} from './sourceEnvelopePatcher';
 
 const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -494,6 +498,7 @@ export type PreserveDocxSourceOptions = Readonly<{
   hasPageSizeOrOrientationOption?: boolean;
   hasStyleOverride?: boolean;
   projection?: 'accepted' | 'proposed' | 'review';
+  skipHeaderFooterPreservation?: boolean;
   sourcePackage?: BoundedDocxPackage;
 }>;
 
@@ -784,6 +789,7 @@ export const preserveDocxSource = async (
     : null;
 
   if (
+    !options?.skipHeaderFooterPreservation &&
     sourceDocumentSource &&
     generatedDocumentSource &&
     sourceDocumentRelationshipsSource &&
@@ -862,7 +868,35 @@ export const preserveDocxSource = async (
           diagnose(candidate.part, candidate.reason);
           continue;
         }
-        acceptCandidate(candidate);
+        let headerFooterOverrides: Map<string, Uint8Array> | undefined;
+
+        if (options?.projection && options.projection !== 'review') {
+          const rawHeaderFooterBytes = sourcePackage.entries.get(
+            relationship.targetPart
+          );
+
+          if (rawHeaderFooterBytes) {
+            try {
+              const storyDoc = parseXmlTree(decodeXml(rawHeaderFooterBytes));
+
+              sanitizeNonReviewElement(
+                storyDoc.root,
+                options.projection,
+                collectHiddenStyleInfo(sourcePackage)
+              );
+              headerFooterOverrides = new Map([
+                [
+                  relationship.targetPart,
+                  encodeXml(serializeXmlTree(storyDoc, true)),
+                ],
+              ]);
+            } catch {
+              diagnose(relationship.targetPart, 'unreachable');
+              continue;
+            }
+          }
+        }
+        acceptCandidate(candidate, headerFooterOverrides);
         const id = nextRelationshipId(
           generatedDocumentRelationships,
           'rIdSource'
