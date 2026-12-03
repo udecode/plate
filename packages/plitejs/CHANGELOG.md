@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.19
+
+### Patch Changes
+
+- [`d99d3ee`](https://github.com/udecode/plate/commit/d99d3eea226afefb948102ed939fa597609a8867) by [@zbeyens](https://github.com/zbeyens) – Fix `createSyncServer` dropping presence frames sent synchronously during `welcome` or immediately after `whenSynced()`
+
 ## 54.0.0-beta.18
 
 ## 54.0.0-beta.17
