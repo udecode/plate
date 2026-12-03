@@ -340,6 +340,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-markdown-streaming-demo",
+      "href": "/registry/changelog/2026-12-03-polish-markdown-streaming-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign markdown streaming demo into a framed launch brief workspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["markdown-streaming-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-mobile-webview-bridge-demo",
       "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
       "status": "draft",

@@ -236,7 +236,11 @@
     },
     {
       "name": "markdown-streaming-demo",
-      "files": ["apps/www/src/registry/examples/markdown-streaming-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/markdown-streaming-demo.tsx",
+        "apps/www/src/registry/examples/markdown-streaming-inspector.tsx",
+        "apps/www/src/registry/examples/values/markdown-streaming-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

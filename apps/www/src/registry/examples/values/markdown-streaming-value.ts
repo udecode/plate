@@ -1,0 +1,602 @@
+import {
+  type Descendant,
+  type Editor as PlateEditor,
+  type EditorDocumentValue,
+  type Element as PlateElement,
+  ElementApi,
+  type NodeKey,
+} from 'platejs';
+import type {
+  MarkdownSliceParseResult,
+  MarkdownStream,
+  MarkdownStreamSnapshot,
+} from 'platejs/markdown';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+
+// Model-like tokens: short word pieces, numbers and single symbols, each with
+// its trailing whitespace, so tags such as <columnGroup> arrive in pieces.
+const TOKEN_REGEX = /[A-Za-z]{1,6}\s*|\d{1,3}\s*|[^\sA-Za-z\d]\s*|\s+/g;
+const TRAILING_NEWLINES_REGEX = /(\n+)$/;
+
+export const scenarios = {
+  columns: [
+    '## Q3 Northstar Launch Brief',
+    '',
+    'Northstar Analytics Q3 rolls out self-serve cohort funnels and real-time billing alerts across every workspace plan.',
+    '',
+    '<columnGroup>',
+    '  <column>',
+    '    **Conversion:** Self-serve trial signups rose 28% after cutting onboarding to two steps.',
+    '  </column>',
+    '  <column>',
+    '    **Retention:** Weekly active teams held 91% retention across the 60-day beta cohort.',
+    '  </column>',
+    '  <column>',
+    '    **Expansion:** Mid-market workspaces upgraded 2.4x faster once usage alerts went live.',
+    '  </column>',
+    '</columnGroup>',
+    '',
+    '### Rollout',
+    '',
+    '1. Enable cohort funnels for all Business plans on Monday.',
+    '2. Monitor alert delivery latency and support volume through Friday.',
+    '3. Open general availability and publish the customer webinar replay.',
+    '',
+    '**Next step:** sign off on final billing copy before Monday 09:00 UTC.',
+  ].join('\n'),
+  table: [
+    '## Cloud Region Comparison',
+    '',
+    '| Region | Latency | Residency |',
+    '| --- | --- | --- |',
+    '| US East | 18 ms | United States |',
+    '| EU Central | 24 ms | Frankfurt, EU |',
+    '| AP Northeast | 31 ms | Tokyo, Japan |',
+    '| SA East | 46 ms | Sao Paulo |',
+    '',
+    'Workspaces default to the nearest region and can pin EU residency at setup.',
+  ].join('\n'),
+  code: [
+    '## Verify Webhook Signatures',
+    '',
+    'Check the `X-Northstar-Signature` header against the raw request body before handling any billing event.',
+    '',
+    '```ts',
+    'export async function verifyWebhook(',
+    '  payload: string,',
+    '  signature: string,',
+    '  secret: string',
+    '): Promise<boolean> {',
+    '  const encoder = new TextEncoder();',
+    '  const key = await crypto.subtle.importKey(',
+    "    'raw',",
+    '    encoder.encode(secret),',
+    "    { hash: 'SHA-256', name: 'HMAC' },",
+    '    false,',
+    "    ['sign']",
+    '  );',
+    "  const digest = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));",
+    '  const expected = Array.from(new Uint8Array(digest))',
+    "    .map((byte) => byte.toString(16).padStart(2, '0'))",
+    "    .join('');",
+    '',
+    '  return expected === signature;',
+    '}',
+    '```',
+    '',
+    'Reject any request whose timestamp header is older than five minutes to block replay attempts.',
+  ].join('\n'),
+  lists: [
+    '## Q3 Launch Checklist',
+    '',
+    '1. Freeze the release branch at 16:00 UTC on Friday.',
+    '2. Run synthetic billing and funnel checks on staging.',
+    '3. Publish customer release notes and flip the rollout flag.',
+    '',
+    'Links for the launch room:',
+    '',
+    '- Release notes live at [northstar.app/changelog](https://northstar.app/changelog).',
+    '- Live incident status stays on [status.northstar.app](https://status.northstar.app).',
+    '',
+    '- [x] Verify EU residency migration',
+    '- [x] Confirm support escalation rota',
+    '- [ ] Send general availability announcement',
+  ].join('\n'),
+};
+
+export const scenarioOptions = [
+  ['columns', 'Product launch brief'],
+  ['table', 'Cloud regions'],
+  ['code', 'Webhook handler'],
+  ['lists', 'Launch checklist'],
+] as const;
+
+export const speedOptions = [
+  [10, 'Fast'],
+  [40, 'Normal'],
+  [120, 'Slow'],
+] as const;
+
+// 0 streams model-like tokens; other sizes cut fixed character chunks.
+export const chunkSizeOptions = [
+  [0, 'Recorded tokens'],
+  [16, '16 characters'],
+  [64, '64 characters'],
+  [256, '256 characters'],
+] as const;
+
+export const previewOptions = [
+  ['editable', 'Editable'],
+  ['static', 'Static'],
+] as const;
+
+export type Scenario = keyof typeof scenarios | 'custom';
+export type StreamStatus =
+  | 'finished'
+  | 'idle'
+  | 'paused'
+  | 'stopped'
+  | 'streaming';
+export type PreviewMode = 'editable' | 'static';
+
+export const statusLabels: Record<StreamStatus, string> = {
+  finished: 'Complete',
+  idle: 'Ready',
+  paused: 'Paused',
+  stopped: 'Stopped',
+  streaming: 'Streaming',
+};
+
+type Stream = {
+  controller: AbortController;
+  draft: string;
+  markdownStream: MarkdownStream;
+  published: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+
+type LiveAdapterState = {
+  keys: NodeKey[];
+  nodes: readonly Descendant[];
+  rowKeys: NodeKey[];
+  stream: MarkdownStream | null;
+};
+
+export const toChunks = (source: string, chunkSize: number) => {
+  if (chunkSize === 0) return source.match(TOKEN_REGEX) ?? [];
+
+  const characters = Array.from(source);
+
+  return Array.from(
+    { length: Math.ceil(characters.length / chunkSize) },
+    (_, index) =>
+      characters.slice(index * chunkSize, (index + 1) * chunkSize).join('')
+  );
+};
+
+const snapshotNodes = (
+  snap: MarkdownStreamSnapshot | MarkdownSliceParseResult
+): readonly Descendant[] => {
+  if (!snap.ok) return [];
+
+  return 'slice' in snap ? snap.slice.content : snap.nodes;
+};
+
+const toBlocks = (nodes: readonly Descendant[]) =>
+  nodes.filter((node): node is PlateElement => ElementApi.isElement(node));
+
+const emptyAdapter = (): LiveAdapterState => ({
+  keys: [],
+  nodes: [],
+  rowKeys: [],
+  stream: null,
+});
+
+/** Parses the finished launch brief so the page opens on a real document. */
+export const initialBrief = (oneShot: MarkdownStream) => {
+  oneShot.set(scenarios.columns);
+  const blocks = toBlocks(snapshotNodes(oneShot.finish())).map((block) =>
+    'listId' in block ? { ...block, listId: 'initial-rollout' } : block
+  );
+
+  oneShot.reset();
+
+  return blocks;
+};
+
+/**
+ * Streams the chosen Markdown into an editable editor or a static document.
+ * `openStream` returns a fresh Markdown stream for the requested preview.
+ */
+export function useMarkdownStreamPlayer({
+  editor,
+  openStream,
+}: {
+  editor: PlateEditor;
+  openStream: (mode: PreviewMode) => MarkdownStream;
+}) {
+  const [scenario, setScenario] = useState<Scenario>('columns');
+  const [source, setSource] = useState(scenarios.columns);
+  const [chunkSize, setChunkSize] = useState(0);
+  const [delay, setDelay] = useState(40);
+  const [preview, setPreview] = useState<PreviewMode>('editable');
+  const [position, setPosition] = useState(
+    () => toChunks(scenarios.columns, 0).length
+  );
+  const [status, setStatus] = useState<StreamStatus>('finished');
+  const [error, setError] = useState<string | null>(null);
+  const [staticDocument, setStaticDocument] = useState<EditorDocumentValue>();
+  const streamRef = useRef<Stream | null>(null);
+  const liveAdapter = useRef<LiveAdapterState>(emptyAdapter());
+  const pausedRef = useRef(false);
+  const delayRef = useRef(delay);
+  const latestOutput = useMemo(
+    () => ({ document: staticDocument, error, status }),
+    [staticDocument, error, status]
+  );
+  // A static render that falls behind the stream skips to the latest parse.
+  // The status and error describe the rendered parse, so they come from the
+  // same deferred state. The editable preview edits its editor at once.
+  const deferredOutput = useDeferredValue(latestOutput);
+  const output = preview === 'static' ? deferredOutput : latestOutput;
+  const chunks = useMemo(
+    () => toChunks(source, chunkSize),
+    [chunkSize, source]
+  );
+
+  useEffect(() => () => cancelStream(streamRef), []);
+
+  const publishSnapshot = (
+    snap: MarkdownStreamSnapshot | MarkdownSliceParseResult,
+    owner: MarkdownStream,
+    mode = preview
+  ) => {
+    const nodes = snapshotNodes(snap);
+
+    if (mode === 'static') {
+      const blocks = toBlocks(nodes);
+
+      setStaticDocument(blocks.length > 0 ? { children: blocks } : undefined);
+    } else {
+      liveAdapter.current = applyStreamSnapshot(
+        editor,
+        liveAdapter.current,
+        owner,
+        nodes
+      );
+    }
+    setError(snap.ok ? null : (snap.diagnostics[0]?.message ?? null));
+  };
+
+  const cancel = () => {
+    cancelStream(streamRef);
+    pausedRef.current = false;
+  };
+
+  const finalize = (stream: Stream, nextStatus: 'finished' | 'stopped') => {
+    if (streamRef.current !== stream) return;
+
+    streamRef.current = null;
+    pausedRef.current = false;
+    stream.controller.abort();
+    if (stream.timer) clearTimeout(stream.timer);
+    if (stream.markdownStream.source !== stream.draft) {
+      stream.markdownStream.set(stream.draft);
+    }
+    publishSnapshot(stream.markdownStream.finish(), stream.markdownStream);
+    stream.markdownStream.reset();
+    setStatus(nextStatus);
+  };
+
+  const reset = () => {
+    cancel();
+    editor.update({ history: 'skip' }).value.replace({ children: [] });
+    setStaticDocument(undefined);
+    liveAdapter.current = emptyAdapter();
+    setPosition(0);
+    setStatus('idle');
+    setError(null);
+  };
+
+  const run = async (from: number) => {
+    cancel();
+
+    const markdownStream = openStream(preview);
+    const initialDraft = chunks.slice(0, from).join('');
+
+    liveAdapter.current = { ...liveAdapter.current, rowKeys: [], stream: null };
+    if (initialDraft) markdownStream.set(initialDraft);
+    const stream: Stream = {
+      controller: new AbortController(),
+      draft: initialDraft,
+      markdownStream,
+      published: false,
+      timer: null,
+    };
+    const { signal } = stream.controller;
+    const publishPreview = () => {
+      stream.timer = null;
+      if (!signal.aborted) {
+        publishSnapshot(
+          stream.markdownStream.set(stream.draft),
+          stream.markdownStream
+        );
+      }
+    };
+
+    streamRef.current = stream;
+    setStatus('streaming');
+    setError(null);
+
+    for (let index = from; index < chunks.length; index++) {
+      if (index > from) await waitForChunk(delayRef.current, signal);
+      while (pausedRef.current && !signal.aborted) {
+        await waitForChunk(100, signal);
+      }
+      if (signal.aborted) return;
+
+      stream.draft += chunks[index];
+      setPosition(index + 1);
+      if (stream.published) {
+        stream.timer ??= setTimeout(publishPreview, 32);
+      } else {
+        stream.published = true;
+        publishPreview();
+      }
+    }
+
+    finalize(stream, 'finished');
+  };
+
+  // Renders the first `index` chunks at once; the full list parses strictly.
+  const navigate = (index: number, nextChunks = chunks, mode = preview) => {
+    if (index < 0 || index > nextChunks.length) return;
+
+    const complete = index === nextChunks.length;
+    const prefix = nextChunks.slice(0, index).join('');
+    const oneShot = openStream(mode);
+
+    cancel();
+    liveAdapter.current = emptyAdapter();
+    const snap = complete
+      ? (oneShot.set(prefix), oneShot.finish())
+      : oneShot.set(prefix);
+
+    publishSnapshot(snap, oneShot, mode);
+    oneShot.reset();
+    setPosition(index);
+    setStatus(complete ? 'finished' : 'idle');
+  };
+
+  const resetForSource = (nextSource: string, nextChunkSize = chunkSize) => {
+    setSource(nextSource);
+    setChunkSize(nextChunkSize);
+    reset();
+  };
+
+  return {
+    chunks,
+    chunkSize,
+    delay,
+    navigate,
+    output,
+    position,
+    preview,
+    reset,
+    scenario,
+    scenarioOptions:
+      scenario === 'custom'
+        ? [...scenarioOptions, ['custom', 'Custom Markdown'] as const]
+        : scenarioOptions,
+    source,
+    status,
+    editSource: (nextSource: string) => {
+      setScenario('custom');
+      resetForSource(nextSource);
+    },
+    selectChunkSize: (size: string) => resetForSource(source, Number(size)),
+    selectDelay: (next: string) => {
+      delayRef.current = Number(next);
+      setDelay(delayRef.current);
+    },
+    selectPreview: (next: string) => {
+      const mode = next === 'static' ? 'static' : 'editable';
+
+      setPreview(mode);
+      if (status === 'finished') navigate(chunks.length, chunks, mode);
+      else reset();
+    },
+    selectScenario: (next: string) => {
+      if (!isPreset(next)) return;
+
+      const nextChunks = toChunks(scenarios[next], chunkSize);
+
+      setScenario(next);
+      setSource(scenarios[next]);
+      navigate(nextChunks.length, nextChunks);
+    },
+    stop: () => {
+      if (streamRef.current) finalize(streamRef.current, 'stopped');
+    },
+    togglePlay: () => {
+      if (status === 'streaming') {
+        pausedRef.current = true;
+        setStatus('paused');
+      } else if (status === 'paused') {
+        pausedRef.current = false;
+        setStatus('streaming');
+      } else {
+        void run(status === 'idle' && position < chunks.length ? position : 0);
+      }
+    },
+  };
+}
+
+const isPreset = (value: string): value is keyof typeof scenarios =>
+  value in scenarios;
+
+function sameElementProps(a: PlateElement, b: PlateElement): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+
+  if (aKeys.length !== bKeys.length) return false;
+
+  for (const key of aKeys) {
+    if (key === 'children') continue;
+    if (
+      (a as Record<string, unknown>)[key] !==
+      (b as Record<string, unknown>)[key]
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// Reconcile from frozen === object identity on committed blocks and table rows,
+// verifying anchored NodeKeys so concurrent edits never mutate the wrong block.
+function applyStreamSnapshot(
+  editor: PlateEditor,
+  prev: LiveAdapterState,
+  owner: MarkdownStream,
+  nodes: readonly Descendant[]
+): LiveAdapterState {
+  const currentChildren = editor.read.children();
+  let start = 0;
+
+  if (prev.stream === owner) {
+    while (
+      start < nodes.length &&
+      start < currentChildren.length &&
+      prev.nodes[start] === nodes[start] &&
+      editor.key(currentChildren[start]) === prev.keys[start]
+    ) {
+      start += 1;
+    }
+  }
+
+  if (start === nodes.length && start === currentChildren.length) {
+    return { keys: prev.keys, nodes, rowKeys: prev.rowKeys, stream: owner };
+  }
+
+  let updatedTableInPlace = false;
+
+  if (
+    prev.stream === owner &&
+    start === nodes.length - 1 &&
+    currentChildren.length === nodes.length &&
+    currentChildren.length === prev.keys.length &&
+    editor.key(currentChildren[start]) === prev.keys[start]
+  ) {
+    const prevBlock = prev.nodes[start];
+    const nextBlock = nodes[start];
+    const currentBlock = currentChildren[start];
+
+    if (
+      ElementApi.isElement(prevBlock) &&
+      ElementApi.isElement(nextBlock) &&
+      ElementApi.isElement(currentBlock) &&
+      sameElementProps(prevBlock, nextBlock) &&
+      currentBlock.type === nextBlock.type &&
+      currentBlock.children.length === prev.rowKeys.length &&
+      prev.rowKeys.every(
+        (key, index) => editor.key(currentBlock.children[index]) === key
+      )
+    ) {
+      let rowStart = 0;
+
+      while (
+        rowStart < nextBlock.children.length &&
+        rowStart < prevBlock.children.length &&
+        prevBlock.children[rowStart] === nextBlock.children[rowStart]
+      ) {
+        rowStart += 1;
+      }
+
+      if (rowStart > 0) {
+        updatedTableInPlace = true;
+        if (
+          rowStart < currentBlock.children.length ||
+          nextBlock.children.length > rowStart
+        ) {
+          editor.update({ history: 'skip' }, (tx) => {
+            tx.nodes.replaceChildren(nextBlock.children.slice(rowStart), {
+              at: [start],
+              index: rowStart,
+            });
+          });
+        }
+      }
+    }
+  }
+
+  if (!updatedTableInPlace) {
+    if (start === 0) {
+      editor.update({ history: 'skip' }).value.replace({ children: nodes });
+    } else {
+      editor.update({ history: 'skip' }, (tx) => {
+        tx.nodes.replaceChildren(nodes.slice(start), { at: [], index: start });
+      });
+    }
+  }
+
+  const nextChildren = editor.read.children();
+  const lastChild = nextChildren.at(-1);
+
+  return {
+    keys: nextChildren.map((child) => editor.key(child)),
+    nodes,
+    rowKeys: ElementApi.isElement(lastChild)
+      ? lastChild.children.map((row) => editor.key(row))
+      : [],
+    stream: owner,
+  };
+}
+
+function cancelStream(streamRef: { current: Stream | null }) {
+  const stream = streamRef.current;
+
+  streamRef.current = null;
+  if (!stream) return;
+  stream.controller.abort();
+  stream.markdownStream.reset();
+  if (stream.timer) clearTimeout(stream.timer);
+}
+
+function waitForChunk(delay: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timeout = setTimeout(done, delay);
+    function done() {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+type TokenRow = Array<{ index: number; text: string }>;
+
+/** Groups chunk indexes into rows that end at each streamed line break. */
+export function splitChunksByLinebreak(chunks: readonly string[]) {
+  const rows: TokenRow[] = [];
+  let current: TokenRow = [];
+
+  chunks.forEach((text, index) => {
+    current.push({ index, text });
+    if (TRAILING_NEWLINES_REGEX.test(text)) {
+      rows.push(current);
+      current = [];
+    }
+  });
+  if (current.length > 0) rows.push(current);
+
+  return rows;
+}
+
+export type MarkdownStreamPlayer = ReturnType<typeof useMarkdownStreamPlayer>;

@@ -7940,6 +7940,7 @@
     },
     {
       "name": "markdown-streaming-demo",
+      "title": "Markdown streaming",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -7979,6 +7980,14 @@
       "files": [
         {
           "path": "src/registry/examples/markdown-streaming-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/markdown-streaming-inspector.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/markdown-streaming-value.ts",
           "type": "registry:example"
         }
       ],

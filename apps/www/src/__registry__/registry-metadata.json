@@ -1,5 +1,5 @@
 {
-  "generation": "6d0e57f3731c689c44e97df6e6bccedde3971f3ef91d328b19d6bc59d620146c",
+  "generation": "c5677901b61cb7862497b501c52eba8fb1c2cd205f63cd30ab46120adef00e9a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -8054,9 +8054,18 @@
             {
               "path": "examples/markdown-streaming-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/markdown-streaming-inspector.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/markdown-streaming-value.ts",
+              "type": "registry:example"
             }
           ],
           "name": "markdown-streaming-demo",
+          "title": "Markdown streaming",
           "type": "registry:example",
           "dependencies": [
             "cn",
@@ -19530,9 +19539,18 @@
             {
               "path": "examples/markdown-streaming-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/markdown-streaming-inspector.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/markdown-streaming-value.ts",
+              "type": "registry:example"
             }
           ],
           "name": "markdown-streaming-demo",
+          "title": "Markdown streaming",
           "type": "registry:example",
           "dependencies": [
             "cn",

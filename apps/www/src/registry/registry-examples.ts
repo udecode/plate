@@ -466,8 +466,17 @@ export const examples: Registry['items'] = [
         path: 'examples/markdown-streaming-demo.tsx',
         type: 'registry:example',
       },
+      {
+        path: 'examples/markdown-streaming-inspector.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/markdown-streaming-value.ts',
+        type: 'registry:example',
+      },
     ],
     name: 'markdown-streaming-demo',
+    title: 'Markdown streaming',
     type: 'registry:example',
   },
   {

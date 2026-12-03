@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-markdown-streaming-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-markdown-streaming-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign markdown streaming demo into a framed launch brief workspace",
+  "targets": [
+    {
+      "name": "markdown-streaming-demo",
+      "files": [
+        "apps/www/src/registry/examples/markdown-streaming-demo.tsx",
+        "apps/www/src/registry/examples/markdown-streaming-inspector.tsx",
+        "apps/www/src/registry/examples/values/markdown-streaming-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-markdown-streaming-redesign-demo-into-framed-9c21c8fc",
+      "kind": "behavior",
+      "summary": "Frame the demo in a compact launch brief workspace with a slim scenario and status bar, primary Replay pill, and collapsed Inspect drawer for pacing, chunking, and token stepping.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown-streaming-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-markdown-streaming-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
