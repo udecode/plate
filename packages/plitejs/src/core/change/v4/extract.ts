@@ -1173,7 +1173,7 @@ export const extractRegisterSteps = (
   before: JsonEditorValue,
   after: JsonEditorValue
 ): readonly V4RecordStep[] => {
-  if (!hasValueRecords(before) && !hasValueRecords(after)) return [];
+  if (!hasValueRecords(after)) return [];
 
   const beforeStore = getValueRecords(before);
   const afterStore = getValueRecords(after);
