@@ -173,6 +173,8 @@
       "2026-11-27-ink-toolbar-and-digitize",
       "2026-11-25-ink-tools"
     ],
+    "ink-steer-chat": ["2026-12-03-ink-steer-chat-demo"],
+    "ink-steer-chat-demo": ["2026-12-03-ink-steer-chat-demo"],
     "playbook-demo": [
       "2026-12-03-multi-sector-demo-presets",
       "2026-12-02-add-clause-playbook",

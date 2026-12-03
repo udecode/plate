@@ -1,5 +1,5 @@
 {
-  "generation": "aed173ba8ce716c224a919abfdabf72ad0a40e56425ad0de8830056adfd06afb",
+  "generation": "36b7217026ae604e66ffda2f6ee7360d14ed62fa72b48f7dd340f787bcf381f9",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1488,6 +1488,67 @@
             "@plate/toolbar",
             "button",
             "input",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
+          "description": "Ink-over-response steering inside an AI chat: scratch out a bloated plan section or circle an embedded upgrade card with red ink, then send to land scoped word-level tracked diffs only on the marked spots.",
+          "files": [
+            {
+              "path": "components/editor/ink-steer-chat-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ink-steer-chat-engine.ts"
+            },
+            {
+              "path": "components/editor/ink-steer-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ink-steer-chat.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "ink-steer-chat-demo"
+            ],
+            "label": "New"
+          },
+          "name": "ink-steer-chat",
+          "title": "Ink Steer Chat",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/prompt-editor",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button",
+            "input",
+            "input-group",
             "label",
             "popover",
             "switch"
@@ -3555,7 +3616,8 @@
               }
             ],
             "examples": [
-              "ai-demo"
+              "ai-demo",
+              "ink-steer-chat-demo"
             ],
             "label": "New"
           },
@@ -3832,7 +3894,8 @@
               "pengpt-demo",
               "ink-gestures-demo",
               "blackout-redaction-demo",
-              "sketch-to-block-demo"
+              "sketch-to-block-demo",
+              "ink-steer-chat-demo"
             ]
           },
           "name": "ink",
@@ -8866,6 +8929,39 @@
             "@plate/editor",
             "@plate/sketch-to-block",
             "button"
+          ]
+        },
+        {
+          "description": "Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to stream scoped word-level tracked diffs only on the marked spots.",
+          "files": [
+            {
+              "path": "examples/ink-steer-chat-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "ink-steer-chat-demo",
+          "title": "Ink steer chat",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/ink-steer-chat"
           ]
         },
         {
@@ -12996,6 +13092,67 @@
           ]
         },
         {
+          "description": "Ink-over-response steering inside an AI chat: scratch out a bloated plan section or circle an embedded upgrade card with red ink, then send to land scoped word-level tracked diffs only on the marked spots.",
+          "files": [
+            {
+              "path": "components/editor/ink-steer-chat-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ink-steer-chat-engine.ts"
+            },
+            {
+              "path": "components/editor/ink-steer-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ink-steer-chat.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "ink-steer-chat-demo"
+            ],
+            "label": "New"
+          },
+          "name": "ink-steer-chat",
+          "title": "Ink Steer Chat",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/prompt-editor",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button",
+            "input",
+            "input-group",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -15055,7 +15212,8 @@
               }
             ],
             "examples": [
-              "ai-demo"
+              "ai-demo",
+              "ink-steer-chat-demo"
             ],
             "label": "New"
           },
@@ -15332,7 +15490,8 @@
               "pengpt-demo",
               "ink-gestures-demo",
               "blackout-redaction-demo",
-              "sketch-to-block-demo"
+              "sketch-to-block-demo",
+              "ink-steer-chat-demo"
             ]
           },
           "name": "ink",
@@ -20366,6 +20525,39 @@
             "@plate/editor",
             "@plate/sketch-to-block",
             "button"
+          ]
+        },
+        {
+          "description": "Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to stream scoped word-level tracked diffs only on the marked spots.",
+          "files": [
+            {
+              "path": "examples/ink-steer-chat-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "ink-steer-chat-demo",
+          "title": "Ink steer chat",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/ink-steer-chat"
           ]
         },
         {

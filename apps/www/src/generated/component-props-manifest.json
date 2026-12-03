@@ -2360,6 +2360,45 @@
         "description": "Listens for committed `platejs/ink` pen marks and converts three tablet editing gestures (scratch-out, vertical paragraph split, circle-to-edit) directly into tracked `AuthoredPlugin` suggestions and inline edits."
       }
     ],
+    "ink-steer-chat": [
+      {
+        "name": "InkSteerCardElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/ink-steer-chat.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-box"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "ink-steer-card",
+              "ink-steer-card-accept",
+              "ink-steer-card-reject"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Upgrade card the AI response embeds. Pen strokes anchor to it through `data-ink-box`; a pending steer renders as an inline redline with its own accept and reject, and the committed card is live.",
+        "extends": [
+          "EditorElementProps<typeof InkSteerCardPlugin>"
+        ]
+      },
+      {
+        "name": "InkSteerChatWorkspace",
+        "props": [
+          {
+            "name": "onReset",
+            "required": true,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/ink-steer-chat.tsx",
+        "description": "AI chat whose response is a live Plate document: draw on it with the red pen, then send. The next turn rewrites only what the ink marked, as tracked word-level diffs plus a pending card proposal."
+      }
+    ],
     "link-toolbar-button": [
       {
         "name": "LinkToolbarButton",

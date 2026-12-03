@@ -923,6 +923,36 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to stream scoped word-level tracked diffs only on the marked spots.',
+      files: [
+        {
+          path: 'examples/ink-steer-chat-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+          {
+            route: '/docs/ai',
+            title: 'AI',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestions',
+          },
+        ],
+      },
+      name: 'ink-steer-chat-demo',
+      title: 'Ink steer chat',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

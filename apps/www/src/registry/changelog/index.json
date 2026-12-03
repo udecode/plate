@@ -190,6 +190,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-ink-steer-chat-demo",
+      "href": "/registry/changelog/2026-12-03-ink-steer-chat-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Ink-Over-Response Steer chat demo and scoped ink-to-diff kit",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink-steer-chat", "ink-steer-chat-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-multi-sector-demo-presets",
       "href": "/registry/changelog/2026-12-03-multi-sector-demo-presets.json",
       "status": "draft",

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-ink-steer-chat-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-ink-steer-chat-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Ink-Over-Response Steer chat demo and scoped ink-to-diff kit",
+  "targets": [
+    {
+      "name": "ink-steer-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-steer-chat-engine.ts",
+        "apps/www/src/registry/components/editor/ink-steer-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-steer-chat-demo",
+      "files": ["apps/www/src/registry/examples/ink-steer-chat-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-ink-steer-chat-over-response-demo-scoped-e94b7646",
+      "kind": "new",
+      "summary": "Add `InkSteerChatKit`, `InkSteerCardElement`, `InkSteerChatWorkspace`, and `InkSteerByokPopover` to draw red pen scratch-outs and circles over an AI response and its embedded upgrade card, then steer scoped word-level tracked diffs and card proposals in one undoable batch",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-steer-chat"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ink-steer-chat-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-ink-steer-chat-demo-2",
+      "kind": "behavior",
+      "summary": "Add an Ink Steer Chat demo with a seeded billing launch plan, animated Mark plan playback, scoped ink chips in `PromptEditor`, an optional bring-your-own-model popover, and single-click Accept all or Reject all review",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-steer-chat-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ink-steer-chat-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

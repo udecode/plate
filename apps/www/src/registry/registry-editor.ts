@@ -739,6 +739,32 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Ink-over-response steering inside an AI chat: scratch out a bloated plan section or circle an embedded upgrade card with red ink, then send to land scoped word-level tracked diffs only on the marked spots.',
+    files: [
+      {
+        path: 'components/editor/ink-steer-chat-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/ink-steer-chat.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/ink', title: 'Ink' },
+        { route: '/docs/ai', title: 'AI' },
+        { route: '/docs/suggestion', title: 'Suggestions' },
+      ],
+      examples: ['ink-steer-chat-demo'],
+      label: 'New',
+    },
+    name: 'ink-steer-chat',
+    title: 'Ink Steer Chat',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

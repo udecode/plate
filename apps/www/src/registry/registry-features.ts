@@ -275,7 +275,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Chat',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: ['ai-demo'],
+      examples: ['ai-demo', 'ink-steer-chat-demo'],
       label: 'New',
     },
   },
@@ -423,6 +423,7 @@ export const registryFeatures: Registry['items'] = [
         'ink-gestures-demo',
         'blackout-redaction-demo',
         'sketch-to-block-demo',
+        'ink-steer-chat-demo',
       ],
     },
     name: 'ink',
