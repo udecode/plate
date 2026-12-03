@@ -25,7 +25,15 @@ import {
   TEST_FAST_IGNORE_PATTERNS,
   TEST_FILE_PATTERNS,
 } from '../config/test-suites.mjs';
-import { packageTestFiles } from '../entrypoints/entrypoint-turbo.mjs';
+import {
+  entrypointDags,
+  entrypointTaskPartition,
+} from '../entrypoints/entrypoint-dag.mjs';
+import {
+  classifyPackageFile,
+  getPackageRuntimeTestFiles,
+  packageTestFiles,
+} from '../entrypoints/entrypoint-turbo.mjs';
 import { freshRun, openCache } from './check-cache.mjs';
 import {
   commonDir,
@@ -42,10 +50,15 @@ import {
   storedGraph,
 } from './import-graph.mjs';
 import {
+  PLATEJS_TEST_SHARD_NAMES,
+  PLATEJS_TEST_SHARDS,
+} from './platejs-test-shards.mjs';
+import {
   PLITE_BROWSER_SHARDS,
   shardAffected,
 } from './plite-browser-shards.mjs';
 import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
+import { TEST_SLOW_SHARDS, testSlowShardOf } from './test-slow-shards.mjs';
 import { workerBudget } from './worker-budget.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -115,6 +128,76 @@ const isPackageCodeOrConfig = (pkg) => (file) =>
   !PROSE.test(file);
 const turboPackageTestCommand = (filter, fallbackCores) =>
   `pnpm turbo run test --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+const SHARED_PLATEJS_PREFIXES = [
+  'packages/platejs/package.json',
+  'packages/platejs/turbo.json',
+  'packages/test/package.json',
+  'tooling/entrypoints/',
+  'tooling/scripts/platejs-test-shards.mjs',
+  'tooling/scripts/run-entrypoint-package-task.mjs',
+  'tooling/scripts/run-entrypoint-task.mjs',
+];
+const platejsShardDependencyEntrypoints = (shard) => {
+  const { entrypoints, taskPartitions } = entrypointDags.platejs;
+  const reached = new Set();
+  const queue = shard.partitions.flatMap(
+    (partition) => taskPartitions[partition] ?? []
+  );
+  while (queue.length > 0) {
+    const ep = queue.pop();
+    if (reached.has(ep)) continue;
+    reached.add(ep);
+    for (const dep of entrypoints[ep]?.dependencies ?? []) {
+      queue.push(dep);
+    }
+  }
+  return reached;
+};
+const platejsShardCommand = (shard, fallbackCores = shard.cores) => {
+  const tasks = shard.partitions
+    .filter(
+      (partition) => getPackageRuntimeTestFiles('platejs', partition).length > 0
+    )
+    .map((partition) => `test:partition:${partition}`);
+  return `pnpm turbo run ${tasks.join(' ')} --filter=platejs --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+};
+const platejsShardAffected = (shard) => {
+  const ownedPartitions = new Set(shard.partitions);
+  const dependencyEntrypoints = platejsShardDependencyEntrypoints(shard);
+  const isPlitejsSource = isPackageCodeOrConfig('plitejs');
+  return (files) =>
+    files.some((file) => {
+      if (isPlitejsSource(file)) return true;
+      if (SHARED_PLATEJS_PREFIXES.some((prefix) => matches(prefix, file))) {
+        return true;
+      }
+      if (shard.extraOwns.some((prefix) => matches(prefix, file))) {
+        return true;
+      }
+      if (!file.startsWith('packages/platejs/') || PROSE.test(file)) {
+        return false;
+      }
+      if (
+        file.startsWith('packages/platejs/src/') ||
+        file.startsWith('packages/platejs/test/')
+      ) {
+        const entrypoint = classifyPackageFile('platejs', join(root, file));
+        if (TEST.test(file)) {
+          return ownedPartitions.has(
+            entrypointTaskPartition('platejs', entrypoint)
+          );
+        }
+        return dependencyEntrypoints.has(entrypoint);
+      }
+      if (
+        file.startsWith('packages/platejs/scripts/') ||
+        file.startsWith('packages/platejs/type-tests/')
+      ) {
+        return false;
+      }
+      return true;
+    });
+};
 const inTestSuite = (file) =>
   TEST_FILE_PATTERNS.some((pattern) => matchesGlob(file, pattern)) &&
   !TEST_FAST_IGNORE_PATTERNS.some((pattern) => matchesGlob(file, pattern));
@@ -579,15 +662,19 @@ export const steps = [
     key: [],
     affected: reachesTests,
   },
-  {
-    name: 'test-slow',
-    cores: 4,
-    holds: ['apps/www/.source'],
+  ...TEST_SLOW_SHARDS.map((shard) => ({
+    name: shard.name,
+    cores: shard.cores,
+    ...(shard.holds.length > 0 ? { holds: shard.holds } : {}),
     private: true,
-    run: 'pnpm test:slow',
+    run: `pnpm test:slow --shard ${shard.id}`,
     key: [],
-    affected: reachesTests,
-  },
+    affected: (files) => {
+      const hit = reachesTests(files);
+      if (hit === true) return true;
+      return hit.filter((file) => testSlowShardOf(file)?.id === shard.id);
+    },
+  })),
   ...PLITE_BROWSER_SHARDS.map((shard) => ({
     name: shard.name,
     cores: 4,
@@ -638,22 +725,14 @@ export const steps = [
       ),
     key: [],
   },
-  {
-    name: 'platejs-test',
-    cores: 4,
+  ...PLATEJS_TEST_SHARDS.map((shard) => ({
+    name: shard.name,
+    cores: shard.cores,
     private: true,
-    run: turboPackageTestCommand('platejs', 4),
-    affected: (files) =>
-      touches(
-        'apps/www/src/__tests__/package-integration/docx/',
-        'packages/platejs/',
-        'packages/test/package.json',
-        'tooling/entrypoints/',
-        'tooling/scripts/run-entrypoint-package-task.mjs',
-        'tooling/scripts/run-entrypoint-task.mjs'
-      )(files) || files.some(isPackageCodeOrConfig('plitejs')),
+    run: platejsShardCommand(shard, shard.cores),
+    affected: platejsShardAffected(shard),
     key: [],
-  },
+  })),
   {
     name: 'test-package-test',
     cores: 2,
@@ -676,11 +755,12 @@ export const steps = [
   {
     name: 'package-tests',
     land: true,
-    partOf: ['plitejs-test', 'platejs-test', 'test-package-test'],
+    partOf: ['plitejs-test', ...PLATEJS_TEST_SHARD_NAMES, 'test-package-test'],
     onlyAffectedFiles: true,
     cores: 2,
     private: true,
     run: 'node tooling/scripts/package-tests.mjs --skip-slow',
+    readsRun: 'node tooling/scripts/package-tests.mjs --skip-slow --sample',
     key: [],
     affected: directPackageTestImporters,
   },
@@ -1857,9 +1937,11 @@ export const steps = [
     optIn: '--build',
   },
   {
-    // It reruns the Node scripts of every keyed step, about two minutes, and
-    // traces www fully only once the www step has built packages/cli/dist.
+    // It reruns the Node scripts of every keyed step concurrently within its
+    // core share, and traces www fully only once the www step has built
+    // packages/cli/dist.
     name: 'step-reads',
+    cores: 4,
     alone: 'reruns the keyed steps',
     run: 'node tooling/scripts/check-step-reads.mjs',
     optIn: '--reads',
@@ -1890,11 +1972,11 @@ export const manualOnly = {
     'Runs Local CI on next after landing; its launchd job and the operator skill start it.',
   'deps:check': 'Lists available dependency updates; it gates nothing.',
   'p:test': 'Template that each package test script calls.',
-  test: 'Runs every root test file, which the test and test-slow steps split between them.',
+  test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
   'plite:browser:test':
     'Runs the @platejs/test package tests, which the test-package-test step runs.',
   'plite:test':
-    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test, platejs-test and test-package-test steps cover.',
+    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test, platejs-test-* shard and test-package-test steps cover.',
   'plite:typecheck':
     'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
   'templates:check':
@@ -1905,11 +1987,11 @@ export const manualOnly = {
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
   'test:plite':
-    'Alias for plite:test, which the plitejs-test, platejs-test and test-package-test steps cover.',
+    'Alias for plite:test, which the plitejs-test, platejs-test-* shard and test-package-test steps cover.',
   'test:plite:browser':
     'Runs Plite browser proof, which the plite-browser-* shard steps cover.',
   'test:plite:full':
-    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test, test-package-test and plite-browser-* shard steps cover.',
+    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test-* shard, test-package-test and plite-browser-* shard steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slowest':
@@ -1973,6 +2055,21 @@ const expand = (command, seen = new Set()) => {
   return parts.join('\n');
 };
 
+const expandedTokens = new Map();
+const commandTokens = (command) => {
+  let tokens = expandedTokens.get(command);
+  if (!tokens) {
+    tokens = new Set(
+      expand(command)
+        .split(/[\s"'`;&|()]+/u)
+        .filter(Boolean)
+        .map((token) => basename(token))
+    );
+    expandedTokens.set(command, tokens);
+  }
+  return tokens;
+};
+
 /**
  * @returns {(step: object) => null | true | string[]} what a change to
  *   `files` needs from a step: nothing, its whole run, or the files to run
@@ -1995,9 +2092,12 @@ const needs = (files, retargeted, versions) => {
         )
       )
     );
-    return expand(step.run)
-      .split(/[\s"'`;&|()]+/u)
-      .some((token) => called.has(basename(token)));
+    if (called.size === 0) return false;
+    const tokens = commandTokens(step.run);
+    for (const script of called) {
+      if (tokens.has(script)) return true;
+    }
+    return false;
   };
   return (step) => {
     if (!step.affected) return true;
@@ -2012,6 +2112,20 @@ const commandFor = (step, need) =>
   Array.isArray(need)
     ? `${step.run} ${need.map((file) => `'${file}'`).join(' ')}`
     : step.run;
+
+/**
+ * Command a single step needs for a change to `files`, or null when skipped.
+ * Evaluates only `step`, avoiding unrelated steps' affected rules.
+ */
+export const planStepAffected = (
+  step,
+  files,
+  retargeted = [],
+  versions = () => null
+) => {
+  const needed = needs(files, retargeted, versions)(step);
+  return needed === null ? null : commandFor(step, needed);
+};
 
 /** The base that covers `step`, or else the narrowest need its bases leave. */
 const planStep = (step, bases) => {

@@ -164,13 +164,35 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       ? Math.min(parsedCheckCores, availableParallelism())
       : null;
 
-  const bunParallelWorkers = (fileCount, { isolated = false } = {}) => {
+  const recordedTimes = (() => {
+    const common = commonDir(repoRoot);
+    if (!common) return {};
+    try {
+      return JSON.parse(
+        readFileSync(path.join(common, 'plate-test-times.json'), 'utf-8')
+      );
+    } catch {
+      return {};
+    }
+  })();
+
+  const recordedBatchMs = (testFiles) =>
+    testFiles.reduce(
+      (sum, filename) =>
+        sum + (recordedTimes[path.join(definition.packageRoot, filename)] ?? 0),
+      0
+    );
+
+  const bunParallelWorkers = (
+    fileCount,
+    { batchMs = 0, isolated = false } = {}
+  ) => {
     if (fileCount < (isolated ? 2 : 4)) return 1;
 
     const cpus = coreBudget ?? availableParallelism();
     // Turbo runs multiple partitions concurrently, so bound per-batch workers
     // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
-    // stay single-process on <= 4-core budgets except on large shared batches.
+    // stay single-process on <= 4-core budgets except on large or heavy batches.
     const turboCap = isolated ? 2 : fileCount >= 35 ? 3 : 2;
     let maxWorkers;
     if (!process.env.TURBO_HASH) {
@@ -178,7 +200,10 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     } else if (coreBudget === null) {
       maxWorkers = Math.min(turboCap, Math.floor(cpus / 6));
     } else if (coreBudget <= 4) {
-      maxWorkers = !isolated && fileCount >= 35 && coreBudget >= 2 ? 2 : 1;
+      maxWorkers =
+        !isolated && coreBudget >= 2 && (fileCount >= 35 || batchMs >= 40_000)
+          ? 2
+          : 1;
     } else {
       maxWorkers = Math.min(turboCap, Math.floor(coreBudget / 3));
     }
@@ -218,7 +243,10 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   };
 
   const queueBunTestBatch = (testFiles, { isolated = false } = {}) => {
-    const workers = bunParallelWorkers(testFiles.length, { isolated });
+    const workers = bunParallelWorkers(testFiles.length, {
+      batchMs: recordedBatchMs(testFiles),
+      isolated,
+    });
     const parallelArgs =
       workers > 1
         ? [`--parallel=${workers}`, ...(isolated ? [] : ['--no-isolate'])]
@@ -255,18 +283,6 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       ...testFiles.map((filename) => `./${filename}`),
     ]);
   };
-
-  const recordedTimes = (() => {
-    const common = commonDir(repoRoot);
-    if (!common) return {};
-    try {
-      return JSON.parse(
-        readFileSync(path.join(common, 'plate-test-times.json'), 'utf-8')
-      );
-    } catch {
-      return {};
-    }
-  })();
 
   // Schedule slowest files first (LPT) so large late-alphabet specs do not
   // create tail latency at the end of a `--parallel` Bun batch.

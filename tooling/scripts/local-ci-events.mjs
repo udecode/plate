@@ -12,8 +12,10 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { PLATEJS_TEST_SHARDS } from './platejs-test-shards.mjs';
 import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
 import { failureFile } from './step-failures.mjs';
+import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
 export const FULL_RUN_HOUR = 4;
 
@@ -708,6 +710,9 @@ const STEP_AREAS = {
   'docx-round-trip': ['packages/platejs'],
   'markdown-round-trip': ['packages/platejs'],
   'platejs-test': ['packages/platejs'],
+  ...Object.fromEntries(
+    PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
+  ),
   'plite-browser': ['apps/plite', 'packages/plitejs'],
   ...Object.fromEntries(
     PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard.areas])
@@ -720,6 +725,9 @@ const STEP_AREAS = {
   'sync-template-potion': ['private-apps/potion'],
   'table-grid': ['packages/platejs'],
   'test-package-test': ['packages/test'],
+  ...Object.fromEntries(
+    TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
+  ),
   'undo-redo-history': ['packages/plitejs'],
   'v4-intent-oracle': ['packages/plitejs'],
   www: ['apps/www'],

@@ -1,7 +1,7 @@
 // Runs the Node scripts of each pnpm check step that shares its passes, and
 // fails when one reads a file its affected rule does not reach or a file git
 // ignores, either of which lets a recorded pass cover a change it never saw.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -11,12 +11,14 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { planAffected, steps } from './check.mjs';
+import * as checkModule from './check.mjs';
 import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
+
+const { planAffected, planStepAffected, steps } = checkModule;
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const preload = fileURLToPath(
@@ -91,39 +93,47 @@ const toolOfScript = (script) => {
     : path.basename(script).replace(/\.[cm]?js$/u, '');
 };
 
-const runTraced = ({ command, dir }) => {
-  const log = mkdtempSync(path.join(tmpdir(), 'step-reads-'));
-  const cwd = path.join(root, dir);
-  const started = Date.now();
-  const result = spawnSync('bash', ['-o', 'pipefail', '-c', command], {
-    cwd,
-    encoding: 'utf-8',
-    env: {
-      ...process.env,
-      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`]
-        .filter(Boolean)
-        .join(' '),
-      PATH: [
-        path.join(cwd, 'node_modules/.bin'),
-        path.join(root, 'node_modules/.bin'),
-        process.env.PATH,
-      ].join(path.delimiter),
-      STEP_READS_LOG: log,
-    },
-    maxBuffer: 1024 * 1024 * 256,
-    stdio: ['ignore', 'ignore', 'pipe'],
+const runTraced = ({ command, dir }) =>
+  new Promise((resolveRun) => {
+    const log = mkdtempSync(path.join(tmpdir(), 'step-reads-'));
+    const cwd = path.join(root, dir);
+    const started = Date.now();
+    const child = spawn('bash', ['-o', 'pipefail', '-c', command], {
+      cwd,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`]
+          .filter(Boolean)
+          .join(' '),
+        PATH: [
+          path.join(cwd, 'node_modules/.bin'),
+          path.join(root, 'node_modules/.bin'),
+          process.env.PATH,
+        ].join(path.delimiter),
+        STEP_READS_LOG: log,
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const stderrChunks = [];
+    child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+    const finish = (status) => {
+      const processes = readdirSync(log)
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => readJson(path.join(log, name)));
+      rmSync(log, { force: true, recursive: true });
+      resolveRun({
+        processes,
+        seconds: (Date.now() - started) / 1000,
+        status,
+        stderr: Buffer.concat(stderrChunks).toString('utf-8'),
+      });
+    };
+    child.once('error', (error) => {
+      stderrChunks.push(Buffer.from(`${error.message}\n`));
+      finish(1);
+    });
+    child.once('exit', (code) => finish(code ?? 1));
   });
-  const processes = readdirSync(log)
-    .filter((name) => name.endsWith('.json'))
-    .map((name) => readJson(path.join(log, name)));
-  rmSync(log, { force: true, recursive: true });
-  return {
-    processes,
-    seconds: (Date.now() - started) / 1000,
-    status: result.status ?? 1,
-    stderr: result.stderr,
-  };
-};
 
 // A path through a tracked symlink, such as .claude/skills/<name>/SKILL.md,
 // reads the file the link points at, which is what a record hashes.
@@ -176,12 +186,23 @@ const kindOf = (file) => {
 };
 
 const reachedBy = new Map();
+const reachedByStep = new Map();
 /**
  * Whether a change to `file` selects `step`. A probe depends only on
  * whether the path exists, so it asks about the file being added or removed,
  * which is how the planner sees a path whose target changed.
  */
 const reaches = (step, file, how = 'reads') => {
+  if (planStepAffected) {
+    const stepKey = `${step.name} ${how} ${file}`;
+    if (!reachedByStep.has(stepKey)) {
+      reachedByStep.set(
+        stepKey,
+        Boolean(planStepAffected(step, [file], how === 'probes' ? [file] : []))
+      );
+    }
+    return reachedByStep.get(stepKey);
+  }
   const key = `${how} ${file}`;
   if (!reachedBy.has(key)) {
     reachedBy.set(
@@ -204,15 +225,16 @@ const hasRule = (step) => reaches(step, 'package.json');
  * script that did; a path a script stats while it walks a folder it listed
  * counts as listed, since only the walk's names reach it.
  */
-const traceStep = (step) => {
-  const commands = leaves(step.run);
+const traceStep = async (step) => {
+  const commands = leaves(step.readsRun ?? step.run);
   const tools = new Set(commands.map(({ command }) => toolOf(command)));
   const touched = new Map();
   const git = new Set();
+  const lines = [];
   let complete = true;
   for (const leaf of commands.filter(({ command }) => !toolOf(command))) {
-    const run = runTraced(leaf);
-    console.info(
+    const run = await runTraced(leaf);
+    lines.push(
       `[step-reads] ${step.name}: ${leaf.command} (${run.seconds.toFixed(1)} s, exit ${run.status})`
     );
     if (run.status !== 0) {
@@ -222,9 +244,7 @@ const traceStep = (step) => {
         .filter((line) => line.trim() && !line.startsWith('    at '))
         .slice(-4)
         .map((line) => `    ${line.slice(0, 200)}`);
-      console.info(
-        `  it failed, so its trace stops there:\n${tail.join('\n')}`
-      );
+      lines.push(`  it failed, so its trace stops there:\n${tail.join('\n')}`);
     }
     for (const traced of run.processes) {
       const script = traced.argv[0] ?? '';
@@ -254,13 +274,86 @@ const traceStep = (step) => {
     }
   }
   tools.delete(null);
-  return { complete, git, tools, touched };
+  return { complete, git, lines, tools, touched };
 };
 
 const under = (prefix, file) =>
   file === prefix.replace(/\/$/u, '') || file.startsWith(prefix);
 
-const main = () => {
+const HEAVY_STEP_PRIORITY = new Map([
+  ['selection-writes', 100],
+  ['core-audits', 90],
+  ['lint-baseline', 85],
+  ['www', 80],
+  ['entrypoint-graph', 75],
+  ['typecheck', 70],
+  ['create-options', 60],
+  ['public-types', 55],
+  ['hook-generics', 50],
+  ['value-records', 50],
+  ['plite-docs', 45],
+  ['plite-bridge', 40],
+]);
+
+const evaluateStep = async (step) => {
+  const declared = step.ignoredReads ?? [];
+  const existedBefore = new Set(
+    declared.filter((entry) => existsSync(path.join(root, entry)))
+  );
+  const { complete, git, lines, tools, touched } = await traceStep(step);
+  const used = new Set();
+  const probed = [];
+  const gaps = [];
+  const counts = { ignored: 0, missing: 0, tracked: 0 };
+  const checkTracked = hasRule(step);
+  for (const [file, { by, how }] of touched) {
+    const kind = kindOf(file);
+    if (kind) counts[kind] += 1;
+    if (kind === 'tracked' && checkTracked && !reaches(step, file, how)) {
+      if (how === 'reads') {
+        gaps.push(`${step.name}: its rule misses ${file}, which ${by} reads`);
+      } else {
+        probed.push(file);
+      }
+    } else if (kind === 'ignored') {
+      const prefix = declared.find((entry) => under(entry, file));
+      if (prefix) {
+        used.add(prefix);
+      } else {
+        gaps.push(
+          `${step.name}: ${by} ${how} ${file}, which git ignores, so no record covers it; list it in the step's ignoredReads with why it cannot make a pass stale, or drop the step's key`
+        );
+      }
+    }
+  }
+  // A folder no build has written yet holds nothing to read, so listing it
+  // is stale only when it already existed before the step ran.
+  if (complete) {
+    for (const prefix of declared.filter(
+      (entry) => !used.has(entry) && existedBefore.has(entry)
+    )) {
+      gaps.push(
+        `${step.name}: ignoredReads lists ${prefix}, which it no longer reads`
+      );
+    }
+  }
+  if (step.filesOnly && git.size > 0) {
+    gaps.push(
+      `${step.name}: runs git ${[...git].join(', ')}, which can read HEAD or the index, but is filesOnly, so a commit that changes no file keeps its pass`
+    );
+  }
+  const probe =
+    probed.length > 0
+      ? `${step.name}: its rule misses ${probed.length} paths its scripts only probe, such as ${probed.slice(0, 3).join(', ')}`
+      : null;
+  lines.push(
+    `[step-reads] ${step.name}: ${counts.tracked} tracked, ${counts.ignored} ignored and ${counts.missing} missing paths${tools.size > 0 ? `; not traced: ${[...tools].join(', ')}` : ''}${git.size > 0 ? `; git ${[...git].join(', ')}${step.filesOnly ? ' (filesOnly)' : ''}` : ''}`
+  );
+  for (const line of lines) console.info(line);
+  return { gaps, probe };
+};
+
+const main = async () => {
   const names = process.argv.slice(2);
   const unknown = names.filter(
     (name) => !steps.some((step) => step.name === name)
@@ -270,74 +363,74 @@ const main = () => {
     return 1;
   }
   const privateHalf = hasPrivateHalf(root);
-  const gaps = [];
-  const probes = [];
-  for (const step of steps.filter(
+  const selected = steps.filter(
     (entry) =>
       entry.key &&
       !entry.optIn &&
       (names.length === 0 || names.includes(entry.name)) &&
       (privateHalf || !entry.private)
-  )) {
-    const declared = step.ignoredReads ?? [];
-    const existedBefore = new Set(
-      declared.filter((entry) => existsSync(path.join(root, entry)))
+  );
+  const parsedCores = Number(process.env.CHECK_CORES);
+  const budget =
+    Number.isInteger(parsedCores) && parsedCores > 0
+      ? parsedCores
+      : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2) || 1));
+
+  const results = new Array(selected.length);
+  const pending = selected
+    .map((step, index) => ({
+      hasTraceable: leaves(step.readsRun ?? step.run).some(
+        ({ command }) => !toolOf(command)
+      ),
+      index,
+      step,
+    }))
+    .toSorted(
+      (a, b) =>
+        Number(b.hasTraceable) - Number(a.hasTraceable) ||
+        (HEAVY_STEP_PRIORITY.get(b.step.name) ?? 0) -
+          (HEAVY_STEP_PRIORITY.get(a.step.name) ?? 0) ||
+        (b.step.cores ?? 1) - (a.step.cores ?? 1) ||
+        a.index - b.index
     );
-    const { complete, git, tools, touched } = traceStep(step);
-    const used = new Set();
-    const probed = [];
-    const counts = { ignored: 0, missing: 0, tracked: 0 };
-    for (const [file, { by, how }] of touched) {
-      const kind = kindOf(file);
-      if (kind) counts[kind] += 1;
-      if (kind === 'tracked' && hasRule(step) && !reaches(step, file, how)) {
-        if (how === 'reads') {
-          gaps.push(`${step.name}: its rule misses ${file}, which ${by} reads`);
-        } else {
-          probed.push(file);
-        }
-      } else if (kind === 'ignored') {
-        const prefix = declared.find((entry) => under(entry, file));
-        if (prefix) {
-          used.add(prefix);
-        } else {
-          gaps.push(
-            `${step.name}: ${by} ${how} ${file}, which git ignores, so no record covers it; list it in the step's ignoredReads with why it cannot make a pass stale, or drop the step's key`
-          );
-        }
-      }
+
+  const held = new Set();
+  const active = new Set();
+  let free = budget;
+
+  const launch = () => {
+    for (const item of [...pending]) {
+      const holds = item.step.holds ?? [];
+      const cost = item.hasTraceable ? 1 : 0;
+      if (cost > free || holds.some((name) => held.has(name))) continue;
+      pending.splice(pending.indexOf(item), 1);
+      free -= cost;
+      for (const name of holds) held.add(name);
+      const promise = evaluateStep(item.step).then((result) => {
+        results[item.index] = result;
+        free += cost;
+        for (const name of holds) held.delete(name);
+        active.delete(promise);
+      });
+      active.add(promise);
     }
-    // A folder no build has written yet holds nothing to read, so listing it
-    // is stale only when it already existed before the step ran.
-    if (complete) {
-      for (const prefix of declared.filter(
-        (entry) => !used.has(entry) && existedBefore.has(entry)
-      )) {
-        gaps.push(
-          `${step.name}: ignoredReads lists ${prefix}, which it no longer reads`
-        );
-      }
-    }
-    if (step.filesOnly && git.size > 0) {
-      gaps.push(
-        `${step.name}: runs git ${[...git].join(', ')}, which can read HEAD or the index, but is filesOnly, so a commit that changes no file keeps its pass`
-      );
-    }
-    // A probe depends only on whether the path exists, and a rule can reach a
-    // deletion through the disk, as knowledge's does, which no path that
-    // exists here can show; so a probe the rule misses is reported, not failed.
-    if (probed.length > 0) {
-      probes.push(
-        `${step.name}: its rule misses ${probed.length} paths its scripts only probe, such as ${probed.slice(0, 3).join(', ')}`
-      );
-    }
-    console.info(
-      `[step-reads] ${step.name}: ${counts.tracked} tracked, ${counts.ignored} ignored and ${counts.missing} missing paths${tools.size > 0 ? `; not traced: ${[...tools].join(', ')}` : ''}${git.size > 0 ? `; git ${[...git].join(', ')}${step.filesOnly ? ' (filesOnly)' : ''}` : ''}`
-    );
+  };
+
+  launch();
+  while (active.size > 0) {
+    await Promise.race(active);
+    launch();
+  }
+
+  const probes = [];
+  const gaps = [];
+  for (const result of results) {
+    if (result.probe) probes.push(result.probe);
+    gaps.push(...result.gaps);
   }
   for (const probe of probes) console.info(`[step-reads] note: ${probe}`);
   for (const gap of gaps) console.error(`[step-reads] ${gap}`);
   return gaps.length > 0 ? 1 : 0;
 };
 
-process.exit(main());
+process.exit(await main());
