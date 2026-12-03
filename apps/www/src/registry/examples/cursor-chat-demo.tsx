@@ -1,15 +1,7 @@
 'use client';
 
-import {
-  FileTextIcon,
-  Grid2X2,
-  RotateCcwIcon,
-  SparklesIcon,
-} from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import { FileTextIcon, Grid2X2Icon, SparklesIcon } from 'lucide-react';
 import { createEditor, EditorRoot } from 'platejs/react';
-import { webSocketTransport } from 'platejs/sync';
-import { useSyncStatus } from 'platejs/sync/react';
 import {
   createSyncServer,
   loopbackTransport,
@@ -18,481 +10,275 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {
   BoardCursorChatSurface,
   CursorChatKit,
 } from '@/registry/components/editor/cursor-chat';
 import {
-  Editor,
-  EditorContainer,
-  EditorFrame,
-} from '@/registry/components/editor/editor';
+  CURSOR_CHAT_SENT_TTL_MS,
+  encodeCursorChatMeta,
+} from '@/registry/components/editor/cursor-chat-engine';
+import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { ListKit } from '@/registry/components/editor/list';
 import {
   CollaborationPlugin,
   resolveRemoteCursorStyle,
 } from '@/registry/components/editor/remote-cursor-overlay';
-import {
-  UserDirectoryProvider,
-  type UserProfile,
-} from '@/registry/components/editor/user-directory';
+import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-const ROOM_NAME = 'cursor-chat-demo';
-const SCHEMA = {
-  id: 'cursor-chat-demo',
-  version: 1,
-} as const;
+const ROOM = 'cursor-chat-demo';
+const TITLE = 'Launch Day · API v2.4';
+const SCHEMA = { id: ROOM, version: 2 } as const;
+const DOC = [
+  `# ${TITLE}`,
+  'All edge traffic moved to the v2.4 gateway at 09:00 UTC, and p99 dropped from 42ms to **18ms**.',
+  '## Go-Live Sign-off',
+  '- **API Gateway:** canary holds at 100% with zero 5xx since cutover.',
+  '- **Pricing & Docs:** staged on edge and cache warmed in all 14 regions.',
+  '- **Deploy Script:** rollback tag v2.3.9 pinned and the dry run is green.',
+  '## Open Call',
+  'Waiting on design sign-off for the hero metrics before we flip the announcement.',
+];
 
-type DemoPeer = Readonly<{
-  id: 'ada' | 'lin';
-  initialBoardPointer: Readonly<{ x: number; y: number }>;
-  initialCaret: Readonly<{ offset: number; path: [number, number] }>;
-  name: string;
-  role: string;
-}>;
+const INITIAL_VALUE = DOC.map((line, index) => {
+  const level = /^#+ /u.exec(line)?.[0].length;
+  return {
+    children: line
+      .replace(/^(?:#+|-) /u, '')
+      .split('**')
+      .flatMap((text, i) =>
+        text ? [i % 2 ? { bold: true, text } : { text }] : []
+      ),
+    id: `cursor-chat-${index}`,
+    type: level ? 'heading' : 'paragraph',
+    ...(level ? { level: level - 1 } : {}),
+    ...(line.startsWith('- ') ? { indent: 1, listType: 'bulleted' } : {}),
+  };
+});
 
+const PLUGINS = [...BasicNodesKit, ...ListKit];
 const PEERS = [
   {
+    boardPointer: { x: 112, y: 74 },
+    caret: [7, 0, 35],
     id: 'ada',
-    initialBoardPointer: { x: 112, y: 74 },
-    initialCaret: { offset: 49, path: [1, 0] },
     name: 'Ada',
-    role: 'Laptop 1',
+    role: 'Design',
   },
   {
+    boardPointer: { x: 248, y: 118 },
+    caret: [3, 1, 21],
     id: 'lin',
-    initialBoardPointer: { x: 248, y: 118 },
-    initialCaret: { offset: 52, path: [2, 0] },
     name: 'Lin',
-    role: 'Laptop 2',
+    role: 'Engineering',
   },
-] as const satisfies readonly DemoPeer[];
+].map((peer) => ({ ...peer, ...resolveRemoteCursorStyle(peer.id) }));
+const USERS = Object.fromEntries(PEERS.map((peer) => [peer.id, peer]));
+const REACTIONS = [
+  { emoji: '🚀', text: 'p99 at 18ms, ready to ship!' },
+  { emoji: '🔥', text: 'hero metrics look fire!' },
+  { emoji: '🎉', text: 'lgtm, time to party!' },
+];
+const SURFACES = [
+  { icon: <FileTextIcon className="size-3.5" />, id: 'doc', label: 'Doc' },
+  { icon: <Grid2X2Icon className="size-3.5" />, id: 'board', label: 'Board' },
+] as const;
+// Three typing frames, the sent bubble with its burst, then the clear.
+const FRAME_DELAYS = [0, 100, 200, 300, 300 + CURSOR_CHAT_SENT_TTL_MS];
 
-const DEMO_USERS: Readonly<Record<string, UserProfile>> = Object.freeze({
-  ada: { id: 'ada', name: 'Ada' },
-  lin: { id: 'lin', name: 'Lin' },
-});
-
-const createSeededCursorChatValue = (): EditorDocumentValue => ({
-  children: [
-    {
-      children: [{ text: 'Launch Day Check-in' }],
-      id: 'cc-heading',
-      level: 3,
-      type: 'heading',
-    },
-    {
-      children: [{ text: 'API v2 migration is live and p99 dropped to 18ms.' }],
-      id: 'cc-p1',
-      type: 'paragraph',
-    },
-    {
-      children: [
-        { text: 'Pricing page and deploy script are ready for review.' },
-      ],
-      id: 'cc-p2',
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          text: 'Click any line and press / for a live cursor bubble.',
-        },
-      ],
-      id: 'cc-p3',
-      type: 'paragraph',
-    },
-  ],
-});
-
-const DOC_PLUGINS = [...BasicBlocksKit, ...BasicMarksKit];
-
-const createDemoServer = () =>
-  createSyncServer({
-    authorize: (request) => ({
-      access: 'edit',
-      actor: request.token || 'guest',
-      decide: false,
-    }),
+const createPeerEditors = () => {
+  const server = createSyncServer({
+    authorize: ({ token }) => ({ access: 'edit', actor: token, decide: false }),
     editor: () =>
       createEditor({
-        id: 'cursor-chat-room-owner',
-        initialValue: createSeededCursorChatValue(),
-        plugins: DOC_PLUGINS,
+        id: 'cursor-chat-demo-room-owner',
+        initialValue: structuredClone(INITIAL_VALUE),
+        plugins: PLUGINS,
         schema: SCHEMA,
       }),
     storage: memoryStorage(),
   });
-
-type DemoServer = ReturnType<typeof createDemoServer>;
-
-const createSplitPeerEditor = (server: DemoServer, peer: DemoPeer) =>
-  createEditor({
-    id: `cursor-chat-demo-${peer.id}`,
-    initialValue: createSeededCursorChatValue(),
-    plugins: [
-      ...DOC_PLUGINS,
-      CollaborationPlugin.create({
-        room: ROOM_NAME,
-        transport: loopbackTransport(server, {
-          room: ROOM_NAME,
-          token: peer.id,
+  const editors = PEERS.map((peer) =>
+    createEditor({
+      id: `cursor-chat-demo-${peer.id}-${SCHEMA.version}`,
+      initialValue: structuredClone(INITIAL_VALUE),
+      plugins: [
+        ...PLUGINS,
+        CollaborationPlugin.create({
+          room: ROOM,
+          transport: loopbackTransport(server, { room: ROOM, token: peer.id }),
         }),
-      }),
-      ...CursorChatKit,
-    ],
-    schema: SCHEMA,
-    userId: peer.id,
-  });
-
-const createRemoteWsEditor = ({
-  room,
-  url,
-  user,
-}: Readonly<{ room: string; url: string; user: string }>) =>
-  createEditor({
-    id: `cursor-chat-ws-${room}-${user}`,
-    initialValue: createSeededCursorChatValue(),
-    plugins: [
-      ...DOC_PLUGINS,
-      CollaborationPlugin.create({
-        room,
-        transport: webSocketTransport({
-          token: () => user,
-          url,
-        }),
-      }),
-      ...CursorChatKit,
-    ],
-    schema: SCHEMA,
-    userId: user,
-  });
-
-type DemoEditor = ReturnType<typeof createSplitPeerEditor>;
-
-type DemoRuntime =
-  | Readonly<{
-      destroy: () => void;
-      editors: readonly [DemoEditor, DemoEditor];
-      kind: 'split';
-    }>
-  | Readonly<{
-      destroy: () => void;
-      editor: DemoEditor;
-      kind: 'ws';
-      peerName: string;
-      room: string;
-    }>;
-
-const parseWsQuery = (): Readonly<{
-  room: string;
-  url: string;
-  user: string;
-}> | null => {
-  if (typeof window === 'undefined') return null;
-
-  const params = new URLSearchParams(window.location.search);
-  const url = params.get('ws')?.trim();
-
-  if (!url || (!url.startsWith('ws://') && !url.startsWith('wss://'))) {
-    return null;
-  }
-
-  return {
-    room: params.get('room')?.trim() || ROOM_NAME,
-    url,
-    user: params.get('user')?.trim() || 'ada',
-  };
-};
-
-const createDemoRuntime = (): DemoRuntime => {
-  const ws = parseWsQuery();
-
-  if (ws) {
-    const editor = createRemoteWsEditor(ws);
-
-    return {
-      destroy: () => editor.destroy(),
-      editor,
-      kind: 'ws',
-      peerName: ws.user,
-      room: ws.room,
-    };
-  }
-
-  const server = createDemoServer();
-  const editors = [
-    createSplitPeerEditor(server, PEERS[0]),
-    createSplitPeerEditor(server, PEERS[1]),
-  ] as const;
-
+        ...CursorChatKit,
+      ],
+      schema: SCHEMA,
+      userId: peer.id,
+    })
+  );
+  // Park each teammate's caret on its own block so each pane opens with the other's live cursor.
   void Promise.all(editors.map((editor) => editor.api.sync.whenSynced()))
     .then(() => {
-      for (let i = 0; i < editors.length; i += 1) {
-        const editor = editors[i];
-        const peer = PEERS[i];
-
-        if (!editor || !peer) continue;
-        try {
-          editor.update.selection.set({
-            anchor: peer.initialCaret,
-            focus: peer.initialCaret,
-          });
-        } catch {
-          // Ignore if unmounted before initial caret placement.
-        }
+      for (const [index, editor] of editors.entries()) {
+        const [block, leaf, offset] = PEERS[index].caret;
+        const pt = { offset, path: [block, leaf] };
+        editor.update.selection.set({ anchor: pt, focus: pt });
       }
     })
-    .catch(() => {
-      // Ignore teardown cancellation.
-    });
-
-  return {
-    destroy: () => {
-      for (const editor of editors) {
-        editor.destroy();
-      }
-    },
-    editors,
-    kind: 'split',
-  };
+    .catch(() => {});
+  return editors;
 };
+type Peer = (typeof PEERS)[number];
 
 export default function CursorChatDemo(): React.ReactNode {
-  const [resetKey, setResetKey] = React.useState(0);
-
-  return (
-    <CursorChatSession
-      key={resetKey}
-      onReset={() => setResetKey((current) => current + 1)}
-    />
-  );
-}
-
-function CursorChatSession({ onReset }: { readonly onReset: () => void }) {
-  const [runtime, setRuntime] = React.useState<DemoRuntime | null>(null);
+  const [editors, setEditors] =
+    React.useState<ReturnType<typeof createPeerEditors>>();
   const [surface, setSurface] = React.useState<'board' | 'doc'>('doc');
+  const timersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const sentRef = React.useRef(0);
 
   React.useEffect(() => {
-    const nextRuntime = createDemoRuntime();
+    const next = createPeerEditors();
     let active = true;
-
     queueMicrotask(() => {
-      if (active) {
-        setRuntime(nextRuntime);
-      }
+      if (active) setEditors(next);
     });
-
     return () => {
       active = false;
-      nextRuntime.destroy();
+      for (const editor of next) editor.destroy();
     };
   }, []);
+  // A pending clear must not null Lin's board cursor after a surface switch.
+  React.useEffect(
+    () => () => {
+      for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
+    },
+    [surface]
+  );
 
-  const users = React.useMemo(() => {
-    if (!runtime || runtime.kind !== 'ws') return DEMO_USERS;
-
-    return {
-      ...DEMO_USERS,
-      [runtime.peerName]: {
-        id: runtime.peerName,
-        name: runtime.peerName,
-      },
-    };
-  }, [runtime]);
-
-  if (!runtime) {
-    return (
-      <output className="flex h-full min-h-96 items-center justify-center bg-background text-sm text-muted-foreground">
-        Connecting live sync room…
-      </output>
-    );
-  }
+  const shipIt = () => {
+    const lin = editors?.[1];
+    if (!lin) return;
+    for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
+    const { emoji, text } = REACTIONS[sentRef.current % REACTIONS.length];
+    sentRef.current += 1;
+    const { x, y } = PEERS[1].boardPointer;
+    const board = surface === 'board' ? { boardX: x, boardY: y } : null;
+    for (const [step, delay] of FRAME_DELAYS.entries()) {
+      const chat =
+        step < 4 ? text.slice(0, (text.length * (step + 1)) / 4) : '';
+      const meta = encodeCursorChatMeta({
+        ...board,
+        burstEmoji: step === 3 ? emoji : null,
+        burstSeq: sentRef.current,
+        phase: step < 3 ? 'typing' : 'sent',
+        text: chat,
+      });
+      const show = () =>
+        lin.api.sync.setPresenceMeta(board || chat ? meta : null);
+      timersRef.current.push(setTimeout(show, delay));
+    }
+  };
 
   return (
-    <UserDirectoryProvider initialUsers={users}>
+    <UserDirectoryProvider initialUsers={USERS}>
       <div
-        className="flex h-full w-full flex-col overflow-hidden bg-background"
+        className="mx-auto w-full max-w-5xl p-4"
         data-cursor-chat-surface={surface}
         data-slot="cursor-chat-demo"
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 py-2 backdrop-blur-xs sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-              Cursor Chat
-            </span>
-            <span className="hidden items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
-              <SparklesIcon className="size-3" />
-              Press{' '}
-              <kbd className="rounded bg-background px-1 font-mono text-[10px] text-foreground shadow-2xs">
-                /
-              </kbd>{' '}
-              to chat
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
+        <div className="overflow-hidden rounded-xl border border-border bg-background">
+          <div className="flex h-11 items-center gap-2 border-b border-border px-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex shrink-0 -space-x-1.5">
+                {PEERS.map(({ color, id, labelColor, name }) => (
+                  <span
+                    aria-hidden
+                    className="flex size-6 items-center justify-center rounded-full text-[11px] font-semibold ring-2 ring-background"
+                    key={id}
+                    style={{ backgroundColor: color, color: labelColor }}
+                  >
+                    {name[0]}
+                  </span>
+                ))}
+              </div>
+              <span className="truncate text-sm font-medium">{TITLE}</span>
+              <span className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full before:bg-emerald-500 sm:inline-flex">
+                {PEERS.length} live
+              </span>
+            </div>
             <div
-              className="inline-flex items-center rounded-full border bg-muted/60 p-0.5"
+              className="flex shrink-0 items-center rounded-lg bg-muted p-0.5"
               data-slot="cursor-chat-mode-switch"
               role="tablist"
             >
-              <button
-                aria-selected={surface === 'doc'}
-                className={
-                  surface === 'doc'
-                    ? 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs'
-                    : 'inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground'
-                }
-                data-surface="doc"
-                onClick={() => setSurface('doc')}
-                role="tab"
-                type="button"
-              >
-                <FileTextIcon className="size-3" />
-                Doc
-              </button>
-              <button
-                aria-selected={surface === 'board'}
-                className={
-                  surface === 'board'
-                    ? 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs'
-                    : 'inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground'
-                }
-                data-surface="board"
-                onClick={() => setSurface('board')}
-                role="tab"
-                type="button"
-              >
-                <Grid2X2 className="size-3" />
-                Board
-              </button>
+              {SURFACES.map(({ icon, id, label }) => (
+                <button
+                  aria-selected={surface === id}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
+                  data-surface={id}
+                  key={id}
+                  onClick={() => setSurface(id)}
+                  role="tab"
+                  type="button"
+                >
+                  {icon}
+                  {label}
+                </button>
+              ))}
             </div>
-
-            <Button
-              aria-label="Reset cursor chat room"
-              className="h-7 gap-1 rounded-full px-2 text-xs text-muted-foreground"
-              data-slot="cursor-chat-reset"
-              onClick={onReset}
-              size="xs"
-              type="button"
-              variant="ghost"
-            >
-              <RotateCcwIcon className="size-3.5" />
-              <span className="hidden sm:inline">Reset</span>
+            <Button data-slot="cursor-chat-trigger" onClick={shipIt} size="sm">
+              <SparklesIcon data-icon="inline-start" />
+              Say "ship it!"
             </Button>
           </div>
-        </header>
-
-        {runtime.kind === 'split' ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-hidden p-2.5 lg:grid-cols-2 lg:gap-4 lg:p-4">
-            {runtime.editors.map((editor, index) => {
-              const peer = PEERS[index];
-
-              if (!peer) return null;
-
-              return (
-                <EditorRoot editor={editor} key={peer.id}>
-                  <PeerPane
-                    editor={editor}
-                    initialBoardPointer={peer.initialBoardPointer}
-                    peerId={peer.id}
-                    peerName={peer.name}
-                    peerRole={peer.role}
-                    surface={surface}
-                  />
-                </EditorRoot>
-              );
-            })}
+          <div className="grid min-h-[456px] min-w-0 grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            {editors?.map((editor, index) => (
+              <EditorRoot editor={editor} key={PEERS[index].id}>
+                <PeerPane peer={PEERS[index]} surface={surface} />
+              </EditorRoot>
+            ))}
           </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col p-3 lg:p-4">
-            <EditorRoot editor={runtime.editor}>
-              <PeerPane
-                editor={runtime.editor}
-                initialBoardPointer={PEERS[0].initialBoardPointer}
-                peerId={runtime.peerName}
-                peerName={runtime.peerName}
-                peerRole={runtime.room}
-                surface={surface}
-              />
-            </EditorRoot>
-          </div>
-        )}
+        </div>
       </div>
     </UserDirectoryProvider>
   );
 }
 
-function PeerPane({
-  editor,
-  initialBoardPointer,
-  peerId,
-  peerName,
-  peerRole,
-  surface,
-}: {
-  readonly editor: DemoEditor;
-  readonly initialBoardPointer: Readonly<{ x: number; y: number }>;
-  readonly peerId: string;
-  readonly peerName: string;
-  readonly peerRole: string;
-  readonly surface: 'board' | 'doc';
-}) {
-  const status = useSyncStatus(editor);
-  const { color } = resolveRemoteCursorStyle(peerId);
-  const synced = status.connection === 'connected' && !status.stalled;
-
+function PeerPane({ peer, surface }: { peer: Peer; surface: 'board' | 'doc' }) {
   return (
     <section
-      className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-2xs"
-      data-peer={peerId}
+      className="flex h-[492px] min-w-0 flex-col overflow-hidden lg:h-[456px]"
+      data-peer={peer.id}
       data-slot="cursor-chat-peer-pane"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/35 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3">
+        <div className="flex min-w-0 items-center gap-2 text-sm">
           <span
             aria-hidden
-            className="size-2.5 shrink-0 rounded-full ring-2 ring-background"
-            style={{ backgroundColor: color }}
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: peer.color }}
           />
-          <span className="truncate text-xs font-semibold text-foreground">
-            {peerName}
-          </span>
-          <span className="text-[11px] text-muted-foreground">{peerRole}</span>
+          <span className="font-medium">{peer.name}</span>
+          <span className="text-xs text-muted-foreground">{peer.role}</span>
         </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border">
-            <span
-              aria-hidden
-              className={
-                synced
-                  ? 'size-1.5 rounded-full bg-emerald-500'
-                  : 'size-1.5 rounded-full bg-amber-500'
-              }
-            />
-            {synced ? 'Synced' : 'Connecting'}
-          </span>
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          Press
+          <kbd className="rounded border bg-background px-1.5 font-mono">/</kbd>
+        </span>
+      </header>
+      {surface === 'doc' ? (
+        <EditorContainer>
+          <Editor
+            aria-label={`${peer.name} collaborative editor`}
+            className="size-full px-5 pt-4 pb-8 text-sm leading-relaxed sm:px-6 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
+            variant="none"
+          />
+        </EditorContainer>
+      ) : (
+        <div className="flex min-h-0 flex-1 p-3">
+          <BoardCursorChatSurface initialPointer={peer.boardPointer} />
         </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col p-2.5 sm:p-3">
-        {surface === 'doc' ? (
-          <EditorFrame className="min-h-0 flex-1">
-            <EditorContainer className="h-full overflow-y-auto overscroll-contain rounded-lg bg-background">
-              <Editor
-                aria-label={`${peerName} collaborative editor`}
-                className="px-3.5 py-2.5 text-base leading-snug sm:px-5 sm:py-4 [&_h3]:mb-1 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:tracking-tight [&_p]:mb-1.5"
-                variant="none"
-              />
-            </EditorContainer>
-          </EditorFrame>
-        ) : (
-          <BoardCursorChatSurface initialPointer={initialBoardPointer} />
-        )}
-      </div>
+      )}
     </section>
   );
 }

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-cursor-chat-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-cursor-chat-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign cursor-chat-demo into a launch war room workspace",
+  "targets": [
+    {
+      "name": "cursor-chat-demo",
+      "files": ["apps/www/src/registry/examples/cursor-chat-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-cursor-chat-redesign-demo-into-launch-6cca5854",
+      "kind": "behavior",
+      "summary": "Open on a Launch Day · API v2.4 war room in a single framed split-pane workspace with cursor-matched peer avatars, live parked carets, a Doc/Board switch, and a one-click `Say \"ship it!\"` reaction that streams a live cursor bubble and emoji burst.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["cursor-chat-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-cursor-chat-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

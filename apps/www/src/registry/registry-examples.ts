@@ -742,7 +742,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.',
+        'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {
           path: 'examples/cursor-chat-demo.tsx',
@@ -750,7 +750,6 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       meta: {
-        containerClassName: 'h-dvh',
         docs: [
           {
             route: '/docs/sync',

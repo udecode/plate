@@ -1,5 +1,5 @@
 {
-  "generation": "e064df91320c4494e9c2bb35574c379371ee2e57d35add31cb764b6701d54a61",
+  "generation": "4c467e9293d85c449b8a316b760b61b8c08e0f030332d84963022217828d09b6",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -8073,7 +8073,7 @@
           ]
         },
         {
-          "description": "Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.",
+          "description": "A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.",
           "files": [
             {
               "path": "examples/cursor-chat-demo.tsx",
@@ -8081,7 +8081,6 @@
             }
           ],
           "meta": {
-            "containerClassName": "h-dvh",
             "docs": [
               {
                 "route": "/docs/sync",
@@ -8099,10 +8098,10 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/basic-blocks",
-            "@plate/basic-marks",
+            "@plate/basic-nodes",
             "@plate/cursor-chat",
             "@plate/editor",
+            "@plate/list",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
@@ -18748,7 +18747,7 @@
           ]
         },
         {
-          "description": "Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.",
+          "description": "A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.",
           "files": [
             {
               "path": "examples/cursor-chat-demo.tsx",
@@ -18756,7 +18755,6 @@
             }
           ],
           "meta": {
-            "containerClassName": "h-dvh",
             "docs": [
               {
                 "route": "/docs/sync",
@@ -18774,10 +18772,10 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/basic-blocks",
-            "@plate/basic-marks",
+            "@plate/basic-nodes",
             "@plate/cursor-chat",
             "@plate/editor",
+            "@plate/list",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"

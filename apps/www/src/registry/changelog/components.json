@@ -117,6 +117,10 @@
       "2026-07-24-collaboration-runtime",
       "2025-11-20-biome-ultracite"
     ],
+    "cursor-chat-demo": [
+      "2026-12-03-polish-cursor-chat-demo",
+      "2026-12-02-cursor-chat-demo"
+    ],
     "mobile-webview-bridge-demo": [
       "2026-12-03-polish-mobile-webview-bridge-demo",
       "2026-12-02-mobile-webview-bridge",
@@ -510,7 +514,6 @@
       "2026-11-28-authored-user-directory-and-discussion-cleanup"
     ],
     "cursor-chat": ["2026-12-02-cursor-chat-demo"],
-    "cursor-chat-demo": ["2026-12-02-cursor-chat-demo"],
     "document-tabs": [
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"
