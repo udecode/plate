@@ -457,6 +457,7 @@ function SuggestionReviewBarContent({
   }, [intent]);
 
   const setReviewView = (next: ReviewView) => {
+    setOutcomeState(null);
     editor
       .plugin(AuthoredPlugin)
       .api.setView(
@@ -475,12 +476,17 @@ function SuggestionReviewBarContent({
     null
   );
 
-  if (selectedAuthor !== null && !authors.includes(selectedAuthor)) {
+  if (
+    selectedAuthor !== null &&
+    (authors.length <= 1 || !authors.includes(selectedAuthor))
+  ) {
     setSelectedAuthor(null);
   }
 
   const authorFilter =
-    selectedAuthor && authors.includes(selectedAuthor) ? selectedAuthor : null;
+    selectedAuthor && authors.length > 1 && authors.includes(selectedAuthor)
+      ? selectedAuthor
+      : null;
   const filterUser = useUser(authorFilter);
   const filterName = authorFilter ? (filterUser?.name ?? authorFilter) : null;
 
@@ -772,12 +778,17 @@ function SuggestionReviewBarContent({
         setLastIndex(0);
         setActiveId(null);
         if (result.status === 'applied') {
-          const count = groups.length;
+          const decidedCount = Math.max(
+            groups.length,
+            allGroups.length - authored.read.groups().length
+          );
+          const scopeLabel =
+            filterName && related.length === 0 ? ` by ${filterName}` : '';
 
           toast(
-            `${action === 'accept' ? 'Accepted' : 'Rejected'} ${count} suggestion${
-              count === 1 ? '' : 's'
-            }${filterName ? ` by ${filterName}` : ''}`,
+            `${action === 'accept' ? 'Accepted' : 'Rejected'} ${decidedCount} suggestion${
+              decidedCount === 1 ? '' : 's'
+            }${scopeLabel}`,
             { action: { label: 'Undo', onClick: undo } }
           );
         }
@@ -793,6 +804,7 @@ function SuggestionReviewBarContent({
       });
     },
     [
+      allGroups.length,
       authorFilter,
       canDecideAll,
       editor,

@@ -1093,7 +1093,7 @@ function SuggestionDiscussionCard({
       className="relative flex flex-col"
       data-suggestion-review={group.id}
     >
-      <header className="relative flex items-center">
+      <header className="relative flex items-center pe-14">
         <Avatar className="size-5">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>

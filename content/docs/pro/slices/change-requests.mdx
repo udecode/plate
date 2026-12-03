@@ -14,7 +14,7 @@ description: Import and export Word .docx tracked changes with SHA-256 digests, 
 ## What it solves
 
 - Imports `.docx` redlines in either direct mode, preserving native Word author marks, or guarded propose mode against the live editor document (blocking read-only, preview, and unintended concurrent-pending overrides).
-- Exports live reviews back to `.docx` as native Word redlines (`review`) or clean (`accepted` / `proposed`) copies with optional zero-pending clean enforcement, separated lossy diagnostics, and deterministic WebCrypto SHA-256 digests.
+- Exports live reviews back to `.docx` as native Word redlines (`review`) or clean (`accepted` / `proposed`) copies with optional zero-pending clean enforcement, separated lossy diagnostics, a deterministic WebCrypto SHA-256 digest of the exported document state (`documentSha256`), and an archive integrity hash (`blobSha256`).
 - Analyzes pending review items by author with per-author counts, stored `reason` notes, and `BaseLockPlugin` locked-block conflict detection.
 - Applies lock-safe and sync-permission-safe bulk or per-group accept and reject decisions with optional related-change resolution and propose-only self-withdrawal.
 - Runs directly in your app runtime alongside Plate diff, docx, lock, and authored review plugins, with file storage and permissions under your control.
@@ -47,14 +47,14 @@ export async function reviewWordRedlines(
   if (!intake.ok) return intake;
 
   const analysis = analyzeChangeRequest(editor);
-  const firstAuthor = analysis.authors[0]?.authorId;
+  if (analysis.lockedGroupIds.length > 0) return analysis;
 
-  if (firstAuthor && analysis.lockedGroupIds.length === 0) {
-    decideAuthorChangeRequest(editor, {
-      action: 'accept',
-      authorId: firstAuthor,
-      includeRelated: true,
-    });
+  const decision = decideAuthorChangeRequest(editor, {
+    action: 'accept',
+    includeRelated: true,
+  });
+  if (decision.status !== 'applied' && decision.status !== 'unchanged') {
+    return decision;
   }
 
   return exportWordRedlines({
