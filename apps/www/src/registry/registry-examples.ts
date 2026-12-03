@@ -255,6 +255,10 @@ export const examples: Registry['items'] = [
       'AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.',
     files: [
       { path: 'examples/context-chips-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/context-chips-value.ts',
+        type: 'registry:example',
+      },
     ],
     meta: {
       docs: [

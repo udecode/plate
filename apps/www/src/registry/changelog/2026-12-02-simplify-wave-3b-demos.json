@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "context-chips-demo",
-      "files": ["apps/www/src/registry/examples/context-chips-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "1bd46dda80b193870c104ed5ae3e08824c2f24f114c13a5f2f37661394e6157e",
+  "generation": "7ecde84dfb24843bf678a61427542288e255195b4e34f042d0cbf7c910f6768e",
   "itemCount": 263,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -315,7 +315,7 @@
     "r/comment-static.json": "c40ac8e66b15743fc5391eee73c2572c09d21df40e47f2f75ce8206cf11a608b",
     "r/comment-toolbar-button.json": "cfc447fdb2c58850786ab8a235050631e01bef1e85aad8956a662e2c8462516c",
     "r/comment.json": "206df64b12de36d008f46d811705fcf28ae39efa337bbbaf34aa49daeb3b9266",
-    "r/context-chips-demo.json": "f715d491935c7e88c3a3f5300cede74b82901b8e69800435824077809a9534e8",
+    "r/context-chips-demo.json": "a538edb11c27a350afd3c2a4c1e121494464345cbf4d0dd67db278653df8bc1d",
     "r/controlled-demo.json": "92a024565ceaa5ab852a36ce44713c2e3fa5a91a358fff158f78b55ce523dbc9",
     "r/copilot-api.json": "8a4c93b5ca87d5edc4e6787f95b26573688158102f2b9a4e51e840dce10651d4",
     "r/copilot-demo.json": "e56f3c9a955633dca95c245c100536f1a1d8815e1b44375e3ed58a2d3be66b81",
@@ -466,7 +466,7 @@
     "r/records.json": "78ba9b1c534f4e351c36b8cd3f177ea039444fe8accc66da7e861406d67f7892",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "40174046400e19cd50b3354b72e16078e4d2bb7a93e906f914a5561563314251",
+    "r/registry.json": "635f7acf59ee7cebdc6f8874033bbfd2d34fa61d16e56f8682d435b09de763de",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/screenshot-to-table.json": "ffa2f91b511d5ca84e6484d328f901cd81e1ae4622e45bb85552031ca34eb9f1",

@@ -196,6 +196,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-context-chips-demo",
+      "href": "/registry/changelog/2026-12-03-polish-context-chips-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign the context chips demo into a framed release review composer",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["context-chips-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-cursor-chat-demo",
       "href": "/registry/changelog/2026-12-03-polish-cursor-chat-demo.json",
       "status": "draft",

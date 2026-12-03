@@ -402,6 +402,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCropLine',
     tabler: 'IconFrame',
   },
+  GitBranch: {
+    hugeicons: 'GitBranchIcon',
+    lucide: 'GitBranchIcon',
+    phosphor: 'GitBranchIcon',
+    remixicon: 'RiGitBranchLine',
+    tabler: 'IconGitBranch',
+  },
   Grid2X2: {
     hugeicons: 'LayoutGridIcon',
     lucide: 'Grid2X2',

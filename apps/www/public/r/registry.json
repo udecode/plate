@@ -7381,9 +7381,6 @@
       "name": "context-chips-demo",
       "title": "Context Chips & Command Bar",
       "description": "AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.",
-      "dependencies": [
-        "cn"
-      ],
       "registryDependencies": [
         "https://platejs.org/r/command-bar.json",
         "https://platejs.org/r/prompt-editor.json",
@@ -7393,6 +7390,10 @@
       "files": [
         {
           "path": "src/registry/examples/context-chips-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/context-chips-value.ts",
           "type": "registry:example"
         }
       ],

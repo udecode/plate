@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-context-chips-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-context-chips-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the context chips demo into a framed release review composer",
+  "targets": [
+    {
+      "name": "context-chips-demo",
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-context-chips-redesign-demo-into-framed-e7292346",
+      "kind": "behavior",
+      "summary": "Redesign the context chips demo into a compact framed release-review composer (`values/context-chips-value.ts`) with a `GitBranch` header, a primary `Run review` action pill, and tightened findings cards.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["context-chips-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-context-chips-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,5 +1,5 @@
 {
-  "generation": "1bd46dda80b193870c104ed5ae3e08824c2f24f114c13a5f2f37661394e6157e",
+  "generation": "7ecde84dfb24843bf678a61427542288e255195b4e34f042d0cbf7c910f6768e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7483,6 +7483,10 @@
             {
               "path": "examples/context-chips-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/context-chips-value.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -7499,7 +7503,6 @@
           "title": "Context Chips & Command Bar",
           "type": "registry:example",
           "dependencies": [
-            "cn",
             "lucide-react"
           ],
           "registryDependencies": [
@@ -18720,6 +18723,10 @@
             {
               "path": "examples/context-chips-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/context-chips-value.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -18736,7 +18743,6 @@
           "title": "Context Chips & Command Bar",
           "type": "registry:example",
           "dependencies": [
-            "cn",
             "lucide-react"
           ],
           "registryDependencies": [
