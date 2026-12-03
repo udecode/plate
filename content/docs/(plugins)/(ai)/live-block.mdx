@@ -1,0 +1,195 @@
+---
+title: Live Blocks
+description: CSP-safe interactive Generative UI blocks rendered from sanitized JSON specs with collaborative CRDT state, AI streaming, and zero-JS static export.
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/board
+    title: Board
+---
+
+<ComponentPreview name="live-block-demo" caption="Toggle billing, adjust seats, cycle checklist statuses, switch between Collaborative and Personal state, press Undo, or stream a live SpecStream block." />
+
+<PackageInfo>
+
+## Features
+
+- **CSP-safe declarative rendering:** Renders sanitized [`@json-render/core`](https://github.com/vercel-labs/json-render) specs through copied shadcn/ui primitives using `defineRegistry` with zero `eval`, zero `new Function`, zero iframes, and zero runtime JSX compilation.
+- **Collaborative vs Personal CRDT state:** Persists interactive control state in typed document records (`liveBlockDocStateSet`, shared across peers and undoable in one step) or session records (`liveBlockSessionStateSet`, local to the viewer), with automatic session fallback on locked blocks and inert display on pending suggestions.
+- **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `liveBlockToolSchema` and `liveBlockAgentAdapter`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
+- **Progressive SpecStream streaming:** Applies RFC 6902 JSONL patches line by line with `applyLiveBlockSpecStreamLine` and `applySafeLiveBlockSpecPatches`, blocking prototype keys, sparse array indexes, and cyclic graphs.
+- **Zero-JS RSC static export:** Ships `live-block-static.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
+
+</PackageInfo>
+
+## Installation
+
+<ComponentInstallation name="live-block" inline />
+
+The registry item installs `@json-render/core` and `@json-render/react` into your application (keeping `platejs` dependency-free) and copies three files you own:
+
+- `components/editor/live-block-engine.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog`), `BaseLiveBlockPlugin`, CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), sanitizer, computed helpers, Markdown/plain-text exporters, `migrateSketchBlockNode`, and `liveBlockAgentAdapter`.
+- `components/editor/live-block.tsx`: Client `LiveBlockElement`, `LiveBlockPlugin`, `LiveBlockKit`, and `applyLiveBlockSpecStreamLine` bound to your copied shadcn/ui components.
+- `components/editor/live-block-static.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
+
+## Usage
+
+### Add `LiveBlockKit` to your editor
+
+```tsx
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { LiveBlockKit } from '@/components/editor/live-block';
+import {
+  createPricingLiveBlockSpec,
+  LIVE_BLOCK_TYPE,
+} from '@/components/editor/live-block-engine';
+
+const initialValue = [
+  {
+    children: [{ text: 'Q4 Pricing Brief' }],
+    type: 'h2',
+  },
+  {
+    children: [{ text: '' }],
+    id: 'pricing-1',
+    spec: createPricingLiveBlockSpec({ billing: 'monthly', seats: 5 }),
+    stateMode: 'document' as const,
+    stateVersion: 1,
+    title: 'Pricing calculator',
+    type: LIVE_BLOCK_TYPE,
+  },
+];
+
+export function LiveBlockEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LiveBlockKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### Insert a block and seed collaborative state
+
+Use `insertLiveBlock` to sanitize a spec, insert the `liveBlock` void node, and seed `liveBlockDocStateSet` inside one undoable transaction:
+
+```ts
+import {
+  createTrackerLiveBlockSpec,
+  insertLiveBlock,
+} from '@/components/editor/live-block-engine';
+
+const spec = createTrackerLiveBlockSpec({ title: 'Launch checklist' });
+const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
+```
+
+## Collaborative vs Personal state
+
+Every `liveBlock` stores its static layout tree in `element.spec` and its live control values in flattened JSON Pointer keys (`'/billing'`, `'/seats'`, `'/status_t1'`) inside typed editor records:
+
+- **Collaborative (`stateMode: 'document'`):** Writes to `liveBlockDocStateSet` (`scope: 'document'`). Concurrent edits to independent controls merge without clobbering sibling fields, and each user interaction creates one undo step (text input merges within 500ms).
+- **Personal (`stateMode: 'local'`):** Writes to `liveBlockSessionStateSet` (`scope: 'session'`). Viewers can test calculator inputs or filter lists privately without mutating the shared document.
+- **Locked, read-only, and pending suggestions:** Locked blocks automatically fall back to session state so viewers can still interact safely without triggering lock errors. Read-only and propose-only views keep changes in local memory. Blocks with a pending insert suggestion render inert until accepted.
+
+## Unified AI agent integration
+
+Pass `blocks` to `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, or `useEditorAgent` so the agent can insert, update, and read `liveBlock` nodes through the existing `editor_edit` and `editor_read` tools without adding separate tool definitions:
+
+```ts
+import { createEditorAgent, getEditorTools } from 'platejs/ai';
+
+import {
+  LIVE_BLOCK_TYPE,
+  liveBlockAgentAdapter,
+  liveBlockToolSchema,
+} from '@/components/editor/live-block-engine';
+
+const tools = getEditorTools({
+  blocks: { [LIVE_BLOCK_TYPE]: liveBlockToolSchema },
+  mode: 'suggest',
+});
+
+const agent = createEditorAgent(editor, {
+  allowRemoteMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
+  blocks: { [LIVE_BLOCK_TYPE]: liveBlockAgentAdapter },
+  mode: 'suggest',
+});
+```
+
+When an agent updates an existing `liveBlock`, `editor_edit` updates the node's properties in place so its `id` and collaborative record state survive `suggest`, `accept`, and `reject`. Remote media URLs inside `spec` pass through `allowRemoteMediaUrl` (default-deny).
+
+## Streaming SpecStream patches
+
+Apply newline-delimited RFC 6902 JSON patches from a streaming endpoint with `applyLiveBlockSpecStreamLine`. Invalid patches, prototype-pollution segments (`__proto__`, `constructor`, `prototype`), sparse array indexes, unknown components, and unsafe URLs return `null` so the previous valid spec stays rendered:
+
+```ts
+import { applyLiveBlockSpecStreamLine } from '@/components/editor/live-block';
+
+const nextSpec = applyLiveBlockSpecStreamLine(
+  currentSpec,
+  '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
+);
+```
+
+## Zero-JS React Server Components and static export
+
+Import `BaseLiveBlockKit` from `@/components/editor/live-block-static` in React Server Components, static pages, or route handlers. It depends only on `@json-render/core` and `platejs/static` and never imports `@json-render/react`:
+
+```tsx
+import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { EditorStatic, renderStaticHtml } from 'platejs/static';
+
+import { BaseLiveBlockKit } from '@/components/editor/live-block-static';
+
+const editor = createEditor({
+  initialValue,
+  plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+});
+
+// Server Component rendering:
+export function StaticDocument() {
+  return <EditorStatic editor={editor} />;
+}
+
+// Or server-side HTML string export:
+const { data: html } = await renderStaticHtml(editor);
+```
+
+## Security model
+
+`sanitizeLiveBlockSpec` validates every spec at write time, stream time, and render time:
+
+- **Allowlisted catalog and null-prototype dispatch:** Only components declared in `liveBlockCatalog` render, and component/function lookups run on null-prototype maps.
+- **Bounded graph traversal:** Rejects cyclic element references, depth above 12, expanded node counts above 250, `slots`, and `repeat` arrays above 100 items.
+- **Post-resolution URL allowlist:** Evaluates `$state`, `$template`, `$cond`, and `$computed` expressions before checking URL props (`href`, `src`, `poster`, `url`, `action`, `formAction`). Blocks `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml`; remote media URLs default-deny unless permitted by `allowRemoteMediaUrl`.
+- **No dynamic handlers or watchers:** Strips `watch`, `pattern` (ReDoS guard), and navigation actions (`navigate`, `push`, `replace`, `openUrl`). Only `setState`, `toggleState`, `stepState`, `cycleState`, and `resetState` execute inside the base catalog.
+
+## Sketch to Block and migration
+
+Demo #12 (`sketch-to-block`) compiles hand-drawn whiteboard boxes into canonical `liveBlock` nodes backed by `LiveBlockKit`. If you stored legacy `sketchBlock` JSON nodes before this release, convert them at load time with `migrateSketchBlockNode`:
+
+```ts
+import { migrateSketchBlockNode } from '@/components/editor/live-block-engine';
+
+const migrated = migrateSketchBlockNode(legacyNode);
+```
+
+<ComponentPreview name="sketch-to-block-demo" caption="Circle sketched boxes on the board, or press Make Real, to compile them into a Live Block below." />
+
+## Pro and Business
+
+- **Plate Pro (`@plate-pro/live-blocks`):** Extends the free catalog with 40+ styled dashboard, chart, form, and workflow components, a zero-`platejs` Cloudflare Worker for streaming SpecStream + multimodal sketch-to-spec generation, typed `onAction` handlers with `If-Match` optimistic concurrency and idempotency keys, and Records/smart-chip bindings.
+- **Plate Business (`@plate-business/security-kernel`):** Adds per-role catalog and action `onAdmit` enforcement, zero-bypass cycle/SSRF/prototype firewalls across both node and record mutations, out-of-document confidential state projections, per-invocation Worker action authorization, mutation budgets, separation-of-duties approvals, signed WORM audit receipts, and adversarial CI security verification.

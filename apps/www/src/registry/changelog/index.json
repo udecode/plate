@@ -391,6 +391,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-live-block",
+      "href": "/registry/changelog/2026-12-03-live-block.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add CSP-safe Live Blocks kit on json-render, collaborative CRDT state records, RSC static export, and unified sketch-to-block runtime",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["live-block", "live-block-demo", "sketch-to-block"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-multi-sector-demo-presets",
       "href": "/registry/changelog/2026-12-03-multi-sector-demo-presets.json",
       "status": "draft",

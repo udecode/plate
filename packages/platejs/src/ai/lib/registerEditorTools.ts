@@ -1,9 +1,11 @@
 import {
   type EditorAgent,
   type EditorToolCall,
+  type EditorToolDefinition,
   type EditorToolErrorResult,
   getEditorTools,
 } from './editorAgent';
+import { canonicalJson } from './editorAgentDispatcher.internal';
 import { readConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 /** WebMCP producer context capable of registering browser-callable tools. */
@@ -48,6 +50,7 @@ type RegisteredAgentEntry = {
 };
 
 type PrefixDispatcher = {
+  blocksFingerprint: string;
   comments: boolean;
   controller: AbortController;
   debug: boolean;
@@ -56,6 +59,26 @@ type PrefixDispatcher = {
   failed: boolean;
   ink: boolean;
   prefix: string;
+};
+
+const getBlocksCatalogFingerprint = (
+  prefix: string,
+  tools: readonly EditorToolDefinition[]
+): string => {
+  const editTool = tools.find((tool) => tool.name === `${prefix}_edit`);
+  const properties = editTool?.inputSchema?.properties;
+
+  if (
+    !properties ||
+    typeof properties !== 'object' ||
+    Array.isArray(properties)
+  ) {
+    return '';
+  }
+
+  const blockSchema = (properties as Readonly<Record<string, unknown>>).block;
+
+  return blockSchema === undefined ? '' : canonicalJson(blockSchema);
 };
 
 const CONTEXT_DISPATCHERS = new WeakMap<
@@ -279,6 +302,22 @@ export const registerEditorTools = (
       CONTEXT_DISPATCHERS.set(modelContext, prefixMap);
     }
 
+    const registeredTools =
+      readConfinedSuggestAgent(agent)?.tools ??
+      (agent.tools.length > 0
+        ? agent.tools
+        : getEditorTools({
+            access: 'suggest',
+            comments: agent.comments,
+            debug: agent.debug,
+            ink: agent.ink,
+            prefix: agent.prefix,
+          }));
+    const blocksFingerprint = getBlocksCatalogFingerprint(
+      agent.prefix,
+      registeredTools
+    );
+
     const existing = prefixMap.get(agent.prefix);
 
     if (existing) {
@@ -292,11 +331,12 @@ export const registerEditorTools = (
       if (
         existing.comments !== agent.comments ||
         existing.debug !== agent.debug ||
-        existing.ink !== agent.ink
+        existing.ink !== agent.ink ||
+        existing.blocksFingerprint !== blocksFingerprint
       ) {
         rollbackCleanups();
         throw new Error(
-          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/debug/ink). Use matching catalog options or a distinct prefix.`
+          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/debug/ink/blocks). Use matching catalog options or a distinct prefix.`
         );
       }
 
@@ -352,6 +392,7 @@ export const registerEditorTools = (
     }
 
     const dispatcher: PrefixDispatcher = {
+      blocksFingerprint,
       comments: agent.comments,
       controller: new AbortController(),
       debug: agent.debug,
@@ -421,7 +462,7 @@ export const registerEditorTools = (
       }
     };
 
-    const registeredTools =
+    const webmcpTools =
       readConfinedSuggestAgent(agent)?.tools ??
       getEditorTools({
         access: 'suggest',
@@ -431,7 +472,7 @@ export const registerEditorTools = (
         prefix: agent.prefix,
       });
 
-    for (const tool of registeredTools) {
+    for (const tool of webmcpTools) {
       if (dispatcher.failed) break;
 
       const execute = async (

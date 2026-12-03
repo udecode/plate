@@ -7604,7 +7604,7 @@
           "kind": "type",
           "name": "PluginSchemaDeclaration",
           "runtime": false,
-          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRoots | PluginSchemaText;",
+          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRecords | PluginSchemaRoots | PluginSchemaText;",
           "source": null,
           "typeParameters": []
         },
@@ -10606,7 +10606,7 @@
           "kind": "type",
           "name": "EditorAgentOptions",
           "runtime": false,
-          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n}>;",
+          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10640,6 +10640,50 @@
           "name": "EditorAgentTraceEvent",
           "runtime": false,
           "signature": "type EditorAgentTraceEvent = Readonly<{\n  actor: string;\n  affectedBlockIds?: readonly string[];\n  changeId?: string;\n  durationMs?: number;\n  errorCode?: EditorToolErrorCode;\n  inputKeys: readonly string[];\n  policyCode?: string;\n  reason?: string;\n  status: 'denied' | 'done' | 'error' | 'running';\n  summary?: string;\n  threadId?: string;\n  tool: string;\n  ts: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorBlockToolAdapter": {
+          "aliases": [],
+          "documentation": "Runtime adapter for building, patching, and reading one structured block type\nthrough unified `editor_edit` and `editor_read`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorBlockToolAdapter",
+          "runtime": false,
+          "signature": "type EditorBlockToolAdapter = EditorBlockToolSchema & Readonly<{\n  build: (input: unknown, ctx: EditorBlockToolWriteContext) => Readonly<Record<string, unknown>> | null;\n  patch?: (current: Element$1, input: unknown, ctx: EditorBlockToolWriteContext) => Readonly<Record<string, unknown>> | null;\n  read?: (element: Element$1, ctx: EditorBlockToolReadContext) => Readonly<Record<string, unknown>> | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorBlockToolReadContext": {
+          "aliases": [],
+          "documentation": "Read-only context passed to structured block tool `read` adapters.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorBlockToolReadContext",
+          "runtime": false,
+          "signature": "type EditorBlockToolReadContext = Readonly<{\n  read: Editor['read'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorBlockToolSchema": {
+          "aliases": [],
+          "documentation": "Static JSON Schema descriptor for one structured block accepted by `editor_edit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorBlockToolSchema",
+          "runtime": false,
+          "signature": "type EditorBlockToolSchema = Readonly<{\n  description?: string;\n  inputSchema: Readonly<Record<string, unknown>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorBlockToolWriteContext": {
+          "aliases": [],
+          "documentation": "Sanitization context passed to structured block tool `build` and `patch` adapters.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorBlockToolWriteContext",
+          "runtime": false,
+          "signature": "type EditorBlockToolWriteContext = Readonly<{\n  allowRemoteMediaUrl: (url: string) => boolean;\n  read: Editor['read'];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10760,7 +10804,7 @@
           "kind": "type",
           "name": "EditorReadBlock",
           "runtime": false,
-          "signature": "type EditorReadBlock = Readonly<{\n  id: string;\n  level?: number;\n  locked: boolean;\n  markdown: string;\n  openComments?: number;\n  revision: string;\n  type: string;\n}>;",
+          "signature": "type EditorReadBlock = Readonly<{\n  data?: Readonly<Record<string, unknown>>;\n  id: string;\n  level?: number;\n  locked: boolean;\n  markdown: string;\n  openComments?: number;\n  revision: string;\n  type: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10925,7 +10969,7 @@
           "kind": "type",
           "name": "GetEditorToolsOptions",
           "runtime": false,
-          "signature": "type GetEditorToolsOptions = Readonly<{\n  access?: EditorAgentAccess;\n  comments?: boolean;\n  debug?: boolean;\n  ink?: boolean;\n  prefix?: string;\n}>;",
+          "signature": "type GetEditorToolsOptions = Readonly<{\n  access?: EditorAgentAccess;\n  blocks?: Readonly<Record<string, EditorBlockToolSchema>>;\n  comments?: boolean;\n  debug?: boolean;\n  ink?: boolean;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -11068,7 +11112,7 @@
           "kind": "type",
           "name": "SyncServerAgentOptions",
           "runtime": false,
-          "signature": "type SyncServerAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
+          "signature": "type SyncServerAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -26265,7 +26309,7 @@
           "kind": "type",
           "name": "PluginSchemaDeclaration",
           "runtime": false,
-          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRoots | PluginSchemaText;",
+          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRecords | PluginSchemaRoots | PluginSchemaText;",
           "source": null,
           "typeParameters": []
         },

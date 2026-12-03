@@ -67,6 +67,8 @@
     "@hookform/resolvers": "5.1.1",
     "@hugeicons/core-free-icons": "^4.4.0",
     "@hugeicons/react": "^1.1.1",
+    "@json-render/core": "^0.23.2",
+    "@json-render/react": "^0.23.2",
     "@lezer/highlight": "1.2.3",
     "@next/third-parties": "16.4.6",
     "@phosphor-icons/react": "^2.1.10",

@@ -22,6 +22,7 @@ import type {
   SchemaProperty,
   SchemaPropertyDefinition,
   SchemaPropertyHandle,
+  SchemaRecordSet,
   SchemaTextPropertyOptions,
   Text,
   EditorSchemaSourceProvider,
@@ -443,11 +444,15 @@ export type PluginSchemaPropertyMap = Readonly<
 /** Named secondary document roots contributed by a plugin schema (excluding reserved `main`). */
 export type PluginSchemaRootMap = Readonly<Record<string, SchemaContent>>;
 
+/** Named document or session record sets contributed by a plugin schema. */
+export type PluginSchemaRecordMap = Readonly<Record<string, SchemaRecordSet>>;
+
 type PluginElementSchemaDeclaration = Readonly<{
   contentRoots?: readonly SchemaContentRootContribution[];
   element: PluginSchemaElement;
   mark?: never;
   properties?: PluginSchemaPropertyMap;
+  records?: PluginSchemaRecordMap;
   roots?: PluginSchemaRootMap;
 }>;
 
@@ -456,6 +461,7 @@ type PluginSchemaText = Readonly<{
   element?: never;
   mark: PluginSchemaMark;
   properties?: PluginSchemaPropertyMap;
+  records?: PluginSchemaRecordMap;
   roots?: PluginSchemaRootMap;
 }>;
 
@@ -464,6 +470,7 @@ type PluginSchemaProperties = Readonly<{
   element?: never;
   mark?: never;
   properties: PluginSchemaPropertyMap;
+  records?: PluginSchemaRecordMap;
   roots?: PluginSchemaRootMap;
 }>;
 
@@ -472,6 +479,7 @@ type PluginSchemaContentRoots = Readonly<{
   element?: never;
   mark?: never;
   properties?: PluginSchemaPropertyMap;
+  records?: PluginSchemaRecordMap;
   roots?: PluginSchemaRootMap;
 }>;
 
@@ -480,13 +488,24 @@ type PluginSchemaRoots = Readonly<{
   element?: never;
   mark?: never;
   properties?: PluginSchemaPropertyMap;
+  records?: PluginSchemaRecordMap;
   roots: PluginSchemaRootMap;
+}>;
+
+type PluginSchemaRecords = Readonly<{
+  contentRoots?: readonly SchemaContentRootContribution[];
+  element?: never;
+  mark?: never;
+  properties?: PluginSchemaPropertyMap;
+  records: PluginSchemaRecordMap;
+  roots?: PluginSchemaRootMap;
 }>;
 
 export type PluginSchemaDeclaration =
   | PluginSchemaContentRoots
   | PluginElementSchemaDeclaration
   | PluginSchemaProperties
+  | PluginSchemaRecords
   | PluginSchemaRoots
   | PluginSchemaText;
 

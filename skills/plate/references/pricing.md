@@ -7,13 +7,14 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
 - **Free ($0, MIT):** Best for custom rich-text editors, copied shadcn UI, BYOK AI editing, codecs (Markdown, HTML, DOCX), and self-hosted room sync. Every `platejs` package stays MIT forever.
 - **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, early access):** Flat rate per org (unlimited devs and own apps, no monthly plan, perpetual fallback on cancel, no OEM redistribution). Zero Plate hosting or private `.npmrc`:
   - **Templates:** Potion (available now), Paper, Potion Mobile (`potion-mobile`), and Plate Agent (`agent-starter`).
-  - **Sync, AI & workspaces:** `collab-do`, `agent-workspace`, `mcp-apps`, `board-workspace`, `context-chips`, `ink-loop`, `floating-discussion`, `document-tabs`.
+  - **AI & interactive blocks:** `agent-workspace`, `live-blocks`, `mcp-apps`, `context-chips`, `ink-loop`.
+  - **Sync & workspaces:** `collab-do`, `board-workspace`, `floating-discussion`, `document-tabs`.
   - **Data, publishing & docs:** `database-block`, `deck`, `docs-press`, `emailpress`, `gitsync`, `citations`, `smart-chips`, `sources`.
   - **Governance & workflows:** `approvals`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
-  - **27 `@plate-pro/*` modules & skills:** Includes `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
-- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 38 deterministic must-fail security canaries:
+  - **28 `@plate-pro/*` modules & skills:** Includes `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
+- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 39 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
-  - **AI agent & MCP Apps sandboxing:** Propose-only grants, mutation budgets, skill/tool allowlists, MCP Apps CSP allowlists, DLP scrubbing, and child-agent non-escalation.
+  - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, skill/tool allowlists, Live Blocks admission and projection guards, MCP Apps CSP allowlists, DLP scrubbing, and child-agent non-escalation.
   - **Approvals, audit & compliance PDF:** Revision-pinned approvals, separation of duties, tamper-evident WORM audit chains, and zero-network redacted PDF/A exports.
   - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, and PR-blocking `plate verify` SARIF suites.
 - **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, invoice billing, custom DPA/MSA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).

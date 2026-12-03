@@ -986,7 +986,33 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.',
+        'CSP-safe Generative UI Live Blocks inside a Plate document: interactive pricing calculator and launch checklist backed by collaborative or personal CRDT records, one-step undo, and streaming RFC 6902 SpecStream patches.',
+      files: [
+        {
+          path: 'examples/live-block-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/live-block',
+            title: 'Live Blocks',
+          },
+          {
+            route: '/docs/ai',
+            title: 'AI',
+          },
+        ],
+      },
+      name: 'live-block-demo',
+      title: 'Live blocks',
+      type: 'registry:example',
+    },
+    {
+      description:
+        'Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.',
       files: [
         {
           path: 'examples/sketch-to-block-demo.tsx',
@@ -996,6 +1022,10 @@ export const demoExamples: Registry['items'] = (
       meta: {
         containerClassName: 'h-dvh',
         docs: [
+          {
+            route: '/docs/live-block',
+            title: 'Live Blocks',
+          },
           {
             route: '/docs/board',
             title: 'Board',

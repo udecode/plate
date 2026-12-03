@@ -157,6 +157,7 @@ export type {
   SchemaPropertyDefinition,
   SchemaPropertyHandle,
   SchemaPropertyKey,
+  SchemaRecordSet,
   SchemaTarget,
   SchemaText,
   SchemaTextProperties,

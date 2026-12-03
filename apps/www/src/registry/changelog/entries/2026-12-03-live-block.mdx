@@ -1,0 +1,16 @@
+---
+id: 2026-12-03-live-block
+date: 2026-12-03
+status: draft
+kind: new
+summary: 'Add CSP-safe Live Blocks kit on json-render, collaborative CRDT state records, RSC static export, and unified sketch-to-block runtime'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-live-block-json-render-kit-7b92a100","kind":"new","migrationNotes":[]} -->
+
+- **`live-block`**: Add `LiveBlockKit`, `BaseLiveBlockPlugin`, `LiveBlockElement`, `LiveBlockStatic`, `BaseLiveBlockKit`, `liveBlockToolSchema`, `liveBlockAgentAdapter`, `sanitizeLiveBlockSpec`, `applyLiveBlockSpecStreamLine`, and `migrateSketchBlockNode` for CSP-safe Generative UI Live Blocks rendered over copied shadcn primitives with Collaborative (`document`) vs Personal (`session`) CRDT state records, single-step undo, and zero-JS RSC static HTML export
+- **`live-block-demo`**: Add an interactive Live Blocks demo with a pricing calculator, launch checklist, Collaborative vs Personal mode toggle, single-step undo, and offline RFC 6902 SpecStream AI streaming
+- **`sketch-to-block`**: Migrate generated sketch blocks onto `LiveBlockKit` (`liveBlock`) and `liveBlockDocStateSet`, removing the duplicate bespoke pricing and tracker renderer while keeping offline lasso compilation, BYOK support, and legacy `sketchBlock` migration via `migrateSketchBlockNode`

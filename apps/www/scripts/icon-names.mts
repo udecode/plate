@@ -913,6 +913,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiSettingsLine',
     tabler: 'IconSettings',
   },
+  ShieldCheck: {
+    hugeicons: 'SecurityCheckIcon',
+    lucide: 'ShieldCheckIcon',
+    phosphor: 'ShieldCheckIcon',
+    remixicon: 'RiShieldCheckLine',
+    tabler: 'IconShieldCheck',
+  },
   SlidersHorizontal: {
     hugeicons: 'SlidersHorizontalIcon',
     lucide: 'SlidersHorizontalIcon',
@@ -1087,6 +1094,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'PlugsIcon',
     remixicon: 'RiPlugLine',
     tabler: 'IconPlugConnectedX',
+  },
+  User: {
+    hugeicons: 'UserIcon',
+    lucide: 'UserIcon',
+    phosphor: 'UserIcon',
+    remixicon: 'RiUserLine',
+    tabler: 'IconUser',
   },
   Users: {
     hugeicons: 'UserMultipleIcon',

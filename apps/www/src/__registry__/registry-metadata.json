@@ -1,5 +1,5 @@
 {
-  "generation": "8543d31d0edf8f11d02d1ef8dc57c33e2bd25dc774b426138b969b6192eb01b7",
+  "generation": "735fc3487704a3e3da0351f14f97f5b534bc0c4c06036fb95854c7d9d9feaa68",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1555,7 +1555,68 @@
           ]
         },
         {
-          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.",
+          "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+          "files": [
+            {
+              "path": "components/editor/live-block-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-block-engine.ts"
+            },
+            {
+              "path": "components/editor/live-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/live-block.tsx"
+            },
+            {
+              "path": "components/editor/live-block-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/live-block-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "examples": [
+              "live-block-demo"
+            ],
+            "label": "New"
+          },
+          "name": "live-block",
+          "title": "Live Block",
+          "type": "registry:component",
+          "dependencies": [
+            "@json-render/core",
+            "@json-render/react",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5",
+            "zod"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button",
+            "card",
+            "input",
+            "popover",
+            "separator",
+            "switch",
+            "table",
+            "tabs"
+          ]
+        },
+        {
+          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive Live Block right below the board.",
           "files": [
             {
               "path": "components/editor/sketch-to-block-engine.ts",
@@ -1570,6 +1631,10 @@
           ],
           "meta": {
             "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
               {
                 "route": "/docs/board",
                 "title": "Board"
@@ -1595,6 +1660,7 @@
           ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/live-block",
             "@plate/toolbar",
             "button",
             "input",
@@ -9612,7 +9678,46 @@
           ]
         },
         {
-          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.",
+          "description": "CSP-safe Generative UI Live Blocks inside a Plate document: interactive pricing calculator and launch checklist backed by collaborative or personal CRDT records, one-step undo, and streaming RFC 6902 SpecStream patches.",
+          "files": [
+            {
+              "path": "examples/live-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "registry": false
+          },
+          "name": "live-block-demo",
+          "title": "Live blocks",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/live-block",
+            "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.",
           "files": [
             {
               "path": "examples/sketch-to-block-demo.tsx",
@@ -9622,6 +9727,10 @@
           "meta": {
             "containerClassName": "h-dvh",
             "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
               {
                 "route": "/docs/board",
                 "title": "Board"
@@ -13987,7 +14096,68 @@
           ]
         },
         {
-          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.",
+          "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+          "files": [
+            {
+              "path": "components/editor/live-block-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-block-engine.ts"
+            },
+            {
+              "path": "components/editor/live-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/live-block.tsx"
+            },
+            {
+              "path": "components/editor/live-block-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/live-block-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "examples": [
+              "live-block-demo"
+            ],
+            "label": "New"
+          },
+          "name": "live-block",
+          "title": "Live Block",
+          "type": "registry:component",
+          "dependencies": [
+            "@json-render/core",
+            "@json-render/react",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5",
+            "zod"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button",
+            "card",
+            "input",
+            "popover",
+            "separator",
+            "switch",
+            "table",
+            "tabs"
+          ]
+        },
+        {
+          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive Live Block right below the board.",
           "files": [
             {
               "path": "components/editor/sketch-to-block-engine.ts",
@@ -14002,6 +14172,10 @@
           ],
           "meta": {
             "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
               {
                 "route": "/docs/board",
                 "title": "Board"
@@ -14027,6 +14201,7 @@
           ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/live-block",
             "@plate/toolbar",
             "button",
             "input",
@@ -22042,7 +22217,46 @@
           ]
         },
         {
-          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.",
+          "description": "CSP-safe Generative UI Live Blocks inside a Plate document: interactive pricing calculator and launch checklist backed by collaborative or personal CRDT records, one-step undo, and streaming RFC 6902 SpecStream patches.",
+          "files": [
+            {
+              "path": "examples/live-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "registry": false
+          },
+          "name": "live-block-demo",
+          "title": "Live blocks",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/live-block",
+            "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.",
           "files": [
             {
               "path": "examples/sketch-to-block-demo.tsx",
@@ -22052,6 +22266,10 @@
           "meta": {
             "containerClassName": "h-dvh",
             "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
               {
                 "route": "/docs/board",
                 "title": "Board"

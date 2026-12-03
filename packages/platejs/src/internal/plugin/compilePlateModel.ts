@@ -12,6 +12,7 @@ import {
   type SchemaElement,
   type SchemaProperty,
   type SchemaPropertyHandle,
+  type SchemaRecordSet,
   type SchemaTarget,
   type RuntimePluginReference,
   schema,
@@ -451,6 +452,7 @@ const ALLOWED_PLUGIN_SCHEMA_KEYS = new Set([
   'element',
   'mark',
   'properties',
+  'records',
   'roots',
 ]);
 
@@ -461,7 +463,7 @@ const assertPluginSchemaKeys = (
   for (const key of Object.keys(declaration)) {
     if (!ALLOWED_PLUGIN_SCHEMA_KEYS.has(key)) {
       throw new Error(
-        `Plate plugin "${pluginName}" schema key "${key}" is not supported. Use only contentRoots, element, mark, properties, and roots.`
+        `Plate plugin "${pluginName}" schema key "${key}" is not supported. Use only contentRoots, element, mark, properties, records, and roots.`
       );
     }
   }
@@ -1138,6 +1140,8 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
   const properties: SchemaProperty[] = [];
   const roots: Record<string, SchemaContent> = Object.create(null);
   const bindingsByRootName = new Map<string, string>();
+  const records: Record<string, SchemaRecordSet> = Object.create(null);
+  const bindingsByRecordSetName = new Map<string, string>();
   const contributions: Record<string, EditorSchemaContribution> =
     Object.create(null);
   const bindings = pluginList.map((plugin) => {
@@ -1294,6 +1298,28 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
       bindingsByRootName.set(rootName, plugin.name);
     }
 
+    const declaredRecordEntries = Object.entries(declaration?.records ?? {});
+    const declaredRecords: Record<string, SchemaRecordSet> =
+      Object.create(null);
+
+    for (const [recordSetName, recordSpec] of declaredRecordEntries) {
+      if (recordSetName.length === 0) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" cannot declare an empty record set name.`
+        );
+      }
+      if (Object.hasOwn(records, recordSetName)) {
+        const firstOwner = bindingsByRecordSetName.get(recordSetName);
+
+        throw new Error(
+          `Plate plugins "${firstOwner}" and "${plugin.name}" both declare record set "${recordSetName}".`
+        );
+      }
+      records[recordSetName] = recordSpec;
+      declaredRecords[recordSetName] = recordSpec;
+      bindingsByRecordSetName.set(recordSetName, plugin.name);
+    }
+
     properties.push(...declaredProperties);
     contentRoots.push(...declaredContentRoots);
     contributions[plugin.name] = Object.freeze({
@@ -1308,6 +1334,9 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
           }
         : {}),
       ...(schemaProperties.length > 0 ? { properties: schemaProperties } : {}),
+      ...(declaredRecordEntries.length > 0
+        ? { records: Object.freeze(declaredRecords) }
+        : {}),
       ...(declaredRootEntries.length > 0
         ? { roots: Object.freeze(declaredRoots) }
         : {}),
@@ -1402,6 +1431,9 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
         [PLATE_BLOCK_CONTENT_SCHEMA_GROUP]: Object.freeze({}),
       }),
       properties: Object.freeze(properties),
+      ...(Object.keys(records).length > 0
+        ? { records: Object.freeze(records) }
+        : {}),
       ...(Object.keys(roots).length > 0 ? { roots: Object.freeze(roots) } : {}),
     }),
     contributions: Object.freeze(contributions),

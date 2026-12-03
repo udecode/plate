@@ -212,6 +212,12 @@
     ],
     "ink-steer-chat": ["2026-12-03-ink-steer-chat-demo"],
     "ink-steer-chat-demo": ["2026-12-03-ink-steer-chat-demo"],
+    "live-block": ["2026-12-03-live-block"],
+    "live-block-demo": ["2026-12-03-live-block"],
+    "sketch-to-block": [
+      "2026-12-03-live-block",
+      "2026-12-03-sketch-to-block-demo"
+    ],
     "playbook-demo": [
       "2026-12-03-multi-sector-demo-presets",
       "2026-12-02-add-clause-playbook",
@@ -447,7 +453,6 @@
     "row-automations-demo": ["2026-12-03-row-automations"],
     "screenshot-to-table": ["2026-12-03-screenshot-to-table-demo"],
     "screenshot-to-table-demo": ["2026-12-03-screenshot-to-table-demo"],
-    "sketch-to-block": ["2026-12-03-sketch-to-block-demo"],
     "sketch-to-block-demo": ["2026-12-03-sketch-to-block-demo"],
     "slash": [
       "2026-12-03-slash-turn-into-actions-elevation",

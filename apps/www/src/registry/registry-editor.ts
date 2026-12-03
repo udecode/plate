@@ -775,7 +775,36 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.',
+      'CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.',
+    files: [
+      {
+        path: 'components/editor/live-block-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/live-block', title: 'Live Blocks' },
+        { route: '/docs/ai', title: 'AI' },
+      ],
+      examples: ['live-block-demo'],
+      label: 'New',
+    },
+    name: 'live-block',
+    title: 'Live Block',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive Live Block right below the board.',
     files: [
       {
         path: 'components/editor/sketch-to-block-engine.ts',
@@ -788,6 +817,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [
+        { route: '/docs/live-block', title: 'Live Blocks' },
         { route: '/docs/board', title: 'Board' },
         { route: '/docs/ink', title: 'Ink' },
       ],

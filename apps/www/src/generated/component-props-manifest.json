@@ -3929,6 +3929,54 @@
         ]
       }
     ],
+    "live-block": [
+      {
+        "name": "LiveBlockElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/live-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-live-block-id"
+          },
+          {
+            "name": "data-live-block-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "live-block"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Interactive `liveBlock` element rendered from its sanitized spec.",
+        "extends": [
+          "EditorElementProps<typeof BaseLiveBlockPlugin>"
+        ]
+      },
+      {
+        "name": "LiveBlockStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-live-block-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "live-block-static"
+            ]
+          }
+        ],
+        "description": "Zero-JS React Server Component renderer for `liveBlock` void elements inside `EditorStatic` and `renderStaticHtml`. Imports zero `@json-render/react`.",
+        "extends": [
+          "EditorElementProps<typeof BaseLiveBlockPlugin>"
+        ]
+      }
+    ],
     "math": [
       {
         "name": "EquationElement",
@@ -6400,31 +6448,6 @@
       }
     ],
     "sketch-to-block": [
-      {
-        "name": "SketchBlockElement",
-        "props": [],
-        "source": "apps/www/src/registry/components/editor/sketch-to-block.tsx",
-        "dataAttributes": [
-          {
-            "name": "data-sketch-block-id"
-          },
-          {
-            "name": "data-sketch-kind"
-          },
-          {
-            "name": "data-slot",
-            "values": [
-              "sketch-csp-badge",
-              "sketch-live-block",
-              "sketch-remove"
-            ]
-          }
-        ],
-        "description": "Live block generated from a sketch. It renders only a validated spec, and every control writes the spec back to the document as one undoable step.",
-        "extends": [
-          "EditorElementProps<typeof SketchBlockPlugin>"
-        ]
-      },
       {
         "name": "SketchToBlockProvider",
         "props": [

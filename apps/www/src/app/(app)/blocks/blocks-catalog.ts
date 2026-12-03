@@ -246,8 +246,15 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
-      'Circle a hand-drawn sketch on a board and it becomes a live table.',
-    docHref: '/docs/board',
+      'Interactive pricing calculator and launch checklist rendered from sanitized JSON specs with CRDT state and SpecStream AI streaming.',
+    docHref: '/docs/live-block',
+    slug: 'live-block-demo',
+    title: 'Live blocks',
+  },
+  {
+    description:
+      'Circle a hand-drawn sketch on a board and it becomes a live block.',
+    docHref: '/docs/live-block',
     slug: 'sketch-to-block-demo',
     title: 'Sketch to block',
   },

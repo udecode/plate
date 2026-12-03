@@ -595,6 +595,81 @@ const getElementDisallowedMediaUrls = (
   return found;
 };
 
+const STRUCTURED_MEDIA_URL_KEYS = new Set([
+  'action',
+  'formAction',
+  'poster',
+  'src',
+  'url',
+]);
+const MAX_STRUCTURED_MEDIA_SCAN_DEPTH = 24;
+
+const collectStructuredBlockMediaUrls = (
+  value: unknown,
+  allowRemoteMediaUrl: ((url: string) => boolean) | undefined,
+  found: string[],
+  seen: Set<object>,
+  depth: number
+): void => {
+  if (!value || typeof value !== 'object') return;
+  if (depth > MAX_STRUCTURED_MEDIA_SCAN_DEPTH || seen.has(value)) return;
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectStructuredBlockMediaUrls(
+        item,
+        allowRemoteMediaUrl,
+        found,
+        seen,
+        depth + 1
+      );
+    }
+
+    return;
+  }
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string' && STRUCTURED_MEDIA_URL_KEYS.has(key)) {
+      if (isDisallowedRemoteUrl(entry, allowRemoteMediaUrl)) {
+        found.push(entry);
+      }
+    } else if (entry && typeof entry === 'object') {
+      collectStructuredBlockMediaUrls(
+        entry,
+        allowRemoteMediaUrl,
+        found,
+        seen,
+        depth + 1
+      );
+    }
+  }
+};
+
+/**
+ * Recursively collect unapproved remote media/action URLs (`src`, `poster`,
+ * `url`, `action`, `formAction`) inside structured-block properties at bounded
+ * depth while leaving navigation `href` to scheme and adapter policy.
+ *
+ * @internal
+ */
+export const findDisallowedRemoteMediaUrlsInStructuredBlock = (
+  props: Readonly<Record<string, unknown>>,
+  allowRemoteMediaUrl?: (url: string) => boolean
+): readonly string[] => {
+  const found: string[] = [];
+
+  collectStructuredBlockMediaUrls(
+    props,
+    allowRemoteMediaUrl,
+    found,
+    new Set<object>(),
+    0
+  );
+
+  return found;
+};
+
 /**
  * Collect all unapproved remote media URLs present in `nodes`.
  *

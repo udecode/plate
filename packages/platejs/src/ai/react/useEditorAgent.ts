@@ -18,10 +18,12 @@ import {
   type EditorAgentAccess,
   type EditorAgentOptions,
   type EditorAgentPresence,
+  type EditorBlockToolAdapter,
   type EditorVisibilityFilter,
   type EditorVisibilityPredicate,
   createEditorAgent,
 } from '../lib/editorAgent';
+import { canonicalJson } from '../lib/editorAgentDispatcher.internal';
 import { bindInkImageRenderer } from '../lib/inkRuntime.internal';
 import {
   type RegisterEditorToolsOptions,
@@ -36,9 +38,16 @@ import {
 export type UseWebMCPOptions = RegisterEditorToolsOptions &
   Readonly<{ enabled?: boolean }>;
 
+type BlockDescriptorEntry = Readonly<{
+  description?: string;
+  hasPatch: boolean;
+  inputSchema: Readonly<Record<string, unknown>>;
+}>;
+
 type AgentHandleConfig = Readonly<{
   access?: EditorAgentAccess;
   authorId: string;
+  blockFingerprint: string;
   comments?: boolean;
   debug?: boolean;
   editorId?: string;
@@ -48,6 +57,55 @@ type AgentHandleConfig = Readonly<{
   isAllowAllFilter: boolean;
   prefix?: string;
 }>;
+
+const BLOCKS_FINGERPRINT_CACHE = new WeakMap<
+  Readonly<Record<string, EditorBlockToolAdapter>>,
+  Readonly<{
+    descriptors: Readonly<Record<string, BlockDescriptorEntry>>;
+    fingerprint: string;
+  }>
+>();
+
+const fingerprintBlockAdapters = (
+  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>
+): Readonly<{
+  descriptors?: Readonly<Record<string, BlockDescriptorEntry>>;
+  fingerprint: string;
+}> => {
+  if (!blocks) return { fingerprint: '' };
+
+  const cached = BLOCKS_FINGERPRINT_CACHE.get(blocks);
+
+  if (cached) return cached;
+
+  const entries = Object.entries(blocks).toSorted(([left], [right]) =>
+    left.localeCompare(right)
+  );
+
+  if (entries.length === 0) return { fingerprint: '' };
+
+  const descriptors: Record<string, BlockDescriptorEntry> = {};
+
+  for (const [blockType, adapter] of entries) {
+    descriptors[blockType] = Object.freeze({
+      ...(adapter.description !== undefined
+        ? { description: adapter.description }
+        : {}),
+      hasPatch: typeof adapter.patch === 'function',
+      inputSchema: adapter.inputSchema,
+    });
+  }
+
+  const frozen = Object.freeze(descriptors);
+  const result = Object.freeze({
+    descriptors: frozen,
+    fingerprint: canonicalJson(frozen),
+  });
+
+  BLOCKS_FINGERPRINT_CACHE.set(blocks, result);
+
+  return result;
+};
 
 const createManagedEditorAgent = (
   editor: Editor,
@@ -70,6 +128,49 @@ const createManagedEditorAgent = (
     let cachedDocument: EditorDocumentValue | null = null;
     let cachedPredicate: EditorVisibilityPredicate | null = null;
 
+    let proxyBlocks: Record<string, EditorBlockToolAdapter> | undefined;
+
+    if (config.blockFingerprint) {
+      const parsedDescriptors = JSON.parse(config.blockFingerprint) as Readonly<
+        Record<string, BlockDescriptorEntry>
+      >;
+      proxyBlocks = {};
+      for (const [blockType, descriptor] of Object.entries(parsedDescriptors)) {
+        const patch: EditorBlockToolAdapter['patch'] = descriptor.hasPatch
+          ? (currentNode, input, ctx) => {
+              const current = latestOptions?.blocks?.[blockType];
+
+              if (!current) return null;
+
+              return current.patch
+                ? current.patch(currentNode, input, ctx)
+                : current.build(input, ctx);
+            }
+          : undefined;
+        const adapter: EditorBlockToolAdapter = Object.freeze({
+          build: (input, ctx) => {
+            const current = latestOptions?.blocks?.[blockType];
+
+            if (!current) return null;
+
+            return current.build(input, ctx);
+          },
+          ...(descriptor.description !== undefined
+            ? { description: descriptor.description }
+            : {}),
+          inputSchema: descriptor.inputSchema,
+          ...(patch ? { patch } : {}),
+          read: (element, ctx) => {
+            const current = latestOptions?.blocks?.[blockType];
+
+            return current?.read ? current.read(element, ctx) : null;
+          },
+        });
+
+        proxyBlocks[blockType] = adapter;
+      }
+    }
+
     const innerOptions: EditorAgentOptions = {
       ...(config.access !== undefined ? { access: config.access } : {}),
       allow: (call, ctx) => {
@@ -82,6 +183,7 @@ const createManagedEditorAgent = (
           ? latestOptions.allowRemoteMediaUrl(url)
           : false,
       authorId: config.authorId,
+      ...(proxyBlocks !== undefined ? { blocks: proxyBlocks } : {}),
       ...(config.comments !== undefined ? { comments: config.comments } : {}),
       ...(config.debug !== undefined ? { debug: config.debug } : {}),
       ...(config.editorId !== undefined ? { editorId: config.editorId } : {}),
@@ -249,12 +351,14 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const hasOnTrace = options.onTrace !== undefined;
   const isAllowAllFilter = options.filter === 'allow-all';
+  const blockFingerprint = fingerprintBlockAdapters(options.blocks).fingerprint;
 
   const handle = React.useMemo(
     () =>
       createManagedEditorAgent(editor, {
         access,
         authorId,
+        blockFingerprint,
         comments,
         debug,
         editorId,
@@ -267,6 +371,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
     [
       access,
       authorId,
+      blockFingerprint,
       comments,
       debug,
       editor,

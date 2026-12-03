@@ -15,6 +15,8 @@ import type {
   EditorAgentPresence,
   EditorAgentPresenceState,
   EditorAgentTraceEvent,
+  EditorBlockToolAdapter,
+  EditorBlockToolSchema,
   EditorIdempotencyStore,
   EditorToolDefinition,
   EditorToolErrorCode,
@@ -131,6 +133,7 @@ export type SyncServerAgentOptions = Readonly<{
   allow?: EditorAgentOptions['allow'];
   allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];
   authorId: string;
+  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
   debug?: boolean;
   editorId?: string;
   expiresAt?: number;
@@ -175,7 +178,8 @@ export type SyncServerAgentRuntimeDeps = Readonly<{
   validateToolInput: (
     shortName: ShortToolName,
     input: Readonly<Record<string, unknown>>,
-    editorId?: string
+    editorId?: string,
+    blocks?: Readonly<Record<string, EditorBlockToolSchema>>
   ) => string | null;
 }>;
 
@@ -227,6 +231,7 @@ export const createSyncServerAgentInternal = (
   const leaseId = sanitizeLeaseId(options.editorId);
   const tools = deps.getEditorTools({
     access,
+    ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
     comments: false,
     debug: debugEnabled,
     ink: inkEnabled,
@@ -237,6 +242,7 @@ export const createSyncServerAgentInternal = (
       ? tools
       : deps.getEditorTools({
           access: 'suggest',
+          ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
           comments: false,
           debug: debugEnabled,
           ink: inkEnabled,
@@ -391,6 +397,7 @@ export const createSyncServerAgentInternal = (
           ? { allowRemoteMediaUrl: options.allowRemoteMediaUrl }
           : {}),
         authorId,
+        ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
         comments: false,
         debug: debugEnabled,
         ...(options.editorId !== undefined
@@ -671,7 +678,8 @@ export const createSyncServerAgentInternal = (
     ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     prefix,
     tools,
-    validateInput: deps.validateToolInput,
+    validateInput: (shortName, input, editorId) =>
+      deps.validateToolInput(shortName, input, editorId, options.blocks),
   });
 
   const agent: EditorAgent = Object.freeze({

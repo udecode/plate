@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-live-block",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-live-block.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add CSP-safe Live Blocks kit on json-render, collaborative CRDT state records, RSC static export, and unified sketch-to-block runtime",
+  "targets": [
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block-demo",
+      "files": ["apps/www/src/registry/examples/live-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sketch-to-block",
+      "files": [
+        "apps/www/src/registry/components/editor/sketch-to-block-engine.ts",
+        "apps/www/src/registry/components/editor/sketch-to-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-live-block-json-render-kit-7b92a100",
+      "kind": "new",
+      "summary": "Add `LiveBlockKit`, `BaseLiveBlockPlugin`, `LiveBlockElement`, `LiveBlockStatic`, `BaseLiveBlockKit`, `liveBlockToolSchema`, `liveBlockAgentAdapter`, `sanitizeLiveBlockSpec`, `applyLiveBlockSpecStreamLine`, and `migrateSketchBlockNode` for CSP-safe Generative UI Live Blocks rendered over copied shadcn primitives with Collaborative (`document`) vs Personal (`session`) CRDT state records, single-step undo, and zero-JS RSC static HTML export",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-live-block",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-live-block-2",
+      "kind": "behavior",
+      "summary": "Add an interactive Live Blocks demo with a pricing calculator, launch checklist, Collaborative vs Personal mode toggle, single-step undo, and offline RFC 6902 SpecStream AI streaming",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-block-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-live-block",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-live-block-3",
+      "kind": "behavior",
+      "summary": "Migrate generated sketch blocks onto `LiveBlockKit` (`liveBlock`) and `liveBlockDocStateSet`, removing the duplicate bespoke pricing and tracker renderer while keeping offline lasso compilation, BYOK support, and legacy `sketchBlock` migration via `migrateSketchBlockNode`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["sketch-to-block"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-live-block",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

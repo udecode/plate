@@ -961,7 +961,11 @@ export const BaseLockPlugin = definePlugin('lock', {
           const isHistoryReplay =
             commit.tags.includes('historic') || claimsHistoryReplay(commit);
 
-          if (change.empty && !isHistoryReplay) return;
+          const hasRecordChanges = commit.changed.hasAny('records');
+
+          if (change.empty && !isHistoryReplay && !hasRecordChanges) {
+            return;
+          }
 
           const blockingKeys = new Set<NodeKey>();
           const refuse = (message: string, key?: NodeKey | null): never => {
@@ -1266,6 +1270,58 @@ export const BaseLockPlugin = definePlugin('lock', {
               }
             }
           });
+
+          if (hasRecordChanges && valueContainsLocked(before)) {
+            const docDeltas = commit.changed
+              .records()
+              .filter(
+                (delta) =>
+                  delta.scope === 'document' &&
+                  delta.recordSet !== 'record-meta' &&
+                  delta.recordSet !== 'shared-state'
+              );
+
+            if (docDeltas.length > 0) {
+              const lockedElementIds = new Set<string>();
+              const collectLockedIds = (
+                nodes: readonly Descendant[],
+                ancestorLocked: boolean
+              ) => {
+                for (const node of nodes) {
+                  if (!ElementApi.isElement(node)) continue;
+                  const lockedHere = ancestorLocked || isOwnLockedElement(node);
+
+                  if (
+                    lockedHere &&
+                    typeof node.id === 'string' &&
+                    node.id.length > 0
+                  ) {
+                    lockedElementIds.add(node.id);
+                  }
+                  if (node.children.length > 0) {
+                    collectLockedIds(node.children, lockedHere);
+                  }
+                }
+              };
+
+              collectLockedIds(before.children, false);
+              if (before.roots) {
+                for (const [rootKey, rootNodes] of Object.entries(
+                  before.roots
+                )) {
+                  collectLockedIds(rootNodes, isBeforeRootLocked(rootKey));
+                }
+              }
+
+              for (const delta of docDeltas) {
+                if (lockedElementIds.has(delta.id)) {
+                  refuse(
+                    `Cannot modify record "${delta.id}" in "${delta.recordSet}" while block "${delta.id}" is locked.`
+                  );
+                }
+              }
+            }
+          }
         }
       )
     );

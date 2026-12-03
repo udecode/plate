@@ -1,9 +1,9 @@
 ---
 title: Plate Business
-description: Enforce self-hosted server security boundaries, run 38 must-fail security canaries, and gate PRs with plate verify CI.
+description: Enforce self-hosted server security boundaries, run 39 must-fail security canaries, and gate PRs with plate verify CI.
 ---
 
-Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 38 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
+Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 39 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
 
 - **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
 - **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
@@ -27,23 +27,23 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | --- | --- | --- | --- |
 | `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, WORM SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
 | `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | Zero-network `renderCompliancePdf` worker: irreversible AST redaction before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 38 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox,agent-workspace,mcp-apps`. | [Security Proof](/docs/business/security-proof) |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 39 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps`. | [Security Proof](/docs/business/security-proof) |
 
 ### Honest wire-redaction scope
 
 `SyncServerOptions.projectRead` isolates `access: 'read'` WebSocket peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports. Live `access: 'suggest'` peers sharing one canonical room receive canonical room state; use `kernel.createSubRoomConfig(...)` whenever counterparties require isolated live co-editing.
 
-## Five security boundaries proved by 38 must-fail canaries
+## Five security boundaries proved by 39 must-fail canaries
 
-`@plate-business/security-proof` ships 38 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
+`@plate-business/security-proof` ships 39 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
 
 - **Data redaction & ACLs:** Wire-level block, heading section, document tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
-- **AI agent sandboxing:** Deterministic propose-only grants, mutation budgets, skill/tool allowlists, MCP Apps CSP sandboxes, context-chip ACLs, zero-echo DLP, and child-agent non-escalation.
+- **AI agent, Live Blocks & MCP Apps sandboxing:** Deterministic propose-only grants, mutation budgets, skill/tool allowlists, Live Blocks admission and projection guards, MCP Apps CSP sandboxes, context-chip ACLs, zero-echo DLP, and child-agent non-escalation.
 - **Approvals & immutable audit:** Revision-pinned approvals, separation of duties, voting quorums, signed comparisons, ink review gates, and WORM SHA-256 audit chains.
 - **Safe imports, webhooks & Compliance PDF:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, and zero-network PDF/A exports.
 - **PR-blocking verification (`plate verify`):** Deterministic CI suites with positive/negative controls, shrunk counterexamples, and SARIF output for GitHub Code Scanning.
 
-### Complete 38-canary coverage table
+### Complete 39-canary coverage table
 
 | # | Canary ID | Security boundary proved |
 | --- | --- | --- |
@@ -85,6 +85,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | 36 | `agent-starter-trust-boundary` | Cross-tenant thread/artifact/sync isolation, server-derived questionnaire and WebMCP suggest-only enforcement, zero-echo prompt/attachment DLP across all surfaces, deploy topology allowlists, and tamper-evident WORM handoff seals. |
 | 37 | `agent-artifact-workspace-security` | Server section locks (edit, reorder, heading split, nested roots, rewind), non-escalatable Managed Policy permission caps, two-world byte-identical zero-oracle share redaction, and domain-separated WORM checkpoint and rollback receipts. |
 | 38 | `mcp-apps-security` | Organization no-loosening CSP allowlists and blocklists, template pinning, opaque iframe sandbox enforcement, server-side app-visibility and cross-server tool-call firewalling, safe link opening, Spotlighting on widget context updates, and signed WORM RPC audit receipts. |
+| 39 | `live-blocks-security` | Fail-closed server catalog, post-resolution URL and formula admission across main and nested roots, propose-only agent confinement, two-world byte-identical live block and record-meta redaction, and domain-separated WORM action receipts. |
 
 ## `plate verify` CI and GitHub Action
 
@@ -96,7 +97,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-secu
 
 Supported suites and outputs:
 
-- `--suite`: Comma-separated list from `editor`, `sync-security`, `ai-sandbox`, `agent-workspace`, `mcp-apps`, and `browser-ime` (defaults to `editor,sync-security,ai-sandbox`).
+- `--suite`: Comma-separated list from `editor`, `sync-security`, `ai-sandbox`, `agent-workspace`, `live-blocks`, `mcp-apps`, and `browser-ime` (defaults to `editor,sync-security,ai-sandbox`).
 - `--format`: `text`, `json`, or `sarif` (uploads directly to GitHub Code Scanning).
 - `--baseline <path>`, `--init-baseline`, `--update-baseline`: Pin known findings and block regressions on every PR.
 - `--seed <int>`, `--replay <file>`, `--emit-test <dir>`: Deterministically replay shrunk counterexamples and emit regression tests.

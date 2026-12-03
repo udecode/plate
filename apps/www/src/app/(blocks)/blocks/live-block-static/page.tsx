@@ -1,0 +1,69 @@
+import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+
+import {
+  createPricingLiveBlockSpec,
+  createTrackerLiveBlockSpec,
+  LIVE_BLOCK_TYPE,
+  liveBlockDocStateSet,
+} from '@/registry/components/editor/live-block-engine';
+import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
+
+export default function LiveBlockStaticProofPage() {
+  const pricing = createPricingLiveBlockSpec({
+    annualDiscountPct: 20,
+    billing: 'monthly',
+    seats: 5,
+    selectedTier: 'pro',
+  });
+  const tracker = createTrackerLiveBlockSpec();
+
+  const editor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ text: 'Zero-JS RSC Live Blocks proof' }],
+          id: 'rsc-intro',
+          type: 'paragraph',
+        },
+        {
+          children: [{ text: '' }],
+          id: 'rsc-pricing',
+          spec: pricing,
+          stateMode: 'document',
+          stateVersion: 1,
+          title: pricing.title ?? 'Pricing calculator',
+          type: LIVE_BLOCK_TYPE,
+        },
+        {
+          children: [{ text: '' }],
+          id: 'rsc-tracker',
+          spec: tracker,
+          stateMode: 'document',
+          stateVersion: 1,
+          title: tracker.title ?? 'Launch checklist',
+          type: LIVE_BLOCK_TYPE,
+        },
+      ],
+      records: {
+        [liveBlockDocStateSet.name]: {
+          'rsc-pricing': {
+            $v: 1,
+            '/billing': 'annual',
+            '/seats': 10,
+          },
+        },
+      },
+    },
+    plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+  });
+
+  return (
+    <main
+      className="mx-auto max-w-3xl space-y-4 p-6"
+      data-slot="live-block-static-proof"
+    >
+      <EditorStatic editor={editor} />
+    </main>
+  );
+}

@@ -1,0 +1,56 @@
+import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { renderStaticHtml } from 'platejs/static';
+
+import {
+  createPricingLiveBlockSpec,
+  LIVE_BLOCK_TYPE,
+  liveBlockDocStateSet,
+} from '@/registry/components/editor/live-block-engine';
+import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
+
+export async function GET() {
+  const pricing = createPricingLiveBlockSpec({
+    annualDiscountPct: 20,
+    billing: 'monthly',
+    seats: 5,
+    selectedTier: 'pro',
+  });
+  const editor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ text: 'Static Live Block HTML export' }],
+          id: 'static-intro',
+          type: 'paragraph',
+        },
+        {
+          children: [{ text: '' }],
+          id: 'static-pricing',
+          spec: pricing,
+          stateMode: 'document',
+          stateVersion: 1,
+          title: pricing.title ?? 'Pricing calculator',
+          type: LIVE_BLOCK_TYPE,
+        },
+      ],
+      records: {
+        [liveBlockDocStateSet.name]: {
+          'static-pricing': {
+            $v: 1,
+            '/billing': 'annual',
+            '/seats': 10,
+          },
+        },
+      },
+    },
+    plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+  });
+
+  const { data: html } = await renderStaticHtml(editor);
+
+  return new Response(html, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+    },
+  });
+}

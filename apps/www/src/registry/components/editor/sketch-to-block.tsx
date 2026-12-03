@@ -2,17 +2,12 @@
 
 import { cn } from 'cn';
 import {
-  WandSparklesIcon,
-  CheckIcon,
   LassoIcon,
-  MinusIcon,
   MousePointer2Icon,
   PenLineIcon,
-  PlusIcon,
-  LockIcon,
   SparklesIcon,
   SquareIcon,
-  Trash2Icon,
+  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { ElementApi } from 'platejs';
@@ -31,9 +26,7 @@ import {
   useBoardView,
 } from 'platejs/board/react';
 import {
-  EditorElement,
   type EditorElementProps,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -58,33 +51,23 @@ import {
   BoardTextElement,
 } from '@/registry/components/editor/board';
 import { BOARD_COLORS } from '@/registry/components/editor/board-styles';
+import { LiveBlockKit } from '@/registry/components/editor/live-block';
 import {
-  BaseSketchBlockPlugin,
+  LIVE_BLOCK_TYPE,
+  type LiveBlockSpec,
+} from '@/registry/components/editor/live-block-engine';
+import {
   classifyLassoSelection,
   compileSketchToSpec,
   createLassoAround,
   findShapesInLasso,
-  formatSketchPrice,
   insertSketchBlockIntoDocument,
-  nextSketchTrackerStatus,
   readBoardSketchShapes,
-  removeSketchBlockFromDocument,
   requestByokSketchSpec,
-  SKETCH_BLOCK_TYPE,
-  type SketchBlockSpec,
   type SketchBoardPresetId,
   type SketchBoardShape,
   type SketchBounds,
   type SketchByokConfig,
-  type SketchPricingSpec,
-  sketchPricingTotal,
-  sketchTierMonthly,
-  type SketchTrackerSpec,
-  type SketchTrackerStatus,
-  sketchTrackerProgress,
-  sketchTrackerStatusLabel,
-  updateSketchBlockSpec,
-  validateSketchBlockSpec,
 } from '@/registry/components/editor/sketch-to-block-engine';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 
@@ -770,7 +753,7 @@ export function SketchBoardElement(
     current.read
       .value()
       .children.some(
-        (node) => ElementApi.isElement(node) && node.type === SKETCH_BLOCK_TYPE
+        (node) => ElementApi.isElement(node) && node.type === LIVE_BLOCK_TYPE
       )
   );
 
@@ -817,7 +800,7 @@ export function SketchBoardElement(
     });
 
     const started = performance.now();
-    let spec: SketchBlockSpec = compileSketchToSpec(selection.shapes, preset);
+    let spec: LiveBlockSpec = compileSketchToSpec(selection.shapes, preset);
 
     if (byok.enabled && byok.apiKey) {
       try {
@@ -846,7 +829,7 @@ export function SketchBoardElement(
 
     requestAnimationFrame(() => {
       document
-        .querySelector(`[data-sketch-block-id="${id}"]`)
+        .querySelector(`[data-live-block-id="${id}"]`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   };
@@ -912,446 +895,9 @@ export function SketchBoardElement(
   );
 }
 
-const STATUS_STYLES: Readonly<Record<SketchTrackerStatus, string>> = {
-  blocked:
-    'bg-rose-500/12 text-rose-700 ring-rose-500/25 dark:text-rose-300 [&>i]:bg-rose-500',
-  done: 'bg-emerald-500/12 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300 [&>i]:bg-emerald-500',
-  in_progress:
-    'bg-amber-500/14 text-amber-700 ring-amber-500/30 dark:text-amber-300 [&>i]:bg-amber-500',
-  todo: 'bg-slate-500/10 text-slate-700 ring-slate-500/20 dark:text-slate-300 [&>i]:bg-slate-400',
-};
-
-const GRID_COLUMNS = ['grid-cols-1', 'grid-cols-2', 'grid-cols-3'];
-
-function PricingBody({
-  disabled,
-  spec,
-  onChange,
-}: {
-  disabled: boolean;
-  spec: SketchPricingSpec;
-  onChange: (updater: (spec: SketchPricingSpec) => SketchPricingSpec) => void;
-}) {
-  const { period, tier: selected, total } = sketchPricingTotal(spec);
-
-  return (
-    <div className="space-y-3 p-3 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          Per seat, billed {spec.billing === 'yearly' ? 'yearly' : 'monthly'}
-        </p>
-        <div className="flex items-center gap-2">
-          {spec.annualDiscountPercent > 0 && (
-            <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              Save {spec.annualDiscountPercent}%
-            </span>
-          )}
-          <div
-            className="inline-flex rounded-full border bg-muted/60 p-0.5"
-            data-slot="pricing-billing-toggle"
-            role="group"
-            aria-label="Billing period"
-          >
-            {(['monthly', 'yearly'] as const).map((billing) => (
-              <button
-                key={billing}
-                aria-pressed={spec.billing === billing}
-                className="h-6 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors disabled:opacity-60 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
-                data-billing={billing}
-                disabled={disabled}
-                type="button"
-                onClick={() => onChange((current) => ({ ...current, billing }))}
-              >
-                {billing === 'monthly' ? 'Monthly' : 'Yearly'}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div
-        className={cn(
-          'grid gap-2 sm:gap-3',
-          GRID_COLUMNS[Math.min(spec.tiers.length, 3) - 1]
-        )}
-      >
-        {spec.tiers.map((tier) => {
-          const isSelected = tier.id === selected.id;
-          const price = sketchTierMonthly(spec, tier);
-
-          return (
-            <button
-              key={tier.id}
-              aria-pressed={isSelected}
-              className={cn(
-                'group relative flex min-w-0 flex-col rounded-lg border bg-background p-2.5 text-start transition-[border-color,box-shadow,transform] hover:-translate-y-px hover:shadow-sm disabled:pointer-events-none sm:p-3',
-                tier.highlighted &&
-                  'border-violet-500/60 bg-violet-500/4 ring-1 ring-violet-500/30',
-                isSelected &&
-                  'border-violet-600 ring-2 ring-violet-600/70 dark:border-violet-400 dark:ring-violet-400/60'
-              )}
-              data-selected={isSelected || undefined}
-              data-slot="pricing-tier"
-              disabled={disabled}
-              type="button"
-              onClick={() =>
-                onChange((current) => ({ ...current, selectedTierId: tier.id }))
-              }
-            >
-              <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold">
-                  {tier.name}
-                </span>
-                {tier.badge && (
-                  <span className="hidden shrink-0 rounded-full bg-violet-600 px-1.5 py-px text-xs font-semibold text-white @md:inline dark:bg-violet-500">
-                    {tier.badge}
-                  </span>
-                )}
-              </span>
-              <span className="mt-1.5 flex items-baseline gap-0.5">
-                <span className="text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
-                  {formatSketchPrice(price)}
-                </span>
-                <span className="text-xs text-muted-foreground">/mo</span>
-              </span>
-              <span className="h-4 text-xs text-muted-foreground tabular-nums">
-                {spec.billing === 'yearly' && tier.monthlyPrice > price ? (
-                  <s>{formatSketchPrice(tier.monthlyPrice)}</s>
-                ) : (
-                  <span className="line-clamp-1">{tier.tagline}</span>
-                )}
-              </span>
-              <span className="mt-2 flex flex-col gap-1 border-t pt-2">
-                {tier.features.map((feature) => (
-                  <span
-                    key={feature}
-                    className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground sm:text-xs"
-                  >
-                    <CheckIcon className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
-                    <span className="truncate">{feature}</span>
-                  </span>
-                ))}
-              </span>
-              <span
-                className={cn(
-                  'mt-2.5 truncate rounded-md border px-2 py-1 text-center text-xs font-medium sm:text-xs',
-                  tier.highlighted
-                    ? 'border-transparent bg-violet-600 text-white dark:bg-violet-500'
-                    : 'bg-muted/40'
-                )}
-              >
-                {tier.ctaLabel}
-              </span>
-              {isSelected && (
-                <span className="absolute -top-2 -right-1.5 flex size-4 items-center justify-center rounded-full bg-violet-600 text-white shadow-sm dark:bg-violet-500">
-                  <CheckIcon className="size-2.5" />
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div
-        className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5"
-        data-slot="pricing-summary"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex items-center rounded-full border bg-background">
-            <Button
-              aria-label="Remove a seat"
-              className="size-6 rounded-full"
-              data-slot="pricing-seats-dec"
-              disabled={disabled || spec.seats <= 1}
-              size="icon-xs"
-              type="button"
-              variant="ghost"
-              onClick={() =>
-                onChange((current) => ({
-                  ...current,
-                  seats: current.seats - 1,
-                }))
-              }
-            >
-              <MinusIcon />
-            </Button>
-            <span className="w-5 text-center text-xs font-semibold tabular-nums">
-              {spec.seats}
-            </span>
-            <Button
-              aria-label="Add a seat"
-              className="size-6 rounded-full"
-              data-slot="pricing-seats-inc"
-              disabled={disabled}
-              size="icon-xs"
-              type="button"
-              variant="ghost"
-              onClick={() =>
-                onChange((current) => ({
-                  ...current,
-                  seats: current.seats + 1,
-                }))
-              }
-            >
-              <PlusIcon />
-            </Button>
-          </div>
-          <span className="truncate text-xs text-muted-foreground">
-            seat{spec.seats === 1 ? '' : 's'}
-          </span>
-        </div>
-        <span
-          aria-live="polite"
-          className="truncate text-xs font-medium tabular-nums"
-          data-slot="pricing-total"
-        >
-          {selected.name} · {spec.seats} seat{spec.seats === 1 ? '' : 's'} ·{' '}
-          <span className="font-semibold">
-            {formatSketchPrice(total)}/{period}
-          </span>
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function TrackerBody({
-  disabled,
-  spec,
-  onChange,
-}: {
-  disabled: boolean;
-  spec: SketchTrackerSpec;
-  onChange: (updater: (spec: SketchTrackerSpec) => SketchTrackerSpec) => void;
-}) {
-  const progress = sketchTrackerProgress(spec);
-  const visible = spec.items.filter((item) =>
-    spec.filter === 'all'
-      ? true
-      : spec.filter === 'done'
-        ? item.status === 'done'
-        : item.status !== 'done'
-  );
-
-  return (
-    <div className="space-y-3 p-3 sm:p-4">
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="text-xs font-medium tabular-nums"
-            data-slot="tracker-progress"
-          >
-            {progress.done} / {progress.total} shipped ·{' '}
-            <span className="text-emerald-700 dark:text-emerald-300">
-              {progress.percent}%
-            </span>
-          </span>
-          <div
-            aria-label="Filter tasks"
-            className="inline-flex rounded-full border bg-muted/60 p-0.5"
-            role="group"
-          >
-            {(['all', 'active', 'done'] as const).map((filter) => (
-              <button
-                key={filter}
-                aria-pressed={spec.filter === filter}
-                className="h-6 rounded-full px-2.5 text-xs font-medium text-muted-foreground capitalize transition-colors disabled:opacity-60 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
-                disabled={disabled}
-                type="button"
-                onClick={() => onChange((current) => ({ ...current, filter }))}
-              >
-                {filter}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-emerald-500 transition-[width] duration-500 ease-out"
-            style={{ width: `${progress.percent}%` }}
-          />
-        </div>
-      </div>
-
-      <ul className="divide-y rounded-lg border bg-background">
-        {visible.map((item) => (
-          <li
-            key={item.id}
-            className="flex items-center gap-2 px-2.5 py-2"
-            data-status={item.status}
-          >
-            <span className="min-w-0 flex-1">
-              <span
-                className={cn(
-                  'block truncate text-sm font-medium',
-                  item.status === 'done' &&
-                    'text-muted-foreground line-through decoration-muted-foreground/50'
-                )}
-              >
-                {item.title}
-              </span>
-              <span className="block truncate text-xs text-muted-foreground">
-                {item.owner}
-                {item.eta ? ` · ${item.eta}` : ''}
-              </span>
-            </span>
-            <button
-              aria-label={`${item.title}: ${sketchTrackerStatusLabel(item.status)}. Change status`}
-              className={cn(
-                'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium ring-1 transition-colors ring-inset disabled:opacity-70',
-                STATUS_STYLES[item.status]
-              )}
-              data-slot="tracker-status"
-              disabled={disabled}
-              type="button"
-              onClick={() =>
-                onChange((current) => ({
-                  ...current,
-                  items: current.items.map((entry) =>
-                    entry.id === item.id
-                      ? {
-                          ...entry,
-                          status: nextSketchTrackerStatus(entry.status),
-                        }
-                      : entry
-                  ),
-                }))
-              }
-            >
-              <i className="size-1.5 rounded-full" />
-              {sketchTrackerStatusLabel(item.status)}
-            </button>
-          </li>
-        ))}
-        {visible.length === 0 && (
-          <li className="px-2.5 py-3 text-center text-xs text-muted-foreground">
-            Nothing here yet
-          </li>
-        )}
-      </ul>
-    </div>
-  );
-}
-
 /**
- * Live block generated from a sketch. It renders only a validated spec, and
- * every control writes the spec back to the document as one undoable step.
- */
-export function SketchBlockElement(
-  props: EditorElementProps<typeof SketchBlockPlugin>
-) {
-  const editor = useEditor();
-  const readOnly = useEditorReadOnly();
-  const raw = props.element.spec;
-  const spec = React.useMemo(() => validateSketchBlockSpec(raw), [raw]);
-  const blockId = typeof props.element.id === 'string' ? props.element.id : '';
-  const disabled = readOnly || !blockId;
-  const change = (updater: (spec: SketchBlockSpec) => SketchBlockSpec) => {
-    if (blockId) updateSketchBlockSpec(editor, blockId, updater);
-  };
-
-  return (
-    <EditorElement {...props} className="my-3">
-      <div
-        className="rounded-xl border bg-card text-card-foreground shadow-xs select-none [animation-duration:300ms] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
-        contentEditable={false}
-        data-sketch-block-id={blockId}
-        data-sketch-kind={spec?.kind}
-        data-slot="sketch-live-block"
-      >
-        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold tracking-tight">
-              {spec?.title ?? 'Sketch block'}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              <span className="relative flex size-1.5">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-60" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
-              </span>
-              Live block
-            </span>
-            {spec?.subtitle && (
-              <span className="hidden truncate text-xs text-muted-foreground @lg:inline">
-                {spec.subtitle}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  className="inline-flex h-6 items-center gap-1 rounded-full px-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                  data-slot="sketch-csp-badge"
-                  type="button"
-                >
-                  <LockIcon className="size-3" />
-                  CSP-safe
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 p-3 text-xs">
-                <p className="font-medium">Schema-validated rendering</p>
-                <p className="mt-1 text-muted-foreground">
-                  This block renders a closed spec stored in the document. Every
-                  field is allowlisted, stripped of markup and clamped first: no
-                  eval, no raw HTML, even for AI replies.
-                </p>
-              </PopoverContent>
-            </Popover>
-            <Button
-              aria-label="Remove live block"
-              className="size-6 rounded-full text-muted-foreground"
-              data-slot="sketch-remove"
-              disabled={disabled}
-              size="icon-xs"
-              type="button"
-              variant="ghost"
-              onClick={() => removeSketchBlockFromDocument(editor, blockId)}
-            >
-              <Trash2Icon />
-            </Button>
-          </div>
-        </div>
-
-        {spec?.kind === 'pricing' && (
-          <PricingBody
-            disabled={disabled}
-            spec={spec}
-            onChange={(updater) =>
-              change((current) =>
-                current.kind === 'pricing' ? updater(current) : current
-              )
-            }
-          />
-        )}
-        {spec?.kind === 'tracker' && (
-          <TrackerBody
-            disabled={disabled}
-            spec={spec}
-            onChange={(updater) =>
-              change((current) =>
-                current.kind === 'tracker' ? updater(current) : current
-              )
-            }
-          />
-        )}
-        {!spec && (
-          <p className="p-4 text-sm text-muted-foreground">
-            This block’s spec did not validate, so nothing renders.
-          </p>
-        )}
-      </div>
-      {props.children}
-    </EditorElement>
-  );
-}
-
-/** React descriptor of the generated live block. */
-export const SketchBlockPlugin = toReactPlugin(BaseSketchBlockPlugin);
-
-/**
- * Board with the lasso sketch surface and every board shape, plus the live
- * block it generates below.
+ * Board with the lasso sketch surface and every board shape, plus the
+ * interactive `LiveBlockKit` it compiles sketches into.
  */
 export const SketchToBlockKit = [
   BoardPlugin.configure({ component: SketchBoardElement }),
@@ -1361,5 +907,5 @@ export const SketchToBlockKit = [
   BoardArrowPlugin.configure({ component: BoardArrowElement }),
   BoardFramePlugin.configure({ component: BoardFrameElement }),
   BoardStrokePlugin.configure({ component: BoardStrokeElement }),
-  SketchBlockPlugin.configure({ component: SketchBlockElement }),
+  ...LiveBlockKit,
 ];

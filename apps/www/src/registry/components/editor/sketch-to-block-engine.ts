@@ -1,72 +1,29 @@
 import {
-  definePlugin,
   type Editor,
   type EditorDocumentValue,
   ElementApi,
   NodeApi,
   type NodeKey,
-  property,
 } from 'platejs';
 import { BaseBoardPlugin, type BoardPlace } from 'platejs/board';
+
+import {
+  createPricingLiveBlockSpec,
+  createTrackerLiveBlockSpec,
+  LIVE_BLOCK_TYPE,
+  type LiveBlockSpec,
+  liveBlockDocStateSet,
+  migrateSketchBlockNode,
+  type PricingTierSeed,
+  sanitizeLiveBlockSpec,
+  type TrackerItemSeed,
+} from '@/registry/components/editor/live-block-engine';
 
 /** Seeded sketch the demo board opens on. */
 export type SketchBoardPresetId = 'pricing' | 'tracker';
 
-/** One plan of a generated pricing block. */
-export type SketchPricingTier = Readonly<{
-  badge?: string;
-  ctaLabel: string;
-  features: readonly string[];
-  highlighted?: boolean;
-  id: string;
-  monthlyPrice: number;
-  name: string;
-  tagline: string;
-  yearlyMonthlyPrice: number;
-}>;
-
-/** Live pricing table compiled from sketched boxes. */
-export type SketchPricingSpec = Readonly<{
-  annualDiscountPercent: number;
-  billing: 'monthly' | 'yearly';
-  kind: 'pricing';
-  seats: number;
-  selectedTierId: string;
-  sourcePreset?: SketchBoardPresetId;
-  sourceShapeCount: number;
-  subtitle: string;
-  tiers: readonly SketchPricingTier[];
-  title: string;
-}>;
-
 /** Workflow state of one tracker row. */
 export type SketchTrackerStatus = 'blocked' | 'done' | 'in_progress' | 'todo';
-
-/** One row of a generated status tracker. */
-export type SketchTrackerItem = Readonly<{
-  eta: string;
-  id: string;
-  owner: string;
-  status: SketchTrackerStatus;
-  title: string;
-}>;
-
-/** Live status tracker compiled from sketched cards. */
-export type SketchTrackerSpec = Readonly<{
-  filter: 'active' | 'all' | 'done';
-  items: readonly SketchTrackerItem[];
-  kind: 'tracker';
-  sourcePreset?: SketchBoardPresetId;
-  sourceShapeCount: number;
-  subtitle: string;
-  title: string;
-}>;
-
-/**
- * Closed spec a `sketchBlock` stores. Rendering reads only these fields, so a
- * stored or AI-written spec never runs code or injects markup.
- */
-export type SketchBlockSpec = SketchPricingSpec | SketchTrackerSpec;
 
 /** A board shape as the sketch compiler reads it, in board coordinates. */
 export type SketchBoardShape = Readonly<{
@@ -99,9 +56,6 @@ export type SketchLassoSelection = Readonly<{
   summary: string;
 }>;
 
-/** Element type of the generated live block. */
-export const SKETCH_BLOCK_TYPE = 'sketchBlock';
-
 /** Block id of the embedded sketch board. */
 export const SKETCH_BOARD_ID = 'sketch-board';
 
@@ -119,22 +73,7 @@ const MAX_TIERS = 6;
 const MAX_ITEMS = 12;
 const MAX_FEATURES = 5;
 const MAX_PRICE = 100_000;
-const MAX_SEATS = 999;
 const DEFAULT_DISCOUNT = 20;
-
-const TRACKER_STATUSES: readonly SketchTrackerStatus[] = [
-  'todo',
-  'in_progress',
-  'done',
-  'blocked',
-];
-
-const TRACKER_STATUS_LABELS: Readonly<Record<SketchTrackerStatus, string>> = {
-  blocked: 'Blocked',
-  done: 'Done',
-  in_progress: 'In Progress',
-  todo: 'Todo',
-};
 
 const DEFAULT_TIERS: ReadonlyArray<
   Readonly<{
@@ -251,13 +190,6 @@ const sanitizeId = (value: unknown, fallback: string) => {
   return id || fallback;
 };
 
-const readNumber = (value: unknown): number | null => {
-  const parsed =
-    typeof value === 'string' ? Number(value.replace(/[$,\s]/g, '')) : value;
-
-  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : null;
-};
-
 const uniqueIds = <T extends Readonly<{ id: string }>>(
   entries: readonly T[]
 ): T[] => {
@@ -272,296 +204,6 @@ const uniqueIds = <T extends Readonly<{ id: string }>>(
     return id === entry.id ? entry : { ...entry, id };
   });
 };
-
-const yearlyOf = (monthly: number, discountPercent: number) =>
-  Math.round(monthly * (1 - discountPercent / 100));
-
-const validateTier = (
-  raw: unknown,
-  index: number,
-  discountPercent: number
-): SketchPricingTier | null => {
-  if (!isRecord(raw)) return null;
-
-  const name = sanitizeSketchText(raw.name, 32);
-  const monthly = readNumber(raw.monthlyPrice);
-
-  if (!name || monthly === null) return null;
-
-  const monthlyPrice = Math.round(clamp(monthly, 0, MAX_PRICE));
-  const yearly = readNumber(raw.yearlyMonthlyPrice);
-  const features = Array.isArray(raw.features)
-    ? raw.features
-        .map((feature) => sanitizeSketchText(feature, 48))
-        .filter(Boolean)
-        .slice(0, MAX_FEATURES)
-    : [];
-  const badge = sanitizeSketchText(raw.badge, 20);
-
-  return {
-    ...(badge ? { badge } : {}),
-    ctaLabel: sanitizeSketchText(raw.ctaLabel, 24) || `Get ${name}`,
-    features,
-    ...(raw.highlighted === true ? { highlighted: true } : {}),
-    id: sanitizeId(raw.id, `tier-${index + 1}`),
-    monthlyPrice,
-    name,
-    tagline: sanitizeSketchText(raw.tagline, 48),
-    yearlyMonthlyPrice:
-      yearly === null
-        ? yearlyOf(monthlyPrice, discountPercent)
-        : Math.round(clamp(yearly, 0, monthlyPrice)),
-  };
-};
-
-const validateItem = (
-  raw: unknown,
-  index: number
-): SketchTrackerItem | null => {
-  if (!isRecord(raw)) return null;
-
-  const title = sanitizeSketchText(raw.title, 60);
-
-  if (!title) return null;
-
-  const status = TRACKER_STATUSES.find((value) => value === raw.status);
-
-  return {
-    eta: sanitizeSketchText(raw.eta, 16),
-    id: sanitizeId(raw.id, `item-${index + 1}`),
-    owner: sanitizeSketchText(raw.owner, 24),
-    status: status ?? 'todo',
-    title,
-  };
-};
-
-const validatePreset = (value: unknown) => {
-  const sourcePreset = (['pricing', 'tracker'] as const).find(
-    (preset) => preset === value
-  );
-
-  return sourcePreset ? { sourcePreset } : {};
-};
-
-/**
- * Parse a stored or AI-written spec. Accepts an object or its JSON text, keeps
- * only allowlisted fields, strips markup, clamps numbers and list lengths, and
- * returns null for anything that is not a usable pricing or tracker spec.
- */
-export const validateSketchBlockSpec = (
-  raw: unknown
-): SketchBlockSpec | null => {
-  let value = raw;
-
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  if (!isRecord(value)) return null;
-
-  const sourceShapeCount = Math.round(
-    clamp(readNumber(value.sourceShapeCount) ?? 0, 0, 999)
-  );
-
-  if (value.kind === 'pricing') {
-    if (!Array.isArray(value.tiers)) return null;
-
-    const annualDiscountPercent = Math.round(
-      clamp(readNumber(value.annualDiscountPercent) ?? DEFAULT_DISCOUNT, 0, 90)
-    );
-    const tiers = uniqueIds(
-      value.tiers
-        .slice(0, MAX_TIERS)
-        .map((tier, index) => validateTier(tier, index, annualDiscountPercent))
-        .filter((tier): tier is SketchPricingTier => tier !== null)
-    );
-
-    if (tiers.length === 0) return null;
-
-    const selected =
-      tiers.find((tier) => tier.id === value.selectedTierId) ??
-      tiers.find((tier) => tier.highlighted) ??
-      tiers[0];
-
-    return {
-      annualDiscountPercent,
-      billing: value.billing === 'yearly' ? 'yearly' : 'monthly',
-      kind: 'pricing',
-      seats: Math.round(clamp(readNumber(value.seats) ?? 1, 1, MAX_SEATS)),
-      selectedTierId: selected.id,
-      ...validatePreset(value.sourcePreset),
-      sourceShapeCount,
-      subtitle: sanitizeSketchText(value.subtitle, 80),
-      tiers,
-      title: sanitizeSketchText(value.title, 48) || 'Pricing',
-    };
-  }
-
-  if (value.kind === 'tracker') {
-    if (!Array.isArray(value.items)) return null;
-
-    const items = uniqueIds(
-      value.items
-        .slice(0, MAX_ITEMS)
-        .map(validateItem)
-        .filter((item): item is SketchTrackerItem => item !== null)
-    );
-
-    if (items.length === 0) return null;
-
-    return {
-      filter:
-        value.filter === 'active' || value.filter === 'done'
-          ? value.filter
-          : 'all',
-      items,
-      kind: 'tracker',
-      ...validatePreset(value.sourcePreset),
-      sourceShapeCount,
-      subtitle: sanitizeSketchText(value.subtitle, 80),
-      title: sanitizeSketchText(value.title, 48) || 'Tracker',
-    };
-  }
-
-  return null;
-};
-
-/** Format whole dollars with thousands separators, such as `$4,284`. */
-export const formatSketchPrice = (value: number) =>
-  `$${Math.round(value).toLocaleString('en-US')}`;
-
-/** Per-seat monthly price of `tier` under the spec's billing period. */
-export const sketchTierMonthly = (
-  spec: SketchPricingSpec,
-  tier: SketchPricingTier
-) => (spec.billing === 'yearly' ? tier.yearlyMonthlyPrice : tier.monthlyPrice);
-
-/**
- * Selected plan and total for the spec's seats: a monthly total, or a yearly
- * total billed once a year.
- */
-export const sketchPricingTotal = (spec: SketchPricingSpec) => {
-  const tier =
-    spec.tiers.find((entry) => entry.id === spec.selectedTierId) ??
-    spec.tiers[0];
-  const perMonth = sketchTierMonthly(spec, tier) * spec.seats;
-
-  return {
-    period: spec.billing === 'yearly' ? 'yr' : 'mo',
-    tier,
-    total: spec.billing === 'yearly' ? perMonth * 12 : perMonth,
-  } as const;
-};
-
-/** Shipped count and percent of a tracker spec. */
-export const sketchTrackerProgress = (spec: SketchTrackerSpec) => {
-  const done = spec.items.filter((item) => item.status === 'done').length;
-
-  return {
-    done,
-    percent:
-      spec.items.length === 0
-        ? 0
-        : Math.round((done / spec.items.length) * 100),
-    total: spec.items.length,
-  };
-};
-
-/** Status after `status` in the tracker's click cycle. */
-export const nextSketchTrackerStatus = (
-  status: SketchTrackerStatus
-): SketchTrackerStatus =>
-  TRACKER_STATUSES[
-    (TRACKER_STATUSES.indexOf(status) + 1) % TRACKER_STATUSES.length
-  ];
-
-/** Display label of a tracker status. */
-export const sketchTrackerStatusLabel = (status: SketchTrackerStatus) =>
-  TRACKER_STATUS_LABELS[status];
-
-const pricingMarkdown = (spec: SketchPricingSpec) => {
-  const header = `| Plan | ${spec.billing === 'yearly' ? 'Yearly (per mo)' : 'Monthly'} | Features |`;
-  const rows = spec.tiers.map((tier) => {
-    const price = `${formatSketchPrice(sketchTierMonthly(spec, tier))}/mo`;
-    const name = tier.highlighted ? `**${tier.name}**` : tier.name;
-
-    return `| ${name} | ${price} | ${tier.features.join(', ')} |`;
-  });
-
-  return [`**${spec.title}**`, '', header, '| --- | --- | --- |', ...rows].join(
-    '\n'
-  );
-};
-
-const trackerMarkdown = (spec: SketchTrackerSpec) =>
-  [
-    `**${spec.title}**`,
-    '',
-    ...spec.items.map(
-      (item) =>
-        `- [${item.status === 'done' ? 'x' : ' '}] ${item.title} · ${item.owner} · ${sketchTrackerStatusLabel(item.status)}${item.eta ? ` · ${item.eta}` : ''}`
-    ),
-  ].join('\n');
-
-/** Markdown of a spec: a pricing table or a task checklist. */
-export const sketchSpecToMarkdown = (spec: SketchBlockSpec) =>
-  spec.kind === 'pricing' ? pricingMarkdown(spec) : trackerMarkdown(spec);
-
-/** Plain text of a spec, one plan or task per line. */
-export const sketchSpecToPlainText = (spec: SketchBlockSpec) =>
-  spec.kind === 'pricing'
-    ? [
-        spec.title,
-        ...spec.tiers.map(
-          (tier) =>
-            `${tier.name}: ${formatSketchPrice(sketchTierMonthly(spec, tier))}/mo${tier.features.length > 0 ? ` (${tier.features.join(', ')})` : ''}`
-        ),
-      ].join('\n')
-    : [
-        spec.title,
-        ...spec.items.map(
-          (item) =>
-            `[${item.status === 'done' ? 'x' : ' '}] ${item.title} · ${item.owner} · ${sketchTrackerStatusLabel(item.status)}`
-        ),
-      ].join('\n');
-
-/**
- * Void block that stores a validated `SketchBlockSpec` as JSON text in `spec`.
- * Markdown and plain text export the live state, so copy and export stay clean.
- */
-export const BaseSketchBlockPlugin = definePlugin(SKETCH_BLOCK_TYPE, {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      markdown: {
-        encode: ({ node }) => {
-          const spec = validateSketchBlockSpec(node.spec);
-
-          return {
-            type: 'html',
-            value: spec ? sketchSpecToMarkdown(spec) : '',
-          };
-        },
-      },
-      plainText: {
-        encode: ({ node }) => {
-          const spec = validateSketchBlockSpec(node.spec);
-
-          return spec ? sketchSpecToPlainText(spec) : '';
-        },
-      },
-    }),
-  schema: {
-    element: {
-      properties: {
-        spec: property.string({ default: '' }),
-      },
-      void: 'block',
-    },
-  },
-});
 
 const paragraph = (text: string) => ({
   children: [{ text }],
@@ -1029,13 +671,10 @@ const isHighlighted = (shape: SketchBoardShape) =>
   (shape.fill !== 'none' && shape.fill !== '' && shape.type === 'boardGeo') ||
   shape.strokeColor === 'violet';
 
-const compilePricing = (
-  shapes: readonly SketchBoardShape[],
-  preset: SketchBoardPresetId | undefined
-): SketchPricingSpec => {
+const compilePricing = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
   const toggle = shapes.find(isToggleShape);
   const discountMatch = toggle?.text.match(/(\d{1,2})\s*%/);
-  const annualDiscountPercent = discountMatch
+  const annualDiscountPct = discountMatch
     ? clamp(Number(discountMatch[1]), 0, 90)
     : DEFAULT_DISCOUNT;
   const cards = shapes
@@ -1045,69 +684,57 @@ const compilePricing = (
   const sources = cards.length > 0 ? cards : [null, null, null];
   const ladder = sources.length === 2 ? [0, 1] : sources.map((_, i) => i);
   const anyHighlighted = cards.some(isHighlighted);
-  const tiers = sources.map((card, index): SketchPricingTier => {
-    const fallback = DEFAULT_TIERS[ladder[index]] ?? DEFAULT_TIERS[0];
-    const lines = card?.lines ?? [];
-    const priceLine = lines.find((line) => PRICE_PATTERN.test(line));
-    const priceMatch = priceLine?.match(PRICE_PATTERN);
-    const nameLine = lines.find(
-      (line) => line !== priceLine && !TOGGLE_PATTERN.test(line)
-    );
-    const name =
-      sanitizeSketchText(nameLine?.replace(/[★*]/g, ''), 32) || fallback.name;
-    const sketchedFeatures = lines
-      .filter((line) => line !== priceLine && line !== nameLine)
-      .map((line) => sanitizeSketchText(line, 48))
-      .filter(Boolean);
-    const monthlyPrice = priceMatch
-      ? Math.round(
-          clamp(Number(priceMatch[1].replace(/,/g, '')) || 0, 0, MAX_PRICE)
-        )
-      : fallback.price;
-    const highlighted = anyHighlighted
-      ? Boolean(card && isHighlighted(card))
-      : sources.length >= 3 && index === Math.floor((sources.length - 1) / 2);
-    const isLast = index === sources.length - 1 && sources.length >= 3;
+  const tiers = uniqueIds(
+    sources.map((card, index): PricingTierSeed => {
+      const fallback = DEFAULT_TIERS[ladder[index]] ?? DEFAULT_TIERS[0];
+      const lines = card?.lines ?? [];
+      const priceLine = lines.find((line) => PRICE_PATTERN.test(line));
+      const priceMatch = priceLine?.match(PRICE_PATTERN);
+      const nameLine = lines.find(
+        (line) => line !== priceLine && !TOGGLE_PATTERN.test(line)
+      );
+      const name =
+        sanitizeSketchText(nameLine?.replace(/[★*]/g, ''), 32) || fallback.name;
+      const sketchedFeatures = lines
+        .filter((line) => line !== priceLine && line !== nameLine)
+        .map((line) => sanitizeSketchText(line, 48))
+        .filter(Boolean);
+      const monthlyPrice = priceMatch
+        ? Math.round(
+            clamp(Number(priceMatch[1].replace(/,/g, '')) || 0, 0, MAX_PRICE)
+          )
+        : fallback.price;
+      const highlighted = anyHighlighted
+        ? Boolean(card && isHighlighted(card))
+        : sources.length >= 3 && index === Math.floor((sources.length - 1) / 2);
 
-    return {
-      ...(highlighted ? { badge: 'Popular', highlighted: true } : {}),
-      ctaLabel:
-        monthlyPrice === 0
-          ? 'Start free'
-          : isLast
-            ? 'Talk to sales'
-            : `Get ${name}`,
-      features: (sketchedFeatures.length > 0
-        ? sketchedFeatures
-        : fallback.features
-      ).slice(0, MAX_FEATURES),
-      id: sanitizeId(name, `tier-${index + 1}`),
-      monthlyPrice,
-      name,
-      tagline: monthlyPrice === 0 ? 'Free forever' : fallback.tagline,
-      yearlyMonthlyPrice: yearlyOf(monthlyPrice, annualDiscountPercent),
-    };
-  });
-  const unique = uniqueIds(tiers);
+      return {
+        description: monthlyPrice === 0 ? 'Free forever' : fallback.tagline,
+        features: (sketchedFeatures.length > 0
+          ? sketchedFeatures
+          : fallback.features
+        ).slice(0, MAX_FEATURES),
+        ...(highlighted ? { highlighted: true } : {}),
+        id: sanitizeId(name, `tier-${index + 1}`),
+        monthlyPrice,
+        name,
+      };
+    })
+  );
+  const selectedTier = (tiers.find((tier) => tier.highlighted) ?? tiers[0]).id;
 
-  return {
-    annualDiscountPercent,
+  return createPricingLiveBlockSpec({
+    annualDiscountPct,
     billing: 'monthly',
-    kind: 'pricing',
     seats: 1,
-    selectedTierId: (unique.find((tier) => tier.highlighted) ?? unique[0]).id,
-    ...(preset ? { sourcePreset: preset } : {}),
-    sourceShapeCount: shapes.length,
+    selectedTier,
     subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched box')}`,
-    tiers: unique,
+    tiers,
     title: 'Pricing',
-  };
+  });
 };
 
-const compileTracker = (
-  shapes: readonly SketchBoardShape[],
-  preset: SketchBoardPresetId | undefined
-): SketchTrackerSpec => {
+const compileTracker = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
   const header =
     shapes.find((shape) => shape.type === 'boardText' && shape.text) ??
     shapes.find(
@@ -1118,48 +745,48 @@ const compileTracker = (
     .sort(byReadingOrder)
     .slice(0, MAX_ITEMS);
   const sources = cards.length > 0 ? cards : [null, null, null];
-  const items = sources.map((card, index): SketchTrackerItem => {
-    const tokens = (card?.lines ?? [])
-      .flatMap((line) => line.split(/\s*[·•|—]\s*/))
-      .map((token) => token.trim())
-      .filter(Boolean);
-    const owner = tokens.find((token) => token.startsWith('@'));
-    const statusToken = tokens.find((token) => statusOf(token) !== null);
-    const etaToken = tokens.find((token) => ETA_PATTERN.test(token));
-    const title = tokens.find(
-      (token) => token !== owner && token !== statusToken && token !== etaToken
-    );
+  const items = uniqueIds(
+    sources.map((card, index): TrackerItemSeed => {
+      const tokens = (card?.lines ?? [])
+        .flatMap((line) => line.split(/\s*[·•|—]\s*/))
+        .map((token) => token.trim())
+        .filter(Boolean);
+      const owner = tokens.find((token) => token.startsWith('@'));
+      const statusToken = tokens.find((token) => statusOf(token) !== null);
+      const etaToken = tokens.find((token) => ETA_PATTERN.test(token));
+      const title = tokens.find(
+        (token) =>
+          token !== owner && token !== statusToken && token !== etaToken
+      );
 
-    return {
-      eta: sanitizeSketchText(etaToken, 16) || (DEFAULT_ETAS[index] ?? ''),
-      id: sanitizeId(title, `item-${index + 1}`),
-      owner: sanitizeSketchText(owner, 24) || '@you',
-      status: (statusToken && statusOf(statusToken)) || 'todo',
-      title: sanitizeSketchText(title, 60) || `Untitled task ${index + 1}`,
-    };
-  });
+      return {
+        eta: sanitizeSketchText(etaToken, 16) || (DEFAULT_ETAS[index] ?? ''),
+        id: sanitizeId(title, `item-${index + 1}`),
+        owner: sanitizeSketchText(owner, 24) || '@you',
+        status: (statusToken && statusOf(statusToken)) || 'todo',
+        title: sanitizeSketchText(title, 60) || `Untitled task ${index + 1}`,
+      };
+    })
+  );
 
-  return {
+  return createTrackerLiveBlockSpec({
     filter: 'all',
-    items: uniqueIds(items),
-    kind: 'tracker',
-    ...(preset ? { sourcePreset: preset } : {}),
-    sourceShapeCount: shapes.length,
+    items,
     subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched card')}`,
     title: sanitizeSketchText(header?.text, 48) || 'Launch Tracker',
-  };
+  });
 };
 
 /**
- * Compile enclosed board shapes into a spec, reading their live text: `$`
- * prices, `★` or violet highlights, a billing toggle and its discount, or
- * owners and status words. Blank boxes compile to `fallbackPreset`'s kind with
- * one plan or task per box.
+ * Compile enclosed board shapes into a sanitized `LiveBlockSpec`, reading
+ * their live text: `$` prices, `★` or violet highlights, a billing toggle and
+ * its discount, or owners and status words. Blank boxes compile to
+ * `fallbackPreset`'s kind with one plan or task per box.
  */
 export const compileSketchToSpec = (
   shapes: readonly SketchBoardShape[],
   fallbackPreset?: SketchBoardPresetId
-): SketchBlockSpec => {
+): LiveBlockSpec => {
   const texts = shapes.filter((shape) => !isStroke(shape) && shape.text);
   const hasStatus = texts.some(
     (shape) => statusOf(shape.text) !== null || /tracker/i.test(shape.text)
@@ -1173,12 +800,10 @@ export const compileSketchToSpec = (
       ? 'pricing'
       : (fallbackPreset ?? 'pricing');
 
-  return kind === 'tracker'
-    ? compileTracker(shapes, fallbackPreset)
-    : compilePricing(shapes, fallbackPreset);
+  return kind === 'tracker' ? compileTracker(shapes) : compilePricing(shapes);
 };
 
-const findSketchBlock = (editor: Editor) => {
+const findGeneratedLiveBlock = (editor: Editor) => {
   const boardType = editor.plugin(BaseBoardPlugin).schema.type;
   const { children } = editor.read.value();
   const boardIndex = children.findIndex(
@@ -1189,20 +814,20 @@ const findSketchBlock = (editor: Editor) => {
     (node, index) =>
       index > boardIndex &&
       ElementApi.isElement(node) &&
-      node.type === SKETCH_BLOCK_TYPE
+      node.type === LIVE_BLOCK_TYPE
   );
 };
 
 /**
- * Put `spec` in the document as a live `sketchBlock`: replace the placeholder
- * paragraph, or the block a previous run generated, or append it. One history
- * batch, so a single undo restores the document. Return the block's id.
+ * Put `spec` in the document as a canonical `liveBlock`: replace the
+ * placeholder paragraph, or the block a previous run generated, or append it,
+ * and eagerly seed its collaborative CRDT state record in one undoable batch.
  */
 export const insertSketchBlockIntoDocument = (
   editor: Editor,
-  spec: SketchBlockSpec
+  spec: LiveBlockSpec
 ): string | null => {
-  const valid = validateSketchBlockSpec(spec);
+  const valid = sanitizeLiveBlockSpec(spec);
 
   if (!valid) return null;
 
@@ -1212,15 +837,25 @@ export const insertSketchBlockIntoDocument = (
       (node) =>
         ElementApi.isElement(node) && node.id === SKETCH_OUTPUT_PLACEHOLDER_ID
     );
-  const existingIndex = findSketchBlock(editor);
+  const existingIndex = findGeneratedLiveBlock(editor);
   const targetIndex = existingIndex >= 0 ? existingIndex : placeholderIndex;
-  const id = `sketch-block-${Date.now().toString(36)}`;
+  const id = `live-sketch-${Date.now().toString(36)}`;
   const block = {
     children: [{ text: '' }],
     id,
-    spec: JSON.stringify(valid),
-    type: SKETCH_BLOCK_TYPE,
+    spec: valid,
+    stateMode: 'document' as const,
+    stateVersion: 1,
+    title: valid.title ?? 'Live block',
+    type: LIVE_BLOCK_TYPE,
   };
+  const initialRecord: Record<string, unknown> = { $v: 1 };
+
+  if (valid.state) {
+    for (const [key, value] of Object.entries(valid.state)) {
+      initialRecord[`/${key}`] = value;
+    }
+  }
 
   editor.update((tx) => {
     tx.history.newBatch();
@@ -1231,76 +866,11 @@ export const insertSketchBlockIntoDocument = (
     } else {
       tx.nodes.insert(block, { at: [editor.read.value().children.length] });
     }
+
+    tx.records.put(liveBlockDocStateSet, id, initialRecord);
   });
 
   return id;
-};
-
-/**
- * Swap the `sketchBlock` with id `blockId` back for the placeholder paragraph,
- * as one undoable step.
- */
-export const removeSketchBlockFromDocument = (
-  editor: Editor,
-  blockId: string
-): boolean => {
-  const entry = editor.read.nodes.byId(blockId);
-
-  if (!entry) return false;
-
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.nodes.remove({ at: entry.path });
-    tx.nodes.insert(
-      {
-        children: [{ text: SKETCH_OUTPUT_PLACEHOLDER }],
-        id: SKETCH_OUTPUT_PLACEHOLDER_ID,
-        type: 'paragraph',
-      },
-      { at: entry.path }
-    );
-  });
-
-  return true;
-};
-
-/** Spec stored on the `sketchBlock` with id `blockId`, validated. */
-export const readSketchBlockSpec = (editor: Editor, blockId: string) => {
-  const node = editor.read.nodes.byId(blockId)?.node;
-
-  return ElementApi.isElement(node) && node.type === SKETCH_BLOCK_TYPE
-    ? validateSketchBlockSpec(node.spec)
-    : null;
-};
-
-/**
- * Rewrite the spec of the `sketchBlock` with id `blockId` through `updater`,
- * as one undoable step. Return false when the block is gone or the result
- * does not validate.
- */
-export const updateSketchBlockSpec = (
-  editor: Editor,
-  blockId: string,
-  updater: (spec: SketchBlockSpec) => SketchBlockSpec
-): boolean => {
-  const entry = editor.read.nodes.byId(blockId);
-  const current =
-    entry && ElementApi.isElement(entry.node)
-      ? validateSketchBlockSpec(entry.node.spec)
-      : null;
-
-  if (!entry || !current) return false;
-
-  const next = validateSketchBlockSpec(updater(current));
-
-  if (!next) return false;
-
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.nodes.set({ spec: JSON.stringify(next) }, { at: entry.path });
-  });
-
-  return true;
 };
 
 /** Connection settings for an OpenAI-compatible chat completions endpoint. */
@@ -1310,21 +880,22 @@ export type SketchByokConfig = Readonly<{
   model: string;
 }>;
 
-const BYOK_SYSTEM_PROMPT = `You turn whiteboard sketches into a JSON spec for a live UI block. Reply with JSON only.
-Pricing: {"kind":"pricing","title","subtitle","billing":"monthly","annualDiscountPercent","selectedTierId","seats":1,"tiers":[{"id","name","monthlyPrice","yearlyMonthlyPrice","badge","tagline","features":[],"ctaLabel","highlighted"}]}
-Tracker: {"kind":"tracker","title","subtitle","filter":"all","items":[{"id","title","owner","status":"todo|in_progress|done|blocked","eta"}]}
-Use at most 6 tiers or 12 items. Plain text only.`;
+const BYOK_SYSTEM_PROMPT = `You turn whiteboard sketches into a JSON LiveBlockSpec for Plate Live Blocks (json-render). Reply with JSON only.
+Shape: {"root":"root","title":"...","subtitle":"...","state":{},"elements":{"root":{"type":"Stack","props":{"direction":"vertical","gap":"md"},"children":[...]}}}
+Allowed components: Stack, Grid, Card, Heading, Text, Badge, Metric, Button, Input, Switch, Tabs, Progress, Table, Alert, Separator, Image, Link.
+Use at most 6 tiers or 12 items. Plain text only; no scripts or raw HTML.`;
 
 /**
  * Ask an OpenAI-compatible endpoint to compile the shapes, then run the reply
- * through `validateSketchBlockSpec`. Return null when the reply is not a
- * usable spec; throw on a network or HTTP error.
+ * through `sanitizeLiveBlockSpec` (with legacy `sketchBlock` migration
+ * fallback). Return null when the reply is not a usable spec; throw on a
+ * network or HTTP error.
  */
 export const requestByokSketchSpec = async (
   config: SketchByokConfig,
   shapes: readonly SketchBoardShape[],
   signal?: AbortSignal
-): Promise<SketchBlockSpec | null> => {
+): Promise<LiveBlockSpec | null> => {
   const endpoint = config.endpoint.replace(/\/+$/, '');
   const response = await fetch(`${endpoint}/chat/completions`, {
     body: JSON.stringify({
@@ -1368,7 +939,30 @@ export const requestByokSketchSpec = async (
     isRecord(payload.choices[0].message)
       ? payload.choices[0].message.content
       : null;
-  const spec = validateSketchBlockSpec(content);
 
-  return spec ? { ...spec, sourceShapeCount: shapes.length } : null;
+  let parsed: unknown = content;
+
+  if (typeof content === 'string') {
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      return null;
+    }
+  }
+
+  const direct = sanitizeLiveBlockSpec(parsed);
+
+  if (direct) return direct;
+
+  if (
+    isRecord(parsed) &&
+    (parsed.kind === 'pricing' || parsed.kind === 'tracker')
+  ) {
+    return (
+      migrateSketchBlockNode({ spec: parsed, type: 'sketchBlock' })?.spec ??
+      null
+    );
+  }
+
+  return null;
 };

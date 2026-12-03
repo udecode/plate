@@ -71,6 +71,7 @@
     "---AI---",
     "[AI](/docs/ai)",
     "[Copilot](/docs/copilot)",
+    "[Live Blocks](/docs/live-block)",
     "[Prompt Editor](/docs/prompt-editor)",
     "---Collaboration & Review---",
     "[Sync](/docs/sync)",
@@ -247,7 +248,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 25 copy-owned @plate-pro/* slices, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 28 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -285,7 +286,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 38 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 39 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",
@@ -472,6 +473,16 @@
         "description": "Render AI suggestions ghost text as you type.",
         "keywords": [
           "ai"
+        ]
+      },
+      "/docs/live-block": {
+        "titleCn": "实时块 (Live Blocks)",
+        "description": "CSP-safe interactive Generative UI blocks with collaborative CRDT state, AI SpecStream streaming, and zero-JS static export.",
+        "keywords": [
+          "ai",
+          "generative ui",
+          "json-render",
+          "live block"
         ]
       },
       "/docs/prompt-editor": {
