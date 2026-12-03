@@ -288,6 +288,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
     options: Readonly<{
       diagnostics: DocxDiagnostic[];
       droppedProperties: Map<string, { count: number; message: string }>;
+      isCommentsStory?: boolean;
       mode: 'proposed' | 'review';
       part: string;
       revisions: readonly CollectedWordRevision[];
@@ -751,6 +752,7 @@ const compileDocxImportTarget = <V extends Value>(
           {
             diagnostics,
             droppedProperties,
+            isCommentsStory = false,
             mode,
             part,
             revisions,
@@ -1390,7 +1392,7 @@ const compileDocxImportTarget = <V extends Value>(
               }
               if (inline.kind === 'link') {
                 const mentionDecoder =
-                  part.endsWith('/comments.xml') &&
+                  isCommentsStory &&
                   inline.url.toLowerCase().startsWith('mailto:')
                     ? elementDecoders.get('mention')
                     : undefined;
@@ -6908,6 +6910,7 @@ const importBoundedDocx = <V extends Value>(
       const commentDecoded = target.decodeStory(commentStory.blocks, {
         diagnostics,
         droppedProperties: droppedComments,
+        isCommentsStory: true,
         mode: 'proposed',
         part: parts.commentsPart,
         revisions: commentStory.revisions,

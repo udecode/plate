@@ -309,11 +309,56 @@ const STORY_XML_CONTENT_TYPE_PATTERN =
   /wordprocessingml\.(?:header|footer|endnotes|footnotes|comments)\+xml$/i;
 
 const EMPTY_HIDDEN_STYLE_INFO: DocxHiddenStyleInfo = Object.freeze({
-  defaultCharacterHidden: Object.freeze({ vanish: false, webHidden: false }),
+  charOverridesById: new Map(),
+  defaultCharacterOverrides: Object.freeze({}),
   defaultParagraphHidden: Object.freeze({ vanish: false, webHidden: false }),
   docDefaultHidden: Object.freeze({ vanish: false, webHidden: false }),
   styleHiddenById: new Map(),
 });
+
+/**
+ * Strip stale comment range markers and comment references from a raw-copied
+ * source story XML part (`header*`, `footer*`, `endnotes`) when `comments.xml`
+ * is regenerated or omitted.
+ */
+export const stripCommentAnchorsFromStory = (root: XmlElement): boolean => {
+  let changed = false;
+
+  const walk = (node: XmlElement): void => {
+    for (const child of [...xmlChildElements(node)]) {
+      if (
+        isWordElement(child, 'commentRangeStart') ||
+        isWordElement(child, 'commentRangeEnd') ||
+        isWordElement(child, 'commentReference')
+      ) {
+        xmlRemoveNode(child);
+        changed = true;
+        continue;
+      }
+      if (isWordElement(child, 'r')) {
+        const nonPrChildren = xmlChildElements(child).filter(
+          (grandChild) => !isWordElement(grandChild, 'rPr')
+        );
+
+        if (
+          nonPrChildren.length > 0 &&
+          nonPrChildren.every((grandChild) =>
+            isWordElement(grandChild, 'commentReference')
+          )
+        ) {
+          xmlRemoveNode(child);
+          changed = true;
+          continue;
+        }
+      }
+      walk(child);
+    }
+  };
+
+  walk(root);
+
+  return changed;
+};
 
 /**
  * Strip tracked revisions and hidden text (direct or style-inherited) from a
@@ -895,20 +940,22 @@ const copyTransitiveSourcePart = (
 
     let finalBytes = rawBytes;
 
-    if (
-      options.sanitizeStoryXml &&
-      options.projection !== 'review' &&
-      STORY_XML_CONTENT_TYPE_PATTERN.test(ct)
-    ) {
+    if (options.sanitizeStoryXml && STORY_XML_CONTENT_TYPE_PATTERN.test(ct)) {
       try {
         const storyDoc = parseXmlTree(decodeXml(rawBytes));
+        let mutated = stripCommentAnchorsFromStory(storyDoc.root);
 
-        sanitizeNonReviewElement(
-          storyDoc.root,
-          options.projection,
-          options.hiddenStyles
-        );
-        finalBytes = encodeXml(serializeXmlTree(storyDoc, true));
+        if (options.projection !== 'review') {
+          sanitizeNonReviewElement(
+            storyDoc.root,
+            options.projection,
+            options.hiddenStyles
+          );
+          mutated = true;
+        }
+        if (mutated) {
+          finalBytes = encodeXml(serializeXmlTree(storyDoc, true));
+        }
       } catch {
         return { ok: false, part, reason: 'unreachable' };
       }

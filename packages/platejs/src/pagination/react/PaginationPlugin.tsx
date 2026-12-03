@@ -225,9 +225,20 @@ export const PaginationPlugin = definePlugin('pagination', {
       if (editor.read.getField(paginationPageField) !== null) return;
       const initialPage = pageSettingsCodec.decode(store.get('page'));
 
-      editor.update({ history: 'skip' }, (tx) => {
-        tx.setField(paginationPageField, initialPage);
-      });
+      if (
+        JSON.stringify(initialPage) === JSON.stringify(DEFAULT_PAGE_SETTINGS)
+      ) {
+        return;
+      }
+
+      try {
+        editor.update({ history: 'skip' }, (tx) => {
+          tx.setField(paginationPageField, initialPage);
+        });
+      } catch {
+        // Opening sync sessions and propose-only views keep store.get('page')
+        // as their read fallback until an explicit setPage() call.
+      }
     });
   },
   api: ({ editor, viewStore }) => ({

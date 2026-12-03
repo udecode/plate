@@ -148,11 +148,14 @@ const mergeHiddenFlags = (
 });
 
 export type DocxHiddenStyleInfo = Readonly<{
-  defaultCharacterHidden: DocxHiddenFlags;
+  charOverridesById: ReadonlyMap<string, PartialHiddenFlags>;
+  defaultCharacterOverrides: PartialHiddenFlags;
   defaultParagraphHidden: DocxHiddenFlags;
   docDefaultHidden: DocxHiddenFlags;
   styleHiddenById: ReadonlyMap<string, DocxHiddenFlags>;
 }>;
+
+const EMPTY_PARTIAL_HIDDEN_FLAGS: PartialHiddenFlags = Object.freeze({});
 
 const NO_HIDDEN_FLAGS: DocxHiddenFlags = Object.freeze({
   vanish: false,
@@ -188,7 +191,8 @@ export const collectHiddenStyleInfo = (
 
   if (!stylesBytes) {
     return {
-      defaultCharacterHidden: NO_HIDDEN_FLAGS,
+      charOverridesById: new Map(),
+      defaultCharacterOverrides: EMPTY_PARTIAL_HIDDEN_FLAGS,
       defaultParagraphHidden: NO_HIDDEN_FLAGS,
       docDefaultHidden: NO_HIDDEN_FLAGS,
       styleHiddenById: new Map(),
@@ -201,7 +205,8 @@ export const collectHiddenStyleInfo = (
     doc = parseXmlTree(decodeXml(stylesBytes));
   } catch {
     return {
-      defaultCharacterHidden: NO_HIDDEN_FLAGS,
+      charOverridesById: new Map(),
+      defaultCharacterOverrides: EMPTY_PARTIAL_HIDDEN_FLAGS,
       defaultParagraphHidden: NO_HIDDEN_FLAGS,
       docDefaultHidden: NO_HIDDEN_FLAGS,
       styleHiddenById: new Map(),
@@ -246,42 +251,61 @@ export const collectHiddenStyleInfo = (
     }
   }
 
-  const resolved = new Map<string, DocxHiddenFlags>();
-  const resolveStyleFlags = (
+  const resolvedOverrides = new Map<string, PartialHiddenFlags>();
+  const resolveStyleOverrides = (
     id: string,
     visiting: Set<string>
-  ): DocxHiddenFlags => {
-    const cached = resolved.get(id);
+  ): PartialHiddenFlags => {
+    const cached = resolvedOverrides.get(id);
 
     if (cached) return cached;
-    if (visiting.has(id)) return docDefaultHidden;
+    if (visiting.has(id)) return EMPTY_PARTIAL_HIDDEN_FLAGS;
     visiting.add(id);
 
     const entry = styleById.get(id);
     const base = entry?.basedOn
-      ? resolveStyleFlags(entry.basedOn, visiting)
-      : docDefaultHidden;
-    const flags = entry ? mergeHiddenFlags(base, entry.ownFlags) : base;
+      ? resolveStyleOverrides(entry.basedOn, visiting)
+      : EMPTY_PARTIAL_HIDDEN_FLAGS;
+    const merged: PartialHiddenFlags = entry
+      ? {
+          ...(entry.ownFlags.vanish !== undefined
+            ? { vanish: entry.ownFlags.vanish }
+            : base.vanish !== undefined
+              ? { vanish: base.vanish }
+              : {}),
+          ...(entry.ownFlags.webHidden !== undefined
+            ? { webHidden: entry.ownFlags.webHidden }
+            : base.webHidden !== undefined
+              ? { webHidden: base.webHidden }
+              : {}),
+        }
+      : base;
 
     visiting.delete(id);
-    resolved.set(id, flags);
+    resolvedOverrides.set(id, merged);
 
-    return flags;
+    return merged;
   };
 
+  const resolved = new Map<string, DocxHiddenFlags>();
+
   for (const id of styleById.keys()) {
-    resolveStyleFlags(id, new Set());
+    const overrides = resolveStyleOverrides(id, new Set());
+
+    resolved.set(id, mergeHiddenFlags(docDefaultHidden, overrides));
   }
 
   const defaultParagraphHidden = defaultParagraphStyleId
     ? (resolved.get(defaultParagraphStyleId) ?? docDefaultHidden)
     : docDefaultHidden;
-  const defaultCharacterHidden = defaultCharacterStyleId
-    ? (resolved.get(defaultCharacterStyleId) ?? docDefaultHidden)
-    : docDefaultHidden;
+  const defaultCharacterOverrides = defaultCharacterStyleId
+    ? (resolvedOverrides.get(defaultCharacterStyleId) ??
+      EMPTY_PARTIAL_HIDDEN_FLAGS)
+    : EMPTY_PARTIAL_HIDDEN_FLAGS;
 
   return {
-    defaultCharacterHidden,
+    charOverridesById: resolvedOverrides,
+    defaultCharacterOverrides,
     defaultParagraphHidden,
     docDefaultHidden,
     styleHiddenById: resolved,
@@ -295,16 +319,13 @@ export const resolveRunHiddenFlags = (
   hiddenStyles: DocxHiddenStyleInfo
 ): DocxHiddenFlags => {
   const rStyleId = wordAttr(wordChild(rPr, 'rStyle'), 'val');
-  const charFlags = rStyleId
-    ? (hiddenStyles.styleHiddenById.get(rStyleId) ??
-      hiddenStyles.defaultCharacterHidden)
-    : hiddenStyles.defaultCharacterHidden;
-  const combinedBase: DocxHiddenFlags = {
-    vanish: paraStyleFlags.vanish || charFlags.vanish,
-    webHidden: paraStyleFlags.webHidden || charFlags.webHidden,
-  };
+  const charOverrides = rStyleId
+    ? (hiddenStyles.charOverridesById.get(rStyleId) ??
+      hiddenStyles.defaultCharacterOverrides)
+    : hiddenStyles.defaultCharacterOverrides;
+  const afterCharStyle = mergeHiddenFlags(paraStyleFlags, charOverrides);
 
-  return mergeHiddenFlags(combinedBase, rPrHiddenFlags(rPr));
+  return mergeHiddenFlags(afterCharStyle, rPrHiddenFlags(rPr));
 };
 
 /** Return true if any run or element inside `root` uses direct or style-inherited `w:vanish`/`w:webHidden`. */

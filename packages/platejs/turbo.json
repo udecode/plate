@@ -7921,7 +7921,8 @@
         "source-hash:partition:pagination",
         "source-hash:partition:pagination-react",
         "source-hash:partition:react",
-        "source-hash:partition:react-core"
+        "source-hash:partition:react-core",
+        "source-hash:partition:sync"
       ],
       "inputs": [
         "src/pagination/react/**",

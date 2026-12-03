@@ -51,6 +51,7 @@ import {
 import { OUTPUT_LIMITS } from './outputSafety';
 import {
   sanitizeNonReviewElement,
+  stripCommentAnchorsFromStory,
   tryPatchDocxEnvelope,
 } from './sourceEnvelopePatcher';
 
@@ -869,28 +870,33 @@ export const preserveDocxSource = async (
           continue;
         }
         let headerFooterOverrides: Map<string, Uint8Array> | undefined;
+        const rawHeaderFooterBytes = sourcePackage.entries.get(
+          relationship.targetPart
+        );
 
-        if (options?.projection && options.projection !== 'review') {
-          const rawHeaderFooterBytes = sourcePackage.entries.get(
-            relationship.targetPart
-          );
+        if (rawHeaderFooterBytes) {
+          try {
+            const storyDoc = parseXmlTree(decodeXml(rawHeaderFooterBytes));
+            let mutated = stripCommentAnchorsFromStory(storyDoc.root);
 
-          if (rawHeaderFooterBytes) {
-            try {
-              const storyDoc = parseXmlTree(decodeXml(rawHeaderFooterBytes));
-
+            if (options?.projection && options.projection !== 'review') {
               sanitizeNonReviewElement(
                 storyDoc.root,
                 options.projection,
                 collectHiddenStyleInfo(sourcePackage)
               );
+              mutated = true;
+            }
+            if (mutated) {
               headerFooterOverrides = new Map([
                 [
                   relationship.targetPart,
                   encodeXml(serializeXmlTree(storyDoc, true)),
                 ],
               ]);
-            } catch {
+            }
+          } catch {
+            if (options?.projection && options.projection !== 'review') {
               diagnose(relationship.targetPart, 'unreachable');
               continue;
             }

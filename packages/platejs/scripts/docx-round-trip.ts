@@ -9772,7 +9772,330 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 72;
+  // Case 73: Closing blind HHF regressions:
+  // (a) docDefaults w:vanish overridden by Normal w:vanish="0" with empty DefaultParagraphFont
+  //     must stay visible and pass outputSafety on non-review exports,
+  // (b) retained-source header comments survive when added and strip stale markers when omitted,
+  // (c) unedited multi-section redline non-review export keeps custom styles via envelope patching,
+  // (d) pageNumber: true with footerRoots.default emits zero unreferenced footerGenerated.xml.
+  {
+    const dec73 = new TextDecoder();
+    const plugins73 = [
+      BaseParagraphPlugin,
+      BasePaginationPlugin,
+      AuthoredPlugin,
+    ];
+
+    // (a) docDefaults vanish overridden by Normal vanish="0" + DefaultParagraphFont
+    const ed73a = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'Visible override' }], type: 'paragraph' },
+        ],
+      },
+      plugins: [BaseParagraphPlugin],
+    });
+    const seed73a = await exportDocx(ed73a, { projection: 'proposed' });
+
+    if (!seed73a.ok) throw new Error('Case 73a seed failed.');
+    const pkg73a = await readBoundedDocxPackage(
+      seed73a.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const styles73a = dec73.decode(pkg73a.entries.get('word/styles.xml'));
+    const entries73a = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg73a.entries) entries73a.set(k, v);
+    entries73a.set(
+      'word/styles.xml',
+      styles73a
+        .replace('<w:rPrDefault><w:rPr>', '<w:rPrDefault><w:rPr><w:vanish/>')
+        .replace(
+          '</w:styles>',
+          '<w:style w:type="paragraph" w:default="1" w:styleId="VisibleNormal"><w:name w:val="Normal"/><w:rPr><w:vanish w:val="0"/></w:rPr></w:style><w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/></w:style></w:styles>'
+        )
+    );
+    const imp73a = await importDocx(await writeDocxPackage(entries73a), {
+      lossPolicy: 'allow',
+      plugins: [BaseParagraphPlugin],
+      retainSource: true,
+    });
+
+    if (!imp73a.ok || !imp73a.source) {
+      throw new Error('Case 73a retained import failed.');
+    }
+    const ed73aEdit = createEditor({
+      initialValue: imp73a.document,
+      plugins: [BaseParagraphPlugin],
+    });
+    const out73a = await exportDocx(ed73aEdit, {
+      projection: 'proposed',
+      source: imp73a.source,
+    });
+
+    if (!out73a.ok) {
+      throw new Error(
+        `Case 73a valid docDefaults override export falsely failed: ${JSON.stringify(out73a.diagnostics)}`
+      );
+    }
+    const outPkg73a = await readBoundedDocxPackage(
+      out73a.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const out73aDoc = dec73.decode(outPkg73a.entries.get('word/document.xml'));
+
+    if (!out73aDoc.includes('Visible override')) {
+      throw new Error(
+        'Case 73a dropped visible text overridden by Normal vanish=0.'
+      );
+    }
+
+    // (b) Header comment added + omitted under retainSource
+    const ed73b = createEditor({
+      initialValue: {
+        children: [{ children: [{ text: 'Body clause' }], type: 'paragraph' }],
+        roots: {
+          'header:s0:default': [
+            { children: [{ text: 'Header title' }], type: 'paragraph' },
+          ],
+        },
+      },
+      plugins: plugins73,
+    });
+
+    ed73b.plugin(BasePaginationPlugin).api.setPage({
+      headerRoots: { default: 'header:s0:default' },
+      margins: 72,
+      preset: 'letter',
+    });
+    const seed73b = await exportDocx(ed73b, {
+      comments: [
+        {
+          author: { name: 'Elena' },
+          body: [{ children: [{ text: 'Check header' }], type: 'paragraph' }],
+          id: 'hc1',
+          target: {
+            range: {
+              anchor: { offset: 0, path: [0, 0], root: 'header:s0:default' },
+              focus: { offset: 6, path: [0, 0], root: 'header:s0:default' },
+            },
+          },
+        },
+      ],
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!seed73b.ok) throw new Error('Case 73b seed export failed.');
+    const imp73b = await importDocx(seed73b.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins73,
+      retainSource: true,
+    });
+
+    if (!imp73b.ok || !imp73b.source || imp73b.comments.length !== 1) {
+      throw new Error('Case 73b header comment import failed.');
+    }
+    const ed73bRe = createEditor({
+      initialValue: imp73b.document,
+      plugins: plugins73,
+    });
+    // Add a second header comment on retained source and verify strict round-trip keeps both.
+    const added73b = await exportDocx(ed73bRe, {
+      comments: [
+        ...imp73b.comments,
+        {
+          author: { name: 'Marcus' },
+          body: [
+            { children: [{ text: 'Added header note' }], type: 'paragraph' },
+          ],
+          createdAt: null,
+          durableId: null,
+          id: 'hc2',
+          parentId: null,
+          resolved: false,
+          target: {
+            range: {
+              anchor: { offset: 7, path: [0, 0], root: 'header:s0:default' },
+              focus: { offset: 12, path: [0, 0], root: 'header:s0:default' },
+            },
+          },
+        },
+      ],
+      lossPolicy: 'reject',
+      projection: 'review',
+      source: imp73b.source,
+    });
+
+    if (!added73b.ok) {
+      throw new Error(
+        `Case 73b added header comment export failed: ${JSON.stringify(added73b.diagnostics)}`
+      );
+    }
+    const addedImp73b = await importDocx(added73b.blob, {
+      lossPolicy: 'reject',
+      plugins: plugins73,
+    });
+
+    if (!addedImp73b.ok || addedImp73b.comments.length !== 2) {
+      throw new Error(
+        `Case 73b added header comment strict re-import failed: ${JSON.stringify(addedImp73b.diagnostics)}`
+      );
+    }
+    // Export without comments: preserved header XML must strip stale comment anchors.
+    const stripped73b = await exportDocx(ed73bRe, {
+      comments: [],
+      projection: 'proposed',
+      source: imp73b.source,
+    });
+
+    if (!stripped73b.ok) {
+      throw new Error(
+        `Case 73b comment-omitted export failed: ${JSON.stringify(stripped73b.diagnostics)}`
+      );
+    }
+    const strippedPkg73b = await readBoundedDocxPackage(
+      stripped73b.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+
+    for (const [partName, partBytes] of strippedPkg73b.entries) {
+      if (partName.includes('header') && partName.endsWith('.xml')) {
+        const xml = dec73.decode(partBytes);
+
+        if (
+          xml.includes('commentRangeStart') ||
+          xml.includes('commentReference')
+        ) {
+          throw new Error(
+            `Case 73b left dangling comment anchor in ${partName}`
+          );
+        }
+      }
+    }
+
+    // (c) Unedited multi-section redline non-review export keeps custom style via envelope
+    const ed73c = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'Section zero' }], type: 'paragraph' },
+          { children: [{ text: 'Section one' }], type: 'paragraph' },
+        ],
+      },
+      plugins: plugins73,
+      userId: 'alice',
+    });
+
+    ed73c.plugin(BasePaginationPlugin).api.setPage({
+      margins: 72,
+      preset: 'letter',
+      sections: [
+        { afterBlockIndex: 0, orientation: 'portrait' },
+        { orientation: 'landscape' },
+      ],
+    });
+    createEditorView(ed73c, {
+      authored: { intent: 'propose' },
+      authorId: 'alice',
+    }).update.nodes.insert(
+      { children: [{ text: 'Proposed extra' }], type: 'paragraph' },
+      { at: [0] }
+    );
+    const seed73c = await exportDocx(ed73c, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!seed73c.ok) throw new Error('Case 73c seed export failed.');
+    const pkg73c = await readBoundedDocxPackage(
+      seed73c.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const entries73c = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg73c.entries) entries73c.set(k, v);
+    entries73c.set(
+      'word/styles.xml',
+      dec73
+        .decode(pkg73c.entries.get('word/styles.xml'))
+        .replace(
+          '</w:styles>',
+          '<w:style w:type="paragraph" w:styleId="KeepMeEnvelope"><w:name w:val="KeepMeEnvelope"/></w:style></w:styles>'
+        )
+    );
+    const imp73c = await importDocx(await writeDocxPackage(entries73c), {
+      lossPolicy: 'allow',
+      plugins: plugins73,
+      retainSource: true,
+    });
+
+    if (!imp73c.ok || !imp73c.source) {
+      throw new Error('Case 73c retained import failed.');
+    }
+    const ed73cRe = createEditor({
+      initialValue: imp73c.document,
+      plugins: plugins73,
+    });
+    const out73c = await exportDocx(ed73cRe, {
+      projection: 'accepted',
+      source: imp73c.source,
+    });
+
+    if (!out73c.ok) {
+      throw new Error(
+        `Case 73c accepted multi-section export failed: ${JSON.stringify(out73c.diagnostics)}`
+      );
+    }
+    const outPkg73c = await readBoundedDocxPackage(
+      out73c.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const out73cStyles = dec73.decode(outPkg73c.entries.get('word/styles.xml'));
+
+    if (!out73cStyles.includes('KeepMeEnvelope')) {
+      throw new Error(
+        'Case 73c bypassed OOXML envelope patching on unedited multi-section accepted export.'
+      );
+    }
+
+    // (d) pageNumber: true with footerRoots.default emits zero orphan footerGenerated.xml
+    const ed73d = createEditor({
+      initialValue: {
+        children: [{ children: [{ text: 'Footer doc' }], type: 'paragraph' }],
+        roots: {
+          'footer:s0:default': [
+            { children: [{ text: 'Custom footer' }], type: 'paragraph' },
+          ],
+        },
+      },
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+    });
+
+    ed73d.plugin(BasePaginationPlugin).api.setPage({
+      footerRoots: { default: 'footer:s0:default' },
+      margins: 72,
+      preset: 'letter',
+    });
+    const out73d = await exportDocx(ed73d, {
+      lossPolicy: 'reject',
+      pageNumber: true,
+      projection: 'proposed',
+    });
+
+    if (!out73d.ok) throw new Error('Case 73d export failed.');
+    const pkg73d = await readBoundedDocxPackage(
+      out73d.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+
+    if (pkg73d.entries.has('word/footerGenerated.xml')) {
+      throw new Error(
+        'Case 73d wrote unreferenced word/footerGenerated.xml when footerRoots.default was set.'
+      );
+    }
+  }
+
+  return cases.length + 73;
 };
 
 const main = async () => {

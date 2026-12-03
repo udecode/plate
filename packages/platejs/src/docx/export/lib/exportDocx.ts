@@ -1531,15 +1531,30 @@ export async function exportDocx(
       if (lease) {
         const hasStyleOverride =
           captured.styles !== undefined || captured.fontFamily !== undefined;
+        const storedPageSettings = readDocumentPageSettings(prepared.stored);
         const baselinePageSettings = readDocumentPageSettings(lease.document);
         const hasPageSettingsChange =
-          JSON.stringify(pageSettings ?? null) !==
+          JSON.stringify(storedPageSettings ?? null) !==
           JSON.stringify(baselinePageSettings ?? null);
         const hasStoryEdit = hasStoryRootChanges(
           prepared.stored.roots,
           lease.document.roots
         );
-        const hasLayoutOrStoryEdit = hasPageSettingsChange || hasStoryEdit;
+        const hasStoryComment = comments.some((comment) => {
+          if (!comment.target) return false;
+          try {
+            const root = SelectionApi.root(comment.target.range);
+
+            return (
+              typeof root === 'string' &&
+              (root.startsWith('header:') || root.startsWith('footer:'))
+            );
+          } catch {
+            return false;
+          }
+        });
+        const hasLayoutOrStoryEdit =
+          hasPageSettingsChange || hasStoryEdit || hasStoryComment;
         const canAttemptEnvelope = Boolean(
           lease.envelope &&
           !lease.envelope.isStrict &&

@@ -1257,15 +1257,19 @@ export const buildOoxmlPackage = (
   };
 
   let footerRelId: string | undefined;
+  const ensureGeneratedFooterRelId = (): string | undefined => {
+    if (!options.pageNumber) return undefined;
+    if (!footerRelId) {
+      footerRelId = addRel(
+        'document',
+        NS.footers,
+        `${FOOTER_FILE_NAME}.xml`,
+        'Internal'
+      );
+    }
 
-  if (options.pageNumber) {
-    footerRelId = addRel(
-      'document',
-      NS.footers,
-      `${FOOTER_FILE_NAME}.xml`,
-      'Internal'
-    );
-  }
+    return footerRelId;
+  };
 
   // Embedded media files
   const mediaFiles = new Map<string, Uint8Array>();
@@ -3932,10 +3936,17 @@ export const buildOoxmlPackage = (
         }
       }
     }
-    if (!section.footerRoots?.default && footerRelId) {
-      footerRefs.push(
-        el('w:footerReference', { 'r:id': footerRelId, 'w:type': 'default' })
-      );
+    if (!section.footerRoots?.default) {
+      const genFooterRelId = ensureGeneratedFooterRelId();
+
+      if (genFooterRelId) {
+        footerRefs.push(
+          el('w:footerReference', {
+            'r:id': genFooterRelId,
+            'w:type': 'default',
+          })
+        );
+      }
     }
 
     const hasTitlePg = Boolean(section.differentFirstPage);
@@ -4106,8 +4117,11 @@ export const buildOoxmlPackage = (
     }
   } else {
     sectPr = el('w:sectPr', undefined, [
-      footerRelId
-        ? el('w:footerReference', { 'r:id': footerRelId, 'w:type': 'default' })
+      ensureGeneratedFooterRelId()
+        ? el('w:footerReference', {
+            'r:id': ensureGeneratedFooterRelId(),
+            'w:type': 'default',
+          })
         : null,
       el('w:pgSz', {
         'w:h': pageHeight,
@@ -4559,7 +4573,7 @@ export const buildOoxmlPackage = (
   const themeXml = buildThemeXml(bodyFont);
   const now = new Date();
   const coreXml = buildCoreXml(options.title ?? '', now);
-  const footerXml = options.pageNumber ? buildFooterPageNumberXml() : undefined;
+  const footerXml = footerRelId ? buildFooterPageNumberXml() : undefined;
 
   if (footerXml) {
     extraOverrides.push({
