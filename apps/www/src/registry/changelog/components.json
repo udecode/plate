@@ -3,6 +3,12 @@
   "components": {
     "blackout-redaction": ["2026-12-03-blackout-redaction-demo"],
     "blackout-redaction-demo": ["2026-12-03-blackout-redaction-demo"],
+    "block-placeholder": [
+      "2026-12-03-block-placeholder-contextual-resolver",
+      "2026-12-01-ui-hardening-a11y-mobile-print",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
     "records-portal": ["2026-12-03-database-portals"],
     "records-portal-static": ["2026-12-03-database-portals"],
     "database-portal-demo": ["2026-12-03-database-portals"],
@@ -1426,11 +1432,6 @@
       "2026-09-05-bound-editor-selection-styles",
       "2026-08-13-fix-registry-install-dependencies",
       "2026-07-26-plugin-store-state"
-    ],
-    "block-placeholder": [
-      "2026-12-01-ui-hardening-a11y-mobile-print",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
     ],
     "editor-static": [
       "2026-12-01-ui-hardening-a11y-mobile-print",

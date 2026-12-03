@@ -1,22 +1,22 @@
 ---
 title: Block Placeholder
-description: Placeholder text for the active empty block.
+description: Show contextual placeholder text on the active empty block.
 docs:
   - route: /docs/examples/block-placeholder
     title: Demo
 ---
 
-Block Placeholder publishes a transient `placeholder` attribute on the active empty block. It is block-level UI state, not stored document content. Use the editor-level `placeholder` prop for the globally empty editor state.
+Block Placeholder publishes a transient `placeholder` attribute on the active empty block. It is view-local UI state, not stored document content. Use the editor-level `placeholder` prop on `EditorContent` for the globally empty editor state.
 
-<ComponentPreview name="block-placeholder-demo" caption="Click into an empty paragraph or heading to see its contextual placeholder disappear as you type." />
+<ComponentPreview name="block-placeholder-demo" caption="Click into the empty block and type #, >, or [] to see contextual placeholders disappear as you type." />
 
 <PackageInfo>
 
 ## Features
 
-- Active-block placeholder text.
-- Per-type placeholder map through `placeholders`.
-- Root-level filtering through `query`.
+- Active-block placeholder text resolved in O(1) from the collapsed selection.
+- Static copy or a per-block resolver callback through `placeholder`.
+- Contextual defaults for headings (`Heading 1` through `Heading 6`), toggles, task and list items, quotes, callouts, and paragraphs in `BlockPlaceholderKit`.
 - Custom placeholder styling through `className`.
 - Focus, read-only, composition, selection, and empty-editor guards.
 
@@ -28,7 +28,7 @@ Block Placeholder publishes a transient `placeholder` attribute on the active em
 
 ### Add the kit
 
-`BlockPlaceholderKit` configures `BlockPlaceholderPlugin` for paragraph blocks.
+`BlockPlaceholderKit` configures `BlockPlaceholderPlugin` with contextual copy for headings, toggles, task and list items, quotes, callouts, columns, and root paragraphs while staying hidden inside table cells.
 
 <ComponentSource name="block-placeholder" />
 
@@ -44,13 +44,13 @@ export const editor = createEditor({
 
 ### Style the placeholder
 
-The registry kit uses a `before:` pseudo-element that reads the rendered `placeholder` attribute.
+The registry kit uses a pointer-inert `before:` pseudo-element that reads the rendered `placeholder` attribute.
 
 ```tsx
 BlockPlaceholderPlugin.configure({
   initialState: {
     className:
-      'before:absolute before:cursor-text before:text-muted-foreground/80 before:content-[attr(placeholder)]',
+      'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
   },
 });
 ```
@@ -60,11 +60,11 @@ BlockPlaceholderPlugin.configure({
 ## Ownership
 
 | Surface | Owner | What It Does |
-|---------|-------|--------------|
-| `BlockPlaceholderPlugin` | `platejs/react` | Tracks the current placeholder target per mounted view and publishes rendered block attributes. |
-| `BlockPlaceholderKit` | Registry | Configures the default paragraph placeholder and styling. |
-| `block-placeholder-demo` | Registry example | Shows the placeholder on an empty paragraph inside a non-empty editor. |
-| `Editor` `placeholder` prop | `platejs/react` | Covers the globally empty editor state. |
+| --- | --- | --- |
+| `BlockPlaceholderPlugin` | `platejs/react` | Tracks the active empty block per mounted view and publishes transient rendered attributes. |
+| `BlockPlaceholderKit` | Registry | Configures contextual placeholder copy and pseudo-element styling. |
+| `block-placeholder-demo` | Registry example | Shows contextual placeholders on empty blocks inside a live editor. |
+| `EditorContent` `placeholder` prop | `platejs/react` | Covers the globally empty editor state. |
 
 The active target belongs to each mounted editor view and never enters plugin state or document data.
 
@@ -77,7 +77,6 @@ The active target belongs to each mounted editor view and never enters plugin st
 `BlockPlaceholderPlugin` is available from `platejs/react`.
 
 ```tsx
-import { PLUGINS } from 'platejs';
 import { BlockPlaceholderPlugin, createEditor } from 'platejs/react';
 
 export const editor = createEditor({
@@ -85,35 +84,52 @@ export const editor = createEditor({
     BlockPlaceholderPlugin.configure({
       initialState: {
         className:
-          'before:absolute before:cursor-text before:text-muted-foreground/80 before:content-[attr(placeholder)]',
-        placeholders: {
-          [PLUGINS.paragraph]: 'Type something...',
-        },
-        query: ({ path }) => path.length === 1,
+          'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
+        placeholder: ({ path, type }) =>
+          path.length === 1 && type === 'paragraph'
+            ? 'Type something...'
+            : undefined,
       },
     }),
   ],
 });
 ```
 
-### Add type-specific copy
+### Resolve contextual block copy
 
-Keys in `placeholders` are capability names. The plugin resolves each configured
-name against the editor's installed registry before matching the active block
-type. Application code should keep using descriptors with `editor.plugin`.
+Pass a resolver callback to `placeholder` to inspect the active block (`node`), its `type`, its `path`, and the root-scoped `editor`. Return `undefined`, `null`, or `''` to hide the placeholder on a block.
 
 ```tsx
+import { ElementApi } from 'platejs';
+import { BlockPlaceholderPlugin } from 'platejs/react';
+
 BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholders: {
-      [PLUGINS.paragraph]: 'Type something...',
-      [PLUGINS.heading]: 'Untitled',
-      [PLUGINS.blockquote]: 'Quote',
-      [PLUGINS.codeBlock]: 'Code',
+    placeholder: ({ editor, node, path, type }) => {
+      if (type === 'heading') {
+        return `Heading ${typeof node.level === 'number' ? node.level : 1}`;
+      }
+      if (type === 'summary') {
+        return typeof node.level === 'number'
+          ? `Toggle heading ${node.level}`
+          : 'Toggle';
+      }
+      if (type !== 'paragraph') return;
+      if (node.listType === 'task') return 'To-do';
+      if (typeof node.listType === 'string') return 'List';
+      if (path.length === 1) return 'Type something...';
+
+      const parent = editor.read.nodes.parent(path)?.[0];
+
+      if (ElementApi.isElement(parent) && parent.type === 'blockquote') {
+        return 'Quote';
+      }
     },
   },
 });
 ```
+
+For single-block editors where every empty block shares one label, pass a static string such as `placeholder: 'Type something...'`. Pass `placeholder: null` to disable a configured placeholder.
 
 </Steps>
 
@@ -122,48 +138,38 @@ BlockPlaceholderPlugin.configure({
 The plugin shows a placeholder only when every gate passes.
 
 | Gate | Requirement |
-|------|-------------|
+| --- | --- |
 | Editor mode | Not read-only and not composing. |
 | Focus | Editor is focused and has a selection. |
 | Selection | Selection is collapsed. |
 | Active block | `editor.read.nodes.block()` returns an empty block. |
-| Whole editor | The editor is not in its pristine single-empty-block state. Empty blocks with visible structural state, such as list metadata, still qualify, unless the editor's own `placeholder` already shows. |
-| Placeholder map | The block type matches one entry in `placeholders`. |
-| Query | `query({ editor, node, path, ...ctx })` returns `true`. |
+| Whole editor | When `EditorContent` has a `placeholder`, single-block empty editors (including single empty containers such as a blockquote or callout) show only the editor placeholder. Without an editor `placeholder`, a pristine single empty default block stays hidden while empty blocks with structural properties (such as a heading or list item) or nested containers qualify. |
+| Resolver | `placeholder` resolves to a non-empty string. |
 
-The default `query` returns `true` for root blocks only. The whole-editor guard
-checks the element's own properties and treats only `type` and compiled element
-properties declared with `role: "metadata"` as pristine metadata. When the editor content has a `placeholder`, that placeholder
-covers any single empty block, a list item included, so the block placeholder
-stays hidden and only one placeholder shows.
-
-```tsx
-query: ({ path }) => path.length === 1
-```
-
-Use `query` when placeholders should skip nested content, tables, columns, or app-specific containers.
+The pristine-block check treats `type` and compiled element properties declared with `role: "metadata"` as empty-state metadata.
 
 ## Styling
 
 The plugin publishes two transient attributes on the target block:
 
 | Prop | Source |
-|------|--------|
-| `placeholder` | Resolved string from `placeholders`. |
+| --- | --- |
+| `placeholder` | Non-empty string resolved from `initialState.placeholder`. |
 | `className` | `initialState.className`. |
 
-Use CSS that reads `attr(placeholder)`. Tailwind arbitrary content works well for this because the placeholder text stays in the DOM attribute instead of document data.
+Use CSS that reads `attr(placeholder)`. Tailwind arbitrary content keeps the placeholder text in the DOM attribute rather than stored document data.
 
 ```tsx
 className:
-  'before:absolute before:pointer-events-none before:text-muted-foreground/80 before:content-[attr(placeholder)]'
+  'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden'
 ```
 
 ## API Reference
 
 | API | Package | Use |
-|-----|---------|-----|
-| `BlockPlaceholderPlugin` | `platejs/react` | Adds block placeholders through transient rendered attributes. |
-| `initialState.placeholders` | `Record<string, string>` | Maps plugin names to placeholder text. Package default: `{}`; copied `BlockPlaceholderKit` configures paragraph copy. |
-| `initialState.query` | `(context) => boolean` | Filters eligible blocks. Default: `({ path }) => path.length === 1`. |
-| `initialState.className` | `string` | Class applied to the block only while its placeholder is active. |
+| --- | --- | --- |
+| `BlockPlaceholderPlugin` | `platejs/react` | Adds active-block placeholders through transient rendered attributes. |
+| `BlockPlaceholderContext` | `platejs/react` | Context object `{ editor, node, path, type }` passed to `BlockPlaceholderResolver`. |
+| `BlockPlaceholderResolver` | `platejs/react` | Callback `(context: BlockPlaceholderContext) => string \| null \| undefined`. |
+| `initialState.placeholder` | `string \| BlockPlaceholderResolver \| null` | Static copy for any active empty block or per-block resolver. Package default: `null`; copied `BlockPlaceholderKit` configures contextual copy. |
+| `initialState.className` | `string \| null` | Class applied to the block only while its placeholder is active. Package default: `null`. |

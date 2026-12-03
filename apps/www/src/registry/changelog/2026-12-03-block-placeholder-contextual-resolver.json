@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-block-placeholder-contextual-resolver",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-block-placeholder-contextual-resolver.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feat",
+  "summary": "Update BlockPlaceholderKit to contextual per-block placeholders (headings, toggles, tasks, lists, quotes, callouts)",
+  "targets": [
+    {
+      "name": "block-placeholder",
+      "files": [
+        "apps/www/src/registry/components/editor/block-placeholder.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-block-placeholder-contextual-resolver",
+      "kind": "feat",
+      "summary": "Update `BlockPlaceholderKit` to the `placeholder` resolver API with contextual copy for headings, toggles, task and list items, quotes, callouts, columns, and root paragraphs while hiding placeholders inside table cells and adding `before:pointer-events-none`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-placeholder"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-block-placeholder-contextual-resolver",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -17773,9 +17773,20 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:BlockPlaceholderContext": {
+          "aliases": [],
+          "documentation": "Context passed to {@link BlockPlaceholderResolver} for the active empty block.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BlockPlaceholderContext",
+          "runtime": false,
+          "signature": "type BlockPlaceholderContext = {\n  /** Root-scoped editor view for the mounted editable holding the active block. */\n  editor: Editor;\n  /** Empty block element at the collapsed selection. */\n  node: Element$1;\n  /** Path of the active empty block within its content root. */\n  path: Path;\n  /** Element `type` string of the active empty block. */\n  type: string;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:BlockPlaceholderDefinition": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Resolved plugin definition for {@link BlockPlaceholderPlugin}.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "BlockPlaceholderDefinition",
@@ -17786,34 +17797,34 @@
         },
         "platejs/react:BlockPlaceholderPlugin": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Publishes transient `placeholder` and `className` attributes on the active empty block.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "BlockPlaceholderPlugin",
           "runtime": true,
-          "signature": "BlockPlaceholderPlugin: Plugin<Readonly<{\n  readonly name: \"blockPlaceholder\";\n  readonly initialState: {\n    readonly className: string | null;\n    readonly placeholders: {\n      readonly [x: string]: string;\n    };\n    readonly query: (context: BlockPlaceholderQueryContext) => boolean;\n  };\n  readonly editOnly: true;\n  readonly render: true;\n}>>",
+          "signature": "BlockPlaceholderPlugin: Plugin<Readonly<{\n  readonly name: \"blockPlaceholder\";\n  readonly initialState: {\n    readonly className: string | null;\n    readonly placeholder: string | BlockPlaceholderResolver | null;\n  };\n  readonly editOnly: true;\n  readonly render: true;\n}>>",
           "source": null,
           "typeParameters": []
         },
         "platejs/react:BlockPlaceholderPluginState": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Configurable state for {@link BlockPlaceholderPlugin}.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "BlockPlaceholderPluginState",
           "runtime": false,
-          "signature": "type BlockPlaceholderPluginState = {\n  className: string | null;\n  placeholders: Record<string, string>;\n  query: (context: BlockPlaceholderQueryContext) => boolean;\n};",
+          "signature": "type BlockPlaceholderPluginState = {\n  /** CSS class applied to the active empty block only while its placeholder shows. */\n  className: string | null;\n  /** Static placeholder string for any active empty block, or a per-block resolver callback. */\n  placeholder: string | BlockPlaceholderResolver | null;\n};",
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:BlockPlaceholderQueryContext": {
+        "platejs/react:BlockPlaceholderResolver": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Resolves placeholder text for the active empty block, or returns nullish or empty string to hide it.",
           "entrypoint": "platejs/react",
           "kind": "type",
-          "name": "BlockPlaceholderQueryContext",
+          "name": "BlockPlaceholderResolver",
           "runtime": false,
-          "signature": "type BlockPlaceholderQueryContext = {\n  editor: Editor;\n  node: Element$1;\n  path: Path;\n  type: string;\n};",
+          "signature": "type BlockPlaceholderResolver = (context: BlockPlaceholderContext) => string | null | undefined;",
           "source": null,
           "typeParameters": []
         },

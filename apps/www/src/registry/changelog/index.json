@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-block-placeholder-contextual-resolver",
+      "href": "/registry/changelog/2026-12-03-block-placeholder-contextual-resolver.json",
+      "status": "draft",
+      "kind": "feat",
+      "summary": "Update BlockPlaceholderKit to contextual per-block placeholders (headings, toggles, tasks, lists, quotes, callouts)",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["block-placeholder"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-database-portals",
       "href": "/registry/changelog/2026-12-03-database-portals.json",
       "status": "draft",

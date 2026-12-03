@@ -2,12 +2,13 @@ import React from 'react';
 
 import {
   createEditorView,
+  type Descendant,
   type Element,
+  ElementApi,
   NodeApi,
   type NodeKey,
   type Path,
 } from '../../facade';
-import { getCompiledPlatePlugin } from '../../internal/plugin/compilePlateModel';
 import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
 import { PLUGINS } from '../../utils';
 import type { Editor } from '../editor/Editor';
@@ -18,17 +19,29 @@ import { definePlugin } from '../plugin/definePlugin';
 import { usePluginStore } from '../stores';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
-export type BlockPlaceholderQueryContext = {
+/** Context passed to {@link BlockPlaceholderResolver} for the active empty block. */
+export type BlockPlaceholderContext = {
+  /** Root-scoped editor view for the mounted editable holding the active block. */
   editor: Editor;
+  /** Empty block element at the collapsed selection. */
   node: Element;
+  /** Path of the active empty block within its content root. */
   path: Path;
+  /** Element `type` string of the active empty block. */
   type: string;
 };
 
+/** Resolves placeholder text for the active empty block, or returns nullish or empty string to hide it. */
+export type BlockPlaceholderResolver = (
+  context: BlockPlaceholderContext
+) => string | null | undefined;
+
+/** Configurable state for {@link BlockPlaceholderPlugin}. */
 export type BlockPlaceholderPluginState = {
+  /** CSS class applied to the active empty block only while its placeholder shows. */
   className: string | null;
-  placeholders: Record<string, string>;
-  query: (context: BlockPlaceholderQueryContext) => boolean;
+  /** Static placeholder string for any active empty block, or a per-block resolver callback. */
+  placeholder: string | BlockPlaceholderResolver | null;
 };
 
 type BlockPlaceholderTarget = Readonly<{
@@ -53,6 +66,19 @@ const isElementStateEmpty = (editor: Editor, element: Element) =>
     },
   });
 
+const hasSingleEmptyTextLeaf = (node: Descendant): boolean => {
+  let current: Descendant | undefined = node;
+
+  while (current && ElementApi.isElement(current)) {
+    if (current.children.length !== 1) return false;
+    current = current.children[0];
+  }
+
+  return (
+    current !== undefined && NodeApi.isText(current) && current.text === ''
+  );
+};
+
 const getBlockPlaceholderTarget = (
   editor: Editor,
   queryEditor: Editor,
@@ -67,15 +93,12 @@ const getBlockPlaceholderTarget = (
   if (
     view.composing ||
     !view.focused ||
+    !state.placeholder ||
     !viewEditor.read.selection() ||
     viewEditor.read.selection.isExpanded()
   ) {
     return null;
   }
-
-  const placeholderNames = Object.keys(state.placeholders);
-
-  if (placeholderNames.length === 0) return null;
 
   const entry = viewEditor.read.nodes.block();
 
@@ -90,30 +113,23 @@ const getBlockPlaceholderTarget = (
 
   if (!firstNode) return null;
 
-  const isEditorPlaceholderState =
-    children.length === 1 &&
-    viewEditor.read.nodes.isEmpty(firstNode) &&
-    (view.hasEditorPlaceholder || isElementStateEmpty(editor, firstNode));
-
-  if (isEditorPlaceholderState) return null;
-
-  const placeholderPlugin = placeholderNames.find((name) => {
-    const descriptor = getCompiledPlatePlugin(editor, name);
-    const pluginSchema = descriptor
-      ? editor.plugin(descriptor).schema
-      : undefined;
-
-    return pluginSchema && 'type' in pluginSchema
-      ? pluginSchema.type === node.type
-      : false;
-  });
-
-  if (
-    !placeholderPlugin ||
-    !state.query({ editor: queryEditor, node, path, type: node.type })
-  ) {
-    return null;
+  if (children.length === 1) {
+    if (view.hasEditorPlaceholder) {
+      if (hasSingleEmptyTextLeaf(firstNode)) return null;
+    } else if (
+      viewEditor.read.nodes.isEmpty(firstNode) &&
+      isElementStateEmpty(editor, firstNode)
+    ) {
+      return null;
+    }
   }
+
+  const resolved =
+    typeof state.placeholder === 'function'
+      ? state.placeholder({ editor: queryEditor, node, path, type: node.type })
+      : state.placeholder;
+
+  if (typeof resolved !== 'string' || resolved.length === 0) return null;
 
   const nodeKey = viewEditor.key(path);
 
@@ -121,16 +137,16 @@ const getBlockPlaceholderTarget = (
     ? {
         className: state.className ?? undefined,
         nodeKey,
-        placeholder: state.placeholders[placeholderPlugin],
+        placeholder: resolved,
       }
     : null;
 };
 
+/** Publishes transient `placeholder` and `className` attributes on the active empty block. */
 export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
   initialState: (): BlockPlaceholderPluginState => ({
     className: null,
-    placeholders: {},
-    query: ({ path }) => path.length === 1,
+    placeholder: null,
   }),
   editOnly: true,
   render: {
@@ -185,6 +201,7 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
   },
 });
 
+/** Resolved plugin definition for {@link BlockPlaceholderPlugin}. */
 export type BlockPlaceholderDefinition = DefinitionOf<
   typeof BlockPlaceholderPlugin
 >;

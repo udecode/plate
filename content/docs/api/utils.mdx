@@ -124,20 +124,19 @@ Use the plugin guide pages for options and examples:
 | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `BlockPlaceholderPlugin` | `PLUGINS.blockPlaceholder` | Tracks the current empty block and injects `placeholder` and optional `className` props into matching block components. |
 
-`BlockPlaceholderPlugin` defaults to paragraph placeholders and only targets a
-focused, editable, collapsed selection. Configure `placeholders` by plugin name
-and `query` by node/path.
+`BlockPlaceholderPlugin` ships with a neutral `placeholder: null` default and
+targets only a focused, editable, collapsed empty block. Configure `placeholder`
+as a static string or a per-block resolver callback.
 
 ```tsx title="components/editor/block-placeholder.tsx"
-import { PLUGINS } from "platejs";
-import { BlockPlaceholderPlugin } from "platejs/react";
+import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholders: {
-      [PLUGINS.paragraph]: "Type something...",
-    },
-    query: ({ path }) => path.length === 1,
+    placeholder: ({ path, type }) =>
+      path.length === 1 && type === 'paragraph'
+        ? 'Type something...'
+        : undefined,
   },
 });
 ```
