@@ -200,7 +200,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (agent-starter, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (agent-starter, agent-workspace, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
       },
       {
         availability: 'early-access',

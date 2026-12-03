@@ -126,6 +126,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Agent starter tenant, HITL & handoff boundary',
       },
       {
+        id: 'agent-artifact-workspace-security',
+        title:
+          'Agent artifact section locks, Managed Policy caps, zero-oracle shares & paa1. receipts',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
@@ -232,6 +237,23 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: ['@plate/agent-starter'],
     relatedPluginHref: '/docs/pro/templates',
     title: 'Plate Agent Starter Blueprint',
+  },
+  {
+    category: 'workspace',
+    demoHref: '/blocks/chat-doc-artifact-demo',
+    description:
+      'Zero-platejs Cloudflare Worker and D1 single-row CAS persistence for live Plate agent artifacts, per-turn immutable checkpoints, CAS rewind, and SHA-256-hashed versioned share links.',
+    docHref: '/docs/pro/slices/agent-workspace',
+    files: [
+      '@lib/agent-workspace/agent-workspace-engine.ts',
+      '@lib/agent-workspace/agent-workspace-worker.ts',
+      '@lib/agent-workspace/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1',
+    name: 'agent-workspace',
+    registryDependencies: [],
+    relatedPluginHref: '/docs/ai',
+    title: 'Agent Artifact Workspace & Share Worker',
   },
   {
     category: 'governance',

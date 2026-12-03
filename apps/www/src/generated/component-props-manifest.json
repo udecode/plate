@@ -1,5 +1,232 @@
 {
   "components": {
+    "agent-artifact-workspace": [
+      {
+        "name": "AgentArtifactWorkspace",
+        "props": [
+          {
+            "name": "artifacts",
+            "required": true,
+            "type": "readonly AgentWorkspaceArtifact[]"
+          },
+          {
+            "name": "onSubmitTurn",
+            "required": true,
+            "type": "AgentTurnHandler"
+          },
+          {
+            "name": "agentId",
+            "required": false,
+            "type": "string",
+            "default": "'agent'",
+            "description": "Author id of the agent's tracked suggestions."
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultArtifactId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultLayout",
+            "required": false,
+            "type": "AgentWorkspaceLayout",
+            "default": "'split'"
+          },
+          {
+            "name": "defaultTier",
+            "required": false,
+            "type": "AgentPermissionTier",
+            "default": "'supervised'"
+          },
+          {
+            "name": "initialComposer",
+            "required": false,
+            "type": "AgentWorkspaceComposer",
+            "description": "Prompt and quoted block chips prefilled in the composer."
+          },
+          {
+            "name": "initialMessages",
+            "required": false,
+            "type": "readonly AgentWorkspaceMessage[]",
+            "default": "NO_MESSAGES"
+          },
+          {
+            "name": "managedPolicyCap",
+            "required": false,
+            "type": "AgentPermissionTier",
+            "description": "Highest tier a workspace policy allows; higher tiers show a lock."
+          },
+          {
+            "name": "reviewComments",
+            "required": false,
+            "type": "readonly ArtifactReviewComment[]",
+            "default": "NO_COMMENTS"
+          },
+          {
+            "name": "streamIntervalMs",
+            "required": false,
+            "type": "number",
+            "default": "55",
+            "description": "Delay between streamed words when a turn returns its rewrite at once."
+          },
+          {
+            "name": "submitLabel",
+            "required": false,
+            "type": "string",
+            "default": "'Send'"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "type": "string",
+            "default": "'you'"
+          },
+          {
+            "name": "users",
+            "required": false,
+            "type": "Readonly<Record<string, UserProfile>>"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-access"
+          },
+          {
+            "name": "data-layout"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-artifact-card",
+              "agent-artifact-chat",
+              "agent-artifact-pane",
+              "agent-artifact-workspace",
+              "agent-review-comments"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-tier"
+          }
+        ],
+        "description": "Chat beside live Plate artifacts. Agent turns stream word-level tracked suggestions into the quoted block, gated by a permission tier, with a review bar, a turn diff, review comment chips, and per-turn rewind."
+      },
+      {
+        "name": "AgentArtifactWorkspaceStatic",
+        "props": [
+          {
+            "name": "artifact",
+            "required": true,
+            "type": "AgentArtifactDescriptor & Readonly<{ document: EditorDocumentValue }>"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "permissionTier",
+            "required": false,
+            "type": "AgentPermissionTier",
+            "default": "'propose-only'"
+          },
+          {
+            "name": "projection",
+            "required": false,
+            "type": "'accepted' | 'proposed'",
+            "default": "'accepted'"
+          },
+          {
+            "name": "reviewComments",
+            "required": false,
+            "type": "readonly ArtifactReviewComment[]",
+            "default": "NO_COMMENTS"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-kind"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-artifact-workspace-static",
+              "agent-permission-badge"
+            ]
+          },
+          {
+            "name": "data-tier"
+          }
+        ],
+        "description": "Server-safe snapshot of one workspace artifact: title, kind, permission tier, its blocks as plain HTML, and the open review comment count. Pending tracked suggestions render as their accepted state unless `projection` is `'proposed'`."
+      }
+    ],
+    "agent-artifact-workspace-static": [
+      {
+        "name": "AgentArtifactWorkspaceStatic",
+        "props": [
+          {
+            "name": "artifact",
+            "required": true,
+            "type": "AgentArtifactDescriptor & Readonly<{ document: EditorDocumentValue }>"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "permissionTier",
+            "required": false,
+            "type": "AgentPermissionTier",
+            "default": "'propose-only'"
+          },
+          {
+            "name": "projection",
+            "required": false,
+            "type": "'accepted' | 'proposed'",
+            "default": "'accepted'"
+          },
+          {
+            "name": "reviewComments",
+            "required": false,
+            "type": "readonly ArtifactReviewComment[]",
+            "default": "NO_COMMENTS"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-kind"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-artifact-workspace-static",
+              "agent-permission-badge"
+            ]
+          },
+          {
+            "name": "data-tier"
+          }
+        ],
+        "description": "Server-safe snapshot of one workspace artifact: title, kind, permission tier, its blocks as plain HTML, and the open review comment count. Pending tracked suggestions render as their accepted state unless `projection` is `'proposed'`."
+      }
+    ],
     "agent-canvas": [
       {
         "name": "AgentCanvasStatic",

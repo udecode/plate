@@ -388,6 +388,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Split-screen or inline chat beside live co-editable Plate Docs, Plans, and Code: stream word-level tracked diffs around quoted paragraphs, review hunks with SuggestionReviewBar or DocumentDiff, attach review comment chips, switch permission tiers, and rewind turns.',
+    files: [
+      { path: 'examples/chat-doc-artifact-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/chat-doc-artifact-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+    },
+    name: 'chat-doc-artifact-demo',
+    title: 'Chat Doc Artifact Workspace',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

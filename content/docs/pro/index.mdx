@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: Ship production workspaces with Potion, Paper, Plate Agent, 25 copy-owned @plate-pro/* slices, and deploy skills.
+description: Ship production workspaces with Potion, Paper, Plate Agent, 26 copy-owned @plate-pro/* slices, and deploy skills.
 ---
 
-Plate Pro (`$1,490/yr` annual, `$124/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) delivers copy-owned production blueprints, 25 composable `@plate-pro/*` slices, and 4 coding-agent skills for self-hosted deployment and continuous upgrades.
+Plate Pro (`$1,490/yr` annual, `$124/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) delivers copy-owned production blueprints, 26 composable `@plate-pro/*` slices, and 4 coding-agent skills for self-hosted deployment and continuous upgrades.
 
 - **Zero vendor hosting:** Every blueprint and Worker slice runs inside your own Cloudflare, Vercel, Expo, or VPC infrastructure.
 - **Zero private `.npmrc` lock-in:** Slices install directly as owned TypeScript files via the shadcn and Plate CLIs using a Bearer `PLATE_API_KEY`.
@@ -22,11 +22,12 @@ Plate Pro includes four production blueprints documented in [Pro Templates](/doc
 
 ## Copy-owned `@plate-pro/*` slices
 
-Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 25 slices into your codebase.
+Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 26 slices into your codebase.
 
 | Slice | What it ships | Docs & Demo | Install command |
 | --- | --- | --- | --- |
 | `@plate-pro/agent-starter` | Full-stack Next.js 16 + AI SDK v7 agent workspace blueprint with D1/Postgres CAS persistence, Better Auth, `collab-do` sync, deploy and upgrade kits | [Docs](/docs/pro/slices/agent-starter), [Demo](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/agent-starter` |
+| `@plate-pro/agent-workspace` | Zero-`platejs` Cloudflare Worker & D1 single-row CAS persistence for live agent artifacts, turn checkpoints, CAS rewind, and SHA-256-hashed versioned share links | [Docs](/docs/pro/slices/agent-workspace), [Demo](/blocks/chat-doc-artifact-demo) | `npx shadcn@latest add @plate-pro/agent-workspace` |
 | `@plate-pro/approvals` | Lock-invariant approvals, CODEOWNERS quorum sign-offs, Verified freshness Cron, D1 Worker | [Docs](/docs/pro/slices/approvals), [Demo](/blocks/approvals-demo) | `npx shadcn@latest add @plate-pro/approvals` |
 | `@plate-pro/board-workspace` | Visual canvas with `BaseBoardPlugin`, 7 shape plugins, confined spatial agent tools, overlay sync | [Docs](/docs/pro/slices/board-workspace), [Demo](/blocks/board-demo) | `npx shadcn@latest add @plate-pro/board-workspace` |
 | `@plate-pro/change-requests` | Word `.docx` tracked-change intake (propose and direct redline modes) and multi-author review helpers | [Docs](/docs/pro/slices/change-requests), [Demo](/blocks/mobile-diff-demo) | `npx shadcn@latest add @plate-pro/change-requests` |

@@ -1,0 +1,54 @@
+---
+title: Agent Workspace
+description: Persist live co-editable agent artifacts, per-turn CAS checkpoints, rewind history, and SHA-256-hashed versioned share links on Cloudflare Workers and D1.
+---
+
+<ComponentPreview
+  name="chat-doc-artifact-demo"
+  height="720px"
+  caption="Stream word-level tracked diffs into a live Plate artifact beside chat, attach block review comment chips, toggle permission tiers, and rewind turns."
+/>
+
+<ProSliceInfo name="agent-workspace" />
+
+## What it solves
+
+- Persists multi-artifact workspaces (`Doc`, `Plan`, `Code`) with single-row atomic D1 CAS (`plate_agent_artifacts`) so concurrent turn writes and rewinds never split-brain head state, checkpoints, or idempotency replays.
+- Appends immutable per-turn checkpoints and handles CAS rewind without erasing earlier history, re-evaluating server permission caps and section locks before committing.
+- Mints 256-bit bearer share tokens returned strictly once at creation, stores only SHA-256 `token_hash` digests and pinned immutable snapshots in `plate_agent_shares`, rejects query-string tokens, and returns byte-identical `404` responses on unknown, revoked, expired, cross-tenant, or fully redacted links.
+- Compiles cleanly under Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker bundle overhead.
+- Pairs directly with `@plate-business/security-kernel` (`policy.agentArtifactWorkspace`) for `onAdmit` section locks, non-escalatable Managed Policy permission caps, zero-oracle `projectRead`-derived share redaction, and WORM-first `paa1.` checkpoint/rollback receipts.
+
+## Quickstart
+
+```ts
+import {
+  createAgentWorkspaceWorkerHandler,
+  D1AgentWorkspaceStore,
+} from '@/lib/agent-workspace/agent-workspace-worker';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const handler = createAgentWorkspaceWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      authorizeWorkspace: async ({ principal, workspaceId }) =>
+        canAccessWorkspace(principal, workspaceId),
+      managedPolicyCap: 'propose-only',
+      store: new D1AgentWorkspaceStore(env.DB),
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/agent-workspace` or `npx @platejs/cli sync @plate-pro/agent-workspace` also copies `@lib/agent-workspace/README.md` into your repository with full route specs, D1 migration SQL, and Business guard wiring notes.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

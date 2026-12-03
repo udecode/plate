@@ -6264,6 +6264,87 @@
       "type": "registry:component"
     },
     {
+      "name": "agent-artifact-workspace",
+      "title": "Agent Artifact Workspace",
+      "description": "Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, and per-turn rewind checkpoints.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/code-block.json",
+        "https://platejs.org/r/diff.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/agent-workspace-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/agent-workspace-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/agent-artifact-workspace-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-artifact-workspace-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/agent-artifact-workspace.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-artifact-workspace.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ],
+        "examples": [
+          "chat-doc-artifact-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "agent-artifact-workspace-static",
+      "title": "Agent Artifact Workspace Static",
+      "description": "Static server renderer for Agent Artifact Workspace documents, plans, code snapshots, permission badges, and review comments.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/agent-workspace-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/agent-workspace-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/agent-artifact-workspace-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-artifact-workspace-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ],
+        "examples": [
+          "chat-doc-artifact-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "playbook",
       "title": "Clause Playbook",
       "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
@@ -8141,6 +8222,33 @@
         },
         {
           "path": "src/registry/examples/values/agent-canvas-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "chat-doc-artifact-demo",
+      "title": "Chat Doc Artifact Workspace",
+      "description": "Split-screen or inline chat beside live co-editable Plate Docs, Plans, and Code: stream word-level tracked diffs around quoted paragraphs, review hunks with SuggestionReviewBar or DocumentDiff, attach review comment chips, switch permission tiers, and rewind turns.",
+      "registryDependencies": [
+        "https://platejs.org/r/agent-artifact-workspace.json",
+        "https://platejs.org/r/user-directory.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/chat-doc-artifact-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/chat-doc-artifact-presets.ts",
           "type": "registry:example"
         }
       ],

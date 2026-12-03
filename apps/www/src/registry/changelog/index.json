@@ -2,6 +2,27 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-add-agent-artifact-workspace",
+      "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Agent Artifact Workspace components and chat-doc-artifact demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "agent-artifact-workspace",
+        "agent-artifact-workspace-static"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-canvas",
       "href": "/registry/changelog/2026-12-03-add-agent-canvas.json",
       "status": "draft",

@@ -1642,6 +1642,52 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/agent-workspace-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-artifact-workspace-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-artifact-workspace.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-artifact-workspace',
+    type: 'registry:component',
+    description:
+      'Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, and per-turn rewind checkpoints.',
+    title: 'Agent Artifact Workspace',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['chat-doc-artifact-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/agent-workspace-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-artifact-workspace-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-artifact-workspace-static',
+    type: 'registry:component',
+    description:
+      'Static server renderer for Agent Artifact Workspace documents, plans, code snapshots, permission badges, and review comments.',
+    title: 'Agent Artifact Workspace Static',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['chat-doc-artifact-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/playbook-engine.ts',
         type: 'registry:lib',
       },
