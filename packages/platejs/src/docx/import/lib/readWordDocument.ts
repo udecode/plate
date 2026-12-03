@@ -148,7 +148,17 @@ export type CollectedWordRevision = Readonly<{
   authorId: string;
   createdAt: number;
   id: string;
-  kind: 'del' | 'ins' | 'moveFrom' | 'moveTo' | 'pPrChange' | 'rPrChange';
+  kind:
+    | 'del'
+    | 'ins'
+    | 'moveFrom'
+    | 'moveTo'
+    | 'pPrChange'
+    | 'rPrChange'
+    | 'tblGridChange'
+    | 'tblPrChange'
+    | 'tcPrChange'
+    | 'trPrChange';
   moveName?: string;
 }>;
 
@@ -209,20 +219,43 @@ export type WordInlineNode =
       widthPx?: number;
     }>;
 
+export type WordCellPropertyRevision = Readonly<{
+  id: string;
+  previousBackgroundColor?: string;
+  previousBorders?: DocxTableCell['borders'];
+  previousVerticalAlign?: 'bottom' | 'center' | 'top';
+}>;
+
+export type WordRowPropertyRevision = Readonly<{
+  id: string;
+  previousMinHeightPx?: number;
+}>;
+
+export type WordTablePropertyRevision = Readonly<{
+  hasColumnWidthsChange?: boolean;
+  hasMarginLeftChange?: boolean;
+  id: string;
+  previousColumnWidthsPx?: readonly number[];
+  previousMarginLeftPx?: number;
+}>;
+
 export type WordTableCell = Readonly<{
   backgroundColor?: string;
   borders?: DocxTableCell['borders'];
   children: readonly WordBlockNode[];
   colSpan?: number;
   header?: boolean;
+  propertyRevision?: WordCellPropertyRevision;
   revision?: ActiveWordRevision;
   rowSpan?: number;
+  verticalAlign?: 'bottom' | 'center' | 'top';
 }>;
 
 export type WordTableRow = Readonly<{
   cells: readonly WordTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  propertyRevision?: WordRowPropertyRevision;
   revision?: ActiveWordRevision;
 }>;
 
@@ -279,6 +312,7 @@ export type WordBlockNode =
       columnWidthsPx?: readonly number[];
       kind: 'table';
       marginLeftPx?: number;
+      propertyRevision?: WordTablePropertyRevision;
       revisions: readonly ActiveWordRevision[];
       rows: readonly WordTableRow[];
     }>
@@ -2763,6 +2797,65 @@ export const readWordStory = (
     };
   };
 
+  const readWordVAlign = (
+    vAlignEl: XmlElement | undefined
+  ): 'bottom' | 'center' | 'top' | undefined => {
+    const val = wordAttr(vAlignEl, 'val')?.trim().toLowerCase();
+
+    if (val === 'top' || val === 'center' || val === 'bottom') {
+      return val;
+    }
+
+    return undefined;
+  };
+
+  const serializeXmlElementCanonical = (element: XmlElement): string => {
+    const attrs = element.attributes
+      .filter((attr) => attr.prefix !== 'xmlns' && attr.name !== 'xmlns')
+      .map((attr) => `${attr.uri}:${attr.local}=${attr.value}`)
+      .sort()
+      .join(',');
+    const children = xmlChildElements(element)
+      .map(serializeXmlElementCanonical)
+      .join('');
+
+    return `<${element.uri}:${element.local}[${attrs}]>${children}</>`;
+  };
+
+  const xmlSubsetSignature = (
+    parent: XmlElement | undefined,
+    excludedLocals: ReadonlySet<string>
+  ): string => {
+    if (!parent) return '';
+
+    return xmlChildElements(parent)
+      .filter((child) => !excludedLocals.has(child.local))
+      .map(serializeXmlElementCanonical)
+      .join('');
+  };
+
+  const TBL_PR_MODELED_LOCALS = new Set([
+    'tblBorders',
+    'tblInd',
+    'tblPrChange',
+    'tblW',
+  ]);
+  const TR_PR_MODELED_LOCALS = new Set([
+    'del',
+    'ins',
+    'trHeight',
+    'trPrChange',
+  ]);
+  const TC_PR_MODELED_LOCALS = new Set([
+    'cellDel',
+    'cellIns',
+    'shd',
+    'tcBorders',
+    'tcPrChange',
+    'tcW',
+    'vAlign',
+  ]);
+
   const readCellBorders = (
     bordersEl: XmlElement | undefined,
     isRtl: boolean
@@ -2840,6 +2933,13 @@ export const readWordStory = (
           ? rawGridWidths
           : undefined;
 
+      type MutableCellPropRev = {
+        id: string;
+        previousBackgroundColor?: string;
+        previousExplicitBorders?: ParsedCellBorders;
+        previousVerticalAlign?: 'bottom' | 'center' | 'top';
+      };
+
       type MutableCell = {
         backgroundColor?: string;
         children: readonly WordBlockNode[];
@@ -2847,15 +2947,18 @@ export const readWordStory = (
         colSpan: number;
         explicitBorders?: ParsedCellBorders;
         header: boolean;
+        propertyRevision?: MutableCellPropRev;
         revision?: ActiveWordRevision;
         rowIndex: number;
         rowSpan: number;
+        verticalAlign?: 'bottom' | 'center' | 'top';
       };
 
       const rowData: Array<{
         cells: MutableCell[];
         header: boolean;
         minHeightPx?: number;
+        propertyRevision?: WordRowPropertyRevision;
         revision?: ActiveWordRevision;
       }> = [];
       // Track active vertical merge anchor cells by grid column index.
@@ -2877,12 +2980,39 @@ export const readWordStory = (
         );
       };
 
-      const hasTblGridChange =
-        wordChild(tblGrid, 'tblGridChange') !== undefined;
+      const tblGridChangeEl = wordChild(tblGrid, 'tblGridChange');
+      const prevTblGrid = wordChild(tblGridChangeEl, 'tblGrid');
+      const prevGridCols = prevTblGrid
+        ? xmlChildElements(prevTblGrid).filter((el) =>
+            isWordElement(el, 'gridCol')
+          )
+        : [];
+      const prevRawGridWidths = prevGridCols.map((col) =>
+        parsePositiveTwipsPx(wordAttr(col, 'w'))
+      );
+      const prevValidGridWidths =
+        prevRawGridWidths.length > 0 &&
+        prevRawGridWidths.every((w): w is number => w !== undefined)
+          ? prevRawGridWidths
+          : undefined;
 
-      if (wordChild(tblPr, 'tblPrChange')) {
-        recordTableStructuralRevision();
-      }
+      const tblPrChangeEl = wordChild(tblPr, 'tblPrChange');
+      const prevTblPr = wordChild(tblPrChangeEl, 'tblPr');
+      const prevTblInd = wordChild(prevTblPr, 'tblInd');
+      const prevTblIndType = wordAttr(prevTblInd, 'type')?.toLowerCase();
+      const prevMarginLeftPx =
+        prevTblInd && (!prevTblIndType || prevTblIndType === 'dxa')
+          ? parsePositiveTwipsPx(wordAttr(prevTblInd, 'w'))
+          : undefined;
+      const prevParsedTblBorders = readTableBorders(
+        wordChild(prevTblPr, 'tblBorders'),
+        isRtlTable
+      );
+      const prevInheritedTblBorders =
+        prevParsedTblBorders &&
+        !isUniformDefaultTableBorders(prevParsedTblBorders)
+          ? prevParsedTblBorders
+          : undefined;
 
       const walkTableChildren = (
         parent: XmlElement,
@@ -2960,11 +3090,8 @@ export const readWordStory = (
         const trPrChangeEl = wordChild(trPr, 'trPrChange');
         let rowRevision: ActiveWordRevision | undefined;
 
-        if (trPrChangeEl || (trDelEl && trInsEl)) {
+        if (trDelEl && trInsEl) {
           recordTableStructuralRevision();
-          if (trDelEl && !trInsEl) {
-            return;
-          }
         } else if (trDelEl) {
           const revId = registerRevision(trDelEl, 'del');
 
@@ -3008,6 +3135,42 @@ export const readWordStory = (
           }
         }
 
+        let rowPropertyRevision: WordRowPropertyRevision | undefined;
+
+        if (trPrChangeEl) {
+          const prevTrPr = wordChild(trPrChangeEl, 'trPr');
+          const prevTrHeightEl = wordChild(prevTrPr, 'trHeight');
+          const prevHRule = wordAttr(prevTrHeightEl, 'hRule')?.toLowerCase();
+          const prevMinHeightPx =
+            prevTrHeightEl && prevHRule !== 'auto'
+              ? parsePositiveTwipsPx(wordAttr(prevTrHeightEl, 'val'))
+              : undefined;
+          const unmodeledRowDiff =
+            xmlSubsetSignature(trPr, TR_PR_MODELED_LOCALS) !==
+            xmlSubsetSignature(prevTrPr, TR_PR_MODELED_LOCALS);
+
+          if (
+            !prevTrPr ||
+            unmodeledRowDiff ||
+            prevMinHeightPx === minHeightPx
+          ) {
+            recordTableStructuralRevision();
+          } else {
+            const revId = registerRevision(trPrChangeEl, 'trPrChange');
+
+            if (revId) {
+              rowPropertyRevision = {
+                id: revId,
+                ...(prevMinHeightPx === undefined
+                  ? {}
+                  : { previousMinHeightPx: prevMinHeightPx }),
+              };
+            } else {
+              recordTableStructuralRevision();
+            }
+          }
+        }
+
         const rowIndex = rowData.length;
         const cells: MutableCell[] = [];
         let colIndex = 0;
@@ -3038,7 +3201,7 @@ export const readWordStory = (
               recordTableStructuralRevision();
             }
           }
-          if (wordChild(tcPr, 'cellMerge') || wordChild(tcPr, 'tcPrChange')) {
+          if (wordChild(tcPr, 'cellMerge')) {
             recordTableStructuralRevision();
           }
           const cellShd = readWordShading(wordChild(tcPr, 'shd'));
@@ -3069,6 +3232,62 @@ export const readWordStory = (
             wordChild(tcPr, 'tcBorders'),
             isRtlTable
           );
+          const verticalAlign = readWordVAlign(wordChild(tcPr, 'vAlign'));
+          const tcPrChangeEl = wordChild(tcPr, 'tcPrChange');
+          let cellPropertyRevision: MutableCellPropRev | undefined;
+
+          if (tcPrChangeEl) {
+            const prevTcPr = wordChild(tcPrChangeEl, 'tcPr');
+            const prevCellShd = readWordShading(wordChild(prevTcPr, 'shd'));
+            const prevEffectiveShd =
+              prevCellShd.kind !== 'unset'
+                ? prevCellShd
+                : rowShd.kind !== 'unset'
+                  ? rowShd
+                  : tblShd;
+            const prevBackgroundColor =
+              prevEffectiveShd.kind === 'value'
+                ? `#${prevEffectiveShd.hex}`
+                : undefined;
+            const prevExplicitBorders = readCellBorders(
+              wordChild(prevTcPr, 'tcBorders'),
+              isRtlTable
+            );
+            const prevVerticalAlign = readWordVAlign(
+              wordChild(prevTcPr, 'vAlign')
+            );
+            const unmodeledCellDiff =
+              xmlSubsetSignature(tcPr, TC_PR_MODELED_LOCALS) !==
+              xmlSubsetSignature(prevTcPr, TC_PR_MODELED_LOCALS);
+            const modeledCellDiff =
+              prevBackgroundColor !== backgroundColor ||
+              JSON.stringify(prevExplicitBorders) !==
+                JSON.stringify(explicitBorders) ||
+              prevVerticalAlign !== verticalAlign;
+
+            if (!prevTcPr || unmodeledCellDiff || !modeledCellDiff) {
+              recordTableStructuralRevision();
+            } else {
+              const revId = registerRevision(tcPrChangeEl, 'tcPrChange');
+
+              if (revId) {
+                cellPropertyRevision = {
+                  id: revId,
+                  ...(prevBackgroundColor
+                    ? { previousBackgroundColor: prevBackgroundColor }
+                    : {}),
+                  ...(prevExplicitBorders
+                    ? { previousExplicitBorders: prevExplicitBorders }
+                    : {}),
+                  ...(prevVerticalAlign
+                    ? { previousVerticalAlign: prevVerticalAlign }
+                    : {}),
+                };
+              } else {
+                recordTableStructuralRevision();
+              }
+            }
+          }
           const spanRaw = Number(wordAttr(wordChild(tcPr, 'gridSpan'), 'val'));
           const colSpan =
             Number.isInteger(spanRaw) && spanRaw > 1 ? spanRaw : 1;
@@ -3113,9 +3332,13 @@ export const readWordStory = (
             colSpan,
             ...(explicitBorders ? { explicitBorders } : {}),
             header: rowHeader,
+            ...(cellPropertyRevision
+              ? { propertyRevision: cellPropertyRevision }
+              : {}),
             ...(cellRevision ? { revision: cellRevision } : {}),
             rowIndex,
             rowSpan: 1,
+            ...(verticalAlign ? { verticalAlign } : {}),
           };
 
           if (vMerge !== undefined && wordAttr(vMerge, 'val') === 'restart') {
@@ -3136,6 +3359,9 @@ export const readWordStory = (
           cells,
           header: rowHeader,
           ...(minHeightPx === undefined ? {} : { minHeightPx }),
+          ...(rowPropertyRevision
+            ? { propertyRevision: rowPropertyRevision }
+            : {}),
           ...(rowRevision ? { revision: rowRevision } : {}),
         });
       });
@@ -3256,43 +3482,185 @@ export const readWordStory = (
             }
           }
         }
-      } else if (hasTblGridChange) {
+      }
+
+      const columnWidthsPx =
+        !hasGridOffset &&
+        validGridWidths &&
+        validGridWidths.length === maxGridCols
+          ? validGridWidths
+          : undefined;
+      const prevColumnWidthsPx =
+        !hasGridOffset &&
+        prevValidGridWidths &&
+        columnWidthsPx &&
+        prevValidGridWidths.length === columnWidthsPx.length
+          ? prevValidGridWidths
+          : undefined;
+      const standaloneGridResize =
+        !hasAnyCellRevision &&
+        tblGridChangeEl !== undefined &&
+        prevColumnWidthsPx !== undefined &&
+        JSON.stringify(prevColumnWidthsPx) !== JSON.stringify(columnWidthsPx);
+
+      if (!hasAnyCellRevision && tblGridChangeEl && !standaloneGridResize) {
         recordTableStructuralRevision();
       }
+
+      let tablePropertyRevision: WordTablePropertyRevision | undefined;
+      let tblBordersRevisionId: string | undefined;
+
+      if (tblPrChangeEl) {
+        const unmodeledTblDiff =
+          xmlSubsetSignature(tblPr, TBL_PR_MODELED_LOCALS) !==
+          xmlSubsetSignature(prevTblPr, TBL_PR_MODELED_LOCALS);
+        const marginLeftChanged = prevMarginLeftPx !== marginLeftPx;
+        const tblBordersChanged =
+          JSON.stringify(prevInheritedTblBorders) !==
+          JSON.stringify(inheritedTblBorders);
+        const modeledTblDiff =
+          marginLeftChanged || tblBordersChanged || standaloneGridResize;
+
+        if (!prevTblPr || unmodeledTblDiff || !modeledTblDiff) {
+          recordTableStructuralRevision();
+        } else {
+          const revId = registerRevision(tblPrChangeEl, 'tblPrChange');
+
+          if (revId) {
+            if (marginLeftChanged || standaloneGridResize) {
+              tablePropertyRevision = {
+                ...(standaloneGridResize
+                  ? {
+                      hasColumnWidthsChange: true,
+                      previousColumnWidthsPx: prevColumnWidthsPx,
+                    }
+                  : {}),
+                ...(marginLeftChanged
+                  ? {
+                      hasMarginLeftChange: true,
+                      ...(prevMarginLeftPx === undefined
+                        ? {}
+                        : { previousMarginLeftPx: prevMarginLeftPx }),
+                    }
+                  : {}),
+                id: revId,
+              };
+            }
+            if (tblBordersChanged) {
+              tblBordersRevisionId = revId;
+            }
+          } else {
+            recordTableStructuralRevision();
+          }
+        }
+      } else if (standaloneGridResize && tblGridChangeEl) {
+        if (wordAttr(tblGridChangeEl, 'author')?.trim()) {
+          const revId = registerRevision(tblGridChangeEl, 'tblGridChange');
+
+          if (revId) {
+            tablePropertyRevision = {
+              hasColumnWidthsChange: true,
+              id: revId,
+              previousColumnWidthsPx: prevColumnWidthsPx,
+            };
+          } else {
+            recordTableStructuralRevision();
+          }
+        } else {
+          recordTableStructuralRevision();
+        }
+      }
+
+      const resolveCellBordersWithTable = (
+        explicit: ParsedCellBorders | undefined,
+        cell: MutableCell,
+        tableBorders: ParsedTableBorders | undefined
+      ): ParsedCellBorders | undefined => {
+        if (!tableBorders) return explicit;
+        const top =
+          explicit?.top ??
+          (cell.rowIndex === 0 ? tableBorders.top : tableBorders.insideH);
+        const bottom =
+          explicit?.bottom ??
+          (cell.rowIndex + cell.rowSpan >= rowCount
+            ? tableBorders.bottom
+            : tableBorders.insideH);
+        const left =
+          explicit?.left ??
+          (cell.colIndex === 0 ? tableBorders.left : tableBorders.insideV);
+        const right =
+          explicit?.right ??
+          (cell.colIndex + cell.colSpan >= maxGridCols
+            ? tableBorders.right
+            : tableBorders.insideV);
+
+        if (!(top || bottom || left || right)) return explicit;
+
+        return {
+          ...(bottom ? { bottom } : {}),
+          ...(left ? { left } : {}),
+          ...(right ? { right } : {}),
+          ...(top ? { top } : {}),
+        };
+      };
 
       const rowCount = rowData.length;
       const resolvedRows = rowData.map((row) => ({
         cells: row.cells.map((cell) => {
-          let borders: ParsedCellBorders | undefined = cell.explicitBorders;
+          const borders = resolveCellBordersWithTable(
+            cell.explicitBorders,
+            cell,
+            inheritedTblBorders
+          );
+          let resolvedPropRev: WordCellPropertyRevision | undefined;
 
-          if (inheritedTblBorders) {
-            const top =
-              cell.explicitBorders?.top ??
-              (cell.rowIndex === 0
-                ? inheritedTblBorders.top
-                : inheritedTblBorders.insideH);
-            const bottom =
-              cell.explicitBorders?.bottom ??
-              (cell.rowIndex + cell.rowSpan >= rowCount
-                ? inheritedTblBorders.bottom
-                : inheritedTblBorders.insideH);
-            const left =
-              cell.explicitBorders?.left ??
-              (cell.colIndex === 0
-                ? inheritedTblBorders.left
-                : inheritedTblBorders.insideV);
-            const right =
-              cell.explicitBorders?.right ??
-              (cell.colIndex + cell.colSpan >= maxGridCols
-                ? inheritedTblBorders.right
-                : inheritedTblBorders.insideV);
+          if (cell.propertyRevision) {
+            const prevBorders = resolveCellBordersWithTable(
+              cell.propertyRevision.previousExplicitBorders,
+              cell,
+              tblBordersRevisionId
+                ? prevInheritedTblBorders
+                : inheritedTblBorders
+            );
+            const prevDocxBorders = toDocxCellBorders(prevBorders);
 
-            if (top || bottom || left || right) {
-              borders = {
-                ...(bottom ? { bottom } : {}),
-                ...(left ? { left } : {}),
-                ...(right ? { right } : {}),
-                ...(top ? { top } : {}),
+            resolvedPropRev = {
+              id: cell.propertyRevision.id,
+              ...(cell.propertyRevision.previousBackgroundColor
+                ? {
+                    previousBackgroundColor:
+                      cell.propertyRevision.previousBackgroundColor,
+                  }
+                : {}),
+              ...(prevDocxBorders ? { previousBorders: prevDocxBorders } : {}),
+              ...(cell.propertyRevision.previousVerticalAlign
+                ? {
+                    previousVerticalAlign:
+                      cell.propertyRevision.previousVerticalAlign,
+                  }
+                : {}),
+            };
+          } else if (tblBordersRevisionId) {
+            const prevBorders = resolveCellBordersWithTable(
+              cell.explicitBorders,
+              cell,
+              prevInheritedTblBorders
+            );
+
+            if (JSON.stringify(prevBorders) !== JSON.stringify(borders)) {
+              const prevDocxBorders = toDocxCellBorders(prevBorders);
+
+              resolvedPropRev = {
+                id: tblBordersRevisionId,
+                ...(cell.backgroundColor
+                  ? { previousBackgroundColor: cell.backgroundColor }
+                  : {}),
+                ...(prevDocxBorders
+                  ? { previousBorders: prevDocxBorders }
+                  : {}),
+                ...(cell.verticalAlign
+                  ? { previousVerticalAlign: cell.verticalAlign }
+                  : {}),
               };
             }
           }
@@ -3305,14 +3673,21 @@ export const readWordStory = (
             children: cell.children,
             ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
             ...(cell.header ? { header: true } : {}),
+            ...(resolvedPropRev ? { propertyRevision: resolvedPropRev } : {}),
             ...(cell.revision ? { revision: cell.revision } : {}),
             ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
+            ...(cell.verticalAlign
+              ? { verticalAlign: cell.verticalAlign }
+              : {}),
           };
         }),
         ...(row.header ? { header: true } : {}),
         ...(row.minHeightPx === undefined
           ? {}
           : { minHeightPx: row.minHeightPx }),
+        ...(row.propertyRevision
+          ? { propertyRevision: row.propertyRevision }
+          : {}),
         ...(row.revision ? { revision: row.revision } : {}),
       }));
 
@@ -3335,15 +3710,12 @@ export const readWordStory = (
         ...(row.minHeightPx === undefined
           ? {}
           : { minHeightPx: row.minHeightPx }),
+        ...(row.propertyRevision
+          ? { propertyRevision: row.propertyRevision }
+          : {}),
         ...(row.revision ? { revision: row.revision } : {}),
       }));
 
-      const columnWidthsPx =
-        !hasGridOffset &&
-        validGridWidths &&
-        validGridWidths.length === maxGridCols
-          ? validGridWidths
-          : undefined;
       const bindings = tableBindings.size > 0 ? [...tableBindings] : undefined;
 
       return {
@@ -3351,6 +3723,9 @@ export const readWordStory = (
         ...(columnWidthsPx ? { columnWidthsPx } : {}),
         kind: 'table',
         ...(marginLeftPx === undefined ? {} : { marginLeftPx }),
+        ...(tablePropertyRevision
+          ? { propertyRevision: tablePropertyRevision }
+          : {}),
         revisions: currentRevisions(),
         rows,
       };

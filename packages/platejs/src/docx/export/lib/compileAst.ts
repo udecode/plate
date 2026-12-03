@@ -66,15 +66,18 @@ import {
   type ResolvedDocxImage,
 } from './outputSafety';
 import {
+  type CellPropertyRevision,
   type CellRevision,
   type DocxRevision,
   type ParagraphBreakRevision,
   type PreparedDocxReviewBinding,
   type ReviewProjection,
   type ReviewRun,
+  type RowPropertyRevision,
   type RowRevision,
   reviewTargetKey,
   type TableGridRevision,
+  type TablePropertyRevision,
 } from './reviewProjection';
 import type { DocxExportStyles, DocxRunStyle } from './styles';
 
@@ -172,11 +175,12 @@ export type CompiledTableCell = Readonly<{
     right?: DocxBorder;
     top?: DocxBorder;
   }>;
+  cellRevision?: CellRevision;
   children: readonly CompiledBlock[];
   colSpan?: number;
-  cellRevision?: CellRevision;
   header?: boolean;
   isCalloutIcon?: boolean;
+  propertyRevision?: CellPropertyRevision;
   rowSpan?: number;
   verticalAlign?: 'bottom' | 'center' | 'top';
   widthPct?: number;
@@ -187,6 +191,7 @@ export type CompiledTableRow = Readonly<{
   cells: readonly CompiledTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  propertyRevision?: RowPropertyRevision;
   rowRevision?: RowRevision;
 }>;
 
@@ -252,6 +257,7 @@ export type CompiledTable = CompiledBlockCommon &
     isCallout?: boolean;
     kind: 'table';
     marginLeftPx?: number;
+    propertyRevision?: TablePropertyRevision;
     rows: readonly CompiledTableRow[];
   }>;
 
@@ -420,11 +426,12 @@ type PendingInline =
 type PendingTableCell = {
   backgroundColor?: string;
   borders?: CompiledTableCell['borders'];
-  children: PendingBlock[];
   cellRevision?: CellRevision;
+  children: PendingBlock[];
   colSpan?: number;
   header?: boolean;
   isCalloutIcon?: boolean;
+  propertyRevision?: CellPropertyRevision;
   rowSpan?: number;
   verticalAlign?: 'bottom' | 'center' | 'top';
   widthPct?: number;
@@ -435,6 +442,7 @@ type PendingTableRow = {
   cells: PendingTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  propertyRevision?: RowPropertyRevision;
   rowRevision?: RowRevision;
 };
 
@@ -499,6 +507,7 @@ type PendingBlock =
       isCallout?: boolean;
       kind: 'table';
       marginLeftPx?: number;
+      propertyRevision?: TablePropertyRevision;
       rows: PendingTableRow[];
     })
   | (PendingBlockBase & {
@@ -2713,21 +2722,40 @@ const compileStorySync = (
         if (gridRev) {
           firstBlock.gridRevision = gridRev;
         }
+        const tablePropRev =
+          review.tablePropertyRevisionByTarget.get(elementTargetKey);
+
+        if (tablePropRev) {
+          firstBlock.propertyRevision = tablePropRev;
+        }
         firstBlock.rows.forEach((row, rowIndex) => {
-          const rowRev = review.rowRevisionsByTarget.get(
-            reviewTargetKey(root, 'element', [...path, rowIndex])
-          );
+          const rowKey = reviewTargetKey(root, 'element', [...path, rowIndex]);
+          const rowRev = review.rowRevisionsByTarget.get(rowKey);
 
           if (rowRev) {
             row.rowRevision = rowRev;
           }
+          const rowPropRev = review.rowPropertyRevisionByTarget.get(rowKey);
+
+          if (rowPropRev) {
+            row.propertyRevision = rowPropRev;
+          }
           row.cells.forEach((cell, cellIndex) => {
-            const cellRev = review.cellRevisionsByTarget.get(
-              reviewTargetKey(root, 'element', [...path, rowIndex, cellIndex])
-            );
+            const cellKey = reviewTargetKey(root, 'element', [
+              ...path,
+              rowIndex,
+              cellIndex,
+            ]);
+            const cellRev = review.cellRevisionsByTarget.get(cellKey);
 
             if (cellRev) {
               cell.cellRevision = cellRev;
+            }
+            const cellPropRev =
+              review.cellPropertyRevisionByTarget.get(cellKey);
+
+            if (cellPropRev) {
+              cell.propertyRevision = cellPropRev;
             }
           });
         });
@@ -4328,6 +4356,9 @@ const resolveBlocksAsync = async (
               ...(cell.colSpan !== undefined ? { colSpan: cell.colSpan } : {}),
               ...(cell.header ? { header: true } : {}),
               ...(cell.isCalloutIcon ? { isCalloutIcon: true } : {}),
+              ...(cell.propertyRevision
+                ? { propertyRevision: cell.propertyRevision }
+                : {}),
               ...(cell.rowSpan !== undefined ? { rowSpan: cell.rowSpan } : {}),
               ...(cell.verticalAlign !== undefined
                 ? { verticalAlign: cell.verticalAlign }
@@ -4343,6 +4374,9 @@ const resolveBlocksAsync = async (
             ...(row.header ? { header: true } : {}),
             ...(row.minHeightPx !== undefined
               ? { minHeightPx: row.minHeightPx }
+              : {}),
+            ...(row.propertyRevision
+              ? { propertyRevision: row.propertyRevision }
               : {}),
             ...(row.rowRevision ? { rowRevision: row.rowRevision } : {}),
           });
@@ -4362,6 +4396,9 @@ const resolveBlocksAsync = async (
           kind: 'table',
           ...(block.marginLeftPx !== undefined
             ? { marginLeftPx: block.marginLeftPx }
+            : {}),
+          ...(block.propertyRevision
+            ? { propertyRevision: block.propertyRevision }
             : {}),
           rows,
         });

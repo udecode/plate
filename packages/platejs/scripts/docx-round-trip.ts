@@ -5890,8 +5890,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         xml: '<w:tbl><w:tr><w:tc><w:tcPr><w:cellDel w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
       },
       {
-        name: 'tblGridChange',
-        xml: '<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:tblGridChange w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid></w:tblGridChange></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        name: 'tblGridChange-column-count-mismatch',
+        xml: '<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:tblGridChange w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1200"/></w:tblGrid></w:tblGridChange></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
       },
       {
         name: 'tblPrChange',
@@ -8427,9 +8427,205 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 61 merged-table non-crossing row import failed: ${JSON.stringify(imp61.diagnostics)}`
       );
     }
+
+    // Case 62: Table/row/cell property revisions (w:tblPrChange, w:trPrChange, w:tcPrChange)
+    // combined with row revisions in one table, proven via Word-native import (customXml stripped).
+    const propEd62 = createEditor({
+      initialValue: [
+        {
+          children: [
+            mkRow([mkCell('Item'), mkCell('Rate')]),
+            mkRow([mkCell('Design'), mkCell('$100')]),
+          ],
+          columnWidths: [200, 160],
+          type: 'table',
+        },
+      ] as Value,
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'elena',
+    });
+
+    propEd62.update((tx) => {
+      tx.authored.propose({ changeId: 'elena:margin' });
+      tx.nodes.set({ marginLeft: 24 } as never, { at: [0] });
+    });
+    propEd62.update((tx) => {
+      tx.authored.propose({ changeId: 'marcus:height' });
+      tx.nodes.set({ height: 72 } as never, { at: [0, 1] });
+    });
+    propEd62.update((tx) => {
+      tx.authored.propose({ changeId: 'alice:cell' });
+      tx.nodes.set(
+        {
+          backgroundColor: '#fef3c7',
+          borders: {
+            bottom: { color: '#d97706', style: 'solid', width: 2 },
+          },
+          verticalAlign: 'middle',
+        } as never,
+        { at: [0, 1, 1] }
+      );
+    });
+
+    const exp62 = await exportDocx(propEd62, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp62.ok) {
+      throw new Error(
+        `Case 62 table property revision export failed: ${JSON.stringify(exp62.diagnostics)}`
+      );
+    }
+    const pkg62 = await readBoundedDocxPackage(
+      await exp62.blob.arrayBuffer(),
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const xml62 = new TextDecoder().decode(
+      pkg62.entries.get('word/document.xml')
+    );
+
+    if (
+      !xml62.includes('<w:tblPrChange ') ||
+      !xml62.includes('<w:trPrChange ') ||
+      !xml62.includes('<w:tcPrChange ')
+    ) {
+      throw new Error(
+        'Case 62 missing w:tblPrChange, w:trPrChange, or w:tcPrChange'
+      );
+    }
+    const stripped62 = new Map<string, Uint8Array>(
+      [...pkg62.entries].filter(([k]) => !k.startsWith('customXml/'))
+    );
+    const native62 = await writeDocxPackage(stripped62);
+    const imp62Review = await importDocx(native62, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp62Review.ok) {
+      throw new Error(
+        `Case 62 native import failed: ${JSON.stringify(imp62Review.diagnostics)}`
+      );
+    }
+    const reviewEd62 = createEditor({
+      initialValue: imp62Review.document,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const changes62 = reviewEd62.plugin(AuthoredPlugin).read.changes().items;
+
+    if (changes62.length < 3) {
+      throw new Error(
+        `Case 62 expected 3 property changes, got ${changes62.length}`
+      );
+    }
+    const accTable62 = projectAuthoredDocument(imp62Review.document, {
+      projection: 'accepted',
+    }).document.children[0] as Record<string, unknown>;
+    const propTable62 = projectAuthoredDocument(imp62Review.document, {
+      projection: 'proposed',
+    }).document.children[0] as Record<string, unknown>;
+
+    if (accTable62.marginLeft !== undefined || propTable62.marginLeft !== 24) {
+      throw new Error(
+        `Case 62 marginLeft mismatch: accepted=${String(accTable62.marginLeft)} proposed=${String(propTable62.marginLeft)}`
+      );
+    }
+    const accRow62 = (accTable62.children as Array<Record<string, unknown>>)[1];
+    const propRow62 = (
+      propTable62.children as Array<Record<string, unknown>>
+    )[1];
+
+    if (accRow62.height !== undefined || propRow62.height !== 72) {
+      throw new Error(
+        `Case 62 row height mismatch: accepted=${String(accRow62.height)} proposed=${String(propRow62.height)}`
+      );
+    }
+    const accCell62 = (accRow62.children as Array<Record<string, unknown>>)[1];
+    const propCell62 = (
+      propRow62.children as Array<Record<string, unknown>>
+    )[1];
+
+    if (
+      accCell62.backgroundColor !== undefined ||
+      propCell62.backgroundColor !== '#fef3c7' ||
+      accCell62.verticalAlign !== undefined ||
+      propCell62.verticalAlign !== 'middle'
+    ) {
+      throw new Error(
+        `Case 62 cell props mismatch: accepted=${JSON.stringify(accCell62)} proposed=${JSON.stringify(propCell62)}`
+      );
+    }
+
+    // Case 63: Standalone column resize (w:tblGridChange + w:tblPrChange) round-trip
+    // verified with customXml stripped across accepted and proposed projections.
+    const resizeEd63 = createEditor({
+      initialValue: [
+        {
+          children: [mkRow([mkCell('Left'), mkCell('Right')])],
+          columnWidths: [160, 240],
+          type: 'table',
+        },
+      ] as Value,
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'elena',
+    });
+
+    resizeEd63.update((tx) => {
+      tx.authored.propose();
+      tx.nodes.set({ columnWidths: [220, 180] } as never, { at: [0] });
+    });
+
+    const exp63 = await exportDocx(resizeEd63, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp63.ok) {
+      throw new Error(
+        `Case 63 standalone column resize export failed: ${JSON.stringify(exp63.diagnostics)}`
+      );
+    }
+    const pkg63 = await readBoundedDocxPackage(
+      await exp63.blob.arrayBuffer(),
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const stripped63 = new Map<string, Uint8Array>(
+      [...pkg63.entries].filter(([k]) => !k.startsWith('customXml/'))
+    );
+    const native63 = await writeDocxPackage(stripped63);
+    const imp63Review = await importDocx(native63, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp63Review.ok) {
+      throw new Error(
+        `Case 63 native import failed: ${JSON.stringify(imp63Review.diagnostics)}`
+      );
+    }
+    const accWidths63 = (
+      projectAuthoredDocument(imp63Review.document, {
+        projection: 'accepted',
+      }).document.children[0] as Record<string, unknown>
+    ).columnWidths as number[];
+    const propWidths63 = (
+      projectAuthoredDocument(imp63Review.document, {
+        projection: 'proposed',
+      }).document.children[0] as Record<string, unknown>
+    ).columnWidths as number[];
+
+    if (
+      JSON.stringify(accWidths63) !== JSON.stringify([160, 240]) ||
+      JSON.stringify(propWidths63) !== JSON.stringify([220, 180])
+    ) {
+      throw new Error(
+        `Case 63 columnWidths mismatch: accepted=${JSON.stringify(accWidths63)} proposed=${JSON.stringify(propWidths63)}`
+      );
+    }
   }
 
-  return cases.length + 61;
+  return cases.length + 63;
 };
 
 const main = async () => {

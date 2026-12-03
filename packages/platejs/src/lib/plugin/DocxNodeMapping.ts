@@ -306,6 +306,8 @@ export type DocxImportTableCell = Readonly<{
   colSpan?: number;
   header?: boolean;
   rowSpan?: number;
+  /** Optional vertical alignment decoded from `w:vAlign`. */
+  verticalAlign?: 'bottom' | 'center' | 'top';
 }>;
 
 /** Table row in the DOCX import intermediate representation. */

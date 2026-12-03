@@ -99,6 +99,7 @@ import {
   type DocxRawBodySpan,
   type DocxSourceEnvelope,
 } from '../../internal/sourceEnvelope';
+import { fromDocxCellBorders } from '../../internal/tableBorders';
 import type {
   DocxComment,
   DocxCommentAuthor,
@@ -1978,35 +1979,77 @@ const compileDocxImportTarget = <V extends Value>(
                       : block.columnWidthsPx
                     : block.columnWidthsPx;
 
+                const tablePropRev = block.propertyRevision;
+                const usePrevTableProps =
+                  mode !== 'review' &&
+                  tablePropRev !== undefined &&
+                  !selectedRevisionIds.has(tablePropRev.id);
+                const effectiveColumnWidthsPx =
+                  usePrevTableProps && tablePropRev.hasColumnWidthsChange
+                    ? tablePropRev.previousColumnWidthsPx
+                    : visibleColumnWidthsPx;
+                const effectiveMarginLeftPx =
+                  usePrevTableProps && tablePropRev.hasMarginLeftChange
+                    ? tablePropRev.previousMarginLeftPx
+                    : block.marginLeftPx;
+
                 if (decoder) {
                   const cellDecoded = new Map<
                     DocxImportBlock[],
                     Descendant[]
                   >();
-                  const irRows = visibleRows.map((row) => ({
-                    cells: row.cells.map((cell) => {
-                      const marker: DocxImportBlock[] = [];
+                  const irRows = visibleRows.map((row) => {
+                    const rowPropRev = row.propertyRevision;
+                    const usePrevRowProps =
+                      mode !== 'review' &&
+                      rowPropRev !== undefined &&
+                      !selectedRevisionIds.has(rowPropRev.id);
+                    const rowMinHeightPx = usePrevRowProps
+                      ? rowPropRev.previousMinHeightPx
+                      : row.minHeightPx;
 
-                      cellDecoded.set(marker, getCellChildren(cell));
+                    return {
+                      cells: row.cells.map((cell) => {
+                        const marker: DocxImportBlock[] = [];
+                        const cellPropRev = cell.propertyRevision;
+                        const usePrevCellProps =
+                          mode !== 'review' &&
+                          cellPropRev !== undefined &&
+                          !selectedRevisionIds.has(cellPropRev.id);
+                        const bgColor = usePrevCellProps
+                          ? cellPropRev.previousBackgroundColor
+                          : cell.backgroundColor;
+                        const cellBorders = usePrevCellProps
+                          ? cellPropRev.previousBorders
+                          : cell.borders;
+                        const cellVAlign = usePrevCellProps
+                          ? cellPropRev.previousVerticalAlign
+                          : cell.verticalAlign;
 
-                      return {
-                        ...(cell.backgroundColor === undefined
-                          ? {}
-                          : { backgroundColor: cell.backgroundColor }),
-                        ...(cell.borders === undefined
-                          ? {}
-                          : { borders: cell.borders }),
-                        children: marker,
-                        ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
-                        ...(cell.header ? { header: cell.header } : {}),
-                        ...(cell.rowSpan ? { rowSpan: cell.rowSpan } : {}),
-                      };
-                    }),
-                    ...(row.header ? { header: row.header } : {}),
-                    ...(row.minHeightPx === undefined
-                      ? {}
-                      : { minHeightPx: row.minHeightPx }),
-                  }));
+                        cellDecoded.set(marker, getCellChildren(cell));
+
+                        return {
+                          ...(bgColor === undefined
+                            ? {}
+                            : { backgroundColor: bgColor }),
+                          ...(cellBorders === undefined
+                            ? {}
+                            : { borders: cellBorders }),
+                          children: marker,
+                          ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
+                          ...(cell.header ? { header: cell.header } : {}),
+                          ...(cell.rowSpan ? { rowSpan: cell.rowSpan } : {}),
+                          ...(cellVAlign === undefined
+                            ? {}
+                            : { verticalAlign: cellVAlign }),
+                        };
+                      }),
+                      ...(row.header ? { header: row.header } : {}),
+                      ...(rowMinHeightPx === undefined
+                        ? {}
+                        : { minHeightPx: rowMinHeightPx }),
+                    };
+                  });
                   const ctx = readFormatContext(decoder.owner);
                   const decoded = decoder.decode({
                     ...ctx,
@@ -2015,13 +2058,13 @@ const compileDocxImportTarget = <V extends Value>(
                       decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: {
-                      ...(visibleColumnWidthsPx === undefined
+                      ...(effectiveColumnWidthsPx === undefined
                         ? {}
-                        : { columnWidthsPx: visibleColumnWidthsPx }),
+                        : { columnWidthsPx: effectiveColumnWidthsPx }),
                       kind: 'table',
-                      ...(block.marginLeftPx === undefined
+                      ...(effectiveMarginLeftPx === undefined
                         ? {}
-                        : { marginLeftPx: block.marginLeftPx }),
+                        : { marginLeftPx: effectiveMarginLeftPx }),
                       rows: irRows,
                     },
                     report: makeReport(),
@@ -2045,6 +2088,14 @@ const compileDocxImportTarget = <V extends Value>(
                             r.revision?.mode === 'insert' &&
                             r.revision.id === firstRowRev.id
                         );
+                      const toPlateVAlign = (
+                        val: 'bottom' | 'center' | 'top' | undefined
+                      ): 'bottom' | 'middle' | undefined =>
+                        val === 'center'
+                          ? 'middle'
+                          : val === 'bottom'
+                            ? 'bottom'
+                            : undefined;
                       const markedChildren = decoded.children.map(
                         (rowChild, idx) => {
                           const visibleRow = visibleRows[idx];
@@ -2057,7 +2108,9 @@ const compileDocxImportTarget = <V extends Value>(
                               visibleRow.cells.length
                           ) {
                             const hasCellRevs = visibleRow.cells.some(
-                              (c) => c.revision !== undefined
+                              (c) =>
+                                c.revision !== undefined ||
+                                c.propertyRevision !== undefined
                             );
 
                             if (hasCellRevs) {
@@ -2065,18 +2118,113 @@ const compileDocxImportTarget = <V extends Value>(
                                 ...markedRow,
                                 children: markedRow.children.map(
                                   (cellChild, cellIdx) => {
-                                    const cellRev =
-                                      visibleRow.cells[cellIdx]?.revision;
+                                    const visibleCell =
+                                      visibleRow.cells[cellIdx];
+                                    let markedCell: Descendant = cellChild;
+
+                                    if (
+                                      visibleCell?.propertyRevision &&
+                                      ElementApi.isElement(markedCell)
+                                    ) {
+                                      const cellRec = markedCell as Record<
+                                        string,
+                                        unknown
+                                      >;
+                                      const prevProp =
+                                        visibleCell.propertyRevision;
+                                      const prevBg =
+                                        prevProp.previousBackgroundColor?.trim() ||
+                                        undefined;
+                                      const prevBorders = fromDocxCellBorders(
+                                        prevProp.previousBorders
+                                      );
+                                      const prevVAlign = toPlateVAlign(
+                                        prevProp.previousVerticalAlign
+                                      );
+                                      const oldCellProps: Record<
+                                        string,
+                                        unknown
+                                      > = {
+                                        ...(prevBg
+                                          ? { backgroundColor: prevBg }
+                                          : {}),
+                                        ...(prevBorders
+                                          ? { borders: prevBorders }
+                                          : {}),
+                                        ...(prevVAlign
+                                          ? { verticalAlign: prevVAlign }
+                                          : {}),
+                                      };
+                                      const newCellProps: Record<
+                                        string,
+                                        unknown
+                                      > = {
+                                        ...(cellRec.backgroundColor !==
+                                        undefined
+                                          ? {
+                                              backgroundColor:
+                                                cellRec.backgroundColor,
+                                            }
+                                          : {}),
+                                        ...(cellRec.borders !== undefined
+                                          ? { borders: cellRec.borders }
+                                          : {}),
+                                        ...(cellRec.verticalAlign !== undefined
+                                          ? {
+                                              verticalAlign:
+                                                cellRec.verticalAlign,
+                                            }
+                                          : {}),
+                                      };
+                                      const cellFmtTags = buildFormatTags(
+                                        prevProp.id,
+                                        oldCellProps,
+                                        newCellProps
+                                      );
+
+                                      if (cellFmtTags.length > 0) {
+                                        markedCell = mergeAuthoredMarks(
+                                          markedCell,
+                                          cellFmtTags
+                                        );
+                                      }
+                                    }
+
+                                    const cellRev = visibleCell?.revision;
 
                                     return cellRev
                                       ? addAuthoredMarksDeep(
-                                          cellChild,
+                                          markedCell,
                                           toAuthoredMarks([cellRev])
                                         )
-                                      : cellChild;
+                                      : markedCell;
                                   }
                                 ),
                               };
+                            }
+                          }
+                          if (
+                            visibleRow?.propertyRevision &&
+                            ElementApi.isElement(markedRow)
+                          ) {
+                            const rowRec = markedRow as Record<string, unknown>;
+                            const prevH =
+                              visibleRow.propertyRevision.previousMinHeightPx;
+                            const rowFmtTags = buildFormatTags(
+                              visibleRow.propertyRevision.id,
+                              prevH !== undefined && prevH > 0
+                                ? { height: prevH }
+                                : {},
+                              rowRec.height !== undefined
+                                ? { height: rowRec.height }
+                                : {}
+                            );
+
+                            if (rowFmtTags.length > 0) {
+                              markedRow = mergeAuthoredMarks(
+                                markedRow,
+                                rowFmtTags
+                              );
                             }
                           }
                           const rowRev = visibleRow?.revision;
@@ -2151,6 +2299,50 @@ const compileDocxImportTarget = <V extends Value>(
                                 },
                               },
                             ]
+                          );
+                        }
+                      }
+
+                      if (tablePropRev && ElementApi.isElement(tableWithRows)) {
+                        const tblRec = tableWithRows as Record<string, unknown>;
+                        const oldTblProps: Record<string, unknown> = {};
+                        const newTblProps: Record<string, unknown> = {};
+
+                        if (tablePropRev.hasMarginLeftChange) {
+                          if (
+                            tablePropRev.previousMarginLeftPx !== undefined &&
+                            tablePropRev.previousMarginLeftPx > 0
+                          ) {
+                            oldTblProps.marginLeft =
+                              tablePropRev.previousMarginLeftPx;
+                          }
+                          if (tblRec.marginLeft !== undefined) {
+                            newTblProps.marginLeft = tblRec.marginLeft;
+                          }
+                        }
+                        if (
+                          tablePropRev.hasColumnWidthsChange &&
+                          colRevMap.size === 0
+                        ) {
+                          if (tablePropRev.previousColumnWidthsPx) {
+                            oldTblProps.columnWidths = [
+                              ...tablePropRev.previousColumnWidthsPx,
+                            ];
+                          }
+                          if (tblRec.columnWidths !== undefined) {
+                            newTblProps.columnWidths = tblRec.columnWidths;
+                          }
+                        }
+                        const tblFmtTags = buildFormatTags(
+                          tablePropRev.id,
+                          oldTblProps,
+                          newTblProps
+                        );
+
+                        if (tblFmtTags.length > 0) {
+                          tableWithRows = mergeAuthoredMarks(
+                            tableWithRows,
+                            tblFmtTags
                           );
                         }
                       }

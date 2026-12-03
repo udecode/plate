@@ -1,6 +1,7 @@
 import type { AuthoredMark } from '../../../authored';
 import {
   type Descendant,
+  type DocxTableCell,
   type EditorDocumentRecords,
   type EditorDocumentValue,
   type Element as EditorElement,
@@ -17,6 +18,7 @@ import {
   getResolvedColumnWidthsForReview,
   type TableWidthState,
 } from '../../../features/table/lib/internal/widths';
+import { toDocxCellBorders } from '../../internal/tableBorders';
 import type { DocxDiagnostic } from '../../internal/types';
 
 /** A change as Word stores it; `id` numbers the change across the file. */
@@ -67,13 +69,33 @@ export type TableGridRevision = Readonly<{
   revision: DocxRevision;
 }>;
 
+export type TablePropertyRevision = Readonly<{
+  acceptedMarginLeftPx?: number;
+  acceptedWidthsPx?: readonly number[];
+  revision: DocxRevision;
+}>;
+
+export type RowPropertyRevision = Readonly<{
+  acceptedMinHeightPx?: number;
+  revision: DocxRevision;
+}>;
+
+export type CellPropertyRevision = Readonly<{
+  acceptedBackgroundColor?: string;
+  acceptedBorders?: DocxTableCell['borders'];
+  acceptedVerticalAlign?: 'bottom' | 'center' | 'top';
+  revision: DocxRevision;
+}>;
+
 export type ReviewProjection = Readonly<{
   /** Top-level blocks of the main root that hold review marks. */
   bound: readonly number[];
+  cellPropertyRevisionByTarget: ReadonlyMap<string, CellPropertyRevision>;
   cellRevisionsByTarget: ReadonlyMap<string, CellRevision>;
   diagnostics: readonly DocxDiagnostic[];
   document: EditorDocumentValue;
   paragraphBreakByTarget: ReadonlyMap<string, ParagraphBreakRevision>;
+  rowPropertyRevisionByTarget: ReadonlyMap<string, RowPropertyRevision>;
   rowRevisionsByTarget: ReadonlyMap<string, RowRevision>;
   runs: readonly ReviewRunEntry[];
   runsByTarget: ReadonlyMap<string, ReviewRun>;
@@ -89,6 +111,7 @@ export type ReviewProjection = Readonly<{
   structures: readonly ReviewStructureEntry[];
   structuresByTarget: ReadonlyMap<string, DocxRevision>;
   tableGridRevisionByTarget: ReadonlyMap<string, TableGridRevision>;
+  tablePropertyRevisionByTarget: ReadonlyMap<string, TablePropertyRevision>;
 }>;
 
 /** A review export's stored blocks and records bound to Word bookmarks. */
@@ -126,6 +149,14 @@ const DEFAULT_TABLE_WIDTH_STATE: TableWidthState = {
   minColumnWidth: 48,
 };
 
+const SUPPORTED_TABLE_FORMAT_KEYS = new Set(['columnWidths', 'marginLeft']);
+const SUPPORTED_ROW_FORMAT_KEYS = new Set(['height']);
+const SUPPORTED_CELL_FORMAT_KEYS = new Set([
+  'backgroundColor',
+  'borders',
+  'verticalAlign',
+]);
+
 const createGridReviewChecker = (
   schema: EditorStateSchemaApi,
   reviewOf: (node: Descendant) => AuthoredDocumentReview
@@ -149,7 +180,12 @@ const createGridReviewChecker = (
       (mark) => !isPlacement(mark) && mark.kind === 'format'
     );
 
-    if (tableFormatMarks.some((mark) => mark.key !== 'columnWidths')) {
+    if (
+      tableFormatMarks.some(
+        (mark) =>
+          mark.key === undefined || !SUPPORTED_TABLE_FORMAT_KEYS.has(mark.key)
+      )
+    ) {
       return true;
     }
 
@@ -172,10 +208,19 @@ const createGridReviewChecker = (
       const row = rows[rowIndex];
       const ownRowMarks = marksOf(row);
       const ownRowPlacements = rowPlacementsByRow[rowIndex];
+      const rowFormatMarks = ownRowMarks.filter(
+        (mark) => !isPlacement(mark) && mark.kind === 'format'
+      );
 
       if (
-        ownRowMarks.some((mark) => !isPlacement(mark) && mark.kind === 'format')
+        rowFormatMarks.some(
+          (mark) =>
+            mark.key === undefined || !SUPPORTED_ROW_FORMAT_KEYS.has(mark.key)
+        )
       ) {
+        return true;
+      }
+      if (new Set(rowFormatMarks.map((mark) => mark.change)).size > 1) {
         return true;
       }
       if (ownRowPlacements.length > 1) return true;
@@ -213,10 +258,20 @@ const createGridReviewChecker = (
           }
         }
         const cellMarks = marksOf(cell);
+        const cellFormatMarks = cellMarks.filter(
+          (mark) => !isPlacement(mark) && mark.kind === 'format'
+        );
 
         if (
-          cellMarks.some((mark) => !isPlacement(mark) && mark.kind === 'format')
+          cellFormatMarks.some(
+            (mark) =>
+              mark.key === undefined ||
+              !SUPPORTED_CELL_FORMAT_KEYS.has(mark.key)
+          )
         ) {
+          return true;
+        }
+        if (new Set(cellFormatMarks.map((mark) => mark.change)).size > 1) {
           return true;
         }
         const ownCellPlacements = cellMarks.filter((mark) => {
@@ -270,13 +325,19 @@ const createGridReviewChecker = (
       }
     }
 
-    // Table columnWidths format marks are lossless here only when paired with a
-    // clean column insertion/deletion under the same change ID.
-    if (
-      tableFormatMarks.some(
-        (mark) => mark.key === 'columnWidths' && !columnChanges.has(mark.change)
-      )
-    ) {
+    // One <w:tblPrChange> can only hold one author/date, so distinct changes on
+    // standalone table properties (marginLeft or non-column columnWidths) are lossy.
+    const tablePropertyChanges = new Set(
+      tableFormatMarks
+        .filter(
+          (mark) =>
+            mark.key === 'marginLeft' ||
+            (mark.key === 'columnWidths' && !columnChanges.has(mark.change))
+        )
+        .map((mark) => mark.change)
+    );
+
+    if (tablePropertyChanges.size > 1) {
       return true;
     }
 
@@ -396,8 +457,14 @@ export const createReviewProjection = (
   >();
   const paragraphBreakByTarget = new Map<string, ParagraphBreakRevision>();
   const rowRevisionsByTarget = new Map<string, RowRevision>();
+  const rowPropertyRevisionByTarget = new Map<string, RowPropertyRevision>();
   const cellRevisionsByTarget = new Map<string, CellRevision>();
+  const cellPropertyRevisionByTarget = new Map<string, CellPropertyRevision>();
   const tableGridRevisionByTarget = new Map<string, TableGridRevision>();
+  const tablePropertyRevisionByTarget = new Map<
+    string,
+    TablePropertyRevision
+  >();
   const gridRoleOf = (node: EditorElement) => {
     const structure = schema.element(node.type)?.structure;
 
@@ -500,6 +567,32 @@ export const createReviewProjection = (
             revision: ownRowIns,
           });
         }
+        const rowPropMark = marks.find(
+          (mark) =>
+            mark.kind === 'format' &&
+            mark.key !== undefined &&
+            SUPPORTED_ROW_FORMAT_KEYS.has(mark.key)
+        );
+
+        if (rowPropMark && review) {
+          const rawAcceptedHeight = review.accepted.height;
+          const acceptedMinHeightPx =
+            typeof rawAcceptedHeight === 'number' &&
+            Number.isFinite(rawAcceptedHeight) &&
+            rawAcceptedHeight > 0
+              ? rawAcceptedHeight
+              : undefined;
+
+          rowPropertyRevisionByTarget.set(
+            reviewTargetKey(root, 'element', path),
+            {
+              ...(acceptedMinHeightPx === undefined
+                ? {}
+                : { acceptedMinHeightPx }),
+              revision: revisionOf(rowPropMark),
+            }
+          );
+        }
       } else if (role === 'cell') {
         const ownCellDel = marks
           .filter(({ kind }) => kind === 'delete')
@@ -521,27 +614,119 @@ export const createReviewProjection = (
             revision: ownCellIns,
           });
         }
+        const cellPropMark = marks.find(
+          (mark) =>
+            mark.kind === 'format' &&
+            mark.key !== undefined &&
+            SUPPORTED_CELL_FORMAT_KEYS.has(mark.key)
+        );
+
+        if (cellPropMark && review) {
+          const rawBg = review.accepted.backgroundColor;
+          const acceptedBackgroundColor =
+            typeof rawBg === 'string' && rawBg.trim()
+              ? rawBg.trim()
+              : undefined;
+          const acceptedBorders = toDocxCellBorders(review.accepted.borders);
+          const rawVAlign = review.accepted.verticalAlign;
+          const acceptedVerticalAlign =
+            rawVAlign === 'middle'
+              ? ('center' as const)
+              : rawVAlign === 'bottom' || rawVAlign === 'top'
+                ? rawVAlign
+                : undefined;
+
+          cellPropertyRevisionByTarget.set(
+            reviewTargetKey(root, 'element', path),
+            {
+              ...(acceptedBackgroundColor ? { acceptedBackgroundColor } : {}),
+              ...(acceptedBorders ? { acceptedBorders } : {}),
+              ...(acceptedVerticalAlign ? { acceptedVerticalAlign } : {}),
+              revision: revisionOf(cellPropMark),
+            }
+          );
+        }
       } else if (role === 'grid') {
         const widthMark = marks.find(
           (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
         );
+        const marginMark = marks.find(
+          (mark) => mark.kind === 'format' && mark.key === 'marginLeft'
+        );
+        const rawAcceptedWidths = review?.accepted?.columnWidths;
+        const acceptedWidthsPx =
+          Array.isArray(rawAcceptedWidths) &&
+          rawAcceptedWidths.every(
+            (v): v is number =>
+              typeof v === 'number' && Number.isFinite(v) && v > 0
+          )
+            ? rawAcceptedWidths
+            : undefined;
 
         if (widthMark) {
-          const rawAccepted = review?.accepted?.columnWidths;
-          const acceptedWidthsPx =
-            Array.isArray(rawAccepted) &&
-            rawAccepted.every(
-              (v): v is number =>
-                typeof v === 'number' && Number.isFinite(v) && v > 0
-            )
-              ? rawAccepted
-              : undefined;
-
           tableGridRevisionByTarget.set(
             reviewTargetKey(root, 'element', path),
             {
               ...(acceptedWidthsPx ? { acceptedWidthsPx } : {}),
               revision: revisionOf(widthMark),
+            }
+          );
+        }
+
+        const firstRow = node.children.find(
+          (child): child is EditorElement =>
+            ElementApi.isElement(child) && gridRoleOf(child) === 'row'
+        );
+        const rowChangeIds = new Set(
+          firstRow && 'authored' in firstRow && firstRow.authored
+            ? reviewOf(firstRow)
+                .marks.filter((m) => m.kind === 'insert' || m.kind === 'delete')
+                .map((m) => m.change)
+            : []
+        );
+        const columnChangeIds = new Set<string>();
+
+        if (firstRow) {
+          for (const cell of firstRow.children) {
+            if (!ElementApi.isElement(cell) || gridRoleOf(cell) !== 'cell') {
+              continue;
+            }
+            if (!('authored' in cell) || !cell.authored) continue;
+            for (const m of reviewOf(cell).marks) {
+              if (
+                (m.kind === 'insert' || m.kind === 'delete') &&
+                !rowChangeIds.has(m.change)
+              ) {
+                columnChangeIds.add(m.change);
+              }
+            }
+          }
+        }
+        const standaloneWidthMark =
+          widthMark && !columnChangeIds.has(widthMark.change)
+            ? widthMark
+            : undefined;
+        const tablePropMark = marginMark ?? standaloneWidthMark;
+
+        if (tablePropMark && review) {
+          const rawAcceptedMargin = review.accepted.marginLeft;
+          const acceptedMarginLeftPx =
+            typeof rawAcceptedMargin === 'number' &&
+            Number.isFinite(rawAcceptedMargin) &&
+            rawAcceptedMargin > 0
+              ? rawAcceptedMargin
+              : undefined;
+
+          tablePropertyRevisionByTarget.set(
+            reviewTargetKey(root, 'element', path),
+            {
+              ...(acceptedMarginLeftPx === undefined
+                ? {}
+                : { acceptedMarginLeftPx }),
+              ...(standaloneWidthMark && acceptedWidthsPx
+                ? { acceptedWidthsPx }
+                : {}),
+              revision: revisionOf(tablePropMark),
             }
           );
         }
@@ -639,6 +824,7 @@ export const createReviewProjection = (
     bound: stored.children.flatMap((node, index) =>
       holdsMarks(node) ? [index] : []
     ),
+    cellPropertyRevisionByTarget,
     cellRevisionsByTarget,
     diagnostics: Object.freeze(diagnostics),
     document: Object.freeze({
@@ -646,6 +832,7 @@ export const createReviewProjection = (
       ...(Object.keys(roots).length > 0 ? { roots } : {}),
     }),
     paragraphBreakByTarget,
+    rowPropertyRevisionByTarget,
     rowRevisionsByTarget,
     runs,
     runsByTarget,
@@ -655,5 +842,6 @@ export const createReviewProjection = (
     structures,
     structuresByTarget,
     tableGridRevisionByTarget,
+    tablePropertyRevisionByTarget,
   });
 };

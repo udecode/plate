@@ -274,10 +274,13 @@ const collectReviewInfoFromBlocks = (
       collectReviewInfoFromBlocks(block.children, authors, state);
     } else if (block.kind === 'table') {
       addRev(block.gridRevision?.revision);
+      addRev(block.propertyRevision?.revision);
       for (const row of block.rows) {
         addRev(row.rowRevision?.revision);
+        addRev(row.propertyRevision?.revision);
         for (const cell of row.cells) {
           addRev(cell.cellRevision?.revision);
+          addRev(cell.propertyRevision?.revision);
           collectReviewInfoFromBlocks(cell.children, authors, state);
         }
       }
@@ -2272,16 +2275,19 @@ export const buildOoxmlPackage = (
       )
         ? wordStyles.tableHeaderStyle(styleHeaderBgHex)
         : undefined;
-    const tblPrChildren: XmlChild[] = [
+    const buildTblPrBase = (
+      tblWidth: number,
+      marginLeftPx: number | undefined
+    ): XmlChild[] => [
       tableHeaderStyleId
         ? el('w:tblStyle', { 'w:val': tableHeaderStyleId })
         : null,
-      el('w:tblW', { 'w:w': totalTableWidth, 'w:type': 'dxa' }),
+      el('w:tblW', { 'w:w': tblWidth, 'w:type': 'dxa' }),
       el('w:jc', { 'w:val': 'center' }),
       el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
-      table.marginLeftPx !== undefined && table.marginLeftPx > 0
+      marginLeftPx !== undefined && marginLeftPx > 0
         ? el('w:tblInd', {
-            'w:w': pixelToTwip(table.marginLeftPx),
+            'w:w': pixelToTwip(marginLeftPx),
             'w:type': 'dxa',
           })
         : null,
@@ -2384,21 +2390,71 @@ export const buildOoxmlPackage = (
     const firstColumnRevision = firstRowCellRevisions.find(
       (cell) => cell.cellRevision !== undefined
     )?.cellRevision?.revision;
+
+    let tblPrChangeEl: XmlChild = null;
+
+    if (table.propertyRevision) {
+      let prevTotalWidth = totalTableWidth;
+
+      if (
+        table.propertyRevision.acceptedWidthsPx &&
+        table.propertyRevision.acceptedWidthsPx.length > 0
+      ) {
+        const rawPrevTwips =
+          table.propertyRevision.acceptedWidthsPx.map(pixelToTwip);
+        const rawPrevTotal = rawPrevTwips.reduce((sum, w) => sum + w, 0);
+        const scaledPrevTwips =
+          rawPrevTotal > scope.maximumWidth || table.isCallout
+            ? scaleColumnWidthsTwips(rawPrevTwips, scope.maximumWidth)
+            : rawPrevTwips;
+
+        prevTotalWidth = scaledPrevTwips.reduce((sum, w) => sum + w, 0);
+      } else if (table.gridRevision && !firstColumnRevision) {
+        prevTotalWidth =
+          Math.max(1, Math.floor(scope.maximumWidth / numCols)) * numCols;
+      }
+      tblPrChangeEl = el(
+        'w:tblPrChange',
+        revisionAttrs(table.propertyRevision.revision),
+        [
+          el(
+            'w:tblPr',
+            undefined,
+            buildTblPrBase(
+              prevTotalWidth,
+              table.propertyRevision.acceptedMarginLeftPx
+            )
+          ),
+        ]
+      );
+    }
+
+    const tblPrChildren: XmlChild[] = [
+      ...buildTblPrBase(totalTableWidth, table.marginLeftPx),
+      tblPrChangeEl,
+    ];
+
     const gridChangeRevision =
       table.gridRevision?.revision ?? firstColumnRevision;
     let tblGridChangeEl: XmlChild = null;
 
     if (gridChangeRevision) {
+      const equalColWidth = Math.max(
+        1,
+        Math.floor(scope.maximumWidth / numCols)
+      );
       const acceptedColWidthsTwips =
         table.gridRevision?.acceptedWidthsPx &&
         table.gridRevision.acceptedWidthsPx.length > 0
           ? table.gridRevision.acceptedWidthsPx.map((w) =>
               Math.max(1, Math.round(pixelToTwip(w) * widthScale))
             )
-          : colWidthsTwips.filter(
-              (_w, idx) =>
-                firstRowCellRevisions[idx]?.cellRevision?.kind !== 'ins'
-            );
+          : firstColumnRevision
+            ? colWidthsTwips.filter(
+                (_w, idx) =>
+                  firstRowCellRevisions[idx]?.cellRevision?.kind !== 'ins'
+              )
+            : Array.from({ length: numCols }, () => equalColWidth);
 
       if (acceptedColWidthsTwips.length > 0) {
         // ECMA-376 CT_TblGridChange extends CT_Markup (only w:id, no w:author/w:date).
@@ -2561,6 +2617,55 @@ export const buildOoxmlPackage = (
                 })
               : el('w:tcW', { 'w:w': cellWidthTwips, 'w:type': 'dxa' });
 
+          let tcPrChangeEl: XmlChild = null;
+
+          if (cell.propertyRevision) {
+            const prevBorderEdges: XmlChild[] = [];
+
+            if (cell.propertyRevision.acceptedBorders) {
+              for (const side of ['top', 'left', 'bottom', 'right'] as const) {
+                const edge = buildBorderEdgeXml(
+                  side,
+                  cell.propertyRevision.acceptedBorders[side],
+                  defaultBorderColor,
+                  6
+                );
+
+                if (edge) prevBorderEdges.push(edge);
+              }
+            }
+            const prevBgHex =
+              parseCssColorToHex(
+                cell.propertyRevision.acceptedBackgroundColor
+              ) ??
+              (cell.header && !(isFirstRow && tableHeaderStyleId)
+                ? styleHeaderBgHex
+                : undefined);
+
+            tcPrChangeEl = el(
+              'w:tcPrChange',
+              revisionAttrs(cell.propertyRevision.revision),
+              [
+                el('w:tcPr', undefined, [
+                  tcWNode,
+                  colSpan > 1 ? el('w:gridSpan', { 'w:val': colSpan }) : null,
+                  rowSpan > 1 ? el('w:vMerge', { 'w:val': 'restart' }) : null,
+                  prevBorderEdges.length > 0
+                    ? el('w:tcBorders', undefined, prevBorderEdges)
+                    : null,
+                  prevBgHex
+                    ? el('w:shd', { 'w:fill': prevBgHex, 'w:val': 'clear' })
+                    : null,
+                  cell.propertyRevision.acceptedVerticalAlign
+                    ? el('w:vAlign', {
+                        'w:val': cell.propertyRevision.acceptedVerticalAlign,
+                      })
+                    : null,
+                ]),
+              ]
+            );
+          }
+
           const tcPrChildren: XmlChild[] = [
             tcWNode,
             colSpan > 1 ? el('w:gridSpan', { 'w:val': colSpan }) : null,
@@ -2578,6 +2683,7 @@ export const buildOoxmlPackage = (
             cell.cellRevision?.kind === 'del'
               ? el('w:cellDel', revisionAttrs(cell.cellRevision.revision))
               : null,
+            tcPrChangeEl,
           ];
 
           const cellRunLook: DocxRunStyle | undefined = cell.isCalloutIcon
@@ -2717,6 +2823,21 @@ export const buildOoxmlPackage = (
             : null,
           row.rowRevision?.kind === 'del'
             ? el('w:del', revisionAttrs(row.rowRevision.revision))
+            : null,
+          row.propertyRevision
+            ? el('w:trPrChange', revisionAttrs(row.propertyRevision.revision), [
+                el('w:trPr', undefined, [
+                  row.propertyRevision.acceptedMinHeightPx !== undefined
+                    ? el('w:trHeight', {
+                        'w:hRule': 'atLeast',
+                        'w:val': pixelToTwip(
+                          row.propertyRevision.acceptedMinHeightPx
+                        ),
+                      })
+                    : null,
+                  row.header ? el('w:tblHeader') : null,
+                ]),
+              ])
             : null,
         ];
 

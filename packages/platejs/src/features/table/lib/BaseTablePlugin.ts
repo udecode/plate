@@ -666,6 +666,12 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                     cell.backgroundColor.trim()
                       ? cell.backgroundColor.trim()
                       : undefined;
+                  const verticalAlign =
+                    cell.verticalAlign === 'center'
+                      ? ('middle' as const)
+                      : cell.verticalAlign === 'bottom'
+                        ? ('bottom' as const)
+                        : undefined;
 
                   return {
                     ...(backgroundColor ? { backgroundColor } : {}),
@@ -677,6 +683,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                     ...(cell.rowSpan && cell.rowSpan > 1
                       ? { rowSpan: cell.rowSpan }
                       : {}),
+                    ...(verticalAlign ? { verticalAlign } : {}),
                     children: decodeBlocks(cell.children),
                     type: cellType,
                   };
