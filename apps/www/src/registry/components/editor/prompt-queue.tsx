@@ -20,15 +20,8 @@ import { InputGroupButton } from '@/components/ui/input-group';
 
 import { parsePromptMessage, type PromptQuote } from './prompt-message';
 
-export {
-  type PromptQuote,
-  appendPromptQuote,
-  formatQuotedPrompt,
-  parseQuotedPrompt,
-} from './prompt-message';
-
 /** A message that waits its turn while the agent is still replying. */
-export type QueuedPrompt = Readonly<{
+type QueuedPrompt = Readonly<{
   files?: readonly File[];
   id: string;
   quotes?: readonly PromptQuote[];
@@ -45,7 +38,7 @@ const QUOTE_BUTTON_WIDTH = 84;
  * Whether the caret sits collapsed before any text of `field`, so `Alt+Up`
  * can recall a queued message without taking macOS `Option+Up` mid-text.
  */
-export function isCaretAtStartOfField(field: HTMLElement) {
+function isCaretAtStartOfField(field: HTMLElement) {
   const selection = field.ownerDocument.getSelection();
 
   if (!selection?.isCollapsed || selection.rangeCount === 0) return false;

@@ -1,5 +1,5 @@
+import type { CommandArgument } from '@/registry/components/editor/command-arguments';
 import {
-  type CommandArgument,
   formatPromptMention,
   parsePromptMessage,
 } from '@/registry/components/editor/prompt-message';

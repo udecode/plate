@@ -342,3 +342,38 @@ export default function App() {
     *   [插件组件](/docs/plugin-components)
 
 </Steps>
+
+## Vite 与 TanStack Start
+
+Plate UI 与 Agent 注册表条目（`@plate/prompt-editor`、`@plate/agent-chat`、`@plate/agent-artifact-workspace`、`@plate/agent-canvas`、`@plate/agent-starter`）不包含任何 `next/*` 导入，可直接用于 Vite 与 TanStack Start 应用。
+
+1. 在 `components.json` 中注册 `@plate`（详见[样式与图标](/docs/installation/plate-ui#styles-and-icons)）：
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+2. 安装 Plate UI 及应用所需的编辑器或 Agent 组件：
+
+```bash
+npx shadcn@latest add @plate/plate-ui @plate/editor
+npx shadcn@latest add @plate/prompt-editor
+```
+
+3. 在 TanStack Start 的 SSR 路由中，不要在首次渲染时直接读取 `localStorage` 等仅限浏览器的 API。请在 `useEffect` 中恢复草稿，或在仅限客户端的路由边界内渲染交互式编辑器。
+
+### 严格 Knip 检查
+
+多文件注册表条目会连同可选配套文件一起复制到项目中。例如 `@plate/prompt-editor` 会一并复制用于 Queue & Steer 的 `prompt-queue.tsx` 与共享助手 `prompt-composer-engine.ts`。如果项目运行 `knip --production --include exports,files,types` 且仅使用其中部分文件或导出，可删除未导入的可选文件，或在 `knip.json` 中忽略复制的组件目录：
+
+```json title="knip.json"
+{
+  "ignore": ["src/components/editor/**", "src/components/ui/**"]
+}
+```
+
+最小化的 Vite 与 TanStack Start 聊天输入示例见 [Prompt Editor](/cn/docs/prompt-editor#vite-与-tanstack-start)。

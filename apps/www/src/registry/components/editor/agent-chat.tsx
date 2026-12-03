@@ -723,7 +723,7 @@ export type AgentChatInkRequest = Readonly<{
 }>;
 
 /** Optional browser `navigator.modelContext` exposure policy for `AgentChat`. */
-export type AgentChatBrowserWebMCPOptions = Readonly<{
+type AgentChatBrowserWebMCPOptions = Readonly<{
   allow: UseWebMCPOptions['allow'];
   enabled?: boolean;
   exposedTo?: UseWebMCPOptions['exposedTo'];

@@ -79,11 +79,11 @@ import {
 } from '@/registry/components/editor/element-pick-composer-engine';
 import { Marker, MarkerContent } from '@/registry/components/editor/marker';
 import { Message, MessageContent } from '@/registry/components/editor/message';
+import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
+  formatPromptMention,
   parsePromptMessage,
-  PromptEditor,
-} from '@/registry/components/editor/prompt-editor';
-import { formatPromptMention } from '@/registry/components/editor/prompt-message';
+} from '@/registry/components/editor/prompt-message';
 
 type ElementPickByokState = ElementPickByokConfig &
   Readonly<{ enabled: boolean }>;

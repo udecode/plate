@@ -1,5 +1,5 @@
 {
-  "generation": "9243e2d827b432dabe195e497a5aa837b02155ff55ecdd3b143f036abfba498e",
+  "generation": "31b011f6a245962225c6ccf87003df793a1219ce7f5a952b2b38ceb1618a13ce",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8473,6 +8473,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/command-bar",
             "@plate/prompt-editor",
             "button",
@@ -21113,6 +21114,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/command-bar",
             "@plate/prompt-editor",
             "button",
@@ -33751,6 +33753,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/command-bar",
             "@plate/prompt-editor",
             "button",

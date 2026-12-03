@@ -70,6 +70,7 @@ import {
   usePromptComposer,
 } from '@/registry/components/editor/prompt-composer-bar';
 import {
+  classifyPromptChipKind,
   createPromptQueueState,
   type PromptQueueAction,
   type PromptQueueItem,
@@ -77,12 +78,11 @@ import {
   reducePromptQueue,
 } from '@/registry/components/editor/prompt-composer-engine';
 import {
-  classifyPromptChipKind,
   type PromptContextSource,
   PromptEditor,
-  parsePromptMessage,
   type PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
+import { parsePromptMessage } from '@/registry/components/editor/prompt-message';
 
 import {
   type AgentStarterAccessMode,

@@ -2,7 +2,7 @@
 // Byte-identical across MIT registry, Pro @plate-pro/context-chips, and
 // Business @plate-business/security-kernel.
 
-export type PromptChipKind = 'mention' | 'ref' | 'skill';
+type PromptChipKind = 'mention' | 'ref' | 'skill';
 
 const REF_KINDS = new Set(['branch', 'commit', 'issue', 'pr']);
 const CURRENCY_QUERY_START = /^[\d.,+-]/;
@@ -63,7 +63,7 @@ export type PromptSlotSpec = Readonly<{
   required?: boolean;
 }>;
 
-export type ParsedPromptSlot = Readonly<{
+type ParsedPromptSlot = Readonly<{
   end: number;
   name: string;
   options?: readonly string[];
@@ -541,9 +541,9 @@ export function navigatePromptHistory(
   });
 }
 
-export const DEFAULT_PASTE_FOLD_BYTES = 32 * 1024;
-export const DEFAULT_PASTE_FOLD_LINES = 20;
-export const DEFAULT_MAX_INPUT_CHARS = 120_000;
+const DEFAULT_PASTE_FOLD_BYTES = 32 * 1024;
+const DEFAULT_PASTE_FOLD_LINES = 20;
+const DEFAULT_MAX_INPUT_CHARS = 120_000;
 
 const utf8Length = (value: string): number => {
   let bytes = 0;
@@ -610,7 +610,7 @@ export type SpeechCorrection = Readonly<{
   to: string;
 }>;
 
-export type VoiceCleanupPromptInput = Readonly<{
+type VoiceCleanupPromptInput = Readonly<{
   composerAfter?: string;
   composerBefore?: string;
   composerSelection?: string;
@@ -619,7 +619,7 @@ export type VoiceCleanupPromptInput = Readonly<{
   transcript: string;
 }>;
 
-export const DEFAULT_SPEECH_MAX_TERMS = 100;
+const DEFAULT_SPEECH_MAX_TERMS = 100;
 const DEFAULT_SPEECH_THRESHOLD = 0.18;
 
 const soundex = (word: string): string => {
@@ -1000,7 +1000,7 @@ export type PromptQueueEffect =
       type: 'rejected';
     }>;
 
-export const DEFAULT_MAX_QUEUE_ITEMS = 100;
+const DEFAULT_MAX_QUEUE_ITEMS = 100;
 const MAX_RECENT_MUTATION_IDS = 128;
 
 export function createPromptQueueState(

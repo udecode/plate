@@ -23,13 +23,13 @@ import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cu
 import { useUser } from '@/registry/components/editor/user-directory';
 
 /** One live or completed agent tool trace entry displayed in `<AgentTraceDrawer />`. */
-export type AgentTraceEntry = EditorAgentTraceEvent &
+type AgentTraceEntry = EditorAgentTraceEvent &
   Readonly<{
     id: string;
   }>;
 
 /** Props for `<AgentTraceDrawer />`. */
-export type AgentTraceDrawerProps = Readonly<{
+type AgentTraceDrawerProps = Readonly<{
   className?: string;
   defaultOpen?: boolean;
   editor?: Editor | null;
@@ -72,7 +72,7 @@ const isStringArray = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 /** Validate an incoming `server.broadcast` `agent-trace` payload. */
-export const parseAgentTraceEvent = (
+const parseAgentTraceEvent = (
   payload: unknown
 ): EditorAgentTraceEvent | null => {
   if (

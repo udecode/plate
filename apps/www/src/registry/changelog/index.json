@@ -909,6 +909,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-slim-agent-registry-exports",
+      "href": "/registry/changelog/2026-12-03-slim-agent-registry-exports.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Internalize non-public exports and remove duplicate barrel re-exports from agent registry components for strict Knip setups",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "prompt-editor",
+        "agent-artifact-workspace",
+        "agent-canvas",
+        "agent-starter",
+        "agent-chat",
+        "agent-trace-drawer"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-streaming-scroll-and-caret",
       "href": "/registry/changelog/2026-12-03-streaming-scroll-and-caret.json",
       "status": "draft",

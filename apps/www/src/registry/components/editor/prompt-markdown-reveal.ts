@@ -1,4 +1,4 @@
-export type PromptMarkdownTokenKind =
+type PromptMarkdownTokenKind =
   | 'blockquote'
   | 'bold'
   | 'code'
@@ -10,7 +10,7 @@ export type PromptMarkdownTokenKind =
   | 'strike'
   | 'task';
 
-export type PromptMarkdownSpan = Readonly<{
+type PromptMarkdownSpan = Readonly<{
   closeEnd: number;
   closeStart: number;
   contentEnd: number;
@@ -23,7 +23,7 @@ export type PromptMarkdownSpan = Readonly<{
   start: number;
 }>;
 
-export type PromptMarkdownBlockResult = Readonly<{
+type PromptMarkdownBlockResult = Readonly<{
   closesFence: boolean;
   opensFence: boolean;
   spans: readonly PromptMarkdownSpan[];

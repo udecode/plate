@@ -95,9 +95,9 @@ import {
 export type AgentWorkspaceArtifact = AgentArtifactDescriptor &
   Readonly<{ document: EditorDocumentValue }>;
 
-export type AgentWorkspaceLayout = 'inline' | 'split';
+type AgentWorkspaceLayout = 'inline' | 'split';
 
-export type AgentWorkspaceTurnStatus =
+type AgentWorkspaceTurnStatus =
   | 'applied'
   | 'approval'
   | 'approved'
@@ -107,7 +107,7 @@ export type AgentWorkspaceTurnStatus =
   | 'stopped'
   | 'streaming';
 
-export type AgentWorkspaceTurn = Readonly<{
+type AgentWorkspaceTurn = Readonly<{
   artifactId: string;
   blockId: string;
   changeId: string;
@@ -133,7 +133,7 @@ export type AgentWorkspaceComposer = Readonly<{
 }>;
 
 /** What the agent receives for one turn on one block of the active artifact. */
-export type AgentTurnRequest = Readonly<{
+type AgentTurnRequest = Readonly<{
   artifact: AgentArtifactDescriptor;
   /** The target block's text when the turn started. */
   before: string;
@@ -153,12 +153,12 @@ export type AgentTurnRequest = Readonly<{
  * A streamed agent chunk: `delta` appends words to the rewrite, `snapshot`
  * replaces the rewrite so far, and `reply` appends chat text.
  */
-export type AgentTurnChunk = Readonly<{
+type AgentTurnChunk = Readonly<{
   text: string;
   type: 'delta' | 'reply' | 'snapshot';
 }>;
 
-export type AgentTurnResult = Readonly<{ reply?: string; rewrite: string }>;
+type AgentTurnResult = Readonly<{ reply?: string; rewrite: string }>;
 
 /**
  * Returns the rewrite of the target block, either at once (streamed word by

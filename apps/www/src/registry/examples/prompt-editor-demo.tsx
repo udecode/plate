@@ -16,6 +16,8 @@ import {
   appendPromptQuote,
   formatQuotedPrompt,
   parseQuotedPrompt,
+} from '@/registry/components/editor/prompt-message';
+import {
   PromptComposerActions,
   PromptQueueRail,
   PromptQuoteChips,

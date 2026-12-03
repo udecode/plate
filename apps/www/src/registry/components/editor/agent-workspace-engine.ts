@@ -98,8 +98,8 @@ export type AgentArtifactDescriptor = Readonly<{
 }>;
 
 export const DEFAULT_MAX_CHECKPOINTS = 50;
-export const DEFAULT_MAX_LCS_CELLS = 250_000;
-export const DEFAULT_MAX_QUOTE_CHARS = 180;
+const DEFAULT_MAX_LCS_CELLS = 250_000;
+const DEFAULT_MAX_QUOTE_CHARS = 180;
 export const DEFAULT_MAX_PREVIEW_PINS = 64;
 
 export const ARTIFACT_DESIGN_RECORD_SET = 'artifactDesignState';
@@ -177,14 +177,14 @@ export type ArtifactDesignRecord = Readonly<
   }
 >;
 
-export type ArtifactDesignDiff = Readonly<{
+type ArtifactDesignDiff = Readonly<{
   after: string;
   before: string;
   targetId: string;
   token: ArtifactDesignTokenKey;
 }>;
 
-export type ArtifactDesignValidationResult =
+type ArtifactDesignValidationResult =
   | Readonly<{ ok: true; record: ArtifactDesignRecord }>
   | Readonly<{
       code:
@@ -205,7 +205,7 @@ export type ArtifactForkLineage = Readonly<{
   snapshotSha256: string;
 }>;
 
-export type BuildLocalArtifactForkInput = Readonly<{
+type BuildLocalArtifactForkInput = Readonly<{
   document: Readonly<Record<string, unknown>>;
   forkedAt: number;
   forkedBy: string;
@@ -218,7 +218,7 @@ export type BuildLocalArtifactForkInput = Readonly<{
   title: string;
 }>;
 
-export type LocalArtifactForkResult = Readonly<{
+type LocalArtifactForkResult = Readonly<{
   artifact: AgentArtifactDescriptor;
   checkpoint: ArtifactCheckpoint;
   comments: readonly ArtifactReviewComment[];
@@ -732,7 +732,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function isSafeArtifactDesignTargetId(value: unknown): value is string {
+function isSafeArtifactDesignTargetId(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     SAFE_DESIGN_TARGET_ID_RE.test(value) &&

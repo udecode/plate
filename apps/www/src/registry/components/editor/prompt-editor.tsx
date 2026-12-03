@@ -38,6 +38,10 @@ import { flushSync } from 'react-dom';
 
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
+  type CommandArgument,
+  matchParameterizedCommand,
+} from './command-arguments';
+import {
   InlineCombobox,
   InlineComboboxContent,
   InlineComboboxEmpty,
@@ -65,23 +69,9 @@ import {
   scanPromptMarkdownSegment,
 } from './prompt-markdown-reveal';
 import {
-  type CommandArgument,
   formatPromptMention,
-  matchParameterizedCommand,
   parsePromptMessage,
   type PromptEditorItem,
-} from './prompt-message';
-
-export {
-  classifyPromptChipKind,
-  type PromptDraftSnapshot,
-  type PromptSlotSpec,
-} from './prompt-composer-engine';
-export {
-  type CommandArgument,
-  type PromptEditorItem,
-  type PromptMessagePart,
-  parsePromptMessage,
 } from './prompt-message';
 
 /** A `$` skill or pinnable Custom Mode offered in `PromptEditor`. */
@@ -108,7 +98,7 @@ export type PromptContextSource = {
 };
 
 /** Encapsulated actions passed to a `PromptCommand`'s `onRun` handler. */
-export type PromptCommandRunContext = {
+type PromptCommandRunContext = {
   args: Record<string, string>;
   insertMention: (item: { label?: string; ref: string }) => void;
   insertText: (text: string) => void;

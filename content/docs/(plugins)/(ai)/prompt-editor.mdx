@@ -17,6 +17,57 @@ docs:
 
 The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, `prompt-queue.tsx` for Queue & Steer and Quote-to-Composer, `prompt-composer-engine.ts`, `prompt-markdown-reveal.ts`, and the `mention` and `inline-combobox` items it imports. Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
 
+### Vite and TanStack Start
+
+`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and message codecs directly from `@/components/editor/prompt-message`:
+
+```tsx title="src/routes/chat.tsx"
+import * as React from 'react';
+import { createFileRoute } from '@tanstack/react-router';
+
+import { PromptEditor } from '@/components/editor/prompt-editor';
+import { parsePromptMessage } from '@/components/editor/prompt-message';
+
+export const Route = createFileRoute('/chat')({
+  component: ChatRoute,
+});
+
+function ChatRoute() {
+  const [message, setMessage] = React.useState('');
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const parts = parsePromptMessage(message);
+        console.log(parts);
+        setMessage('');
+      }}
+    >
+      <PromptEditor
+        aria-label="Message"
+        placeholder="Ask anything..."
+        value={message}
+        onChange={setMessage}
+      />
+      <button disabled={!message.trim()} type="submit">
+        Send
+      </button>
+    </form>
+  );
+}
+```
+
+Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatQuotedPrompt`, `parseQuotedPrompt`) from `@/components/editor/prompt-message`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `@/components/editor/prompt-composer-engine`.
+
+If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
+
+```json title="knip.json"
+{
+  "ignore": ["src/components/editor/**", "src/components/ui/**"]
+}
+```
+
 ## Usage
 
 ```tsx

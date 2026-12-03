@@ -9,26 +9,24 @@
  * `BasesQuerySpec` shapes that callers pass straight into `records-engine.ts`.
  */
 
-export const BOARD_AGENT_OVERLAY_EVENT = 'board-agent-overlay' as const;
-
-export const MAX_CANVAS_REPLY_BLOCKS = 128;
-export const MAX_CANVAS_INK_STROKES = 128;
-export const MAX_CANVAS_STROKE_POINTS = 512;
-export const MAX_CANVAS_STROKE_LABEL_CHARS = 160;
-export const MAX_CANVAS_INSTRUCTION_CHARS = 2000;
-export const MAX_CANVAS_SCREENSHOT_BYTES = 4 * 1024 * 1024;
-export const MAX_CANVAS_BOARD_SHAPES = 200;
-export const MAX_CANVAS_OVERLAY_ACTOR_CHARS = 96;
-export const MAX_CANVAS_OVERLAY_BOARD_ID_CHARS = 128;
-export const MAX_CANVAS_OVERLAY_LABEL_CHARS = 120;
-export const MAX_CANVAS_OVERLAY_TOOL_CHARS = 64;
-export const MAX_CANVAS_OVERLAY_SHAPE_IDS = 64;
-export const DEFAULT_CANVAS_OVERLAY_TTL_MS = 8000;
-export const MIN_CANVAS_OVERLAY_TTL_MS = 250;
-export const MAX_CANVAS_OVERLAY_TTL_MS = 60_000;
-export const MAX_CANVAS_TABLE_COLS = 32;
-export const MAX_CANVAS_TABLE_DATA_ROWS = 310;
-export const MAX_CANVAS_TABLE_CELLS = 10_000;
+const MAX_CANVAS_REPLY_BLOCKS = 128;
+const MAX_CANVAS_INK_STROKES = 128;
+const MAX_CANVAS_STROKE_POINTS = 512;
+const MAX_CANVAS_STROKE_LABEL_CHARS = 160;
+const MAX_CANVAS_INSTRUCTION_CHARS = 2000;
+const MAX_CANVAS_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+const MAX_CANVAS_BOARD_SHAPES = 200;
+const MAX_CANVAS_OVERLAY_ACTOR_CHARS = 96;
+const MAX_CANVAS_OVERLAY_BOARD_ID_CHARS = 128;
+const MAX_CANVAS_OVERLAY_LABEL_CHARS = 120;
+const MAX_CANVAS_OVERLAY_TOOL_CHARS = 64;
+const MAX_CANVAS_OVERLAY_SHAPE_IDS = 64;
+const DEFAULT_CANVAS_OVERLAY_TTL_MS = 8000;
+const MIN_CANVAS_OVERLAY_TTL_MS = 250;
+const MAX_CANVAS_OVERLAY_TTL_MS = 60_000;
+const MAX_CANVAS_TABLE_COLS = 32;
+const MAX_CANVAS_TABLE_DATA_ROWS = 310;
+const MAX_CANVAS_TABLE_CELLS = 10_000;
 
 const SAFE_COLOR_RE =
   /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[a-zA-Z]{3,24})$/;
@@ -68,7 +66,7 @@ const ACTOR_PALETTE = [
   '#4f46e5',
 ] as const;
 
-export type MarkdownReplyBlockKind =
+type MarkdownReplyBlockKind =
   | 'blockquote'
   | 'code'
   | 'heading'
@@ -131,11 +129,7 @@ export type ScreenshotSteerSvgResult = Readonly<{
   width: number;
 }>;
 
-export type BoardCanvasOverlayState =
-  | 'idle'
-  | 'reading'
-  | 'thinking'
-  | 'writing';
+type BoardCanvasOverlayState = 'idle' | 'reading' | 'thinking' | 'writing';
 
 export type BoardCanvasRect = Readonly<{
   height: number;
@@ -144,7 +138,7 @@ export type BoardCanvasRect = Readonly<{
   y: number;
 }>;
 
-export type BoardCanvasPoint = Readonly<{
+type BoardCanvasPoint = Readonly<{
   x: number;
   y: number;
 }>;
@@ -178,7 +172,7 @@ export type BoardCanvasShapeInput = Readonly<{
   y?: number;
 }>;
 
-export type BoardCanvasShapeSummary = Readonly<{
+type BoardCanvasShapeSummary = Readonly<{
   frame?: string;
   height: number;
   locked: boolean;
@@ -190,7 +184,7 @@ export type BoardCanvasShapeSummary = Readonly<{
   y: number;
 }>;
 
-export type BoardSelectionContext = Readonly<{
+type BoardSelectionContext = Readonly<{
   boardId: string;
   bounds: BoardCanvasRect | null;
   frameIds: readonly string[];
@@ -209,13 +203,13 @@ export type BoardChatPromptChip = Readonly<{
   summaryLines: readonly string[];
 }>;
 
-export type BoardFairyActionKind =
+type BoardFairyActionKind =
   | 'cluster'
   | 'compare-matrix'
   | 'connect'
   | 'summarize-to-doc';
 
-export type BoardFairyBatchOp =
+type BoardFairyBatchOp =
   | Readonly<{
       height: number;
       label: string;
@@ -259,7 +253,7 @@ export type BoardFairyActionPlan = Readonly<{
   targetShapeIds: readonly string[];
 }>;
 
-export type BoardArtifactSummary = Readonly<{
+type BoardArtifactSummary = Readonly<{
   boardId: string;
   blocks: ReadonlyArray<
     Readonly<{
@@ -272,7 +266,7 @@ export type BoardArtifactSummary = Readonly<{
   shapeCount: number;
 }>;
 
-export type ChatTableColumnFormat =
+type ChatTableColumnFormat =
   | 'currency'
   | 'date'
   | 'number'
@@ -302,13 +296,13 @@ export type StreamedMarkdownTable = Readonly<{
   warning?: string;
 }>;
 
-export type ChatTableCellEdit = Readonly<{
+type ChatTableCellEdit = Readonly<{
   colIndex: number;
   rowIndex: number;
   value: string;
 }>;
 
-export type CanvasLedgerTableNode = Readonly<{
+type CanvasLedgerTableNode = Readonly<{
   children: ReadonlyArray<
     Readonly<{
       children: ReadonlyArray<
@@ -330,7 +324,7 @@ export type CanvasLedgerTableNode = Readonly<{
   type: 'table';
 }>;
 
-export type CanvasBasesViewPreset = Readonly<{
+type CanvasBasesViewPreset = Readonly<{
   chart?: Readonly<{
     agg: 'count' | 'sum';
     chartType: 'bar' | 'donut' | 'line';
@@ -394,7 +388,7 @@ function sanitizeBoundedText(
   return cleaned.length > maxChars ? cleaned.slice(0, maxChars) : cleaned;
 }
 
-export function escapeCanvasXml(text: string): string {
+function escapeCanvasXml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -403,7 +397,7 @@ export function escapeCanvasXml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-export function isSafeCanvasColor(value: unknown): value is string {
+function isSafeCanvasColor(value: unknown): value is string {
   return typeof value === 'string' && SAFE_COLOR_RE.test(value.trim());
 }
 
@@ -629,7 +623,7 @@ export function extractMarkdownReplyBlocks(
   return blocks;
 }
 
-export function sanitizeInkSteerStroke(
+function sanitizeInkSteerStroke(
   raw: unknown,
   fallbackIndex = 0
 ): InkSteerStroke | null {

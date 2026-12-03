@@ -4,7 +4,6 @@ export type AgentStarterAccessMode = 'direct' | 'propose' | 'read';
 
 export type StarterSyncAccess = 'edit' | 'read' | 'suggest';
 
-export const ASK_USER_TOOL_NAME = 'ask_user' as const;
 export const STARTER_SCHEMA_VERSION = 1 as const;
 
 const SAFE_STARTER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -45,7 +44,7 @@ export interface AgentStarterModelSpec {
   readonly provider: string;
 }
 
-export interface StarterAttachmentRef {
+interface StarterAttachmentRef {
   readonly id: string;
   readonly kind: 'file' | 'image' | 'paste';
   readonly mediaType: string;
@@ -62,7 +61,7 @@ export interface StarterArtifactCheckpoint {
   readonly revision: number;
 }
 
-export interface StarterArtifactCheckpointRef {
+interface StarterArtifactCheckpointRef {
   readonly id: string;
   readonly createdAtMs: number;
   readonly label: string;
@@ -137,13 +136,13 @@ export interface StarterTablePayload {
   readonly view: 'chart' | 'table';
 }
 
-export interface StarterQuestionnaireOption {
+interface StarterQuestionnaireOption {
   readonly description?: string;
   readonly label: string;
   readonly value: string;
 }
 
-export interface StarterQuestionnaireQuestion {
+interface StarterQuestionnaireQuestion {
   readonly allowFreeText?: boolean;
   readonly description?: string;
   readonly id: string;
@@ -158,7 +157,7 @@ export interface StarterQuestionnaireSpec {
   readonly title?: string;
 }
 
-export interface StarterQuestionnaireAnswerItem {
+interface StarterQuestionnaireAnswerItem {
   readonly freeText?: string;
   readonly questionId: string;
   readonly selectedValues: readonly string[];
@@ -229,7 +228,7 @@ export type StarterChatTurnRequest =
       readonly toolCallId: string;
     };
 
-export interface StarterTurnValidationOptions {
+interface StarterTurnValidationOptions {
   readonly allowedModels: readonly AgentStarterModelSpec[];
   readonly defaultModelId?: string;
   readonly maxAttachments?: number;
@@ -237,7 +236,7 @@ export interface StarterTurnValidationOptions {
   readonly maxTextChars?: number;
 }
 
-export type StarterTurnValidationResult =
+type StarterTurnValidationResult =
   | {
       readonly model?: AgentStarterModelSpec;
       readonly ok: true;
@@ -256,7 +255,7 @@ export type StarterTurnValidationResult =
         | 'text-too-long';
     };
 
-export interface StarterWorkspaceSeed {
+interface StarterWorkspaceSeed {
   readonly activeThreadId?: string;
   readonly threads: readonly AgentStarterThread[];
 }
@@ -316,7 +315,7 @@ export type AgentStarterWorkspaceAction =
       readonly type: 'resolve-questionnaire';
     };
 
-export type StarterWorkspaceReduceResult =
+type StarterWorkspaceReduceResult =
   | {
       readonly ok: true;
       readonly state: AgentStarterWorkspaceState;
@@ -333,14 +332,14 @@ export type StarterWorkspaceReduceResult =
       readonly ok: false;
     };
 
-export interface MitChatbotTemplateUpgradeStep {
+interface MitChatbotTemplateUpgradeStep {
   readonly command?: string;
   readonly detail: string;
   readonly id: string;
   readonly title: string;
 }
 
-export function stripControlChars(input: string): string {
+function stripControlChars(input: string): string {
   if (!hasControlChars(input)) return input;
   let out = '';
   for (let i = 0; i < input.length; i += 1) {
@@ -499,7 +498,7 @@ function computeSyncFnvHex(input: string): string {
   );
 }
 
-export function validateQuestionnaireSpec(
+function validateQuestionnaireSpec(
   input: unknown
 ):
   | { readonly ok: true; readonly spec: StarterQuestionnaireSpec }

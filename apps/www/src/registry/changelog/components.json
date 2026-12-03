@@ -3,14 +3,21 @@
   "components": {
     "agent-artifact-workspace": [
       "2026-12-03-add-agent-artifact-workspace",
-      "2026-12-03-add-artifact-ux"
+      "2026-12-03-add-artifact-ux",
+      "2026-12-03-slim-agent-registry-exports"
     ],
     "agent-artifact-workspace-static": [
       "2026-12-03-add-agent-artifact-workspace"
     ],
-    "agent-canvas": ["2026-12-03-add-agent-canvas"],
+    "agent-canvas": [
+      "2026-12-03-add-agent-canvas",
+      "2026-12-03-slim-agent-registry-exports"
+    ],
     "agent-canvas-static": ["2026-12-03-add-agent-canvas"],
-    "agent-starter": ["2026-12-03-add-agent-starter"],
+    "agent-starter": [
+      "2026-12-03-add-agent-starter",
+      "2026-12-03-slim-agent-registry-exports"
+    ],
     "agent-starter-demo": ["2026-12-03-add-agent-starter"],
     "artifact-sandbox": ["2026-12-03-add-artifact-sandbox"],
     "artifact-sandbox-static": ["2026-12-03-add-artifact-sandbox"],
@@ -23,6 +30,7 @@
       "2026-12-03-agent-composer",
       "2026-12-03-prompt-editor-paste-and-preview-focus",
       "2026-12-03-prompt-editor-queue-steer-quote",
+      "2026-12-03-slim-agent-registry-exports",
       "2026-12-02-autocomplete-veto-and-combobox-ui",
       "2026-12-02-simplify-wave-3b-demos",
       "2026-12-01-context-chips-command-bar",
@@ -370,6 +378,7 @@
     ],
     "agent-chat": [
       "2026-12-03-prompt-editor-queue-steer-quote",
+      "2026-12-03-slim-agent-registry-exports",
       "2026-12-03-streaming-scroll-and-caret",
       "2026-12-01-agent-bridge-confinement-and-comments",
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
@@ -540,6 +549,7 @@
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-ui-floating-popover-and-toolbar-touch"
     ],
+    "agent-trace-drawer": ["2026-12-03-slim-agent-registry-exports"],
     "ai-menu": [
       "2026-12-03-streaming-scroll-and-caret",
       "2026-12-03-ui-sdk-default-base",

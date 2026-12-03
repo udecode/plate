@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-slim-agent-registry-exports",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-slim-agent-registry-exports.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Internalize non-public exports and remove duplicate barrel re-exports from agent registry components for strict Knip setups",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-canvas",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-canvas-engine.ts",
+        "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "apps/www/src/registry/components/editor/agent-canvas.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-trace-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-trace-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-prompt-editor-internalize-non-public-exports-a6f9afe4",
+      "kind": "fix",
+      "summary": "Internalize non-public exports and remove duplicate barrel re-exports from agent registry components for strict Knip setups",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "prompt-editor",
+        "agent-artifact-workspace",
+        "agent-canvas",
+        "agent-starter",
+        "agent-chat",
+        "agent-trace-drawer"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-slim-agent-registry-exports",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
