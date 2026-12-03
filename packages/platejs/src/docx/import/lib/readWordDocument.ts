@@ -18,6 +18,10 @@ import {
 } from '../../internal/packageParts';
 import type { DocxListItem } from '../../internal/readDocxNumbering';
 import { detectRasterType } from '../../internal/sourceEligibility';
+import {
+  coalescePairedBodySpans,
+  type DocxRawBodySpan,
+} from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
 import { ommlElementToTex } from '../../internal/wordMath';
 import {
@@ -355,6 +359,7 @@ export type ReadWordStoryOptions = Readonly<{
 
 export type ReadWordStoryResult = Readonly<{
   blocks: readonly WordBlockNode[];
+  bodySpans: readonly DocxRawBodySpan[];
   consumedInventoryStarts: ReadonlySet<number>;
   diagnostics: readonly DocxDiagnostic[];
   droppedProperties: ReadonlyMap<WordDroppedFeature, number>;
@@ -3533,15 +3538,49 @@ export const readWordStory = (
       : { kind: 'none' };
   };
 
+  let rootBodySpans: readonly DocxRawBodySpan[] = Object.freeze([]);
+
   const readBlockContainer = (
     parent: XmlElement,
     suppressTocFields = false
   ): WordBlockNode[] => {
+    const isRootContainer = parent === container;
     const rawBlocks: WordBlockNode[] = [];
+    const rawSpans: Array<{
+      blockEnd: number;
+      blockStart: number;
+      xmlEnd: number;
+      xmlStart: number;
+    }> = [];
     const siblings = xmlChildElements(parent);
+    const hasTrailingSectPr = Boolean(
+      isRootContainer &&
+      siblings.length > 0 &&
+      isWordElement(siblings.at(-1), 'sectPr')
+    );
+    let pendingXmlStart = -1;
+    let pendingBlockStart = 0;
+    const flushPendingSpan = (nextXmlStart: number) => {
+      if (!isRootContainer || pendingXmlStart < 0) return;
+      if (hasTrailingSectPr && pendingXmlStart === siblings.length - 1) {
+        pendingXmlStart = -1;
+
+        return;
+      }
+      rawSpans.push({
+        blockEnd: rawBlocks.length,
+        blockStart: pendingBlockStart,
+        xmlEnd: nextXmlStart,
+        xmlStart: pendingXmlStart,
+      });
+      pendingXmlStart = -1;
+    };
     let unclosedComplexFieldAfter = false;
 
     for (let childIdx = 0; childIdx < siblings.length; childIdx += 1) {
+      flushPendingSpan(childIdx);
+      pendingXmlStart = childIdx;
+      pendingBlockStart = rawBlocks.length;
       const child = siblings[childIdx];
 
       if (
@@ -4052,8 +4091,11 @@ export const readWordStory = (
       }
     }
 
+    flushPendingSpan(siblings.length);
+
     // Merge adjacent blockquote blocks that share revision state and are not listed.
     const merged: WordBlockNode[] = [];
+    const rawToMerged: number[] = [];
 
     const sameBindings = (
       left: readonly string[] | undefined,
@@ -4083,6 +4125,55 @@ export const readWordStory = (
       } else {
         merged.push(block);
       }
+      rawToMerged.push(merged.length - 1);
+    }
+
+    if (isRootContainer) {
+      const mappedSpans: DocxRawBodySpan[] = [];
+      let blockCursor = 0;
+
+      for (const span of rawSpans) {
+        let blockStart: number;
+        let blockEnd: number;
+
+        if (span.blockStart < span.blockEnd) {
+          blockStart = rawToMerged[span.blockStart];
+          blockEnd = rawToMerged[span.blockEnd - 1] + 1;
+          blockCursor = blockEnd;
+        } else {
+          blockStart = blockCursor;
+          blockEnd = blockCursor;
+        }
+        const prev = mappedSpans.at(-1);
+
+        if (
+          prev &&
+          span.blockStart < span.blockEnd &&
+          prev.blockStart < prev.blockEnd &&
+          blockStart < prev.blockEnd
+        ) {
+          mappedSpans[mappedSpans.length - 1] = Object.freeze({
+            blockEnd: Math.max(prev.blockEnd, blockEnd),
+            blockStart: Math.min(prev.blockStart, blockStart),
+            xmlEnd: span.xmlEnd,
+            xmlStart: prev.xmlStart,
+          });
+        } else {
+          mappedSpans.push(
+            Object.freeze({
+              blockEnd,
+              blockStart,
+              xmlEnd: span.xmlEnd,
+              xmlStart: span.xmlStart,
+            })
+          );
+        }
+      }
+      const contentSiblings = hasTrailingSectPr
+        ? siblings.slice(0, -1)
+        : siblings;
+
+      rootBodySpans = coalescePairedBodySpans(contentSiblings, mappedSpans);
     }
 
     return merged;
@@ -4194,6 +4285,7 @@ export const readWordStory = (
 
   return Object.freeze({
     blocks,
+    bodySpans: rootBodySpans,
     consumedInventoryStarts,
     diagnostics,
     droppedProperties,

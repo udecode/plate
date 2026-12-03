@@ -94,6 +94,11 @@ import {
   describeDocxSourceViolation,
   type DocxSourceViolation,
 } from '../../internal/sourceEligibility';
+import {
+  buildDocxSourceEnvelope,
+  type DocxRawBodySpan,
+  type DocxSourceEnvelope,
+} from '../../internal/sourceEnvelope';
 import type {
   DocxComment,
   DocxDiagnostic,
@@ -236,6 +241,7 @@ type DecodedStoryResult = Readonly<{
     string,
     Readonly<{ end?: Point; ref?: Point; start?: Point }>
   >;
+  nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>;
   nodes: readonly Descendant[];
 }>;
 
@@ -1383,11 +1389,14 @@ const compileDocxImportTarget = <V extends Value>(
               })
             );
 
+          const topLevelRanges: Array<{ end: number; start: number }> = [];
+
           const decodeWordBlocks = (
             wordBlocks: readonly WordBlockNode[],
             topLevel: boolean
           ): Descendant[] => {
             const out: Descendant[] = [];
+            let mergedLastBlockIntoPrev = false;
             let pendingBreak:
               | Readonly<{
                   mode: 'delete' | 'insert';
@@ -1481,6 +1490,7 @@ const compileDocxImportTarget = <V extends Value>(
                     out[prevIdx] = merged;
                     out.splice(prevIdx + 1, 1);
                     pushed[0] = merged;
+                    mergedLastBlockIntoPrev = true;
                   } else if (mode === 'review') {
                     const rev = revisionsById.get(pendingBreak.revision.id);
 
@@ -1645,7 +1655,28 @@ const compileDocxImportTarget = <V extends Value>(
               return newWithProps;
             };
 
+            let pendingBlockOutStart = -1;
+            const flushTopLevelBlockRange = () => {
+              if (!topLevel || pendingBlockOutStart < 0) return;
+              if (mergedLastBlockIntoPrev && pendingBlockOutStart > 0) {
+                topLevelRanges.push({
+                  end: out.length,
+                  start: pendingBlockOutStart - 1,
+                });
+              } else {
+                topLevelRanges.push({
+                  end: out.length,
+                  start: pendingBlockOutStart,
+                });
+              }
+              pendingBlockOutStart = -1;
+              mergedLastBlockIntoPrev = false;
+            };
+
             for (const block of wordBlocks) {
+              flushTopLevelBlockRange();
+              pendingBlockOutStart = out.length;
+              mergedLastBlockIntoPrev = false;
               if (!isVisible(block.revisions)) continue;
 
               if (block.kind === 'paragraph') {
@@ -2210,6 +2241,7 @@ const compileDocxImportTarget = <V extends Value>(
                 pushDecoded(decodeWordBlocks(block.children, false), block);
               }
             }
+            flushTopLevelBlockRange();
 
             return out;
           };
@@ -2308,6 +2340,7 @@ const compileDocxImportTarget = <V extends Value>(
           return {
             bindingIdsByBlock,
             endpoints,
+            nodeRangeByBlock: topLevelRanges,
             nodes: decodedNodes,
           };
         };
@@ -4842,11 +4875,76 @@ const nodesHoldPendingAuthoredMarks = (
     );
   });
 
+const mapBodySpansThroughDecoded = (
+  bodySpans: readonly DocxRawBodySpan[],
+  nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>
+): readonly DocxRawBodySpan[] => {
+  const mapped: DocxRawBodySpan[] = [];
+  let cursor = 0;
+
+  for (const span of bodySpans) {
+    let blockStart: number;
+    let blockEnd: number;
+
+    if (span.blockStart < span.blockEnd) {
+      let minStart = Number.POSITIVE_INFINITY;
+      let maxEnd = -1;
+
+      for (let idx = span.blockStart; idx < span.blockEnd; idx += 1) {
+        const range = nodeRangeByBlock[idx];
+
+        if (!range) continue;
+        if (range.start < minStart) minStart = range.start;
+        if (range.end > maxEnd) maxEnd = range.end;
+      }
+      if (maxEnd < 0) {
+        blockStart = cursor;
+        blockEnd = cursor;
+      } else {
+        blockStart = minStart;
+        blockEnd = maxEnd;
+        cursor = maxEnd;
+      }
+    } else {
+      blockStart = cursor;
+      blockEnd = cursor;
+    }
+
+    const prev = mapped.at(-1);
+
+    if (
+      prev &&
+      blockStart < blockEnd &&
+      prev.blockStart < prev.blockEnd &&
+      blockStart < prev.blockEnd
+    ) {
+      mapped[mapped.length - 1] = Object.freeze({
+        blockEnd: Math.max(prev.blockEnd, blockEnd),
+        blockStart: Math.min(prev.blockStart, blockStart),
+        xmlEnd: span.xmlEnd,
+        xmlStart: prev.xmlStart,
+      });
+    } else {
+      mapped.push(
+        Object.freeze({
+          blockEnd,
+          blockStart,
+          xmlEnd: span.xmlEnd,
+          xmlStart: span.xmlStart,
+        })
+      );
+    }
+  }
+
+  return Object.freeze(mapped);
+};
+
 const substituteReviewBindings = (
   decoded: DecodedStoryResult,
   review: VerifiedReviewBindings,
   mainDocumentPart: string,
-  diagnostics: DocxDiagnostic[]
+  diagnostics: DocxDiagnostic[],
+  inputSpans: readonly DocxRawBodySpan[]
 ): Readonly<{
   endpoints: ReadonlyMap<
     string,
@@ -4854,6 +4952,7 @@ const substituteReviewBindings = (
   >;
   hasUnbackedPendingMarks: boolean;
   nodes: readonly Descendant[];
+  spans: readonly DocxRawBodySpan[];
 }> => {
   const starts = new Map<string, number>();
   const ends = new Map<string, number>();
@@ -5050,10 +5149,85 @@ const substituteReviewBindings = (
     });
   }
 
+  const mappedSpans: DocxRawBodySpan[] = [];
+  let spanCursor = 0;
+
+  for (const span of inputSpans) {
+    let blockStart: number;
+    let blockEnd: number;
+
+    if (span.blockStart < span.blockEnd) {
+      let minStart = Number.POSITIVE_INFINITY;
+      let maxEnd = -1;
+
+      for (let i = span.blockStart; i < span.blockEnd; i += 1) {
+        const direct = blockIndexMap.get(i);
+
+        if (direct !== undefined) {
+          if (direct < minStart) minStart = direct;
+          if (direct + 1 > maxEnd) maxEnd = direct + 1;
+          continue;
+        }
+        const groupRecord = groupRecords.find(
+          (record) => i >= record.from && i <= record.to
+        );
+
+        if (groupRecord) {
+          const groupIdx = groupRecords.indexOf(groupRecord);
+          const groupNodeCount = groups[groupIdx]?.nodes.length ?? 0;
+
+          if (groupRecord.resultStart < minStart) {
+            minStart = groupRecord.resultStart;
+          }
+          if (groupRecord.resultStart + groupNodeCount > maxEnd) {
+            maxEnd = groupRecord.resultStart + groupNodeCount;
+          }
+        }
+      }
+      if (maxEnd < 0) {
+        blockStart = spanCursor;
+        blockEnd = spanCursor;
+      } else {
+        blockStart = minStart;
+        blockEnd = maxEnd;
+        spanCursor = maxEnd;
+      }
+    } else {
+      blockStart = spanCursor;
+      blockEnd = spanCursor;
+    }
+
+    const prev = mappedSpans.at(-1);
+
+    if (
+      prev &&
+      blockStart < blockEnd &&
+      prev.blockStart < prev.blockEnd &&
+      blockStart < prev.blockEnd
+    ) {
+      mappedSpans[mappedSpans.length - 1] = Object.freeze({
+        blockEnd: Math.max(prev.blockEnd, blockEnd),
+        blockStart: Math.min(prev.blockStart, blockStart),
+        xmlEnd: span.xmlEnd,
+        xmlStart: prev.xmlStart,
+      });
+    } else {
+      mappedSpans.push(
+        Object.freeze({
+          blockEnd,
+          blockStart,
+          xmlEnd: span.xmlEnd,
+          xmlStart: span.xmlStart,
+        })
+      );
+    }
+  }
+
   return {
     endpoints: remappedEndpoints,
     hasUnbackedPendingMarks,
     nodes: resultNodes,
+    spans: Object.freeze(mappedSpans),
   };
 };
 
@@ -5133,13 +5307,18 @@ const rootValue = (
     ? nodes
     : [{ children: [{ text: '' }], type: defaultBlockType }]) as Value;
 
+type BoundedDocxImportOutcome<V extends Value> =
+  | DocxImportFailure
+  | (DocxImportSuccess<false, V> & Readonly<{ envelope?: DocxSourceEnvelope }>);
+
 const importBoundedDocx = <V extends Value>(
   target: DocxImportTarget<V>,
   pkg: BoundedDocxPackage,
   limits: DocxImportLimits,
   lossPolicy: 'allow' | 'reject',
+  retainSource: boolean,
   signal?: AbortSignal
-): DocxImportOutcome<false, V> => {
+): BoundedDocxImportOutcome<V> => {
   const parts = resolveDocxPackageParts(pkg.entries, pkg.mainDocumentPart);
   const { mainDocumentPart } = parts;
 
@@ -5569,6 +5748,11 @@ const importBoundedDocx = <V extends Value>(
   }
 
   let resultDocument = proposed;
+  let activeBodySpans = mapBodySpansThroughDecoded(
+    mainStory.bodySpans,
+    decodedProposed.nodeRangeByBlock
+  );
+  let activeBodyNodeCount = decodedProposed.nodes.length;
 
   if (mainStory.revisions.length > 0 || review) {
     const reviewDropped = new Map<string, { count: number; message: string }>();
@@ -5584,6 +5768,10 @@ const importBoundedDocx = <V extends Value>(
       ...decodedReview.nodes,
       ...footnoteDefNodes,
     ];
+    const reviewBodySpans = mapBodySpansThroughDecoded(
+      mainStory.bodySpans,
+      decodedReview.nodeRangeByBlock
+    );
 
     try {
       const native = target.fitReportedDocument(
@@ -5600,6 +5788,8 @@ const importBoundedDocx = <V extends Value>(
       }
       resultDocument = nativeRepaired.document;
       resultCommentRanges = nativeRepaired.commentRanges;
+      activeBodySpans = reviewBodySpans;
+      activeBodyNodeCount = decodedReview.nodes.length;
       ({ repairs } = native);
 
       if (
@@ -5611,7 +5801,8 @@ const importBoundedDocx = <V extends Value>(
             decodedReview,
             review,
             mainDocumentPart,
-            diagnostics
+            diagnostics,
+            reviewBodySpans
           );
           const fitted = target.fitReportedDocument(
             {
@@ -5650,6 +5841,8 @@ const importBoundedDocx = <V extends Value>(
           } else {
             resultDocument = restoredRepaired.document;
             resultCommentRanges = restoredRepaired.commentRanges;
+            activeBodySpans = substituted.spans;
+            activeBodyNodeCount = substituted.nodes.length;
             ({ repairs } = fitted);
           }
         } catch {
@@ -5907,10 +6100,23 @@ const importBoundedDocx = <V extends Value>(
 
   if (policyFailure) return policyFailure;
 
+  const envelope = retainSource
+    ? buildDocxSourceEnvelope({
+        bodyElement: body,
+        documentRoot: mainDoc.root,
+        expectedBodyNodeCount: activeBodyNodeCount,
+        footnoteDefCount: footnoteDefNodes.length,
+        pkg,
+        resultChildren: resultDocument.children,
+        spans: activeBodySpans,
+      })
+    : undefined;
+
   return Object.freeze({
     comments: Object.freeze(importedComments),
     diagnostics: policyDiagnostics as readonly DocxWarningDiagnostic[],
     document: resultDocument,
+    envelope,
     ok: true,
   });
 };
@@ -5952,14 +6158,20 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       pkg,
       options.limits,
       options.lossPolicy,
+      options.retainSource,
       options.signal
     );
 
     throwIfDocxAborted(options.signal, target.abortError);
-    if (!result.ok || !options.retainSource) {
+    if (!result.ok) {
       return result;
     }
-    const rejectedReviewPart = result.diagnostics.some(
+    const { envelope, ...publicResult } = result;
+
+    if (!options.retainSource) {
+      return Object.freeze(publicResult);
+    }
+    const rejectedReviewPart = publicResult.diagnostics.some(
       (diagnostic) =>
         diagnostic.code === 'lossy-content' &&
         diagnostic.feature === 'authored-review'
@@ -5967,9 +6179,9 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
 
     if (rejectedReviewPart) {
       return Object.freeze({
-        ...result,
+        ...publicResult,
         diagnostics: Object.freeze([
-          ...result.diagnostics,
+          ...publicResult.diagnostics,
           Object.freeze({
             code: 'source-unavailable' as const,
             message:
@@ -5983,8 +6195,9 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       });
     }
     const retained = retainDocxSource(pkg, {
-      comments: result.comments,
-      document: result.document,
+      comments: publicResult.comments,
+      document: publicResult.document,
+      envelope,
       limits: options.limits,
       schema: target.schemaIdentity,
     });
@@ -5992,13 +6205,13 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
     throwIfDocxAborted(options.signal, target.abortError);
 
     return Object.freeze({
-      ...result,
+      ...publicResult,
       diagnostics: retained.violation
         ? Object.freeze([
-            ...result.diagnostics,
+            ...publicResult.diagnostics,
             sourceIneligibleDiagnostic(retained.violation),
           ])
-        : result.diagnostics,
+        : publicResult.diagnostics,
       source: retained.source,
     });
   } catch (error) {

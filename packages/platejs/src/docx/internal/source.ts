@@ -4,12 +4,20 @@ import {
   findDocxSourceViolations,
   type DocxSourceViolation,
 } from './sourceEligibility';
+import type {
+  DocxSourceBodyUnit,
+  DocxSourceEnvelope,
+  DocxSourceMaxIds,
+} from './sourceEnvelope';
 import type { DocxComment, DocxImportLimits } from './types';
+
+export type { DocxSourceBodyUnit, DocxSourceEnvelope, DocxSourceMaxIds };
 
 type DocxSourceInput = Readonly<{
   blob: Blob;
   comments: readonly DocxComment[];
   document: EditorDocumentValue;
+  envelope?: DocxSourceEnvelope;
   limits: DocxImportLimits;
   schema: EditorSchemaIdentity;
 }>;
@@ -53,6 +61,7 @@ export class DocxSource {
           blob: input.blob,
           comments: cloneFrozen(input.comments),
           document: cloneFrozen(input.document),
+          ...(input.envelope ? { envelope: input.envelope } : {}),
           limits: cloneFrozen(input.limits),
           schema: cloneFrozen(input.schema),
         }),
