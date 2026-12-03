@@ -162,6 +162,20 @@
       "2026-12-03-polish-cursor-chat-demo",
       "2026-12-02-cursor-chat-demo"
     ],
+    "field-demo": [
+      "2026-12-03-polish-field-demo",
+      "2026-12-02-simplify-wave-3a-demos",
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-condition-lists-ui",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-field-demo-app-data",
+      "2026-11-25-field-demo-answer-conflict",
+      "2026-11-25-field-name-input",
+      "2026-11-24-field-static-answers",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
     "ink-gestures-demo": [
       "2026-12-03-polish-ink-gestures-demo",
       "2026-12-02-ink-gestures-demo",
@@ -688,19 +702,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-07-26-plugin-store-state",
       "2025-11-20-biome-ultracite"
-    ],
-    "field-demo": [
-      "2026-12-02-simplify-wave-3a-demos",
-      "2026-11-28-reads-selector-hooks",
-      "2026-11-27-field-condition-lists-ui",
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-field-demo-app-data",
-      "2026-11-25-field-demo-answer-conflict",
-      "2026-11-25-field-name-input",
-      "2026-11-24-field-static-answers",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
     ],
     "field-submit-demo": [
       "2026-12-02-simplify-wave-3a-demos",

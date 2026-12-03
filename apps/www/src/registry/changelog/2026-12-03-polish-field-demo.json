@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-field-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-field-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Frame the lease field demo with a segmented role switcher, primary sample prefill trigger, and inline submission banner",
+  "targets": [
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-value.tsx",
+        "apps/www/src/registry/examples/values/field-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-field-frame-lease-demo-segmented-5f417b3f",
+      "kind": "behavior",
+      "summary": "Frame the lease field demo with a segmented role switcher, primary sample prefill trigger, and inline submission banner.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-field-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

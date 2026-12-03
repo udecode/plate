@@ -3,7 +3,7 @@
 import { jsx } from '@platejs/test';
 import type { Value } from 'platejs';
 
-import { field } from '@/registry/examples/values/field-value';
+import { field, type FieldLease } from '@/registry/examples/values/field-value';
 
 jsx;
 
@@ -139,3 +139,35 @@ export const fieldValue: Value = (
     </hp>
   </fragment>
 );
+
+export const fieldLease: FieldLease = {
+  app: '应用',
+  copy: {
+    complete: '租约已完成，所有必填字段均已提交。',
+    continueAs: (role) => `继续以${role}身份填写`,
+    fallback: '模板暂时无法提交，请在编辑模板中检查字段。',
+    prefill: '填入示例',
+    progress: (done, total) => `必填 ${done}/${total}`,
+    ready: '可以提交',
+    refusals: {
+      'answer-conflict': (label) => `${label}在同名字段中的值不一致。`,
+      'invalid-value': (label) => `${label}的值无效。`,
+      'missing-required': (label) => `请填写${label}。`,
+      skipped: (label) => `${label}不适用，请清空后再提交。`,
+      waiting: (label, role) => `${label}需要${role}先填写。`,
+      'wrong-role': (label) => `${label}由其他角色填写。`,
+    },
+    submit: '提交',
+    submitted: (role, pending) => `已以${role}身份提交。等待${pending}。`,
+  },
+  labels: { author: '编辑模板', 房东: '房东', 租客: '租客' },
+  roles: { 应用: '应用数据', 房东: '房东', 租客: '租客' },
+  sample: {
+    address: '北京市朝阳区建国路 1 号',
+    rent: 8000,
+    tenant_name: '林小雨',
+  },
+  separator: '、',
+  tenant: '租客',
+  value: fieldValue,
+};
