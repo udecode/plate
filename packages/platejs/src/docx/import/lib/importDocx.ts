@@ -302,6 +302,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
   hasFootnotes: boolean;
   hasTable: boolean;
   hasToc: boolean;
+  hasWordField: boolean;
   repairDocument: <D extends EditorDocumentValue>(
     document: D,
     commentRanges?: ReadonlyMap<string, Range>
@@ -1286,6 +1287,46 @@ const compileDocxImportTarget = <V extends Value>(
                     part,
                   })
                 );
+                continue;
+              }
+              if (inline.kind === 'wordField') {
+                const decoder = elementDecoders.get('wordField');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: (items) => decodeIrInlines(items),
+                    node: {
+                      instruction: inline.instruction,
+                      kind: 'wordField',
+                      text: inline.text,
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      pushInlineVoid(wrapped);
+                    }
+                    continue;
+                  }
+                }
+                if (inline.text.length > 0) {
+                  const leaf: Descendant = withAuthored(
+                    { text: inline.text },
+                    inline.revisions
+                  );
+
+                  trackDecodedInline(leaf);
+                  out.push(leaf);
+                  lastTextLeaf = leaf;
+                }
                 continue;
               }
               if (inline.kind === 'link') {
@@ -4774,6 +4815,7 @@ const compileDocxImportTarget = <V extends Value>(
             elementDecoders.has('footnoteDefinition'),
           hasTable: elementDecoders.has('table'),
           hasToc: elementDecoders.has('toc'),
+          hasWordField: elementDecoders.has('wordField'),
           repairDocument: <D extends EditorDocumentValue>(
             document: D,
             commentRanges?: ReadonlyMap<string, Range>
@@ -5829,6 +5871,7 @@ const importBoundedDocx = <V extends Value>(
     part: mainDocumentPart,
     preserveTableStyles: target.hasTable,
     preserveToc: target.hasToc,
+    preserveWordFields: target.hasWordField,
     resolveListItem: numberingResolver.forProperties,
     revisionBudget,
     rootDocument: mainDoc.root,

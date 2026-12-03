@@ -72,6 +72,7 @@ import {
 } from '../src/features/basic-styles';
 import { BaseCodeBlockPlugin } from '../src/features/code-block';
 import { BaseCommentsPlugin } from '../src/features/comments';
+import { BaseFieldPlugin } from '../src/features/field';
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
@@ -8708,9 +8709,126 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 64 comment range drifted across move: accepted=${JSON.stringify(accRange64)} proposed=${JSON.stringify(propRange64)}`
       );
     }
+
+    // Case 65: Editable Word dynamic fields (PAGE, NUMPAGES, REF, MERGEFIELD, DATE, SEQ)
+    // round-trip strictly on BaseFieldPlugin via w:fldSimple and w:fldChar.
+    const fieldPlugins65 = [...REVIEW_PLUGINS, BaseFieldPlugin];
+    const fieldEd65 = createEditor({
+      initialValue: [
+        {
+          children: [
+            { text: 'Page ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_p',
+              kind: 'text',
+              label: 'PAGE',
+              role: 'word',
+              type: 'field',
+              value: '2',
+              wordInstruction: 'PAGE',
+            },
+            { text: ' / ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_n',
+              kind: 'text',
+              label: 'NUMPAGES',
+              role: 'word',
+              type: 'field',
+              value: '5',
+              wordInstruction: 'NUMPAGES',
+            },
+            { text: ' — ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_m',
+              kind: 'text',
+              label: 'MERGEFIELD',
+              role: 'word',
+              type: 'field',
+              value: 'Northwind',
+              wordInstruction: 'MERGEFIELD Account',
+            },
+            { text: ' ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_r',
+              kind: 'text',
+              label: 'REF',
+              role: 'word',
+              type: 'field',
+              value: '4.1',
+              wordInstruction: 'REF Clause4',
+            },
+            { text: ' ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_d',
+              kind: 'text',
+              label: 'DATE',
+              role: 'word',
+              type: 'field',
+              value: '2026-12-03',
+              wordInstruction: 'DATE \\@ "yyyy-MM-dd"',
+            },
+            { text: ' ' },
+            {
+              children: [{ text: '' }],
+              fieldId: 'f_s',
+              kind: 'text',
+              label: 'SEQ',
+              role: 'word',
+              type: 'field',
+              value: '1',
+              wordInstruction: 'SEQ Exhibit',
+            },
+            { text: '' },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      plugins: fieldPlugins65,
+    });
+    const exp65 = await exportDocx(fieldEd65, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp65.ok) {
+      throw new Error(
+        `Case 65 dynamic field export failed: ${JSON.stringify(exp65.diagnostics)}`
+      );
+    }
+    const imp65 = await importDocx(exp65.blob, {
+      lossPolicy: 'reject',
+      plugins: fieldPlugins65,
+    });
+
+    if (!imp65.ok) {
+      throw new Error(
+        `Case 65 dynamic field import failed: ${JSON.stringify(imp65.diagnostics)}`
+      );
+    }
+    const fields65 = (
+      imp65.document.children[0] as {
+        children: ReadonlyArray<Record<string, unknown>>;
+      }
+    ).children.filter((n) => n.type === 'field');
+
+    if (
+      fields65.length !== 6 ||
+      fields65[0]?.wordInstruction !== 'PAGE' ||
+      fields65[2]?.wordInstruction !== 'MERGEFIELD Account' ||
+      fields65[5]?.wordInstruction !== 'SEQ Exhibit'
+    ) {
+      throw new Error(
+        `Case 65 dynamic fields mismatch: ${JSON.stringify(fields65)}`
+      );
+    }
   }
 
-  return cases.length + 64;
+  return cases.length + 65;
 };
 
 const main = async () => {

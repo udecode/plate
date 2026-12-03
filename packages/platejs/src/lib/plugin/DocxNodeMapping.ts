@@ -130,6 +130,13 @@ export type DocxInline =
       kind: 'footnoteReference';
       /** Footnote reference identifier matching a `footnoteDefinition`. */
       ref: string;
+    }>
+  | Readonly<{
+      /** Passive Word dynamic field instruction (for example `'PAGE'`, `'NUMPAGES'`, `'REF Clause1'`, `'MERGEFIELD Name'`, `'DATE'`, `'SEQ Figure'`). */
+      instruction: string;
+      kind: 'wordField';
+      /** Cached display text shown inside the field result. */
+      text?: string;
     }>;
 
 /** Table cell in the DOCX export intermediate representation. */
@@ -341,6 +348,13 @@ export type DocxImportInline =
   | Readonly<{
       checked: boolean;
       kind: 'checkbox';
+    }>
+  | Readonly<{
+      /** Passive Word dynamic field instruction decoded from `w:fldSimple` or `w:fldChar`. */
+      instruction: string;
+      kind: 'wordField';
+      /** Cached display text decoded from the field result. */
+      text: string;
     }>;
 
 /** Block node in the DOCX import intermediate representation. */

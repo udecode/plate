@@ -183,9 +183,49 @@ const fieldSchemaPlugin = definePlugin(FIELD_TYPE, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
-        dropped:
-          'Word keeps each field answer and drops its name and settings.',
-        text: fieldText,
+        decode: ({ node }) => {
+          const instruction = node.instruction.trim();
+
+          if (!instruction) return undefined;
+          const keyword =
+            instruction.split(/\s+/, 1)[0]?.toUpperCase() ?? 'FIELD';
+
+          return {
+            children: [{ text: '' }],
+            fieldId: nanoid(),
+            kind: 'text' as const,
+            label: keyword,
+            role: 'word',
+            type,
+            ...(node.text ? { value: node.text } : {}),
+            wordInstruction: instruction,
+          };
+        },
+        encode: ({ node, report }) => {
+          if (
+            typeof node.wordInstruction === 'string' &&
+            node.wordInstruction.trim()
+          ) {
+            return {
+              instruction: node.wordInstruction.trim(),
+              kind: 'wordField' as const,
+              text: typeof node.value === 'string' ? node.value : '',
+            };
+          }
+          report({
+            code: 'property-dropped',
+            feature: 'field',
+            impact: 'lossy',
+            message:
+              'Word keeps each field answer and drops its name and settings.',
+          });
+
+          return {
+            kind: 'text' as const,
+            text: fieldText({ node }),
+          };
+        },
+        node: 'wordField',
       },
       html: {
         decode: ({ element, preserve }) => {
@@ -440,6 +480,7 @@ const fieldSchemaPlugin = definePlugin(FIELD_TYPE, {
         required: property.boolean(),
         role: property.string({ required: true }),
         value: property.json({ validate: isFieldValue, validationVersion: 2 }),
+        wordInstruction: property.string(),
       },
       void: 'inline',
     },

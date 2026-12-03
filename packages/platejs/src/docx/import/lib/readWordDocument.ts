@@ -23,6 +23,7 @@ import {
   type DocxRawBodySpan,
 } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
+import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
 import { ommlElementToTex } from '../../internal/wordMath';
 import {
   xmlChildElements,
@@ -194,6 +195,12 @@ export type WordInlineNode =
       checked: boolean;
       kind: 'checkbox';
       revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
+      instruction: string;
+      kind: 'wordField';
+      revisions: readonly ActiveWordRevision[];
+      text: string;
     }>
   | Readonly<{
       id: string;
@@ -377,6 +384,8 @@ export type ReadWordStoryOptions = Readonly<{
   preserveTableStyles?: boolean;
   /** Whether a TOC plugin will collapse recognized TOC blocks (suppresses cached-entry property-dropped warnings). */
   preserveToc?: boolean;
+  /** Whether a field plugin will decode recognized Word dynamic fields into editable nodes. */
+  preserveWordFields?: boolean;
   /** Resolve a paragraph's prior list membership from `w:pPrChange/w:pPr`. */
   resolveListItem?: (
     properties: XmlElement | undefined
@@ -944,8 +953,29 @@ type ActiveFieldFrame = {
   checkboxChecked?: boolean;
   inResult: boolean;
   instrText: string;
+  inventoryStarts: number[];
   linkChildren?: WordInlineNode[];
   linkUrl?: string;
+  wordFieldChildren?: WordInlineNode[];
+  wordFieldInstruction?: string;
+};
+
+const collectWordInlinePlainText = (
+  inlines: readonly WordInlineNode[]
+): string => {
+  let out = '';
+
+  for (const item of inlines) {
+    if (item.kind === 'text') {
+      out += item.text;
+    } else if (item.kind === 'link') {
+      out += collectWordInlinePlainText(item.children);
+    } else if (item.kind === 'wordField') {
+      out += item.text;
+    }
+  }
+
+  return out;
 };
 
 type FieldState = {
@@ -986,6 +1016,7 @@ export const readWordStory = (
     part,
     preserveTableStyles = false,
     preserveToc = false,
+    preserveWordFields = false,
     resolveListItem,
     revisionBudget: providedRevisionBudget,
     rootDocument,
@@ -1004,6 +1035,12 @@ export const readWordStory = (
   let inFormatChangeDeletePass = 0;
 
   const diagnostics: DocxDiagnostic[] = [];
+  const consumedInventoryStarts = new Set<number>();
+  const recordConsumedElement = (element: XmlElement) => {
+    if (element.startCodeUnit !== undefined) {
+      consumedInventoryStarts.add(element.startCodeUnit);
+    }
+  };
   const droppedProperties = new Map<WordDroppedFeature, number>();
   const referencedComments = new Set<string>();
   const referencedFootnotes = new Set<string>();
@@ -1430,6 +1467,9 @@ export const readWordStory = (
       const frame = fieldState.stack[i];
 
       if (frame.inResult && frame.linkChildren) return frame.linkChildren;
+      if (frame.inResult && frame.wordFieldChildren) {
+        return frame.wordFieldChildren;
+      }
     }
 
     return out;
@@ -1497,6 +1537,8 @@ export const readWordStory = (
           const frame: ActiveFieldFrame = {
             inResult: false,
             instrText: '',
+            inventoryStarts:
+              child.startCodeUnit !== undefined ? [child.startCodeUnit] : [],
           };
           const ffData = wordChild(child, 'ffData');
           const checkBox = wordChild(ffData, 'checkBox');
@@ -1516,16 +1558,30 @@ export const readWordStory = (
           const top = fieldState.stack.at(-1);
 
           if (top && !top.inResult) {
+            if (child.startCodeUnit !== undefined) {
+              top.inventoryStarts.push(child.startCodeUnit);
+            }
             top.inResult = true;
             const linkUrl = parseHyperlinkFieldInstruction(top.instrText);
 
             if (linkUrl) {
               top.linkUrl = linkUrl;
               top.linkChildren = [];
+            } else if (
+              top.checkboxChecked === undefined &&
+              fieldState.stack.length === 1 &&
+              isAllowedDynamicWordFieldInstruction(top.instrText)
+            ) {
+              top.wordFieldInstruction = top.instrText.trim();
+              top.wordFieldChildren = [];
             }
           }
         } else if (fldType === 'end') {
           const popped = fieldState.stack.pop();
+
+          if (popped && child.startCodeUnit !== undefined) {
+            popped.inventoryStarts.push(child.startCodeUnit);
+          }
 
           if (popped?.checkboxChecked !== undefined) {
             activeFieldTarget(out, fieldState).push({
@@ -1539,6 +1595,35 @@ export const readWordStory = (
               popped.linkChildren,
               popped.linkUrl
             );
+          } else if (popped?.wordFieldInstruction && popped.wordFieldChildren) {
+            if (preserveWordFields) {
+              for (const s of popped.inventoryStarts) {
+                consumedInventoryStarts.add(s);
+              }
+            }
+            activeFieldTarget(out, fieldState).push({
+              instruction: popped.wordFieldInstruction,
+              kind: 'wordField',
+              revisions: currentRevisions(),
+              text: collectWordInlinePlainText(popped.wordFieldChildren),
+            });
+          } else if (
+            popped &&
+            !popped.inResult &&
+            fieldState.stack.length === 0 &&
+            isAllowedDynamicWordFieldInstruction(popped.instrText)
+          ) {
+            if (preserveWordFields) {
+              for (const s of popped.inventoryStarts) {
+                consumedInventoryStarts.add(s);
+              }
+            }
+            activeFieldTarget(out, fieldState).push({
+              instruction: popped.instrText.trim(),
+              kind: 'wordField',
+              revisions: currentRevisions(),
+              text: '',
+            });
           }
         }
         continue;
@@ -1876,8 +1961,9 @@ export const readWordStory = (
     out: WordInlineNode[],
     paragraphStyle: ResolvedParagraphStyle,
     inHyperlink: boolean,
-    fieldState: FieldState = { stack: [] }
+    incomingFieldState?: FieldState
   ) => {
+    const fieldState: FieldState = incomingFieldState ?? { stack: [] };
     for (const child of xmlChildElements(parent)) {
       if (isWordElement(child, 'pPr')) continue;
 
@@ -2117,11 +2203,48 @@ export const readWordStory = (
         continue;
       }
 
+      if (isWordElement(child, 'fldSimple')) {
+        const simpleInstr = wordAttr(child, 'instr')?.trim();
+
+        if (
+          simpleInstr &&
+          fieldState.stack.length === 0 &&
+          isAllowedDynamicWordFieldInstruction(simpleInstr)
+        ) {
+          if (preserveWordFields) {
+            recordConsumedElement(child);
+          }
+          const fieldInlines: WordInlineNode[] = [];
+
+          readInlineContainer(
+            child,
+            fieldInlines,
+            paragraphStyle,
+            inHyperlink,
+            { stack: [] }
+          );
+          activeFieldTarget(out, fieldState).push({
+            instruction: simpleInstr,
+            kind: 'wordField',
+            revisions: currentRevisions(),
+            text: collectWordInlinePlainText(fieldInlines),
+          });
+          continue;
+        }
+        readInlineContainer(
+          child,
+          out,
+          paragraphStyle,
+          inHyperlink,
+          fieldState
+        );
+        continue;
+      }
+
       // Unwrap w:customXml and w:smartTag while keeping all visible content.
       if (
         isWordElement(child, 'customXml') ||
-        isWordElement(child, 'smartTag') ||
-        isWordElement(child, 'fldSimple')
+        isWordElement(child, 'smartTag')
       ) {
         readInlineContainer(
           child,
@@ -2135,6 +2258,16 @@ export const readWordStory = (
 
       if (child.uri === MC_NS && child.local === 'AlternateContent') {
         handleAlternateContentInRun(child, out, paragraphStyle, inHyperlink);
+      }
+    }
+
+    if (incomingFieldState === undefined && fieldState.stack.length > 0) {
+      for (const unclosed of fieldState.stack) {
+        if (unclosed.wordFieldChildren?.length) {
+          out.push(...unclosed.wordFieldChildren);
+        } else if (unclosed.linkChildren?.length) {
+          out.push(...unclosed.linkChildren);
+        }
       }
     }
   };
@@ -3731,14 +3864,6 @@ export const readWordStory = (
       };
     } finally {
       blockBindingsStack.pop();
-    }
-  };
-
-  const consumedInventoryStarts = new Set<number>();
-
-  const recordConsumedElement = (element: XmlElement) => {
-    if (element.startCodeUnit !== undefined) {
-      consumedInventoryStarts.add(element.startCodeUnit);
     }
   };
 

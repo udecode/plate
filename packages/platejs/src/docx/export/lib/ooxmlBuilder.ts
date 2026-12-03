@@ -14,6 +14,7 @@ import {
   reviewPackageKeys,
   type ReviewPart,
 } from '../../internal/reviewPart';
+import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
 import { parseXmlTree } from '../../internal/xmlTree';
 import {
   el,
@@ -252,7 +253,8 @@ const collectReviewInfoFromBlocks = (
         inline.kind === 'inlineImage' ||
         inline.kind === 'inlineEquation' ||
         inline.kind === 'lineBreak' ||
-        inline.kind === 'footnoteReference'
+        inline.kind === 'footnoteReference' ||
+        inline.kind === 'wordField'
       ) {
         addRun(inline.reviewRun);
       } else if (inline.kind === 'link') {
@@ -1724,6 +1726,30 @@ export const buildOoxmlPackage = (
           out.push(wrapReviewRun(refRun, inline.reviewRun));
           break;
         }
+        case 'wordField': {
+          const textNode =
+            inline.text.length > 0
+              ? el('w:r', undefined, [
+                  el(
+                    'w:t',
+                    inline.text.startsWith(' ') || inline.text.endsWith(' ')
+                      ? { 'xml:space': 'preserve' }
+                      : undefined,
+                    [inline.text]
+                  ),
+                ])
+              : null;
+          const fieldXml = isAllowedDynamicWordFieldInstruction(
+            inline.instruction
+          )
+            ? el('w:fldSimple', { 'w:instr': ` ${inline.instruction} ` }, [
+                textNode,
+              ])
+            : (textNode ?? el('w:r'));
+
+          out.push(wrapReviewRun(fieldXml, inline.reviewRun));
+          break;
+        }
         case 'commentRangeStart': {
           out.push(el('w:commentRangeStart', { 'w:id': inline.id }));
           break;
@@ -2991,7 +3017,8 @@ export const buildOoxmlPackage = (
         inline.kind === 'lineBreak' ||
         inline.kind === 'inlineEquation' ||
         inline.kind === 'inlineImage' ||
-        inline.kind === 'footnoteReference'
+        inline.kind === 'footnoteReference' ||
+        inline.kind === 'wordField'
       ) {
         return inline.reviewRun ? inline : { ...inline, reviewRun: run };
       }

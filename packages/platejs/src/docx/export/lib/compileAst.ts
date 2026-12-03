@@ -151,6 +151,12 @@ export type CompiledInline =
       reviewRun?: ReviewRun;
     }>
   | Readonly<{
+      instruction: string;
+      kind: 'wordField';
+      reviewRun?: ReviewRun;
+      text: string;
+    }>
+  | Readonly<{
       id: number;
       kind: 'commentRangeStart';
     }>
@@ -401,6 +407,12 @@ type PendingInline =
       kind: 'footnoteReference';
       ref: string;
       reviewRun?: ReviewRun;
+    }
+  | {
+      instruction: string;
+      kind: 'wordField';
+      reviewRun?: ReviewRun;
+      text: string;
     }
   | {
       id: number;
@@ -1098,7 +1110,8 @@ const attachReviewRunToInlines = (
       inline.kind === 'inlineEquation' ||
       inline.kind === 'lineBreak' ||
       inline.kind === 'inlineImage' ||
-      inline.kind === 'footnoteReference'
+      inline.kind === 'footnoteReference' ||
+      inline.kind === 'wordField'
     ) {
       return inline.reviewRun ? inline : { ...inline, reviewRun };
     }
@@ -1642,13 +1655,19 @@ const compileStorySync = (
         break;
       }
       case 'property-dropped': {
-        diagnostics.push(
-          docxPropertyDropped({
+        const feature = input.feature ?? 'property';
+        const key = `${feature}\0${input.message}`;
+        const existing = droppedTextCounts.get(key);
+
+        if (existing) {
+          existing.count += 1;
+        } else {
+          droppedTextCounts.set(key, {
             count: 1,
-            feature: input.feature ?? 'property',
-            message: input.message,
-          })
-        );
+            dropped: input.message,
+            plugin: feature,
+          });
+        }
         break;
       }
       case 'resource-omitted': {
@@ -1814,6 +1833,14 @@ const compileStorySync = (
           out.push({
             kind: 'footnoteReference',
             ref: inline.ref,
+          });
+          break;
+        }
+        case 'wordField': {
+          out.push({
+            instruction: inline.instruction,
+            kind: 'wordField',
+            text: inline.text ?? '',
           });
           break;
         }
@@ -3017,7 +3044,8 @@ const compileStorySync = (
             inline.kind === 'inlineEquation' ||
             inline.kind === 'lineBreak' ||
             inline.kind === 'inlineImage' ||
-            inline.kind === 'footnoteReference') &&
+            inline.kind === 'footnoteReference' ||
+            inline.kind === 'wordField') &&
           inline.reviewRun
         ) {
           emittedReviewRuns.add(inline.reviewRun);
@@ -3109,7 +3137,8 @@ const compileStorySync = (
               inline.kind === 'inlineEquation' ||
               inline.kind === 'lineBreak' ||
               inline.kind === 'inlineImage' ||
-              inline.kind === 'footnoteReference') &&
+              inline.kind === 'footnoteReference' ||
+              inline.kind === 'wordField') &&
             inline.reviewRun
           ) {
             emittedReviewRuns.add(inline.reviewRun);
@@ -3943,6 +3972,15 @@ const resolveInlinesAsync = async (
         out.push({
           kind: 'lineBreak',
           ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+        });
+        break;
+      }
+      case 'wordField': {
+        out.push({
+          instruction: inline.instruction,
+          kind: 'wordField',
+          ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+          text: inline.text,
         });
         break;
       }
