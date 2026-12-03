@@ -5658,14 +5658,16 @@
     {
       "name": "suggestion",
       "title": "Suggestions",
-      "description": "Suggestion mode, semantic authored-change attributes, and view-local review state.",
+      "description": "Suggestion mode, semantic authored-change attributes, view-local review state, and hover Accept/Reject/Comment quick actions.",
       "dependencies": [
+        "@floating-ui/react",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "sonner"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/suggestion-colors.json"
+        "https://platejs.org/r/suggestion-colors.json",
+        "button"
       ],
       "files": [
         {

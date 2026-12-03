@@ -5882,6 +5882,24 @@
         ]
       }
     ],
+    "suggestion": [
+      {
+        "name": "SuggestionHoverActions",
+        "props": [
+          {
+            "name": "enabled",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/suggestion.tsx",
+        "description": "Hover quick actions for pending suggestions: rests on a suggested span for 250ms to show Accept, Reject and (with comments) Comment above it. Typing, selecting, clicking, scrolling, viewing and an open review card all keep it away.",
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      }
+    ],
     "suggestion-review-bar": [
       {
         "name": "SuggestionReviewBar",

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-suggestion-hover-action-pill",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-suggestion-hover-action-pill.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add hover quick-action pill to SuggestionKit",
+  "targets": [
+    {
+      "name": "suggestion",
+      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-suggestion-hover-quick-action-pill-7d8857b5",
+      "kind": "new",
+      "summary": "Add a floating hover quick-action pill (`Accept`, `Reject`, and `Comment` when `CommentsPlugin` is installed) to default `SuggestionKit` with hover-intent, pointer-leave bridge, and typing/selection/Viewing/open-card suppression, plus `createSuggestionKit({ hoverActions: false })` opt-out.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-suggestion-hover-action-pill",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

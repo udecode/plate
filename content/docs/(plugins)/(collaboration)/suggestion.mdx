@@ -12,9 +12,9 @@ docs:
     title: Suggestion Toolbar Button
 ---
 
-<ComponentPreview name="suggestion-demo" height="360px" caption="Type in Suggesting mode to propose edits, then open a block card to accept or reject suggestions." />
+<ComponentPreview name="suggestion-demo" height="360px" caption="Type in Suggesting mode to propose edits, hover a suggestion for quick Accept/Reject/Comment actions, or open a block card." />
 
-The demo starts in Suggestion mode with a proposed insertion and deletion. Open a paragraph's discussion button to accept or reject its card, or choose **Accept all suggestions** or **Reject all suggestions** in the mode menu, then try undo and redo. Switch to Editing to keep the pending changes visible while ordinary edits apply directly, or type in Suggestion mode to propose an edit.
+The demo starts in Suggestion mode with a proposed insertion and deletion. Rest the pointer on a highlighted span to accept, reject, or comment from the hover pill, open a paragraph's discussion button to inspect its full card, or choose **Accept all suggestions** or **Reject all suggestions** in the mode menu, then try undo and redo. Switch to Editing to keep the pending changes visible while ordinary edits apply directly, or type in Suggestion mode to propose an edit.
 
 Typing inside struck text, or confirming a word with an input method there, lands at the caret and splits the pending deletion around it. Pasting inside struck text lands after the pending deletion, and typing in a line deleted whole lands at the end of the line before. In Suggestion mode the new text is a proposed insertion of its own; in Editing mode it applies directly. In Editing mode, deleting or typing over a selection that holds another author's whole pending deletion accepts that deletion, as Google Docs does, and one Undo brings both back. A selection that holds only part of the deletion leaves it pending, and so does any edit in a shared sync room. Dragging struck text in Suggestion mode lands it as your insertion and leaves its old place struck, as Google Docs does.
 
@@ -24,6 +24,7 @@ Typing inside struck text, or confirming a word with an input method there, land
 
 - Switch a mounted editor view between editing and suggesting
 - Decorate proposed text, formatting, and structural edits
+- Accept or reject pending spans in one click from a hover quick-action pill (plus Comment when `DiscussionKit` is installed)
 - Keep the active card local to each mounted view
 - Read native authored changes and review cards for custom review UI
 - Save pending changes with the complete document
@@ -45,7 +46,7 @@ npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @p
 
 <ComponentSource name="suggestion" />
 
-`SuggestionKit` configures `AuthoredReactPlugin` with `render.contentAttributes` for its default styles. `platejs/authored` supplies semantic attributes, and `platejs/authored/react` supplies active-card behavior and authored-change hooks. Core applies the kit's classes to the existing content root, including when you render `EditorContent` directly. `DiscussionKit` adds block buttons, Accept and Reject cards, and comment replies.
+`SuggestionKit` configures `AuthoredReactPlugin` with `render.contentAttributes` for its default styles and mounts a hover quick-action pill above suggested spans after a 250ms hover-intent delay. Standalone `SuggestionKit` offers one-click **Accept** and **Reject** without `DiscussionKit`; installing `CommentsPlugin` or `DiscussionKit` adds a **Comment** button that opens the review card and focuses its reply composer. The pill stays hidden while typing, during non-collapsed selection, in Viewing or preview modes, and while a review card is already open for that change. For click-only apps, opt out with `createSuggestionKit({ hoverActions: false })`. `platejs/authored` supplies semantic attributes, and `platejs/authored/react` supplies active-card behavior and authored-change hooks. Core applies the kit's classes to the existing content root, including when you render `EditorContent` directly. `DiscussionKit` adds block buttons, Accept and Reject cards, and comment replies.
 
 ### Add the kits
 
@@ -356,7 +357,7 @@ Import from `platejs/authored/react`. It extends `AuthoredPlugin` with exact-vie
 
 ### `SuggestionKit`
 
-The copied registry kit configures `AuthoredReactPlugin` with content-root styles. Generic editor components remain independent of suggestions. Review cards, Comments integration, toolbars, and popovers remain in registry code.
+The copied registry kit configures `AuthoredReactPlugin` with content-root styles, refusal toasts, and `SuggestionHoverActions`. Use `createSuggestionKit({ hoverActions: false })` to disable the hover quick-action pill in click-only apps, or mount `SuggestionHoverActions` directly with `enabled`. Generic editor components remain independent of suggestions. Review cards, Comments integration, toolbars, and popovers remain in registry code.
 
 ## Pro and Business
 

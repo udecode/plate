@@ -1302,7 +1302,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'suggestion',
     type: 'registry:component',
     description:
-      'Suggestion mode, semantic authored-change attributes, and view-local review state.',
+      'Suggestion mode, semantic authored-change attributes, view-local review state, and hover Accept/Reject/Comment quick actions.',
     title: 'Suggestions',
     meta: {
       docs: [{ route: '/docs/suggestion' }],

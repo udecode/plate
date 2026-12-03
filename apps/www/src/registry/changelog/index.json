@@ -758,6 +758,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-suggestion-hover-action-pill",
+      "href": "/registry/changelog/2026-12-03-suggestion-hover-action-pill.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add hover quick-action pill to SuggestionKit",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["suggestion"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-suggestions-review-craft",
       "href": "/registry/changelog/2026-12-03-suggestions-review-craft.json",
       "status": "draft",

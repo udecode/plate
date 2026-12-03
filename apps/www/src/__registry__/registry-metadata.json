@@ -1,5 +1,5 @@
 {
-  "generation": "d0f80ec8586e56ffb3f924e2ca729e10d3697cf90947b2968465eb01a7bec5c2",
+  "generation": "24c7095a32822b4c2125b3edadac131128b5844974104cf16eabba30013a13a7",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5750,7 +5750,7 @@
           ],
           "name": "suggestion",
           "type": "registry:component",
-          "description": "Suggestion mode, semantic authored-change attributes, and view-local review state.",
+          "description": "Suggestion mode, semantic authored-change attributes, view-local review state, and hover Accept/Reject/Comment quick actions.",
           "title": "Suggestions",
           "meta": {
             "docs": [
@@ -5768,12 +5768,15 @@
             ]
           },
           "dependencies": [
+            "@floating-ui/react",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/suggestion-colors"
+            "@plate/suggestion-colors",
+            "button"
           ]
         },
         {
@@ -17703,7 +17706,7 @@
           ],
           "name": "suggestion",
           "type": "registry:component",
-          "description": "Suggestion mode, semantic authored-change attributes, and view-local review state.",
+          "description": "Suggestion mode, semantic authored-change attributes, view-local review state, and hover Accept/Reject/Comment quick actions.",
           "title": "Suggestions",
           "meta": {
             "docs": [
@@ -17721,12 +17724,15 @@
             ]
           },
           "dependencies": [
+            "@floating-ui/react",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/suggestion-colors"
+            "@plate/suggestion-colors",
+            "button"
           ]
         },
         {
