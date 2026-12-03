@@ -159,6 +159,7 @@ vitest.config.*
 /tooling/scripts/sweep-pass.*
 /tooling/scripts/teaching-sweep.*
 /tooling/scripts/template-deploy.*
+/tooling/scripts/template-release-sync.*
 /tooling/scripts/test-deferred.*
 /tooling/scripts/test-slowest.*
 /tooling/scripts/test-suite.*

@@ -9,23 +9,24 @@ const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
   trigger [--manual | --auto | --sync] [--dry]
                    dispatch release.yml for origin's refs/pstack/local-ci-green
                    (--manual by default; humans can also merge the green-pinned PR)
-  wake             trigger the hands-free daily beta workflow when due (at most
-                   once in 12 hours), or sync the version PR to a newer green tip`;
+  wake             trigger the hands-free beta workflow when green changesets
+                   clear the cooldown, or sync the version PR to a newer green tip`;
 
 export const REPO = 'udecode/plate';
 export const PACKAGE = 'platejs';
 export const VERSION_BRANCH = 'changeset-release/next';
 export const GREEN_REF = 'refs/pstack/local-ci-green';
 export const BETA = /^\d+\.\d+\.\d+-beta\.\d+$/u;
-export const AUTO_RELEASE_INTERVAL_MS = 24 * 3_600_000;
+export const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
 export const AUTO_RELEASE_MARKER = '<!-- beta-release:auto -->';
 export const MANUAL_RELEASE_MARKER = '<!-- beta-release:manual -->';
 export const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
+export const BETA_RELEASE_MANUAL_RE = /<!--\s*beta-release:manual\s*-->/u;
 export const GREEN_TIP_MARKER_RE =
   /<!--\s*beta-green-tip:([0-9a-f]{40})\s*-->/u;
 
-const WAKE_GAP_MS = 12 * 3_600_000;
-const SYNC_GAP_MS = 3_600_000;
+const WAKE_GAP_MS = 30 * 60_000;
+const SYNC_GAP_MS = 30 * 60_000;
 
 const resolveRoot = () =>
   spawnSync('git', ['rev-parse', '--show-toplevel'], {
@@ -145,28 +146,51 @@ export const versionPr = (runner, repo = REPO) => {
   };
 };
 
-export const findLatestAutoRelease = (releases) => {
-  const auto = (Array.isArray(releases) ? releases : [])
+export const findLatestBetaRelease = (releases) => {
+  const betas = (Array.isArray(releases) ? releases : [])
     .filter((release) => {
       if (!release || release.draft || !release.prerelease) return false;
       const version = String(release.tag_name ?? '').replace(/^v/u, '');
-      if (!BETA.test(version)) return false;
-      return BETA_RELEASE_AUTO_RE.test(release.body ?? '');
+      return BETA.test(version);
     })
-    .map((release) => ({
-      at: release.published_at || release.created_at || null,
-      version: String(release.tag_name).replace(/^v/u, ''),
-    }))
+    .map((release) => {
+      const body = release.body ?? '';
+      const mode = BETA_RELEASE_AUTO_RE.test(body)
+        ? 'auto'
+        : BETA_RELEASE_MANUAL_RE.test(body)
+          ? 'manual'
+          : 'unknown';
+      return {
+        at: release.published_at || release.created_at || null,
+        mode,
+        version: String(release.tag_name).replace(/^v/u, ''),
+      };
+    })
     .filter((release) => Number.isFinite(Date.parse(release.at ?? '')))
     .toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return auto[0] ?? null;
+  return betas[0] ?? null;
 };
 
-export const latestAutoRelease = (runner, repo = REPO) => {
+export const latestBetaRelease = (runner, repo = REPO) => {
   const releases = JSON.parse(
     runner.out('gh', ['api', `repos/${repo}/releases?per_page=100`])
   );
-  return findLatestAutoRelease(releases);
+  return findLatestBetaRelease(releases);
+};
+
+export const resolveLastRelease = (ghRelease, npmBeta) => {
+  const ghAt = ghRelease ? Date.parse(ghRelease.at ?? '') : Number.NaN;
+  const npmAt = npmBeta ? Date.parse(npmBeta.at ?? '') : Number.NaN;
+  if (Number.isFinite(ghAt) && Number.isFinite(npmAt)) {
+    return npmAt > ghAt
+      ? { at: npmBeta.at, mode: 'npm', version: npmBeta.version }
+      : ghRelease;
+  }
+  if (Number.isFinite(ghAt)) return ghRelease;
+  if (Number.isFinite(npmAt)) {
+    return { at: npmBeta.at, mode: 'npm', version: npmBeta.version };
+  }
+  return null;
 };
 
 export const resolveGreenTip = (runner) => fetchGreenRef(runner);
@@ -231,14 +255,14 @@ export function releaseDue({
   const beta = published(runner);
   const pr = versionPr(runner, repo);
   const green = resolveGreenTip(runner);
-  const lastAuto = latestAutoRelease(runner, repo);
+  const lastRelease = resolveLastRelease(latestBetaRelease(runner, repo), beta);
   const prSummary = pr
     ? { headRefOid: pr.headRefOid, number: pr.number, url: pr.url }
     : null;
   const facts = {
     changesets: [],
     green,
-    lastAuto,
+    lastRelease,
     pr: prSummary,
     prPinnedToGreen: false,
     published: beta,
@@ -290,23 +314,24 @@ export function releaseDue({
       why: `green tip ${green.slice(0, 10)} has no unreleased changesets ahead of ${tagOf(beta.version)}`,
     };
   }
+  const cooldownMinutes = Math.round(AUTO_RELEASE_COOLDOWN_MS / 60_000);
   if (
-    lastAuto &&
-    now.getTime() - Date.parse(lastAuto.at) <= AUTO_RELEASE_INTERVAL_MS
+    lastRelease &&
+    now.getTime() - Date.parse(lastRelease.at) <= AUTO_RELEASE_COOLDOWN_MS
   ) {
     return {
       ...detailed,
       due: false,
-      why: `last auto beta ${tagOf(lastAuto.version)} went out at ${lastAuto.at}, within 24h`,
+      why: `last beta ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, within ${cooldownMinutes}m cooldown`,
     };
   }
   return {
     ...detailed,
     due: true,
-    reason: 'daily',
-    why: lastAuto
-      ? `last auto beta ${tagOf(lastAuto.version)} went out at ${lastAuto.at} (>24h ago), and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`
-      : `no auto beta recorded yet, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`,
+    reason: 'changesets',
+    why: lastRelease
+      ? `last beta ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`
+      : `no prior beta recorded yet, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`,
   };
 }
 
@@ -331,8 +356,9 @@ const dispatchReleaseWorkflow = (runner, mode) =>
     `mode=${mode}`,
   ]);
 
-// Triggers the hands-free daily beta workflow when due (at most once in 12h),
-// or keeps the open version PR synced to a newer green tip with pending changesets.
+// Triggers the hands-free beta workflow when green changesets clear the
+// cooldown (at most once per WAKE_GAP_MS), or keeps the open version PR
+// synced to a newer green tip with pending changesets.
 const wake = () => {
   const runner = makeRunner();
   const common = commonDir(runner);
@@ -345,7 +371,9 @@ const wake = () => {
         (event) => event.kind === 'release' && Date.parse(event.at) > since
       )
     ) {
-      console.info('A release event came in the last 12 hours.');
+      console.info(
+        `A release event came in the last ${Math.round(WAKE_GAP_MS / 60_000)} minutes.`
+      );
       return 0;
     }
     dispatchReleaseWorkflow(runner, 'auto');

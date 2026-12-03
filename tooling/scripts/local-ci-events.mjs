@@ -165,9 +165,10 @@ export const withDirLock = (lockDir, fn, { timeoutMs = 5000 } = {}) => {
   }
 };
 
-// A step that deploys a Worker rather than checking code, such as deploy-beta.
+// A step outside check.mjs (Worker deploys and post-beta template syncs).
 export const isDeployStep = (step) =>
-  typeof step === 'string' && step.startsWith('deploy-');
+  typeof step === 'string' &&
+  (step.startsWith('deploy-') || step.startsWith('sync-template-'));
 
 const RUN_KINDS = new Set(['red', 'flake', 'passed', 'green', 'broken']);
 export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
@@ -715,6 +716,8 @@ const STEP_AREAS = {
   'plite-test': ['packages/plitejs', 'packages/platejs', 'packages/test'],
   'plitejs-test': ['packages/plitejs'],
   'sync-simulation': ['packages/plitejs'],
+  'sync-template-paper': ['private-apps/paper'],
+  'sync-template-potion': ['private-apps/potion'],
   'table-grid': ['packages/platejs'],
   'test-package-test': ['packages/test'],
   'undo-redo-history': ['packages/plitejs'],

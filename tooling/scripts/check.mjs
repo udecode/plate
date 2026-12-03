@@ -1758,13 +1758,12 @@ export const steps = [
     key: [],
   },
   {
-    // Builds and packs platejs to verify the exported API manifest and JSDoc
-    // baseline (p90 > 60s), so Local CI runs it rather than per-commit land.mjs.
     name: 'api-reference',
+    land: true,
     cores: 2,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     run: 'pnpm --filter www api-reference:check',
-    fix: 'pnpm --filter www api-reference',
+    write: 'pnpm --filter www api-reference',
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
