@@ -15,10 +15,10 @@ description: Embed structured table, board, timeline, calendar, gallery, pivot, 
 
 - Adds typed database and query block schemas for table, board, cards, list, timeline, calendar, gallery, pivot, and chart views inside Plate documents.
 - Evaluates spreadsheet formulas, critical-path timeline dependencies, pivot cross-tabs, and exact-decimal charts free of floating-point drift.
-- Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export and CSP-sandboxed server SVG chart rendering (`POST /records/dataviz/project`, `POST /records/chart.svg`).
+- Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export and CSP-sandboxed server SVG chart rendering.
 - Publishes one database as role-scoped external portals, approval dashboards, and conditional intake forms with Row Owner wire projection, cell-condition access rules, schema locks, and admin View As simulation (try the [Database Portal demo](/blocks/database-portal-demo)).
-- Imports `.csv`, `.xlsx`, and Airtable bases with column-type inference, primary-key Merge with CSV dry-run diffs, atomic D1 CAS commits, and multi-sheet styled `.xlsx` workbook exports via `POST /records/io/preview`, `POST /records/io/import`, and `POST /records/io/export.xlsx` (try the [Table Import & Export demo](/blocks/table-io-demo)).
-- Ships fail-closed Web-Standard HTTP handlers (`records-handler.ts`, `portal-handler.ts`, `row-automations-worker.ts`, `tableio-handler.ts`) that authorize every query, visitor token, atomic row edit, intake submission, row action button, status trigger, UTC cron catch-up schedule, single-use `pur1.` external Update Request link, table merge, and workbook export against your own D1, Postgres, or API data layer (try the [Row Automations demo](/blocks/row-automations-demo)).
+- Imports `.csv`, `.xlsx`, and Airtable bases with column-type inference, primary-key Merge with CSV dry-run diffs, atomic concurrency commits, and multi-sheet styled `.xlsx` workbook exports (try the [Table Import & Export demo](/blocks/table-io-demo)).
+- Ships fail-closed Web-Standard HTTP Worker handlers that authorize every query, visitor token, atomic row edit, intake submission, row action button, status trigger, UTC cron catch-up schedule, single-use external Update Request link, table merge, and workbook export against your own D1, Postgres, or API data layer (try the [Row Automations demo](/blocks/row-automations-demo)).
 
 ## Quickstart
 

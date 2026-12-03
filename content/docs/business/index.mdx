@@ -43,39 +43,39 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | 2 | `agent-confinement` | Agent `edit`/`decide` refusal, server lock refusal, record-set allowlist, and media URL refusal. |
 | 3 | `mutation-budgets` | Op, byte, delete-ratio, touched-block, room rate limits, and pre-clone frame limiter. |
 | 4 | `revision-pinned-approvals` | Non-decider approval refusal, single-byte drift rejection without nonce burn, and replay refusal. |
-| 5 | `immutable-audit-chain` | Atomic `onAdmit` seal, compaction veto before WORM archival, crash reconciliation, and tamper detection. |
+| 5 | `immutable-audit-chain` | Atomic server commit sealing, compaction veto before WORM archival, crash reconciliation, and tamper detection. |
 | 6 | `compliance-pdf` | Zero canary bytes in decompressed `/FlateDecode` streams, SSRF blocking, 0 Chromium requests, metadata scrub, and attestation tamper detection. |
 | 7 | `multi-agent-room` | Read-only grant revocation, recursive agent trace PII/ID redaction, and separation-of-duties approval checks. |
-| 8 | `section-tab-redaction` | Live WebSocket, `getDocument`, post-commit heading-breakout wire redaction, agent `childRoots` isolation, and clean exports. |
+| 8 | `section-tab-redaction` | Live WebSocket, `getDocument`, post-commit heading-breakout wire redaction, agent nested-root isolation, and clean exports. |
 | 9 | `context-chips-command-bar` | Fail-closed denial, AST redaction before text extraction, traversal refusal, XML closing-tag escaping, and command tool allowlists. |
-| 10 | `press-redaction` | Zero-oracle redacted `/llms.txt` and `.md` feeds, 4-context Typst escaping, and CSS `@page` margin-box escaping. |
-| 11 | `procedure-enforcement` | Stop-Step refusal, `revisionHash` drift refusal, separation-of-duties sign-off, WORM audit chain, and Standard Webhooks SSRF/3xx refusal. |
-| 12 | `authorized-sources-backlinks` | Zero-oracle backlink redaction, opaque `unavailable` transclusion, `A -> B -> A` cycle halt, and WORM citation drift receipts. |
+| 10 | `press-redaction` | Zero-oracle redacted `/llms.txt` and `.md` feeds, Typst escaping, and CSS `@page` margin-box escaping. |
+| 11 | `procedure-enforcement` | Stop-Step refusal, revision-hash drift refusal, separation-of-duties sign-off, WORM audit chain, and Standard Webhooks SSRF/3xx refusal. |
+| 12 | `authorized-sources-backlinks` | Zero-oracle backlink redaction, opaque unavailable transclusion, cycle halt, and WORM citation drift receipts. |
 | 13 | `records-field-acl` | Row-before-column ACL redaction, zero-oracle filter/sort/group denial, formula taint defense, ledger baseline verification, and OWASP CSV neutralization. |
-| 14 | `deck-redaction` | Zero-oracle slide deck stripping speaker notes, `[draft]`/`[hidden]` slides, restricted sections, and off-frame board scratchpads. |
-| 15 | `signed-comparison-receipts` | Domain-separated `pcr1.` receipts rejecting stale docs, version drift, `.docx` tamper, cross-protocol replay, and self-approval. |
-| 16 | `guardrail-enforcement` | Live `onAdmit` refusal (including Unicode confusable and cross-leaf evasion), comment guardrails, and pre-export zero-secret gating. |
+| 14 | `deck-redaction` | Zero-oracle slide deck stripping speaker notes, draft and hidden slides, restricted sections, and off-frame board scratchpads. |
+| 15 | `signed-comparison-receipts` | Domain-separated signed comparison receipts rejecting stale docs, version drift, `.docx` tamper, cross-protocol replay, and self-approval. |
+| 16 | `guardrail-enforcement` | Live server write refusal (including Unicode confusable and cross-leaf evasion), comment guardrails, and pre-export zero-secret gating. |
 | 17 | `playbook-ethical-wall-and-clause-lock` | Matter isolation with zero existence oracle, clause-tag forging refusal, field-fill authority, and WORM deviation ledgers. |
-| 18 | `formal-approvals-governance` | CODEOWNERS quorum, TOCTOU drift refusal, `approved-section-locked` enforcement, `Verified` TTL expiry, and 21 CFR Part 11 WORM chains. |
-| 19 | `template-firewall-signing` | `SchemaFillFirewall` boilerplate defense, zero-oracle clause pruning, isolated mail-merge, and `pts1.` sequential signing seals. |
-| 20 | `document-tabs-acl` | Multi-root `'doc-tabs'` manifest cascade, `?tab=` link scrub, denied Tab 0 schema survival, sibling-tab write refusal, and zero-oracle tab feeds. |
-| 21 | `comment-governance` | Redacted-block and spanning-anchor quote filtering, internal ethical walls, `actorId` spoofing refusal, and zero-PII WORM comment audits. |
-| 22 | `synced-component-acl-and-quorum` | Zero-oracle synced component projection, unauthorized `synced:*` root write refusal, DAG cycle/depth guards, and `psv1.` vote receipts. |
-| 23 | `gitsync-premerge-security` | Pre-merge secret/DLP scanning with zero raw echo, visibility redaction, offline link/traversal blocking, protected-branch confinement, and `pgs1.` seals. |
-| 24 | `citation-corpus-grounding` | Corpus-grounding verification with WORM `plate_audit_citations` chains, fabricated-key refusal, ethical-wall isolation, and Typst directive checks. |
+| 18 | `formal-approvals-governance` | CODEOWNERS quorum, TOCTOU drift refusal, approved-section lock enforcement, Verified TTL expiry, and 21 CFR Part 11 WORM chains. |
+| 19 | `template-firewall-signing` | Boilerplate lock defense, zero-oracle clause pruning, isolated mail-merge, and signed sequential signing seals. |
+| 20 | `document-tabs-acl` | Multi-root document tab manifest cascade, tab link scrub, denied Tab 0 schema survival, sibling-tab write refusal, and zero-oracle tab feeds. |
+| 21 | `comment-governance` | Redacted-block and spanning-anchor quote filtering, internal ethical walls, actor spoofing refusal, and zero-PII WORM comment audits. |
+| 22 | `synced-component-acl-and-quorum` | Zero-oracle synced component projection, unauthorized shared-root write refusal, DAG cycle/depth guards, and signed vote receipts. |
+| 23 | `gitsync-premerge-security` | Pre-merge secret/DLP scanning with zero raw echo, visibility redaction, offline link/traversal blocking, protected-branch confinement, and signed pre-merge seals. |
+| 24 | `citation-corpus-grounding` | Corpus-grounding verification with WORM citation audit chains, fabricated-key refusal, ethical-wall isolation, and Typst directive checks. |
 | 25 | `smart-chips-oauth-isolation` | AES-256-GCM AAD tenant/viewer OAuth isolation, zero-oracle field redaction, CRDT smuggle refusal, and DNS-pinned SSRF/3xx blocking. |
-| 26 | `emailpress-paywall-and-broadcast-isolation` | RBAC and subscriber-tier paywall stripping, per-recipient HMAC `epu1.` RFC 8058 unsubscribe isolation, CRLF/SSRF refusal, and `pep1.` seals. |
-| 27 | `ink-loop-review-gate` | Revision-pinned handwriting execution gates with domain-separated `pir1.` signed receipts, separation-of-duties review, redaction isolation, and WORM audit chains. |
-| 28 | `relations-workbook-acl` | Two-world relational join/rollup non-interference, denied-column rollup refusal, server-side multi-sheet workbook verification, and domain-separated `pwb1.` attestation receipts. |
-| 29 | `records-aggregate-oracle` | Contributor-level `k`-anonymity, `(1, k)` and `p%` dominance, 2D complementary pivot suppression with margin withholding, and zero-oracle aggregate queries via `AggregateOracleGuard`. |
-| 30 | `table-portals-row-owner-acl` | Two-world Row Owner wire non-interference, Grist-style `R/U/C/D/S` cell-condition transitions, transition-level Approval SoD, hard schema lock, admin-only View As fencing, conditional intake anti-spoofing, and domain-separated `ppt1.` mutation receipts. |
-| 31 | `row-automation-policy` | Separation-of-duties row-approval locks (blocking self/agent approval and Admin overrides), loop/hop caps, Update Request field firewall and projection redaction, SSRF-fenced signed webhooks, and `pra1.` WORM audit chain verification. |
-| 32 | `table-io-quarantine-and-redacted-xlsx` | Quarantined `.csv`/`.xlsx`/Airtable imports (ZIP-bomb, XXE, external-rel, zero-echo DLP block/redact, column/PK/replace/schema-evolution ACLs), two-world byte-identical redacted multi-sheet `.xlsx` exports with formula/DDE neutralization, and domain-separated `pti1.`/`ptx1.` receipts. |
-| 33 | `board-overlay-isolation` | Per-viewer board agent overlay projection derived from `projectRead` with zero hidden-frame existence oracles, actor-bound and XSS-safe overlay publication, and `onAdmit` write locks on restricted board frames, member moves, and bound arrows. |
-| 34 | `agent-composer-security` | Reserved `skill:` denial on raw context expansion, server-side `$` skill and `/` command tool intersection on runtime `allow`, zero-echo full-egress DLP across slots, raw paste, and voice cleanup, and WORM-first `pcs1.` steer receipts. |
-| 35 | `agent-workspace-trust-kernel` | Fail-closed Managed Workspace Policy (`policy.agentWorkspace`), agent-scoped `onAdmit` caps, mandatory `jti` check, zero-oracle `@`/`#` Spotlighting, unconditional secret-taint egress denial, child-agent non-escalation, and hash-chained WORM + `paw1.` receipts. |
-| 36 | `agent-starter-trust-boundary` | Cross-tenant thread/artifact/sync isolation, server-derived questionnaire and WebMCP suggest-only enforcement, zero-echo prompt/attachment DLP across all surfaces, deploy topology allowlists, and WORM-first `pas1.` handoff seals. |
-| 37 | `agent-artifact-workspace-security` | `policy.agentArtifactWorkspace` `onAdmit` section locks (edit, reorder, heading split, `childRoots`, rewind), non-escalatable Managed Policy permission caps (`Propose-Only -> Auto` blocked), two-world byte-identical zero-oracle share redaction, and WORM-first `paa1.` checkpoint/rollback receipts with `pcr1.` domain separation. |
+| 26 | `emailpress-paywall-and-broadcast-isolation` | RBAC and subscriber-tier paywall stripping, per-recipient HMAC RFC 8058 unsubscribe isolation, CRLF/SSRF refusal, and signed broadcast seals. |
+| 27 | `ink-loop-review-gate` | Revision-pinned handwriting execution gates with domain-separated signed receipts, separation-of-duties review, redaction isolation, and WORM audit chains. |
+| 28 | `relations-workbook-acl` | Two-world relational join/rollup non-interference, denied-column rollup refusal, server-side multi-sheet workbook verification, and domain-separated attestation receipts. |
+| 29 | `records-aggregate-oracle` | Contributor-level small-bucket suppression, dominance protection, complementary pivot suppression with margin withholding, and zero-oracle aggregate queries. |
+| 30 | `table-portals-row-owner-acl` | Two-world Row Owner wire non-interference, cell-condition transitions, transition-level approval separation of duties, hard schema lock, admin-only View As fencing, conditional intake anti-spoofing, and domain-separated mutation receipts. |
+| 31 | `row-automation-policy` | Separation-of-duties row-approval locks (blocking self/agent approval and Admin overrides), loop/hop caps, Update Request field firewall and projection redaction, SSRF-fenced signed webhooks, and signed WORM audit chain verification. |
+| 32 | `table-io-quarantine-and-redacted-xlsx` | Quarantined `.csv`/`.xlsx`/Airtable imports (ZIP-bomb, XXE, external-rel, zero-echo DLP block/redact, column/PK/replace/schema-evolution ACLs), two-world byte-identical redacted multi-sheet `.xlsx` exports with formula/DDE neutralization, and domain-separated import/export receipts. |
+| 33 | `board-overlay-isolation` | Per-viewer board agent overlay projection with zero hidden-frame existence oracles, actor-bound and XSS-safe overlay publication, and server write locks on restricted board frames, member moves, and bound arrows. |
+| 34 | `agent-composer-security` | Reserved skill denial on raw context expansion, server-side skill and command tool allowlist intersection, zero-echo full-egress DLP across slots, raw paste, and voice cleanup, and tamper-evident WORM steer receipts. |
+| 35 | `agent-workspace-trust-kernel` | Fail-closed Managed Workspace Policy, agent-scoped server write caps, mandatory token replay checks, zero-oracle context Spotlighting, unconditional secret-taint egress denial, child-agent non-escalation, and hash-chained WORM workspace receipts. |
+| 36 | `agent-starter-trust-boundary` | Cross-tenant thread/artifact/sync isolation, server-derived questionnaire and WebMCP suggest-only enforcement, zero-echo prompt/attachment DLP across all surfaces, deploy topology allowlists, and tamper-evident WORM handoff seals. |
+| 37 | `agent-artifact-workspace-security` | Server section locks (edit, reorder, heading split, nested roots, rewind), non-escalatable Managed Policy permission caps, two-world byte-identical zero-oracle share redaction, and domain-separated WORM checkpoint and rollback receipts. |
 
 ## `plate verify` CI and GitHub Action
 

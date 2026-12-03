@@ -1,10 +1,15 @@
 #!/usr/bin/env node
-// Zero-baseline brand-boundary gate: Plate is the public product brand.
+// Zero-baseline brand & commercial-docs boundary gate:
 // 1. Plite/plitejs belongs in /docs/plite (and explicit engine-comparison or
 //    benchmark caveats), never in homepage, pricing, account, sink, registry
 //    demos, or general Plate docs.
 // 2. Internal codenames ("Plate v2", "Potion v2", "Paper v2", "v2 beta") belong
 //    only in release/changelog history, never in live product UI, docs, or skills.
+// 3. Public Pro/Business docs (`content/docs/{pro,business}/`, `skills/plate/`)
+//    stay buyer-facing (outcomes + short quickstart) and never leak internal
+//    implementation blueprints (SQL table names, receipt prefixes, probe IDs,
+//    sub-policy/hook internals, internal Worker routes/filenames, or low-level
+//    recipes), which belong in paid private README.md manuals behind PLATE_API_KEY.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +17,38 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
 const V2_CODENAME_RE = /\b(?:plate|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
+
+const COMMERCIAL_DOC_RULES = [
+  {
+    re: /`(?:p[a-z]{2,3}|epu)1\.`/u,
+    rule: 'no-commercial-receipt-prefix',
+  },
+  {
+    re: /\bplate_[a-z][a-z0-9_]+\b|\b(?:CREATE|ALTER)\s+TABLE\b/u,
+    rule: 'no-commercial-sql-table',
+  },
+  {
+    re: /\b[A-Z]{3,}-[A-Z]{2,}-[A-Z]{2,}(?:-[A-Z0-9]+)*\b/u,
+    rule: 'no-commercial-probe-id',
+  },
+  {
+    re: /\bpolicy\.[a-zA-Z0-9_]+\b|`onAdmit`/u,
+    rule: 'no-commercial-internal-policy',
+  },
+  {
+    re: /\b(?:POST|PUT|PATCH|DELETE)\s+\/[a-z]|\bGET\s+\/(?!whoami\b)[a-z]|`[a-z0-9-]+-(?:handler|worker)\.ts`/u,
+    rule: 'no-commercial-internal-route',
+  },
+  {
+    re: /\b(?:D1\s+CAS|single-row\s+(?:atomic\s+)?(?:D1\s+)?CAS|sanitize-before-redact|byte-identical\s+404|token_hash|WORM-first)\b/iu,
+    rule: 'no-commercial-internal-recipe',
+  },
+];
+
+const isCommercialDoc = (file) =>
+  file.startsWith('content/docs/pro/') ||
+  file.startsWith('content/docs/business/') ||
+  file.startsWith('skills/plate/');
 
 const PLITE_ALLOWLISTED_FILES = new Set([
   'content/docs/(guides)/comparison.cn.mdx',
@@ -92,11 +129,17 @@ export const scanPlateBrandText = (file, source) => {
   }
   const checkPlite =
     !PLITE_ALLOWLISTED_FILES.has(file) && !V2_ONLY_FILES.has(file);
+  const checkCommercial = isCommercialDoc(file);
   const findings = [];
   const lines = source.split(/\r?\n/u);
+  let inCodeFence = false;
   for (let index = 0; index < lines.length; index += 1) {
     const lineText = lines[index];
     const trimmed = lineText.trim();
+    if (trimmed.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
     if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
     if (checkPlite && PLITE_MENTION_RE.test(lineText)) {
       findings.push({
@@ -113,6 +156,18 @@ export const scanPlateBrandText = (file, source) => {
         rule: 'no-v2-codename',
         text: trimmed,
       });
+    }
+    if (checkCommercial && !inCodeFence) {
+      for (const { re, rule } of COMMERCIAL_DOC_RULES) {
+        if (re.test(lineText)) {
+          findings.push({
+            file,
+            line: index + 1,
+            rule,
+            text: trimmed,
+          });
+        }
+      }
     }
   }
   return findings;
@@ -144,7 +199,7 @@ const main = () => {
       );
     }
     console.error(
-      `Found ${findings.length} brand leak(s) across public Plate surfaces. Use Plate / Potion / Paper (not Plite/plitejs or internal "v2" codenames; keep engine docs in content/docs/plite/ and release notes in content/docs/releases/).`
+      `Found ${findings.length} brand or commercial-blueprint leak(s) across public Plate surfaces. Keep Plate / Potion / Paper brand clean (no Plite/plitejs or internal "v2" codenames) and keep internal SQL tables, receipt prefixes, probe IDs, sub-policy internals, Worker routes/filenames, and low-level recipes inside paid private README.md files under api/pro/registry/ or business/src/registry/.`
     );
     return 1;
   }

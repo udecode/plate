@@ -16,7 +16,7 @@ description: Coordinate handwritten document markups with server-side AI review 
 - Wires a propose-only server-side ink review agent so handwritten sketches and highlights produce reviewable suggestions instead of direct edits.
 - Ships a Web-Standard Cloudflare Worker and Durable Object coordinator for ink review rounds, stroke digitization tracking, and Streamable HTTP MCP tools, paired with the `plate-deploy-cloudflare` 1-command deploy skill.
 - Enforces revision-pinned execution gates so downstream workflows can check human round approval and zero unanswered ink rounds before continuing.
-- Pairs cleanly with Plate Business [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.inkLoop`) for `pir1.` signed execution-gate receipts, wire-level ink passage and round redaction isolation, and [`plate verify`](/docs/business/verify) CI probes.
+- Pairs cleanly with Plate Business [`@plate-business/security-kernel`](/docs/business/security-kernel) for signed execution-gate receipts, wire-level ink passage and round redaction isolation, and [`plate verify`](/docs/business/verify) CI probes.
 - Verifies signed Bearer room tokens with optional revocation checks and rejects unlisted browser origins by default.
 - Keeps D1 bindings, model execution, and custom approval policy hooks inside your own Cloudflare Worker.
 
