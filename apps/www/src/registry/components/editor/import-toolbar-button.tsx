@@ -9,7 +9,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createEditor,
+  ContentSlice,
   HtmlPlugin,
   type BasePluginInput,
   type Editor,
@@ -22,7 +22,14 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx/import';
 import { parseHtml } from 'platejs/html';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
-import { useEditor, useEditorReadOnly, useModelEditor } from 'platejs/react';
+import {
+  createEditor,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+  useModelEditor,
+} from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -38,6 +45,12 @@ import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
 type ImportFormat = 'docx' | 'html' | 'markdown';
 type ImportMode = 'insert' | 'replace';
+type ImportReport = Readonly<{
+  fileName: string;
+  warnings: readonly string[];
+}>;
+
+const LAST_IMPORT_REPORTS = new WeakMap<Editor, ImportReport>();
 
 const DOCX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -149,6 +162,28 @@ export function ImportToolbarButton({
   const editor = useEditor();
   const model = useModelEditor();
   const readOnly = useEditorReadOnly();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const authoredState = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      if (!authored.installed) return 'none';
+      const view = authored.read.view();
+
+      if ('preview' in view) return 'preview';
+
+      return view.intent === 'propose' ? 'propose' : 'edit';
+    },
+    { dependsOn: 'authored' }
+  );
+  const isAuthoredPreview = authoredState === 'preview';
+  const isProposing = authoredState === 'propose';
+  const syncReadOnly =
+    syncApi !== null &&
+    (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
+  const cannotEdit = readOnly || isAuthoredPreview || syncReadOnly;
+  const replaceDisabled = syncApi !== null || isProposing;
   const docxSource = useDocxSource();
   const userDirectory = useUserDirectory();
   const htmlInstalled = model.plugin(HtmlPlugin).installed;
@@ -157,10 +192,18 @@ export function ImportToolbarButton({
   const [mode, setMode] = React.useState<ImportMode>('replace');
   const [isDragging, setIsDragging] = React.useState(false);
   const [isImporting, setIsImporting] = React.useState(false);
-  const [lastImport, setLastImport] = React.useState<{
-    fileName: string;
-    warnings: readonly string[];
-  } | null>(null);
+  const [lastImportState, setLastImportState] = React.useState<{
+    editor: Editor;
+    report: ImportReport | null;
+  }>(() => ({
+    editor: model,
+    report: LAST_IMPORT_REPORTS.get(model) ?? null,
+  }));
+  const lastImport =
+    lastImportState.editor === model
+      ? lastImportState.report
+      : (LAST_IMPORT_REPORTS.get(model) ?? null);
+  const effectiveMode: ImportMode = replaceDisabled ? 'insert' : mode;
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const suppressFinalFocusRef = React.useRef(false);
   const inFlightRef = React.useRef(false);
@@ -169,28 +212,34 @@ export function ImportToolbarButton({
   // Picked and dropped files resolve after later renders; read props and
   // context from here.
   const latestRef = React.useRef({
+    cannotEdit,
     docxSource,
     editor,
+    effectiveMode,
     model,
     onImport,
     plugins,
-    readOnly,
     schema,
     userDirectory,
   });
 
   React.useLayoutEffect(() => {
     latestRef.current = {
+      cannotEdit,
       docxSource,
       editor,
+      effectiveMode,
       model,
       onImport,
       plugins,
-      readOnly,
       schema,
       userDirectory,
     };
   });
+
+  React.useEffect(() => {
+    if (cannotEdit) abortControllerRef.current?.abort();
+  }, [cannotEdit]);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -241,14 +290,87 @@ export function ImportToolbarButton({
     });
   };
 
-  const importMarkdown = async (
-    file: File,
-    importMode: ImportMode,
-    warn: (...messages: string[]) => void
+  const saveImportReport = (
+    targetEditor: Editor,
+    fileName: string,
+    warnings: readonly string[]
   ) => {
+    const unique = [...new Set(warnings)];
+    const report = unique.length > 0 ? { fileName, warnings: unique } : null;
+
+    if (report) {
+      LAST_IMPORT_REPORTS.set(targetEditor, report);
+    } else {
+      LAST_IMPORT_REPORTS.delete(targetEditor);
+    }
+    if (mountedRef.current) {
+      setLastImportState({ editor: latestRef.current.model, report });
+    }
+  };
+
+  const replaceEditor = (
+    importedEditor: Editor,
+    fileName: string,
+    warnings: readonly string[]
+  ) => {
+    saveImportReport(importedEditor, fileName, warnings);
+    try {
+      latestRef.current.onImport(importedEditor);
+    } catch (error) {
+      LAST_IMPORT_REPORTS.delete(importedEditor);
+      throw error;
+    }
+  };
+
+  const commitTextImport = (
+    file: File,
+    format: 'html' | 'markdown',
+    result:
+      | Readonly<{
+          diagnostics: ReadonlyArray<
+            Readonly<{
+              message?: string;
+              severity: string;
+            }>
+          >;
+          ok: false;
+        }>
+      | Readonly<{ document: EditorDocumentValue; ok: true }>
+      | Readonly<{ ok: true; slice: ContentSlice }>,
+    losses: readonly string[]
+  ) => {
+    const label = FORMAT_LABELS[format];
+
+    if (!result.ok) {
+      toast.error(
+        result.diagnostics.find(({ severity }) => severity === 'error')
+          ?.message ?? `The ${label} document could not be imported.`
+      );
+
+      return false;
+    }
+    const latest = latestRef.current;
+
+    if ('slice' in result) {
+      if (!latest.editor.update.slice.replace(result.slice)) {
+        toast.error(`The ${label} could not be inserted at the cursor.`);
+
+        return false;
+      }
+      saveImportReport(latest.model, file.name, losses);
+    } else {
+      replaceEditor(createImportedEditor(result.document), file.name, losses);
+      latest.docxSource?.replaceSource(null);
+    }
+    if (losses.length > 0) toast.warning(losses.join(' '));
+
+    return true;
+  };
+
+  const importMarkdown = async (file: File, importMode: ImportMode) => {
     const text = await file.text();
 
-    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    if (!mountedRef.current || latestRef.current.cannotEdit) return false;
     const latest = latestRef.current;
     const markdown = latest.editor.plugin(MarkdownPlugin);
 
@@ -264,58 +386,40 @@ export function ImportToolbarButton({
             ...(latest.schema ? { schema: latest.schema } : {}),
           });
 
-    if (!result.ok) {
-      toast.error(
-        result.diagnostics.find(({ severity }) => severity === 'error')
-          ?.message ?? 'The Markdown document could not be imported.'
-      );
+    const losses = result.ok
+      ? describeLosses(result.diagnostics, (diagnostic) => {
+          if (diagnostic.code === 'markdown-unsupported-node') {
+            return diagnostic.action === 'unwrapped' &&
+              diagnostic.nodeType === 'link'
+              ? { format: true, name: 'link' }
+              : { name: diagnostic.nodeType };
+          }
+          if (diagnostic.code === 'markdown-unsafe-content') {
+            return { name: diagnostic.nodeType };
+          }
+          if (diagnostic.code === 'markdown-property-omitted') {
+            return { format: true, name: diagnostic.key };
+          }
 
-      return false;
-    }
+          return undefined;
+        })
+      : [];
 
-    if ('slice' in result) {
-      if (!latest.editor.update.slice.replace(result.slice)) {
-        toast.error('The Markdown could not be inserted at the cursor.');
-
-        return false;
-      }
-    } else {
-      latest.onImport(createImportedEditor(result.document));
-      latest.docxSource?.replaceSource(null);
-    }
-    warn(
-      ...describeLosses(result.diagnostics, (diagnostic) => {
-        if (diagnostic.code === 'markdown-unsupported-node') {
-          return diagnostic.action === 'unwrapped' &&
-            diagnostic.nodeType === 'link'
-            ? { format: true, name: 'link' }
-            : { name: diagnostic.nodeType };
-        }
-        if (diagnostic.code === 'markdown-unsafe-content') {
-          return { name: diagnostic.nodeType };
-        }
-        if (diagnostic.code === 'markdown-property-omitted') {
-          return { format: true, name: diagnostic.key };
-        }
-
-        return undefined;
-      })
-    );
-
-    return true;
+    return commitTextImport(file, 'markdown', result, losses);
   };
 
-  const importHtml = async (
-    file: File,
-    importMode: ImportMode,
-    warn: (...messages: string[]) => void
-  ) => {
+  const importHtml = async (file: File, importMode: ImportMode) => {
     const text = await file.text();
 
-    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    if (!mountedRef.current || latestRef.current.cannotEdit) return false;
     const latest = latestRef.current;
 
-    if (!latest.model.plugin(HtmlPlugin).installed) return false;
+    if (
+      !latest.model.plugin(HtmlPlugin).installed ||
+      (importMode === 'insert' && !latest.editor.plugin(HtmlPlugin).installed)
+    ) {
+      return false;
+    }
     const result =
       importMode === 'insert'
         ? latest.editor.api.html.parseSlice(text, { lossPolicy: 'allow' })
@@ -325,85 +429,62 @@ export function ImportToolbarButton({
             ...(latest.schema ? { schema: latest.schema } : {}),
           });
 
-    if (!result.ok) {
-      toast.error(
-        result.diagnostics.find(({ severity }) => severity === 'error')
-          ?.message ?? 'The HTML document could not be imported.'
-      );
+    const losses = result.ok
+      ? describeLosses(result.diagnostics, (diagnostic) => {
+          if (diagnostic.code === 'html-unsafe-content') {
+            if (diagnostic.kind === 'element') {
+              return diagnostic.source?.tag
+                ? { name: diagnostic.source.tag }
+                : undefined;
+            }
+            if (diagnostic.kind === 'style') {
+              return { format: true, name: 'style' };
+            }
+            if (diagnostic.kind === 'url') {
+              return diagnostic.action === 'unwrapped'
+                ? { format: true, name: 'link' }
+                : { name: diagnostic.source?.tag ?? 'url' };
+            }
 
-      return false;
-    }
-
-    if ('slice' in result) {
-      if (!latest.editor.update.slice.replace(result.slice)) {
-        toast.error('The HTML could not be inserted at the cursor.');
-
-        return false;
-      }
-    } else {
-      latest.onImport(createImportedEditor(result.document));
-      latest.docxSource?.replaceSource(null);
-    }
-    warn(
-      ...describeLosses(result.diagnostics, (diagnostic) => {
-        if (diagnostic.code === 'html-unsafe-content') {
-          if (diagnostic.kind === 'element') {
-            return diagnostic.source?.tag
-              ? { name: diagnostic.source.tag }
-              : undefined;
+            return { name: diagnostic.source?.tag ?? 'embedded content' };
           }
-          if (diagnostic.kind === 'style') {
-            return { format: true, name: 'style' };
-          }
-          if (diagnostic.kind === 'url') {
-            return diagnostic.action === 'unwrapped'
-              ? { format: true, name: 'link' }
-              : { name: diagnostic.source?.tag ?? 'url' };
+          if (diagnostic.code === 'html-unsupported-content') {
+            if (diagnostic.kind === 'element') {
+              return diagnostic.source?.tag
+                ? { name: diagnostic.source.tag }
+                : undefined;
+            }
+            if (diagnostic.kind === 'style') {
+              return {
+                format: true,
+                name:
+                  diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
+              };
+            }
+            const attribute =
+              diagnostic.source?.kind === 'tree'
+                ? diagnostic.source.attribute
+                : undefined;
+            const name =
+              attribute ??
+              diagnostic.model?.property ??
+              (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
+
+            return name ? { format: true, name } : undefined;
           }
 
-          return { name: diagnostic.source?.tag ?? 'embedded content' };
-        }
-        if (diagnostic.code === 'html-unsupported-content') {
-          if (diagnostic.kind === 'element') {
-            return diagnostic.source?.tag
-              ? { name: diagnostic.source.tag }
-              : undefined;
-          }
-          if (diagnostic.kind === 'style') {
-            return {
-              format: true,
-              name:
-                diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
-            };
-          }
-          const attribute =
-            diagnostic.source?.kind === 'tree'
-              ? diagnostic.source.attribute
-              : undefined;
-          const name =
-            attribute ??
-            diagnostic.model?.property ??
-            (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
+          return undefined;
+        })
+      : [];
 
-          return name ? { format: true, name } : undefined;
-        }
-
-        return undefined;
-      })
-    );
-
-    return true;
+    return commitTextImport(file, 'html', result, losses);
   };
 
-  const importWord = async (
-    file: File,
-    importMode: ImportMode,
-    warn: (...messages: string[]) => void
-  ) => {
+  const importWord = async (file: File, importMode: ImportMode) => {
     const { fromDocxComments, importDocx } =
       await import('platejs/docx/import');
 
-    if (!mountedRef.current || latestRef.current.readOnly) return false;
+    if (!mountedRef.current || latestRef.current.cannotEdit) return false;
     const latest = latestRef.current;
     const controller = new AbortController();
 
@@ -424,7 +505,7 @@ export function ImportToolbarButton({
     let sourceAdopted = false;
 
     try {
-      if (!mountedRef.current || latestRef.current.readOnly) return false;
+      if (!mountedRef.current || latestRef.current.cannotEdit) return false;
 
       if (!result.ok) {
         toast.error(
@@ -465,30 +546,66 @@ export function ImportToolbarButton({
       );
 
       if (importMode === 'insert') {
-        // The live editor has no review state for this file, so tracked
-        // changes are applied before insertion instead of leaving orphan marks.
-        const tracked = Object.keys(result.document.records ?? {}).some((key) =>
-          key.startsWith('authored-')
-        );
-        const nodes = tracked
-          ? projectAuthoredDocument(result.document, { projection: 'proposed' })
-              .document.children
-          : result.document.children;
+        // The live editor has no review records for this file, so project all
+        // pending Word tracked changes into proposed content before insertion.
+        const projected = projectAuthoredDocument(result.document, {
+          editor: latest.model,
+          projection: 'proposed',
+        });
 
-        latest.editor.update((tx) => tx.nodes.insert(nodes));
-        if (tracked) {
-          warn(
-            'Tracked changes were applied as text when inserting at cursor. Use Replace to keep tracked changes.'
+        if (!projected.ok) {
+          toast.error(
+            projected.diagnostics.find(({ severity }) => severity === 'error')
+              ?.message ??
+              'The Word document could not be inserted at the cursor.'
           );
+
+          return false;
         }
-        warn(...losses);
+
+        const projectedContent = Array.isArray(projected.document)
+          ? projected.document
+          : projected.document.children;
+        const projectedRoots = Array.isArray(projected.document)
+          ? undefined
+          : projected.document.roots;
+        const slice = ContentSlice.fromJSON({
+          content: projectedContent,
+          openEnd: 0,
+          openStart: 0,
+          ...(projectedRoots && Object.keys(projectedRoots).length > 0
+            ? { roots: projectedRoots }
+            : {}),
+        });
+
+        if (!latest.editor.update.slice.replace(slice)) {
+          toast.error('The Word document could not be inserted at the cursor.');
+
+          return false;
+        }
+
+        const insertWarnings: string[] = [];
+
+        if (projected.pending > 0) {
+          const message =
+            'Tracked changes were applied as text when inserting at cursor. Use Replace to keep tracked changes.';
+
+          toast.warning(message);
+          insertWarnings.push(message);
+        }
+        if (losses.length > 0) {
+          toast.warning(losses.join(' '));
+          insertWarnings.push(...losses);
+        }
         const skipped = result.comments.length;
 
         if (skipped > 0) {
-          warn(
-            `${plural(skipped, 'Word comment')} ${skipped === 1 ? 'was' : 'were'} skipped when inserting at cursor. Use Replace to keep comments.`
-          );
+          const message = `${plural(skipped, 'Word comment')} ${skipped === 1 ? 'was' : 'were'} skipped when inserting at cursor. Use Replace to keep comments.`;
+
+          toast.warning(message);
+          insertWarnings.push(message);
         }
+        saveImportReport(latest.model, file.name, insertWarnings);
 
         return true;
       }
@@ -522,14 +639,11 @@ export function ImportToolbarButton({
       const authoredPortal = importedEditor.plugin(AuthoredPlugin);
 
       if (authoredPortal.installed) {
-        for (const change of authoredPortal.read.changes().items) {
-          if (
-            change.authorId &&
-            !Object.hasOwn(adoptedUsers, change.authorId)
-          ) {
-            adoptedUsers[change.authorId] = {
-              id: change.authorId,
-              name: change.authorId,
+        for (const group of authoredPortal.read.groups()) {
+          if (group.authorId && !Object.hasOwn(adoptedUsers, group.authorId)) {
+            adoptedUsers[group.authorId] = {
+              id: group.authorId,
+              name: group.authorId,
             };
           }
         }
@@ -540,8 +654,27 @@ export function ImportToolbarButton({
         latest.userDirectory.mergeUsers(adoptedUsers);
       }
 
-      latest.onImport(importedEditor);
-      if (!mountedRef.current) return false;
+      const imported = adopted?.imported ?? 0;
+      const skipped = commentsInstalled
+        ? (adopted?.skipped ?? result.comments.length)
+        : result.comments.length;
+      const userDirectoryWarning =
+        hasAdoptedUsers && !latest.userDirectory.writable
+          ? 'Word comment author names could not be saved without a UserDirectoryProvider.'
+          : null;
+      const skippedWarning =
+        skipped > 0
+          ? commentsInstalled
+            ? `${plural(skipped, 'Word comment')} could not be attached.`
+            : `${plural(skipped, 'Word comment')} require the Comments plugin.`
+          : null;
+      const allWarnings = [
+        ...(userDirectoryWarning ? [userDirectoryWarning] : []),
+        ...losses,
+        ...(skippedWarning ? [skippedWarning] : []),
+      ];
+
+      replaceEditor(importedEditor, file.name, allWarnings);
       if (latest.docxSource && 'source' in result) {
         latest.docxSource.replaceSource(
           retainedSource,
@@ -550,28 +683,12 @@ export function ImportToolbarButton({
         sourceAdopted = true;
       }
 
-      if (hasAdoptedUsers && !latest.userDirectory.writable) {
-        warn(
-          'Word comment author names could not be saved without a UserDirectoryProvider.'
-        );
-      }
-
-      warn(...losses);
-      const imported = adopted?.imported ?? 0;
-      const skipped = commentsInstalled
-        ? (adopted?.skipped ?? result.comments.length)
-        : result.comments.length;
-
+      if (userDirectoryWarning) toast.warning(userDirectoryWarning);
+      if (losses.length > 0) toast.warning(losses.join(' '));
       if (imported > 0) {
         toast.success(`Imported ${plural(imported, 'Word comment')}.`);
       }
-      if (skipped > 0) {
-        warn(
-          commentsInstalled
-            ? `${plural(skipped, 'Word comment')} could not be attached.`
-            : `${plural(skipped, 'Word comment')} require the Comments plugin.`
-        );
-      }
+      if (skippedWarning) toast.warning(skippedWarning);
 
       return true;
     } finally {
@@ -580,7 +697,7 @@ export function ImportToolbarButton({
   };
 
   const importFile = async (file: File | undefined) => {
-    if (!file || inFlightRef.current || latestRef.current.readOnly) return;
+    if (!file || inFlightRef.current || latestRef.current.cannotEdit) return;
     const format = detectFormat(file);
 
     if (
@@ -608,12 +725,7 @@ export function ImportToolbarButton({
       return;
     }
 
-    const warnings: string[] = [];
-    const warn = (...messages: string[]) => {
-      if (messages.length === 0) return;
-      toast.warning(messages.join(' '));
-      warnings.push(...messages);
-    };
+    const importMode = latestRef.current.effectiveMode;
 
     inFlightRef.current = true;
     setIsImporting(true);
@@ -626,15 +738,9 @@ export function ImportToolbarButton({
             ? importHtml
             : importMarkdown;
 
-      if ((await task(file, mode, warn)) && mountedRef.current) {
-        setLastImport(
-          warnings.length > 0
-            ? { fileName: file.name, warnings: [...new Set(warnings)] }
-            : null
-        );
-      }
+      await task(file, importMode);
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && !latestRef.current.cannotEdit) {
         toast.error(
           `The ${FORMAT_LABELS[format]} document could not be imported.`
         );
@@ -659,7 +765,7 @@ export function ImportToolbarButton({
     fileInputRef.current?.click();
   };
 
-  const disabled = readOnly || isImporting;
+  const disabled = cannotEdit || isImporting;
 
   return (
     <FloatingPopover open={open} onOpenChange={handleOpenChange} modal={false}>
@@ -733,8 +839,10 @@ export function ImportToolbarButton({
                 <button
                   key={value}
                   className="rounded-[5px] px-2 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
-                  aria-pressed={mode === value}
-                  disabled={disabled}
+                  aria-pressed={effectiveMode === value}
+                  disabled={
+                    disabled || (value === 'replace' && replaceDisabled)
+                  }
                   type="button"
                   onClick={() => setMode(value)}
                 >
@@ -746,9 +854,13 @@ export function ImportToolbarButton({
               className="text-xs text-muted-foreground"
               data-slot="import-hint"
             >
-              {mode === 'replace'
+              {effectiveMode === 'replace'
                 ? 'Replaces the document and keeps Word comments, tracked changes, and layout.'
-                : 'Inserts content at the cursor with undo support.'}
+                : syncApi !== null
+                  ? 'Live collaboration inserts at the cursor instead of replacing the document.'
+                  : isProposing
+                    ? 'Suggesting mode inserts at the cursor. Switch to Editing to replace.'
+                    : 'Inserts content at the cursor with undo support.'}
             </p>
           </div>
 
@@ -770,16 +882,22 @@ export function ImportToolbarButton({
               setIsDragging(false);
             }}
             onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
               if (!disabled) setIsDragging(true);
             }}
             onDrop={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
               event.preventDefault();
               setIsDragging(false);
               if (disabled) return;
               const file = event.dataTransfer.files[0];
 
+              if (!file) return;
+              if (event.dataTransfer.files.length > 1) {
+                toast.info('Importing the first file only.');
+              }
               setOpen(false);
               void importFile(file);
             }}
@@ -834,7 +952,10 @@ export function ImportToolbarButton({
                 size="icon-xs"
                 type="button"
                 variant="ghost"
-                onClick={() => setLastImport(null)}
+                onClick={() => {
+                  LAST_IMPORT_REPORTS.delete(model);
+                  setLastImportState({ editor: model, report: null });
+                }}
               >
                 <XIcon />
               </Button>
