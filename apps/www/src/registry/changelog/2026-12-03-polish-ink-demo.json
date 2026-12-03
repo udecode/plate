@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-ink-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-ink-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Polish Ink demo with Piazza Lazzarini dispatch, one-click markup trigger, and toolbar agent toggle",
+  "targets": [
+    {
+      "name": "ink-demo",
+      "files": [
+        "apps/www/src/registry/examples/ink-demo.tsx",
+        "apps/www/src/registry/examples/values/ink-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-ink-polish-demo-piazza-lazzarini-3a28cc72",
+      "kind": "behavior",
+      "summary": "Polish Ink demo with Piazza Lazzarini dispatch, one-click markup trigger, and toolbar agent toggle",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-ink-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

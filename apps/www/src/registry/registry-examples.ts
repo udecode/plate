@@ -580,6 +580,10 @@ export const demoExamples: Registry['items'] = (
           path: 'examples/ink-demo.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/ink-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         containerClassName: 'h-dvh',

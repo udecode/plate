@@ -35,7 +35,10 @@
     },
     {
       "name": "ink-demo",
-      "files": ["apps/www/src/registry/examples/ink-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/ink-demo.tsx",
+        "apps/www/src/registry/examples/values/ink-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

@@ -1,12 +1,12 @@
 'use client';
 
 import {
+  CheckIcon,
   MessageSquareTextIcon,
+  PenLineIcon,
   RotateCcwIcon,
   SettingsIcon,
 } from 'lucide-react';
-import type { InitialValue, Value } from 'platejs';
-import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { InkPlugin } from 'platejs/ink/react';
 import {
@@ -49,75 +49,30 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-
-const VALUE_KEY = 'ink-demo-value';
-
-const USERS = { alice: { id: 'alice', name: 'Alice' }, [aiUser.id]: aiUser };
-
-type SavedInkDemoState = { comments: SavedComments; document: InitialValue };
-type EditorProps = { initialState: SavedInkDemoState; onReset: () => void };
-
-const para = (text: string) => ({ children: [{ text }], type: 'paragraph' });
-
-const INITIAL_STATE: SavedInkDemoState = {
-  comments: { anchors: {}, threads: [] },
-  document: [
-    { ...para('A house that borrows the sky'), level: 2, type: 'heading' },
-    para('Feature · Lantern House, Kyoto · Mei Tanaka · Draft 3'),
-    para(
-      'On a lot barely wider than a parking space, Studio Okabe stacked three rooms around one light well. Cedar screens filter the afternoon so evenly that the owners never bought a lamp for the ground floor.'
-    ),
-    {
-      children: [
-        { text: '' },
-        {
-          children: [{ text: '' }],
-          label: 'Dana Ortiz',
-          ref: 'dana',
-          type: 'mention',
-        },
-        {
-          text: ' wants the opener tightened before layout locks on Friday. We still owe the architects a caption for the stair shot, and the second sentence reads like their press release.',
-        },
-      ],
-      type: 'paragraph',
-    },
-    {
-      children: [{ text: '' }],
-      type: 'image',
-      url: 'https://images.unsplash.com/photo-1712688930249-98e1963af7bd?q=80&w=600&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D',
-      width: '50%',
-    },
-    para(
-      'Photo desk: this crop loses the handrail shadow, which is the whole point of the frame. Pull the wider take from the 4 PM set, or run it full-bleed and cut a line from the opener.'
-    ),
-  ] as Value,
-};
-
-const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
-  try {
-    const saved = JSON.parse(raw ?? '{}') as Partial<SavedInkDemoState> | null;
-    const { comments, document } = saved ?? {};
-
-    return document && Array.isArray(comments?.threads) && comments.anchors
-      ? { comments, document }
-      : INITIAL_STATE;
-  } catch {
-    return INITIAL_STATE;
-  }
-};
+import {
+  clearSavedInkDemo,
+  EDITORIAL_PEN,
+  parseSavedInkDemo,
+  playInkMarkup,
+  readSavedInkDemo,
+  type SavedInkDemoState,
+  saveInkDemo,
+  USERS,
+} from '@/registry/examples/values/ink-value';
 
 const subscribe = () => () => {};
-const readSaved = () => localStorage.getItem(VALUE_KEY);
 const readNothing = () => undefined;
 const isInkLayer = (event: React.PointerEvent) =>
   Boolean((event.target as Element).closest('[data-ink-layer]'));
 
 export default function InkDemo() {
   const [resetKey, setResetKey] = React.useState(0);
-  const saved = React.useSyncExternalStore(subscribe, readSaved, readNothing);
+  const saved = React.useSyncExternalStore(
+    subscribe,
+    readSavedInkDemo,
+    readNothing
+  );
 
   if (saved === undefined) return null;
 
@@ -126,14 +81,20 @@ export default function InkDemo() {
       initialState={parseSavedInkDemo(saved)}
       key={resetKey}
       onReset={() => {
-        localStorage.removeItem(VALUE_KEY);
+        clearSavedInkDemo();
         setResetKey(resetKey + 1);
       }}
     />
   );
 }
 
-function InkDemoEditor({ initialState, onReset }: EditorProps) {
+function InkDemoEditor({
+  initialState,
+  onReset,
+}: {
+  initialState: SavedInkDemoState;
+  onReset: () => void;
+}) {
   const editor = useCreateEditor({
     initialValue: initialState.document,
     plugins: [
@@ -149,13 +110,10 @@ function InkDemoEditor({ initialState, onReset }: EditorProps) {
   const persist = React.useCallback(() => {
     const { api } = editor.plugin(CommentsPlugin);
 
-    localStorage.setItem(
-      VALUE_KEY,
-      JSON.stringify({
-        comments: { anchors: api.anchors(), threads: api.getThreads() },
-        document: editor.read.value(),
-      })
-    );
+    saveInkDemo({
+      comments: { anchors: api.anchors(), threads: api.getThreads() },
+      document: editor.read.value(),
+    });
   }, [editor]);
 
   React.useEffect(() => {
@@ -181,20 +139,20 @@ function InkDemoEditor({ initialState, onReset }: EditorProps) {
 
 function InkDemoWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
+  const canvasRef = React.useRef<HTMLDivElement>(null);
   const marking = useViewStore(InkPlugin, (s) => s.tool !== null);
   const [drawn, setDrawn] = React.useState(false);
-
-  // Arm a vermilion editorial pen on first paint so the first drag marks up.
-  React.useEffect(() => {
-    editor.plugin(InkPlugin).api.setTool({
-      brush: { color: '#d55e00', opacity: 1, size: 2.5 },
-      type: 'draw',
-    });
-  }, [editor]);
-
+  const [markup, setMarkup] = React.useState<'done' | 'idle' | 'playing'>(
+    'idle'
+  );
   const [chatOpen, setChatOpen] = React.useState(false);
   const [pending, setPending] = React.useState<AgentChatInkRequest[]>([]);
   const nextIdRef = React.useRef(0);
+
+  // Arm the pen on first paint so the first drag marks up the draft.
+  React.useEffect(() => {
+    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+  }, [editor]);
 
   React.useEffect(
     () =>
@@ -209,18 +167,33 @@ function InkDemoWorkspace({ onReset }: { onReset: () => void }) {
     [editor]
   );
 
+  const closeChat = () => {
+    setChatOpen(false);
+    setPending([]);
+  };
+
+  const markUpDraft = async () => {
+    setDrawn(true);
+    setMarkup('playing');
+    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+    await playInkMarkup(canvasRef.current);
+    setMarkup('done');
+  };
+
   return (
     <>
-      <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b px-2 sm:px-3">
+      <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b bg-background/95 px-2 sm:px-3">
         <ToolbarGroup>
           <DrawToolbarButton />
           <InkSwitchToolbarButton />
-          <UndoToolbarButton aria-label="Undo" />
-          <RedoToolbarButton aria-label="Redo" />
+          <UndoToolbarButton aria-label="Undo" className="max-sm:hidden" />
+          <RedoToolbarButton aria-label="Redo" className="max-sm:hidden" />
         </ToolbarGroup>
         <ToolbarGroup>
           <ModeToolbarButton />
-          <CommentToolbarButton />
+          <span className="contents max-sm:hidden">
+            <CommentToolbarButton />
+          </span>
           <AllCommentsButton />
           <SettingsDialog
             trigger={
@@ -230,24 +203,54 @@ function InkDemoWorkspace({ onReset }: { onReset: () => void }) {
             }
           />
         </ToolbarGroup>
-        <ToolbarButton
-          aria-label="Reset draft"
-          className="ms-auto"
-          onClick={onReset}
-          tooltip="Reset draft"
-        >
-          <RotateCcwIcon />
-        </ToolbarButton>
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+          <Button
+            className="h-7 rounded-full px-2.5 text-xs sm:px-3"
+            data-slot="ink-demo-markup"
+            disabled={markup !== 'idle'}
+            onClick={markUpDraft}
+            size="sm"
+            variant={markup === 'done' ? 'secondary' : 'default'}
+          >
+            {markup === 'done' ? <CheckIcon /> : <PenLineIcon />}
+            {markup === 'idle' && (
+              <span>
+                Mark up<span className="max-sm:hidden"> draft</span>
+              </span>
+            )}
+            {markup === 'playing' && 'Marking…'}
+            {markup === 'done' && 'Marked up'}
+          </Button>
+          <ToolbarButton
+            aria-expanded={chatOpen}
+            aria-label={chatOpen ? 'Close agent chat' : 'Open agent chat'}
+            className="gap-1.5 px-2 text-xs font-medium"
+            data-slot="agent-chat-toggle"
+            onClick={() => (chatOpen ? closeChat() : setChatOpen(true))}
+            tooltip={chatOpen ? 'Close agent chat' : 'Open agent chat'}
+          >
+            <MessageSquareTextIcon />
+            <span className="max-sm:hidden">Agent</span>
+          </ToolbarButton>
+          <ToolbarButton
+            aria-label="Reset draft"
+            onClick={onReset}
+            tooltip="Reset draft"
+          >
+            <RotateCcwIcon />
+          </ToolbarButton>
+        </div>
       </FixedToolbar>
       <div
         className="relative flex min-h-0 flex-1"
         onPointerDownCapture={(event) => isInkLayer(event) && setDrawn(true)}
+        ref={canvasRef}
       >
         <EditorFrame className="min-h-0 min-w-0 flex-1">
           <EditorContainer className="bg-background">
             <Editor
-              aria-label="Lantern House feature draft"
-              className="mx-auto max-w-2xl px-8 pt-16 pb-28 text-[17px] leading-[1.8] sm:px-16 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground"
+              aria-label="Teatro Rossini dispatch draft"
+              className="mx-auto max-w-2xl px-6 pt-14 pb-28 text-[17px] leading-[1.8] sm:px-14 [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
               variant="none"
             />
           </EditorContainer>
@@ -257,14 +260,11 @@ function InkDemoWorkspace({ onReset }: { onReset: () => void }) {
             Drag to mark up · Shift or pause to straighten · Esc to exit
           </span>
         )}
-        {chatOpen ? (
+        {chatOpen && (
           <AgentChat
             access="suggest"
             className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
-            onClose={() => {
-              setChatOpen(false);
-              setPending([]);
-            }}
+            onClose={closeChat}
             onInkRequestHandled={(id) =>
               setPending((current) =>
                 current.filter((request) => request.id !== id)
@@ -272,18 +272,6 @@ function InkDemoWorkspace({ onReset }: { onReset: () => void }) {
             }
             pendingInkRequest={pending[0] ?? null}
           />
-        ) : (
-          <Button
-            aria-label="Open agent chat"
-            className="absolute end-4 top-3 z-30 bg-background shadow-sm"
-            data-slot="agent-chat-toggle"
-            onClick={() => setChatOpen(true)}
-            size="sm"
-            variant="outline"
-          >
-            <MessageSquareTextIcon />
-            Agent
-          </Button>
         )}
       </div>
     </>
