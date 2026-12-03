@@ -9,6 +9,7 @@ import type { DocumentChange } from './change/document-change';
 import type { DocumentAdmission } from './document-admission';
 import type { ElementIdLoadMode } from './element-id';
 import { definePluginPoint } from './plugin-point';
+import type { AuthoredLocationMap } from './project-range';
 import type { RecordOps } from './record-store';
 import type { CompiledEditorSchema } from './schema-compiler';
 
@@ -150,6 +151,16 @@ export type NativeAuthoredDocumentCapability = Readonly<{
     root: string,
     paths: ReadonlyArray<readonly number[]>
   ) => AuthoredBlocksProjection | AuthoredProjectionRefusal;
+  /**
+   * Build a mark-aware per-root location map from `document` onto its
+   * `projection` (`projected`), avoiding blind diff drift near moved blocks.
+   */
+  projectLocationMap: (
+    document: EditorDocumentValue,
+    projected: EditorDocumentValue,
+    projection: 'accepted' | 'proposed',
+    schema: CompiledEditorSchema
+  ) => (root: string) => AuthoredLocationMap;
   /** `document` with the spares its pending changes need, as a load stores them. */
   repair: (
     document: EditorDocumentValue,

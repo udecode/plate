@@ -100,6 +100,10 @@ import {
   getCompiledEditorSchema,
   getPluginContributions,
 } from '../core/plugin-registry';
+import {
+  type AuthoredLocationMap,
+  authoredLocationMap,
+} from '../core/project-range';
 import { readingCovered } from '../core/property-validity';
 import {
   advanceRecordingFrontier,
@@ -297,7 +301,7 @@ import {
   authoredResolveSchemaOf,
   storedResolveSchemaOf,
 } from './resolve-schema';
-import { characterAlignedChange } from './tree/alignment';
+import { characterAlignedChange, decidedContentChange } from './tree/alignment';
 import { closeCommandValues, generatedOf } from './tree/command-values';
 import { relinkCuts } from './tree/cuts';
 import { isGridLocked, refuseGridUpdate } from './tree/grid';
@@ -2147,6 +2151,37 @@ export const createAuthoredPlugin = (
               paths
             )
           ),
+        projectLocationMap: (document, projected, projection, schema) => {
+          const before = document as JsonEditorValue;
+          const after = projected as JsonEditorValue;
+
+          if (before === after) {
+            const identity: AuthoredLocationMap = {
+              path: (path) => [...path],
+              point: (point) => point,
+              range: (range) => range,
+            };
+
+            return () => identity;
+          }
+          const change = decidedContentChange(before, after, {
+            facts: factsOf(before),
+            outcomes: projection === 'accepted' ? 'reject' : 'accept',
+            schema,
+          });
+          const maps = new Map<string, AuthoredLocationMap>();
+
+          return (root: string) => {
+            let map = maps.get(root);
+
+            if (!map) {
+              map = authoredLocationMap(before, after, change, root);
+              maps.set(root, map);
+            }
+
+            return map;
+          };
+        },
         repair: (document, schema) =>
           admitDocument(authoredAdmission, document, schema).document,
         repairWithChange: (document, schema, repairOptions) =>

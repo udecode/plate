@@ -299,7 +299,6 @@ export {
   isProposeOnlyView,
   projectEditorViewCommit,
 } from '../editor-runtime-view';
-export { projectAuthoredRange } from '../core/project-range';
 export { normalizeSetValues } from '../core/change/transform';
 export {
   isDocumentView,

@@ -1,9 +1,8 @@
-import type { EditorDocumentValue } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import {
-  DocumentChange,
+  type DocumentChange,
   getInternalDocumentRootChange,
   valueRoot,
 } from './change/document-change';
@@ -69,28 +68,4 @@ export const authoredLocationMap = (
     (from, assoc) => (rootChange ? rootChange.mapPos(from, assoc) : from),
     root
   );
-};
-
-/**
- * Map a range of a stored document onto one of its projections, or null when
- * the projection keeps none of its content.
- *
- * @internal
- */
-export const projectAuthoredRange = (
-  document: EditorDocumentValue,
-  projected: EditorDocumentValue,
-  range: Range
-): Range | null => {
-  const before = document as JsonEditorValue;
-  const after = projected as JsonEditorValue;
-
-  if (before === after) return range;
-
-  return authoredLocationMap(
-    before,
-    after,
-    DocumentChange.between(before, after),
-    range.anchor.root ?? 'main'
-  ).range(range);
 };

@@ -359,7 +359,6 @@ export {
   liftAuthoredViewRange,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
-  projectAuthoredRange,
   configureAuthoredView,
   getAuthoredUpdateView,
   getAuthoredViewCommit,

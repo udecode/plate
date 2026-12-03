@@ -13,13 +13,13 @@ import {
   ElementApi,
   type Path,
   type Range,
+  SelectionApi,
 } from '../../../core';
 import {
   type CompiledEditorSchema,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
   type NativeAuthoredDocumentCapability,
-  projectAuthoredRange,
   type RuntimePluginReference,
 } from '../../../facade';
 import { BaseTablePlugin, type TableElement } from '../../../features/table';
@@ -468,9 +468,20 @@ const captureExportFromSnapshot = (
   }
   const projected: DocxComment[] = [];
   const diagnostics: DocxDiagnostic[] = [];
+  const locationMapForRoot =
+    comments.length > 0 && snapshot.stored !== snapshot.document && authored
+      ? authored.projectLocationMap(
+          snapshot.stored,
+          snapshot.document,
+          projection,
+          compiledSchema
+        )
+      : null;
 
   mapCommentRanges(comments, (range) =>
-    projectAuthoredRange(snapshot.stored, snapshot.document, range)
+    locationMapForRoot
+      ? locationMapForRoot(SelectionApi.root(range) ?? 'main').range(range)
+      : range
   ).forEach((comment, index) => {
     // Like deciding a suggestion in Word, a projection drops a comment when
     // none of the content it annotates survives.

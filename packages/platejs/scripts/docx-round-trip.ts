@@ -8623,9 +8623,94 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 63 columnWidths mismatch: accepted=${JSON.stringify(accWidths63)} proposed=${JSON.stringify(propWidths63)}`
       );
     }
+
+    // Case 64: Native mark-aware authored range projection keeps a comment
+    // anchored to its exact paragraph when an identical sibling block moves past it.
+    const moveEd64 = createEditor({
+      initialValue: [
+        {
+          children: [{ text: 'Shared clause.' }],
+          type: 'paragraph',
+        },
+        {
+          children: [{ text: 'Shared clause.' }],
+          type: 'paragraph',
+        },
+        {
+          children: [{ text: 'Anchor marker.' }],
+          type: 'paragraph',
+        },
+      ] as Value,
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'elena',
+    });
+
+    moveEd64.update((tx) => {
+      tx.authored.propose({ changeId: 'elena:move-1' });
+      tx.nodes.move({ at: [0], to: [2] });
+    });
+
+    const comment64: DocxComment = {
+      author: { name: 'Marcus Chen' },
+      body: [
+        { children: [{ text: 'Check this exact copy.' }], type: 'paragraph' },
+      ],
+      createdAt: '2026-12-03T11:05:00.000Z',
+      id: 'c-move-64',
+      target: {
+        range: {
+          anchor: { offset: 0, path: [1, 0] },
+          focus: { offset: 6, path: [1, 0] },
+        },
+      },
+    };
+    const exp64Acc = await exportDocx(moveEd64, {
+      comments: [comment64],
+      lossPolicy: 'reject',
+      projection: 'accepted',
+    });
+    const exp64Prop = await exportDocx(moveEd64, {
+      comments: [comment64],
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp64Acc.ok || !exp64Prop.ok) {
+      throw new Error(
+        `Case 64 move comment export failed: ${JSON.stringify([
+          exp64Acc.diagnostics,
+          exp64Prop.diagnostics,
+        ])}`
+      );
+    }
+    const imp64Acc = await importDocx(exp64Acc.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const imp64Prop = await importDocx(exp64Prop.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp64Acc.ok || !imp64Prop.ok) {
+      throw new Error('Case 64 re-import failed');
+    }
+    const accRange64 = imp64Acc.comments[0]?.target?.range;
+    const propRange64 = imp64Prop.comments[0]?.target?.range;
+
+    // Under accepted (move rejected), the stationary paragraph stays at index 1 (after the kept source at 0).
+    // Under proposed (move accepted), the stationary paragraph shifts to index 0 (before Anchor marker at 1 and moved copy at 2).
+    if (
+      JSON.stringify(accRange64?.anchor.path) !== JSON.stringify([1, 0]) ||
+      JSON.stringify(propRange64?.anchor.path) !== JSON.stringify([0, 0])
+    ) {
+      throw new Error(
+        `Case 64 comment range drifted across move: accepted=${JSON.stringify(accRange64)} proposed=${JSON.stringify(propRange64)}`
+      );
+    }
   }
 
-  return cases.length + 63;
+  return cases.length + 64;
 };
 
 const main = async () => {
