@@ -7,6 +7,7 @@ import {
   Code2,
   Columns2Icon,
   Columns3Icon,
+  CopyIcon,
   FileUpIcon,
   FilmIcon,
   FrameIcon,
@@ -27,6 +28,7 @@ import {
   SuperscriptIcon,
   Table,
   TableOfContentsIcon,
+  Trash2Icon,
 } from 'lucide-react';
 import {
   type Anchor,
@@ -68,6 +70,12 @@ import { BaseTablePlugin } from 'platejs/table';
 import { BaseTocPlugin } from 'platejs/toc';
 import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
 import * as React from 'react';
+
+import {
+  applyLeafFormat,
+  isLeafFormatActive,
+  type LeafFormat,
+} from '@/registry/lib/turn-into-block';
 
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
@@ -231,6 +239,41 @@ const upsertHeading = (
     ? heading.setLevel(level)
     : heading.upsert({ level }, { select: true });
 };
+
+const TURN_INTO_PREFIX = 'Turn into ';
+
+const turnIntoLeafItem = ({
+  format,
+  icon,
+  isInstalled,
+  keywords,
+  target,
+}: {
+  format: LeafFormat;
+  icon: React.ReactNode;
+  isInstalled: (editor: Editor) => boolean;
+  keywords: readonly string[];
+  target: string;
+}): Item => ({
+  icon,
+  isAvailable: (editor) =>
+    isInstalled(editor) && !isLeafFormatActive(editor, format),
+  keywords: ['convert', ...keywords],
+  label: `${TURN_INTO_PREFIX}${target}`,
+  onSelect: (editor, tx) =>
+    applyLeafFormat(tx, format, editor.plugin(BaseListPlugin).installed),
+});
+
+const turnIntoColumnsItem = (columns: 2 | 3): Item => ({
+  icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
+  isAvailable: (editor) =>
+    editor.plugin(BaseColumnGroupPlugin).installed &&
+    !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+  keywords: ['convert', `turn ${columns} col`, `turn ${columns} columns`],
+  label: `${TURN_INTO_PREFIX}${columns} columns`,
+  onSelect: (_editor, tx) =>
+    tx.plugin(BaseColumnGroupPlugin).toggle({ columns }),
+});
 
 const groups: Group[] = [
   {
@@ -479,6 +522,153 @@ const groups: Group[] = [
         label: 'Inline Equation',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
+      },
+    ],
+  },
+  {
+    group: 'Turn into',
+    items: [
+      turnIntoLeafItem({
+        format: 'text',
+        icon: <PilcrowIcon />,
+        isInstalled: (editor) => editor.plugin(BaseParagraphPlugin).installed,
+        keywords: ['turn text', 'turn paragraph', 'turn p'],
+        target: 'Text',
+      }),
+      turnIntoLeafItem({
+        format: 'heading-1',
+        icon: <Heading1Icon />,
+        isInstalled: (editor) => {
+          const heading = editor.plugin(BaseHeadingPlugin);
+
+          return heading.installed && heading.store.get().levels.includes(1);
+        },
+        keywords: ['turn h1', 'turn title'],
+        target: 'Heading 1',
+      }),
+      turnIntoLeafItem({
+        format: 'heading-2',
+        icon: <Heading2Icon />,
+        isInstalled: (editor) => {
+          const heading = editor.plugin(BaseHeadingPlugin);
+
+          return heading.installed && heading.store.get().levels.includes(2);
+        },
+        keywords: ['turn h2', 'turn subtitle'],
+        target: 'Heading 2',
+      }),
+      turnIntoLeafItem({
+        format: 'heading-3',
+        icon: <Heading3Icon />,
+        isInstalled: (editor) => {
+          const heading = editor.plugin(BaseHeadingPlugin);
+
+          return heading.installed && heading.store.get().levels.includes(3);
+        },
+        keywords: ['turn h3', 'turn subtitle'],
+        target: 'Heading 3',
+      }),
+      turnIntoLeafItem({
+        format: 'bulleted',
+        icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
+        isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
+        keywords: ['turn bullet', 'turn ul', 'turn unordered'],
+        target: 'Bulleted list',
+      }),
+      turnIntoLeafItem({
+        format: 'numbered',
+        icon: <ListOrdered />,
+        isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
+        keywords: ['turn numbered', 'turn ol', 'turn ordered'],
+        target: 'Numbered list',
+      }),
+      turnIntoLeafItem({
+        format: 'task',
+        icon: <Square />,
+        isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
+        keywords: ['turn todo', 'turn checklist', 'turn task'],
+        target: 'To-do list',
+      }),
+      {
+        icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseDetailsPlugin).installed &&
+          !editor.read.nodes.above({ type: BaseDetailsPlugin }),
+        keywords: ['convert', 'turn toggle', 'turn collapsible'],
+        label: `${TURN_INTO_PREFIX}Details`,
+        onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
+      },
+      {
+        icon: <Code2 />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseCodeBlockPlugin).installed &&
+          !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
+        keywords: ['convert', 'turn code', 'turn codeblock'],
+        label: `${TURN_INTO_PREFIX}Code Block`,
+        onSelect: (_editor, tx) => {
+          tx.plugin(BaseCodeBlockPlugin).toggle();
+        },
+      },
+      {
+        icon: <Quote />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseBlockquotePlugin).installed &&
+          !editor.read.nodes.above({ type: BaseBlockquotePlugin }),
+        keywords: ['convert', 'turn quote', 'turn blockquote'],
+        label: `${TURN_INTO_PREFIX}Blockquote`,
+        onSelect: (editor, tx) => {
+          const toggled = tx.plugin(BaseBlockquotePlugin).toggle();
+
+          if (toggled && editor.plugin(BaseListPlugin).installed) {
+            tx.plugin(BaseListPlugin).clear();
+          }
+
+          return toggled;
+        },
+      },
+      {
+        icon: <LightbulbIcon />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseCalloutPlugin).installed &&
+          !editor.read.nodes.above({ type: BaseCalloutPlugin }),
+        keywords: ['convert', 'turn callout', 'turn note'],
+        label: `${TURN_INTO_PREFIX}Callout`,
+        onSelect: (_editor, tx) => tx.plugin(BaseCalloutPlugin).toggle(),
+      },
+      turnIntoColumnsItem(2),
+      turnIntoColumnsItem(3),
+    ],
+  },
+  {
+    group: 'Actions',
+    items: [
+      {
+        icon: <CopyIcon />,
+        keywords: ['dup', 'clone', 'copy block'],
+        label: 'Duplicate',
+        onSelect: (_editor, tx) => {
+          const entry = tx.nodes.block();
+
+          if (!entry) return false;
+
+          tx.blocks.duplicate({ at: entry[1], select: true });
+
+          return true;
+        },
+      },
+      {
+        icon: <Trash2Icon />,
+        keywords: ['del', 'remove', 'trash'],
+        label: 'Delete',
+        onSelect: (_editor, tx) => {
+          const entry = tx.nodes.block();
+
+          if (!entry) return false;
+
+          tx.nodes.remove({ at: entry[1] });
+
+          return true;
+        },
       },
     ],
   },
@@ -823,6 +1013,10 @@ function SlashComboboxContentView({
               shortcut,
             } = item;
             const hasArgs = Boolean(args?.length);
+            const isTurnInto = label.startsWith(TURN_INTO_PREFIX);
+            const displayLabel = isTurnInto
+              ? label.slice(TURN_INTO_PREFIX.length)
+              : label;
 
             return (
               <InlineComboboxItem
@@ -853,7 +1047,20 @@ function SlashComboboxContentView({
                 {description ? (
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate">{label}</span>
+                      <span className="truncate">
+                        {isTurnInto ? (
+                          <span className="sr-only">{TURN_INTO_PREFIX}</span>
+                        ) : null}
+                        {displayLabel}
+                      </span>
+                      {isTurnInto && !group ? (
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground/80"
+                        >
+                          · Turn into
+                        </span>
+                      ) : null}
                       {args && args.length > 0 ? (
                         <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                           {args.map((arg) => arg.name).join(' · ')}
@@ -866,7 +1073,20 @@ function SlashComboboxContentView({
                   </div>
                 ) : (
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate">{label}</span>
+                    <span className="truncate">
+                      {isTurnInto ? (
+                        <span className="sr-only">{TURN_INTO_PREFIX}</span>
+                      ) : null}
+                      {displayLabel}
+                    </span>
+                    {isTurnInto && !group ? (
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground/80"
+                      >
+                        · Turn into
+                      </span>
+                    ) : null}
                     {args && args.length > 0 ? (
                       <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                         {args.map((arg) => arg.name).join(' · ')}

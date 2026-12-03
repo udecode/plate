@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-slash-turn-into-actions-elevation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-slash-turn-into-actions-elevation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add Turn into block conversions and Duplicate/Delete actions to Slash and CommandBar, and add dark-mode ring elevation to InlineComboboxContent",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-block",
+      "files": ["apps/www/src/registry/lib/turn-into-block.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-slash-turn-into-actions-elevation-7b9d4c21",
+      "kind": "behavior",
+      "summary": "Add keyboard-first `Turn into` block conversions (via shared `applyLeafFormat`) and `Duplicate`/`Delete` block actions to Slash and `EditorCommandBar`, and add `ring-1 ring-foreground/10` elevation to `InlineComboboxContent`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash", "command-bar", "inline-combobox", "turn-into-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-slash-turn-into-actions-elevation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -5372,7 +5372,8 @@
       "registryDependencies": [
         "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
-        "https://platejs.org/r/media-url-dialog.json"
+        "https://platejs.org/r/media-url-dialog.json",
+        "https://platejs.org/r/turn-into-block.json"
       ],
       "files": [
         {

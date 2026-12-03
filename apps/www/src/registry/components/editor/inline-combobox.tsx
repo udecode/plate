@@ -892,7 +892,7 @@ const InlineComboboxContent = ({
           ref={setListboxRef}
           aria-busy={loading || props['aria-busy'] || undefined}
           className={cn(
-            'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md',
+            'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md ring-1 ring-foreground/10',
             className
           )}
           data-loading={

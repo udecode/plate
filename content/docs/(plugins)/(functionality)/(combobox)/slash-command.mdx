@@ -162,7 +162,7 @@ const editor = createEditor({
 });
 ```
 
-<ComponentPreview name="context-chips-demo" caption="Type /Translate or /Review stamp in the document editor to open the parameterized argument popover, or press Cmd+Shift+K to open the command bar." />
+<ComponentPreview name="context-chips-demo" caption="Type /review or /summarize in the composer to open the parameterized argument popover, attach @ context chips, or press Cmd+K to open the command bar." />
 
 ## Usage
 
@@ -176,12 +176,14 @@ How to use slash commands:
 Available options include:
 - Text blocks (paragraphs, headings, blockquotes, dividers, callouts)
 - Lists (bulleted, numbered, to-do, details)
-- Media (images, video, audio, files)
+- Media (images, video, audio, files, embeds)
 - Advanced blocks (tables, code blocks, columns, equations, boards, table of contents)
 - Inline elements (dates, footnotes, inline equations)
+- Block conversions (`Turn into` text, headings, lists, details, code blocks, blockquotes, callouts, or columns in place)
+- Block actions (`Duplicate` or `Delete` the current block)
 
 <Callout type="info">
-  Use keywords to quickly find options. For example, type `/ul` for Bulleted list, `/h1` for Heading 1, `/hr` for Divider, `/toggle` for Details, or `/math` for Equation.
+  Use keywords to quickly find options. For example, type `/ul` for Bulleted list, `/h1` for Heading 1, `/hr` for Divider, `/toggle` for Details, `/math` for Equation, `/turn h2` to convert the current block to Heading 2, `/dup` to duplicate, or `/del` to delete.
 </Callout>
 
 ## API Reference

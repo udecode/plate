@@ -32,13 +32,21 @@ export const slashCommandValue: Value = (
     </hp>
     <hp>Available options include:</hp>
     <hp indent={1} listType="bulleted">
-      <htext>Headings: Heading 1, Heading 2, Heading 3</htext>
+      <htext>
+        Blocks: Headings, Lists, Details, Callout, Divider, Code Block, Table
+      </htext>
     </hp>
     <hp indent={1} listType="bulleted">
-      <htext>Lists: Bulleted list, Numbered list</htext>
+      <htext>
+        Media &amp; Inline: Image, Video, Audio, File, Embed, Date, Equation,
+        Footnote
+      </htext>
     </hp>
     <hp indent={1} listType="bulleted">
-      <htext>Inline Elements: Date</htext>
+      <htext>
+        Turn into &amp; Actions: type /turn h2 to convert a block in place, /dup
+        to duplicate, or /del to delete
+      </htext>
     </hp>
   </fragment>
 );

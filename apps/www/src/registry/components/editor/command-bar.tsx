@@ -571,7 +571,15 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate">{item.label}</span>
+                            {group === 'Turn into' &&
+                            item.label.startsWith('Turn into ') ? (
+                              <span className="truncate">
+                                <span className="sr-only">Turn into </span>
+                                {item.label.slice('Turn into '.length)}
+                              </span>
+                            ) : (
+                              <span className="truncate">{item.label}</span>
+                            )}
                             {item.arguments?.length ? (
                               <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                                 {item.arguments

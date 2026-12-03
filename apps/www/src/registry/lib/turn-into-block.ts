@@ -7,6 +7,7 @@ import {
   SelectionApi,
   type Element,
   type ListType,
+  type PluginTransaction,
 } from 'platejs';
 import type { Editor } from 'platejs/react';
 
@@ -99,6 +100,49 @@ const headingLevelOf = (format: LeafFormat) =>
     ? (Number(format.slice('heading-'.length)) as 1 | 2 | 3 | 4 | 5 | 6)
     : undefined;
 
+/** Applies a leaf block format inside an active transaction. */
+export const applyLeafFormat = (
+  tx: Omit<PluginTransaction, 'command' | 'dom' | 'history' | 'plugins'>,
+  format: LeafFormat,
+  listInstalled: boolean
+) => {
+  if (isListFormat(format)) {
+    const selection = tx.selection();
+
+    if (!selection) return false;
+
+    const root = SelectionApi.root(selection);
+    const [first, ...rest] = tx.nodes
+      .blocks({ mode: 'lowest' })
+      .map(([, path]) => path);
+
+    if (
+      first &&
+      !tx.blocks.reset({
+        at: SelectionApi.nodes([first, ...rest], {
+          mode: 'block',
+          ...(root ? { root } : {}),
+        }),
+        unset: ['level'],
+      })
+    ) {
+      return false;
+    }
+
+    return tx.plugin(BaseListPlugin).set({ type: format });
+  }
+
+  const level = headingLevelOf(format);
+  const applied =
+    level === undefined
+      ? tx.blocks.reset({ unset: ['level'] })
+      : tx.plugin(BaseHeadingPlugin).setLevel(level);
+
+  if (applied && listInstalled) tx.plugin(BaseListPlugin).clear();
+
+  return applied;
+};
+
 /**
  * Turn the selected leaf blocks into a format. `editor.can.command` asks
  * whether the editor admits it: a lock, the schema, read-only or Suggesting
@@ -111,41 +155,7 @@ export const turnIntoLeaf = defineCommand<
   build: ({ input: { format, listInstalled }, state }) => {
     let applied = false;
     const result = state.transaction((tx) => {
-      if (isListFormat(format)) {
-        const selection = tx.selection();
-
-        if (!selection) return;
-
-        const root = SelectionApi.root(selection);
-        const [first, ...rest] = tx.nodes
-          .blocks({ mode: 'lowest' })
-          .map(([, path]) => path);
-
-        if (
-          first &&
-          !tx.blocks.reset({
-            at: SelectionApi.nodes([first, ...rest], {
-              mode: 'block',
-              ...(root ? { root } : {}),
-            }),
-            unset: ['level'],
-          })
-        ) {
-          return;
-        }
-        applied = tx.plugin(BaseListPlugin).set({ type: format });
-
-        return;
-      }
-
-      const level = headingLevelOf(format);
-
-      applied =
-        level === undefined
-          ? tx.blocks.reset({ unset: ['level'] })
-          : tx.plugin(BaseHeadingPlugin).setLevel(level);
-
-      if (applied && listInstalled) tx.plugin(BaseListPlugin).clear();
+      applied = applyLeafFormat(tx, format, listInstalled);
     });
 
     return applied ? result : false;

@@ -542,6 +542,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-slash-turn-into-actions-elevation",
+      "href": "/registry/changelog/2026-12-03-slash-turn-into-actions-elevation.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add Turn into block conversions and Duplicate/Delete actions to Slash and CommandBar, and add dark-mode ring elevation to InlineComboboxContent",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["slash", "command-bar", "inline-combobox", "turn-into-block"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-table-io",
       "href": "/registry/changelog/2026-12-03-table-io.json",
       "status": "draft",

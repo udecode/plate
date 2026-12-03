@@ -1,5 +1,5 @@
 {
-  "generation": "2e8525d65f09c27289627c488d5fc84430a9d2bc8a2be19ba9b6e7db9a871f58",
+  "generation": "6d0e57f3731c689c44e97df6e6bccedde3971f3ef91d328b19d6bc59d620146c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5473,7 +5473,8 @@
           "registryDependencies": [
             "@plate/command-argument-popover",
             "@plate/inline-combobox",
-            "@plate/media-url-dialog"
+            "@plate/media-url-dialog",
+            "@plate/turn-into-block"
           ]
         },
         {
@@ -16948,7 +16949,8 @@
           "registryDependencies": [
             "@plate/command-argument-popover",
             "@plate/inline-combobox",
-            "@plate/media-url-dialog"
+            "@plate/media-url-dialog",
+            "@plate/turn-into-block"
           ]
         },
         {
