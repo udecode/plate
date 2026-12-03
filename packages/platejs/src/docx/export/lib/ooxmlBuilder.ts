@@ -1,11 +1,11 @@
 import { dequal } from 'dequal';
 import { nanoid } from 'nanoid';
-import type { PageSettings } from 'plitejs/pagination';
 
 import type {
   DocxBorder,
   DocxRunMarks,
 } from '../../../lib/plugin/DocxNodeMapping';
+import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { writeDocxPackage } from '../../internal/docxPackage';
 import {

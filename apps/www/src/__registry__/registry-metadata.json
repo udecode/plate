@@ -1,5 +1,5 @@
 {
-  "generation": "fba1a46f7fd7b71989ac39be4db0fb47988756fefd7fa211ccfa37976060b7fc",
+  "generation": "2e8525d65f09c27289627c488d5fc84430a9d2bc8a2be19ba9b6e7db9a871f58",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5959,7 +5959,6 @@
             "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/diff-colors",
             "button",
             "input"
           ]
@@ -5999,9 +5998,6 @@
           "dependencies": [
             "cn",
             "lucide-react"
-          ],
-          "registryDependencies": [
-            "@plate/diff-colors"
           ]
         },
         {
@@ -17438,7 +17434,6 @@
             "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/diff-colors",
             "button",
             "input"
           ]
@@ -17478,9 +17473,6 @@
           "dependencies": [
             "cn",
             "lucide-react"
-          ],
-          "registryDependencies": [
-            "@plate/diff-colors"
           ]
         },
         {

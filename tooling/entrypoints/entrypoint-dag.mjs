@@ -311,11 +311,7 @@ export const entrypointDags = {
         directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
       ),
       'docx-internal': headless(
-        privateDirectory(
-          'docx/internal',
-          ['authored', 'core'],
-          ['plitejs/pagination']
-        )
+        privateDirectory('docx/internal', ['authored', 'core', 'pagination'])
       ),
       'docx/export': headless(
         directory(
@@ -326,21 +322,24 @@ export const entrypointDags = {
             'comments',
             'core',
             'docx-internal',
+            'pagination',
             'standard/list',
             'table',
           ],
-          ['plitejs/pagination'],
+          [],
           {
             peerDependencies: ['katex'],
           }
         )
       ),
       'docx/import': headless(
-        directory(
-          'docx/import',
-          ['authored', 'comments', 'core', 'docx-internal'],
-          ['plitejs/pagination']
-        )
+        directory('docx/import', [
+          'authored',
+          'comments',
+          'core',
+          'docx-internal',
+          'pagination',
+        ])
       ),
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])

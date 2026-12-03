@@ -1,3 +1,4 @@
+import type { EditorDocumentValue } from '../../core';
 import {
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumns,
@@ -11,9 +12,7 @@ import {
   type PageSizePx,
   type PageStoryRoots,
   pageSettingsCodec,
-} from 'plitejs/pagination';
-
-import type { EditorDocumentValue } from '../../core';
+} from '../../pagination';
 import { xmlChildElements, xmlGetAttribute, type XmlElement } from './xmlTree';
 
 export const PX_TO_TWIPS = 15;

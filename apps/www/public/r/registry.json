@@ -5835,7 +5835,6 @@
         "cn"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/diff-colors.json",
         "button",
         "input"
       ],
@@ -5879,9 +5878,6 @@
       "description": "Static server renderer for Table I/O merge diff reports with summary pills and cell before-and-after previews.",
       "dependencies": [
         "cn"
-      ],
-      "registryDependencies": [
-        "https://platejs.org/r/diff-colors.json"
       ],
       "files": [
         {

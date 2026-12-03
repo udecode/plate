@@ -21,13 +21,13 @@
   "include": ["../src/docx/internal/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
-    },
-    {
       "path": "./authored.json"
     },
     {
       "path": "./core.json"
+    },
+    {
+      "path": "./pagination.json"
     }
   ]
 }

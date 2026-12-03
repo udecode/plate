@@ -1,5 +1,4 @@
 import { dequal } from 'dequal';
-import { PAGE_SETTINGS_FIELD_KEY, type PageSettings } from 'plitejs/pagination';
 
 import type { AuthoredProjectionDiagnostic } from '../../../authored';
 import {
@@ -40,6 +39,10 @@ import {
   projectPlateFormatDocument,
   withPlateFormatCompilation,
 } from '../../../lib/editor/withPlite';
+import {
+  PAGE_SETTINGS_FIELD_KEY,
+  type PageSettings,
+} from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
   docxLossyContent,

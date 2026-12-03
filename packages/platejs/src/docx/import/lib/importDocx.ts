@@ -1,5 +1,4 @@
 import { dequal } from 'dequal';
-import { PAGE_SETTINGS_FIELD_KEY } from 'plitejs/pagination';
 
 import { type AuthoredMark, projectAuthoredDocument } from '../../../authored';
 import {
@@ -57,6 +56,7 @@ import type {
   DocxRunMarks,
 } from '../../../lib/plugin';
 import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
+import { PAGE_SETTINGS_FIELD_KEY } from '../../../pagination';
 import { abortReason, throwIfDocxAborted } from '../../internal/abort';
 import { parseCssColorToHex } from '../../internal/colors';
 import {

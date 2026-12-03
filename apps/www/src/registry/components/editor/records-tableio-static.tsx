@@ -20,7 +20,7 @@ const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
 
 const ACTION_TONE: Record<TableMergeRowAction, string> = {
   conflict: 'bg-destructive/10 text-destructive',
-  create: 'bg-editor-insert/12 text-editor-insert',
+  create: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
   delete: 'bg-destructive/10 text-destructive',
   error: 'bg-destructive/10 text-destructive',
   skip: 'bg-muted text-muted-foreground',

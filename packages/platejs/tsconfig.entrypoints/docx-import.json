@@ -21,9 +21,6 @@
   "include": ["../src/docx/import/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
-    },
-    {
       "path": "./authored.json"
     },
     {
@@ -34,6 +31,9 @@
     },
     {
       "path": "./docx-internal.json"
+    },
+    {
+      "path": "./pagination.json"
     }
   ]
 }

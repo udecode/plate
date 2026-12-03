@@ -868,7 +868,7 @@ function ImportPanel({
                 role="status"
               >
                 {notice?.tone === 'success' ? (
-                  <CheckIcon className="size-3.5 shrink-0 text-editor-insert" />
+                  <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : notice || blocked ? (
                   <TriangleAlertIcon className="size-3.5 shrink-0" />
                 ) : null}
