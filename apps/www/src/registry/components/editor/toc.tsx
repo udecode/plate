@@ -31,9 +31,11 @@ const headingItemVariants = cva(
   }
 );
 
-const sameHeadingList = (
-  previous: ReadonlyArray<{ key: string; level: number; title: string }>,
-  next: ReadonlyArray<{ key: string; level: number; title: string }>
+const sameHeadingList = <
+  T extends { key: string; level: number; title: string },
+>(
+  previous: readonly T[],
+  next: readonly T[]
 ) =>
   previous === next ||
   (previous.length === next.length &&
