@@ -578,6 +578,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-suggestions-review-craft",
+      "href": "/registry/changelog/2026-12-03-suggestions-review-craft.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add Markup, Final and Original review views and undoable bulk decisions to suggestion review",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "suggestion-review-bar",
+        "discussion",
+        "floating-popover",
+        "suggestion-demo"
+      ],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-table-io",
       "href": "/registry/changelog/2026-12-03-table-io.json",
       "status": "draft",

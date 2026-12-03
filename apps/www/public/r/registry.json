@@ -5479,7 +5479,8 @@
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
-        "platejs"
+        "platejs",
+        "sonner"
       ],
       "registryDependencies": [
         "https://platejs.org/r/user-directory.json",

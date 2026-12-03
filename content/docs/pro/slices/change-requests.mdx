@@ -1,52 +1,77 @@
 ---
 title: Change Requests
-description: Import Word .docx tracked changes into live Plate review sessions and batch-decide proposals by author.
+description: Import and export Word .docx tracked changes with SHA-256 digests, triage locked blocks, and batch-decide proposals by author.
 ---
 
 <ComponentPreview
-  name="mobile-diff-demo"
-  height="560px"
-  caption="Step through the five tracked suggestions in the review bar, accept or reject changes, and use Reset to restore the initial change request."
+  name="suggestion-demo"
+  height="360px"
+  caption="Step through multi-author suggestions in the review bar, filter by author, switch between Markup, Final, and Original previews, or accept and undo in one click."
 />
 
 <ProSliceInfo name="change-requests" />
 
 ## What it solves
 
-- Imports `.docx` redlines in either direct mode, preserving native Word author marks, or propose mode against the live editor document.
-- Surfaces lossy-content diagnostics separately from general warnings so teams can reject or flag fidelity gaps before review starts.
-- Groups pending review items by author with per-author change and group counts for inbox views and reviewer dashboards.
-- Applies bulk accept or reject decisions for a single author or across every open proposal in one call.
-- Runs directly in your app runtime alongside Plate diff and authored review plugins, with file storage and permissions under your control.
+- Imports `.docx` redlines in either direct mode, preserving native Word author marks, or guarded propose mode against the live editor document (blocking read-only, preview, and unintended concurrent-pending overrides).
+- Exports live reviews back to `.docx` as native Word redlines (`review`) or clean (`accepted` / `proposed`) copies with optional zero-pending clean enforcement, separated lossy diagnostics, and deterministic WebCrypto SHA-256 digests.
+- Analyzes pending review items by author with per-author counts, stored `reason` notes, and `BaseLockPlugin` locked-block conflict detection.
+- Applies lock-safe and sync-permission-safe bulk or per-group accept and reject decisions with optional related-change resolution and propose-only self-withdrawal.
+- Runs directly in your app runtime alongside Plate diff, docx, lock, and authored review plugins, with file storage and permissions under your control.
 
 ## Quickstart
 
 ```ts
 import type { Editor } from 'platejs';
 import type { DocxImportOptions } from 'platejs/docx/import';
-import { importWordRedlines } from '@/lib/change-requests/change-request-intake';
-import { decideAuthorChangeRequest, summarizeChangeRequest } from '@/lib/change-requests/change-request-review';
+import {
+  exportWordRedlines,
+  importWordRedlines,
+} from '@/lib/change-requests/change-request-intake';
+import {
+  analyzeChangeRequest,
+  decideAuthorChangeRequest,
+} from '@/lib/change-requests/change-request-review';
 
 export async function reviewWordRedlines(
   editor: Editor,
   source: ArrayBuffer,
   plugins: DocxImportOptions['plugins']
 ) {
-  const result = await importWordRedlines({ editor, mode: 'propose', plugins, source });
-  if (!result.ok) return result;
-  const summary = summarizeChangeRequest(editor);
-  const firstAuthor = summary.authors[0]?.authorId;
-  if (firstAuthor) decideAuthorChangeRequest(editor, { action: 'accept', authorId: firstAuthor });
-  return summary;
+  const intake = await importWordRedlines({
+    editor,
+    mode: 'propose',
+    plugins,
+    source,
+  });
+  if (!intake.ok) return intake;
+
+  const analysis = analyzeChangeRequest(editor);
+  const firstAuthor = analysis.authors[0]?.authorId;
+
+  if (firstAuthor && analysis.lockedGroupIds.length === 0) {
+    decideAuthorChangeRequest(editor, {
+      action: 'accept',
+      authorId: firstAuthor,
+      includeRelated: true,
+    });
+  }
+
+  return exportWordRedlines({
+    allowPendingOnClean: false,
+    editor,
+    projection: 'accepted',
+  });
 }
 ```
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/change-requests` or `npx @platejs/cli sync @plate-pro/change-requests` also copies `@lib/change-requests/README.md` into your repository. That private reference documents every exported intake and review symbol, failure stage contracts, lossy diagnostic handling, and coding-agent integration notes.
+Running `npx shadcn@latest add @plate-pro/change-requests` or `npx @platejs/cli sync @plate-pro/change-requests` also copies `@lib/change-requests/README.md` into your repository. That private reference documents every exported intake, export, analysis, and decision symbol, guard and refusal contracts, lossy diagnostic handling, and coding-agent integration notes.
 
 ## Related
 
+- [Suggestions](/docs/suggestion)
 - [Diff & Merge](/docs/diff)
 - [Security Kernel](/docs/business/security-kernel)
 - [Pro Installation](/docs/pro/installation)

@@ -1,0 +1,26 @@
+---
+id: 2026-12-03-suggestions-review-craft
+date: 2026-12-03
+status: draft
+kind: behavior
+summary: 'Add Markup, Final and Original review views and undoable bulk decisions to suggestion review'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-suggestion-review-bar-views-undo","kind":"new","migrationNotes":["When you update a copied suggestion-review-bar.tsx, add the sonner dependency and mount one <Toaster /> in your app so the Undo toast shows."]} -->
+
+- **`suggestion-review-bar`**: Add a `Markup | Final | Original` view toggle that previews the document with every suggestion accepted or rejected and returns to the earlier Editing or Suggesting mode, hidden with `showViewToggle={false}`. Show an `Undo` toast through `sonner` after `Accept all` or `Reject all`. Name the filtered author on both bulk buttons, and turn off Prev/Next stepping while a preview hides the suggestions. When you update a copied `suggestion-review-bar.tsx`, add the `sonner` dependency and mount one `<Toaster />` in your app.
+
+<!-- entry: {"id":"2026-12-03-discussion-visible-suggestion-actions","kind":"fix","migrationNotes":[]} -->
+
+- **`discussion`**: Show the Accept and Reject buttons on an open suggestion card at all times instead of only on hover, and name inserted or deleted mentions, dates and equations in the card's summary line.
+
+<!-- entry: {"id":"2026-12-03-floating-popover-viewport-padding","kind":"fix","migrationNotes":[]} -->
+
+- **`floating-popover`**: Keep an 8px gap between a popover and the viewport edge when no `boundary` is given.
+
+<!-- entry: {"id":"2026-12-03-suggestion-demo-two-authors","kind":"behavior","migrationNotes":[]} -->
+
+- **`suggestion-demo`**: Seed suggestions from two authors, so the demo shows per-author colors and the review bar's author filter.

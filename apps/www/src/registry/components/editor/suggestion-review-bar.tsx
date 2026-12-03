@@ -29,11 +29,13 @@ import {
   type Editor,
   type EditorRootAreas,
   useEditor,
+  useEditorHistory,
   useEditorRootAreas,
   useEditorSelector,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -312,6 +314,55 @@ const outcomeMessageOf = (
   }
 };
 
+const REVIEW_VIEWS = [
+  { label: 'Markup', title: 'Show suggestions inline', value: 'markup' },
+  {
+    label: 'Final',
+    title: 'Preview with every suggestion accepted',
+    value: 'final',
+  },
+  {
+    label: 'Original',
+    title: 'Preview with every suggestion rejected',
+    value: 'original',
+  },
+] as const;
+
+type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
+
+function ReviewViewToggle({
+  onChange,
+  value,
+}: {
+  onChange: (value: ReviewView) => void;
+  value: ReviewView;
+}) {
+  return (
+    <div
+      aria-label="Review view"
+      className="flex items-center rounded-md border bg-muted/60 p-0.5"
+      data-slot="suggestion-review-view"
+      role="group"
+    >
+      {REVIEW_VIEWS.map((option) => (
+        <Button
+          key={option.value}
+          aria-pressed={value === option.value}
+          className="h-6 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
+          data-state={value === option.value ? 'active' : 'inactive'}
+          onClick={() => onChange(option.value)}
+          size="xs"
+          title={option.title}
+          type="button"
+          variant="ghost"
+        >
+          {option.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function AuthorOption({ authorId }: { authorId: string }) {
   const user = useUser(authorId);
 
@@ -336,14 +387,18 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
  * Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion
  * groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`),
  * Accept/Reject and advance (`Mod+Shift+Y` / `Mod+Shift+U` and `Mod+Alt+Y/N`),
- * author filtering, related-change resolution, and bulk decisions.
+ * author filtering, related-change resolution, undoable bulk decisions, and a
+ * `Markup | Final | Original` view toggle.
  */
 export function SuggestionReviewBar({
   className,
   scrollMargin = 72,
+  showViewToggle = true,
 }: {
   className?: string;
   scrollMargin?: number;
+  /** Show the `Markup | Final | Original` view toggle. */
+  showViewToggle?: boolean;
 }) {
   const editor = useEditor();
 
@@ -359,6 +414,7 @@ export function SuggestionReviewBar({
       className={className}
       editor={editor}
       scrollMargin={scrollMargin}
+      showViewToggle={showViewToggle}
     />
   );
 }
@@ -367,14 +423,18 @@ function SuggestionReviewBarContent({
   className,
   editor,
   scrollMargin,
+  showViewToggle,
 }: {
   className?: string;
   editor: Editor;
   scrollMargin: number;
+  showViewToggle: boolean;
 }) {
   const areas = useEditorRootAreas(editor);
+  const { undo } = useEditorHistory();
   const barRef = React.useRef<HTMLDivElement | null>(null);
   const cancelScrollRef = React.useRef<(() => void) | null>(null);
+  const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
 
   const readOnly = useEditorSelector(
     (current) => current.read.view.isReadOnly(),
@@ -385,6 +445,26 @@ function SuggestionReviewBarContent({
     { dependsOn: 'authored' }
   );
   const isPreview = 'preview' in view;
+  const intent = 'intent' in view ? view.intent : null;
+  const reviewView: ReviewView = !isPreview
+    ? 'markup'
+    : view.preview === 'proposed'
+      ? 'final'
+      : 'original';
+
+  React.useEffect(() => {
+    if (intent) lastIntentRef.current = intent;
+  }, [intent]);
+
+  const setReviewView = (next: ReviewView) => {
+    editor
+      .plugin(AuthoredPlugin)
+      .api.setView(
+        next === 'markup'
+          ? { intent: lastIntentRef.current }
+          : { preview: next === 'final' ? 'proposed' : 'accepted' }
+      );
+  };
 
   const allGroups = useAuthoredGroups();
   const authors = React.useMemo(
@@ -401,6 +481,8 @@ function SuggestionReviewBarContent({
 
   const authorFilter =
     selectedAuthor && authors.includes(selectedAuthor) ? selectedAuthor : null;
+  const filterUser = useUser(authorFilter);
+  const filterName = authorFilter ? (filterUser?.name ?? authorFilter) : null;
 
   const groups = React.useMemo(
     () =>
@@ -501,7 +583,8 @@ function SuggestionReviewBarContent({
 
   const step = React.useCallback(
     (direction: -1 | 1) => {
-      if (groups.length === 0) return;
+      // Preview hides review marks, so there is nothing on screen to step to.
+      if (groups.length === 0 || isPreview) return;
       const nextIndex =
         activeIndex < 0
           ? direction > 0
@@ -518,7 +601,7 @@ function SuggestionReviewBarContent({
       setActiveId(next.id);
       scrollToGroup(next.id);
     },
-    [activeIndex, effectiveIndex, groups, scrollToGroup, setActiveId]
+    [activeIndex, effectiveIndex, groups, isPreview, scrollToGroup, setActiveId]
   );
 
   const decideGroup = React.useCallback(
@@ -688,6 +771,16 @@ function SuggestionReviewBarContent({
         setOutcomeState(null);
         setLastIndex(0);
         setActiveId(null);
+        if (result.status === 'applied') {
+          const count = groups.length;
+
+          toast(
+            `${action === 'accept' ? 'Accepted' : 'Rejected'} ${count} suggestion${
+              count === 1 ? '' : 's'
+            }${filterName ? ` by ${filterName}` : ''}`,
+            { action: { label: 'Undo', onClick: undo } }
+          );
+        }
         return;
       }
 
@@ -699,7 +792,15 @@ function SuggestionReviewBarContent({
         scope: 'all',
       });
     },
-    [authorFilter, canDecideAll, editor, groups.length, setActiveId]
+    [
+      authorFilter,
+      canDecideAll,
+      editor,
+      filterName,
+      groups.length,
+      setActiveId,
+      undo,
+    ]
   );
 
   React.useEffect(() => {
@@ -732,12 +833,10 @@ function SuggestionReviewBarContent({
         if (isIgnoredKeyTarget(target, editorHost)) return;
       }
 
-      if (isPrev) {
+      if (isPrev || isNext) {
+        if (isPreview) return;
         event.preventDefault();
-        step(-1);
-      } else if (isNext) {
-        event.preventDefault();
-        step(1);
+        step(isPrev ? -1 : 1);
       } else if (isAccept && canAccept && (inBar || activeIndex >= 0)) {
         event.preventDefault();
         decideGroup('accept');
@@ -760,6 +859,7 @@ function SuggestionReviewBarContent({
     decideGroup,
     editor,
     groups.length,
+    isPreview,
     step,
   ]);
 
@@ -787,10 +887,14 @@ function SuggestionReviewBarContent({
       <div className="flex items-center gap-1">
         <Button
           aria-label="Previous suggestion (Shift+F7)"
-          disabled={groups.length === 0}
+          disabled={groups.length === 0 || isPreview}
           onClick={() => step(-1)}
           size="xs"
-          title="Previous suggestion (Shift+F7 / Mod+Alt+[)"
+          title={
+            isPreview
+              ? 'Switch to Markup to step through suggestions'
+              : 'Previous suggestion (Shift+F7 / Mod+Alt+[)'
+          }
           type="button"
           variant="outline"
         >
@@ -807,10 +911,14 @@ function SuggestionReviewBarContent({
         </span>
         <Button
           aria-label="Next suggestion (F7)"
-          disabled={groups.length === 0}
+          disabled={groups.length === 0 || isPreview}
           onClick={() => step(1)}
           size="xs"
-          title="Next suggestion (F7 / Mod+Alt+])"
+          title={
+            isPreview
+              ? 'Switch to Markup to step through suggestions'
+              : 'Next suggestion (F7 / Mod+Alt+])'
+          }
           type="button"
           variant="outline"
         >
@@ -831,7 +939,7 @@ function SuggestionReviewBarContent({
               · {summary.reason}
             </span>
           )}
-          {isPreview && (
+          {isPreview && !showViewToggle && (
             <span className="shrink-0 text-amber-600 dark:text-amber-400">
               · Preview mode
             </span>
@@ -839,10 +947,14 @@ function SuggestionReviewBarContent({
         </div>
       )}
 
+      {showViewToggle && (
+        <ReviewViewToggle onChange={setReviewView} value={reviewView} />
+      )}
+
       {authors.length > 1 && (
         <NativeSelect
           aria-label="Filter suggestions by author"
-          className="h-7 text-xs"
+          className="h-7 py-0 text-xs"
           onChange={(event) => {
             const next = event.target.value || null;
 
@@ -851,6 +963,7 @@ function SuggestionReviewBarContent({
             setOutcomeState(null);
             setActiveId(null);
           }}
+          size="sm"
           value={authorFilter ?? ''}
         >
           <NativeSelectOption value="">
@@ -890,25 +1003,41 @@ function SuggestionReviewBarContent({
         {groups.length > 1 && (
           <>
             <Button
-              aria-label="Accept all suggestions"
+              aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
               disabled={!canDecideAll}
               onClick={() => decideAll('accept')}
               size="xs"
+              title={
+                filterName
+                  ? `Accept every suggestion by ${filterName}`
+                  : 'Accept every suggestion'
+              }
               type="button"
               variant="ghost"
             >
               <CheckCheckIcon className="size-3.5" />
               Accept all
+              {filterName && (
+                <span className="max-w-24 truncate">by {filterName}</span>
+              )}
             </Button>
             <Button
-              aria-label="Reject all suggestions"
+              aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
               disabled={!canDecideAll}
               onClick={() => decideAll('reject')}
               size="xs"
+              title={
+                filterName
+                  ? `Reject every suggestion by ${filterName}`
+                  : 'Reject every suggestion'
+              }
               type="button"
               variant="ghost"
             >
               Reject all
+              {filterName && (
+                <span className="max-w-24 truncate">by {filterName}</span>
+              )}
             </Button>
           </>
         )}

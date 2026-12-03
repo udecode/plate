@@ -170,7 +170,7 @@ const { activeId, setActiveId } = useActiveAuthored();
 
 `useAuthoredGroups(query?)` returns pending review cards in document order as `read.groups` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `editor.plugin(AuthoredPlugin).read.groupOf(card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `read.changes({ group: card.id })`, or the changes and parts a review card shows with `read.groupDetails(card.id, { limit })`.
 
-For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, plus an author filter and bulk accept/reject), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
+For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, an author filter, a `Markup` / `Final` / `Original` preview switcher, and undoable bulk accept/reject), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
 
 In the current view, clicking a marked element activates the first card its `data-editor-authored-groups` attribute names. Clicking unmarked editor content clears it. In Safari with an input method such as WeType, a tap gets no click of its own, so its press activates or clears instead. A drag clears the active card when the card under the pointer changes from the one where the drag started, or when the pointer leaves the editor. Unmounting the view, switching it to another intent or preview, or deciding the card also clears stale active state. Use `setActiveId` when a custom card or control needs to activate a card directly.
 
@@ -192,10 +192,10 @@ The demo starts with a proposed table row. Open the table's discussion button to
 
 <ComponentPreview name="suggestion-table-demo" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
 
-Whole rows, whole columns, whole tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Suggesting holds one pending row, column, or format suggestion per table at a time and refuses these edits up front:
+Whole rows, whole columns, whole tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Independent row insertions and deletions coexist in one table alongside compatible column or formatting suggestions so every accept or reject order stays rectangular. Suggesting refuses these edits up front:
 
-- a second pending row, column, or format suggestion on a table that already holds one, including a second suggested column on a resized table
-- moving a row, adding or removing a single cell, merging or splitting cells, or changing rows or columns in a table with merged cells
+- a second distinct pending column structural change, or a conflicting column-width change, on a table that already holds one
+- moving a row, adding or removing a single cell, merging or splitting cells, changing columns in a merged table, or changing rows that cross an active `rowSpan` boundary
 - adding, deleting, wrapping, or unwrapping a block or outer table that holds a table
 - pasting a table into a cell, or pasting over a selection across cells
 - an undo or a redo that crosses another author's waiting row or column change, or that changes a table after another edit or decision while a pending mark waits or the replayed step held one
@@ -360,4 +360,4 @@ The copied registry kit configures `AuthoredReactPlugin` with content-root style
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/change-requests`](/docs/pro/slices/change-requests) for Word `.docx` tracked-change intake and multi-author change-request review helpers, plus [`@plate-pro/floating-discussion`](/docs/pro/slices/floating-discussion) for margin suggestion cards. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for revision-pinned approval gates and immutable audit logs. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/change-requests`](/docs/pro/slices/change-requests) for guarded Word `.docx` tracked-change import/export with SHA-256 digests and lock/sync-safe multi-author review helpers, plus [`@plate-pro/floating-discussion`](/docs/pro/slices/floating-discussion) for margin suggestion cards. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for revision-pinned approval gates and immutable audit logs. See [Pricing](/pricing).

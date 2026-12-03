@@ -1,5 +1,6 @@
 'use client';
 
+import { createEditorView } from 'platejs';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
@@ -19,6 +20,7 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 
 const demoUsers = {
   alice: { id: 'alice', name: 'Alice' },
+  bob: { id: 'bob', name: 'Bob' },
 };
 
 export default function SuggestionDemo() {
@@ -52,7 +54,7 @@ export default function SuggestionDemo() {
         at: { offset: 7, path: [0, 0] },
       });
     });
-    current.update((tx) => {
+    createEditorView(current, { authorId: 'bob' }).update((tx) => {
       tx.history.skip();
       tx.authored.propose({
         changeId: 'removed-phrase',

@@ -831,7 +831,7 @@ export function FloatingPopoverContent({
         boundary: boundary ?? undefined,
         crossAxis: false,
         limiter: limitShift(),
-        padding: boundary ? 8 : 0,
+        padding: 8,
       }),
       flip(boundary ? { boundary } : undefined),
       size({

@@ -1,5 +1,5 @@
 {
-  "generation": "c5677901b61cb7862497b501c52eba8fb1c2cd205f63cd30ab46120adef00e9a",
+  "generation": "df379dae6eda346c8be55c7fb77a70c76a57bf9ea8e8c201f5e06c6c56e8c314",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5579,7 +5579,8 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "sonner"
           ],
           "registryDependencies": [
             "@plate/user-directory",
@@ -17064,7 +17065,8 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "sonner"
           ],
           "registryDependencies": [
             "@plate/user-directory",

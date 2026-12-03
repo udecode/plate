@@ -9,14 +9,18 @@ import {
 } from 'lucide-react';
 import {
   createEditorView,
+  type Descendant,
+  type Element as EditorElementNode,
   ElementApi,
   type NamedRootKey,
   type NodeKey,
   type Path,
   PathApi,
+  PLUGINS,
   type Point,
   type Range,
   RangeApi,
+  TextApi,
 } from 'platejs';
 import type {
   AuthoredChange,
@@ -650,14 +654,34 @@ function DiscussionCard({
   );
 }
 
-const readContentText = (value: unknown): string => {
-  if (!value || typeof value !== 'object') return '';
-  const node = value as { children?: unknown; text?: unknown };
+const nonEmptyString = (value: unknown) =>
+  typeof value === 'string' && value ? value : null;
 
-  if (typeof node.text === 'string') return node.text;
-  if (!Array.isArray(node.children)) return '';
+// Voids hold their readable text in a property, not in their empty children.
+const voidText = (node: EditorElementNode) => {
+  switch (node.type) {
+    case PLUGINS.date: {
+      return nonEmptyString(node.value);
+    }
+    case PLUGINS.equation:
+    case PLUGINS.inlineEquation: {
+      return nonEmptyString(node.latex);
+    }
+    case PLUGINS.mention: {
+      const name = nonEmptyString(node.label) ?? nonEmptyString(node.ref);
 
-  return node.children.map(readContentText).join('');
+      return name ? `@${name}` : null;
+    }
+    default: {
+      return null;
+    }
+  }
+};
+
+const readContentText = (node: Descendant): string => {
+  if (TextApi.isText(node)) return node.text;
+
+  return voidText(node) ?? node.children.map(readContentText).join('');
 };
 
 const contentText = (
@@ -1066,7 +1090,7 @@ function SuggestionDiscussionCard({
 
   return (
     <article
-      className="relative flex flex-col focus-within:[&>header>.editor-suggestion-actions]:pointer-events-auto focus-within:[&>header>.editor-suggestion-actions]:opacity-100 hover:[&>header>.editor-suggestion-actions]:pointer-events-auto hover:[&>header>.editor-suggestion-actions]:opacity-100"
+      className="relative flex flex-col"
       data-suggestion-review={group.id}
     >
       <header className="relative flex items-center">
@@ -1080,23 +1104,25 @@ function SuggestionDiscussionCard({
         <span className="text-xs leading-none text-muted-foreground/80">
           {formatCommentDate(createdAt)}
         </span>
-        <span className="editor-suggestion-actions pointer-events-none absolute end-0 top-0 flex gap-2 opacity-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+        <span className="editor-suggestion-actions absolute end-0 top-0 flex gap-1">
           <Button
             aria-label="Accept suggestion"
-            className="size-6 p-1 text-muted-foreground"
+            className="size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
             data-ink-passthrough=""
             disabled={!canAccept}
             onClick={() => decide('accept')}
+            title="Accept suggestion"
             variant="ghost"
           >
             <CheckIcon className="size-4" />
           </Button>
           <Button
             aria-label="Reject suggestion"
-            className="size-6 p-1 text-muted-foreground"
+            className="size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             data-ink-passthrough=""
             disabled={!canReject}
             onClick={() => decide('reject')}
+            title="Reject suggestion"
             variant="ghost"
           >
             <XIcon className="size-4" />
