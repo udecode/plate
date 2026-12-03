@@ -205,6 +205,26 @@ const menuShowsMatch = (root: HTMLElement) => {
   );
 };
 
+/**
+ * Presses the form's first enabled submit button. With `report`, the parent
+ * renders the just-typed text before the click.
+ */
+const submitPromptForm = (editor: Editor, report?: () => void) => {
+  const form = editor.api.dom.root()?.closest('form');
+
+  if (!form) return;
+  if (report) flushSync(report);
+
+  const send = Array.from(form.elements).find(
+    (control): control is HTMLButtonElement | HTMLInputElement =>
+      (control instanceof HTMLButtonElement ||
+        control instanceof HTMLInputElement) &&
+      control.type === 'submit'
+  );
+
+  if (send && !send.disabled) send.click();
+};
+
 type PromptEditorCallbacks = {
   commands: readonly PromptCommand[];
   findChipItem: (ref: string) => PromptEditorItem | undefined;
@@ -272,23 +292,13 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
   ],
   shortcuts: {
     send: {
-      keys: 'alt?+ctrl?+meta?+enter',
+      keys: 'enter',
       handler: () => {
         const root = editor.api.dom.root();
-        const form = root?.closest('form');
 
-        if (!root || menuShowsMatch(root) || !form) return;
+        if (!root || menuShowsMatch(root)) return;
 
-        flushSync(store.get().report);
-
-        const send = Array.from(form.elements).find(
-          (control): control is HTMLButtonElement | HTMLInputElement =>
-            (control instanceof HTMLButtonElement ||
-              control instanceof HTMLInputElement) &&
-            control.type === 'submit'
-        );
-
-        if (send && !send.disabled) send.click();
+        submitPromptForm(editor, store.get().report);
       },
     },
   },
@@ -1057,10 +1067,15 @@ export function PromptEditor({
   /** Called with the files of a paste or a drop, which never enter the text. */
   onFiles?: (files: File[]) => void;
   /**
-   * Runs after the `@` / `/` menus and Enter send shortcuts (`Enter`,
-   * `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call
-   * `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`;
-   * guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`.
+   * Runs after the `@` / `/` menus and the plain `Enter` send, which never
+   * reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp`
+   * or `Backspace`; guard IME events with
+   * `event.nativeEvent.isComposing || event.keyCode === 229`.
+   *
+   * `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's
+   * `value` holds the just-typed text, unless the `@` / `/` menu shows a match.
+   * Call `event.preventDefault()` to claim one (for example to steer a running
+   * reply); otherwise the form submits once, like a plain `Enter`.
    */
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   /**
@@ -1166,6 +1181,9 @@ export function PromptEditor({
     if (value !== undefined) renderAgain();
   };
   const reportRef = React.useRef(report);
+  // A modified Enter renders the parent with flushSync, then calls the
+  // onKeyDown of that render, whose closure holds the just-typed text.
+  const onKeyDownRef = React.useRef(onKeyDown);
 
   React.useImperativeHandle(
     ref,
@@ -1175,6 +1193,7 @@ export function PromptEditor({
 
   React.useLayoutEffect(() => {
     reportRef.current = report;
+    onKeyDownRef.current = onKeyDown;
   });
 
   React.useLayoutEffect(() => {
@@ -1301,15 +1320,54 @@ export function PromptEditor({
 
             return true;
           }}
-          onKeyDown={
-            onKeyDown
-              ? (event) => {
-                  onKeyDown(event);
+          onKeyDown={(event) => {
+            const isComposing =
+              // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends the IME confirmation Enter after compositionend with only this code.
+              event.nativeEvent.isComposing || event.keyCode === 229;
+            const isModifiedEnter =
+              !disabled &&
+              !editor.read.view.isReadOnly() &&
+              !isComposing &&
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              (event.ctrlKey || event.metaKey || event.altKey);
 
-                  return event.isDefaultPrevented() || undefined;
-                }
-              : undefined
-          }
+            if (!isModifiedEnter) {
+              if (!onKeyDown) return undefined;
+
+              onKeyDown(event);
+
+              return event.isDefaultPrevented() || undefined;
+            }
+
+            const root = editor.api.dom.root();
+
+            if (root && menuShowsMatch(root)) {
+              event.preventDefault();
+              event.stopPropagation();
+
+              return true;
+            }
+
+            editor.api.react.settleInput();
+            flushSync(prompt.store.get().report);
+            onKeyDownRef.current?.(event);
+
+            if (
+              event.isDefaultPrevented() ||
+              event.nativeEvent.defaultPrevented
+            ) {
+              event.stopPropagation();
+
+              return true;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            submitPromptForm(editor);
+
+            return true;
+          }}
           onPaste={(event) => {
             if (!disabled) {
               onPaste?.(event);

@@ -812,7 +812,9 @@
         "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/mention.json",
-        "https://platejs.org/r/plate-ui.json"
+        "https://platejs.org/r/plate-ui.json",
+        "button",
+        "input-group"
       ],
       "files": [
         {
@@ -824,6 +826,11 @@
           "path": "src/registry/components/editor/prompt-message.ts",
           "type": "registry:component",
           "target": "@components/editor/prompt-message.ts"
+        },
+        {
+          "path": "src/registry/components/editor/prompt-queue.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-queue.tsx"
         }
       ],
       "meta": {
@@ -7585,6 +7592,10 @@
       "files": [
         {
           "path": "src/registry/examples/prompt-editor-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/prompt-editor-value.ts",
           "type": "registry:example"
         }
       ],

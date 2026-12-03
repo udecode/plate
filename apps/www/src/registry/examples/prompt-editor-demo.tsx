@@ -1,16 +1,8 @@
 'use client';
 
 import { Chat, useChat } from '@ai-sdk/react';
-import {
-  type ChatTransport,
-  convertFileListToFileUIParts,
-  convertToModelMessages,
-  simulateReadableStream,
-  type UIMessage,
-  type UIMessageChunk,
-  type UserContent,
-} from 'ai';
-import { ArrowUpIcon, FileTextIcon, PlusIcon, XIcon } from 'lucide-react';
+import { convertFileListToFileUIParts, type UIMessage } from 'ai';
+import { FileTextIcon, PlusIcon, XIcon } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -19,102 +11,88 @@ import {
   InputGroupButton,
 } from '@/components/ui/input-group';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
+import {
+  type PromptQuote,
+  appendPromptQuote,
+  formatQuotedPrompt,
+  parseQuotedPrompt,
+  PromptComposerActions,
+  PromptQueueRail,
+  PromptQuoteChips,
+  PromptQuoteEmbed,
+  PromptQuoteReplyButton,
+  PromptSelectionQuotePopover,
+  usePromptQueue,
+} from '@/registry/components/editor/prompt-queue';
+import {
+  createPromptDemoTransport,
+  formatFilePartData,
+  PROMPT_INITIAL_MESSAGES,
+  PROMPT_MENTION_ITEMS,
+  type PromptDemoModelParts,
+} from '@/registry/examples/values/prompt-editor-value';
 
 const LARGE_PASTE_CHARS = 2000;
 const LARGE_PASTE_LINES = 20;
 
-const mentionItems = [
-  { description: 'docs/spec.md', label: 'Spec', ref: 'docs/spec.md' },
-  {
-    description: 'docs/changelog.md',
-    label: 'Changelog',
-    ref: 'docs/changelog.md',
-  },
-];
-
-const reply: UIMessageChunk[] = [
-  { type: 'start' },
-  { id: 'reply', type: 'text-start' },
-  { delta: 'Message ', id: 'reply', type: 'text-delta' },
-  { delta: 'received. ', id: 'reply', type: 'text-delta' },
-  { delta: 'This ', id: 'reply', type: 'text-delta' },
-  { delta: 'reply ', id: 'reply', type: 'text-delta' },
-  { delta: 'streams ', id: 'reply', type: 'text-delta' },
-  { delta: 'locally.', id: 'reply', type: 'text-delta' },
-  { id: 'reply', type: 'text-end' },
-  { type: 'finish' },
-];
-
-type ModelParts = Exclude<UserContent, string>;
-
-const formatFilePartData = (
-  data: Extract<ModelParts[number], { type: 'file' }>['data']
-) => {
-  if (typeof data === 'string') return data;
-  if (data instanceof URL) return data.href;
-  if (typeof data === 'object' && data !== null && 'url' in data) {
-    if (typeof data.url === 'string') return data.url;
-    if (data.url instanceof URL) return data.url.href;
-  }
-
-  return null;
-};
-
-const createLocalTransport = (
-  onModelParts: (id: string, parts: ModelParts) => void
-): ChatTransport<UIMessage> => ({
-  reconnectToStream: () => Promise.resolve(null),
-  sendMessages: async ({ messages }) => {
-    const sent = messages.at(-1);
-    const modelMessages = await convertToModelMessages(messages);
-    const model = modelMessages.at(-1);
-
-    if (sent && model?.role === 'user' && Array.isArray(model.content)) {
-      onModelParts(sent.id, model.content);
-    }
-
-    return simulateReadableStream({ chunkDelayInMs: 250, chunks: reply });
-  },
-});
-
 export default function PromptEditorDemo() {
   const [text, setText] = React.useState('');
-  const [files, setFiles] = React.useState<Array<{ file: File; id: string }>>(
-    []
-  );
-  const [modelParts, setModelParts] = React.useState<
-    Record<string, ModelParts>
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [quotes, setQuotes] = React.useState<readonly PromptQuote[]>([]);
+  const [modelParts, setParts] = React.useState<
+    Record<string, PromptDemoModelParts>
   >({});
   const [chat] = React.useState(
     () =>
-      new Chat({
-        transport: createLocalTransport((id, parts) =>
-          setModelParts((current) => ({ ...current, [id]: parts }))
+      new Chat<UIMessage>({
+        messages: PROMPT_INITIAL_MESSAGES,
+        transport: createPromptDemoTransport((id, parts) =>
+          setParts((current) => ({ ...current, [id]: parts }))
         ),
       })
   );
-  const { messages, sendMessage, status } = useChat({ chat });
+  const { messages, sendMessage, status, stop } = useChat({ chat });
   const inputRef = React.useRef<HTMLInputElement>(null);
   const editorRef = React.useRef<{ focus: () => void }>(null);
-  const [sending, setSending] = React.useState(false);
-  const canSend = text.trim().length > 0 && !sending;
+  const listRef = React.useRef<HTMLOListElement>(null);
+  const focus = () => editorRef.current?.focus();
 
-  const addFiles = (added: File[]) => {
-    setFiles((current) => [
-      ...current,
-      ...added.map((file) => ({ file, id: crypto.randomUUID() })),
-    ]);
+  const queue = usePromptQueue({
+    draft: { files, quotes, text },
+    status,
+    onLoad: (draft) => {
+      setText(draft?.text ?? '');
+      setQuotes(draft?.quotes ?? []);
+      setFiles([...(draft?.files ?? [])]);
+      focus();
+    },
+    onSend: async (item, steer) => {
+      if (steer) await stop();
+
+      const attached = new DataTransfer();
+
+      for (const file of item.files ?? []) attached.items.add(file);
+      void sendMessage({
+        files: await convertFileListToFileUIParts(attached.files),
+        text: formatQuotedPrompt(item.quotes ?? [], item.text),
+      });
+    },
+  });
+
+  const addFiles = (added: File[]) => setFiles((cur) => [...cur, ...added]);
+  const addQuote = (quote: Omit<PromptQuote, 'id'>) => {
+    setQuotes((cur) => appendPromptQuote(cur, quote, crypto.randomUUID()));
+    focus();
   };
 
   const handlePaste: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
-    if (event.clipboardData.files.length > 0) return;
-    if (event.clipboardData.getData('application/x-slate-fragment')) return;
-
     const pasted = event.clipboardData.getData('text/plain');
 
     if (
-      pasted.length < LARGE_PASTE_CHARS &&
-      pasted.split('\n').length < LARGE_PASTE_LINES
+      (pasted.length < LARGE_PASTE_CHARS &&
+        pasted.split('\n').length < LARGE_PASTE_LINES) ||
+      event.clipboardData.files.length > 0 ||
+      event.clipboardData.getData('application/x-slate-fragment')
     ) {
       return;
     }
@@ -125,76 +103,85 @@ export default function PromptEditorDemo() {
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6">
-      <ol className="flex flex-col gap-3 text-sm" data-slot="chat-messages">
-        {messages.map((message) => (
-          <li
-            key={message.id}
-            className="flex flex-col gap-1.5 rounded-md border p-3"
-            data-role={message.role}
-            data-slot="chat-message"
-          >
-            {message.role === 'user' ? (
-              modelParts[message.id]?.map((part, index) => {
-                if (part.type === 'text') {
+      <ol
+        ref={listRef}
+        className="flex flex-col gap-3 text-sm"
+        data-slot="chat-messages"
+      >
+        {messages.map((message) => {
+          const reply = message.parts
+            .map((part) => (part.type === 'text' ? part.text : ''))
+            .join('');
+
+          return (
+            <li
+              key={message.id}
+              className="group/quote-source relative flex flex-col gap-1.5 rounded-md border p-3"
+              data-role={message.role}
+              data-slot="chat-message"
+            >
+              {message.role === 'user' ? (
+                modelParts[message.id]?.map((part, index) => {
+                  if (part.type === 'text') {
+                    const parsed = parseQuotedPrompt(part.text);
+
+                    return (
+                      // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
+                      <div key={index}>
+                        <PromptQuoteEmbed quotes={parsed.quotes} />
+                        <p
+                          className="whitespace-pre-wrap"
+                          data-slot="model-part"
+                          data-type="text"
+                        >
+                          {parsed.text}
+                        </p>
+                      </div>
+                    );
+                  }
+                  if (part.type !== 'file') return null;
+
                   return (
-                    <p
+                    <div
                       // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
                       key={index}
-                      className="whitespace-pre-wrap"
+                      className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground"
+                      data-filename={part.filename}
                       data-slot="model-part"
-                      data-type="text"
+                      data-type="file"
                     >
-                      {part.text}
-                    </p>
+                      <FileTextIcon className="size-4 shrink-0" />
+                      <span className="shrink-0">{part.filename}</span>
+                      <span className="truncate" data-slot="model-part-data">
+                        {formatFilePartData(part.data)}
+                      </span>
+                    </div>
                   );
-                }
-                if (part.type !== 'file') return null;
-
-                return (
-                  <div
-                    // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
-                    key={index}
-                    className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground"
-                    data-filename={part.filename}
-                    data-media-type={part.mediaType}
-                    data-slot="model-part"
-                    data-type="file"
+                })
+              ) : (
+                <>
+                  <p
+                    className="pe-6 whitespace-pre-wrap"
+                    data-assistant-quote-source={message.id}
                   >
-                    <FileTextIcon className="size-4 shrink-0" />
-                    <span className="shrink-0">{part.filename}</span>
-                    <span className="truncate" data-slot="model-part-data">
-                      {formatFilePartData(part.data)}
-                    </span>
-                  </div>
-                );
-              })
-            ) : (
-              <p className="whitespace-pre-wrap">
-                {message.parts.map((part) =>
-                  part.type === 'text' ? part.text : null
-                )}
-              </p>
-            )}
-          </li>
-        ))}
+                    {reply}
+                  </p>
+                  {!(queue.busy && message.id === messages.at(-1)?.id) && (
+                    <PromptQuoteReplyButton
+                      className="absolute top-2 right-2"
+                      text={reply}
+                      onQuote={addQuote}
+                    />
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
       </ol>
-      <form
-        data-status={status}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canSend) return;
-
-          const attached = new DataTransfer();
-
-          for (const { file } of files) attached.items.add(file);
-          setText('');
-          setFiles([]);
-          setSending(true);
-          void convertFileListToFileUIParts(attached.files)
-            .then((parts) => sendMessage({ files: parts, text }))
-            .finally(() => setSending(false));
-        }}
-      >
+      <PromptSelectionQuotePopover containerRef={listRef} onQuote={addQuote} />
+      <form data-status={status} onSubmit={queue.onSubmit}>
+        <PromptQueueRail {...queue.railProps} className="mb-2" />
         <input
           ref={inputRef}
           className="sr-only"
@@ -207,11 +194,19 @@ export default function PromptEditorDemo() {
           }}
         />
         <InputGroup>
-          {files.length > 0 && (
+          {(files.length > 0 || quotes.length > 0) && (
             <InputGroupAddon align="block-start" className="flex-wrap">
-              {files.map(({ file, id }) => (
+              <PromptQuoteChips
+                quotes={quotes}
+                onRemove={(quote) => {
+                  setQuotes(quotes.filter((q) => q !== quote));
+                  focus();
+                }}
+              />
+              {files.map((file, index) => (
                 <span
-                  key={id}
+                  // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Attachment chips hold no state, and two files can share a name.
+                  key={`${index}-${file.name}`}
                   className="flex items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs text-foreground"
                   data-filename={file.name}
                   data-slot="attachment"
@@ -222,10 +217,8 @@ export default function PromptEditorDemo() {
                     aria-label={`Remove ${file.name}`}
                     size="icon-xs"
                     onClick={() => {
-                      setFiles((current) =>
-                        current.filter((item) => item.id !== id)
-                      );
-                      editorRef.current?.focus();
+                      setFiles(files.filter((f) => f !== file));
+                      focus();
                     }}
                   >
                     <XIcon />
@@ -237,13 +230,14 @@ export default function PromptEditorDemo() {
           <PromptEditor
             ref={editorRef}
             aria-label="Message"
+            className="p-3"
+            items={PROMPT_MENTION_ITEMS}
+            placeholder="Ask the agent to change your code..."
             value={text}
             onChange={setText}
-            items={mentionItems}
-            placeholder="Ask the agent to change your code..."
             onFiles={addFiles}
+            onKeyDown={queue.onKeyDown}
             onPaste={handlePaste}
-            className="p-3"
           />
           <InputGroupAddon align="block-end">
             <InputGroupButton
@@ -255,16 +249,7 @@ export default function PromptEditorDemo() {
             >
               <PlusIcon />
             </InputGroupButton>
-            <InputGroupButton
-              aria-label="Send"
-              className="ml-auto rounded-full"
-              disabled={!canSend}
-              size="icon-sm"
-              type="submit"
-              variant="default"
-            >
-              <ArrowUpIcon />
-            </InputGroupButton>
+            <PromptComposerActions queue={queue} onStop={() => void stop()} />
           </InputGroupAddon>
         </InputGroup>
       </form>

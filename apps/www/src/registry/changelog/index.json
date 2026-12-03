@@ -520,6 +520,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-prompt-editor-queue-steer-quote",
+      "href": "/registry/changelog/2026-12-03-prompt-editor-queue-steer-quote.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Queue & Steer rail, Quote-to-Composer chips, and overridable Cmd/Alt+Enter shortcuts to PromptEditor and AgentChat",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor", "agent-chat", "prompt-editor-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-dataviz",
       "href": "/registry/changelog/2026-12-03-records-dataviz.json",
       "status": "draft",

@@ -5,20 +5,20 @@ import {
   type FileUIPart,
   type UIMessage,
   DefaultChatTransport,
+  generateId,
   getToolName,
   isToolUIPart,
   lastAssistantMessageIsCompleteWithToolCalls,
 } from 'ai';
 import { cn } from 'cn';
 import {
-  ArrowUpIcon,
   CheckIcon,
   FileTextIcon,
   Loader2Icon,
   MessageSquareTextIcon,
+  QuoteIcon,
   RotateCcwIcon,
   SparklesIcon,
-  SquareIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -27,6 +27,7 @@ import {
   type Value,
   ElementApi,
   NodeApi,
+  PathApi,
   RangeApi,
   SelectionApi,
   TextApi,
@@ -45,11 +46,7 @@ import { useCreateEditor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-} from '@/components/ui/input-group';
+import { InputGroup, InputGroupAddon } from '@/components/ui/input-group';
 import {
   aiVisibilityFilter,
   getAIConfig,
@@ -75,9 +72,22 @@ import {
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
+  type PromptQuote,
+  appendPromptQuote,
   formatPromptMention,
+  formatQuotedPrompt,
   parsePromptMessage,
+  parseQuotedPrompt,
 } from '@/registry/components/editor/prompt-message';
+import {
+  PromptComposerActions,
+  PromptQueueRail,
+  PromptQuoteChips,
+  PromptQuoteEmbed,
+  PromptQuoteReplyButton,
+  PromptSelectionQuotePopover,
+  usePromptQueue,
+} from '@/registry/components/editor/prompt-queue';
 import { aiUser } from '@/registry/components/editor/use-chat';
 
 import { EditorStatic } from './editor-static';
@@ -416,10 +426,12 @@ function UserText({ text }: { text: string }) {
 function AgentMessage({
   markdownEditor,
   message,
+  onQuote,
   streaming = false,
 }: {
   markdownEditor: ReturnType<typeof useCreateEditor>;
   message: UIMessage;
+  onQuote: (quote: Omit<PromptQuote, 'id'>) => void;
   streaming?: boolean;
 }) {
   const editor = useEditor();
@@ -484,6 +496,7 @@ function AgentMessage({
           : []
       )
       .join('');
+    const quoted = parseQuotedPrompt(text);
     const images = message.parts.filter(
       (part): part is FileUIPart =>
         part.type === 'file' &&
@@ -511,7 +524,8 @@ function AgentMessage({
                   ))}
                 </div>
               )}
-              <UserText text={text} />
+              <PromptQuoteEmbed quotes={quoted.quotes} />
+              <UserText text={quoted.text} />
             </BubbleContent>
           </Bubble>
         </MessageContent>
@@ -527,7 +541,12 @@ function AgentMessage({
 
           if (part.type === 'text') {
             return part.text.trim() ? (
-              <Bubble key={key} variant="ghost">
+              <Bubble
+                key={key}
+                className="group/quote-source"
+                data-assistant-quote-source={message.id}
+                variant="ghost"
+              >
                 <BubbleContent>
                   <AgentMarkdown
                     editor={markdownEditor}
@@ -535,6 +554,14 @@ function AgentMessage({
                     streaming={streaming}
                   />
                 </BubbleContent>
+                {!streaming && (
+                  <PromptQuoteReplyButton
+                    className="absolute top-0 right-1 -translate-y-1/2 rounded-full border bg-background shadow-xs"
+                    data-slot="agent-chat-quote-reply"
+                    text={part.text}
+                    onQuote={onQuote}
+                  />
+                )}
               </Bubble>
             ) : null;
           }
@@ -771,6 +798,11 @@ function AgentChatSession({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const [input, setInput] = React.useState('');
+  const [quotes, setQuotes] = React.useState<readonly PromptQuote[]>([]);
+  // Counts New chat presses, so a steer that resolves after one sends nothing.
+  const chatSessionRef = React.useRef(0);
+  const editorRef = React.useRef<{ focus: () => void }>(null);
+  const messagesRef = React.useRef<HTMLDivElement>(null);
   const [inkNotice, setInkNotice] = React.useState<string | null>(null);
   const handledInkRequestIdRef = React.useRef<number | null>(null);
   const previousSentMarksRef = React.useRef<Map<string, Set<string>>>(
@@ -1112,23 +1144,95 @@ function AgentChatSession({
 
       if (!preview && blockIds.length === 0) return null;
 
+      const selectedParts: string[] = [];
+      let lastBlockIndex: number | undefined;
+
+      for (const [node, path] of currentEditor.read.nodes.entries({
+        at: selection,
+        match: TextApi.isText,
+      })) {
+        if (!TextApi.isText(node) || !isAIVisiblePath(currentEditor, path)) {
+          continue;
+        }
+
+        const from = PathApi.equals(path, start.path) ? start.offset : 0;
+        const to = PathApi.equals(path, end.path)
+          ? end.offset
+          : node.text.length;
+
+        if (lastBlockIndex !== undefined && lastBlockIndex !== path[0]) {
+          selectedParts.push('\n');
+        }
+        lastBlockIndex = path[0];
+        selectedParts.push(node.text.slice(from, to));
+      }
+
+      const firstBlock = children[startIndex];
+
       return {
         blockCount: Math.max(blockIds.length, textParts.length > 0 ? 1 : 0),
         firstBlockId: blockIds[0] ?? null,
+        label:
+          firstBlock && ElementApi.isElement(firstBlock)
+            ? formatBlockDescription(firstBlock, startIndex)
+            : 'Selection',
         preview:
           preview ||
           `${blockIds.length} selected block${blockIds.length === 1 ? '' : 's'}`,
+        selectedText: selectedParts
+          .join('')
+          .replaceAll(/\s+/g, ' ')
+          .trim()
+          .slice(0, 400),
       };
     },
     {
       equalityFn: (left, right) =>
         left?.firstBlockId === right?.firstBlockId &&
         left?.blockCount === right?.blockCount &&
-        left?.preview === right?.preview,
+        left?.label === right?.label &&
+        left?.preview === right?.preview &&
+        left?.selectedText === right?.selectedText,
     }
   );
   const busy = chat.status === 'submitted' || chat.status === 'streaming';
-  const canSend = input.trim().length > 0 && !busy;
+  const focusComposer = () => editorRef.current?.focus();
+  const promptQueue = usePromptQueue({
+    draft: { quotes, text: input },
+    status: chat.status,
+    onLoad: (draft) => {
+      setInput(draft?.text ?? '');
+      setQuotes(draft?.quotes ?? []);
+      focusComposer();
+    },
+    onSend: async (item, steer) => {
+      const session = chatSessionRef.current;
+
+      if (steer) {
+        stoppedRef.current = true;
+        toolAbortRef.current?.abort();
+        await chat.stop();
+      }
+      // A New chat during the stop drops the steered message.
+      if (unmountedRef.current || session !== chatSessionRef.current) return;
+
+      resetToolAbort();
+      void chat.sendMessage({
+        parts: [
+          {
+            text: formatQuotedPrompt(item.quotes ?? [], item.text),
+            type: 'text',
+          },
+        ],
+        role: 'user',
+      });
+    },
+  });
+
+  const addQuote = (quote: Omit<PromptQuote, 'id'>) => {
+    setQuotes((current) => appendPromptQuote(current, quote, generateId()));
+    focusComposer();
+  };
   const canClear =
     chat.messages.length > 0 || Boolean(chat.error) || Boolean(inkNotice);
 
@@ -1142,6 +1246,9 @@ function AgentChatSession({
     previousSentMarksRef.current.clear();
     setInkNotice(null);
     setInput('');
+    setQuotes([]);
+    promptQueue.reset();
+    chatSessionRef.current += 1;
   };
 
   const sendInkRequest = React.useEffectEvent(
@@ -1422,7 +1529,7 @@ function AgentChatSession({
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
         <MessageScroller className="min-h-0 grow">
           <MessageScrollerViewport aria-label="Agent messages">
-            <MessageScrollerContent className="gap-4 p-3">
+            <MessageScrollerContent ref={messagesRef} className="gap-4 p-3">
               {chat.messages.length === 0 && (
                 <div className="flex grow flex-col items-center justify-center gap-1 px-6 text-center text-sm text-muted-foreground">
                   <p className="font-medium text-foreground">
@@ -1444,6 +1551,7 @@ function AgentChatSession({
                   <AgentMessage
                     markdownEditor={markdownEditor}
                     message={message}
+                    onQuote={addQuote}
                     streaming={
                       chat.status === 'streaming' &&
                       index === chat.messages.length - 1
@@ -1464,6 +1572,10 @@ function AgentChatSession({
           <MessageScrollerButton />
         </MessageScroller>
       </MessageScrollerProvider>
+      <PromptSelectionQuotePopover
+        containerRef={messagesRef}
+        onQuote={addQuote}
+      />
 
       {inkNotice && (
         <div
@@ -1505,19 +1617,8 @@ function AgentChatSession({
         </div>
       )}
 
-      <form
-        className="border-t p-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canSend) return;
-
-          const text = input;
-
-          setInput('');
-          resetToolAbort();
-          void chat.sendMessage({ text });
-        }}
-      >
+      <form className="border-t p-3" onSubmit={promptQueue.onSubmit}>
+        <PromptQueueRail {...promptQueue.railProps} className="mb-2" />
         {(activeSelection || activeCommentId) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {activeSelection &&
@@ -1560,6 +1661,29 @@ function AgentChatSession({
                   <span className="truncate">{activeSelection.preview}</span>
                 </span>
               ))}
+            {activeSelection?.selectedText && (
+              <Button
+                className="h-6 gap-1.5 rounded-md px-2 text-xs text-muted-foreground"
+                data-slot="agent-chat-quote-selection"
+                onClick={() =>
+                  addQuote({
+                    ...(activeSelection.firstBlockId
+                      ? { blockId: activeSelection.firstBlockId }
+                      : {}),
+                    label: activeSelection.label,
+                    source: 'document',
+                    text: activeSelection.selectedText,
+                  })
+                }
+                size="xs"
+                title="Quote the selected text"
+                type="button"
+                variant="secondary"
+              >
+                <QuoteIcon className="size-3 shrink-0" />
+                Quote
+              </Button>
+            )}
             {activeCommentId && (
               <Button
                 className="h-6 max-w-full gap-1.5 rounded-md px-2 text-xs text-muted-foreground"
@@ -1595,42 +1719,43 @@ function AgentChatSession({
           </div>
         )}
         <InputGroup>
+          {quotes.length > 0 && (
+            <InputGroupAddon align="block-start">
+              <PromptQuoteChips
+                quotes={quotes}
+                onRemove={(quote) => {
+                  setQuotes((current) =>
+                    current.filter((item) => item.id !== quote.id)
+                  );
+                  focusComposer();
+                }}
+              />
+            </InputGroupAddon>
+          )}
           <PromptEditor
+            ref={editorRef}
             aria-label="Message the document agent"
             className="max-h-40 overflow-y-auto p-3 text-sm"
             items={mentionItems}
-            placeholder="Ask the agent to review or edit..."
+            placeholder={
+              busy
+                ? 'Queue a follow-up, or ⌘↵ to steer...'
+                : 'Ask the agent to review or edit...'
+            }
             value={input}
             onChange={setInput}
+            onKeyDown={promptQueue.onKeyDown}
           />
           <InputGroupAddon align="block-end">
-            {busy ? (
-              <InputGroupButton
-                aria-label="Stop"
-                className="ml-auto rounded-full"
-                onClick={() => {
-                  stoppedRef.current = true;
-                  toolAbortRef.current?.abort();
-                  clearChatPresence();
-                  void chat.stop();
-                }}
-                size="icon-sm"
-                variant="outline"
-              >
-                <SquareIcon />
-              </InputGroupButton>
-            ) : (
-              <InputGroupButton
-                aria-label="Send"
-                className="ml-auto rounded-full"
-                disabled={!canSend}
-                size="icon-sm"
-                type="submit"
-                variant="default"
-              >
-                <ArrowUpIcon />
-              </InputGroupButton>
-            )}
+            <PromptComposerActions
+              queue={promptQueue}
+              onStop={() => {
+                stoppedRef.current = true;
+                toolAbortRef.current?.abort();
+                clearChatPresence();
+                void chat.stop();
+              }}
+            />
           </InputGroupAddon>
         </InputGroup>
       </form>

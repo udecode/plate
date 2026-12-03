@@ -21,7 +21,8 @@
       "name": "prompt-editor",
       "files": [
         "apps/www/src/registry/components/editor/prompt-editor.tsx",
-        "apps/www/src/registry/components/editor/prompt-message.ts"
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -34,7 +35,10 @@
     },
     {
       "name": "prompt-editor-demo",
-      "files": ["apps/www/src/registry/examples/prompt-editor-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/prompt-editor-demo.tsx",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

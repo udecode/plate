@@ -238,6 +238,10 @@ export const examples: Registry['items'] = [
       'A chat form whose message field holds @ chips and sends through the AI SDK.',
     files: [
       { path: 'examples/prompt-editor-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/prompt-editor-value.ts',
+        type: 'registry:example',
+      },
     ],
     meta: {
       docs: [

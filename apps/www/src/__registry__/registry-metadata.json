@@ -1,5 +1,5 @@
 {
-  "generation": "36b7217026ae604e66ffda2f6ee7360d14ed62fa72b48f7dd340f787bcf381f9",
+  "generation": "d1022424156ba43fcc8c0d3f7dff6a714a909d0d72717645305cf2acbb55703e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -828,6 +828,11 @@
               "path": "components/editor/prompt-message.ts",
               "type": "registry:component",
               "target": "@components/editor/prompt-message.ts"
+            },
+            {
+              "path": "components/editor/prompt-queue.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-queue.tsx"
             }
           ],
           "meta": {
@@ -854,7 +859,9 @@
             "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/mention",
-            "@plate/plate-ui"
+            "@plate/plate-ui",
+            "button",
+            "input-group"
           ]
         },
         {
@@ -7680,6 +7687,10 @@
             {
               "path": "examples/prompt-editor-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/prompt-editor-value.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -12426,6 +12437,11 @@
               "path": "components/editor/prompt-message.ts",
               "type": "registry:component",
               "target": "@components/editor/prompt-message.ts"
+            },
+            {
+              "path": "components/editor/prompt-queue.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-queue.tsx"
             }
           ],
           "meta": {
@@ -12452,7 +12468,9 @@
             "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/mention",
-            "@plate/plate-ui"
+            "@plate/plate-ui",
+            "button",
+            "input-group"
           ]
         },
         {
@@ -19275,6 +19293,10 @@
           "files": [
             {
               "path": "examples/prompt-editor-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/prompt-editor-value.ts",
               "type": "registry:example"
             }
           ],

@@ -51,6 +51,91 @@ export function formatPromptMention({
   return `<mention ref="${safeRef}">${safeLabel}</mention>`;
 }
 
+/** A quoted excerpt that a prompt sends ahead of its typed text. */
+export type PromptQuote = Readonly<{
+  blockId?: string;
+  id: string;
+  label: string;
+  source: 'assistant' | 'document';
+  text: string;
+}>;
+
+const QUOTE_LINE =
+  /^<quote source="(assistant|document)" label="([^"<>\r\n]*)"(?: block="([^"<>\r\n]+)")?>([^<>\r\n]*)<\/quote>$/;
+
+const escapeQuoteAttribute = (text: string) =>
+  escapeMentionText(normalizeMentionField(text)).replaceAll('"', '&quot;');
+
+/** Appends a quote unless the list already holds the same source and text. */
+export function appendPromptQuote(
+  current: readonly PromptQuote[],
+  quote: Omit<PromptQuote, 'id'>,
+  id: string
+): readonly PromptQuote[] {
+  return current.some(
+    (item) => item.source === quote.source && item.text === quote.text
+  )
+    ? current
+    : [...current, { ...quote, id }];
+}
+
+/**
+ * Puts each quote on its own `<quote source="…" label="…">text</quote>` line
+ * ahead of the text. Returns the text unchanged when there are no quotes.
+ */
+export function formatQuotedPrompt(
+  quotes: readonly PromptQuote[],
+  text: string
+) {
+  if (quotes.length === 0) return text;
+
+  const tags = quotes.map((quote) => {
+    const block = quote.blockId
+      ? ` block="${escapeQuoteAttribute(quote.blockId)}"`
+      : '';
+    const body = escapeMentionText(normalizeMentionField(quote.text));
+
+    return `<quote source="${quote.source}" label="${escapeQuoteAttribute(quote.label)}"${block}>${body}</quote>`;
+  });
+
+  return text ? `${tags.join('\n')}\n${text}` : tags.join('\n');
+}
+
+/**
+ * Splits the leading `<quote>` lines of a message from the text after them.
+ * Safe to import from Server Components and route handlers.
+ */
+export function parseQuotedPrompt(message: string): {
+  quotes: PromptQuote[];
+  text: string;
+} {
+  const quotes: PromptQuote[] = [];
+  let start = 0;
+
+  while (message.startsWith('<quote ', start)) {
+    const lineEnd = message.indexOf('\n', start);
+    const end = lineEnd === -1 ? message.length : lineEnd;
+    const match = QUOTE_LINE.exec(message.slice(start, end));
+
+    if (!match) break;
+
+    const [, source, label, blockId, text] = match;
+
+    quotes.push({
+      ...(blockId ? { blockId: unescapeMentionText(blockId) } : {}),
+      id: `quote-${quotes.length}`,
+      label: unescapeMentionText(label),
+      source: source === 'document' ? 'document' : 'assistant',
+      text: unescapeMentionText(text),
+    });
+    start = lineEnd === -1 ? message.length : lineEnd + 1;
+  }
+
+  return quotes.length === 0
+    ? { quotes, text: message }
+    : { quotes, text: message.slice(start) };
+}
+
 /**
  * Splits a prompt message into raw text parts and unescaped mention parts.
  * Safe to import from Server Components and route handlers.

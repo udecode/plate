@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-prompt-editor-queue-steer-quote",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-prompt-editor-queue-steer-quote.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Queue & Steer rail, Quote-to-Composer chips, and overridable Cmd/Alt+Enter shortcuts to PromptEditor and AgentChat",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor-demo",
+      "files": [
+        "apps/www/src/registry/examples/prompt-editor-demo.tsx",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-prompt-editor-queue-steer-rail-quote-7610b2d6",
+      "kind": "new",
+      "summary": "Add Queue & Steer rail, Quote-to-Composer chips, and overridable Cmd/Alt+Enter shortcuts to PromptEditor and AgentChat",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor", "agent-chat", "prompt-editor-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-prompt-editor-queue-steer-quote",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

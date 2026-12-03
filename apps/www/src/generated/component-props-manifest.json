@@ -2831,6 +2831,47 @@
     ],
     "prompt-editor": [
       {
+        "name": "PromptComposerActions",
+        "props": [
+          {
+            "name": "onStop",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "queue",
+            "required": true,
+            "type": "{ busy: boolean; cancelEdit: () => void; editingId: string | null; hasDraft: boolean; pause: () => void; sending: boolean; steerDraft: ()..."
+          },
+          {
+            "name": "canSend",
+            "required": false,
+            "type": "boolean",
+            "description": "Whether Send is enabled while idle. Defaults to a non-empty draft."
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "composer-editing-banner",
+              "composer-steer",
+              "prompt-composer-actions"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "The composer's trailing buttons for `usePromptQueue`: Save while editing a queued message, Steer, Stop and Queue while a reply runs, Send otherwise."
+      },
+      {
         "name": "PromptEditor",
         "props": [
           {
@@ -2921,7 +2962,7 @@
             "name": "onKeyDown",
             "required": false,
             "type": "React.KeyboardEventHandler<HTMLDivElement>",
-            "description": "Runs after the `@` / `/` menus and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`."
+            "description": "Runs after the `@` / `/` menus and the plain `Enter` send, which never reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`. `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's `value` holds the just-typed text, unless the `@` / `/` menu shows a match. Call `event.preventDefault()` to claim one (for example to steer a running reply); otherwise the form submits once, like a plain `Enter`."
           },
           {
             "name": "onPaste",
@@ -2967,6 +3008,195 @@
           }
         ],
         "description": "A message field for a chat form: a text area that also holds expandable `@` context chips and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
+      },
+      {
+        "name": "PromptQueueRail",
+        "props": [
+          {
+            "name": "items",
+            "required": true,
+            "type": "readonly QueuedPrompt[]"
+          },
+          {
+            "name": "onCancelEdit",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onEdit",
+            "required": true,
+            "type": "(item: QueuedPrompt) => void"
+          },
+          {
+            "name": "onRemove",
+            "required": true,
+            "type": "(item: QueuedPrompt) => void"
+          },
+          {
+            "name": "onSteer",
+            "required": true,
+            "type": "(item: QueuedPrompt) => void"
+          },
+          {
+            "name": "busy",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "Whether a reply is running, which turns Send now into Steer now."
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "editingId",
+            "required": false,
+            "type": "string | null",
+            "default": "null",
+            "description": "The queued message the composer is editing."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-queue-cancel-edit",
+              "prompt-queue-edit",
+              "prompt-queue-item",
+              "prompt-queue-rail",
+              "prompt-queue-remove",
+              "prompt-queue-steer",
+              "prompt-queue-toggle"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "The messages queued behind a running reply, each with Steer, Edit and Remove. Renders nothing while the queue is empty."
+      },
+      {
+        "name": "PromptQuoteChips",
+        "props": [
+          {
+            "name": "onRemove",
+            "required": true,
+            "type": "(quote: PromptQuote) => void"
+          },
+          {
+            "name": "quotes",
+            "required": true,
+            "type": "readonly PromptQuote[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-quote-source"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-quote-chip",
+              "prompt-quote-chips"
+            ]
+          }
+        ],
+        "description": "The quotes a draft carries, as removable chips above the message field."
+      },
+      {
+        "name": "PromptQuoteEmbed",
+        "props": [
+          {
+            "name": "quotes",
+            "required": true,
+            "type": "readonly PromptQuote[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-quote-source"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-quote-embed"
+            ]
+          }
+        ],
+        "description": "The quotes of a sent message, shown above its text."
+      },
+      {
+        "name": "PromptQuoteReplyButton",
+        "props": [
+          {
+            "name": "onQuote",
+            "required": true,
+            "type": "(quote: Omit<PromptQuote, 'id'>) => void"
+          },
+          {
+            "name": "text",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "label",
+            "required": false,
+            "type": "string",
+            "default": "'Assistant reply'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-quote-reply"
+            ]
+          }
+        ],
+        "description": "A one-click Quote for a finished reply. It shows while a `group/quote-source` ancestor is hovered or focused, and always on touch.",
+        "extends": [
+          "Omit<React.ComponentProps<typeof Button>, 'onClick'>"
+        ]
+      },
+      {
+        "name": "PromptSelectionQuotePopover",
+        "props": [
+          {
+            "name": "containerRef",
+            "required": true,
+            "type": "React.RefObject<HTMLElement | null>"
+          },
+          {
+            "name": "onQuote",
+            "required": true,
+            "type": "(quote: Omit<PromptQuote, 'id'>) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "quote-selection-button"
+            ]
+          }
+        ],
+        "description": "A floating Quote button over text selected inside a `[data-assistant-quote-source]` element of `containerRef`."
       }
     ],
     "records": [

@@ -1,21 +1,21 @@
 ---
 title: Prompt Editor
-description: Build chat message inputs with inline @ mention chips that send on Enter.
+description: Build chat message inputs with inline @ mention chips, Queue & Steer while streaming, and Quote-to-Composer chips.
 docs:
   - route: /docs/components/prompt-editor
   - route: /docs/mention
     title: Mention
 ---
 
-<ComponentPreview name="prompt-editor-demo" caption="Type @ to insert a context chip and press Enter to submit the serialized prompt message." />
+<ComponentPreview name="prompt-editor-demo" caption="Type @ to insert a context chip, select text from an assistant reply to quote it, queue follow-ups with Enter while streaming, edit with Alt+Up, or steer immediately with Cmd+Enter." />
 
-`PromptEditor` is the message field of a chat form, in place of a text area. Typing @ opens a menu of the app's `items`, and a picked item becomes a chip. Enter presses the form's Send button. The message is a string, the typed text with each chip written as a `<mention>` tag.
+`PromptEditor` is the message field of a chat form, in place of a text area. Typing `@` opens a menu of the app's `items`, and a picked item becomes a chip. Plain `Enter` presses the form's Send button, while `Cmd+Enter` (`Ctrl+Enter` / `Meta+Enter`) and `Alt+Enter` can be intercepted in `onKeyDown` for actions like steering a streaming reply. The message is a string with each chip written as a `<mention>` tag and optional leading `<quote>` tags for quoted context.
 
 ## Installation
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, and the `mention` and `inline-combobox` items it imports.
+The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, the Queue & Steer and Quote-to-Composer primitives in `prompt-queue.tsx`, and the `mention` and `inline-combobox` items it imports.
 
 ## Usage
 
@@ -91,9 +91,18 @@ Pass `sources` for grouped `@` categories (`Files`, `Diffs`, `Docs`, `People`) w
 
 <ComponentPreview name="context-chips-demo" caption="Type @ to drill into Files, Diffs, Docs, or People, click a chip to expand its preview, type /review for parameterized arguments, or press Cmd+K to open the command bar." />
 
+### Queue & Steer and Quote-to-Composer
+
+Import `usePromptQueue`, `PromptQueueRail`, `PromptComposerActions`, `PromptQuoteChips`, `PromptQuoteEmbed`, `PromptQuoteReplyButton`, and `PromptSelectionQuotePopover` from `@/components/editor/prompt-queue` to add non-blocking queueing, mid-stream steering, and citation chips to any AI SDK chat form (used by both `prompt-editor-demo` and `AgentChat`):
+
+- **Queue while streaming:** While the reply runs, plain `Enter` appends the draft to `PromptQueueRail` and clears the composer. Queued items send in order once `status` returns to `'ready'`, unless `Stop` pauses the queue.
+- **Steer immediately:** `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) interrupts the running reply and sends the current draft right away; `Cmd+Shift+Enter` promotes the oldest queued item.
+- **Edit queued items:** `Alt+Up` at the start of the field pulls the last queued item back into the composer (stashing any existing draft until you save with `Enter` or cancel with `Escape`).
+- **Quote-to-Composer:** Mark assistant message elements with `data-assistant-quote-source` and mount `PromptSelectionQuotePopover` to float a `Quote` action over selected reply text, or render `PromptQuoteReplyButton` for one-click quoting. `AgentChat` also adds a `Quote` button beside active document selections.
+
 ### AI SDK chat
 
-The demo sends the message and its attached files through the AI SDK's `useChat`, with a local transport that streams a fixed reply instead of calling a model. Pasted and dropped files go to `onFiles`, and removing one moves focus back to the field through its `ref`.
+The demo sends messages, quotes, and attached files through the AI SDK's `useChat` with an abortable local transport. Pasted and dropped files go to `onFiles`, large plain-text pastes fold into attachments through `onPaste`, and removing an attachment or quote moves focus back to the field through its `ref`.
 
 <ComponentSource name="prompt-editor-demo" />
 
@@ -186,7 +195,8 @@ A `value` sets the same shape back: each tag becomes a chip, and each `\n` start
 
 ## Behavior
 
-- Enter, and Ctrl, Cmd or Alt with Enter, press the form's first submit button. Enter outside a form or while that button is disabled sends nothing and keeps the draft.
+- Plain Enter presses the form's first submit button. Enter outside a form or while that button is disabled sends nothing and keeps the draft.
+- `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` (when no `@` or `/` menu match is open and no selected chip preview handles `Alt+Enter`) settle the latest text and call `onKeyDown` first. Call `event.preventDefault()` to handle the shortcut without submitting; otherwise the form submits once like plain Enter.
 - Shift+Enter breaks the line.
 - Enter while an input method composes sends nothing.
 - With the @ or / menu showing a match, Enter and Tab pick it. When the menu finds nothing, Enter sends the typed text.
@@ -197,7 +207,7 @@ A `value` sets the same shape back: each tag becomes a chip, and each `\n` start
 - A paste keeps plain lines and chips only. A pasted chip stays a chip when `items`, `sources`, or the current draft holds its `ref` and label, and becomes its label as text otherwise.
 - A form reset that no listener cancels clears the field.
 - A `value` other than the last message the field reported replaces the text and puts the caret at the end. A change the app turns down, such as one past a length limit, puts the app's `value` back, as a controlled text area does.
-- `onKeyDown` runs after the @ and / menus and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` do not reach it). Call `event.preventDefault()` to handle keys such as `ArrowUp` or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
+- `onKeyDown` runs after the @ and / menus and plain `Enter` send (`Enter` does not reach it; `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it before the form-submit fallback). Call `event.preventDefault()` to handle keys such as `Cmd+Enter`, `Alt+Up`, `ArrowUp`, or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
 
 Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rules.
 
@@ -222,7 +232,7 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 - `onChange` (`(message: string) => void` *(optional)*): Called with the message after each change, and before Enter sends.
 - `onFiles` (`(files: File[]) => void` *(optional)*): Called with the files of a paste or a drop.
 - `onPaste` (`React.ClipboardEventHandler<HTMLDivElement>` *(optional)*): Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (such as folding them into attachment files) or custom clipboard payloads.
-- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ and / menus and Enter send shortcuts. Call `event.preventDefault()` to claim a key.
+- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ and / menus and plain `Enter` send. Also receives `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` (after settling the latest draft) before the form-submit fallback. Call `event.preventDefault()` to claim a key without submitting.
 - `placeholder` (`string` *(optional)*): The text shown while the field is empty.
 - `disabled` (`boolean` *(optional)*): Turns off editing and file handling.
 - `autoFocus` (`boolean` *(optional)*): Focuses the field on mount when it is not disabled.
@@ -245,6 +255,10 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 | Name | Type | Description |
 | --- | --- | --- |
 | `message` | `string` | A serialized prompt message containing plain text and `<mention ref="…">label</mention>` tags. |
+
+### formatQuotedPrompt and parseQuotedPrompt
+
+Server-safe helpers in `@/components/editor/prompt-message` that prepend and extract XML-escaped `<quote source="assistant|document" label="…">text</quote>` lines ahead of a prompt message. When `quotes` is empty, `formatQuotedPrompt` returns `text` unchanged.
 
 ## Pro and Business
 
