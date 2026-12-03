@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { isAuthoredPreview } from '../../facade';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { useEditorContext } from '../internal/plite-components';
 import { usePublishPlateRenderedAttributes } from '../internal/rendered-attributes';
@@ -7,6 +8,7 @@ import { useEditorReadOnly } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
+import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
 const viewElementAttributeHookIds = new WeakMap<object, number>();
 let nextViewElementAttributeHookId = 0;
@@ -55,10 +57,17 @@ export function ViewElementAttributesEffect({
   plugin: AnyResolvedPlugin;
   sourceOrder: number;
 }) {
+  const view = useEditorContext();
   const readOnly = useEditorReadOnly();
+  const isPreview = useEditorSelector(view, () => isAuthoredPreview(view), {
+    dependsOn: 'authored',
+  });
   const { useViewElementAttributes } = plugin.render;
 
-  if (!useViewElementAttributes || isEditOnly(readOnly, plugin, 'render')) {
+  if (
+    !useViewElementAttributes ||
+    isEditOnly(readOnly || isPreview, plugin, 'render')
+  ) {
     return null;
   }
 

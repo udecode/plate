@@ -5,6 +5,7 @@ import {
   type Descendant,
   type Element,
   ElementApi,
+  hasNonWritableAt,
   NodeApi,
   type NodeKey,
   type Path,
@@ -106,7 +107,12 @@ const getBlockPlaceholderTarget = (
 
   const [node, path] = entry;
 
-  if (!viewEditor.read.nodes.isEmpty(node)) return null;
+  if (
+    !viewEditor.read.nodes.isEmpty(node) ||
+    hasNonWritableAt(viewEditor, path, { root: viewEditor.read.view.root() })
+  ) {
+    return null;
+  }
 
   const children = viewEditor.read.children();
   const firstNode = children[0];
