@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-document-migration-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-document-migration-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the document migration demo into a framed rollout brief",
+  "targets": [
+    {
+      "name": "document-migration-demo",
+      "files": [
+        "apps/www/src/registry/examples/document-migration-demo.tsx",
+        "apps/www/src/registry/examples/values/document-migration-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-document-migration-redesign-demo-into-framed-8c027e45",
+      "kind": "behavior",
+      "summary": "Redesign the document migration demo into a framed Payments API v2 rollout brief (`values/document-migration-value.ts`) with a v53-to-v54 status pill, structured `Schema` popover, and snapshot save/reopen actions without raw JSON dumps.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-migration-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-document-migration-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

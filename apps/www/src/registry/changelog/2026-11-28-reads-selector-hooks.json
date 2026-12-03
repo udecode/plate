@@ -41,7 +41,10 @@
     },
     {
       "name": "document-migration-demo",
-      "files": ["apps/www/src/registry/examples/document-migration-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/document-migration-demo.tsx",
+        "apps/www/src/registry/examples/values/document-migration-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

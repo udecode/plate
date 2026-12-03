@@ -250,6 +250,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-document-migration-demo",
+      "href": "/registry/changelog/2026-12-03-polish-document-migration-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign the document migration demo into a framed rollout brief",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["document-migration-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-field-demo",
       "href": "/registry/changelog/2026-12-03-polish-field-demo.json",
       "status": "draft",

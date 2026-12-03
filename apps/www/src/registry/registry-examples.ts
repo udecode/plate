@@ -2147,6 +2147,10 @@ export const internalExamples: Registry['items'] = (
           path: 'examples/document-migration-demo.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/document-migration-value.ts',
+          type: 'registry:example',
+        },
       ],
       name: 'document-migration-demo',
       type: 'registry:example',

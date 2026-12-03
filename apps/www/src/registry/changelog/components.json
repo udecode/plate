@@ -191,6 +191,12 @@
       "2026-12-03-polish-cursor-chat-demo",
       "2026-12-02-cursor-chat-demo"
     ],
+    "document-migration-demo": [
+      "2026-12-03-polish-document-migration-demo",
+      "2026-11-28-reads-selector-hooks",
+      "2026-08-18-separate-document-migrations",
+      "2026-08-17-automatic-document-migrations"
+    ],
     "field-demo": [
       "2026-12-03-polish-field-demo",
       "2026-12-02-simplify-wave-3a-demos",
@@ -2325,11 +2331,6 @@
       "2026-11-27-fix-pagination-demo-link-weight",
       "2026-10-28-pagination-demo-list-callout",
       "2026-10-28-pagination-demo-named-fonts"
-    ],
-    "document-migration-demo": [
-      "2026-11-28-reads-selector-hooks",
-      "2026-08-18-separate-document-migrations",
-      "2026-08-17-automatic-document-migrations"
     ],
     "field-serialization-demo": [
       "2026-11-28-reads-selector-hooks",

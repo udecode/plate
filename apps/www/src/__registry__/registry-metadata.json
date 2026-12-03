@@ -1,5 +1,5 @@
 {
-  "generation": "9c4b483097fa04ce7158c1f85963649d1df333a9c80ffc8a8edbc83b9b4631d9",
+  "generation": "919e6698d376eded59c467c3cd63c0537919ced750b8c4a1aaeac43ae6ac877c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -11090,6 +11090,10 @@
             {
               "path": "examples/document-migration-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/document-migration-value.ts",
+              "type": "registry:example"
             }
           ],
           "name": "document-migration-demo",
@@ -11099,6 +11103,7 @@
           },
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -11110,7 +11115,8 @@
             "@plate/list",
             "@plate/media",
             "@plate/table",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -22446,6 +22452,10 @@
             {
               "path": "examples/document-migration-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/document-migration-value.ts",
+              "type": "registry:example"
             }
           ],
           "name": "document-migration-demo",
@@ -22455,6 +22465,7 @@
           },
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -22466,7 +22477,8 @@
             "@plate/list",
             "@plate/media",
             "@plate/table",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {

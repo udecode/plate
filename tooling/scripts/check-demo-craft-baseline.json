@@ -8,9 +8,6 @@
   },
   "demo-synthetic-copy": {},
   "demo-visible-json": {
-    "apps/www/src/registry/examples/document-migration-demo.tsx": [
-      "JSON.stringify(editor.read.persisted({ selection: true }))"
-    ],
     "apps/www/src/registry/examples/ink-demo.tsx": ["JSON.stringify({"],
     "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [
       "localStorage.setItem(storageKey(), JSON.stringify(innerValue));"
