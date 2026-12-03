@@ -574,7 +574,6 @@ export class ChangeDraft {
   ) => void;
   private readonly validateRecordsOnlyChange?: (
     change: DocumentChange,
-    before: JsonEditorValue,
     after: JsonEditorValue
   ) => void;
   private readonly v4Recorder = new V4BuilderRecorder();
@@ -619,7 +618,6 @@ export class ChangeDraft {
       ) => void;
       validateRecordsOnlyChange?: (
         change: DocumentChange,
-        before: JsonEditorValue,
         after: JsonEditorValue
       ) => void;
     }> = {}
@@ -1674,7 +1672,7 @@ export class ChangeDraft {
     const before = this.current;
     const current = applyDocumentChangeWithIndexes(change, before, NO_INDEXES);
 
-    this.validateRecordsOnlyChange?.(change, before, current);
+    this.validateRecordsOnlyChange?.(change, current);
     const registerSteps = getV4RecordSteps(change);
 
     if (registerSteps.length > 0) {

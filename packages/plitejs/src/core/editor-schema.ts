@@ -120,7 +120,6 @@ import {
 } from './record-schema';
 import {
   getRecordSetVersion,
-  getRecordText,
   getValueRecords,
   readRecord,
   recordSetIds,
@@ -701,7 +700,6 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     validateDocumentChange: (input: DocumentChangeValidationInput) => void;
     checkDocumentChange: (input: DocumentChangeValidationInput) => void;
     assertRecordChangeValid: (
-      before: EditorDocumentValue,
       after: EditorDocumentValue,
       change: DocumentChange
     ) => void;
@@ -1412,14 +1410,12 @@ export const createEditorSchema = <V extends Value = Value>(
     }
   };
   const assertRecordChangeValid = (
-    before: EditorDocumentValue,
     after: EditorDocumentValue,
     change: DocumentChange,
     schema: CompiledEditorSchema
   ) => {
     const rawRecords = getInternalDocumentChangeRecords(change);
     const recordSteps = getV4RecordSteps(change);
-    const beforeStore = getValueRecords(before);
     const afterStore = getValueRecords(after);
 
     assertDeclaredRecordSets(rawRecords.keys(), schema);
@@ -1438,20 +1434,6 @@ export const createEditorSchema = <V extends Value = Value>(
 
       for (const [id, json] of entries) {
         if (json === null) continue;
-        const prevText = getRecordText(beforeStore, setName, id);
-
-        // `authored-meta` updates live own-incarnation metadata in place via putMeta.
-        if (
-          setName !== 'authored-meta' &&
-          prevText !== undefined &&
-          prevText !== json
-        ) {
-          throw createEditorSchemaValidationError(
-            'invalid-document',
-            `Immutable record "${id}" in "${setName}" cannot be overwritten.`,
-            toSchemaValidationLocation('main', [])
-          );
-        }
         const rec = readRecord(afterVer, id);
 
         if (rec) {
@@ -6121,7 +6103,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const schema = getDeclarativeSchema();
     profileCoreDuration('schema-validation-incremental-hit', () => undefined);
     if (schema) {
-      assertRecordChangeValid(before, after, change, schema);
+      assertRecordChangeValid(after, change, schema);
     }
 
     const afterRoots = documentRoots(after);
@@ -6833,10 +6815,10 @@ export const createEditorSchema = <V extends Value = Value>(
     validateDocumentChange,
     checkDocumentChange: (input) =>
       checkDocumentChange(input, documentRoots(input.before)),
-    assertRecordChangeValid: (before, after, change) => {
+    assertRecordChangeValid: (after, change) => {
       const schema = getDeclarativeSchema();
 
-      if (schema) assertRecordChangeValid(before, after, change, schema);
+      if (schema) assertRecordChangeValid(after, change, schema);
     },
     assertRecordSetsDeclared: (sets) => {
       const schema = getDeclarativeSchema();

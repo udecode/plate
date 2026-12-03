@@ -3811,10 +3811,9 @@ export const createEditorDocumentChangeBuilder = (
               before: before as EditorDocumentValue,
             });
           },
-          validateRecordsOnlyChange: (change, before, after) => {
+          validateRecordsOnlyChange: (change, after) => {
             assertRevision();
             schema.assertRecordChangeValid(
-              before as EditorDocumentValue,
               after as EditorDocumentValue,
               change
             );
