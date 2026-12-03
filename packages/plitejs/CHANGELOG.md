@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.17
+
+### Patch Changes
+
+- [`8ee72e7`](https://github.com/udecode/plate/commit/8ee72e795429f52fee828992188a3c20d3419575) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `defineIndex`, `EditorIndexCycleError`, `editor.read.index` / `state.index` / `tx.index`, `useEditorIndex`, and index `dependsOn` entries for demand-driven reactive document and typed-record indexes with Salsa early cutoff, keyed DAGs, and incremental record bucket tables.
+
 ## 54.0.0-beta.16
 
 ### Patch Changes
