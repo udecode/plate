@@ -616,6 +616,28 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Scrub a continuous thumb slider from Short to Casual to Legal as inline red/green tracked word diffs morph live around your prose, then accept or reject in one tap.',
+      files: [
+        {
+          path: 'examples/tone-morph-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestion',
+          },
+        ],
+      },
+      name: 'tone-morph-demo',
+      title: 'Tone & length morph slider',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {

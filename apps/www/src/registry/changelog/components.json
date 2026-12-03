@@ -199,6 +199,8 @@
       "2026-11-29-table-ux-controls",
       "2026-03-31-resolve-merged-border-neighbors"
     ],
+    "tone-morph": ["2026-12-03-tone-morph-demo"],
+    "tone-morph-demo": ["2026-12-03-tone-morph-demo"],
     "playbook": [
       "2026-12-02-add-clause-playbook",
       "2026-12-02-simplify-guardrails-playbook-demos"

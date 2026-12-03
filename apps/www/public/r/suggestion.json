@@ -29,7 +29,8 @@
       "discussion-demo",
       "suggestion-demo",
       "voice-suggestions-demo",
-      "mobile-diff-demo"
+      "mobile-diff-demo",
+      "tone-morph-demo"
     ]
   },
   "type": "registry:component"

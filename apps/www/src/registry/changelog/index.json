@@ -206,6 +206,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-tone-morph-demo",
+      "href": "/registry/changelog/2026-12-03-tone-morph-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add continuous tone and length morph slider component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["tone-morph", "tone-morph-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-clause-playbook",
       "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
       "status": "draft",

@@ -1,5 +1,5 @@
 {
-  "generation": "79ee43abffc74c6a3f906b03d0593b83b6cfbb958f6f3762e009d2c541023147",
+  "generation": "8d5733eb40b4e164ddf2eff47bf268d682f5e57a5539e79c21346314e12b0e9f",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1311,6 +1311,48 @@
             "@plate/toolbar",
             "button",
             "popover"
+          ]
+        },
+        {
+          "description": "Continuous tone and length morph slider: scrub from Short to Casual to Legal as inline red/green AuthoredPlugin word diffs morph live, with one-tap accept, reject, undo, and optional Chrome Rewriter API.",
+          "files": [
+            {
+              "path": "components/editor/tone-morph-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/tone-morph-engine.ts"
+            },
+            {
+              "path": "components/editor/tone-morph.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/tone-morph.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "tone-morph-demo"
+            ],
+            "label": "New"
+          },
+          "name": "tone-morph",
+          "title": "Tone & Length Morph",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar",
+            "button",
+            "popover",
+            "switch"
           ]
         },
         {
@@ -5356,7 +5398,8 @@
               "discussion-demo",
               "suggestion-demo",
               "voice-suggestions-demo",
-              "mobile-diff-demo"
+              "mobile-diff-demo",
+              "tone-morph-demo"
             ]
           },
           "dependencies": [
@@ -7907,6 +7950,42 @@
             "@plate/editor",
             "@plate/fixed-toolbar",
             "@plate/history-toolbar-button",
+            "@plate/toolbar"
+          ]
+        },
+        {
+          "description": "Scrub a continuous thumb slider from Short to Casual to Legal as inline red/green tracked word diffs morph live around your prose, then accept or reject in one tap.",
+          "files": [
+            {
+              "path": "examples/tone-morph-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "registry": false
+          },
+          "name": "tone-morph-demo",
+          "title": "Tone & length morph slider",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/tone-morph",
             "@plate/toolbar"
           ]
         },
@@ -12075,6 +12154,48 @@
           ]
         },
         {
+          "description": "Continuous tone and length morph slider: scrub from Short to Casual to Legal as inline red/green AuthoredPlugin word diffs morph live, with one-tap accept, reject, undo, and optional Chrome Rewriter API.",
+          "files": [
+            {
+              "path": "components/editor/tone-morph-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/tone-morph-engine.ts"
+            },
+            {
+              "path": "components/editor/tone-morph.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/tone-morph.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "tone-morph-demo"
+            ],
+            "label": "New"
+          },
+          "name": "tone-morph",
+          "title": "Tone & Length Morph",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar",
+            "button",
+            "popover",
+            "switch"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -16115,7 +16236,8 @@
               "discussion-demo",
               "suggestion-demo",
               "voice-suggestions-demo",
-              "mobile-diff-demo"
+              "mobile-diff-demo",
+              "tone-morph-demo"
             ]
           },
           "dependencies": [
@@ -18666,6 +18788,42 @@
             "@plate/editor",
             "@plate/fixed-toolbar",
             "@plate/history-toolbar-button",
+            "@plate/toolbar"
+          ]
+        },
+        {
+          "description": "Scrub a continuous thumb slider from Short to Casual to Legal as inline red/green tracked word diffs morph live around your prose, then accept or reject in one tap.",
+          "files": [
+            {
+              "path": "examples/tone-morph-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "registry": false
+          },
+          "name": "tone-morph-demo",
+          "title": "Tone & length morph slider",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/tone-morph",
             "@plate/toolbar"
           ]
         },

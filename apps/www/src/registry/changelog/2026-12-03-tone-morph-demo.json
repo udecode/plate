@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-tone-morph-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-tone-morph-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add continuous tone and length morph slider component and demo",
+  "targets": [
+    {
+      "name": "tone-morph",
+      "files": [
+        "apps/www/src/registry/components/editor/tone-morph-engine.ts",
+        "apps/www/src/registry/components/editor/tone-morph.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "tone-morph-demo",
+      "files": ["apps/www/src/registry/examples/tone-morph-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-tone-morph-continuous-length-slider-demo-345d437e",
+      "kind": "new",
+      "summary": "Add `ToneMorphKit`, `ToneMorphProvider`, `ToneMorphDock`, and `ToneMorphEnginePopover` with `applyToneMorphPosition` and `decideToneMorphProposal` to scrub a 0-100 Short-to-Legal slider that updates inline red/green `AuthoredPlugin` word diffs live with one-tap accept, reject, undo, and optional Chrome Rewriter API support",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["tone-morph"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-tone-morph-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-tone-morph-demo-2",
+      "kind": "behavior",
+      "summary": "Add an Enterprise Renewal Note demo showcasing continuous tone and length morphing with live tracked diffs and one-tap review controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["tone-morph-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-tone-morph-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

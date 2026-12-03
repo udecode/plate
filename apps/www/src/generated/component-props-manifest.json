@@ -3733,6 +3733,38 @@
         ]
       }
     ],
+    "tone-morph": [
+      {
+        "name": "ToneMorphDock",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/tone-morph.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "tone-morph-cue",
+              "tone-morph-dock",
+              "tone-morph-readout",
+              "tone-morph-slider",
+              "tone-morph-stop",
+              "tone-morph-stops",
+              "tone-morph-thumb",
+              "tone-morph-track"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Floating slider dock: scrub tone and length, then accept or reject."
+      }
+    ],
     "toolbar": [
       {
         "name": "Toolbar",

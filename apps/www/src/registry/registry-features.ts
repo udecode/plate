@@ -1299,6 +1299,7 @@ export const registryFeatures: Registry['items'] = [
         'suggestion-demo',
         'voice-suggestions-demo',
         'mobile-diff-demo',
+        'tone-morph-demo',
       ],
     },
   },

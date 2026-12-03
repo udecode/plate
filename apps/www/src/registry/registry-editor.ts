@@ -644,6 +644,28 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Continuous tone and length morph slider: scrub from Short to Casual to Legal as inline red/green AuthoredPlugin word diffs morph live, with one-tap accept, reject, undo, and optional Chrome Rewriter API.',
+    files: [
+      {
+        path: 'components/editor/tone-morph-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/tone-morph.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['tone-morph-demo'],
+      label: 'New',
+    },
+    name: 'tone-morph',
+    title: 'Tone & Length Morph',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {
