@@ -9,11 +9,13 @@ import { canonicalRecordJson } from './record-store';
  */
 export type RecordStamp = string;
 
+/** Last-write-wins scalar cell holding a stamped JSON value (or `undefined` when unset). */
 export type RecordCrdtScalarCell = Readonly<{
   stamp: RecordStamp;
   value: EditorJsonValue | undefined;
 }>;
 
+/** Add-wins set member entry tracking its latest add stamp, remove stamp, and JSON value. */
 export type RecordCrdtSetMember = Readonly<{
   addStamp: RecordStamp | null;
   removeStamp: RecordStamp | null;
@@ -31,6 +33,7 @@ export type RecordCrdtFieldCell = Readonly<{
   setResetStamp?: RecordStamp | null;
 }>;
 
+/** CRDT state for a single record, holding lifecycle stamps and per-field cells. */
 export type RecordCrdtEntry = Readonly<{
   dropStamp: RecordStamp | null;
   fields: Readonly<Record<string, RecordCrdtFieldCell>>;
@@ -46,6 +49,7 @@ export type RecordCrdtState = Readonly<
   Record<string, Readonly<Record<string, RecordCrdtEntry>>>
 >;
 
+/** Stamped CRDT record mutation (`put`, `patch`, or `drop`) for a `recordSet` and `id`. */
 export type RecordCrdtOp =
   | Readonly<{
       action: 'put';
@@ -72,6 +76,7 @@ export type RecordCrdtOp =
 // Number.MAX_SAFE_INTEGER.toString(36) is 11 chars ("2gosa7pa2gv").
 const STAMP_INT_WIDTH = 11;
 
+/** Compare two `RecordStamp` values in total UTF-16 order, treating `null` as less than any stamp. */
 export const compareRecordStamp = (
   left: RecordStamp | null,
   right: RecordStamp | null
@@ -115,6 +120,7 @@ export const createRecordStamp = (
   return `${lamport.toString(36).padStart(STAMP_INT_WIDTH, '0')}:${writer}:${seq.toString(36).padStart(STAMP_INT_WIDTH, '0')}`;
 };
 
+/** Create an empty frozen `RecordCrdtState`. */
 export const createRecordCrdtState = (): RecordCrdtState => Object.freeze({});
 
 const EMPTY_ENTRY: RecordCrdtEntry = Object.freeze({
