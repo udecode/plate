@@ -279,8 +279,11 @@ const main = () => {
       (names.length === 0 || names.includes(entry.name)) &&
       (privateHalf || !entry.private)
   )) {
-    const { complete, git, tools, touched } = traceStep(step);
     const declared = step.ignoredReads ?? [];
+    const existedBefore = new Set(
+      declared.filter((entry) => existsSync(path.join(root, entry)))
+    );
+    const { complete, git, tools, touched } = traceStep(step);
     const used = new Set();
     const probed = [];
     const counts = { ignored: 0, missing: 0, tracked: 0 };
@@ -305,10 +308,10 @@ const main = () => {
       }
     }
     // A folder no build has written yet holds nothing to read, so listing it
-    // is stale only once it exists.
+    // is stale only when it already existed before the step ran.
     if (complete) {
       for (const prefix of declared.filter(
-        (entry) => !used.has(entry) && existsSync(path.join(root, entry))
+        (entry) => !used.has(entry) && existedBefore.has(entry)
       )) {
         gaps.push(
           `${step.name}: ignoredReads lists ${prefix}, which it no longer reads`

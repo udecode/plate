@@ -1817,9 +1817,11 @@ export const steps = [
     ),
     key: [],
     // Its own commands build these from tracked sources before its scripts
-    // read them; build-registry reads its old preview trees only to drop stale
-    // files and skip unchanged ones, so they never change what it writes.
+    // read them; build-registry reads its old preview trees and input-hash
+    // stamp only to drop stale files and skip rewriting unchanged preview
+    // trees, so they never change what it writes or validates.
     ignoredReads: [
+      'apps/www/.registry-build/create-preview.sha256',
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
       'packages/cli/dist/',
