@@ -79,7 +79,10 @@ function PreviewSurface({
             <ExampleErrorBoundary name={name} resetKey={resetKey}>
               <div
                 key={resetKey}
-                className={cn('size-full grow', align === 'start' && 'grid')}
+                className={cn(
+                  'size-full grow',
+                  align === 'start' && 'grid min-w-0 [&>*]:min-w-0'
+                )}
               >
                 {preview}
               </div>

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-find-preserve-case-and-open-find",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-find-preserve-case-and-open-find.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feature",
+  "summary": "Add Preserve Case toggle, regex capture replace, Mod+Enter Replace All, external openFind/closeFind helpers, and inset layout fixes to FindKit",
+  "targets": [
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find-demo",
+      "files": [
+        "apps/www/src/registry/examples/find-demo.tsx",
+        "apps/www/src/registry/examples/values/find-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-find-preserve-case-open-find-b4e9a1c2",
+      "kind": "feature",
+      "summary": "Add the `AB` Preserve Case toggle (persisted per presentation), regex capture expansion in `.*` mode, `Mod+Enter` Replace All, skipped-match feedback, `openFind`/`closeFind` helpers for menus outside `<Editor>`, and `FindBar` inset and demo layout fixes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find", "find-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-find-preserve-case-and-open-find",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

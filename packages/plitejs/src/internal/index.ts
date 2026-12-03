@@ -64,7 +64,7 @@ export {
 } from '../core/root-target';
 export { sameResult } from '../core/same-result';
 export { getNodeKeyDOMValue } from '../utils/node-keys';
-export { getTextSearchScope } from './text-run';
+export { getTextSearchScope, isTextRun } from './text-run';
 export {
   dispatchCommand,
   evaluateCommand,

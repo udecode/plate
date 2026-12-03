@@ -136,6 +136,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-find-preserve-case-and-open-find",
+      "href": "/registry/changelog/2026-12-03-find-preserve-case-and-open-find.json",
+      "status": "draft",
+      "kind": "feature",
+      "summary": "Add Preserve Case toggle, regex capture replace, Mod+Enter Replace All, external openFind/closeFind helpers, and inset layout fixes to FindKit",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["find", "find-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

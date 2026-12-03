@@ -44,7 +44,8 @@ import {
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
-type FindOpenOptions = { query?: string; replace?: boolean };
+/** What `openFind` puts in the bar: a query to search and whether to show Replace. */
+export type FindOpenOptions = { query?: string; replace?: boolean };
 
 const FindContext = React.createContext<{
   close: () => void;
@@ -67,15 +68,23 @@ export function useFind() {
  */
 let nextPresentationId = 0;
 
+const DOCUMENT_OWNERS = new WeakSet<Editor>();
+
 const FindBarPlugin = definePlugin('findBar', {
+  // Model state is shared by every view of one document, so this object
+  // identifies the document from any view, including the useCreateEditor owner.
+  initialState: () => ({ documentKey: {} }),
   initialViewState: () => {
     nextPresentationId += 1;
 
     return {
       focused: null as string | null,
       open: null as string | null,
+      preserveCase: false,
       presentationId: nextPresentationId,
+      replacement: '',
       request: null as {
+        options?: FindOpenOptions;
         root: string;
         type: 'close' | 'open';
       } | null,
@@ -84,9 +93,103 @@ const FindBarPlugin = definePlugin('findBar', {
       toolbarOpeners: 0,
     };
   },
+}).extend(({ editor }) => {
+  DOCUMENT_OWNERS.add(editor);
+
+  return {};
 });
 
-const PRESENTATION_VIEWS = new Map<number, Map<Editor, number>>();
+type MountedPresentation = { lastActive: number; views: Map<Editor, number> };
+
+const MOUNTED_PRESENTATIONS = new WeakMap<
+  object,
+  Map<number, MountedPresentation>
+>();
+let activityClock = 0;
+
+const getMountedPresentations = (editor: Editor) =>
+  MOUNTED_PRESENTATIONS.get(
+    editor.plugin(FindBarPlugin).store.get('documentKey')
+  );
+
+const touchPresentation = (view: Editor) => {
+  const presentation = getMountedPresentations(view)?.get(
+    view.plugin(FindBarPlugin).viewStore.get('presentationId')
+  );
+
+  if (presentation) {
+    activityClock += 1;
+    presentation.lastActive = activityClock;
+  }
+};
+
+// A view inside <EditorRoot> targets only its own presentation; the document
+// owner from useCreateEditor() falls back to the last-active presentation.
+const resolveFindViewStore = (editor: Editor) => {
+  const bar = editor.plugin(FindBarPlugin);
+
+  if (bar.viewStore.get('roots').length > 0) return bar.viewStore;
+  if (!DOCUMENT_OWNERS.has(editor)) return null;
+
+  let latest: MountedPresentation | undefined;
+  for (const presentation of getMountedPresentations(editor)?.values() ?? []) {
+    if (!latest || presentation.lastActive > latest.lastActive) {
+      latest = presentation;
+    }
+  }
+  const view = latest?.views.keys().next().value;
+
+  return view ? view.plugin(FindBarPlugin).viewStore : null;
+};
+
+/**
+ * Opens Find, or Find & Replace when the view is writable, in `editor`'s
+ * mounted presentation. Without a query it seeds from the selected text.
+ * Returns `false` when FindKit is not installed or nothing is mounted.
+ */
+export function openFind(editor: Editor, options?: FindOpenOptions): boolean {
+  if (!editor.plugin(FindBarPlugin).installed) return false;
+
+  const viewStore = resolveFindViewStore(editor);
+
+  if (!viewStore) return false;
+
+  const { focused, open, roots } = viewStore.get();
+  const root =
+    open ?? (focused !== null && roots.includes(focused) ? focused : roots[0]);
+
+  if (root === undefined) return false;
+
+  viewStore.set({ request: { options, root, type: 'open' } });
+
+  return true;
+}
+
+/**
+ * Closes the open Find bar like Escape does, or cancels an `openFind` that has
+ * not rendered yet. Returns `false` when nothing is open or pending.
+ */
+export function closeFind(editor: Editor): boolean {
+  if (!editor.plugin(FindBarPlugin).installed) return false;
+
+  const viewStore = resolveFindViewStore(editor);
+
+  if (!viewStore) return false;
+
+  const { open, request } = viewStore.get();
+
+  if (open === null) {
+    if (request?.type !== 'open') return false;
+
+    viewStore.set({ request: null });
+
+    return true;
+  }
+
+  viewStore.set({ request: { root: open, type: 'close' } });
+
+  return true;
+}
 
 const isViewNonWritable = (view: Editor): boolean => {
   if (view.read.view.isReadOnly()) return true;
@@ -326,12 +429,15 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       { query, replace = false }: FindOpenOptions
     ) => {
       originRef.current = origin;
+      touchPresentation(editor);
       const bar = editor.plugin(FindBarPlugin);
       const wasOpenHere = bar.viewStore.get('open') === id;
       if (!wasOpenHere) {
         bar.viewStore.set({ open: id });
       }
       const findQuery = editor.plugin(BaseFindPlugin).store.get('query');
+      const allowReplace =
+        replace && !isViewNonWritable(origin?.view ?? editor);
 
       setState((current) => {
         const activeCurrent = wasOpenHere ? current : null;
@@ -341,8 +447,10 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
 
         return {
           draft,
-          focus: { field: replace && inputQuery !== '' ? 'replace' : 'find' },
-          replace: replace || (activeCurrent?.replace ?? false),
+          focus: {
+            field: allowReplace && inputQuery !== '' ? 'replace' : 'find',
+          },
+          replace: allowReplace || (activeCurrent?.replace ?? false),
         };
       });
     },
@@ -350,14 +458,15 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   );
 
   const openFromActive = React.useCallback(
-    (replace?: boolean) => {
+    (options?: FindOpenOptions) => {
       const origin = resolveOrigin(
         getDeepActiveElement(editableRef.current?.ownerDocument)
       );
+      const view = origin?.view ?? editor;
 
       openFromOrigin(origin, {
-        query: getSelectedText(origin?.view ?? editor),
-        replace,
+        query: options?.query ?? getSelectedText(view),
+        replace: Boolean(options?.replace) && !isViewNonWritable(view),
       });
     },
     [editableRef, editor, openFromOrigin, resolveOrigin]
@@ -398,9 +507,9 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
             if (nested?.api.dom.editable()) {
               matchView = nested;
             } else {
-              const views = PRESENTATION_VIEWS.get(
+              const views = getMountedPresentations(editor)?.get(
                 bar.viewStore.get('presentationId')
-              );
+              )?.views;
               for (const view of views?.keys() ?? []) {
                 if (
                   view.read.view.root() === matchRoot &&
@@ -447,12 +556,20 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   React.useEffect(() => {
     const bar = editor.plugin(FindBarPlugin);
     const presentationId = bar.viewStore.get('presentationId');
-    let views = PRESENTATION_VIEWS.get(presentationId);
-    if (!views) {
-      views = new Map();
-      PRESENTATION_VIEWS.set(presentationId, views);
+    const documentKey = bar.store.get('documentKey');
+    let presentations = MOUNTED_PRESENTATIONS.get(documentKey);
+    if (!presentations) {
+      presentations = new Map();
+      MOUNTED_PRESENTATIONS.set(documentKey, presentations);
     }
+    let presentation = presentations.get(presentationId);
+    if (!presentation) {
+      presentation = { lastActive: 0, views: new Map() };
+      presentations.set(presentationId, presentation);
+    }
+    const { views } = presentation;
     views.set(editor, (views.get(editor) ?? 0) + 1);
+    touchPresentation(editor);
 
     bar.viewStore.set((current) => {
       current.roots.push(id);
@@ -464,11 +581,12 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       const nextCount = (views.get(editor) ?? 1) - 1;
       if (nextCount <= 0) views.delete(editor);
       else views.set(editor, nextCount);
-      if (views.size === 0) PRESENTATION_VIEWS.delete(presentationId);
+      if (views.size === 0) presentations.delete(presentationId);
       bar.viewStore.set((current) => {
         current.roots = current.roots.filter((root) => root !== id);
         if (current.focused === id) current.focused = null;
         if (current.open === id) current.open = null;
+        if (current.request?.root === id) current.request = null;
       });
     };
   }, [editor, id]);
@@ -480,7 +598,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     if (request.type === 'close') {
       commands.close();
     } else {
-      openFromActive();
+      openFromActive(request.options);
     }
   }, [commands, editor, openFromActive, request]);
 
@@ -591,6 +709,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         onFocus={() => {
           const bar = editor.plugin(FindBarPlugin);
 
+          touchPresentation(editor);
           if (bar.viewStore.get('focused') !== id) {
             bar.viewStore.set({ focused: id });
           }
@@ -673,17 +792,8 @@ function MountedFindToolbarButton(
         props.onClick?.(event);
         if (event.defaultPrevented) return;
 
-        const bar = editor.plugin(FindBarPlugin);
-        const { focused, open: openRoot, roots } = bar.viewStore.get();
-        const root =
-          openRoot ??
-          (focused !== null && roots.includes(focused) ? focused : roots[0]);
-
-        if (root === undefined) return;
-
-        bar.viewStore.set({
-          request: { root, type: openRoot ? 'close' : 'open' },
-        });
+        if (open) closeFind(editor);
+        else openFind(editor);
       }}
     >
       <Search />
@@ -696,6 +806,34 @@ const OPTION_TOGGLES = [
   { glyph: 'Ab', key: 'wholeWord', label: 'Match whole word' },
   { glyph: '.*', key: 'regexp', label: 'Use regular expression' },
 ] as const;
+
+const OPTION_TOGGLE_CLASS =
+  'text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary dark:aria-pressed:bg-primary/20';
+
+// Captured text is inserted as matched, so Preserve case has nothing to do.
+const hasDynamicCaptureReference = (template: string) => {
+  for (let index = 0; index < template.length - 1; index += 1) {
+    if (template[index] !== '$') continue;
+
+    const next = template[index + 1];
+
+    if (next === '$') {
+      index += 1;
+    } else if (
+      next === '&' ||
+      (next >= '1' && next <= '9') ||
+      (next === '0' &&
+        index + 2 < template.length &&
+        template[index + 2] >= '1' &&
+        template[index + 2] <= '9') ||
+      (next === '<' && template.includes('>', index + 2))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 function FindBar({
   setState,
@@ -735,10 +873,18 @@ function FindBar({
     FindBarPlugin,
     (current) => current.scrollToken
   );
+  const replacement = useViewStore(
+    FindBarPlugin,
+    (current) => current.replacement
+  );
+  const preserveCase = useViewStore(
+    FindBarPlugin,
+    (current) => current.preserveCase
+  );
   const { draft, focus } = state;
   const deferredDraft = React.useDeferredValue(draft);
   const [focused, setFocused] = React.useState(false);
-  const [replacement, setReplacement] = React.useState('');
+  const [status, setStatus] = React.useState('');
   const barRef = React.useRef<HTMLDivElement>(null);
   const findInputRef = React.useRef<HTMLInputElement>(null);
   const replaceInputRef = React.useRef<HTMLInputElement>(null);
@@ -748,6 +894,12 @@ function FindBar({
   const canNavigate =
     !error && inputQuery !== '' && (inputQuery !== query || count > 0);
   const canReplace = canNavigate;
+  const capturesOverrideCase =
+    regexp && hasDynamicCaptureReference(replacement);
+  const replaceOptions = {
+    expandCaptures: regexp,
+    preserveCase: preserveCase && !capturesOverrideCase,
+  };
 
   const requestScroll = () => {
     editor.plugin(FindBarPlugin).viewStore.set((current) => {
@@ -801,11 +953,15 @@ function FindBar({
     const resolvedOptions = nextOptions ?? options;
     api.search(inputQuery, resolvedOptions);
     setState((current) => current && { ...current, draft: null });
-    if (nextOptions) requestScroll();
+    if (nextOptions) {
+      setStatus('');
+      requestScroll();
+    }
   };
 
   const move = (delta: -1 | 1) => {
     flush();
+    setStatus('');
     api.move(delta);
     requestScroll();
   };
@@ -813,7 +969,9 @@ function FindBar({
   const replaceCurrent = () => {
     flush();
     const beforeIndex = find.store.get('activeIndex');
-    const replaced = find.update.replace(replacement);
+    const hadMatch = find.store.get('activeMatch') !== null;
+    const replaced = find.update.replace(replacement, replaceOptions);
+    setStatus(!replaced && hadMatch ? 'Skipped (locked or unchanged)' : '');
     if (replaced || find.store.get('activeIndex') !== beforeIndex) {
       requestScroll();
     }
@@ -822,7 +980,16 @@ function FindBar({
 
   const replaceAll = () => {
     flush();
-    find.update.replaceAll(replacement);
+    const beforeCount = find.store.get('count');
+    const replaced = find.update.replaceAll(replacement, replaceOptions) ?? 0;
+    let nextStatus = '';
+    if (replaced < beforeCount) {
+      nextStatus =
+        replaced > 0
+          ? `Replaced ${replaced}, skipped ${beforeCount - replaced}`
+          : 'No matches replaced';
+    }
+    setStatus(nextStatus);
     if (find.store.get('count') === 0) replaceInputRef.current?.focus();
   };
 
@@ -844,7 +1011,7 @@ function FindBar({
         ref={barRef}
         aria-busy={inputQuery !== query}
         aria-label="Find in document"
-        className="ms-auto me-2 mt-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg sm:mt-0"
+        className="ms-auto me-2 mt-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg sm:mt-0"
         data-editor-keep-selection-visible=""
         data-slot="find-bar"
         data-state={showReplace ? 'replace' : 'find'}
@@ -912,6 +1079,7 @@ function FindBar({
                           }
                       )
                     }
+                    onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"
                     variant="ghost"
                   >
@@ -925,18 +1093,19 @@ function FindBar({
                 <TooltipContent>Toggle replace</TooltipContent>
               </Tooltip>
             )}
-            <InputGroup className="h-8 min-w-44 flex-1 sm:min-w-0">
-              <InputGroupAddon>
+            <InputGroup className="min-w-44 flex-1 sm:min-w-0">
+              <InputGroupAddon className="py-0">
                 <Search aria-hidden data-icon="inline-start" />
               </InputGroupAddon>
               <InputGroupInput
                 ref={findInputRef}
                 aria-invalid={Boolean(error)}
                 aria-label="Find text"
-                className="[&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+                className="h-6 py-0 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
                 onChange={(event) => {
                   const { value } = event.target;
 
+                  setStatus('');
                   setState(
                     (current) =>
                       current && { ...current, draft: { query: value } }
@@ -952,14 +1121,14 @@ function FindBar({
                 type="search"
                 value={inputQuery}
               />
-              <InputGroupAddon align="inline-end" className="gap-0.5">
+              <InputGroupAddon align="inline-end" className="gap-0.5 py-0">
                 {OPTION_TOGGLES.map(({ glyph, key, label }) => (
                   <Tooltip key={key}>
                     <TooltipTrigger asChild>
                       <InputGroupButton
                         aria-label={label}
                         aria-pressed={Boolean(options[key])}
-                        className="text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary dark:aria-pressed:bg-primary/20"
+                        className={OPTION_TOGGLE_CLASS}
                         onClick={() =>
                           flush({ ...options, [key]: !options[key] })
                         }
@@ -1023,6 +1192,7 @@ function FindBar({
                   <Button
                     aria-label="Close find"
                     onClick={close}
+                    onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"
                     variant="ghost"
                   >
@@ -1038,20 +1208,71 @@ function FindBar({
               className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:ps-9"
               data-slot="find-replace-row"
             >
-              <InputGroup className="h-8 min-w-0 flex-1">
+              <InputGroup className="min-w-0 flex-1">
                 <InputGroupInput
                   ref={replaceInputRef}
                   aria-label="Replace text"
-                  onChange={(event) => setReplacement(event.target.value)}
+                  className="ms-1 h-6 px-2 py-0"
+                  onChange={(event) => {
+                    setStatus('');
+                    editor
+                      .plugin(FindBarPlugin)
+                      .viewStore.set({ replacement: event.target.value });
+                  }}
                   onKeyDown={(event) => {
-                    if (event.key !== 'Enter' || isComposingKey(event)) return;
+                    if (isComposingKey(event)) return;
+                    if (isHotkey('mod+enter', event.nativeEvent)) {
+                      event.preventDefault();
+                      if (canReplace) replaceAll();
 
-                    event.preventDefault();
-                    if (canReplace) replaceCurrent();
+                      return;
+                    }
+                    if (isHotkey('enter', event.nativeEvent)) {
+                      event.preventDefault();
+                      if (canReplace) replaceCurrent();
+                    }
                   }}
                   placeholder="Replace"
                   value={replacement}
                 />
+                <InputGroupAddon
+                  align="inline-end"
+                  className="mr-[-0.45rem] gap-0.5 py-0"
+                >
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      {/* Disabled buttons swallow hover, so the wrapper keeps the tooltip reachable. */}
+                      <span className="inline-flex">
+                        <InputGroupButton
+                          aria-label="Preserve case"
+                          aria-pressed={preserveCase}
+                          className={OPTION_TOGGLE_CLASS}
+                          disabled={capturesOverrideCase}
+                          onClick={() => {
+                            setStatus('');
+                            editor
+                              .plugin(FindBarPlugin)
+                              .viewStore.set({ preserveCase: !preserveCase });
+                          }}
+                          onMouseDown={(event) => event.preventDefault()}
+                          size="icon-xs"
+                        >
+                          <span
+                            aria-hidden
+                            className="font-mono text-[11px] leading-none font-medium"
+                          >
+                            AB
+                          </span>
+                        </InputGroupButton>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {capturesOverrideCase
+                        ? 'Preserve case (disabled with regex captures)'
+                        : 'Preserve case'}
+                    </TooltipContent>
+                  </Tooltip>
+                </InputGroupAddon>
               </InputGroup>
               <Button
                 disabled={!canReplace}
@@ -1072,6 +1293,15 @@ function FindBar({
                 Replace all
               </Button>
             </div>
+          )}
+          {showReplace && status && (
+            <p
+              aria-live="polite"
+              className="truncate px-1 text-xs text-muted-foreground sm:ps-9"
+              data-slot="find-status"
+            >
+              {status}
+            </p>
           )}
         </TooltipProvider>
       </div>

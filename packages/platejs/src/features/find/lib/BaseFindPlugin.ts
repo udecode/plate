@@ -15,12 +15,15 @@ import {
   type Editor,
   type EditorCanonicalUpdateTag,
   type EditorSchemaIdentity,
+  type EditorStateSchemaApi,
   type NamedRootKey,
+  type NodeEntry,
   type NodeKey,
   type Path,
   type Point,
   type Range,
   type RootKey,
+  type Text,
   txSelection,
 } from '../../../core';
 import {
@@ -31,6 +34,7 @@ import {
   isAuthoredPreview,
   isDocumentView,
   isEditorDryRun,
+  isTextRun,
   MAIN_ROOT_KEY,
   txStored,
   withEditorUpdateRootScope,
@@ -46,6 +50,21 @@ export type FindOptions = Readonly<{
   regexp?: boolean;
   /** Require Unicode word boundaries around each match. Defaults to false. */
   wholeWord?: boolean;
+}>;
+
+/** Replacement options for case preservation and regex capture-group expansion. */
+export type FindReplaceOptions = Readonly<{
+  /**
+   * Expand `$&`, `$1` to `$99`, `$<name>`, and `$$` capture tokens when the active
+   * search uses `regexp: true`. Defaults to false (literal replacement).
+   */
+  expandCaptures?: boolean;
+  /**
+   * Match the capitalization pattern of each replaced match (ALL CAPS,
+   * lowercase, Capitalized, Title Case, or lower-leading mixed case) when
+   * replacing static text. Locale-insensitive. Defaults to false.
+   */
+  preserveCase?: boolean;
 }>;
 
 /** A single search match with an opaque non-renumbering ID and its document range. */
@@ -324,33 +343,42 @@ type CompiledFindQuery =
   | RegExp
   | ((text: string) => ReadonlyArray<Readonly<{ end: number; start: number }>>);
 
+type CompiledFindResult = Readonly<{
+  captureRegexp: RegExp | null;
+  query: CompiledFindQuery;
+}>;
+
 const compileFindQuery = (
   query: string,
   options: NormalizedFindOptions
-): CompiledFindQuery | null => {
+): CompiledFindResult | null => {
   if (!query) return null;
 
   const baseFlags = options.caseSensitive ? 'g' : 'gi';
 
   if (!options.regexp) {
-    if (!options.wholeWord) return query;
+    if (!options.wholeWord) return { captureRegexp: null, query };
     const needLeft = WORD_CHAR_RE.test(codePointAtStart(query, 0));
     const needRight = WORD_CHAR_RE.test(codePointBefore(query, query.length));
     const escaped = query.replace(ESCAPE_REGEXP, '\\$&');
-    return new RegExp(
-      `${needLeft ? `(?<!${WHOLE_WORD_CLASS})` : ''}${escaped}${needRight ? `(?!${WHOLE_WORD_CLASS})` : ''}`,
-      `${baseFlags}u`
-    );
+    return {
+      captureRegexp: null,
+      query: new RegExp(
+        `${needLeft ? `(?<!${WHOLE_WORD_CLASS})` : ''}${escaped}${needRight ? `(?!${WHOLE_WORD_CLASS})` : ''}`,
+        `${baseFlags}u`
+      ),
+    };
   }
 
   const raw = new RegExp(query, baseFlags);
-  if (!options.wholeWord) return raw;
+  if (!options.wholeWord) return { captureRegexp: raw, query: raw };
 
   try {
-    return new RegExp(
+    const unicodeBounded = new RegExp(
       `(?:(?<!${WHOLE_WORD_CLASS})|(?!${WHOLE_WORD_CLASS}))(?:${query})(?:(?!${WHOLE_WORD_CLASS})|(?<!${WHOLE_WORD_CLASS}))`,
       `${baseFlags}u`
     );
+    return { captureRegexp: unicodeBounded, query: unicodeBounded };
   } catch {
     let legacyBounded: RegExp | null = null;
     try {
@@ -362,25 +390,263 @@ const compileFindQuery = (
       legacyBounded = null;
     }
     const runner = legacyBounded ?? raw;
-    return (text: string) => {
-      runner.lastIndex = 0;
-      const hits: Array<Readonly<{ end: number; start: number }>> = [];
-      while (runner.lastIndex <= text.length) {
-        const match = runner.exec(text);
-        if (!match) break;
-        const start = match.index;
-        const end = start + match[0].length;
-        if (end > start && isWholeWordMatch(text, start, end)) {
-          hits.push({ end, start });
-          runner.lastIndex = end;
-        } else {
-          const cp = text.codePointAt(start);
-          runner.lastIndex = start + (cp !== undefined && cp > 0xff_ff ? 2 : 1);
+    return {
+      captureRegexp: runner,
+      query: (text: string) => {
+        runner.lastIndex = 0;
+        const hits: Array<Readonly<{ end: number; start: number }>> = [];
+        while (runner.lastIndex <= text.length) {
+          const match = runner.exec(text);
+          if (!match) break;
+          const start = match.index;
+          const end = start + match[0].length;
+          if (end > start && isWholeWordMatch(text, start, end)) {
+            hits.push({ end, start });
+            runner.lastIndex = end;
+          } else {
+            const cp = text.codePointAt(start);
+            runner.lastIndex =
+              start + (cp !== undefined && cp > 0xff_ff ? 2 : 1);
+          }
         }
-      }
-      return hits;
+        return hits;
+      },
     };
   }
+};
+
+const toStickyRegExp = (regexp: RegExp): RegExp => {
+  const withoutGlobal = regexp.flags.replace('g', '');
+  const flags = withoutGlobal.includes('y')
+    ? withoutGlobal
+    : `${withoutGlobal}y`;
+  return new RegExp(regexp.source, flags);
+};
+
+const isCasedChar = (ch: string) => ch.toUpperCase() !== ch.toLowerCase();
+const isUpperChar = (ch: string) => isCasedChar(ch) && ch === ch.toUpperCase();
+const isUpperOrTitleChar = (ch: string) =>
+  isCasedChar(ch) && ch !== ch.toLowerCase();
+const isLowerChar = (ch: string) => isCasedChar(ch) && ch === ch.toLowerCase();
+
+const transformFirstCased = (text: string, mode: 'lower' | 'upper'): string => {
+  const chars = Array.from(text);
+  for (let i = 0; i < chars.length; i += 1) {
+    if (isCasedChar(chars[i])) {
+      chars[i] =
+        mode === 'upper' ? chars[i].toUpperCase() : chars[i].toLowerCase();
+      return chars.join('');
+    }
+  }
+  return text;
+};
+
+const applyPreserveCase = (match: string, replacement: string): string => {
+  if (!match || !replacement) return replacement;
+  const matchChars = Array.from(match);
+  let casedCount = 0;
+  let upperCount = 0;
+  let lowerCount = 0;
+  let firstCasedUpper = false;
+  let firstCasedSeen = false;
+
+  for (const ch of matchChars) {
+    if (!isCasedChar(ch)) continue;
+    casedCount += 1;
+    const upper = isUpperChar(ch);
+    const lower = isLowerChar(ch);
+    if (upper) upperCount += 1;
+    if (lower) lowerCount += 1;
+    if (!firstCasedSeen) {
+      firstCasedSeen = true;
+      firstCasedUpper = isUpperOrTitleChar(ch);
+    }
+  }
+
+  if (casedCount === 0) return replacement;
+  if (casedCount >= 2 && upperCount === casedCount) {
+    return replacement.toUpperCase();
+  }
+  if (lowerCount === casedCount) {
+    return replacement.toLowerCase();
+  }
+
+  const matchWords = match.split(/\s+/u).filter(Boolean);
+  if (matchWords.length > 1) {
+    let casedWords = 0;
+    let allTitle = true;
+    for (const word of matchWords) {
+      const firstCased = Array.from(word).find(isCasedChar);
+      if (!firstCased) continue;
+      casedWords += 1;
+      if (!isUpperOrTitleChar(firstCased)) {
+        allTitle = false;
+        break;
+      }
+    }
+    if (casedWords > 1 && allTitle) {
+      return replacement.replace(/\S+/gu, (word) =>
+        transformFirstCased(word, 'upper')
+      );
+    }
+  }
+
+  if (firstCasedUpper) {
+    return transformFirstCased(replacement, 'upper');
+  }
+
+  return transformFirstCased(replacement, 'lower');
+};
+
+const expandReplacementCaptures = (
+  template: string,
+  exec: RegExpExecArray
+): Readonly<{ hasDynamicCapture: boolean; text: string }> => {
+  let out = '';
+  let hasDynamicCapture = false;
+  let i = 0;
+  while (i < template.length) {
+    if (template.charCodeAt(i) !== 36 || i + 1 >= template.length) {
+      out += template[i];
+      i += 1;
+      continue;
+    }
+    const next = template[i + 1];
+    if (next === '$') {
+      out += '$';
+      i += 2;
+      continue;
+    }
+    if (next === '&') {
+      out += exec[0] ?? '';
+      hasDynamicCapture = true;
+      i += 2;
+      continue;
+    }
+    if (next >= '0' && next <= '9') {
+      const d1 = next.charCodeAt(0) - 48;
+      const next2 = i + 2 < template.length ? template[i + 2] : '';
+      const hasTwo = next2 >= '0' && next2 <= '9';
+      const d2 = hasTwo ? d1 * 10 + (next2.charCodeAt(0) - 48) : -1;
+      if (hasTwo && d2 >= 1 && d2 < exec.length) {
+        out += exec[d2] ?? '';
+        hasDynamicCapture = true;
+        i += 3;
+        continue;
+      }
+      if (d1 >= 1 && d1 < exec.length) {
+        out += exec[d1] ?? '';
+        hasDynamicCapture = true;
+        i += 2;
+        continue;
+      }
+      out += hasTwo ? template.slice(i, i + 3) : template.slice(i, i + 2);
+      i += hasTwo ? 3 : 2;
+      continue;
+    }
+    if (next === '<' && exec.groups !== undefined) {
+      const close = template.indexOf('>', i + 2);
+      if (close !== -1) {
+        const name = template.slice(i + 2, close);
+        out += exec.groups[name] ?? '';
+        hasDynamicCapture = true;
+        i = close + 1;
+        continue;
+      }
+    }
+    out += '$';
+    i += 1;
+  }
+  return { hasDynamicCapture, text: out };
+};
+
+type CachedRunSegment = Readonly<{
+  offsets: ReadonlyMap<string, number>;
+  text: string;
+}>;
+
+const pathKey = (path: Path): string => path.join(',');
+
+const buildCachedRunSegments = (
+  segments: ReadonlyArray<ReadonlyArray<NodeEntry<Text>>>
+): readonly CachedRunSegment[] =>
+  segments.map((segment) => {
+    const offsets = new Map<string, number>();
+    let text = '';
+    for (const [leaf, leafPath] of segment) {
+      offsets.set(pathKey(leafPath), text.length);
+      text += leaf.text;
+    }
+    return { offsets, text };
+  });
+
+const resolveRangeRunMatch = (
+  schemaApi: EditorStateSchemaApi,
+  children: readonly Descendant[],
+  range: Range,
+  cache?: Map<string, readonly CachedRunSegment[]>
+): Readonly<{
+  matchedText: string;
+  runEnd: number;
+  runStart: number;
+  runText: string;
+}> | null => {
+  const [start, end] = RangeApi.edges(range);
+  if (start.path.length === 0 || end.path.length === 0) return null;
+
+  let currentChildren: readonly Descendant[] = children;
+  const ancestorPath: number[] = [];
+  let cachedSegments: readonly CachedRunSegment[] | undefined;
+
+  for (let depth = 0; depth <= start.path.length; depth += 1) {
+    const cacheId = pathKey(ancestorPath);
+    const hit = cache?.get(cacheId);
+    if (hit !== undefined) {
+      cachedSegments = hit;
+      break;
+    }
+    const rawSegments: Array<Array<NodeEntry<Text>>> = [];
+    if (isTextRun(schemaApi, currentChildren, ancestorPath, rawSegments)) {
+      cachedSegments = buildCachedRunSegments(rawSegments);
+      cache?.set(cacheId, cachedSegments);
+      break;
+    }
+    if (depth === start.path.length) break;
+    const childIndex = start.path[depth];
+    const nextNode = currentChildren[childIndex];
+    if (!nextNode) return null;
+    if (TextApi.isText(nextNode)) {
+      const leafPath = start.path.slice(0, depth + 1);
+      cachedSegments = buildCachedRunSegments([[[nextNode, leafPath]]]);
+      break;
+    }
+    if (!ElementApi.isElement(nextNode)) return null;
+    ancestorPath.push(childIndex);
+    currentChildren = nextNode.children;
+  }
+
+  if (!cachedSegments) return null;
+
+  const startKey = pathKey(start.path);
+  const endKey = pathKey(end.path);
+  for (const seg of cachedSegments) {
+    const startBase = seg.offsets.get(startKey);
+    if (startBase === undefined) continue;
+    const endBase = seg.offsets.get(endKey);
+    if (endBase === undefined) return null;
+    const runStart = startBase + start.offset;
+    const runEnd = endBase + end.offset;
+    if (runStart < 0 || runEnd < runStart || runEnd > seg.text.length) {
+      return null;
+    }
+    return {
+      matchedText: seg.text.slice(runStart, runEnd),
+      runEnd,
+      runStart,
+      runText: seg.text,
+    };
+  }
+  return null;
 };
 
 const compareOwnerPaths = (a: Path, b: Path): number => {
@@ -539,16 +805,6 @@ const isRangeContentAndNonVoid = (
   return walk(children, []) && sawLeaf;
 };
 
-const getSingleLeafRangeText = (
-  children: readonly Descendant[],
-  range: Range
-): string | null => {
-  const [start, end] = RangeApi.edges(range);
-  if (!PathApi.equals(start.path, end.path)) return null;
-  const text = getTextAtPath(children, start.path);
-  return text === null ? null : text.slice(start.offset, end.offset);
-};
-
 type RootSearchCache = Readonly<{
   anchorKeys: ReadonlyArray<NodeKey | null>;
   children: readonly Descendant[];
@@ -584,6 +840,7 @@ type FindSearch = {
   readonly activeRoots: Set<RootKey>;
   readonly byRoot: Map<RootKey, RootSearchCache>;
   readonly byRootSegments: ReadonlyMap<RootKey, readonly RootSegment[]>;
+  readonly captureRegexp: RegExp | null;
   readonly compiled: CompiledFindQuery | null;
   readonly count: number;
   readonly failed: boolean;
@@ -1717,11 +1974,14 @@ export const BaseFindPlugin = definePlugin('find', {
     let fromDraft = hasDraftRootDelta(owners);
     let searchError: Error | null = null;
     let compiled: CompiledFindQuery | null = null;
+    let captureRegexp: RegExp | null = null;
     let anyMatchesChanged = false;
 
     if (query) {
       try {
-        compiled = compileFindQuery(query, options);
+        const compiledResult = compileFindQuery(query, options);
+        compiled = compiledResult?.query ?? null;
+        captureRegexp = compiledResult?.captureRegexp ?? null;
       } catch (error) {
         searchError = error instanceof Error ? error : new Error(String(error));
       }
@@ -1851,6 +2111,7 @@ export const BaseFindPlugin = definePlugin('find', {
         activeRoots,
         byRoot,
         byRootSegments: built.byRootSegments,
+        captureRegexp,
         compiled,
         count: built.count,
         failed: searchError !== null,
@@ -2251,8 +2512,14 @@ export const BaseFindPlugin = definePlugin('find', {
     const ignoredChangedKeys = new Map<RootKey, Set<NodeKey>>();
 
     let compiled: CompiledFindQuery | null = null;
+    let captureRegexp: RegExp | null = null;
     try {
-      compiled = compileFindQuery(baseSearch.query, baseSearch.options);
+      const compiledResult = compileFindQuery(
+        baseSearch.query,
+        baseSearch.options
+      );
+      compiled = compiledResult?.query ?? null;
+      captureRegexp = compiledResult?.captureRegexp ?? null;
     } catch {
       return null;
     }
@@ -2298,6 +2565,7 @@ export const BaseFindPlugin = definePlugin('find', {
       activeRoots,
       byRoot,
       byRootSegments: built.byRootSegments,
+      captureRegexp,
       compiled,
       count: built.count,
       failed: false,
@@ -2563,15 +2831,65 @@ export const BaseFindPlugin = definePlugin('find', {
         );
       };
 
+      const resolveMatchReplacement = (
+        activeSearch: FindSearch,
+        matchRoot: RootKey,
+        rootChildren: readonly Descendant[],
+        range: Range,
+        template: string,
+        options: FindReplaceOptions | undefined,
+        stickyRegexp: RegExp | null,
+        runCache?: Map<string, readonly CachedRunSegment[]>
+      ): Readonly<{ matchedText: string; replacement: string }> | null => {
+        const runMatch = inRoot(matchRoot, () =>
+          resolveRangeRunMatch(tx.schema, rootChildren, range, runCache)
+        );
+        if (!runMatch) return null;
+
+        let resolvedText = template;
+        let hasDynamicCapture = false;
+
+        if (
+          options?.expandCaptures &&
+          activeSearch.options.regexp &&
+          stickyRegexp
+        ) {
+          stickyRegexp.lastIndex = runMatch.runStart;
+          const exec = stickyRegexp.exec(runMatch.runText);
+          const expectedLength = runMatch.runEnd - runMatch.runStart;
+          if (
+            !exec ||
+            exec.index !== runMatch.runStart ||
+            exec[0].length !== expectedLength ||
+            (activeSearch.options.wholeWord &&
+              !isWholeWordMatch(
+                runMatch.runText,
+                runMatch.runStart,
+                runMatch.runEnd
+              ))
+          ) {
+            return null;
+          }
+          const expanded = expandReplacementCaptures(template, exec);
+          ({ hasDynamicCapture, text: resolvedText } = expanded);
+        }
+
+        if (options?.preserveCase && !hasDynamicCapture) {
+          resolvedText = applyPreserveCase(runMatch.matchedText, resolvedText);
+        }
+
+        return {
+          matchedText: runMatch.matchedText,
+          replacement: resolvedText,
+        };
+      };
+
       const applySingleReplacement = (
         matchRoot: RootKey,
         range: Range,
         replacement: string
       ): boolean => {
         const beforeChildren = readDraftChildren(matchRoot);
-        if (getSingleLeafRangeText(beforeChildren, range) === replacement) {
-          return false;
-        }
         const activeTx = getActiveEditorTransaction(editor) ?? tx;
         inRoot(matchRoot, () => {
           if (replacement.length === 0) {
@@ -2620,174 +2938,234 @@ export const BaseFindPlugin = definePlugin('find', {
           return true;
         }),
         /**
-         * Replace the active match with literal `replacement` text as its own undo
-         * step (when no history tag is already set) and advance past the replaced
-         * range. Calling this directly on a read-only view throws a read-only
-         * view error; otherwise returns false without mutating (and advances to
-         * the next match when more than one match exists) when the active match
-         * already equals `replacement` or touches a locked, void, or non-content
-         * leaf.
+         * Replace the active match with `replacement` text as its own undo step
+         * (when no history tag is already set) and advance past the replaced
+         * range. Pass `{ preserveCase: true }` to match the replaced text's
+         * casing, or `{ expandCaptures: true }` (when `regexp: true`) to expand
+         * `$&`, `$1` to `$99`, `$<name>`, and `$$` tokens. Calling this directly on
+         * a read-only view throws a read-only view error; otherwise returns
+         * false without mutating (and advances to the next match when more than
+         * one match exists) when the resolved text already equals the matched
+         * text or touches a locked, void, or non-content leaf.
          */
-        replace: txStored((replacement: string): boolean => {
-          if (view.read.view.isReadOnly()) return false;
-          const resolved = ensureFreshForUpdate();
-          if (!resolved) return false;
+        replace: txStored(
+          (replacement: string, options?: FindReplaceOptions): boolean => {
+            if (view.read.view.isReadOnly()) return false;
+            const resolved = ensureFreshForUpdate();
+            if (!resolved) return false;
 
-          const entry = getMatchEntryAt(resolved.search, resolved.activeIndex);
-          if (!entry) return false;
-          const activeTx = getActiveEditorTransaction(editor) ?? tx;
-          const advanceSkipped = () => {
-            if (resolved.search.count <= 1) return;
-            const nextIndex =
-              (resolved.activeIndex + 1) % resolved.search.count;
-            const nextEntry = getMatchEntryAt(resolved.search, nextIndex);
-            if (!nextEntry) return;
-            txDraft = {
-              activeIndex: nextIndex,
-              search: resolved.search,
-              tx: activeTx,
+            const entry = getMatchEntryAt(
+              resolved.search,
+              resolved.activeIndex
+            );
+            if (!entry) return false;
+            const activeTx = getActiveEditorTransaction(editor) ?? tx;
+            const advanceSkipped = () => {
+              if (resolved.search.count <= 1) return;
+              const nextIndex =
+                (resolved.activeIndex + 1) % resolved.search.count;
+              const nextEntry = getMatchEntryAt(resolved.search, nextIndex);
+              if (!nextEntry) return;
+              txDraft = {
+                activeIndex: nextIndex,
+                search: resolved.search,
+                tx: activeTx,
+              };
+              releasePendingSkipAdvance();
+              nextSkipToken += 1;
+              const skipToken = nextSkipToken;
+              const skipAnchor = inRoot(nextEntry.root, () =>
+                editor.anchor(RangeApi.start(nextEntry.match.range), {
+                  association: 'forward',
+                  deletion: 'nearest',
+                })
+              );
+              pendingSkipAdvance = { anchor: skipAnchor, token: skipToken };
+              const applySkipAfterTx = () => {
+                if (
+                  isEditorDryRun(editor) ||
+                  pendingSkipAdvance?.token !== skipToken
+                ) {
+                  return;
+                }
+                const targetPoint = pendingSkipAdvance.anchor.resolve();
+                releasePendingSkipAdvance();
+                if (!search || search.failed || search.count === 0) return;
+                const resolvedIndex = targetPoint
+                  ? resolveActiveIndex(search, targetPoint, 'after-start')
+                  : nextIndex % search.count;
+                setActiveIndexInternal(resolvedIndex);
+              };
+              if (!afterActiveTransactionEnds(editor, applySkipAfterTx)) {
+                applySkipAfterTx();
+              }
             };
+            if (!isReplaceableRange(entry.root, entry.match.range)) {
+              advanceSkipped();
+              return false;
+            }
+            const stickyRegexp =
+              options?.expandCaptures &&
+              resolved.search.options.regexp &&
+              resolved.search.captureRegexp
+                ? toStickyRegExp(resolved.search.captureRegexp)
+                : null;
+            const resolvedReplacement = resolveMatchReplacement(
+              resolved.search,
+              entry.root,
+              readDraftChildren(entry.root),
+              entry.match.range,
+              replacement,
+              options,
+              stickyRegexp
+            );
+            if (
+              !resolvedReplacement ||
+              resolvedReplacement.matchedText ===
+                resolvedReplacement.replacement
+            ) {
+              advanceSkipped();
+              return false;
+            }
+
+            releasePendingReplaceAfter();
             releasePendingSkipAdvance();
-            nextSkipToken += 1;
-            const skipToken = nextSkipToken;
-            const skipAnchor = inRoot(nextEntry.root, () =>
-              editor.anchor(RangeApi.start(nextEntry.match.range), {
+            const endPoint = RangeApi.end(entry.match.range);
+            const afterAnchor = inRoot(entry.root, () =>
+              editor.anchor(endPoint, {
                 association: 'forward',
                 deletion: 'nearest',
               })
             );
-            pendingSkipAdvance = { anchor: skipAnchor, token: skipToken };
-            const applySkipAfterTx = () => {
-              if (
-                isEditorDryRun(editor) ||
-                pendingSkipAdvance?.token !== skipToken
-              ) {
-                return;
+
+            try {
+              const mutated = applySingleReplacement(
+                entry.root,
+                entry.match.range,
+                resolvedReplacement.replacement
+              );
+              if (!mutated) {
+                afterAnchor.release();
+                return false;
               }
-              const targetPoint = pendingSkipAdvance.anchor.resolve();
-              releasePendingSkipAdvance();
-              if (!search || search.failed || search.count === 0) return;
-              const resolvedIndex = targetPoint
-                ? resolveActiveIndex(search, targetPoint, 'after-start')
-                : nextIndex % search.count;
-              setActiveIndexInternal(resolvedIndex);
-            };
-            if (!afterActiveTransactionEnds(editor, applySkipAfterTx)) {
-              applySkipAfterTx();
-            }
-          };
-          if (!isReplaceableRange(entry.root, entry.match.range)) {
-            advanceSkipped();
-            return false;
-          }
-          if (
-            getSingleLeafRangeText(
-              readDraftChildren(entry.root),
-              entry.match.range
-            ) === replacement
-          ) {
-            advanceSkipped();
-            return false;
-          }
-
-          releasePendingReplaceAfter();
-          releasePendingSkipAdvance();
-          const endPoint = RangeApi.end(entry.match.range);
-          const afterAnchor = inRoot(entry.root, () =>
-            editor.anchor(endPoint, {
-              association: 'forward',
-              deletion: 'nearest',
-            })
-          );
-
-          try {
-            const mutated = applySingleReplacement(
-              entry.root,
-              entry.match.range,
-              replacement
-            );
-            if (!mutated) {
+              if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
+                activeTx.tags.add('history-isolate');
+              }
+              nextReplaceToken += 1;
+              const replaceToken = nextReplaceToken;
+              activeTx.annotations.set(findReplaceToken, replaceToken);
+              pendingReplaceAfter = {
+                anchor: afterAnchor,
+                root: entry.root,
+                token: replaceToken,
+                tx: activeTx,
+              };
+              return true;
+            } catch (error) {
               afterAnchor.release();
-              return false;
+              releasePendingReplaceAfter();
+              throw error;
             }
+          }
+        ),
+        /**
+         * Replace every writable, content-only match in the current query with
+         * `replacement` text in reverse document order per root as one undo
+         * step (when no history tag is already set). Pass
+         * `{ preserveCase: true }` to match each replaced match's casing, or
+         * `{ expandCaptures: true }` (when `regexp: true`) to expand `$&`,
+         * `$1` to `$99`, `$<name>`, and `$$` tokens against each match's
+         * pre-mutation text run. Calling this directly on a read-only view
+         * throws a read-only view error; otherwise returns the number of
+         * matches actually mutated.
+         */
+        replaceAll: txStored(
+          (replacement: string, options?: FindReplaceOptions): number => {
+            if (view.read.view.isReadOnly()) return 0;
+            const resolved = ensureFreshForUpdate();
+            if (!resolved) return 0;
+
+            const stickyRegexp =
+              options?.expandCaptures &&
+              resolved.search.options.regexp &&
+              resolved.search.captureRegexp
+                ? toStickyRegExp(resolved.search.captureRegexp)
+                : null;
+
+            const batchByRoot = new Map<
+              RootKey,
+              Array<Readonly<{ range: Range; text: string }>>
+            >();
+            const runCaches = new Map<
+              RootKey,
+              Map<string, readonly CachedRunSegment[]>
+            >();
+            let totalEligible = 0;
+
+            for (const seg of resolved.search.segments) {
+              const cache = resolved.search.byRoot.get(seg.root);
+              if (!cache) continue;
+              const rootChildren = readDraftChildren(seg.root);
+              let runCache = runCaches.get(seg.root);
+              if (!runCache) {
+                runCache = new Map();
+                runCaches.set(seg.root, runCache);
+              }
+              for (let i = seg.localStart; i < seg.localEnd; i += 1) {
+                const match = cache.matches[i];
+                if (!isReplaceableRange(seg.root, match.range)) continue;
+                const resolvedReplacement = resolveMatchReplacement(
+                  resolved.search,
+                  seg.root,
+                  rootChildren,
+                  match.range,
+                  replacement,
+                  options,
+                  stickyRegexp,
+                  runCache
+                );
+                if (
+                  !resolvedReplacement ||
+                  resolvedReplacement.matchedText ===
+                    resolvedReplacement.replacement
+                ) {
+                  continue;
+                }
+                let list = batchByRoot.get(seg.root);
+                if (!list) {
+                  list = [];
+                  batchByRoot.set(seg.root, list);
+                }
+                list.push({
+                  range: match.range,
+                  text: resolvedReplacement.replacement,
+                });
+                totalEligible += 1;
+              }
+            }
+
+            if (totalEligible === 0) return 0;
+
+            const activeTx = getActiveEditorTransaction(editor) ?? tx;
             if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
               activeTx.tags.add('history-isolate');
             }
-            nextReplaceToken += 1;
-            const replaceToken = nextReplaceToken;
-            activeTx.annotations.set(findReplaceToken, replaceToken);
-            pendingReplaceAfter = {
-              anchor: afterAnchor,
-              root: entry.root,
-              token: replaceToken,
-              tx: activeTx,
-            };
-            return true;
-          } catch (error) {
-            afterAnchor.release();
+
             releasePendingReplaceAfter();
-            throw error;
-          }
-        }),
-        /**
-         * Replace every writable, content-only match in the current query with
-         * literal `replacement` text in reverse document order per root as one
-         * undo step (when no history tag is already set). Calling this directly
-         * on a read-only view throws a read-only view error; otherwise
-         * returns the number of matches actually mutated.
-         */
-        replaceAll: txStored((replacement: string): number => {
-          if (view.read.view.isReadOnly()) return 0;
-          const resolved = ensureFreshForUpdate();
-          if (!resolved) return 0;
-
-          const batchByRoot = new Map<RootKey, Range[]>();
-          let totalEligible = 0;
-
-          for (const seg of resolved.search.segments) {
-            const cache = resolved.search.byRoot.get(seg.root);
-            if (!cache) continue;
-            const rootChildren = readDraftChildren(seg.root);
-            for (let i = seg.localStart; i < seg.localEnd; i += 1) {
-              const match = cache.matches[i];
-              if (!isReplaceableRange(seg.root, match.range)) continue;
-              if (
-                getSingleLeafRangeText(rootChildren, match.range) ===
-                replacement
-              ) {
-                continue;
-              }
-              let list = batchByRoot.get(seg.root);
-              if (!list) {
-                list = [];
-                batchByRoot.set(seg.root, list);
-              }
-              list.push(match.range);
-              totalEligible += 1;
-            }
-          }
-
-          if (totalEligible === 0) return 0;
-
-          const activeTx = getActiveEditorTransaction(editor) ?? tx;
-          if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
-            activeTx.tags.add('history-isolate');
-          }
-
-          releasePendingReplaceAfter();
-          releasePendingSkipAdvance();
-          let replaced = 0;
-          for (const [root, ranges] of batchByRoot) {
-            for (let i = ranges.length - 1; i >= 0; i -= 1) {
-              const range = ranges[i];
-              if (!isReplaceableRange(root, range)) continue;
-              if (applySingleReplacement(root, range, replacement)) {
-                replaced += 1;
+            releasePendingSkipAdvance();
+            let replaced = 0;
+            for (const [root, items] of batchByRoot) {
+              for (let i = items.length - 1; i >= 0; i -= 1) {
+                const item = items[i];
+                if (!isReplaceableRange(root, item.range)) continue;
+                if (applySingleReplacement(root, item.range, item.text)) {
+                  replaced += 1;
+                }
               }
             }
+            return replaced;
           }
-          return replaced;
-        }),
+        ),
       };
     },
     decorate: {

@@ -182,6 +182,7 @@ export type { AnyEditor as RuntimeAnyEditor } from 'plitejs/internal';
 export {
   getActiveCommandEditor,
   getTextSearchScope,
+  isTextRun,
   HISTORY_ABSORB_DELETED_TAG,
   joinKeepsPrefixOccupant,
   normalizeSetValues,

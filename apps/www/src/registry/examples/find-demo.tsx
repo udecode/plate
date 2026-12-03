@@ -24,7 +24,7 @@ export default function FindDemo() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4">
       <EditorRoot editor={editor}>
         <EditorFrame className="h-[650px]">
           <EditorContainer aria-label="First view" role="region">
