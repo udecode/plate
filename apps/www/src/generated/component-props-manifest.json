@@ -3501,6 +3501,226 @@
         ]
       }
     ],
+    "records-portal": [
+      {
+        "name": "DatabasePortalView",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "PortalActor"
+          },
+          {
+            "name": "portal",
+            "required": true,
+            "type": "PortalDefinition"
+          },
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onWorkspaceChange",
+            "required": false,
+            "type": "(next: RelationalWorkspaceInput) => void"
+          },
+          {
+            "name": "wirePayloadOpen",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-portal.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-portal-kind"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "database-portal"
+            ]
+          }
+        ],
+        "description": "Renders a record portal, approval dashboard, or intake form for one person."
+      },
+      {
+        "name": "PortalIntakeForm",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "PortalActor"
+          },
+          {
+            "name": "portal",
+            "required": true,
+            "type": "PortalDefinition"
+          },
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onWorkspaceChange",
+            "required": false,
+            "type": "(next: RelationalWorkspaceInput) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-portal.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-portal-field"
+          },
+          {
+            "name": "data-portal-field-required"
+          },
+          {
+            "name": "data-portal-owner-stamp"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "database-portal-intake"
+            ]
+          }
+        ],
+        "description": "Conditional intake form that creates rows through the portal rules."
+      },
+      {
+        "name": "PortalViewAsBar",
+        "props": [
+          {
+            "name": "actorId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onActorChange",
+            "required": true,
+            "type": "(actorId: string) => void"
+          },
+          {
+            "name": "personas",
+            "required": true,
+            "type": "readonly PortalPersona[]"
+          },
+          {
+            "name": "portal",
+            "required": true,
+            "type": "PortalDefinition"
+          },
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onWirePayloadOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "wirePayloadOpen",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-portal.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-portal-hidden-columns"
+          },
+          {
+            "name": "data-portal-persona"
+          },
+          {
+            "name": "data-portal-row-scope"
+          },
+          {
+            "name": "data-portal-schema"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "database-portal-view-as"
+            ]
+          }
+        ],
+        "description": "Switches the previewed persona and summarizes what that persona can see."
+      }
+    ],
+    "records-portal-static": [
+      {
+        "name": "DatabasePortalStatic",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "PortalActor"
+          },
+          {
+            "name": "portal",
+            "required": true,
+            "type": "PortalDefinition"
+          },
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-portal-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-portal-cell"
+          },
+          {
+            "name": "data-portal-field"
+          },
+          {
+            "name": "data-portal-kind"
+          },
+          {
+            "name": "data-portal-row"
+          },
+          {
+            "name": "data-portal-schema"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "database-portal-static"
+            ]
+          }
+        ],
+        "description": "Server-safe preview of what one person sees through a database portal."
+      }
+    ],
     "records-static": [
       {
         "name": "LedgerTableCellStatic",

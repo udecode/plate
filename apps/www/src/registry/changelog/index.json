@@ -20,6 +20,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-database-portals",
+      "href": "/registry/changelog/2026-12-03-database-portals.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add role-scoped database portals, Row Owner wire projection, conditional intake forms, and View As simulation",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "records-portal",
+        "records-portal-static",
+        "database-portal-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-diff-merge-workspace",
       "href": "/registry/changelog/2026-12-03-diff-merge-workspace.json",
       "status": "draft",

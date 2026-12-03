@@ -3,6 +3,9 @@
   "components": {
     "blackout-redaction": ["2026-12-03-blackout-redaction-demo"],
     "blackout-redaction-demo": ["2026-12-03-blackout-redaction-demo"],
+    "records-portal": ["2026-12-03-database-portals"],
+    "records-portal-static": ["2026-12-03-database-portals"],
+    "database-portal-demo": ["2026-12-03-database-portals"],
     "diff": [
       "2026-12-03-diff-merge-workspace",
       "2026-12-01-suggestion-review-bar",

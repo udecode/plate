@@ -127,6 +127,7 @@ export type FormulaEvalContext = Readonly<{
     }>
   ) => FormulaMatrixValue | FormulaScalar;
   resolveFormula?: (name: string) => FormulaScalar;
+  resolveMember?: (path: readonly string[]) => FormulaScalar | undefined;
   resolveRange?: (from: string, to: string) => readonly FormulaScalar[];
   resolveRangeMatrix?: (
     from: string,
@@ -142,6 +143,7 @@ export type FormulaEvalContext = Readonly<{
     }>
   ) => FormulaMatrixValue | FormulaScalar;
   resolveThis?: (path: readonly string[]) => FormulaScalar;
+  strictNullComparison?: boolean;
 }>;
 
 export type FormulaEvalResult = Readonly<{
@@ -1957,10 +1959,26 @@ export function evaluateFormulaAst(
         if (isFormulaError(right)) return right;
 
         if (node.op === '==' || node.op === '=') {
+          if (
+            context.strictNullComparison &&
+            (left === null || right === null) &&
+            node.left.kind !== 'null' &&
+            node.right.kind !== 'null'
+          ) {
+            return { error: '#VALUE!' };
+          }
           const cmp = compareScalars(left, right);
           return cmp === 0;
         }
         if (node.op === '!=') {
+          if (
+            context.strictNullComparison &&
+            (left === null || right === null) &&
+            node.left.kind !== 'null' &&
+            node.right.kind !== 'null'
+          ) {
+            return { error: '#VALUE!' };
+          }
           const cmp = compareScalars(left, right);
           return cmp !== 0;
         }
@@ -1970,6 +1988,12 @@ export function evaluateFormulaAst(
           node.op === '>' ||
           node.op === '>='
         ) {
+          if (
+            context.strictNullComparison &&
+            (left === null || right === null)
+          ) {
+            return { error: '#VALUE!' };
+          }
           const cmp = compareScalars(left, right);
           if (cmp === null) return { error: '#VALUE!' };
           if (node.op === '<') return cmp < 0;
@@ -2024,6 +2048,34 @@ export function evaluateFormulaAst(
         if (rawChain) {
           const hasTrailingLength =
             rawChain.length >= 2 && rawChain.at(-1) === 'length';
+          const [rawRoot] = rawChain;
+          if (
+            rawChain.length >= 2 &&
+            context.resolveMember &&
+            rawRoot !== 'formula' &&
+            rawRoot !== 'note' &&
+            rawRoot !== 'file' &&
+            rawRoot !== 'this'
+          ) {
+            const direct = context.resolveMember(rawChain);
+            if (direct !== undefined) {
+              return toScalar(direct);
+            }
+            if (hasTrailingLength && rawChain.length >= 3) {
+              const base = context.resolveMember(rawChain.slice(0, -1));
+              if (base !== undefined) {
+                const scalar = toScalar(base);
+                if (isFormulaError(scalar)) return scalar;
+                if (typeof scalar === 'string' || Array.isArray(scalar)) {
+                  return { kind: 'decimal', value: String(scalar.length) };
+                }
+                return context.strictNullComparison
+                  ? { error: '#VALUE!' }
+                  : { kind: 'decimal', value: '0' };
+              }
+            }
+            return { error: '#NAME?' };
+          }
           const chain = hasTrailingLength ? rawChain.slice(0, -1) : rawChain;
           let resolved: FormulaMatrixValue | FormulaScalar | undefined;
           const [root, second, ...rest] = chain;

@@ -5630,6 +5630,82 @@
       "type": "registry:component"
     },
     {
+      "name": "records-portal",
+      "title": "Database Portals",
+      "description": "Role-scoped database portals over a relational workspace: View as persona switching, row owner scoping, column and cell access rules, approval actions, conditional intake forms, and a wire payload inspector.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/diff-colors.json",
+        "https://platejs.org/r/highlight-style.json",
+        "button",
+        "input",
+        "textarea"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/records-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/records-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/portal-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/portal-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-portal.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-portal.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "database-portal-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "records-portal-static",
+      "title": "Database Portals Static",
+      "description": "Static server renderer that previews what one person sees through a database portal, with schema lock state.",
+      "files": [
+        {
+          "path": "src/registry/components/editor/records-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/records-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/portal-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/portal-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-portal-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-portal-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "database-portal-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "playbook",
       "title": "Clause Playbook",
       "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
@@ -7312,6 +7388,36 @@
         },
         {
           "path": "src/registry/examples/values/records-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "database-portal-demo",
+      "title": "Database Portals",
+      "description": "A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/records-portal.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/database-portal-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/portal-presets.ts",
           "type": "registry:example"
         }
       ],

@@ -1431,6 +1431,56 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/portal-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-portal.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-portal',
+    type: 'registry:component',
+    description:
+      'Role-scoped database portals over a relational workspace: View as persona switching, row owner scoping, column and cell access rules, approval actions, conditional intake forms, and a wire payload inspector.',
+    title: 'Database Portals',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['database-portal-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/portal-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-portal-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-portal-static',
+    type: 'registry:component',
+    description:
+      'Static server renderer that previews what one person sees through a database portal, with schema lock state.',
+    title: 'Database Portals Static',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['database-portal-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/playbook-engine.ts',
         type: 'registry:lib',
       },

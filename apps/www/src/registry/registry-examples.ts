@@ -283,6 +283,20 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.',
+    files: [
+      { path: 'examples/database-portal-demo.tsx', type: 'registry:example' },
+      { path: 'examples/values/portal-presets.ts', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [{ route: '/docs/table' }],
+    },
+    name: 'database-portal-demo',
+    title: 'Database Portals',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

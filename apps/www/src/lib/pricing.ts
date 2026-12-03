@@ -69,7 +69,7 @@ export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
 
 export const PRO_SLICE_COUNT = 24;
-export const BUSINESS_CANARY_COUNT = 29;
+export const BUSINESS_CANARY_COUNT = 30;
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
 export const PRICING_CHECKOUT_FLAGS = {
@@ -262,7 +262,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, relational rollups, workbook attestation, & aggregate oracle small-bucket suppression, sources/backlinks, citation corpus-grounding & ethical walls, context chips, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, relational rollups, workbook attestation, aggregate oracle small-bucket suppression, & role-scoped database portals and Row Owners, sources/backlinks, citation corpus-grounding & ethical walls, context chips, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
       },
     ],
     description:

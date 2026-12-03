@@ -1,5 +1,5 @@
 {
-  "generation": "7e8b5f267be96a0a7ca3de293681999cde46f55b5ecbbf6891f23268d90b02f2",
+  "generation": "58fb36146820ce3f3e7246bf39b9bbc738efa4578adb2f7ac3d5114763bec852",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5715,6 +5715,86 @@
         {
           "files": [
             {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/portal-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/portal-engine.ts"
+            },
+            {
+              "path": "components/editor/records-portal.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-portal.tsx"
+            }
+          ],
+          "name": "records-portal",
+          "type": "registry:component",
+          "description": "Role-scoped database portals over a relational workspace: View as persona switching, row owner scoping, column and cell access rules, approval actions, conditional intake forms, and a wire payload inspector.",
+          "title": "Database Portals",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "database-portal-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors",
+            "@plate/highlight-style",
+            "button",
+            "input",
+            "textarea"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/portal-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/portal-engine.ts"
+            },
+            {
+              "path": "components/editor/records-portal-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-portal-static.tsx"
+            }
+          ],
+          "name": "records-portal-static",
+          "type": "registry:component",
+          "description": "Static server renderer that previews what one person sees through a database portal, with schema lock state.",
+          "title": "Database Portals Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "database-portal-demo"
+            ]
+          },
+          "dependencies": [
+            "lucide-react"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -7419,6 +7499,37 @@
             "@plate/records",
             "button",
             "textarea"
+          ]
+        },
+        {
+          "description": "A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.",
+          "files": [
+            {
+              "path": "examples/database-portal-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/portal-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "database-portal-demo",
+          "title": "Database Portals",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/records-portal",
+            "button"
           ]
         },
         {
@@ -16745,6 +16856,86 @@
         {
           "files": [
             {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/portal-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/portal-engine.ts"
+            },
+            {
+              "path": "components/editor/records-portal.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-portal.tsx"
+            }
+          ],
+          "name": "records-portal",
+          "type": "registry:component",
+          "description": "Role-scoped database portals over a relational workspace: View as persona switching, row owner scoping, column and cell access rules, approval actions, conditional intake forms, and a wire payload inspector.",
+          "title": "Database Portals",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "database-portal-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/diff-colors",
+            "@plate/highlight-style",
+            "button",
+            "input",
+            "textarea"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/portal-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/portal-engine.ts"
+            },
+            {
+              "path": "components/editor/records-portal-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-portal-static.tsx"
+            }
+          ],
+          "name": "records-portal-static",
+          "type": "registry:component",
+          "description": "Static server renderer that previews what one person sees through a database portal, with schema lock state.",
+          "title": "Database Portals Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "database-portal-demo"
+            ]
+          },
+          "dependencies": [
+            "lucide-react"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -18449,6 +18640,37 @@
             "@plate/records",
             "button",
             "textarea"
+          ]
+        },
+        {
+          "description": "A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.",
+          "files": [
+            {
+              "path": "examples/database-portal-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/portal-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "database-portal-demo",
+          "title": "Database Portals",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/records-portal",
+            "button"
           ]
         },
         {
