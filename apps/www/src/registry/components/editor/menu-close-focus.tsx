@@ -233,6 +233,56 @@ export function resolveBaseMenuFinalFocus({
   return true;
 }
 
+export function runUiSdkMenuCloseFocus({
+  content,
+  doc,
+  finalFocusRef,
+  onFinalFocus,
+  shouldCheckClaimed,
+  trigger,
+}: {
+  content?: HTMLElement | null;
+  doc?: Document;
+  finalFocusRef: FinalFocusRef;
+  onFinalFocus?: (event: Event) => void;
+  shouldCheckClaimed: boolean;
+  trigger: HTMLElement | null;
+}) {
+  const finalFocus = takeFinalFocus(finalFocusRef);
+
+  if (finalFocus) {
+    finalFocus();
+
+    return;
+  }
+
+  const ownerDoc = doc ?? trigger?.ownerDocument;
+  const activeInsideKeptContent =
+    !!content?.isConnected &&
+    !!ownerDoc?.activeElement &&
+    content.contains(ownerDoc.activeElement);
+
+  if (
+    finalFocus === false ||
+    (shouldCheckClaimed &&
+      !activeInsideKeptContent &&
+      focusClaimed(trigger, ownerDoc))
+  ) {
+    return;
+  }
+
+  if (onFinalFocus) {
+    const event = new Event('closeAutoFocus', { cancelable: true });
+    onFinalFocus(event);
+
+    if (event.defaultPrevented) return;
+  }
+
+  if (trigger?.isConnected) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
 export function secondaryPress(event: Event) {
   const view = getOwnerWindow(resolveEventElement(event.target));
   const isMouse =

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createStyleMap, transformStyle } from 'shadcn/utils';
 import { Node, Project, ScriptKind } from 'ts-morph';
@@ -11,6 +12,19 @@ import {
 } from '@/lib/plate-registry-styles';
 
 import { SHADCN_INSTALL_MARKERS } from './vendored-shadcn.mts';
+
+const { transformAsChild } = (await import(
+  pathToFileURL(
+    createRequire(import.meta.resolve('shadcn')).resolve(
+      '@shadcn/registry/internal/transformers/transform-aschild'
+    )
+  ).href
+)) as {
+  transformAsChild: (
+    code: string,
+    opts: { config: { style: string }; filename: string; raw: string }
+  ) => string | Promise<string>;
+};
 
 export type RegistryStyleMaps = Record<
   PlateRegistryStyleName,
@@ -49,16 +63,146 @@ export function findRegistryStyleMarkers(source: string) {
 
 let markerProject: Project | null = null;
 
+function getSharedProject() {
+  markerProject ??= new Project({ useInMemoryFileSystem: true });
+
+  return markerProject;
+}
+
+/**
+ * shadcn 4.24.0 skips `transformAsChild` for `ui-sdk-*` styles, while `@ui-sdk/react`
+ * uses the same `render` prop without Base UI's `nativeButton` attribute.
+ * Materialize `asChild` into `render={...}` for `ui-sdk` payloads and throw on
+ * any unconverted `asChild` so invalid nested triggers fail loudly at build time.
+ */
+export async function transformAsChildForUiSdk(
+  source: string,
+  filename = 'component.tsx'
+) {
+  if (!source.includes('asChild')) return source;
+
+  const project = getSharedProject();
+  // First convert single JSX expression children (`<Trigger asChild>{expr}</Trigger>`)
+  // into `<Trigger render={expr} />` so expression triggers (such as optional custom
+  // trigger props) do not lose `asChild` and nest buttons.
+  let prepared = source;
+  {
+    const sf = project.createSourceFile('aschild-pre.tsx', prepared, {
+      overwrite: true,
+      scriptKind: ScriptKind.TSX,
+    });
+    const expressionEdits: Array<{
+      end: number;
+      replacement: string;
+      start: number;
+    }> = [];
+
+    for (const element of sf.getDescendants()) {
+      if (!Node.isJsxElement(element)) continue;
+
+      const opening = element.getOpeningElement();
+      const asChildAttr = opening
+        .getAttributes()
+        .find(
+          (attr) =>
+            Node.isJsxAttribute(attr) &&
+            attr.getNameNode().getText() === 'asChild'
+        );
+
+      if (!asChildAttr) continue;
+
+      const meaningfulChildren = element.getJsxChildren().filter((child) => {
+        if (Node.isJsxText(child)) return child.getText().trim().length > 0;
+        return true;
+      });
+
+      if (
+        meaningfulChildren.length === 1 &&
+        Node.isJsxExpression(meaningfulChildren[0])
+      ) {
+        const expr = meaningfulChildren[0].getExpression();
+
+        if (!expr) continue;
+
+        const tagName = opening.getTagNameNode().getText();
+        const remainingAttrs = opening
+          .getAttributes()
+          .filter((attr) => attr !== asChildAttr)
+          .map((attr) => attr.getText())
+          .join(' ');
+        const attrPrefix = remainingAttrs ? ` ${remainingAttrs}` : '';
+
+        expressionEdits.push({
+          end: element.getEnd(),
+          replacement: `<${tagName}${attrPrefix} render={${expr.getText()}} />`,
+          start: element.getStart(),
+        });
+      }
+    }
+
+    for (const edit of expressionEdits.sort((a, b) => b.start - a.start)) {
+      prepared = `${prepared.slice(0, edit.start)}${edit.replacement}${prepared.slice(edit.end)}`;
+    }
+  }
+
+  let transformed = await transformAsChild(prepared, {
+    config: { style: 'base-nova' },
+    filename,
+    raw: prepared,
+  });
+
+  const sf = project.createSourceFile('aschild-post.tsx', transformed, {
+    overwrite: true,
+    scriptKind: ScriptKind.TSX,
+  });
+  const removeRanges: Array<{ end: number; start: number }> = [];
+
+  for (const attr of sf.getDescendants()) {
+    if (!Node.isJsxAttribute(attr)) continue;
+
+    const name = attr.getNameNode().getText();
+
+    if (name === 'asChild') {
+      throw new Error(
+        `${filename}: unconverted asChild attribute for ui-sdk: ${attr.getParent().getText()}`
+      );
+    }
+
+    if (
+      name === 'nativeButton' &&
+      attr.getInitializer()?.getText() === '{false}'
+    ) {
+      let start = attr.getStart();
+      while (
+        start > 0 &&
+        (transformed[start - 1] === ' ' || transformed[start - 1] === '\t')
+      ) {
+        start -= 1;
+      }
+      removeRanges.push({ end: attr.getEnd(), start });
+    }
+  }
+
+  for (const range of removeRanges.sort((a, b) => b.start - a.start)) {
+    transformed = `${transformed.slice(0, range.start)}${transformed.slice(range.end)}`;
+  }
+
+  return transformed;
+}
+
 // transformMenu in @shadcn/registry 0.2.1, which shadcn 4.23.0 installs with,
 // inlines the translucent menu classes only into a double-quoted string.
 function doubleQuoteInstallMarkers(source: string) {
   if (!holdsInstallMarker(source)) return source;
 
-  markerProject ??= new Project({ useInMemoryFileSystem: true });
-  const sourceFile = markerProject.createSourceFile('component.tsx', source, {
-    overwrite: true,
-    scriptKind: ScriptKind.TSX,
-  });
+  const sourceFile = getSharedProject().createSourceFile(
+    'component.tsx',
+    source,
+    {
+      overwrite: true,
+      scriptKind: ScriptKind.TSX,
+    }
+  );
   const literals = sourceFile
     .getDescendants()
     .filter(

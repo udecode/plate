@@ -285,10 +285,10 @@ export function ToolbarMenuGroup({
       className={cn(
         'hidden',
         'group/menu-group my-1.5 border-border',
-        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:border-t',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:border-solid',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:pt-1.5',
+        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block has-[[data-slot=color-picker-swatch-item]]:block',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-t',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-solid',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:pt-1.5',
         className
       )}
     >

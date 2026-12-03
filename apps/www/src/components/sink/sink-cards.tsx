@@ -617,7 +617,7 @@ export function SlashCommandCard({
     Icon,
     surface,
   } = kit;
-  const [selected, setSelected] = React.useState('');
+  const [selected, setSelected] = React.useState<string | null>(null);
 
   return (
     <div
@@ -630,8 +630,8 @@ export function SlashCommandCard({
     >
       <Command
         className="bg-transparent"
-        value={selected}
-        onValueChange={setSelected}
+        value={selected ?? undefined}
+        onValueChange={(next: string | null) => setSelected(next)}
       >
         <CommandInput placeholder="Filter slash commands..." />
         <CommandList className="max-h-none">

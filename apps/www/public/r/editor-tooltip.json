@@ -1,0 +1,18 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "editor-tooltip",
+  "title": "Editor Tooltip",
+  "description": "Provider-neutral tooltip adapter for Plate UI.",
+  "registryDependencies": [
+    "tooltip"
+  ],
+  "files": [
+    {
+      "path": "src/registry/bases/ui-sdk/tooltip.tsx",
+      "content": "'use client';\n\nimport * as React from 'react';\n\nimport {\n  Tooltip as ShadcnTooltip,\n  TooltipContent as ShadcnTooltipContent,\n  TooltipTrigger as ShadcnTooltipTrigger,\n} from '@/registry/bases/ui-sdk/ui/tooltip';\n\nexport { ShadcnTooltip as Tooltip, ShadcnTooltipTrigger as TooltipTrigger };\n\nexport function TooltipProvider({ children }: { children?: React.ReactNode }) {\n  return children;\n}\n\nconst noopSubscribe = () => () => {};\nconst getBody = () => document.body;\nconst getServerBody = () => null;\n\nexport function TooltipContent({\n  container,\n  ...props\n}: React.ComponentProps<typeof ShadcnTooltipContent>) {\n  const body = React.useSyncExternalStore(\n    noopSubscribe,\n    getBody,\n    getServerBody\n  );\n\n  return <ShadcnTooltipContent container={container ?? body} {...props} />;\n}\n",
+      "type": "registry:component",
+      "target": "@components/editor/tooltip.tsx"
+    }
+  ],
+  "type": "registry:component"
+}

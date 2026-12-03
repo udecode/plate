@@ -13,6 +13,13 @@ import {
 import * as React from 'react';
 
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
   Command,
   CommandEmpty,
   CommandGroup,
@@ -20,14 +27,7 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from '@/components/ui/command';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+} from '@/registry/components/editor/command';
 
 import { CommandArgumentForm } from './command-argument-popover';
 import type { CommandArgument } from './command-arguments';
@@ -103,7 +103,7 @@ const EMPTY_BAR_ITEMS: readonly MentionSourceItem[] = [];
  * Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase
  * honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k`
  * stay collision-free). Renders `<CommandArgumentForm>` as a sibling
- * replacement for `<Command>` so `cmdk` never hijacks form input keys.
+ * replacement for `<Command>` so command navigation never hijacks form input keys.
  */
 export function CommandBar({
   commands = EMPTY_BAR_COMMANDS,
@@ -251,9 +251,12 @@ export function CommandBar({
                     {groupCommands.map((command) => (
                       <CommandItem
                         key={command.id}
-                        keywords={
-                          command.keywords ? [...command.keywords] : undefined
-                        }
+                        keywords={[
+                          command.id,
+                          ...(command.description ? [command.description] : []),
+                          ...(command.keywords ?? []),
+                        ]}
+                        label={command.label}
                         value={`${command.label} ${command.id}`}
                         onSelect={() => {
                           if (command.arguments?.length) {
@@ -305,6 +308,7 @@ export function CommandBar({
                           ...(item.description ? [item.description] : []),
                           ...(item.keywords ?? []),
                         ]}
+                        label={item.label}
                         value={`${item.label} ${item.ref}`}
                         onSelect={() => {
                           setOpen(false);
@@ -543,9 +547,12 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                     {items.map((item) => (
                       <CommandItem
                         key={item.label}
-                        keywords={
-                          item.keywords ? [...item.keywords] : undefined
-                        }
+                        keywords={[
+                          group,
+                          ...(item.description ? [item.description] : []),
+                          ...(item.keywords ?? []),
+                        ]}
+                        label={item.label}
                         value={`${item.label} ${group}`}
                         onSelect={() => {
                           if (item.arguments?.length) {
@@ -607,9 +614,12 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                     {extraCommands.map((command) => (
                       <CommandItem
                         key={command.id}
-                        keywords={
-                          command.keywords ? [...command.keywords] : undefined
-                        }
+                        keywords={[
+                          command.id,
+                          ...(command.description ? [command.description] : []),
+                          ...(command.keywords ?? []),
+                        ]}
+                        label={command.label}
                         value={`${command.label} ${command.id}`}
                         onSelect={() => {
                           if (command.arguments?.length) {

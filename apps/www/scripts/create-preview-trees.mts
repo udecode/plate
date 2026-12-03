@@ -15,6 +15,7 @@ import {
 } from '../src/lib/registry-icon-placeholder.ts';
 import { readIconPlaceholders, toServedIcons } from './icon-placeholders.mts';
 import { parseModuleImports } from './registry-imports.mts';
+import { transformAsChildForUiSdk } from './registry-style-transform.mts';
 
 type RegistryItem = Registry['items'][number];
 type RegistryFile = NonNullable<RegistryItem['files']>[number];
@@ -271,12 +272,17 @@ export async function createPreviewTree({
       );
     }
 
+    const transformedContent =
+      base === 'ui-sdk'
+        ? await transformAsChildForUiSdk(content, file.treePath)
+        : await transformAsChild(content, {
+            config: { style: `${base}-nova` },
+            filename: file.treePath,
+            raw: content,
+          });
+
     output.push({
-      content: await transformAsChild(content, {
-        config: { style: `${base}-nova` },
-        filename: file.treePath,
-        raw: content,
-      }),
+      content: transformedContent,
       source: file.source,
       treePath: file.treePath,
     });
@@ -366,11 +372,11 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from './editor-ai/components/ui/command';
+} from './editor-ai/components/editor/command';
 import { Input } from './editor-ai/components/ui/input';
 import { Separator } from './editor-ai/components/ui/separator';
 import { Toggle } from './editor-ai/components/ui/toggle';
-import { TooltipProvider } from './editor-ai/components/ui/tooltip';
+import { TooltipProvider } from './editor-ai/components/editor/tooltip';
 import {
   resolveEmojiData,
   useEmojiSearch,
@@ -450,7 +456,7 @@ const SINK_KIT: CreateSinkKit = {
   useEmojiSearch,
 };
 
-export default function CreateSinkPage_${base}() {
+export default function CreateSinkPage_${base.replaceAll('-', '_')}() {
   return <CreateSink kit={SINK_KIT} />;
 }
 `;

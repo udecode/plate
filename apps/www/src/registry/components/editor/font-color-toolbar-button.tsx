@@ -1,7 +1,25 @@
 'use client';
 
+import { type Color, convertColor, parseColor } from '@ui-sdk/react/color';
+import {
+  ColorPicker as UiSdkColorPicker,
+  ColorPickerArea,
+  ColorPickerAreaThumb,
+  ColorPickerEyeDropper,
+  ColorPickerInput,
+  ColorPickerSlider,
+  ColorPickerSliderThumb,
+  ColorPickerSwatch,
+  ColorPickerSwatches,
+  ColorPickerSwatchItem,
+} from '@ui-sdk/react/color-picker';
 import { cn } from 'cn';
-import { CheckIcon, EraserIcon, PlusIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  EraserIcon,
+  PipetteIcon,
+  SlidersHorizontalIcon,
+} from 'lucide-react';
 import {
   FontBackgroundColorPlugin,
   FontColorPlugin,
@@ -11,15 +29,8 @@ import {
   useEditorSelector,
   useOptionalEditor,
 } from 'platejs/react';
-import React from 'react';
+import * as React from 'react';
 
-import { buttonVariants } from '@/components/ui/button';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,85 +41,69 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
-const COLOR_GRID_COLUMNS = 5;
 const MAX_RECENT_COLORS = 10;
-const HEX_COLOR_RE = /^#[\da-f]{6}$/i;
-const RGB_PREFIX_RE = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/;
+const CHANNEL_EPSILON = 0.004;
+const ALPHA_EPSILON = 0.005;
+const SWATCH_NAV_KEYS = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'End',
+  'Home',
+]);
+const CHECKERBOARD_BACKGROUND =
+  'repeating-conic-gradient(rgb(128 128 128 / 0.25) 0% 25%, transparent 0% 50%) 50% / 8px 8px';
 
-let colorContext: CanvasRenderingContext2D | null | undefined;
-const canonicalColors = new Map<string, string | null>();
+const InColorPickerContext = React.createContext(false);
 
-/**
- * The browser's serialization of a CSS color: `#rrggbb` when opaque and
- * `rgba(r, g, b, a)` otherwise, so `white`, `#FFF` and `rgb(255 255 255)` all
- * compare equal while a translucent tint never equals an opaque hex. Returns
- * `null` for a string that is not a color.
- */
-function canonicalColor(color: string): string | null {
-  const value = color.trim().toLowerCase();
-  const cached = canonicalColors.get(value);
-
-  if (cached !== undefined) return cached;
-  if (typeof document === 'undefined' || typeof CSS === 'undefined') {
-    return value || null;
+function stopMenuKeyPropagation(event: React.KeyboardEvent) {
+  if (event.key !== 'Escape' && event.key !== 'Tab') {
+    event.stopPropagation();
   }
+}
 
-  let canonical: string | null = null;
+function parseSrgb(color: string): Color | null {
+  const parsed = parseColor(color.trim());
 
-  if (CSS.supports('color', value)) {
-    colorContext ??= document.createElement('canvas').getContext('2d');
-
-    if (colorContext) {
-      colorContext.fillStyle = '#000000';
-      colorContext.fillStyle = value;
-      canonical = String(colorContext.fillStyle);
-    } else {
-      canonical = value;
-    }
-  }
-
-  if (canonicalColors.size > 256) canonicalColors.clear();
-  canonicalColors.set(value, canonical);
-
-  return canonical;
+  return parsed ? convertColor(parsed, 'srgb') : null;
 }
 
 function sameColor(left: string, right: string) {
-  const canonical = canonicalColor(left);
+  const a = parseSrgb(left);
+  const b = parseSrgb(right);
 
-  return canonical !== null && canonical === canonicalColor(right);
+  if (!a || !b) return false;
+
+  return (
+    Math.abs((a.coords[0] ?? 0) - (b.coords[0] ?? 0)) <= CHANNEL_EPSILON &&
+    Math.abs((a.coords[1] ?? 0) - (b.coords[1] ?? 0)) <= CHANNEL_EPSILON &&
+    Math.abs((a.coords[2] ?? 0) - (b.coords[2] ?? 0)) <= CHANNEL_EPSILON &&
+    Math.abs(a.alpha - b.alpha) <= ALPHA_EPSILON
+  );
 }
 
 function hasAlpha(color: string) {
-  return canonicalColor(color)?.startsWith('rgba(') ?? false;
-}
+  const parsed = parseColor(color.trim());
 
-/** `<input type="color">` accepts only `#rrggbb`, so alpha and names drop. */
-function toInputHex(color?: string) {
-  const canonical = color ? canonicalColor(color) : null;
-
-  if (!canonical) return '#000000';
-  if (HEX_COLOR_RE.test(canonical)) return canonical;
-
-  const rgb = RGB_PREFIX_RE.exec(canonical);
-
-  return rgb
-    ? `#${rgb
-        .slice(1, 4)
-        .map((channel) => Number(channel).toString(16).padStart(2, '0'))
-        .join('')}`
-    : '#000000';
+  return parsed ? parsed.alpha < 1 - ALPHA_EPSILON : false;
 }
 
 function computeIsBrightColor(color: string): boolean {
-  const hex = toInputHex(color);
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
+  const srgb = parseSrgb(color);
 
-  return (r * 299 + g * 587 + b * 114) / 1000 > 130;
+  if (!srgb) return false;
+
+  const [r, g, b] = srgb.coords;
+
+  return (r ?? 0) * 0.299 + (g ?? 0) * 0.587 + (b ?? 0) * 0.114 > 0.51;
 }
 
 function normalizeRecentColors(colors: readonly string[]): string[] {
@@ -119,7 +114,7 @@ function normalizeRecentColors(colors: readonly string[]): string[] {
 
     if (result.length >= MAX_RECENT_COLORS) break;
     if (
-      canonicalColor(value) !== null &&
+      parseColor(value) !== null &&
       !result.some((recentColor) => sameColor(recentColor, value))
     ) {
       result.push(value);
@@ -227,28 +222,31 @@ function MountedFontColorToolbarButton({
     [colors, normalizedRecentColors]
   );
 
-  const applyColor = (value: string) => {
-    const next = value.trim();
+  const applyColor = React.useCallback(
+    (value: string) => {
+      const next = value.trim();
 
-    if (
-      editor.read.view.isReadOnly() ||
-      !editor.plugin(plugin).installed ||
-      !editor.read.selection() ||
-      canonicalColor(next) === null
-    ) {
-      return;
-    }
+      if (
+        editor.read.view.isReadOnly() ||
+        !editor.plugin(plugin).installed ||
+        !editor.read.selection() ||
+        parseColor(next) === null
+      ) {
+        return;
+      }
 
-    setColor(editor, plugin, next);
+      setColor(editor, plugin, next);
 
-    const nextRecentColors = normalizeRecentColors([
-      next,
-      ...normalizedRecentColors,
-    ]);
+      const nextRecentColors = normalizeRecentColors([
+        next,
+        ...normalizedRecentColors,
+      ]);
 
-    if (recentColors === undefined) setLocalRecentColors(nextRecentColors);
-    onRecentColorsChange?.(nextRecentColors);
-  };
+      if (recentColors === undefined) setLocalRecentColors(nextRecentColors);
+      onRecentColorsChange?.(nextRecentColors);
+    },
+    [editor, normalizedRecentColors, onRecentColorsChange, plugin, recentColors]
+  );
 
   return (
     <DropdownMenu modal onOpenChange={setOpen} open={open}>
@@ -278,7 +276,7 @@ function MountedFontColorToolbarButton({
           editor.api.dom.focus();
         }}
       >
-        <ColorPicker
+        <ColorPickerContent
           clearColor={() => {
             if (editor.read.view.isReadOnly() || !editor.read.selection()) {
               return;
@@ -301,7 +299,7 @@ function MountedFontColorToolbarButton({
   );
 }
 
-function ColorPicker({
+function ColorPickerContent({
   className,
   clearColor: innerClearColor,
   color,
@@ -310,7 +308,7 @@ function ColorPicker({
   updateColor,
   updateCustomColor,
   ...props
-}: React.ComponentProps<'div'> & {
+}: Omit<React.ComponentProps<'div'>, 'defaultValue'> & {
   colors: readonly ColorOption[];
   recentColors: readonly ColorOption[];
   clearColor: () => void;
@@ -318,130 +316,185 @@ function ColorPicker({
   updateCustomColor: (color: string) => void;
   color?: string;
 }) {
+  const [showCustom, setShowCustom] = React.useState(false);
+  const [draft, setDraft] = React.useState<{
+    base: string | undefined;
+    value: string;
+  } | null>(null);
+  const pickerValue =
+    draft && draft.base === color ? draft.value : (color ?? '#000000');
+
   return (
-    <div className={cn('flex flex-col', className)} {...props}>
-      <ToolbarMenuGroup>
-        <DropdownMenuItem className="p-2" onSelect={innerClearColor}>
-          <EraserIcon />
-          <span>Default</span>
-          {!color && <CheckIcon className="ms-auto" />}
-        </DropdownMenuItem>
-      </ToolbarMenuGroup>
-      <ToolbarMenuGroup label="Colors">
-        <ColorDropdownMenuItems
-          className="px-2"
-          color={color}
-          colors={colors}
-          label="Colors"
-          updateColor={updateColor}
-        />
-      </ToolbarMenuGroup>
-      {recentColors.length > 0 && (
-        <ToolbarMenuGroup label="Recent colors">
+    <InColorPickerContext.Provider value={true}>
+      <UiSdkColorPicker
+        className={cn('flex flex-col', className)}
+        data-slot="font-color-picker"
+        value={pickerValue}
+        onValueChange={(nextValue, details) => {
+          setDraft({ base: color, value: nextValue });
+
+          if (details.reason === 'imperative') {
+            updateCustomColor(nextValue);
+          }
+        }}
+        onValueCommit={(nextValue, details) => {
+          if (details.reason === 'item-press') return;
+
+          setDraft(null);
+          updateCustomColor(nextValue);
+        }}
+        {...props}
+      >
+        <ToolbarMenuGroup>
+          <DropdownMenuItem className="p-2" onSelect={innerClearColor}>
+            <EraserIcon />
+            <span>Default</span>
+            {!color && <CheckIcon className="ms-auto" />}
+          </DropdownMenuItem>
+        </ToolbarMenuGroup>
+
+        <ToolbarMenuGroup label="Colors">
           <ColorDropdownMenuItems
             className="px-2"
             color={color}
-            colors={recentColors}
-            label="Recent colors"
+            colors={colors}
+            label="Colors"
             updateColor={updateColor}
           />
         </ToolbarMenuGroup>
-      )}
-      <ToolbarMenuGroup>
-        <ColorCustom color={color} updateCustomColor={updateCustomColor} />
-      </ToolbarMenuGroup>
-    </div>
+
+        {recentColors.length > 0 && (
+          <ToolbarMenuGroup label="Recent colors">
+            <ColorDropdownMenuItems
+              className="px-2"
+              color={color}
+              colors={recentColors}
+              label="Recent colors"
+              updateColor={updateColor}
+            />
+          </ToolbarMenuGroup>
+        )}
+
+        <ToolbarMenuGroup>
+          <DropdownMenuItem
+            aria-expanded={showCustom}
+            className="p-2"
+            onSelect={(event) => {
+              event.preventDefault();
+              setShowCustom((prev) => !prev);
+            }}
+          >
+            <SlidersHorizontalIcon />
+            <span>Custom color</span>
+          </DropdownMenuItem>
+
+          {showCustom && (
+            <div
+              aria-label="Custom color"
+              className="flex w-[216px] flex-col gap-2.5 px-2 pt-1 pb-2"
+              data-slot="custom-color-controls"
+              role="group"
+            >
+              <ColorPickerArea
+                className="relative h-28 w-full cursor-crosshair rounded-md border border-border/80 select-none"
+                style={{ background: 'var(--color-area-background)' }}
+                onKeyDown={stopMenuKeyPropagation}
+              >
+                <ColorPickerAreaThumb
+                  className="size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.45)] outline-none focus-visible:ring-2 focus-visible:ring-ring rtl:translate-x-1/2"
+                  style={{ backgroundColor: 'var(--color-picker-color)' }}
+                  onKeyDown={stopMenuKeyPropagation}
+                />
+              </ColorPickerArea>
+
+              <div className="flex flex-col gap-2">
+                <ColorPickerSlider
+                  aria-label="Hue"
+                  channel="hue"
+                  className="relative h-3 w-full cursor-pointer rounded-full border border-border/60 bg-[linear-gradient(to_right,#ff0000_0%,#ffff00_17%,#00ff00_33%,#00ffff_50%,#0000ff_67%,#ff00ff_83%,#ff0000_100%)] select-none rtl:bg-[linear-gradient(to_left,#ff0000_0%,#ffff00_17%,#00ff00_33%,#00ffff_50%,#0000ff_67%,#ff00ff_83%,#ff0000_100%)]"
+                  onKeyDown={stopMenuKeyPropagation}
+                >
+                  <ColorPickerSliderThumb
+                    className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)] outline-none focus-visible:ring-2 focus-visible:ring-ring rtl:translate-x-1/2"
+                    style={{
+                      insetInlineStart: 'var(--color-slider-thumb-position)',
+                    }}
+                    onKeyDown={stopMenuKeyPropagation}
+                  />
+                </ColorPickerSlider>
+
+                <ColorPickerSlider
+                  aria-label="Opacity"
+                  channel="alpha"
+                  className="relative h-3 w-full cursor-pointer rounded-full border border-border/60 select-none"
+                  style={{
+                    background: `var(--color-slider-background), ${CHECKERBOARD_BACKGROUND}`,
+                  }}
+                  onKeyDown={stopMenuKeyPropagation}
+                >
+                  <ColorPickerSliderThumb
+                    className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)] outline-none focus-visible:ring-2 focus-visible:ring-ring rtl:translate-x-1/2"
+                    style={{
+                      insetInlineStart: 'var(--color-slider-thumb-position)',
+                    }}
+                    onKeyDown={stopMenuKeyPropagation}
+                  />
+                </ColorPickerSlider>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <ColorPickerSwatch
+                  aria-hidden="true"
+                  className="size-7 shrink-0 rounded-md border border-border/80"
+                  style={{
+                    background: `linear-gradient(var(--color-picker-color), var(--color-picker-color)), ${CHECKERBOARD_BACKGROUND}`,
+                  }}
+                />
+                <ColorPickerInput
+                  aria-label="Hex or CSS color"
+                  className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                  placeholder="#000000"
+                  onKeyDown={stopMenuKeyPropagation}
+                />
+                <ColorPickerEyeDropper
+                  aria-label="Pick color from screen"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-unsupported:hidden"
+                  onKeyDown={stopMenuKeyPropagation}
+                >
+                  <PipetteIcon className="size-3.5" />
+                </ColorPickerEyeDropper>
+              </div>
+            </div>
+          )}
+        </ToolbarMenuGroup>
+      </UiSdkColorPicker>
+    </InColorPickerContext.Provider>
   );
 }
 
-function ColorCustom({
-  color,
-  updateCustomColor,
-}: {
-  updateCustomColor: (color: string) => void;
-  color?: string;
-}) {
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const timeoutRef = React.useRef<
-    ReturnType<typeof globalThis.setTimeout> | undefined
-  >(undefined);
-  const hex = toInputHex(color);
-  const [draft, setDraft] = React.useState<{
-    base: string;
-    value: string;
-  } | null>(null);
-  const value = draft?.base === hex ? draft.value : hex;
-
-  React.useEffect(
-    () => () => {
-      globalThis.clearTimeout(timeoutRef.current);
-    },
-    []
-  );
-
-  return (
-    <div className="relative" role="presentation">
-      <DropdownMenuItem
-        className="p-2"
-        onSelect={(event) => {
-          // Keep the menu, and so the input, mounted while the native picker is open.
-          event.preventDefault();
-          inputRef.current?.click();
-        }}
-      >
-        <PlusIcon />
-        <span>Custom color</span>
-      </DropdownMenuItem>
-      <input
-        aria-hidden="true"
-        className="pointer-events-none absolute start-2 bottom-0 size-0 overflow-hidden border-0 p-0 opacity-0"
-        ref={inputRef}
-        tabIndex={-1}
-        type="color"
-        value={value}
-        onChange={(event) => {
-          const next = event.target.value;
-
-          setDraft({ base: hex, value: next });
-          globalThis.clearTimeout(timeoutRef.current);
-          timeoutRef.current = globalThis.setTimeout(() => {
-            updateCustomColor(next);
-          }, 100);
-        }}
-      />
-    </div>
-  );
-}
-
-function ColorDropdownMenuItem({
+function ColorSwatchButton({
   className,
   isBrightColor,
   isSelected,
   name,
-  ref,
   updateColor,
   value,
-  ...props
 }: {
+  className?: string;
   isBrightColor: boolean;
   isSelected: boolean;
   name: string;
-  value: string;
   updateColor: (color: string) => void;
-  ref?: React.Ref<HTMLDivElement>;
-} & React.ComponentProps<typeof DropdownMenuItem>) {
+  value: string;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <DropdownMenuItem
+        <ColorPickerSwatchItem
           aria-label={name}
           aria-selected={isSelected}
           className={cn(
-            buttonVariants({
-              size: 'icon',
-              variant: 'outline',
-            }),
-            'my-0.5 flex size-7 items-center justify-center rounded-full border border-foreground/10 border-solid p-0 shadow-none transition-transform hover:scale-110 data-[highlighted]:scale-110',
+            'my-0.5 flex size-7 cursor-pointer items-center justify-center rounded-full border border-foreground/10 border-solid p-0 shadow-none outline-none transition-transform hover:scale-110 focus-visible:scale-110 focus-visible:ring-2 focus-visible:ring-ring',
             hasAlpha(value)
               ? 'text-foreground'
               : isBrightColor
@@ -449,19 +502,28 @@ function ColorDropdownMenuItem({
                 : 'border-transparent text-white',
             className
           )}
-          ref={ref}
-          role="gridcell"
+          data-selected={isSelected ? '' : undefined}
+          data-slot="color-picker-swatch-item"
           style={{ backgroundColor: value }}
-          onSelect={(event) => {
-            event.preventDefault();
+          value={value}
+          onClick={(event) => {
+            event.stopPropagation();
             updateColor(value);
           }}
-          {...props}
+          onKeyDown={(event) => {
+            if (SWATCH_NAV_KEYS.has(event.key)) {
+              event.stopPropagation();
+            } else if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              event.stopPropagation();
+              updateColor(value);
+            }
+          }}
         >
           {isSelected ? (
-            <CheckIcon className="!size-3.5" strokeWidth={3} />
+            <CheckIcon className="size-3.5!" strokeWidth={3} />
           ) : null}
-        </DropdownMenuItem>
+        </ColorPickerSwatchItem>
       </TooltipTrigger>
       <TooltipContent className="mb-1 capitalize">{name}</TooltipContent>
     </Tooltip>
@@ -482,118 +544,48 @@ export function ColorDropdownMenuItems({
   updateColor: (color: string) => void;
   color?: string;
 } & React.ComponentProps<'div'>) {
-  const [activeIndex, setActiveIndex] = React.useState(0);
-  const itemRefs = React.useRef<Array<HTMLDivElement | null>>([]);
-  const tabStop = Math.max(0, Math.min(activeIndex, colors.length - 1));
+  const inPicker = React.useContext(InColorPickerContext);
 
-  const colorRows = React.useMemo(
-    () =>
-      Array.from(
-        { length: Math.ceil(colors.length / COLOR_GRID_COLUMNS) },
-        (_, rowIndex) =>
-          colors.slice(
-            rowIndex * COLOR_GRID_COLUMNS,
-            (rowIndex + 1) * COLOR_GRID_COLUMNS
-          )
-      ),
-    [colors]
+  const seenKeys = new Map<string, number>();
+
+  const swatches = (
+    <TooltipProvider>
+      <ColorPickerSwatches
+        aria-label={label}
+        className={cn(
+          'grid grid-cols-5 place-items-center gap-x-1.5 py-1',
+          className
+        )}
+        data-slot="color-picker-swatches"
+        {...props}
+      >
+        {colors.map(({ isBrightColor, name, value }) => {
+          const baseKey = `${name}-${value}`;
+          const count = seenKeys.get(baseKey) ?? 0;
+          seenKeys.set(baseKey, count + 1);
+
+          return (
+            <ColorSwatchButton
+              key={count === 0 ? baseKey : `${baseKey}-${count}`}
+              isBrightColor={isBrightColor}
+              isSelected={!!color && sameColor(color, value)}
+              name={name}
+              updateColor={updateColor}
+              value={value}
+            />
+          );
+        })}
+        {children}
+      </ColorPickerSwatches>
+    </TooltipProvider>
   );
 
+  if (inPicker) return swatches;
+
   return (
-    <div
-      aria-colcount={COLOR_GRID_COLUMNS}
-      aria-label={label}
-      aria-rowcount={colorRows.length + (children ? 1 : 0)}
-      className={cn('grid grid-cols-5 place-items-center gap-x-1.5', className)}
-      role="grid"
-      {...props}
-    >
-      <TooltipProvider>
-        {colorRows.map((row, rowIndex) => (
-          <div className="contents" key={`row-${rowIndex}`} role="row">
-            {row.map(({ isBrightColor, name, value }, columnIndex) => {
-              const index = rowIndex * COLOR_GRID_COLUMNS + columnIndex;
-
-              return (
-                <ColorDropdownMenuItem
-                  name={name}
-                  key={`${index}-${value}`}
-                  value={value}
-                  isBrightColor={isBrightColor}
-                  isSelected={!!color && sameColor(color, value)}
-                  onFocus={() => {
-                    setActiveIndex(index);
-                  }}
-                  onKeyDown={(event) => {
-                    let nextIndex: number | undefined;
-                    const forward =
-                      getOwnerWindow(event.currentTarget)?.getComputedStyle(
-                        event.currentTarget
-                      ).direction === 'rtl'
-                        ? -1
-                        : 1;
-
-                    switch (event.key) {
-                      case 'ArrowDown': {
-                        nextIndex = index + COLOR_GRID_COLUMNS;
-                        break;
-                      }
-                      case 'ArrowLeft': {
-                        nextIndex = index - forward;
-                        break;
-                      }
-                      case 'ArrowRight': {
-                        nextIndex = index + forward;
-                        break;
-                      }
-                      case 'ArrowUp': {
-                        nextIndex = index - COLOR_GRID_COLUMNS;
-                        break;
-                      }
-                      case 'End': {
-                        nextIndex = colors.length - 1;
-                        break;
-                      }
-                      case 'Home': {
-                        nextIndex = 0;
-                        break;
-                      }
-                    }
-
-                    if (nextIndex === undefined) return;
-                    if (nextIndex < 0 || nextIndex >= colors.length) {
-                      if (
-                        event.key === 'ArrowLeft' ||
-                        event.key === 'ArrowRight'
-                      ) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                      }
-                      return;
-                    }
-
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setActiveIndex(nextIndex);
-                    itemRefs.current[nextIndex]?.focus();
-                  }}
-                  ref={(element) => {
-                    itemRefs.current[index] = element;
-                  }}
-                  tabIndex={index === tabStop ? 0 : -1}
-                  updateColor={updateColor}
-                />
-              );
-            })}
-          </div>
-        ))}
-        {children ? (
-          <div className="contents" role="row">
-            {children}
-          </div>
-        ) : null}
-      </TooltipProvider>
-    </div>
+    <InColorPickerContext.Provider value={true}>
+      <UiSdkColorPicker value={color ?? '#000000'}>{swatches}</UiSdkColorPicker>
+    </InColorPickerContext.Provider>
   );
 }
 

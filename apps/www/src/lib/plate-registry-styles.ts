@@ -1,6 +1,6 @@
 import { PRESET_BASES, PRESET_STYLES } from 'shadcn/preset';
 
-export const PLATE_REGISTRY_BASES = ['base', 'radix'] as const;
+export const PLATE_REGISTRY_BASES = ['ui-sdk', 'base', 'radix'] as const;
 export const PLATE_REGISTRY_STYLE_NAMES = [
   'nova',
   'vega',
@@ -18,8 +18,8 @@ export type PlateRegistryStyleName =
 export type PlateRegistryStyle =
   `${PlateRegistryBase}-${PlateRegistryStyleName}`;
 
-export const PLATE_DEFAULT_REGISTRY_BASE: PlateRegistryBase = 'base';
-export const PLATE_DEFAULT_REGISTRY_STYLE = 'base-nova';
+export const PLATE_DEFAULT_REGISTRY_BASE: PlateRegistryBase = 'ui-sdk';
+export const PLATE_DEFAULT_REGISTRY_STYLE = 'ui-sdk-nova';
 
 const REVIEWED_UNSERVED_BASES = new Set(['aria']);
 
@@ -60,12 +60,13 @@ if (upstreamProblems.length > 0) {
 const BASE_DEFAULT_STYLES: Record<PlateRegistryBase, PlateRegistryStyleName> = {
   base: 'nova',
   radix: 'nova',
+  'ui-sdk': 'nova',
 };
 
 // shadcn keeps its pre-preset styles on Radix.
 const LEGACY_RADIX_STYLES = new Set(['default', 'new-york', 'new-york-v4']);
 
-const PRESET_STYLE_REGEX = /^([^-]+)-([a-z0-9]+)$/;
+const STYLE_SEGMENT_REGEX = /^[a-z0-9]+$/;
 
 export function servesLucideIcons(style: string) {
   return LEGACY_RADIX_STYLES.has(style);
@@ -79,10 +80,15 @@ export function getPlateRegistryStyle(style: string): {
     return { base: 'radix', style: BASE_DEFAULT_STYLES.radix };
   }
 
-  const [, baseName, styleName] = PRESET_STYLE_REGEX.exec(style) ?? [];
-  const base = PLATE_REGISTRY_BASES.find((name) => name === baseName);
+  const base = PLATE_REGISTRY_BASES.find((name) =>
+    style.startsWith(`${name}-`)
+  );
 
   if (!base) return null;
+
+  const styleName = style.slice(base.length + 1);
+
+  if (!STYLE_SEGMENT_REGEX.test(styleName)) return null;
 
   return {
     base,

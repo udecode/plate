@@ -48,6 +48,22 @@
       "type": "registry:component"
     },
     {
+      "name": "editor-tooltip",
+      "title": "Editor Tooltip",
+      "description": "Provider-neutral tooltip adapter for Plate UI.",
+      "registryDependencies": [
+        "tooltip"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/radix/tooltip.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/tooltip.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
       "name": "toolbar",
       "title": "Toolbar",
       "description": "A customizable toolbar component with various button styles and group",

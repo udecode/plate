@@ -16,14 +16,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -37,6 +29,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/registry/components/editor/command';
 
 import { getAIConfig, setAIConfig } from './ai-config';
 
@@ -392,6 +392,8 @@ export function SettingsDialog({
                           {models.map((m) => (
                             <CommandItem
                               key={m.value}
+                              keywords={[m.value, m.label]}
+                              label={m.label}
                               value={m.value}
                               onSelect={() => {
                                 setTempModel(m);

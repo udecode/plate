@@ -1,5 +1,6 @@
 'use client';
 
+import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
 import { NodeApi, PathApi, type Element, type Path } from 'platejs';
 import {
@@ -22,12 +23,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Command,
-  CommandGroup,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -580,30 +575,34 @@ export function FootnoteDefinitionElement(
                   if (!pickerFocus.current.initial) event.preventDefault();
                 }}
               >
-                <Command tabIndex={0}>
-                  <CommandList>
-                    <CommandGroup>
-                      {referenceItems.map((item) => (
-                        <CommandItem
-                          key={`${ref}-${item.index}`}
-                          className="cursor-pointer gap-2"
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                          }}
-                          onSelect={() => {
-                            setReferencePickerOpen(false);
-                            focusReference(item.index);
-                          }}
-                        >
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {item.index + 1}
-                          </span>
-                          <span className="truncate">{item.label}</span>
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
+                <Listbox
+                  aria-label={`References to footnote ${ref}`}
+                  className="max-h-[300px] overflow-x-hidden overflow-y-auto p-1 outline-none"
+                  value={null}
+                  onValueChange={(nextValue) => {
+                    if (typeof nextValue !== 'string') return;
+
+                    setReferencePickerOpen(false);
+                    focusReference(Number(nextValue));
+                  }}
+                >
+                  {referenceItems.map((item) => (
+                    <ListboxItem
+                      key={`${ref}-${item.index}`}
+                      className="relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                      label={item.label}
+                      value={String(item.index)}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                      }}
+                    >
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {item.index + 1}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </ListboxItem>
+                  ))}
+                </Listbox>
               </FloatingPopoverContent>
             ) : null}
           </FloatingPopover>

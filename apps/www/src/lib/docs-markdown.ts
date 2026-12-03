@@ -83,7 +83,7 @@ const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 const DEFAULT_QUICKSTART_MARKDOWN = [
   '```text',
   'Set up Plate UI in this Next.js project. It needs React 19.2+, Tailwind CSS v4, and shadcn/ui.',
-  'If the folder is empty, scaffold the starter first: npx shadcn@latest create https://beta.platejs.org/r/base-nova/editor-basic.json --preset b0 --base base --template next',
+  'If the folder is empty, scaffold the starter first: npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-basic.json --preset b0 --base ui-sdk --template next',
   '',
   '1. In an existing project, keep any already-installed platejs version, configure @plate in components.json, and add the basic editor: npx shadcn@latest add @plate/editor-basic',
   '   If this is a new Plate beta project, install platejs@beta so node_modules/platejs/dist/docs/llms.txt is available, and point @plate in components.json to "https://beta.platejs.org/r/{style}/{name}.json".',

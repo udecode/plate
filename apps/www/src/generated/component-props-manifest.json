@@ -2724,7 +2724,7 @@
             ]
           }
         ],
-        "description": "Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k` stay collision-free). Renders `<CommandArgumentForm>` as a sibling replacement for `<Command>` so `cmdk` never hijacks form input keys."
+        "description": "Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k` stay collision-free). Renders `<CommandArgumentForm>` as a sibling replacement for `<Command>` so command navigation never hijacks form input keys."
       },
       {
         "name": "EditorCommandBar",
@@ -2878,6 +2878,21 @@
         "description": "Interactive local + remote ephemeral cursor chat overlay attached to a Plate editor's live caret. Press `/` in the editor to open a speech bubble that streams keystrokes and keyword-triggered emoji particle bursts to peers via `editor.api.sync.setPresenceMeta`.",
         "extends": [
           "EditableSiblingProps"
+        ]
+      }
+    ],
+    "date": [
+      {
+        "name": "DateElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/date.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-selected-single"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof DatePlugin>"
         ]
       }
     ],
@@ -3188,6 +3203,159 @@
         "source": "apps/www/src/registry/components/editor/editor.tsx",
         "extends": [
           "EditorPreviewProps<unknown>"
+        ]
+      }
+    ],
+    "editor-command": [
+      {
+        "name": "Command",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.Command>"
+        ]
+      },
+      {
+        "name": "CommandEmpty",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-empty"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.CommandEmpty>"
+        ]
+      },
+      {
+        "name": "CommandGroup",
+        "props": [
+          {
+            "name": "heading",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-group",
+              "command-group-heading"
+            ]
+          }
+        ],
+        "extends": [
+          "Omit< React.ComponentProps<typeof CommandPrimitive.CommandGroup>, 'children' >"
+        ]
+      },
+      {
+        "name": "CommandInput",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-input-wrapper"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.CommandInput>"
+        ]
+      },
+      {
+        "name": "CommandItem",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-item"
+            ]
+          }
+        ],
+        "extends": [
+          "Omit< React.ComponentProps<typeof CommandPrimitive.CommandItem>, 'children' >"
+        ]
+      },
+      {
+        "name": "CommandList",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-list"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.CommandList>"
+        ]
+      },
+      {
+        "name": "CommandPlainInput",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-input"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.CommandInput>"
+        ]
+      },
+      {
+        "name": "CommandSeparator",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-separator"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof CommandPrimitive.CommandSeparator>"
+        ]
+      },
+      {
+        "name": "CommandShortcut",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-shortcut"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<'span'>"
         ]
       }
     ],
@@ -3841,6 +4009,14 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "color-picker-swatches"
+            ]
+          }
+        ],
         "extends": [
           "React.ComponentProps<'div'>"
         ]

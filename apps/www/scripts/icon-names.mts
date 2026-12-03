@@ -822,6 +822,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiPushpinLine',
     tabler: 'IconPin',
   },
+  Pipette: {
+    hugeicons: 'DropperIcon',
+    lucide: 'PipetteIcon',
+    phosphor: 'EyedropperIcon',
+    remixicon: 'RiDropperLine',
+    tabler: 'IconColorPicker',
+  },
   Plane: {
     hugeicons: 'Airplane01Icon',
     lucide: 'PlaneIcon',

@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-ui-sdk-default-base",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-ui-sdk-default-base.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Default Plate UI to shadcn ui-sdk base and move color picker, command, and calendar onto @ui-sdk/react",
+  "targets": [
+    {
+      "name": "plate-ui",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for plate-ui."
+        }
+      ]
+    },
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-context-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/context-menu.tsx",
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "chrome-webmcp",
+      "files": ["apps/www/src/registry/components/editor/chrome-webmcp.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-command",
+      "files": ["apps/www/src/registry/components/editor/command.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date",
+      "files": ["apps/www/src/registry/components/editor/date.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-plate-ui-default-shadcn-sdk-base-3e62ac34",
+      "kind": "behavior",
+      "summary": "Serve shadcn `ui-sdk` (`ui-sdk-nova`) by default with `@layer ui-sdk;` while keeping `base-*` and `radix-*` styles installable as compatibility overlays.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "plate-ui",
+        "toolbar",
+        "editor-dropdown-menu",
+        "editor-context-menu",
+        "editor-tooltip"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ui-sdk-default-base",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-chrome-webmcp-bridge-9b1c4d2e",
+      "kind": "new",
+      "summary": "Add `registerChromeWebMCP` and `useChromeWebMCP` to expose `@ui-sdk/react` page chrome tools on `document.modelContext`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["chrome-webmcp"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ui-sdk-default-base",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-font-color-command-calendar-ui-sdk-7a8e3f10",
+      "kind": "behavior",
+      "summary": "Replace the custom color picker, `cmdk` command menus, and `react-day-picker` calendar with base-agnostic `@ui-sdk/react` primitives across all three registry bases.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "font-color-toolbar-button",
+        "editor-command",
+        "ai-menu",
+        "code-block-container",
+        "footnote",
+        "settings-dialog",
+        "command-bar",
+        "date"
+      ],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-ui-sdk-default-base",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

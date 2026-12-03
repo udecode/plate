@@ -10,7 +10,7 @@ import {
 } from '@/lib/plate-registry-styles';
 
 export const SHADCN_STYLE_SOURCE_COMMIT =
-  'bfa64ff4d1cb7317d2403ecb176df6826d4caffc';
+  '4057453399be6b9737a1645da46a78acc415c93a';
 
 export const SHADCN_INSTALL_MARKERS = [
   'cn-font-heading',

@@ -9,6 +9,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
+import { PLATE_REGISTRY_BASES } from '@/lib/plate-registry-styles';
+
 import { getShadcnCopyPath, SHADCN_UI_COPIES } from './vendored-shadcn.mts';
 
 const appRoot = process.cwd();
@@ -17,7 +19,7 @@ const cacheRoot = path.join(
   repoRoot,
   'node_modules/.cache/plate-toolbar-variants'
 );
-const variants = ['base', 'radix'] as const;
+const variants = PLATE_REGISTRY_BASES;
 
 for (const variant of variants) {
   const fixtureRoot = path.join(cacheRoot, variant);

@@ -12,5 +12,8 @@
       "color-editor-primary": "var(--editor-primary, var(--primary))"
     }
   },
+  "css": {
+    "@layer ui-sdk": {}
+  },
   "type": "registry:lib"
 }

@@ -15,6 +15,8 @@ import { type Registry, registrySchema } from 'shadcn/schema';
 
 import { PLATE_CREATE_EDITORS } from '@/lib/plate-create';
 import {
+  PLATE_DEFAULT_REGISTRY_BASE,
+  PLATE_DEFAULT_REGISTRY_STYLE,
   PLATE_REGISTRY_BASES,
   PLATE_REGISTRY_STYLE_NAMES,
   type PlateRegistryBase,
@@ -195,7 +197,10 @@ async function isPublishedRegistryFresh({
 
   if (
     indexRaw !==
-    createRegistryIndexSource(sourceRegistries.base, marker.generation)
+    createRegistryIndexSource(
+      sourceRegistries[PLATE_DEFAULT_REGISTRY_BASE],
+      marker.generation
+    )
   ) {
     return false;
   }
@@ -380,7 +385,7 @@ async function validateStagedGeneration(stageDir: string) {
   };
   const expectedStyles = PLATE_REGISTRY_BASES.flatMap((base) =>
     PLATE_REGISTRY_STYLE_NAMES.map((style) => `${base}-${style}`)
-  ).filter((style) => style !== 'base-nova');
+  ).filter((style) => style !== PLATE_DEFAULT_REGISTRY_STYLE);
 
   if (
     JSON.stringify(manifest.combinations.map(({ style }) => style).sort()) !==
@@ -568,11 +573,23 @@ try {
     }
 
     console.info('Materializing neutral provider and style overlays...');
+    const canonicalTarget = buildTargets.find(
+      (target) => target.kind === 'canonical'
+    );
+    if (!canonicalTarget) {
+      throw new Error('Missing canonical registry build target.');
+    }
+    const providerRawDirs = Object.fromEntries(
+      buildTargets
+        .filter((target) => target.kind === 'provider-overlay')
+        .map((target) => [target.base, target.outputDir])
+    ) as Partial<Record<PlateRegistryBase, string>>;
     const { canonical, combinations } = await materializeRegistryStyles({
-      baseRawDir: buildTargets[0].outputDir,
+      canonicalBase: canonicalTarget.base,
       canonicalDir: stage.canonicalDir,
+      canonicalRawDir: canonicalTarget.outputDir,
       overlayDir: stage.overlayDir,
-      providerRawDir: buildTargets[1].outputDir,
+      providerRawDirs,
       styleMaps: await loadRegistryStyleMaps(),
     });
 
@@ -591,12 +608,15 @@ try {
     await mkdir(path.dirname(stage.previewIndexFile), { recursive: true });
     await writeFile(
       stage.previewIndexFile,
-      createRegistryIndexSource(sourceRegistries.base, generation)
+      createRegistryIndexSource(
+        sourceRegistries[PLATE_DEFAULT_REGISTRY_BASE],
+        generation
+      )
     );
 
     const manifestPath = path.join(stage.overlayDir, 'manifest.json');
     await writeJson(manifestPath, {
-      canonical: 'base-nova',
+      canonical: PLATE_DEFAULT_REGISTRY_STYLE,
       combinations,
       generation,
       itemCount: canonical.size - 1,

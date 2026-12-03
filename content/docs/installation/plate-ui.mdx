@@ -48,11 +48,11 @@ Base and style matching needs a Plate registry URL that holds `{style}`, because
 }
 ```
 
-- A `base-*` style, such as `base-nova`, installs Base UI files, and a `radix-*` style, such as `radix-luma`, installs Radix files. Each file uses your style's classes.
-- A `base-*` or `radix-*` style that Plate does not serve yet installs the Nova files of its base.
-- In a `base-*` or `radix-*` style, icons come from your icon library: Lucide, Tabler, Hugeicons, Phosphor or Remix Icon.
-- The older styles `new-york`, `new-york-v4` and `default` install the Radix Nova files with Lucide icons.
-- Plate UI needs Tailwind v4. In a Tailwind v3 app, such as one on shadcn's `default` style, the copied files and the editor color do not work.
+- A `ui-sdk-*` style, such as `ui-sdk-nova` (default), installs UI SDK files, a `base-*` style, such as `base-nova`, installs Base UI files, and a `radix-*` style, such as `radix-luma`, installs Radix files. Each file uses your style's classes.
+- A `ui-sdk-*`, `base-*`, or `radix-*` style that Plate does not serve yet installs the Nova files of its base.
+- In a `ui-sdk-*`, `base-*`, or `radix-*` style, icons come from your icon library: Lucide, Tabler, Hugeicons, Phosphor, or Remix Icon.
+- The older styles `new-york`, `new-york-v4`, and `default` install the Radix Nova files with Lucide icons.
+- Plate UI needs Tailwind v4. Installing `@plate/plate-ui` also adds `@layer ui-sdk;` to your global stylesheet so Tailwind utilities win over `@ui-sdk/core` styles across all three bases. In a Tailwind v3 app, such as one on shadcn's `default` style, the copied files and the editor color do not work.
 - Toolbar buttons use your project's own `toggle` and `tooltip` components.
 
 Plate serves no files for shadcn's React Aria base, so an item fails to install in an `aria-*` style.

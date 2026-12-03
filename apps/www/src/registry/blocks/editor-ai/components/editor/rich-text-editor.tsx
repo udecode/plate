@@ -3,7 +3,6 @@
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
@@ -12,6 +11,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
+import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 

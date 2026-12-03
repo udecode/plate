@@ -25,6 +25,12 @@ export const EDITOR_REGISTRY_VARIANTS = new Map<string, EditorRegistryVariant>([
       itemName: 'toolbar',
     },
   ],
+  [
+    '@components/editor/tooltip.tsx',
+    {
+      itemName: 'editor-tooltip',
+    },
+  ],
 ]);
 
 export function getEditorRegistryVariantFileName(target: string) {

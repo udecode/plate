@@ -120,7 +120,8 @@ const toLabel = (value: string) =>
 const getMenuColor = (inverted: boolean, translucent: boolean) =>
   `${inverted ? 'inverted' : 'default'}${translucent ? '-translucent' : ''}` as const;
 
-const baseLabel = (base: string) => (base === 'base' ? 'Base UI' : 'Radix');
+const baseLabel = (base: string) =>
+  base === 'ui-sdk' ? 'UI SDK' : base === 'base' ? 'Base UI' : 'Radix';
 
 function getPickerRows({
   config,

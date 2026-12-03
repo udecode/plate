@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   getPlateRegistryStyle,
+  type PLATE_DEFAULT_REGISTRY_STYLE,
   servesLucideIcons,
 } from './plate-registry-styles';
 import { restoreLucideIcons } from './registry-icon-placeholder';
@@ -17,7 +18,7 @@ import {
 const ITEM_FILE_REGEX = /^[a-z0-9-]+\.json$/;
 
 type RegistryManifest = {
-  canonical: 'base-nova';
+  canonical: typeof PLATE_DEFAULT_REGISTRY_STYLE;
   combinations: Array<{ files: string[]; style: string }>;
   generation: string;
   payloads: Record<string, string>;

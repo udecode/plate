@@ -13,13 +13,13 @@ Use this guide when installing Plate in a new or existing React app.
 1. For an empty folder, scaffold a starter directly:
 
 ```bash
-npx shadcn@latest create @plate/editor-basic --preset b0 --base base --template next
+npx shadcn@latest create @plate/editor-basic --preset b0 --base ui-sdk --template next
 ```
 
 For Plate beta (while `@plate` in the default shadcn directory still serves v53), pass the beta registry URL directly:
 
 ```bash
-npx shadcn@latest create https://beta.platejs.org/r/base-nova/editor-basic.json --preset b0 --base base --template next
+npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-basic.json --preset b0 --base ui-sdk --template next
 ```
 
 Supported templates: `next`, `vite`, `start`, `react-router`.

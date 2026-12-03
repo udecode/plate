@@ -69,11 +69,6 @@ import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
 
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
-import {
   ARROW_HEAD,
   BOARD_COLORS,
   COLORS,
@@ -104,6 +99,11 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
 const TOOLS: ReadonlyArray<
   Readonly<{

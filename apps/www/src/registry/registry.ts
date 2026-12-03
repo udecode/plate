@@ -90,6 +90,9 @@ export const registryInit: RegistryItem[] = [
     type: 'registry:lib',
   },
   {
+    css: {
+      '@layer ui-sdk': {},
+    },
     cssVars: {
       theme: {
         'color-editor-primary': 'var(--editor-primary, var(--primary))',

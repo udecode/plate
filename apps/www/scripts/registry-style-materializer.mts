@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import {
+  PLATE_DEFAULT_REGISTRY_BASE,
   PLATE_REGISTRY_BASES,
   PLATE_REGISTRY_STYLE_NAMES,
   type PlateRegistryBase,
@@ -11,6 +12,7 @@ import {
 import {
   getCommonRegistryStyleMarkers,
   type RegistryStyleMaps,
+  transformAsChildForUiSdk,
   transformRegistryStyleSource,
 } from './registry-style-transform.mts';
 
@@ -66,10 +68,12 @@ export async function transformRegistryPayload({
   commonMarkers,
   payload,
   styleMap,
+  uiSdkAsChild = false,
 }: {
   commonMarkers: ReadonlySet<string>;
   payload: RegistryPayload;
   styleMap: Record<string, string>;
+  uiSdkAsChild?: boolean;
 }): Promise<RegistryPayload> {
   return {
     ...payload,
@@ -84,13 +88,19 @@ export async function transformRegistryPayload({
               return file;
             }
 
+            let content = await transformRegistryStyleSource({
+              commonMarkers,
+              source: file.content,
+              styleMap,
+            });
+
+            if (uiSdkAsChild && file.path.endsWith('.tsx')) {
+              content = await transformAsChildForUiSdk(content, file.path);
+            }
+
             return {
               ...file,
-              content: await transformRegistryStyleSource({
-                commonMarkers,
-                source: file.content,
-                styleMap,
-              }),
+              content,
             };
           })
         )
@@ -98,7 +108,12 @@ export async function transformRegistryPayload({
     items: payload.items
       ? await Promise.all(
           payload.items.map((item) =>
-            transformRegistryPayload({ commonMarkers, payload: item, styleMap })
+            transformRegistryPayload({
+              commonMarkers,
+              payload: item,
+              styleMap,
+              uiSdkAsChild,
+            })
           )
         )
       : payload.items,
@@ -141,38 +156,43 @@ export function createSparseRegistryIndexOverlay(
 
 async function createRegistryView({
   base,
-  basePayloads,
+  canonicalBase,
+  canonicalPayloads,
   commonMarkers,
   providerPayloads,
   style,
   styleMaps,
 }: {
   base: PlateRegistryBase;
-  basePayloads: Map<string, RegistryPayload>;
+  canonicalBase: PlateRegistryBase;
+  canonicalPayloads: Map<string, RegistryPayload>;
   commonMarkers: ReadonlySet<string>;
-  providerPayloads: Map<string, RegistryPayload>;
+  providerPayloads?: Map<string, RegistryPayload>;
   style: PlateRegistryStyleName;
   styleMaps: RegistryStyleMaps;
 }) {
+  const uiSdkAsChild = base === 'ui-sdk';
   const entries = await Promise.all(
-    [...basePayloads].map(async ([fileName, payload]) => [
+    [...canonicalPayloads].map(async ([fileName, payload]) => [
       fileName,
       await transformRegistryPayload({
         commonMarkers,
         payload,
         styleMap: styleMaps[style],
+        uiSdkAsChild,
       }),
     ])
   );
   const view = new Map(entries as Array<[string, RegistryPayload]>);
 
-  if (base === 'base') return view;
+  if (base === canonicalBase || !providerPayloads) return view;
 
   for (const [fileName, payload] of providerPayloads) {
     const transformed = await transformRegistryPayload({
       commonMarkers,
       payload,
       styleMap: styleMaps[style],
+      uiSdkAsChild,
     });
 
     if (fileName === 'registry.json') {
@@ -188,26 +208,38 @@ async function createRegistryView({
 }
 
 export async function materializeRegistryStyles({
-  baseRawDir,
+  canonicalBase = PLATE_DEFAULT_REGISTRY_BASE,
   canonicalDir,
+  canonicalRawDir,
   overlayDir,
-  providerRawDir,
+  providerRawDirs,
   styleMaps,
 }: {
-  baseRawDir: string;
+  canonicalBase?: PlateRegistryBase;
   canonicalDir: string;
+  canonicalRawDir: string;
   overlayDir: string;
-  providerRawDir: string;
+  providerRawDirs: Partial<Record<PlateRegistryBase, string>>;
   styleMaps: RegistryStyleMaps;
 }) {
-  const basePayloads = await readPayloads(baseRawDir);
-  const providerPayloads = await readPayloads(providerRawDir);
+  const canonicalPayloads = await readPayloads(canonicalRawDir);
+  const providerPayloadsByBase = new Map<
+    PlateRegistryBase,
+    Map<string, RegistryPayload>
+  >();
+
+  for (const [base, rawDir] of Object.entries(providerRawDirs) as Array<
+    [PlateRegistryBase, string]
+  >) {
+    providerPayloadsByBase.set(base, await readPayloads(rawDir));
+  }
+
   const commonMarkers = getCommonRegistryStyleMarkers(styleMaps);
   const canonical = await createRegistryView({
-    base: 'base',
-    basePayloads,
+    base: canonicalBase,
+    canonicalBase,
+    canonicalPayloads,
     commonMarkers,
-    providerPayloads,
     style: 'nova',
     styleMaps,
   });
@@ -226,14 +258,15 @@ export async function materializeRegistryStyles({
 
   for (const base of PLATE_REGISTRY_BASES) {
     for (const style of PLATE_REGISTRY_STYLE_NAMES) {
-      if (base === 'base' && style === 'nova') continue;
+      if (base === canonicalBase && style === 'nova') continue;
 
       const key = `${base}-${style}` as const;
       const view = await createRegistryView({
         base,
-        basePayloads,
+        canonicalBase,
+        canonicalPayloads,
         commonMarkers,
-        providerPayloads,
+        providerPayloads: providerPayloadsByBase.get(base),
         style,
         styleMaps,
       });

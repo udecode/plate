@@ -21,7 +21,8 @@
       "name": "editor-context-menu",
       "files": [
         "apps/www/src/registry/bases/base/context-menu.tsx",
-        "apps/www/src/registry/bases/radix/context-menu.tsx"
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []

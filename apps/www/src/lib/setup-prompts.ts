@@ -3,6 +3,7 @@ import {
   createPlateCreateConfig,
   getPlateCreateCommand,
 } from './plate-create';
+import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 
 export type QuickstartFrameworkId = 'next' | 'react-router' | 'start' | 'vite';
 export type QuickstartSetupId = 'headless' | 'plate-ui';
@@ -80,7 +81,7 @@ export function buildSetupPrompt({
         template: frameworkMeta.template,
       }).replace(
         `@plate/${createConfig.editor}`,
-        `https://beta.platejs.org/r/base-nova/${createConfig.editor}.json`
+        `https://beta.platejs.org/r/${PLATE_DEFAULT_REGISTRY_STYLE}/${createConfig.editor}.json`
       )
     : getPlateCreateCommand(createConfig, {
         template: frameworkMeta.template,

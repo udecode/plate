@@ -25,6 +25,9 @@
           "color-editor-primary": "var(--editor-primary, var(--primary))"
         }
       },
+      "css": {
+        "@layer ui-sdk": {}
+      },
       "type": "registry:lib"
     },
     {
@@ -142,7 +145,6 @@
       "title": "AI Menu",
       "description": "A menu for AI-powered content generation and insertion.",
       "dependencies": [
-        "cmdk",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
@@ -151,13 +153,13 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-command.json",
         "https://platejs.org/r/editor-plugins-static.json",
         "https://platejs.org/r/editor-static.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-chat.json",
-        "button",
-        "command"
+        "button"
       ],
       "files": [
         {
@@ -463,16 +465,16 @@
       "title": "Font Color Toolbar Button",
       "description": "A color picker toolbar button with text and background color controls.",
       "dependencies": [
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/toolbar-overlay.json",
-        "button",
-        "tooltip"
+        "https://platejs.org/r/editor-tooltip.json",
+        "https://platejs.org/r/toolbar.json"
       ],
       "files": [
         {
@@ -2458,7 +2460,8 @@
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
       "dependencies": [
-        "@base-ui/react",
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
@@ -2469,7 +2472,7 @@
       ],
       "files": [
         {
-          "path": "src/registry/bases/base/context-menu.tsx",
+          "path": "src/registry/bases/ui-sdk/context-menu.tsx",
           "type": "registry:component",
           "target": "@components/editor/context-menu.tsx"
         }
@@ -2481,7 +2484,8 @@
       "title": "Editor Dropdown Menu",
       "description": "Provider-neutral dropdown menu behavior for Plate UI.",
       "dependencies": [
-        "@base-ui/react",
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
@@ -2493,9 +2497,60 @@
       ],
       "files": [
         {
-          "path": "src/registry/bases/base/dropdown-menu.tsx",
+          "path": "src/registry/bases/ui-sdk/dropdown-menu.tsx",
           "type": "registry:component",
           "target": "@components/editor/dropdown-menu.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "editor-tooltip",
+      "title": "Editor Tooltip",
+      "description": "Provider-neutral tooltip adapter for Plate UI.",
+      "registryDependencies": [
+        "tooltip"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/ui-sdk/tooltip.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/tooltip.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "editor-command",
+      "title": "Editor Command",
+      "description": "Base-agnostic command palette primitives on @ui-sdk/react/command.",
+      "dependencies": [
+        "@ui-sdk/core",
+        "@ui-sdk/react",
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/command.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/command.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "chrome-webmcp",
+      "title": "Chrome WebMCP Bridge",
+      "description": "Opt-in WebMCP chrome tool bridge registering @ui-sdk/react snapshot, query, and act tools on document.modelContext beside Plate document tools.",
+      "dependencies": [
+        "@ui-sdk/core",
+        "@ui-sdk/react"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/chrome-webmcp.ts",
+          "type": "registry:component",
+          "target": "@components/editor/chrome-webmcp.ts"
         }
       ],
       "type": "registry:component"
@@ -2547,7 +2602,8 @@
       "title": "Toolbar",
       "description": "A customizable toolbar component with various button styles and group",
       "dependencies": [
-        "@base-ui/react",
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "class-variance-authority",
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -2560,7 +2616,7 @@
       ],
       "files": [
         {
-          "path": "src/registry/bases/base/toolbar.tsx",
+          "path": "src/registry/bases/ui-sdk/toolbar.tsx",
           "type": "registry:component",
           "target": "@components/editor/toolbar.tsx"
         }
@@ -4150,14 +4206,14 @@
         "https://platejs.org/r/basic-blocks-static.json",
         "https://platejs.org/r/basic-marks-static.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/editor-tooltip.json",
         "https://platejs.org/r/inert-remote-media.json",
         "https://platejs.org/r/link-static.json",
         "https://platejs.org/r/list-static.json",
         "https://platejs.org/r/media-image-static.json",
         "https://platejs.org/r/mention-static.json",
         "https://platejs.org/r/plate-ui.json",
-        "https://platejs.org/r/toolbar.json",
-        "tooltip"
+        "https://platejs.org/r/toolbar.json"
       ],
       "files": [
         {
@@ -4399,9 +4455,9 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/code-block-languages.json",
+        "https://platejs.org/r/editor-command.json",
         "https://platejs.org/r/floating-popover.json",
-        "button",
-        "command"
+        "button"
       ],
       "files": [
         {
@@ -4652,11 +4708,11 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/dnd.json",
+        "https://platejs.org/r/editor-tooltip.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/toolbar-overlay.json",
         "button",
-        "separator",
-        "tooltip"
+        "separator"
       ],
       "files": [
         {
@@ -4829,11 +4885,11 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/editor-tooltip.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/use-shortcut-props.json",
         "button",
-        "input-group",
-        "tooltip"
+        "input-group"
       ],
       "files": [
         {
@@ -4970,13 +5026,15 @@
       "title": "Date",
       "description": "A date field component with calendar picker.",
       "dependencies": [
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/suggestion-style.json",
-        "calendar",
+        "button",
         "popover"
       ],
       "files": [
@@ -5052,8 +5110,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/plate-ui.json",
-        "tooltip"
+        "https://platejs.org/r/editor-tooltip.json",
+        "https://platejs.org/r/plate-ui.json"
       ],
       "files": [
         {
@@ -5367,6 +5425,8 @@
       "title": "Footnote",
       "description": "Inline footnote references, definitions, and a reference picker.",
       "dependencies": [
+        "@ui-sdk/core",
+        "@ui-sdk/react",
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
@@ -5375,8 +5435,7 @@
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/highlight-style.json",
         "https://platejs.org/r/inline-combobox.json",
-        "button",
-        "command"
+        "button"
       ],
       "files": [
         {
@@ -5846,9 +5905,9 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/command-argument-popover.json",
+        "https://platejs.org/r/editor-command.json",
         "https://platejs.org/r/mention.json",
         "https://platejs.org/r/slash.json",
-        "command",
         "dialog"
       ],
       "files": [
@@ -7248,8 +7307,8 @@
       "registryDependencies": [
         "https://platejs.org/r/ai.json",
         "https://platejs.org/r/ai-config.json",
+        "https://platejs.org/r/editor-command.json",
         "button",
-        "command",
         "dialog",
         "input",
         "popover"
@@ -7338,10 +7397,10 @@
         "https://platejs.org/r/discussion.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json",
+        "https://platejs.org/r/editor-tooltip.json",
         "https://platejs.org/r/settings-dialog.json",
         "https://platejs.org/r/use-chat.json",
-        "https://platejs.org/r/user-directory.json",
-        "tooltip"
+        "https://platejs.org/r/user-directory.json"
       ],
       "files": [
         {

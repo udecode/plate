@@ -18,6 +18,9 @@
       "@/registry/components/editor/toolbar": [
         "./src/components/site-registry/toolbar"
       ],
+      "@/registry/components/editor/tooltip": [
+        "./src/components/site-registry/tooltip"
+      ],
       "@platejs/test/device": ["../../packages/test/src/device"],
       "@platejs/test/playwright": ["../../packages/test/src/playwright"],
       "@platejs/test/react": ["../../packages/test/src/react"],

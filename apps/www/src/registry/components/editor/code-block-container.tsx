@@ -23,14 +23,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import {
   type CodeBlockLanguageOption,
   codeBlockLanguages,
   codeSyntaxClassName,
@@ -40,6 +32,14 @@ import {
   matchesCodeBlockLanguageQuery,
   resolveCodeBlockLanguage,
 } from '@/registry/components/editor/code-block-languages';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/registry/components/editor/command';
 import {
   FloatingPopover,
   FloatingPopoverContent,
@@ -375,14 +375,23 @@ function CodeBlockCombobox({
         </Button>
       </FloatingPopoverTrigger>
       <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
-        <Command shouldFilter={false}>
+        <Command
+          filter={false}
+          query={searchValue}
+          onQueryChange={setSearchValue}
+        >
           <CommandInput
             className="h-9"
-            value={searchValue}
-            onValueChange={(innerValue) => {
-              setSearchValue(innerValue);
-            }}
             placeholder="Search language..."
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              setSearchValue('');
+              setOpen(false);
+            }}
           />
           <CommandEmpty>No language found.</CommandEmpty>
 
@@ -392,15 +401,16 @@ function CodeBlockCombobox({
                 <CommandItem
                   key={language.value}
                   className="cursor-pointer"
+                  label={language.label}
                   value={language.value}
-                  onSelect={(selected) => {
+                  onSelect={() => {
                     const path = editor.read.nodes.path(element);
 
                     if (!path) return;
 
                     editor
                       .plugin(CodeBlockPlugin)
-                      .update.set({ language: selected }, { at: path });
+                      .update.set({ language: language.value }, { at: path });
                     setSearchValue('');
                     setOpen(false);
                   }}

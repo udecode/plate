@@ -1,0 +1,95 @@
+{
+  "name": "plate",
+  "homepage": "https://platejs.org",
+  "items": [
+    {
+      "name": "editor-context-menu",
+      "title": "Editor Context Menu",
+      "description": "Provider-neutral context menu behavior for Plate UI.",
+      "dependencies": [
+        "@base-ui/react",
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "@plate/menu-close-focus",
+        "context-menu"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/base/context-menu.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/context-menu.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "title": "Editor Dropdown Menu",
+      "description": "Provider-neutral dropdown menu behavior for Plate UI.",
+      "dependencies": [
+        "@base-ui/react",
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "@plate/menu-close-focus",
+        "@plate/toolbar-overlay",
+        "dropdown-menu"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/base/dropdown-menu.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/dropdown-menu.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "editor-tooltip",
+      "title": "Editor Tooltip",
+      "description": "Provider-neutral tooltip adapter for Plate UI.",
+      "registryDependencies": [
+        "tooltip"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/base/tooltip.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/tooltip.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "toolbar",
+      "title": "Toolbar",
+      "description": "A customizable toolbar component with various button styles and group",
+      "dependencies": [
+        "@base-ui/react",
+        "class-variance-authority",
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "@plate/toolbar-overlay",
+        "toggle",
+        "tooltip"
+      ],
+      "files": [
+        {
+          "path": "src/registry/bases/base/toolbar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/toolbar.tsx"
+        }
+      ],
+      "meta": {},
+      "type": "registry:component"
+    }
+  ]
+}

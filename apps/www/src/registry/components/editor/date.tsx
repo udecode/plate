@@ -1,6 +1,12 @@
 'use client';
 
+import * as CalendarPrimitive from '@ui-sdk/react/calendar';
 import { cn } from 'cn';
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from 'lucide-react';
 import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
 import { DatePlugin } from 'platejs/date/react';
 import {
@@ -10,7 +16,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { Calendar } from '@/components/ui/calendar';
+import { buttonVariants } from '@/components/ui/button';
 import {
   Popover,
   PopoverContent,
@@ -38,6 +44,33 @@ const getDateLabel = (value: string) => {
   return RELATIVE_DAYS[(day - today) / DAY_MS] ?? dateFormat.format(day);
 };
 
+function DateCalendarDropdown({ kind }: { kind: 'month' | 'year' }) {
+  const Select =
+    kind === 'month'
+      ? CalendarPrimitive.CalendarMonthSelect
+      : CalendarPrimitive.CalendarYearSelect;
+
+  return (
+    <Select
+      aria-label={kind === 'month' ? 'Month' : 'Year'}
+      className="absolute inset-0 cursor-pointer bg-popover opacity-0"
+      render={(props, state) => (
+        <span className="relative inline-flex h-7 items-center rounded-md border border-input px-2 text-sm font-medium shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+          <select {...props} />
+          <span
+            aria-hidden="true"
+            className="flex items-center gap-1 select-none"
+          >
+            {state.options.find((option) => option.value === state.value)
+              ?.label ?? state.value}
+            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+          </span>
+        </span>
+      )}
+    />
+  );
+}
+
 export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const { editor, element } = props;
   const readOnly = useEditorReadOnly();
@@ -45,13 +78,47 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const openAtPointerDownRef = React.useRef(false);
   const pickedRef = React.useRef(false);
   const [open, setOpen] = React.useState(false);
+  const [calendarController] = React.useState(() =>
+    CalendarPrimitive.createCalendarController()
+  );
   const selectedDate = parseCanonicalDateValue(element.value);
+  const selectedIso = selectedDate ? element.value : null;
   const year = new Date().getFullYear();
   const selectedYear = selectedDate?.getFullYear() ?? year;
+  const minIso = `${Math.min(year - 100, selectedYear)}-01-01`;
+  const maxIso = `${Math.max(year + 100, selectedYear)}-12-31`;
+
   const setOpenState = React.useCallback((nextOpen: boolean) => {
     openRef.current = nextOpen;
     setOpen(nextOpen);
   }, []);
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+
+    const frame = window.requestAnimationFrame(() => {
+      calendarController.focus();
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [calendarController, open]);
+
+  const confirmDate = React.useCallback(
+    (value: string) => {
+      const point = editor.read.points.after(element);
+
+      // Move the selection before saving, so undoing the save
+      // keeps the caret outside the chip.
+      if (point) editor.update.selection.set(point);
+      if (value !== element.value) {
+        editor.update.nodes.set({ value }, { at: element });
+      }
+      pickedRef.current = true;
+      setOpenState(false);
+    },
+    [editor, element, setOpenState]
+  );
+
   const className = cn(
     'w-fit rounded-sm bg-muted px-1 text-muted-foreground',
     inlineSuggestionVariants({ on: 'parent' })
@@ -103,29 +170,103 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
             {label}
           </PopoverTrigger>
           <PopoverContent className="w-auto p-0">
-            <Calendar
-              captionLayout="dropdown"
-              defaultMonth={selectedDate}
-              endMonth={new Date(Math.max(year + 100, selectedYear), 11)}
-              selected={selectedDate}
-              startMonth={new Date(Math.min(year - 100, selectedYear), 0)}
-              onSelect={(date) => {
-                const value = formatDateValue(date);
-                const point = editor.read.points.after(element);
-
-                // Move the selection before saving, so undoing the save
-                // keeps the caret outside the chip.
-                if (point) editor.update.selection.set(point);
-                if (value !== element.value) {
-                  editor.update.nodes.set({ value }, { at: element });
-                }
-                pickedRef.current = true;
-                setOpenState(false);
-              }}
+            <CalendarPrimitive.Calendar
+              className="group/calendar w-fit bg-transparent p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
+              controller={calendarController}
+              deselectable={false}
+              max={maxIso}
+              min={minIso}
               mode="single"
-              autoFocus
-              required
-            />
+              showOutsideDays
+              value={selectedIso}
+              onValueChange={(nextValue) => {
+                if (typeof nextValue === 'string') {
+                  confirmDate(nextValue);
+                }
+              }}
+            >
+              <div className="relative flex flex-col gap-4">
+                <div className="absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1">
+                  <CalendarPrimitive.CalendarPrevious
+                    className={cn(
+                      buttonVariants({ variant: 'ghost' }),
+                      'z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
+                    )}
+                  >
+                    <ChevronLeftIcon className="size-4 rtl:rotate-180" />
+                  </CalendarPrimitive.CalendarPrevious>
+                  <CalendarPrimitive.CalendarNext
+                    className={cn(
+                      buttonVariants({ variant: 'ghost' }),
+                      'z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
+                    )}
+                  >
+                    <ChevronRightIcon className="size-4 rtl:rotate-180" />
+                  </CalendarPrimitive.CalendarNext>
+                </div>
+
+                <CalendarPrimitive.CalendarGrid className="w-full border-collapse">
+                  <caption className="mb-3">
+                    <div className="flex h-(--cell-size) w-full items-center justify-center gap-1.5 px-(--cell-size)">
+                      <DateCalendarDropdown kind="month" />
+                      <DateCalendarDropdown kind="year" />
+                    </div>
+                  </caption>
+                  <CalendarPrimitive.CalendarWeekdays className="[&>tr]:flex">
+                    {(index) => (
+                      <CalendarPrimitive.CalendarWeekday
+                        className="flex-1 rounded-(--cell-radius) text-[0.8rem] font-normal text-muted-foreground select-none"
+                        index={index}
+                      >
+                        {(state) => state.label.slice(0, 2)}
+                      </CalendarPrimitive.CalendarWeekday>
+                    )}
+                  </CalendarPrimitive.CalendarWeekdays>
+                  <CalendarPrimitive.CalendarWeeks className="[&>tr]:mt-2 [&>tr]:flex [&>tr]:w-full [&>tr>td]:flex-1">
+                    {(cell) => (
+                      <CalendarPrimitive.CalendarDay
+                        className={cn(
+                          'group/day relative aspect-square h-full w-full rounded-(--cell-radius) p-0 text-center outline-none select-none',
+                          'data-today:rounded-(--cell-radius) data-today:bg-muted data-today:text-foreground',
+                          'data-outside:text-muted-foreground',
+                          'data-disabled:text-muted-foreground data-disabled:opacity-50'
+                        )}
+                        value={cell.date}
+                        onClick={() => {
+                          if (cell.date === selectedIso) {
+                            confirmDate(cell.date);
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            cell.date === selectedIso &&
+                            (event.key === 'Enter' || event.key === ' ')
+                          ) {
+                            event.preventDefault();
+                            confirmDate(cell.date);
+                          }
+                        }}
+                      >
+                        {(state) => (
+                          <span
+                            className={cn(
+                              buttonVariants({
+                                size: 'icon',
+                                variant: 'ghost',
+                              }),
+                              'relative isolate z-10 flex aspect-square size-auto w-full min-w-(--cell-size) flex-col border-0 leading-none font-normal group-focus-visible/day:z-10 group-focus-visible/day:ring-[3px] group-focus-visible/day:ring-ring/50 data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground'
+                            )}
+                            data-selected-single={state.selected}
+                          >
+                            {state.label}
+                          </span>
+                        )}
+                      </CalendarPrimitive.CalendarDay>
+                    )}
+                  </CalendarPrimitive.CalendarWeeks>
+                </CalendarPrimitive.CalendarGrid>
+              </div>
+            </CalendarPrimitive.Calendar>
           </PopoverContent>
         </Popover>
       )}

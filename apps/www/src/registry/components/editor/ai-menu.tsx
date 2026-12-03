@@ -1,6 +1,5 @@
 'use client';
 
-import { Command as CommandPrimitive } from 'cmdk';
 import { cn } from 'cn';
 import {
   Album,
@@ -46,7 +45,8 @@ import {
   CommandGroup,
   CommandItem,
   CommandList,
-} from '@/components/ui/command';
+  CommandPlainInput,
+} from '@/registry/components/editor/command';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -280,7 +280,7 @@ export function AIMenu() {
   const error = usePluginStore(AIPlugin, 'error');
   const isFocusedLast = useFocusedLast();
   const [input, setInput] = React.useState('');
-  const [value, setValue] = React.useState('');
+  const [value, setValue] = React.useState<string | null>(null);
   const [anchorElement, setAnchorElement] = React.useState<HTMLElement | null>(
     null
   );
@@ -341,11 +341,11 @@ export function AIMenu() {
   }, [anchorNode, changeId, editor, hasDraft, storeOpen]);
 
   const allowPresetHighlightRef = React.useRef(true);
-  const lastMatchedValueRef = React.useRef('');
+  const lastMatchedValueRef = React.useRef<string | null>(null);
 
   const close = () => {
     allowPresetHighlightRef.current = true;
-    lastMatchedValueRef.current = '';
+    lastMatchedValueRef.current = null;
     setInput('');
     editor.plugin(AIPlugin).api.hide();
   };
@@ -353,7 +353,7 @@ export function AIMenu() {
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     if (chat?.submit(prompt, { editor, ...(intent ? { intent } : {}) })) {
       allowPresetHighlightRef.current = true;
-      lastMatchedValueRef.current = '';
+      lastMatchedValueRef.current = null;
       setInput('');
     }
   };
@@ -392,9 +392,20 @@ export function AIMenu() {
             'w-full rounded-lg border shadow-md',
             !value &&
               input.trim().length > 0 &&
-              '[&_[cmdk-item][data-selected=true]]:bg-transparent [&_[cmdk-item][data-selected=true]]:text-foreground'
+              '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
           )}
+          query={input}
           value={value}
+          onQueryChange={(next) => {
+            setInput(next);
+            if (next.trim().length > 0) {
+              allowPresetHighlightRef.current = false;
+              lastMatchedValueRef.current = null;
+              setValue(null);
+            } else {
+              allowPresetHighlightRef.current = true;
+            }
+          }}
           onValueChange={(next) => {
             lastMatchedValueRef.current = next;
             if (allowPresetHighlightRef.current) setValue(next);
@@ -440,15 +451,26 @@ export function AIMenu() {
               </Button>
             </div>
           ) : (
-            <CommandPrimitive.Input
+            <CommandPlainInput
               className={cn(
-                'flex h-9 w-full min-w-0 border-input bg-transparent px-3 py-1 text-base outline-none transition-[color,box-shadow] placeholder:text-muted-foreground md:text-sm dark:bg-input/30',
+                'flex h-9 w-full min-w-0 rounded-none border-input bg-transparent px-3 py-1 text-base outline-none transition-[color,box-shadow] placeholder:text-muted-foreground md:text-sm dark:bg-input/30',
                 'aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40',
                 'border-b focus-visible:ring-transparent'
               )}
-              value={input}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.key === 'Process') {
+                  return;
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+
+                  if (busy) chat.stop();
+                  else {
+                    close();
+                    editor.api.dom.focus();
+                  }
+
                   return;
                 }
                 if (
@@ -479,16 +501,6 @@ export function AIMenu() {
                   event.preventDefault();
                   event.stopPropagation();
                   submit(input);
-                }
-              }}
-              onValueChange={(next) => {
-                setInput(next);
-                if (next.trim().length > 0) {
-                  allowPresetHighlightRef.current = false;
-                  lastMatchedValueRef.current = '';
-                  setValue('');
-                } else {
-                  allowPresetHighlightRef.current = true;
                 }
               }}
               placeholder="Ask AI anything..."
@@ -743,7 +755,7 @@ function AIMenuItems({
   hasSuggestion: boolean;
   inputEmpty: boolean;
   onSubmit: (prompt: string, intent: InlineAIIntent) => void;
-  setValue: (value: string) => void;
+  setValue: (value: string | null) => void;
 }) {
   const editor = useEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
@@ -781,6 +793,7 @@ function AIMenuItems({
         <CommandItem
           key={item.value}
           className="[&_svg]:text-muted-foreground"
+          label={item.label}
           value={item.value}
           onSelect={() => {
             if ('run' in item) item.run({ chat, editor });

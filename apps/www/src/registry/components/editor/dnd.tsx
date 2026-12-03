@@ -36,17 +36,17 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
 const MAX_DRAG_PREVIEWS = 3;
 

@@ -567,6 +567,12 @@ export function deriveRegistryDependencies(
           if (packageName === 'platejs' || packageName === 'plitejs') {
             addEntrypointPeers(specifier, context);
           }
+          if (packageName === '@ui-sdk/react') {
+            addRequirement(requirements, '@ui-sdk/core', {
+              context,
+              range: null,
+            });
+          }
         }
       }
 

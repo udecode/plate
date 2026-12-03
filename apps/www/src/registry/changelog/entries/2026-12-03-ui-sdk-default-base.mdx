@@ -1,0 +1,22 @@
+---
+id: 2026-12-03-ui-sdk-default-base
+date: 2026-12-03
+status: draft
+kind: behavior
+summary: 'Default Plate UI to shadcn ui-sdk base and move color picker, command, and calendar onto @ui-sdk/react'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-plate-ui-default-shadcn-sdk-base-3e62ac34","kind":"behavior","migrationNotes":[]} -->
+
+- **`plate-ui`**, **`toolbar`**, **`editor-dropdown-menu`**, **`editor-context-menu`**, **`editor-tooltip`**: Serve shadcn `ui-sdk` (`ui-sdk-nova`) by default with `@layer ui-sdk;` while keeping `base-*` and `radix-*` styles installable as compatibility overlays.
+
+<!-- entry: {"id":"2026-12-03-chrome-webmcp-bridge-9b1c4d2e","kind":"new","migrationNotes":[]} -->
+
+- **`chrome-webmcp`**: Add `registerChromeWebMCP` and `useChromeWebMCP` to expose `@ui-sdk/react` page chrome tools on `document.modelContext`.
+
+<!-- entry: {"id":"2026-12-03-font-color-command-calendar-ui-sdk-7a8e3f10","kind":"behavior","migrationNotes":[]} -->
+
+- **`font-color-toolbar-button`**, **`editor-command`**, **`ai-menu`**, **`code-block-container`**, **`footnote`**, **`settings-dialog`**, **`command-bar`**, **`date`**: Replace the custom color picker, `cmdk` command menus, and `react-day-picker` calendar with base-agnostic `@ui-sdk/react` primitives across all three registry bases.

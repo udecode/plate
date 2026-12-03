@@ -31,12 +31,6 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
-import {
   HandleActionsMenu,
   startBlockDrag,
 } from '@/registry/components/editor/dnd';
@@ -46,6 +40,12 @@ import {
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
 import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
 // Smallest share of the resized pair either column keeps.
 const MIN_PAIR_SHARE = 0.15;

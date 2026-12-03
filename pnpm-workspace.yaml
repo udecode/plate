@@ -11,6 +11,9 @@ allowBuilds:
 
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
+  - 'shadcn@4.24.0'
+  - '@ui-sdk/react@0.1.0-beta.24'
+  - '@ui-sdk/core@0.1.0-beta.24'
   - 'tsdown@0.22.13'
   - 'typescript@7.0.2'
   - '@typescript/typescript-aix-ppc64@7.0.2'

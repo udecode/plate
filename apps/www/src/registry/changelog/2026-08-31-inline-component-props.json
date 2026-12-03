@@ -21,7 +21,8 @@
       "name": "context-menu",
       "files": [
         "apps/www/src/registry/bases/base/context-menu.tsx",
-        "apps/www/src/registry/bases/radix/context-menu.tsx"
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
       ],
       "definitionFiles": [],
       "diagnostics": []
@@ -30,7 +31,8 @@
       "name": "dropdown-menu",
       "files": [
         "apps/www/src/registry/bases/base/dropdown-menu.tsx",
-        "apps/www/src/registry/bases/radix/dropdown-menu.tsx"
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
       ],
       "definitionFiles": [],
       "diagnostics": []
@@ -45,7 +47,8 @@
       "name": "toolbar",
       "files": [
         "apps/www/src/registry/bases/base/toolbar.tsx",
-        "apps/www/src/registry/bases/radix/toolbar.tsx"
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []

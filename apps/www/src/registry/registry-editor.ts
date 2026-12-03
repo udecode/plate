@@ -1262,7 +1262,7 @@ export const editorComponents: Registry['items'] = [
     description: 'Provider-neutral context menu behavior for Plate UI.',
     files: [
       {
-        path: 'bases/base/context-menu.tsx',
+        path: 'bases/ui-sdk/context-menu.tsx',
         target: '@components/editor/context-menu.tsx',
         type: 'registry:component',
       },
@@ -1275,13 +1275,52 @@ export const editorComponents: Registry['items'] = [
     description: 'Provider-neutral dropdown menu behavior for Plate UI.',
     files: [
       {
-        path: 'bases/base/dropdown-menu.tsx',
+        path: 'bases/ui-sdk/dropdown-menu.tsx',
         target: '@components/editor/dropdown-menu.tsx',
         type: 'registry:component',
       },
     ],
     name: 'editor-dropdown-menu',
     title: 'Editor Dropdown Menu',
+    type: 'registry:component',
+  },
+  {
+    description: 'Provider-neutral tooltip adapter for Plate UI.',
+    files: [
+      {
+        path: 'bases/ui-sdk/tooltip.tsx',
+        target: '@components/editor/tooltip.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-tooltip',
+    title: 'Editor Tooltip',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Base-agnostic command palette primitives on @ui-sdk/react/command.',
+    files: [
+      {
+        path: 'components/editor/command.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-command',
+    title: 'Editor Command',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Opt-in WebMCP chrome tool bridge registering @ui-sdk/react snapshot, query, and act tools on document.modelContext beside Plate document tools.',
+    files: [
+      {
+        path: 'components/editor/chrome-webmcp.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'chrome-webmcp',
+    title: 'Chrome WebMCP Bridge',
     type: 'registry:component',
   },
   {
@@ -1314,7 +1353,7 @@ export const editorComponents: Registry['items'] = [
       'A customizable toolbar component with various button styles and group',
     files: [
       {
-        path: 'bases/base/toolbar.tsx',
+        path: 'bases/ui-sdk/toolbar.tsx',
         target: '@components/editor/toolbar.tsx',
         type: 'registry:component',
       },

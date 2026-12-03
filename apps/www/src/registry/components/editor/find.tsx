@@ -35,13 +35,13 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
-import { ToolbarButton } from '@/registry/components/editor/toolbar';
+} from '@/registry/components/editor/tooltip';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 /** What `openFind` puts in the bar: a query to search and whether to show Replace. */

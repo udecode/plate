@@ -4,13 +4,19 @@ import * as React from 'react';
 
 import * as BaseToolbar from '@/registry/bases/base/toolbar';
 import * as RadixToolbar from '@/registry/bases/radix/toolbar';
+import * as UiSdkToolbar from '@/registry/bases/ui-sdk/toolbar';
 
 import { useSiteRegistryProvider } from './provider';
 
 type ToolbarModule = typeof RadixToolbar;
 
 function useToolbarModule(): ToolbarModule {
-  return useSiteRegistryProvider() === 'base' ? BaseToolbar : RadixToolbar;
+  const provider = useSiteRegistryProvider();
+
+  if (provider === 'ui-sdk') return UiSdkToolbar as unknown as ToolbarModule;
+  if (provider === 'base') return BaseToolbar;
+
+  return RadixToolbar;
 }
 
 export function Toolbar(props: React.ComponentProps<ToolbarModule['Toolbar']>) {

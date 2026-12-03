@@ -1022,6 +1022,39 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-ui-sdk-default-base",
+      "href": "/registry/changelog/2026-12-03-ui-sdk-default-base.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Default Plate UI to shadcn ui-sdk base and move color picker, command, and calendar onto @ui-sdk/react",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "plate-ui",
+        "toolbar",
+        "editor-dropdown-menu",
+        "editor-context-menu",
+        "editor-tooltip",
+        "chrome-webmcp",
+        "font-color-toolbar-button",
+        "editor-command",
+        "ai-menu",
+        "code-block-container",
+        "footnote",
+        "settings-dialog",
+        "command-bar",
+        "date"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-upload-slot-ux-and-demo",
       "href": "/registry/changelog/2026-12-03-upload-slot-ux-and-demo.json",
       "status": "draft",
