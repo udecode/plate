@@ -1,6 +1,6 @@
 ---
 title: Live Blocks
-description: Ship a 42-component Generative UI catalog, zero-JS RSC static renderer, zero-platejs SpecStream and vision Worker, If-Match CAS actions, and Records/smart-chip bindings.
+description: Ship a 47-component Generative UI and interactive explainer catalog, zero-JS RSC static renderer, zero-platejs SpecStream, vision, and Explainer Pack Worker, If-Match CAS actions, and Records/Board/MCP bindings.
 ---
 
 <ComponentPreview
@@ -13,11 +13,11 @@ description: Ship a 42-component Generative UI catalog, zero-JS RSC static rende
 
 ## What it solves
 
-- Ships 42 Plate-styled vertical catalog components (`PricingCalculator`, `ApprovalChecklist`, `KanbanBoard`, `ComparisonMatrix`, `FilterableTable`, charts, and form controls) built on `@json-render/core` and `@json-render/react` with post-resolution URL allowlisting and prototype-key rejection.
-- Renders read-only specs and state in pure React Server Components (`live-blocks-static.tsx`) with zero `'use client'` directives and zero `@json-render/react` bundle cost.
-- Runs a strict Web-Standard `ES2023+DOM` (`"types": []`, zero `platejs` bundle overhead) Cloudflare Worker for RFC 6902 SpecStream NDJSON streaming, multimodal sketch-to-spec vision compilation with deterministic offline fallback, and `If-Match` CAS + `Idempotency-Key` server actions.
+- Ships 47 Plate-styled catalog components (`PricingCalculator`, `ApprovalChecklist`, `Slider`, `Chart`, `Diagram`, `Formula`, `SensitivityTable`) on `@json-render/core` with post-resolution URL and diagram validation.
+- Renders read-only specs, collaborative record state, and frozen slide snapshots in pure React Server Components (`live-blocks-static.tsx` and `@plate-pro/deck`) with zero `'use client'` directives and zero `@json-render/react` bundle cost.
+- Runs a Web-Standard `ES2023+DOM` Cloudflare Worker for RFC 6902 SpecStream streaming, sketch-to-spec vision compilation, `If-Match` CAS server actions, deterministic Mermaid-to-Board sync planning, exact-decimal sensitivity matrices, and a read-default MCP Apps context bridge.
 - Projects Plate `Records` tables and resolved smart chips into live block JSON Pointer paths and diffs writable controls back into typed record mutations (`live-blocks-bindings.ts`).
-- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite live-blocks` for fail-closed server admission, two-world wire redaction, and tamper-evident action receipts.
+- Pairs with `@plate-business/security-kernel` and `plate verify --suite live-blocks` for fail-closed SVG/Mermaid admission, two-world confidential workbook projection with chosen-input refusal, aggregate chart-oracle suppression, write-column allowlists, and cross-bound action receipts.
 
 ## Quickstart
 
@@ -42,7 +42,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/live-blocks` or `npx @platejs/cli sync @plate-pro/live-blocks` also copies `@lib/live-blocks/README.md` into your repository with the full 42-component inventory, NDJSON SpecStream protocol, D1 migration SQL, Cloudflare deploy notes, and Business guard wiring notes.
+Running `npx shadcn@latest add @plate-pro/live-blocks` or `npx @platejs/cli sync @plate-pro/live-blocks` also copies `@lib/live-blocks/README.md` into your repository with the full 47-component inventory, NDJSON SpecStream protocol, Explainer Pack routes, D1 migration SQL, Cloudflare deploy notes, and Business guard wiring notes.
 
 ## Related
 

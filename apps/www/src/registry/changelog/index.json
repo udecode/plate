@@ -449,6 +449,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-live-explainers",
+      "href": "/registry/changelog/2026-12-03-live-explainers.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add live data-bound interactive explainers on LiveBlockKit, Records, sanitized Mermaid/SVG diagrams, and Plate Board sync",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["live-block", "code-block-diagram", "live-explainer-demo"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-multi-sector-demo-presets",
       "href": "/registry/changelog/2026-12-03-multi-sector-demo-presets.json",
       "status": "draft",

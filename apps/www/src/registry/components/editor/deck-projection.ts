@@ -37,6 +37,7 @@ export type DeckDocumentInput = Readonly<{
 
 export type DeckSlideDocument = Readonly<{
   children: readonly DeckJsonNode[];
+  records?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   roots?: Readonly<Record<string, readonly DeckJsonNode[]>>;
 }>;
 
@@ -192,6 +193,59 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function collectLiveBlockIdsInNodes(
+  nodes: readonly DeckJsonNode[],
+  out: Set<string>,
+  depth = 0
+): void {
+  if (depth > 32) return;
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    if (
+      node.type === 'liveBlock' &&
+      typeof node.id === 'string' &&
+      node.id.length > 0
+    ) {
+      out.add(node.id);
+    }
+    if (Array.isArray(node.children)) {
+      collectLiveBlockIdsInNodes(node.children, out, depth + 1);
+    }
+  }
+}
+
+function collectSlideScopedLiveBlockRecords(
+  children: readonly DeckJsonNode[],
+  roots: Readonly<Record<string, readonly DeckJsonNode[]>> | undefined,
+  documentRecords:
+    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    | undefined
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  if (!documentRecords || !isRecord(documentRecords.liveBlockStateDoc)) {
+    return undefined;
+  }
+  const ids = new Set<string>();
+  collectLiveBlockIdsInNodes(children, ids);
+  if (roots) {
+    for (const rootNodes of Object.values(roots)) {
+      collectLiveBlockIdsInNodes(rootNodes, ids);
+    }
+  }
+  if (ids.size === 0) return undefined;
+
+  const sourceSet = documentRecords.liveBlockStateDoc;
+  const scoped: Record<string, unknown> = {};
+  let kept = 0;
+  for (const id of ids) {
+    if (Object.hasOwn(sourceSet, id)) {
+      scoped[id] = sourceSet[id];
+      kept += 1;
+    }
+  }
+  if (kept === 0) return undefined;
+  return { liveBlockStateDoc: scoped };
 }
 
 function isPoint(value: unknown): value is BoardPoint {
@@ -1297,11 +1351,18 @@ export function projectDeck(
       allRoots,
       sanitizedRoots
     );
+    const slideRecords = collectSlideScopedLiveBlockRecords(
+      finalChildren,
+      roots,
+      document.records
+    );
 
     emitted.push({
-      document: roots
-        ? { children: finalChildren, roots }
-        : { children: finalChildren },
+      document: {
+        children: finalChildren,
+        ...(slideRecords ? { records: slideRecords } : {}),
+        ...(roots ? { roots } : {}),
+      },
       hidden: draft.hidden,
       kind: 'document',
       notesBlocks: notesOut.blocks,
@@ -1546,9 +1607,16 @@ export function projectDeck(
             ])
           ) ?? { [rootKey]: projected.shapes };
 
+          const frameSlideRecords = collectSlideScopedLiveBlockRecords(
+            [frameBoardNode],
+            frameRoots,
+            document.records
+          );
+
           emitted.push({
             document: {
               children: [frameBoardNode],
+              ...(frameSlideRecords ? { records: frameSlideRecords } : {}),
               roots: frameRoots,
             },
             hidden: frameHidden,

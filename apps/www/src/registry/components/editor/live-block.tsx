@@ -14,15 +14,25 @@ import {
   type SetState,
   useBoundProp,
 } from '@json-render/react';
+
+import 'katex/dist/katex.min.css';
+import katex from 'katex';
 import {
+  ArrowDownToLineIcon,
+  ArrowUpToLineIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   LockIcon,
+  RotateCcwIcon,
   ShieldCheckIcon,
   Trash2Icon,
   UserIcon,
   UsersIcon,
 } from 'lucide-react';
+import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { BaseBoardPlugin } from 'platejs/board';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   EditorElement,
@@ -64,6 +74,10 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+import {
+  readBoardAsMermaid,
+  syncDiagramToBoard,
+} from '@/registry/components/editor/code-block-diagram';
 
 import {
   applySafeLiveBlockSpecPatches,
@@ -82,7 +96,28 @@ import {
   sanitizeLiveBlockSpec,
   sanitizeStatePath,
   setLiveBlockStateByPath,
+  type ExplainerWhatIfCellOverride,
+  buildExplainerWorkbookSnapshot,
+  evaluateExplainerWhatIfWorkbook,
+  explainerChartPointsToProjection,
 } from './live-block-engine';
+import {
+  type LiveBlockExplainerBinding,
+  type ResolveExplainerBindingsResult,
+  formatStepValue,
+  interpolateExplainerLatex,
+  renderMermaidFlowchartSvg,
+  resolveExplainerRecordBindings,
+  sanitizeExplainerBindings,
+  svgToSafeDataUrl,
+  validateExplainerDiagramSource,
+} from './live-explainer-engine';
+import {
+  type DocumentWorkbook,
+  documentWorkbookIndex,
+  writeLedgerTableCell,
+} from './records';
+import { RecordsChartSvg } from './records-static';
 
 /**
  * Remote image hosts this app trusts. Relative URLs and raster `data:` images
@@ -193,7 +228,11 @@ const collectChangedPointers = (
 
 /** Where a live block's state lives and whether this view may write it. */
 export type LiveBlockStoreOptions = Readonly<{
+  /** Which authored view the `$record` bindings read: `original` while previewing. */
+  authoredMode?: 'accepted' | 'original';
   baseState?: StateModel;
+  /** `$record` bindings: their paths come from the document's tables, never the record set. */
+  bindings?: readonly LiveBlockExplainerBinding[];
   blockId: string;
   editor: Editor;
   /**
@@ -209,21 +248,49 @@ export type LiveBlockStoreOptions = Readonly<{
 /** Controlled json-render store backed by a live block's state record. */
 export type LiveBlockStore = StateStore &
   Readonly<{
+    /** Commit a bound value: a table cell write when allowed, else a what-if value. */
+    commitBound: (statePath: string, value: unknown, step?: number) => void;
+    /** Whether this view holds what-if values the document does not. */
+    hasWhatIfOverrides: () => boolean;
+    isBound: (statePath: string) => boolean;
     key: number;
     notify: () => void;
+    /** Show a bound value while dragging, without touching the document or history. */
+    previewBound: (statePath: string, value: unknown, step?: number) => void;
+    resetWhatIf: () => void;
     setState: SetState;
     setText: (path: string, value: unknown) => void;
   }>;
 
 let liveBlockStoreCount = 0;
 
+type BoundSnapshot = Readonly<{
+  overlay: Readonly<Record<string, unknown>>;
+  writableTargets: ResolveExplainerBindingsResult['writableTargets'];
+}>;
+
+const EMPTY_BOUND: BoundSnapshot = { overlay: {}, writableTargets: {} };
+
+// Without a step or precision, keep up to 6 decimals rather than rounding to integers.
+const toCellText = (value: unknown, step?: number, precision?: number) =>
+  typeof value === 'number'
+    ? formatStepValue(
+        value,
+        step,
+        precision ?? (step === undefined ? 6 : undefined)
+      )
+    : formatCell(value);
+
 /**
  * Create the json-render `StateStore` for one live block. Writes land as
  * flattened JSON Pointer keys on the block's Plite record in one
- * `editor.update`, so every gesture is a single undo step.
+ * `editor.update`, so every gesture is a single undo step. Paths bound to
+ * `$record` cells read the document's tables and write back to them.
  */
 export function createLiveBlockStore({
+  authoredMode = 'accepted',
   baseState,
+  bindings = [],
   blockId,
   editor,
   mode,
@@ -234,25 +301,94 @@ export function createLiveBlockStore({
     scope === 'session'
       ? liveBlockSessionStateSet.name
       : liveBlockDocStateSet.name;
+  const boundPaths = new Set(bindings.map((binding) => binding.statePath));
+  const canCommitCells = mode === 'write' && scope === 'document';
   const listeners = new Set<() => void>();
   let overlay: Record<string, unknown> = {};
+  let whatIf: Record<string, unknown> = {};
+  let previewing = new Set<string>();
   let cache:
     | Readonly<{
+        bound: BoundSnapshot;
         overlay: Record<string, unknown>;
         record: unknown;
         snapshot: StateModel;
       }>
     | undefined;
+  let boundCache:
+    | Readonly<{
+        bound: BoundSnapshot;
+        whatIf: Record<string, unknown>;
+        workbook: DocumentWorkbook | null;
+      }>
+    | undefined;
   let lastText: Readonly<{ at: number; path: string }> | undefined;
+
+  const readBound = (): BoundSnapshot => {
+    if (boundPaths.size === 0) return EMPTY_BOUND;
+
+    const workbook = editor.read.index(documentWorkbookIndex, authoredMode);
+
+    if (boundCache?.workbook === workbook && boundCache.whatIf === whatIf) {
+      return boundCache.bound;
+    }
+
+    const base = workbook
+      ? buildExplainerWorkbookSnapshot(workbook.extraction, workbook.evaluation)
+      : null;
+    const resolved = resolveExplainerRecordBindings(bindings, base);
+    const cellOverrides: ExplainerWhatIfCellOverride[] = [];
+    const looseOverrides: Record<string, unknown> = {};
+
+    for (const [path, value] of Object.entries(whatIf)) {
+      const target = resolved.writableTargets[path];
+
+      if (target && workbook) {
+        cellOverrides.push({
+          columnId: target.columnId,
+          nextRawText: formatCell(value),
+          row: target.rowIndex,
+          ...(target.rowId ? { rowId: target.rowId } : {}),
+          sheet: target.sheetName,
+          ...(target.tableId ? { tableId: target.tableId } : {}),
+        });
+      } else {
+        looseOverrides[path] = value;
+      }
+    }
+
+    const whatIfResolved =
+      workbook && cellOverrides.length > 0
+        ? resolveExplainerRecordBindings(
+            bindings,
+            evaluateExplainerWhatIfWorkbook(
+              workbook.extraction,
+              workbook.evaluation,
+              cellOverrides,
+              { authoredMode }
+            )
+          )
+        : resolved;
+    const bound: BoundSnapshot = {
+      overlay: { ...whatIfResolved.overlay, ...looseOverrides },
+      writableTargets: resolved.writableTargets,
+    };
+
+    boundCache = { bound, whatIf, workbook };
+
+    return bound;
+  };
 
   const getSnapshot = (): StateModel => {
     const record = blockId
       ? editor.read.records.get(recordSet, blockId)
       : undefined;
+    const bound = readBound();
 
     if (
       cache &&
       cache.overlay === overlay &&
+      cache.bound === bound &&
       isSameJson(cache.record, record)
     ) {
       return cache.snapshot;
@@ -261,17 +397,89 @@ export function createLiveBlockStore({
     const shared = mergeLiveBlockState(baseState, record, stateVersion);
     const snapshot = mergeLiveBlockState(
       shared,
-      { ...overlay, $v: stateVersion },
+      { ...overlay, ...bound.overlay, $v: stateVersion },
       stateVersion
     );
 
-    cache = { overlay, record, snapshot };
+    cache = { bound, overlay, record, snapshot };
 
     return snapshot;
   };
 
   const notify = () => {
     for (const listener of listeners) listener();
+  };
+
+  const setWhatIf = (path: string, value: unknown) => {
+    if (isSameJson(whatIf[path], value)) return;
+    whatIf = { ...whatIf, [path]: value };
+    notify();
+  };
+
+  const clearWhatIf = (path: string) => {
+    if (!Object.hasOwn(whatIf, path)) return;
+
+    const { [path]: _cleared, ...rest } = whatIf;
+
+    whatIf = rest;
+    notify();
+  };
+
+  const previewBound = (rawPath: string, value: unknown, step?: number) => {
+    const path = sanitizeStatePath(rawPath);
+
+    if (mode === 'inert' || !path || !boundPaths.has(path)) return;
+
+    const target = readBound().writableTargets[path];
+
+    previewing = new Set(previewing).add(path);
+    setWhatIf(path, target ? toCellText(value, step, target.precision) : value);
+  };
+
+  const commitBound = (rawPath: string, value: unknown, step?: number) => {
+    const path = sanitizeStatePath(rawPath);
+
+    if (mode === 'inert' || !path || !boundPaths.has(path)) return;
+
+    const target = readBound().writableTargets[path];
+    const next = target ? toCellText(value, step, target.precision) : value;
+
+    const wasPreviewing = previewing.has(path);
+
+    if (wasPreviewing) {
+      previewing = new Set(previewing);
+      previewing.delete(path);
+    }
+
+    if (
+      target &&
+      !target.isFormula &&
+      canCommitCells &&
+      !editor.read.view.isReadOnly()
+    ) {
+      const result = writeLedgerTableCell(
+        editor,
+        {
+          columnId: target.columnId,
+          row: target.rowIndex,
+          ...(target.rowId ? { rowId: target.rowId } : {}),
+          sheet: target.sheetName,
+          ...(target.tableId ? { tableId: target.tableId } : {}),
+        },
+        formatCell(next)
+      );
+
+      if (result.ok) {
+        clearWhatIf(path);
+        return;
+      }
+    }
+
+    if (isSameJson(whatIf[path], next)) {
+      if (wasPreviewing) notify();
+      return;
+    }
+    setWhatIf(path, next);
   };
 
   const write = (
@@ -288,6 +496,11 @@ export function createLiveBlockStore({
       const path = sanitizeStatePath(rawPath);
 
       if (!path) continue;
+      // Bound paths belong to the tables; the record set never stores them.
+      if (boundPaths.has(path)) {
+        commitBound(path, rawValue);
+        continue;
+      }
 
       const value = normalizeLiveBlockRecordValue(rawValue);
 
@@ -337,11 +550,22 @@ export function createLiveBlockStore({
   liveBlockStoreCount += 1;
 
   return {
+    commitBound,
     get: (path) => getByPath(getSnapshot(), path),
     getServerSnapshot: getSnapshot,
     getSnapshot,
+    hasWhatIfOverrides: () =>
+      Object.keys(whatIf).some((path) => !previewing.has(path)),
+    isBound: (path) => boundPaths.has(path),
     key: liveBlockStoreCount,
     notify,
+    previewBound,
+    resetWhatIf: () => {
+      if (Object.keys(whatIf).length === 0) return;
+      whatIf = {};
+      previewing = new Set();
+      notify();
+    },
     set: (path, value) => write({ [path]: value }),
     setState: (updater) => {
       const prev = getSnapshot();
@@ -365,8 +589,444 @@ export function createLiveBlockStore({
 }
 
 const LiveBlockRuntimeContext = React.createContext<
-  Readonly<{ inert: boolean; store: LiveBlockStore | null }>
->({ inert: true, store: null });
+  Readonly<{
+    canEdit: boolean;
+    editor: Editor | null;
+    inert: boolean;
+    store: LiveBlockStore | null;
+  }>
+>({ canEdit: false, editor: null, inert: true, store: null });
+
+const clampToRange = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+function LiveBlockSlider({
+  bindings,
+  props,
+}: {
+  bindings?: Record<string, string>;
+  props: Readonly<{
+    label?: string;
+    max: number;
+    min: number;
+    step?: number;
+    unit?: string;
+    value?: number;
+  }>;
+}) {
+  const { inert, store } = React.useContext(LiveBlockRuntimeContext);
+  const id = React.useId();
+  const path = bindings?.value;
+  const step = props.step ?? 1;
+  const value = clampToRange(props.value ?? props.min, props.min, props.max);
+  const dirty = React.useRef(false);
+  const lastPreview = React.useRef<number | null>(null);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const percent =
+    props.max > props.min
+      ? ((value - props.min) / (props.max - props.min)) * 100
+      : 0;
+
+  const commit = (raw: string) => {
+    if (!dirty.current || !path || !store) return;
+    dirty.current = false;
+    const next = lastPreview.current ?? Number(raw);
+    lastPreview.current = null;
+    store.commitBound(path, next, step);
+  };
+
+  const onNativeCommit = React.useEffectEvent((raw: string) => {
+    commit(raw);
+  });
+
+  // React maps range `onChange` to the DOM `input` event; bind native `change`
+  // so pointer releases outside the track and programmatic fills commit once.
+  React.useEffect(() => {
+    const input = inputRef.current;
+
+    if (!input) return undefined;
+
+    const onNativeChange = () => onNativeCommit(input.value);
+
+    input.addEventListener('change', onNativeChange);
+
+    return () => input.removeEventListener('change', onNativeChange);
+  }, []);
+
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="live-block-slider">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <label className="font-medium text-muted-foreground" htmlFor={id}>
+          {props.label ?? 'Value'}
+        </label>
+        <span className="text-sm font-semibold text-foreground tabular-nums">
+          {formatStepValue(value, step)}
+          {props.unit ? (
+            <span className="ms-0.5 text-xs font-normal text-muted-foreground">
+              {props.unit}
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <input
+        ref={inputRef}
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-primary disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-primary [&::-moz-range-thumb]:bg-background [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-primary [&::-webkit-slider-thumb]:bg-background [&::-webkit-slider-thumb]:shadow-sm"
+        disabled={inert || !path}
+        id={id}
+        max={props.max}
+        min={props.min}
+        step={step}
+        style={{
+          background: `linear-gradient(to right, var(--primary) ${percent}%, var(--muted) ${percent}%)`,
+        }}
+        type="range"
+        value={value}
+        onBlur={(event) => commit(event.currentTarget.value)}
+        onChange={(event) => {
+          if (!path || !store) return;
+
+          const next = Number(event.target.value);
+
+          if (store.isBound(path)) {
+            dirty.current = true;
+            lastPreview.current = next;
+            store.previewBound(path, next, step);
+          } else {
+            store.setText(path, next);
+          }
+        }}
+        onKeyUp={(event) => commit(event.currentTarget.value)}
+        onPointerUp={(event) => commit(event.currentTarget.value)}
+      />
+      <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
+        <span>{formatStepValue(props.min, step)}</span>
+        <span>{formatStepValue(props.max, step)}</span>
+      </div>
+    </div>
+  );
+}
+
+function LiveBlockChart({
+  props,
+}: {
+  props: Readonly<{
+    chartType?: 'area' | 'bar' | 'line' | 'pie';
+    data: ReadonlyArray<
+      Readonly<{
+        display?: string;
+        label: string;
+        value: number;
+      }>
+    >;
+    height?: number;
+    title?: string;
+  }>;
+}) {
+  const projection = React.useMemo(
+    () =>
+      explainerChartPointsToProjection(
+        (props.data ?? []).map((point) => ({
+          display: point.display ?? '',
+          label: point.label,
+          value: point.value,
+        })),
+        props.chartType ?? 'bar',
+        props.title
+      ),
+    [props.chartType, props.data, props.title]
+  );
+
+  return (
+    <figure className="flex flex-col gap-1.5" data-slot="live-block-chart">
+      {props.title ? (
+        <figcaption className="text-xs font-medium text-muted-foreground">
+          {props.title}
+        </figcaption>
+      ) : null}
+      {projection.buckets.length > 0 ? (
+        <RecordsChartSvg
+          className="h-auto w-full"
+          height={props.height ?? 220}
+          projection={projection}
+          title={props.title}
+        />
+      ) : (
+        <div className="flex h-24 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
+          No data yet
+        </div>
+      )}
+    </figure>
+  );
+}
+
+const KATEX_OPTIONS = {
+  maxExpand: 100,
+  maxSize: 10,
+  throwOnError: false,
+  trust: false,
+} as const;
+
+function LiveBlockFormula({
+  props,
+}: {
+  props: Readonly<{
+    displayMode?: boolean;
+    label?: string;
+    latex: string;
+    params?: Record<string, unknown>;
+  }>;
+}) {
+  // Validate against the live state every render: params change after the spec was checked.
+  const checked = interpolateExplainerLatex(props.latex, props.params);
+  const latex = checked.ok ? checked.latex : null;
+  const displayMode = props.displayMode ?? true;
+  const html = React.useMemo(
+    () =>
+      latex === null
+        ? null
+        : katex.renderToString(latex, { ...KATEX_OPTIONS, displayMode }),
+    [displayMode, latex]
+  );
+
+  return (
+    <div className="flex flex-col gap-1" data-slot="live-block-formula">
+      {props.label ? (
+        <span className="text-xs font-medium text-muted-foreground">
+          {props.label}
+        </span>
+      ) : null}
+      {html === null ? (
+        <span className="text-xs text-destructive">
+          This formula was blocked by the safety check.
+        </span>
+      ) : (
+        <div
+          className="overflow-x-auto rounded-md bg-muted/40 px-3 py-2 text-foreground"
+          // oxlint-disable-next-line react/no-danger -- KaTeX output with trust: false from a validated template.
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
+    </div>
+  );
+}
+
+const SVG_SOURCE_RE = /^\s*(?:<svg|<\?xml|<!doctype)/i;
+
+function DiagramBoardActions({
+  boardId,
+  canEdit,
+  editor,
+  nodeStatuses,
+  source,
+  sourcePath,
+}: {
+  boardId: string;
+  canEdit: boolean;
+  editor: Editor;
+  nodeStatuses?: Record<string, unknown>;
+  source: string;
+  sourcePath?: string;
+}) {
+  const { store } = React.useContext(LiveBlockRuntimeContext);
+  const boardFound = useEditorSelector(
+    (current) =>
+      current.plugin(BaseBoardPlugin).installed &&
+      current.read.nodes.byId(boardId) !== null
+  );
+
+  if (!canEdit || !boardFound) return null;
+
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <Button
+        className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
+        size="xs"
+        title="Draw this flowchart on the board; synced shapes update in place"
+        type="button"
+        variant="ghost"
+        onClick={() =>
+          syncDiagramToBoard(editor, { boardId, nodeStatuses, source })
+        }
+      >
+        <ArrowDownToLineIcon className="size-3" />
+        Sync to Board
+      </Button>
+      {sourcePath && store ? (
+        <Button
+          className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
+          size="xs"
+          title="Rewrite this flowchart from the board's shapes and arrows"
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            const next = readBoardAsMermaid(editor, boardId, source);
+
+            if (next !== null && next !== source) store.set(sourcePath, next);
+          }}
+        >
+          <ArrowUpToLineIcon className="size-3" />
+          Pull from Board
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function LiveBlockDiagram({
+  bindings,
+  props,
+}: {
+  bindings?: Record<string, string>;
+  props: Readonly<{
+    activeStep?: number;
+    boardId?: string;
+    height?: number;
+    nodeStatuses?: Record<string, unknown>;
+    source: string;
+    title?: string;
+  }>;
+}) {
+  const { canEdit, editor, inert } = React.useContext(LiveBlockRuntimeContext);
+  const { resolvedTheme } = useTheme();
+  const [domDark, setDomDark] = React.useState(false);
+
+  React.useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => setDomDark(root.classList.contains('dark'));
+
+    sync();
+
+    const observer = new MutationObserver(sync);
+
+    observer.observe(root, { attributeFilter: ['class'], attributes: true });
+
+    return () => observer.disconnect();
+  }, []);
+
+  const isDark = resolvedTheme === 'dark' || domDark;
+  const [boundStep, setBoundStep] = useBoundProp(
+    props.activeStep,
+    bindings?.activeStep
+  );
+  const [localStep, setLocalStep] = React.useState(props.activeStep ?? 0);
+  const activeStep = bindings?.activeStep ? (boundStep ?? 0) : localStep;
+  const setStep = bindings?.activeStep ? setBoundStep : setLocalStep;
+  const source = props.source ?? '';
+  const isSvg = SVG_SOURCE_RE.test(source);
+  const picture = React.useMemo(() => {
+    // Validate against the live state every render: the source may come from state.
+    const checked = validateExplainerDiagramSource(source);
+
+    if (!checked.ok) return checked;
+    if (isSvg) {
+      const svg = svgToSafeDataUrl(source);
+
+      return svg.ok ? { ...svg, activeStepInfo: null, steps: [] } : svg;
+    }
+
+    const rendered = renderMermaidFlowchartSvg(source, {
+      activeStep,
+      nodeStatuses: props.nodeStatuses,
+      theme: isDark ? 'dark' : 'light',
+    });
+
+    return rendered.ok ? { ...rendered, steps: rendered.ast.steps } : rendered;
+  }, [activeStep, isDark, isSvg, props.nodeStatuses, source]);
+  const title = props.title ?? 'Interactive diagram';
+
+  return (
+    <figure className="flex flex-col gap-2" data-slot="live-block-diagram">
+      <div className="flex items-center justify-between gap-2">
+        <figcaption className="text-xs font-medium text-muted-foreground">
+          {title}
+        </figcaption>
+        {props.boardId && editor && !isSvg ? (
+          <DiagramBoardActions
+            boardId={props.boardId}
+            canEdit={canEdit}
+            editor={editor}
+            nodeStatuses={props.nodeStatuses}
+            source={source}
+            sourcePath={bindings?.source}
+          />
+        ) : null}
+      </div>
+      {picture.ok ? (
+        <div className="flex justify-center overflow-hidden rounded-lg border bg-muted/20 p-3">
+          {/* oxlint-disable-next-line nextjs/no-img-element -- Sanitized SVG travels only as a data: URL in <img>, never inline markup. */}
+          <img
+            alt={title}
+            className="h-auto max-w-full"
+            draggable={false}
+            src={picture.url}
+            style={{ maxHeight: props.height ?? 360 }}
+          />
+        </div>
+      ) : (
+        <p className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+          {picture.reason}
+        </p>
+      )}
+      {picture.ok && picture.steps.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-1.5">
+            <Button
+              aria-label="Previous step"
+              className="size-7 rounded-full"
+              disabled={inert || activeStep <= 0}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() => setStep(Math.max(0, activeStep - 1))}
+            >
+              <ChevronLeftIcon className="size-3.5" />
+            </Button>
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+              {picture.steps.map((step) => (
+                <button
+                  key={step.index}
+                  aria-current={step.index === activeStep ? 'step' : undefined}
+                  className={cn(
+                    'h-7 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    step.index === activeStep
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                  disabled={inert}
+                  type="button"
+                  onClick={() => setStep(step.index)}
+                >
+                  {step.index + 1}. {step.title}
+                </button>
+              ))}
+            </div>
+            <Button
+              aria-label="Next step"
+              className="size-7 rounded-full"
+              disabled={inert || activeStep >= picture.steps.length - 1}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setStep(Math.min(picture.steps.length - 1, activeStep + 1))
+              }
+            >
+              <ChevronRightIcon className="size-3.5" />
+            </Button>
+          </div>
+          {picture.activeStepInfo ? (
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">
+                {picture.activeStepInfo.title}.
+              </span>{' '}
+              {picture.activeStepInfo.caption}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </figure>
+  );
+}
 
 const ignoreNavigation = () => {};
 
@@ -497,6 +1157,14 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
     ),
     CardContent: ({ children }) => (
       <div className="flex flex-col gap-2">{children}</div>
+    ),
+    Chart: ({ props }) => <LiveBlockChart props={props} />,
+    Diagram: ({ bindings, props }) => (
+      <LiveBlockDiagram bindings={bindings} props={props} />
+    ),
+    Formula: ({ props }) => <LiveBlockFormula props={props} />,
+    Slider: ({ bindings, props }) => (
+      <LiveBlockSlider bindings={bindings} props={props} />
     ),
     CardFooter: ({ children }) => (
       <CardFooter className="gap-2 px-0 pt-1">{children}</CardFooter>
@@ -841,6 +1509,24 @@ export function LiveBlockElement(
       ? liveBlockSessionStateSet.name
       : liveBlockDocStateSet.name;
 
+  // Accepted-preview shows the original document, so bindings read that view.
+  const authoredMode = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view && 'preview' in view && view.preview === 'accepted'
+        ? 'original'
+        : 'accepted';
+    },
+    { dependsOn: 'authored' }
+  );
+  const bindings = React.useMemo(
+    () => sanitizeExplainerBindings(element.bindings),
+    [element.bindings]
+  );
+  const bound = bindings.length > 0;
+
   // Re-render and notify json-render's external store when this block's record
   // changes through undo, redo, or a peer.
   const liveRecord = useEditorSelector(
@@ -848,6 +1534,12 @@ export function LiveBlockElement(
     {
       dependsOn: { id: blockId, recordSet },
     }
+  );
+  // Only bound blocks pay for the workbook: it changes on every table edit.
+  const workbook = useEditorSelector(
+    (current) =>
+      bound ? current.read.index(documentWorkbookIndex, authoredMode) : null,
+    { dependsOn: { index: documentWorkbookIndex, key: authoredMode } }
   );
 
   const spec = React.useMemo(
@@ -857,26 +1549,38 @@ export function LiveBlockElement(
   const store = React.useMemo(
     () =>
       createLiveBlockStore({
+        authoredMode,
         baseState: spec?.state,
+        bindings,
         blockId,
         editor,
         mode,
         scope,
         stateVersion,
       }),
-    [blockId, editor, mode, scope, spec, stateVersion]
+    [authoredMode, bindings, blockId, editor, mode, scope, spec, stateVersion]
   );
 
   React.useLayoutEffect(() => {
     store.notify();
-  }, [liveRecord, store]);
+  }, [liveRecord, store, workbook]);
+  const hasWhatIf = React.useSyncExternalStore(
+    store.subscribe,
+    store.hasWhatIfOverrides,
+    () => false
+  );
   const handlers = React.useMemo(
     () => liveBlockDefinition.handlers(() => store.setState, store.getSnapshot),
     [store]
   );
   const runtime = React.useMemo(
-    () => ({ inert: mode === 'inert', store }),
-    [mode, store]
+    () => ({
+      canEdit: mode === 'write',
+      editor,
+      inert: mode === 'inert',
+      store,
+    }),
+    [editor, mode, store]
   );
   const title = spec?.title || element.title || 'Live block';
 
@@ -905,6 +1609,19 @@ export function LiveBlockElement(
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            {hasWhatIf ? (
+              <Button
+                className="h-6 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                size="xs"
+                title="These values are a local what-if scenario. The document is unchanged."
+                type="button"
+                variant="ghost"
+                onClick={store.resetWhatIf}
+              >
+                <RotateCcwIcon className="size-3" />
+                Reset scenario
+              </Button>
+            ) : null}
             {pending ? (
               <span className={pillClass}>Pending suggestion</span>
             ) : locked ? (

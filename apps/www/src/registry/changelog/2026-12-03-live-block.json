@@ -22,7 +22,8 @@
       "files": [
         "apps/www/src/registry/components/editor/live-block-engine.ts",
         "apps/www/src/registry/components/editor/live-block-static.tsx",
-        "apps/www/src/registry/components/editor/live-block.tsx"
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/live-explainer-engine.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []

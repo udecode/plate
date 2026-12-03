@@ -577,18 +577,26 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/live-explainer-engine.ts',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/code-block-diagram.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/code-block-diagram-static.tsx',
         type: 'registry:component',
       },
     ],
     name: 'code-block-diagram',
     type: 'registry:component',
     description:
-      'Draw code blocks in diagram languages, with Code, Preview, and Both views.',
+      'Draw sanitized code blocks in diagram languages with Code, Preview, Both views, Mermaid step-through walkthroughs, Board sync, and zero-JS RSC static rendering.',
     title: 'Code Block Diagram',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
-      examples: ['code-block-diagram-demo'],
+      examples: ['code-block-diagram-demo', 'live-explainer-demo'],
     },
   },
   {

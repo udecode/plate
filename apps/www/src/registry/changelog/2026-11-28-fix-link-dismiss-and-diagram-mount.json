@@ -32,7 +32,9 @@
     {
       "name": "code-block-diagram",
       "files": [
-        "apps/www/src/registry/components/editor/code-block-diagram.tsx"
+        "apps/www/src/registry/components/editor/code-block-diagram-static.tsx",
+        "apps/www/src/registry/components/editor/code-block-diagram.tsx",
+        "apps/www/src/registry/components/editor/live-explainer-engine.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

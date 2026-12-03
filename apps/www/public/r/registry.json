@@ -1525,11 +1525,13 @@
     {
       "name": "live-block",
       "title": "Live Block",
-      "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+      "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
       "dependencies": [
         "@json-render/core",
         "@json-render/react",
         "diff-match-patch-ts@^0.6.0",
+        "katex",
+        "next-themes",
         "platejs",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
@@ -1537,6 +1539,8 @@
         "zod"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/code-block-diagram.json",
+        "https://platejs.org/r/records.json",
         "badge",
         "button",
         "card",
@@ -1548,6 +1552,11 @@
         "tabs"
       ],
       "files": [
+        {
+          "path": "src/registry/components/editor/live-explainer-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/live-explainer-engine.ts"
+        },
         {
           "path": "src/registry/components/editor/live-block-engine.ts",
           "type": "registry:component",
@@ -1576,7 +1585,8 @@
           }
         ],
         "examples": [
-          "live-block-demo"
+          "live-block-demo",
+          "live-explainer-demo"
         ],
         "label": "New"
       },
@@ -4552,7 +4562,7 @@
     {
       "name": "code-block-diagram",
       "title": "Code Block Diagram",
-      "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
+      "description": "Draw sanitized code blocks in diagram languages with Code, Preview, Both views, Mermaid step-through walkthroughs, Board sync, and zero-JS RSC static rendering.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -4560,13 +4570,24 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/code-block-container.json",
+        "https://platejs.org/r/code-block-static.json",
         "button"
       ],
       "files": [
         {
+          "path": "src/registry/components/editor/live-explainer-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/live-explainer-engine.ts"
+        },
+        {
           "path": "src/registry/components/editor/code-block-diagram.tsx",
           "type": "registry:component",
           "target": "@components/editor/code-block-diagram.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/code-block-diagram-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/code-block-diagram-static.tsx"
         }
       ],
       "meta": {
@@ -4576,7 +4597,8 @@
           }
         ],
         "examples": [
-          "code-block-diagram-demo"
+          "code-block-diagram-demo",
+          "live-explainer-demo"
         ]
       },
       "type": "registry:component"

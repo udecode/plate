@@ -253,6 +253,13 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
+      'Drag scenario sliders to recalculate exact-decimal Records formulas, charts, KaTeX math, and a step-through Mermaid diagram synced two-way with Plate Board.',
+    docHref: '/docs/live-block',
+    slug: 'live-explainer-demo',
+    title: 'Live data-bound explainers',
+  },
+  {
+    description:
       'Circle a hand-drawn sketch on a board and it becomes a live block.',
     docHref: '/docs/live-block',
     slug: 'sketch-to-block-demo',

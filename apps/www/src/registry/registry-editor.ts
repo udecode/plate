@@ -775,8 +775,12 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.',
+      'CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.',
     files: [
+      {
+        path: 'components/editor/live-explainer-engine.ts',
+        type: 'registry:component',
+      },
       {
         path: 'components/editor/live-block-engine.ts',
         type: 'registry:component',
@@ -795,7 +799,7 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/live-block', title: 'Live Blocks' },
         { route: '/docs/ai', title: 'AI' },
       ],
-      examples: ['live-block-demo'],
+      examples: ['live-block-demo', 'live-explainer-demo'],
       label: 'New',
     },
     name: 'live-block',

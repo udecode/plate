@@ -1012,6 +1012,36 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.',
+      files: [
+        {
+          path: 'examples/live-explainer-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/live-block',
+            title: 'Live Blocks',
+          },
+          {
+            route: '/docs/table',
+            title: 'Table',
+          },
+          {
+            route: '/docs/board',
+            title: 'Board',
+          },
+        ],
+      },
+      name: 'live-explainer-demo',
+      title: 'Live data-bound explainers',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.',
       files: [
         {

@@ -1,0 +1,16 @@
+---
+id: 2026-12-03-live-explainers
+date: 2026-12-03
+status: draft
+kind: new
+summary: 'Add live data-bound interactive explainers on LiveBlockKit, Records, sanitized Mermaid/SVG diagrams, and Plate Board sync'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-live-explainers-1","kind":"new","migrationNotes":[]} -->
+
+- **`live-block`**: Add `live-explainer-engine.ts`, `$record` workbook `bindings` on `BaseLiveBlockPlugin`, `Slider`, `Chart`, `Diagram`, and `Formula` catalog components, local reader What-If evaluation, single-step undoable `writeLedgerTableCell` writeback, and zero-JS RSC static renderers
+- **`code-block-diagram`**: Enforce strict allowlist SVG sanitization (`svgToSafeDataUrl`), Mermaid step-through walkthrough controls, idempotent `Sync to Board` toolbar action, and zero-JS RSC `CodeBlockDiagramStatic` (`withDiagramsStatic`)
+- **`live-explainer-demo`**: Add a flagship interactive explainer demo pairing an exact-decimal `LedgerTable`, bound sliders/charts/KaTeX formulas, and a step-through Mermaid architecture diagram synced two-way with `Plate Board`

@@ -1,5 +1,5 @@
 {
-  "generation": "44905ce75c18dfbf40ee677e05a5a87340b6972621e86d3934c4f77ae7e3b13f",
+  "generation": "d19e6cfe5a95e8f5f5a73bff214e35cabffb5581c8737f83a793f91ac1024b9b",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -1557,8 +1557,13 @@
           ]
         },
         {
-          "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+          "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
+            {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
             {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
@@ -1587,7 +1592,8 @@
               }
             ],
             "examples": [
-              "live-block-demo"
+              "live-block-demo",
+              "live-explainer-demo"
             ],
             "label": "New"
           },
@@ -1598,7 +1604,9 @@
             "@json-render/core",
             "@json-render/react",
             "diff-match-patch-ts@^0.6.0",
+            "katex",
             "lucide-react",
+            "next-themes",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -1606,6 +1614,8 @@
             "zod"
           ],
           "registryDependencies": [
+            "@plate/code-block-diagram",
+            "@plate/records",
             "badge",
             "button",
             "card",
@@ -4625,14 +4635,24 @@
         {
           "files": [
             {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
+            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
+            },
+            {
+              "path": "components/editor/code-block-diagram-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/code-block-diagram-static.tsx"
             }
           ],
           "name": "code-block-diagram",
           "type": "registry:component",
-          "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
+          "description": "Draw sanitized code blocks in diagram languages with Code, Preview, Both views, Mermaid step-through walkthroughs, Board sync, and zero-JS RSC static rendering.",
           "title": "Code Block Diagram",
           "meta": {
             "docs": [
@@ -4641,7 +4661,8 @@
               }
             ],
             "examples": [
-              "code-block-diagram-demo"
+              "code-block-diagram-demo",
+              "live-explainer-demo"
             ]
           },
           "dependencies": [
@@ -4652,6 +4673,7 @@
           ],
           "registryDependencies": [
             "@plate/code-block-container",
+            "@plate/code-block-static",
             "button"
           ]
         },
@@ -9817,6 +9839,50 @@
             "@plate/live-block",
             "button",
             "popover"
+          ]
+        },
+        {
+          "description": "Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.",
+          "files": [
+            {
+              "path": "examples/live-explainer-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "registry": false
+          },
+          "name": "live-explainer-demo",
+          "title": "Live data-bound explainers",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/board",
+            "@plate/editor",
+            "@plate/live-block",
+            "@plate/records",
+            "button"
           ]
         },
         {
@@ -14201,8 +14267,13 @@
           ]
         },
         {
-          "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+          "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
+            {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
             {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
@@ -14231,7 +14302,8 @@
               }
             ],
             "examples": [
-              "live-block-demo"
+              "live-block-demo",
+              "live-explainer-demo"
             ],
             "label": "New"
           },
@@ -14242,7 +14314,9 @@
             "@json-render/core",
             "@json-render/react",
             "diff-match-patch-ts@^0.6.0",
+            "katex",
             "lucide-react",
+            "next-themes",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -14250,6 +14324,8 @@
             "zod"
           ],
           "registryDependencies": [
+            "@plate/code-block-diagram",
+            "@plate/records",
             "badge",
             "button",
             "card",
@@ -17266,14 +17342,24 @@
         {
           "files": [
             {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
+            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
+            },
+            {
+              "path": "components/editor/code-block-diagram-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/code-block-diagram-static.tsx"
             }
           ],
           "name": "code-block-diagram",
           "type": "registry:component",
-          "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
+          "description": "Draw sanitized code blocks in diagram languages with Code, Preview, Both views, Mermaid step-through walkthroughs, Board sync, and zero-JS RSC static rendering.",
           "title": "Code Block Diagram",
           "meta": {
             "docs": [
@@ -17282,7 +17368,8 @@
               }
             ],
             "examples": [
-              "code-block-diagram-demo"
+              "code-block-diagram-demo",
+              "live-explainer-demo"
             ]
           },
           "dependencies": [
@@ -17293,6 +17380,7 @@
           ],
           "registryDependencies": [
             "@plate/code-block-container",
+            "@plate/code-block-static",
             "button"
           ]
         },
@@ -22458,6 +22546,50 @@
             "@plate/live-block",
             "button",
             "popover"
+          ]
+        },
+        {
+          "description": "Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.",
+          "files": [
+            {
+              "path": "examples/live-explainer-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "registry": false
+          },
+          "name": "live-explainer-demo",
+          "title": "Live data-bound explainers",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/board",
+            "@plate/editor",
+            "@plate/live-block",
+            "@plate/records",
+            "button"
           ]
         },
         {
@@ -26842,8 +26974,13 @@
           ]
         },
         {
-          "description": "CSP-safe Generative UI Live Blocks rendered from sanitized json-render specs over copied shadcn components, with Collaborative vs Personal CRDT state records, RFC 6902 SpecStream streaming, and zero-JS RSC static export.",
+          "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
+            {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
             {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
@@ -26872,7 +27009,8 @@
               }
             ],
             "examples": [
-              "live-block-demo"
+              "live-block-demo",
+              "live-explainer-demo"
             ],
             "label": "New"
           },
@@ -26883,7 +27021,9 @@
             "@json-render/core",
             "@json-render/react",
             "diff-match-patch-ts@^0.6.0",
+            "katex",
             "lucide-react",
+            "next-themes",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -26891,6 +27031,8 @@
             "zod"
           ],
           "registryDependencies": [
+            "@plate/code-block-diagram",
+            "@plate/records",
             "badge",
             "button",
             "card",
@@ -29905,14 +30047,24 @@
         {
           "files": [
             {
+              "path": "components/editor/live-explainer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/live-explainer-engine.ts"
+            },
+            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
+            },
+            {
+              "path": "components/editor/code-block-diagram-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/code-block-diagram-static.tsx"
             }
           ],
           "name": "code-block-diagram",
           "type": "registry:component",
-          "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
+          "description": "Draw sanitized code blocks in diagram languages with Code, Preview, Both views, Mermaid step-through walkthroughs, Board sync, and zero-JS RSC static rendering.",
           "title": "Code Block Diagram",
           "meta": {
             "docs": [
@@ -29921,7 +30073,8 @@
               }
             ],
             "examples": [
-              "code-block-diagram-demo"
+              "code-block-diagram-demo",
+              "live-explainer-demo"
             ]
           },
           "dependencies": [
@@ -29932,6 +30085,7 @@
           ],
           "registryDependencies": [
             "@plate/code-block-container",
+            "@plate/code-block-static",
             "button"
           ]
         },
@@ -35097,6 +35251,50 @@
             "@plate/live-block",
             "button",
             "popover"
+          ]
+        },
+        {
+          "description": "Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.",
+          "files": [
+            {
+              "path": "examples/live-explainer-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/live-block",
+                "title": "Live Blocks"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "registry": false
+          },
+          "name": "live-explainer-demo",
+          "title": "Live data-bound explainers",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/board",
+            "@plate/editor",
+            "@plate/live-block",
+            "@plate/records",
+            "button"
           ]
         },
         {

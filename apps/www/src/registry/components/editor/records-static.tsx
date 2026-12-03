@@ -42,7 +42,7 @@ import {
   TableRowElementStatic,
 } from './table-static';
 
-type StaticDocumentWorkbook = Readonly<{
+export type StaticDocumentWorkbook = Readonly<{
   evaluation: WorkbookEvaluation;
   extraction: DocumentWorkbookExtraction;
 }>;
@@ -52,14 +52,14 @@ const STATIC_WORKBOOK_CACHE = new WeakMap<
   StaticDocumentWorkbook | null
 >();
 
-function readStaticWorkbook(
+export function readStaticWorkbook(
   children: readonly unknown[]
 ): StaticDocumentWorkbook | null {
   const cached = STATIC_WORKBOOK_CACHE.get(children);
   if (cached !== undefined) return cached;
   const extraction = extractDocumentWorkbook(children);
   const workbook =
-    extraction.sheets.length > 1
+    extraction.sheets.length >= 1
       ? {
           evaluation: evaluateWorkbook({ sheets: extraction.sheets }),
           extraction,
@@ -81,7 +81,10 @@ function readStaticLedger(
   if (workbook && sheetId && sheetEvaluation) {
     return {
       evaluation: sheetEvaluation,
-      sheetName: workbook.extraction.sheetNameById[sheetId] ?? sheetId,
+      sheetName:
+        workbook.extraction.sheets.length > 1
+          ? (workbook.extraction.sheetNameById[sheetId] ?? sheetId)
+          : null,
     };
   }
   return { evaluation: evaluateLedgerTable(table), sheetName: null };

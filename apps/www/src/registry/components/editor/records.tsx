@@ -23,11 +23,13 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { defineIndex } from 'platejs';
+import { type Editor, type Path, defineIndex, NodeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditorElementProps,
   EditorElement,
+  HistoryPlugin,
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
@@ -111,7 +113,7 @@ type DocumentWorkbookInput = Readonly<{
   fingerprint: readonly unknown[];
 }>;
 
-type DocumentWorkbook = Readonly<{
+export type DocumentWorkbook = Readonly<{
   authoredMode: 'accepted' | 'original';
   evaluation: WorkbookEvaluation;
   extraction: DocumentWorkbookExtraction;
@@ -149,7 +151,7 @@ const documentWorkbookInputIndex = defineIndex(
         authoredMode,
       });
 
-      if (extraction.sheets.length < 2) return null;
+      if (extraction.sheets.length === 0) return null;
 
       const fingerprint = extraction.sheets.flatMap((sheet) => [
         sheet.table,
@@ -179,7 +181,7 @@ const documentWorkbookInputIndex = defineIndex(
   }
 );
 
-const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
+export const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
   compute: (
     ctx,
     authoredMode: 'accepted' | 'original'
@@ -199,6 +201,274 @@ const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
   },
   keyed: true,
 });
+
+export type LedgerCellWriteTarget = Readonly<{
+  column?: string;
+  columnId?: string;
+  row?: number;
+  rowId?: string;
+  sheet?: string;
+  tableId?: string;
+}>;
+
+export type LedgerCellWriteResult =
+  | Readonly<{ cellPath: Path; ok: true }>
+  | Readonly<{ ok: false; reason: string }>;
+
+/**
+ * Commit a single non-formula `LedgerTable` cell update inside one atomic,
+ * undoable transaction. Resolves stable `tableId` + `rowId` + column identity
+ * inside the transaction and refuses read-only, propose-only, locked
+ * (`BaseLockPlugin`), formula (`=...`), header, and spanned cells.
+ */
+export const writeLedgerTableCell = (
+  editor: Editor,
+  target: LedgerCellWriteTarget,
+  nextRawText: string
+): LedgerCellWriteResult => {
+  if (nextRawText.trim().startsWith('=')) {
+    return { ok: false, reason: 'Formula writes are disallowed.' };
+  }
+  if (editor.read.view.isReadOnly()) {
+    return { ok: false, reason: 'Editor is read-only.' };
+  }
+  const authored = editor.plugin(AuthoredPlugin);
+  if (authored.installed) {
+    const view = authored.read.view();
+    if ('intent' in view && view.intent === 'propose') {
+      return {
+        ok: false,
+        reason: 'Direct table writes are disabled in propose mode.',
+      };
+    }
+    if ('preview' in view) {
+      return {
+        ok: false,
+        reason: 'Direct table writes are disabled in authored preview mode.',
+      };
+    }
+  }
+
+  const workbook = editor.read.index(documentWorkbookIndex, 'accepted');
+  if (!workbook) {
+    return { ok: false, reason: 'No workbook tables found in document.' };
+  }
+
+  // Resolve target sheet: prefer stable tableId, fallback to unambiguous sheet name/alias
+  let sheetInput = target.tableId
+    ? workbook.extraction.sheets.find((s) => s.table.id === target.tableId)
+    : undefined;
+  if (!sheetInput && !target.tableId && target.sheet) {
+    const lower = target.sheet.trim().toLowerCase();
+    const matches = workbook.extraction.sheets.filter(
+      (s) =>
+        s.name.toLowerCase() === lower ||
+        (s.aliases?.some((a) => a.toLowerCase() === lower) ?? false)
+    );
+    if (matches.length === 1) {
+      sheetInput = matches[0];
+    } else if (matches.length > 1) {
+      return { ok: false, reason: 'Ambiguous sheet name target.' };
+    }
+  }
+  if (!sheetInput) {
+    return { ok: false, reason: 'Target table not found.' };
+  }
+
+  const sheetEval = workbook.evaluation.sheets[sheetInput.id];
+  if (!sheetEval) {
+    return { ok: false, reason: 'Sheet evaluation unavailable.' };
+  }
+
+  const tableEntry =
+    typeof sheetInput.table.id === 'string' && sheetInput.table.id.length > 0
+      ? editor.read.nodes.byId(sheetInput.table.id)
+      : undefined;
+  let tablePath: Path | null = tableEntry ? tableEntry.path : null;
+  if (!tablePath) {
+    for (const [node, path] of editor.read.nodes.entries({
+      at: [],
+      type: TablePlugin,
+    })) {
+      if (node === sheetInput.table) {
+        tablePath = path;
+        break;
+      }
+    }
+  }
+  if (!tablePath) {
+    return { ok: false, reason: 'Target table path could not be resolved.' };
+  }
+
+  // Resolve target column index
+  let targetColIdx = -1;
+  for (let c = 0; c < sheetEval.columnHeaders.length; c += 1) {
+    const slug = sheetEval.columnSlugs[c];
+    const header = sheetEval.columnHeaders[c];
+    if (target.columnId && slug === target.columnId) {
+      targetColIdx = c;
+      break;
+    }
+    if (
+      target.column &&
+      (header.toLowerCase() === target.column.trim().toLowerCase() ||
+        slug.toLowerCase() === target.column.trim().toLowerCase())
+    ) {
+      targetColIdx = c;
+      break;
+    }
+  }
+  if (targetColIdx < 0) {
+    return { ok: false, reason: 'Target column not found.' };
+  }
+
+  const rawRows = Array.isArray(sheetInput.table.children)
+    ? sheetInput.table.children
+    : [];
+  const dataStartRow = sheetEval.hasHeaderRow ? 1 : 0;
+  let targetRawRowIdx = -1;
+  let dataRowCounter = 0;
+  for (let r = dataStartRow; r < rawRows.length; r += 1) {
+    if (
+      sheetEval.excludedRowIndices?.has(r) ||
+      sheetEval.footerRowIndices?.has(r)
+    ) {
+      continue;
+    }
+    const rowNode = rawRows[r] as LedgerTableNodeLike | undefined;
+    const rowId =
+      typeof rowNode?.id === 'string' && rowNode.id.length > 0
+        ? rowNode.id
+        : sheetEval.rowIds?.[r];
+    if (target.rowId) {
+      if (rowId === target.rowId) {
+        targetRawRowIdx = r;
+        break;
+      }
+    } else if (target.row === dataRowCounter) {
+      targetRawRowIdx = r;
+      break;
+    }
+    dataRowCounter += 1;
+  }
+  if (targetRawRowIdx < 0) {
+    return { ok: false, reason: 'Target row not found.' };
+  }
+
+  const evaluatedCell = sheetEval.rows[targetRawRowIdx]?.find(
+    (c) => c.col === targetColIdx
+  );
+  if (!evaluatedCell) {
+    return { ok: false, reason: 'Target cell not found.' };
+  }
+  if (evaluatedCell.isFormula) {
+    return { ok: false, reason: 'Cannot overwrite a formula cell.' };
+  }
+  if (evaluatedCell.isHeader) {
+    return { ok: false, reason: 'Cannot overwrite a header cell.' };
+  }
+  if (evaluatedCell.colSpan > 1 || evaluatedCell.rowSpan > 1) {
+    return { ok: false, reason: 'Cannot overwrite a merged/spanned cell.' };
+  }
+
+  const rowNode = rawRows[targetRawRowIdx] as LedgerTableNodeLike | undefined;
+  const rawCells = Array.isArray(rowNode?.children) ? rowNode.children : [];
+  let visualCol = 0;
+  let targetCellChildIdx = -1;
+  for (let ci = 0; ci < rawCells.length; ci += 1) {
+    const cellNode = rawCells[ci] as LedgerTableNodeLike | undefined;
+    const span =
+      typeof cellNode?.colSpan === 'number' && cellNode.colSpan > 1
+        ? cellNode.colSpan
+        : 1;
+    if (visualCol === targetColIdx && span === 1) {
+      targetCellChildIdx = ci;
+      break;
+    }
+    visualCol += span;
+  }
+  if (targetCellChildIdx < 0) {
+    return {
+      ok: false,
+      reason: 'Target cell child index could not be resolved.',
+    };
+  }
+
+  const cellPath: Path = [...tablePath, targetRawRowIdx, targetCellChildIdx];
+  const lock = editor.plugin(BaseLockPlugin);
+  if (lock.installed && lock.read.isLocked(cellPath)) {
+    return { ok: false, reason: 'Target cell is locked.' };
+  }
+
+  const cellNode = editor.read.nodes.get(cellPath)?.[0] as
+    | LedgerTableNodeLike
+    | undefined;
+  if (!cellNode) {
+    return { ok: false, reason: 'Target cell missing at resolved path.' };
+  }
+
+  const currentText = NodeApi.string(cellNode as never);
+  if (currentText === nextRawText) {
+    return { cellPath, ok: true };
+  }
+
+  const hasHistory = editor.plugin(HistoryPlugin).installed;
+  const firstBlockPath: Path = [...cellPath, 0];
+  const firstBlock = editor.read.nodes.get(firstBlockPath)?.[0] as
+    | LedgerTableNodeLike
+    | undefined;
+  const cellChildCount = Array.isArray(cellNode.children)
+    ? cellNode.children.length
+    : 1;
+  const firstBlockChildCount = Array.isArray(firstBlock?.children)
+    ? firstBlock.children.length
+    : 0;
+  const textPath: Path = [...firstBlockPath, 0];
+  const existingLeaf =
+    firstBlockChildCount > 0
+      ? (editor.read.nodes.get(textPath)?.[0] as { text?: string } | undefined)
+      : undefined;
+  const existingLen =
+    typeof existingLeaf?.text === 'string' ? existingLeaf.text.length : 0;
+
+  editor.update((tx) => {
+    if (hasHistory) {
+      tx.history.newBatch();
+    }
+
+    if (firstBlock && firstBlockChildCount > 0) {
+      for (let extra = cellChildCount - 1; extra >= 1; extra -= 1) {
+        tx.nodes.remove({ at: [...cellPath, extra] });
+      }
+      for (
+        let extraLeaf = firstBlockChildCount - 1;
+        extraLeaf >= 1;
+        extraLeaf -= 1
+      ) {
+        tx.nodes.remove({ at: [...firstBlockPath, extraLeaf] });
+      }
+      if (existingLen > 0) {
+        tx.text.delete({
+          at: {
+            anchor: { offset: 0, path: textPath },
+            focus: { offset: existingLen, path: textPath },
+          },
+        });
+      }
+      if (nextRawText.length > 0) {
+        tx.text.insert(nextRawText, {
+          at: { offset: 0, path: textPath },
+        });
+      }
+    } else {
+      tx.nodes.replace([{ children: [{ text: nextRawText }], type: 'p' }], {
+        at: firstBlockPath,
+      });
+    }
+  });
+
+  return { cellPath, ok: true };
+};
 
 const LEDGER_VIEWS = [
   ['table', 'Table only'],
@@ -322,7 +592,10 @@ export function LedgerTableElement(
       if (workbook && sheetId && sheetEvaluation) {
         return {
           evaluation: sheetEvaluation,
-          sheetName: workbook.extraction.sheetNameById[sheetId] ?? sheetId,
+          sheetName:
+            workbook.extraction.sheets.length > 1
+              ? (workbook.extraction.sheetNameById[sheetId] ?? sheetId)
+              : null,
         };
       }
       return {

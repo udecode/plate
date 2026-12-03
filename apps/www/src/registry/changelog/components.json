@@ -298,12 +298,25 @@
     ],
     "ink-steer-chat": ["2026-12-03-ink-steer-chat-demo"],
     "ink-steer-chat-demo": ["2026-12-03-ink-steer-chat-demo"],
-    "live-block": ["2026-12-03-live-block"],
+    "live-block": ["2026-12-03-live-block", "2026-12-03-live-explainers"],
     "live-block-demo": ["2026-12-03-live-block"],
     "sketch-to-block": [
       "2026-12-03-live-block",
       "2026-12-03-sketch-to-block-demo"
     ],
+    "code-block-diagram": [
+      "2026-12-03-live-explainers",
+      "2026-12-02-code-block-authored-copy-preview",
+      "2026-11-30-code-block-diagram",
+      "2026-11-28-code-block-ui-split",
+      "2026-11-28-fix-link-dismiss-and-diagram-mount",
+      "2026-11-27-selector-depends-on",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-09-pass-view-root-to-key-questions",
+      "2026-10-16-code-block-diagrams"
+    ],
+    "live-explainer-demo": ["2026-12-03-live-explainers"],
     "playbook-demo": [
       "2026-12-03-multi-sector-demo-presets",
       "2026-12-02-add-clause-playbook",
@@ -991,17 +1004,6 @@
     ],
     "board-fairies": ["2026-12-02-board-fairies-demo"],
     "board-fairies-demo": ["2026-12-02-board-fairies-demo"],
-    "code-block-diagram": [
-      "2026-12-02-code-block-authored-copy-preview",
-      "2026-11-30-code-block-diagram",
-      "2026-11-28-code-block-ui-split",
-      "2026-11-28-fix-link-dismiss-and-diagram-mount",
-      "2026-11-27-selector-depends-on",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-09-pass-view-root-to-key-questions",
-      "2026-10-16-code-block-diagrams"
-    ],
     "code-block-languages": [
       "2026-12-02-code-block-wrap-header-spellcheck",
       "2026-11-28-code-block-ui-split"

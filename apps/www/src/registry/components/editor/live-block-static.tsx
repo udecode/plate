@@ -5,11 +5,14 @@ import {
   type StateModel,
   type UIElement,
 } from '@json-render/core';
+import katex from 'katex';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
 import {
   BaseLiveBlockPlugin,
+  buildExplainerWorkbookSnapshot,
+  explainerChartPointsToProjection,
   isSafeLiveBlockUrl,
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
   liveBlockDocStateSet,
@@ -20,6 +23,91 @@ import {
   mergeLiveBlockState,
   sanitizeLiveBlockSpec,
 } from './live-block-engine';
+import {
+  formatStepValue,
+  interpolateExplainerLatex,
+  renderMermaidFlowchartSvg,
+  resolveExplainerRecordBindings,
+  sanitizeExplainerBindings,
+  svgToSafeDataUrl,
+  validateExplainerDiagramSource,
+} from './live-explainer-engine';
+import { RecordsChartSvg, readStaticWorkbook } from './records-static';
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const SVG_SOURCE_RE = /^\s*(?:<svg|<\?xml|<!doctype)/i;
+
+const staticDiagramPicture = (
+  source: string,
+  activeStep: number,
+  nodeStatuses: unknown
+) => {
+  if (SVG_SOURCE_RE.test(source)) {
+    const svg = svgToSafeDataUrl(source);
+
+    return svg.ok ? { step: null, stepCount: 0, url: svg.url } : null;
+  }
+
+  const rendered = renderMermaidFlowchartSvg(source, {
+    activeStep,
+    nodeStatuses: isPlainObject(nodeStatuses) ? nodeStatuses : undefined,
+  });
+
+  return rendered.ok
+    ? {
+        step: rendered.activeStepInfo,
+        stepCount: rendered.ast.steps.length,
+        url: rendered.url,
+      }
+    : null;
+};
+
+const renderStaticDiagram = (
+  props: Record<string, unknown>,
+  key: string
+): React.ReactNode => {
+  const source = typeof props.source === 'string' ? props.source : '';
+  const title =
+    typeof props.title === 'string' && props.title
+      ? props.title
+      : 'Interactive diagram';
+  const activeStep =
+    typeof props.activeStep === 'number' ? props.activeStep : 0;
+
+  if (!validateExplainerDiagramSource(source).ok) return null;
+
+  const picture = staticDiagramPicture(source, activeStep, props.nodeStatuses);
+
+  if (!picture) return null;
+
+  const { step, stepCount, url } = picture;
+
+  return (
+    <figure
+      key={key}
+      className="flex flex-col gap-2"
+      data-slot="live-block-diagram"
+    >
+      <figcaption className="text-xs font-medium text-muted-foreground">
+        {title}
+      </figcaption>
+      <div className="flex justify-center rounded-lg border border-border bg-muted/20 p-3">
+        {/* oxlint-disable-next-line nextjs/no-img-element -- Sanitized SVG travels only as a data: URL in <img>, never inline markup. */}
+        <img alt={title} className="h-auto max-w-full" src={url} />
+      </div>
+      {step ? (
+        <p className="text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">
+            Step {step.index + 1} of {stepCount}: {step.title}.
+          </span>{' '}
+          {step.caption}
+        </p>
+      ) : null}
+    </figure>
+  );
+};
 
 const GAP_CLASSES: Readonly<Record<string, string>> = {
   lg: 'gap-4',
@@ -251,6 +339,128 @@ const renderStaticNode = (
     }
     case 'Separator': {
       return <hr key={key} className="my-1 border-border" />;
+    }
+    case 'Slider': {
+      const min = Number(props.min ?? 0);
+      const max = Number(props.max ?? 100);
+      const step = typeof props.step === 'number' ? props.step : 1;
+      const value = Math.min(max, Math.max(min, Number(props.value ?? min)));
+      const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
+
+      return (
+        <div
+          key={key}
+          className="flex flex-col gap-1.5"
+          data-slot="live-block-slider"
+        >
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="font-medium text-muted-foreground">
+              {asText(props.label, 'Value')}
+            </span>
+            <span className="text-sm font-semibold text-foreground tabular-nums">
+              {formatStepValue(value, step)}
+              {typeof props.unit === 'string' ? (
+                <span className="ms-0.5 text-xs font-normal text-muted-foreground">
+                  {props.unit}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          <div className="relative h-1.5 w-full rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
+            <span>{formatStepValue(min, step)}</span>
+            <span>{formatStepValue(max, step)}</span>
+          </div>
+        </div>
+      );
+    }
+    case 'Chart': {
+      const data = Array.isArray(props.data) ? props.data : [];
+      const chartType =
+        props.chartType === 'area' ||
+        props.chartType === 'line' ||
+        props.chartType === 'pie'
+          ? props.chartType
+          : 'bar';
+      const title = typeof props.title === 'string' ? props.title : undefined;
+      const projection = explainerChartPointsToProjection(
+        data.filter(isPlainObject).map((point) => ({
+          display: typeof point.display === 'string' ? point.display : '',
+          label: asText(point.label),
+          value: typeof point.value === 'number' ? point.value : Number.NaN,
+        })),
+        chartType,
+        title
+      );
+
+      return (
+        <figure
+          key={key}
+          className="flex flex-col gap-1.5"
+          data-slot="live-block-chart"
+        >
+          {title ? (
+            <figcaption className="text-xs font-medium text-muted-foreground">
+              {title}
+            </figcaption>
+          ) : null}
+          {projection.buckets.length > 0 ? (
+            <RecordsChartSvg
+              className="h-auto w-full"
+              height={typeof props.height === 'number' ? props.height : 220}
+              projection={projection}
+              title={title}
+            />
+          ) : (
+            <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
+              No data yet
+            </div>
+          )}
+        </figure>
+      );
+    }
+    case 'Diagram': {
+      return renderStaticDiagram(props, key);
+    }
+    case 'Formula': {
+      const checked = interpolateExplainerLatex(
+        props.latex,
+        isPlainObject(props.params) ? props.params : undefined
+      );
+
+      if (!checked.ok) return null;
+
+      const html = katex.renderToString(checked.latex, {
+        displayMode: props.displayMode !== false,
+        maxExpand: 100,
+        maxSize: 10,
+        throwOnError: false,
+        trust: false,
+      });
+
+      return (
+        <div
+          key={key}
+          className="flex flex-col gap-1"
+          data-slot="live-block-formula"
+        >
+          {typeof props.label === 'string' && props.label ? (
+            <span className="text-xs font-medium text-muted-foreground">
+              {props.label}
+            </span>
+          ) : null}
+          <div
+            className="overflow-x-auto rounded-md bg-muted/40 px-3 py-2"
+            // oxlint-disable-next-line react/no-danger -- KaTeX output with trust: false from a validated template.
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        </div>
+      );
     }
     case 'Link': {
       const href = typeof props.href === 'string' ? props.href : '';
@@ -547,9 +757,18 @@ export function LiveBlockStatic(
     rawSpec && typeof rawSpec === 'object' && 'state' in rawSpec
       ? rawSpec.state
       : undefined;
+  const bindings = sanitizeExplainerBindings(el.bindings);
+  const workbook =
+    bindings.length > 0 ? readStaticWorkbook(editor.read.children()) : null;
+  const boundOverlay = workbook
+    ? resolveExplainerRecordBindings(
+        bindings,
+        buildExplainerWorkbookSnapshot(workbook.extraction, workbook.evaluation)
+      ).overlay
+    : {};
   const effectiveState = mergeLiveBlockState(
-    baseState,
-    docRecord,
+    mergeLiveBlockState(baseState, docRecord, stateVersion),
+    { ...boundOverlay, $v: stateVersion },
     stateVersion
   );
   const spec = sanitizeLiveBlockSpec(rawSpec, { effectiveState });

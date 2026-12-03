@@ -19,16 +19,29 @@ docs:
 - **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `liveBlockToolSchema` and `liveBlockAgentAdapter`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
 - **Progressive SpecStream streaming:** Applies RFC 6902 JSONL patches line by line with `applyLiveBlockSpecStreamLine` and `applySafeLiveBlockSpecPatches`, blocking prototype keys, sparse array indexes, and cyclic graphs.
 - **Zero-JS RSC static export:** Ships `live-block-static.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
+- **Data-bound interactive explainers:** Connects `Slider`, `Chart`, `Diagram`, and `Formula` components directly to exact-decimal `Records` tables (`bindings`), local What-If evaluation for read-only viewers, sanitized `<img src="data:image/svg+xml;base64,...">` Mermaid/SVG walkthroughs, and two-way `Plate Board` sync.
 
 </PackageInfo>
+
+## Data-bound interactive explainers
+
+<ComponentPreview name="live-explainer-demo" caption="Drag the Seats or Unit Price sliders to update exact-decimal Records formulas, live SVG charts, and KaTeX math in one undoable step, switch to Reader What-If mode, step through the architecture diagram, or click Sync to Board." />
+
+Bind any `liveBlock` to document `LedgerTable` workbooks via `element.bindings` (`cell`, `summary`, `chart`, and `diagramStatus` targets addressed by stable `tableId` and `rowId`):
+
+- **Single authority and one-step undo:** Bound `$record` paths read from live workbook evaluation (`documentWorkbookIndex`) and are never duplicated into `liveBlockDocStateSet`. Dragging a writable `Slider` previews locally and commits one atomic `writeLedgerTableCell` edit on release while refusing formula, header, merged, locked, or propose-only cells.
+- **Reader What-If mode:** In read-only, propose-only, locked, or Personal (`stateMode: 'local'`) views, writable sliders evaluate a detached in-memory copy of the workbook (`evaluateExplainerWhatIfWorkbook`) so readers see live KPIs, charts, and formulas without mutating the shared document.
+- **Sanitized diagrams and Board sync:** `Diagram` and `CodeBlockDiagram` validate Mermaid and SVG sources with `sanitizeExplainerSvg` (strict allowlist AST re-serializer) and render exclusively via `<img src="data:image/svg+xml;base64,...">`. Step-through comments (`%% step: Title | nodes: A,B | Caption`) render walkthrough controls, and deterministic shape IDs sync Mermaid flowcharts two-way with `Plate Board` without duplicating shapes or overwriting user layout.
+- **Reactive KaTeX formulas:** `Formula` validates LaTeX templates and scalar `{{param}}` values with `interpolateExplainerLatex`, blocking raw command injection while rendering with `trust: false, maxExpand: 100, maxSize: 10`.
 
 ## Installation
 
 <ComponentInstallation name="live-block" inline />
 
-The registry item installs `@json-render/core` and `@json-render/react` into your application (keeping `platejs` dependency-free) and copies three files you own:
+The registry item installs `@json-render/core` and `@json-render/react` into your application (keeping `platejs` dependency-free) and copies four files you own:
 
-- `components/editor/live-block-engine.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog`), `BaseLiveBlockPlugin`, CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), sanitizer, computed helpers, Markdown/plain-text exporters, `migrateSketchBlockNode`, and `liveBlockAgentAdapter`.
+- `components/editor/live-explainer-engine.ts`: Zero-dependency strict allowlist SVG sanitizer (`sanitizeExplainerSvg`, `svgToSafeDataUrl`), multi-grammar Mermaid validator, synchronous flowchart SVG renderer, idempotent Mermaid-to-Board sync planner, `$record` binding resolver, and safe KaTeX parameter interpolation.
+- `components/editor/live-block-engine.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog` including `Slider`, `Chart`, `Diagram`, `Formula`), `BaseLiveBlockPlugin`, CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), sanitizer, computed helpers, workbook What-If adapter, Markdown/plain-text exporters, `migrateSketchBlockNode`, and `liveBlockAgentAdapter`.
 - `components/editor/live-block.tsx`: Client `LiveBlockElement`, `LiveBlockPlugin`, `LiveBlockKit`, and `applyLiveBlockSpecStreamLine` bound to your copied shadcn/ui components.
 - `components/editor/live-block-static.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
 

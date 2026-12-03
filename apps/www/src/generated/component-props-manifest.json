@@ -2484,6 +2484,32 @@
         ]
       }
     ],
+    "code-block-diagram": [
+      {
+        "name": "CodeBlockDiagramStatic",
+        "props": [
+          {
+            "name": "Element",
+            "required": false,
+            "type": "React.ComponentType<CodeBlockStaticProps>",
+            "default": "CodeBlockElementStatic"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/code-block-diagram-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "code-block-diagram"
+            ]
+          }
+        ],
+        "description": "Static code block that draws Mermaid flowcharts and SVG fences as a picture above the source. The picture is sanitized SVG in a `data:` URL `<img>`, so static HTML carries no inline SVG markup and no script.",
+        "extends": [
+          "EditorElementProps<typeof BaseCodeBlockPlugin>"
+        ]
+      }
+    ],
     "code-block-static": [
       {
         "name": "CodeBlockElementStatic",

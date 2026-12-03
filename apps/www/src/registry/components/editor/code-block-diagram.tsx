@@ -1,9 +1,24 @@
 'use client';
 
 import { cn } from 'cn';
-import { DownloadIcon } from 'lucide-react';
-import { ElementApi, NodeApi } from 'platejs';
-import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  GitBranchIcon,
+} from 'lucide-react';
+import { type Editor, ElementApi, NodeApi } from 'platejs';
+import {
+  BaseBoardArrowPlugin,
+  BaseBoardGeoPlugin,
+  BaseBoardPlugin,
+} from 'platejs/board';
+import {
+  HistoryPlugin,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -11,6 +26,246 @@ import type {
   CodeBlockComponent,
   CodeBlockElementProps,
 } from '@/registry/components/editor/code-block-container';
+import {
+  type ExplainerBoardShapeLike,
+  type ExplainerStatusTone,
+  parseMermaidFlowchart,
+  renderMermaidFlowchartSvg,
+  svgToSafeDataUrl,
+  syncBoardGraphToMermaid,
+  syncMermaidToBoardGraph,
+} from '@/registry/components/editor/live-explainer-engine';
+
+const TONE_STROKE: Readonly<Record<ExplainerStatusTone, string>> = {
+  default: 'currentColor',
+  error: '#dc2626',
+  info: '#2563eb',
+  ok: '#059669',
+  warn: '#d97706',
+};
+
+const toneOfStroke = (stroke: unknown): ExplainerStatusTone =>
+  (Object.keys(TONE_STROKE) as ExplainerStatusTone[]).find(
+    (tone) => tone !== 'default' && TONE_STROKE[tone] === stroke
+  ) ?? 'default';
+
+const boundShapeOf = (end: unknown) =>
+  typeof end === 'object' &&
+  end !== null &&
+  'shape' in end &&
+  typeof end.shape === 'string'
+    ? end.shape
+    : undefined;
+
+const labelParagraph = (text: string) => [
+  { children: [{ text }], type: 'paragraph' },
+];
+
+const readExplainerBoard = (editor: Editor, boardId: string) => {
+  const board = editor.plugin(BaseBoardPlugin);
+  const entry = board.installed ? editor.read.nodes.byId(boardId) : null;
+
+  if (!entry || entry.node.type !== board.schema.type) return null;
+
+  const shapes: ExplainerBoardShapeLike[] = board.read
+    .shapes(entry.key)
+    .flatMap((member): ExplainerBoardShapeLike[] => {
+      const label = NodeApi.string(member.node);
+
+      if (member.kind === 'arrow') {
+        const startShapeId = boundShapeOf(member.start);
+        const endShapeId = boundShapeOf(member.end);
+
+        return [
+          {
+            ...(endShapeId ? { endShapeId } : {}),
+            kind: 'arrow',
+            label,
+            shapeId: member.id,
+            ...(startShapeId ? { startShapeId } : {}),
+            x: 0,
+            y: 0,
+          },
+        ];
+      }
+      if (member.kind !== 'shape') return [];
+
+      return [
+        {
+          height: member.size.height,
+          kind: 'geo',
+          label,
+          shapeId: member.id,
+          tone: toneOfStroke(member.node.strokeColor),
+          width: member.size.width,
+          x: member.place.x,
+          y: member.place.y,
+        },
+      ];
+    });
+
+  return { key: entry.key, shapes };
+};
+
+/** The id of the first board in the document that has one, or null. */
+export const findFirstBoardId = (editor: Editor): string | null => {
+  const board = editor.plugin(BaseBoardPlugin);
+
+  if (!board.installed) return null;
+
+  for (const node of editor.read.children()) {
+    if (
+      ElementApi.isElement(node) &&
+      node.type === board.schema.type &&
+      typeof node.id === 'string' &&
+      node.id
+    ) {
+      return node.id;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Upsert a Mermaid flowchart into board `boardId` as one undo step. Shapes keep
+ * ids derived from the board and Mermaid ids, so a second sync updates labels
+ * and status colors in place, keeps moved positions, and adds no duplicates.
+ */
+export const syncDiagramToBoard = (
+  editor: Editor,
+  options: Readonly<{
+    boardId: string;
+    nodeStatuses?: Readonly<Record<string, unknown>>;
+    source: string;
+  }>
+): boolean => {
+  const board = readExplainerBoard(editor, options.boardId);
+  const plan = board
+    ? syncMermaidToBoardGraph(options.source, board.shapes, {
+        boardId: options.boardId,
+        nodeStatuses: options.nodeStatuses,
+      })
+    : null;
+
+  if (!board || !plan) return false;
+
+  const existing = new Map(board.shapes.map((shape) => [shape.shapeId, shape]));
+  const planned = new Set([
+    ...plan.nodes.map((node) => node.shapeId),
+    ...plan.arrows.map((arrow) => arrow.shapeId),
+  ]);
+  const stale = board.shapes
+    .filter(
+      (shape) => shape.shapeId.startsWith('exp_') && !planned.has(shape.shapeId)
+    )
+    .map((shape) => shape.shapeId);
+
+  const history = editor.plugin(HistoryPlugin).installed;
+
+  editor.update((tx) => {
+    if (history) tx.history.newBatch();
+
+    // Insert generates a random id; pin the derived one so the next sync finds it.
+    const pin = (generated: string | undefined, shapeId: string) => {
+      const holder = generated ? tx.unique.holder('shapeId', generated) : null;
+
+      if (holder) tx.nodes.set({ shapeId }, { at: holder.key });
+    };
+
+    if (stale.length > 0) tx.plugin(BaseBoardPlugin).remove(stale);
+
+    // Shapes first: arrows bind to their ids.
+    for (const node of plan.nodes) {
+      const strokeColor = TONE_STROKE[node.tone];
+      const current = existing.get(node.shapeId);
+      const holder = current ? tx.unique.holder('shapeId', node.shapeId) : null;
+
+      if (holder) {
+        tx.nodes.set({ strokeColor }, { at: holder.key });
+        if (current?.label !== node.label) {
+          tx.nodes.replaceChildren(labelParagraph(node.label), {
+            at: holder.key,
+          });
+        }
+        continue;
+      }
+
+      pin(
+        tx.plugin(BaseBoardGeoPlugin).insert(
+          {
+            children: labelParagraph(node.label),
+            geo: 'rectangle',
+            height: node.height,
+            strokeColor,
+            width: node.width,
+            x: node.x,
+            y: node.y,
+          },
+          { board: board.key }
+        ),
+        node.shapeId
+      );
+    }
+
+    for (const arrow of plan.arrows) {
+      const current = existing.get(arrow.shapeId);
+
+      if (current) {
+        if (current.startShapeId !== arrow.startShapeId) {
+          tx.plugin(BaseBoardArrowPlugin).setEnd(
+            arrow.shapeId,
+            'start',
+            arrow.startShapeId
+          );
+        }
+        if (current.endShapeId !== arrow.endShapeId) {
+          tx.plugin(BaseBoardArrowPlugin).setEnd(
+            arrow.shapeId,
+            'end',
+            arrow.endShapeId
+          );
+        }
+        continue;
+      }
+
+      pin(
+        tx.plugin(BaseBoardArrowPlugin).insert(
+          {
+            ...(arrow.label ? { children: labelParagraph(arrow.label) } : {}),
+            end: arrow.endShapeId,
+            start: arrow.startShapeId,
+          },
+          { board: board.key }
+        ),
+        arrow.shapeId
+      );
+    }
+  });
+
+  return true;
+};
+
+/**
+ * Read board `boardId` back as Mermaid flowchart source, keeping the Mermaid
+ * ids and `%% step:` captions of `baseSource`. Null when the board is missing.
+ */
+export const readBoardAsMermaid = (
+  editor: Editor,
+  boardId: string,
+  baseSource: string
+): string | null => {
+  const board = readExplainerBoard(editor, boardId);
+
+  if (!board) return null;
+
+  const plan = syncMermaidToBoardGraph(baseSource, board.shapes, { boardId });
+
+  return syncBoardGraphToMermaid(board.shapes, {
+    baseSource,
+    ...(plan ? { mapping: plan.mapping } : {}),
+  });
+};
 
 export type DiagramRenderer = Readonly<{
   /** Fence languages this engine draws, canonical first, such as ['graphviz', 'dot']. */
@@ -102,6 +357,9 @@ export function withDiagrams(
               {props.addon?.toolbar}
               <DiagramViewToggle view={view} onPick={setPickedView} />
               {exportUrl && <DiagramExportButton url={exportUrl} />}
+              {renderer.languages[0] === 'mermaid' && !readOnly && (
+                <DiagramBoardSyncButton element={props.element} />
+              )}
             </>
           ) : (
             props.addon?.toolbar
@@ -187,6 +445,25 @@ function DiagramPreview({
     showPreview && nearViewport
   );
 
+  const walkthrough = React.useMemo(
+    () =>
+      renderer.languages[0] === 'mermaid'
+        ? (parseMermaidFlowchart(source)?.steps ?? [])
+        : [],
+    [renderer, source]
+  );
+  const [pickedStep, setPickedStep] = React.useState<number | null>(null);
+  const activeStep =
+    pickedStep !== null && pickedStep < walkthrough.length ? pickedStep : null;
+  const stepPicture = React.useMemo(() => {
+    if (activeStep === null) return null;
+
+    const rendered = renderMermaidFlowchartSvg(source, { activeStep });
+
+    return rendered.ok ? rendered : null;
+  }, [activeStep, source]);
+  const pictureUrl = stepPicture?.url ?? picture.url;
+
   React.useEffect(() => {
     onExportUrl(picture.url ? { renderer, url: picture.url } : null);
   }, [onExportUrl, picture.url, renderer]);
@@ -197,7 +474,7 @@ function DiagramPreview({
 
   return (
     <>
-      {picture.url && (
+      {pictureUrl && (
         <div
           className={cn(
             'mx-auto flex w-fit max-w-full justify-center rounded-sm bg-white p-4 ring-1 ring-border/60 dark:bg-zinc-100',
@@ -218,7 +495,7 @@ function DiagramPreview({
                 alt={renderer.label}
                 className="max-h-96 max-w-full"
                 draggable={false}
-                src={picture.url}
+                src={pictureUrl}
               />
             </button>
           ) : (
@@ -227,10 +504,19 @@ function DiagramPreview({
               alt={renderer.label}
               className="max-h-96 max-w-full"
               draggable={false}
-              src={picture.url}
+              src={pictureUrl}
             />
           )}
         </div>
+      )}
+      {walkthrough.length > 0 && (
+        <DiagramStepper
+          activeStep={activeStep}
+          caption={stepPicture?.activeStepInfo ?? null}
+          count={walkthrough.length}
+          titles={walkthrough.map((step) => step.title)}
+          onPick={setPickedStep}
+        />
       )}
       <DiagramStatus
         empty={source.trim().length === 0}
@@ -239,6 +525,101 @@ function DiagramPreview({
         onEditSource={onEditSource}
       />
     </>
+  );
+}
+
+function DiagramStepper({
+  activeStep,
+  caption,
+  count,
+  onPick,
+  titles,
+}: {
+  activeStep: number | null;
+  caption: Readonly<{ caption: string; title: string }> | null;
+  count: number;
+  titles: readonly string[];
+  onPick: (step: number | null) => void;
+}) {
+  const current = activeStep ?? -1;
+
+  return (
+    <div className="mt-3 flex flex-col gap-2" data-slot="diagram-stepper">
+      <div className="flex items-center justify-center gap-1.5">
+        <Button
+          aria-label="Previous step"
+          className="size-7 rounded-full"
+          disabled={current <= 0}
+          size="icon"
+          variant="outline"
+          onClick={() => onPick(Math.max(0, current - 1))}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <ChevronLeftIcon className="!size-3.5" />
+        </Button>
+        {titles.map((title, index) => (
+          <button
+            key={title}
+            aria-current={index === current ? 'step' : undefined}
+            aria-label={`Step ${index + 1}: ${title}`}
+            className={cn(
+              'h-7 min-w-7 rounded-full border px-2 text-xs font-medium tabular-nums transition-colors',
+              index === current
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+            )}
+            type="button"
+            onClick={() => onPick(index === current ? null : index)}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {index + 1}
+          </button>
+        ))}
+        <Button
+          aria-label="Next step"
+          className="size-7 rounded-full"
+          disabled={current >= count - 1}
+          size="icon"
+          variant="outline"
+          onClick={() => onPick(Math.min(count - 1, current + 1))}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <ChevronRightIcon className="!size-3.5" />
+        </Button>
+      </div>
+      {caption && (
+        <p className="text-center text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">{caption.title}.</span>{' '}
+          {caption.caption}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DiagramBoardSyncButton({
+  element,
+}: {
+  element: CodeBlockElementProps['element'];
+}) {
+  const editor = useEditor();
+  const source = useLiveSource(element);
+  const boardId = useEditorSelector((current) => findFirstBoardId(current));
+
+  if (!boardId) return null;
+
+  return (
+    <Button
+      className="h-6 gap-1 px-2 text-xs text-muted-foreground"
+      size="sm"
+      variant="ghost"
+      title="Draw this flowchart on the board below; synced shapes update in place"
+      onClick={() => syncDiagramToBoard(editor, { boardId, source })}
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <GitBranchIcon className="!size-3.5" />
+      Sync to Board
+    </Button>
   );
 }
 
@@ -449,26 +830,18 @@ const scheduleIdle = (callback: () => void) => {
 };
 
 const toDataUrl = (svg: string) => {
-  const root = new DOMParser().parseFromString(
-    svg,
-    'image/svg+xml'
-  ).documentElement;
-
-  if (
-    root.localName !== 'svg' ||
-    root.namespaceURI !== 'http://www.w3.org/2000/svg' ||
-    root.getElementsByTagName('parsererror').length > 0
-  ) {
+  if (!/<svg[\s>]/i.test(svg)) {
     throw new Error('The renderer did not return an SVG picture.');
   }
 
-  let binary = '';
+  const safe = svgToSafeDataUrl(svg, {
+    maxBytes: 512 * 1024,
+    maxNodes: 8000,
+  });
 
-  for (const byte of new TextEncoder().encode(svg)) {
-    binary += String.fromCharCode(byte);
-  }
+  if (!safe.ok) throw new Error(safe.reason);
 
-  return `data:image/svg+xml;base64,${btoa(binary)}`;
+  return safe.url;
 };
 
 function useDiagramPicture(
