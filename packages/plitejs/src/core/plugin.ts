@@ -19,6 +19,7 @@ export { containsCompleteEditorSchema } from './plugin-graph';
 export {
   destroyEditor,
   isEditorClosingOrDestroyed,
+  markEditorBranch,
   markEditorDormant,
   releaseEditor,
   startEditor,

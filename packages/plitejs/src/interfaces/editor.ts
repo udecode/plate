@@ -37,6 +37,7 @@ import {
   getEditorRuntimeOwner,
   getEditorSchema,
 } from '../core/editor-runtime';
+import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type { PluginCompartment } from '../core/plugin-compartment';
 import { getPluginRegistry as getInternalPluginRegistry } from '../core/plugin-registry';
 import {
@@ -89,6 +90,7 @@ import type {
   TextUnit,
   TextUnitAdjustment,
 } from '../types/types';
+import type { EditorBranch, EditorBranchOptions } from './branch';
 import type { EditorIndexReader } from './index-engine';
 import type { EditorJsonValue } from './json';
 import type { NodeMatch, NodeTypeSelector } from './node';
@@ -2566,6 +2568,11 @@ export interface BaseEditor<
   api: Readonly<EditorCoreApiGroups & EditorInstalledApiGroups<TPlugins>>;
   /** Create a live location that rebases across document changes. */
   anchor: EditorAnchorApi;
+  /** Create an isolated, writable copy-on-write branch of this editor's document and plugins. */
+  branch: <TEditor extends EditorRuntimeCarrier>(
+    this: TEditor,
+    options?: EditorBranchOptions<ValueOf<TEditor>>
+  ) => EditorBranch<TEditor>;
   /** Check whether a transaction callback or semantic command would be admitted without mutating state. */
   can: EditorCan<V, TPlugins>;
   /** Stable logical identity for this editor instance. */

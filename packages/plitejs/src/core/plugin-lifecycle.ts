@@ -162,6 +162,17 @@ export const markEditorDormant = (editor: Editor) => {
   setEditorLifetime(editor, 'dormant');
 };
 
+/** @internal */
+export const markEditorBranch = (editor: Editor) => {
+  if (
+    getPluginState(editor).records.size > 0 ||
+    getEditorLifetime(editor) !== 'live'
+  ) {
+    throw new Error('Only a new editor can be built as a branch.');
+  }
+  setEditorLifetime(editor, 'branch');
+};
+
 export const startEditor = (editor: Editor) => {
   const state = getPluginState(editor);
 

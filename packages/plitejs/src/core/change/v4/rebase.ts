@@ -114,7 +114,9 @@ const inlineOffsetOf = (loc: LocatedElement): number | null => {
   return textOffset;
 };
 
-const docViewFromMutableState = (state: MutableV4State): DocSnapshotIndex => ({
+export const docViewFromMutableState = (
+  state: MutableV4State
+): DocSnapshotIndex => ({
   elements: {
     get(id) {
       const loc = state.idMap.get(id);

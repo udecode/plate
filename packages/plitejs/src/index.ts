@@ -82,6 +82,24 @@ export {
 export { defineStateField } from './core/state-field';
 export { defineRecordSet } from './core/record-schema';
 export { defineIndex, EditorIndexCycleError } from './core/index-definition';
+export { isEditorBranch } from './core/branch';
+export type {
+  EditorBranch,
+  EditorBranchBlockedReason,
+  EditorBranchCheckpoint,
+  EditorBranchConflict,
+  EditorBranchConflictChoice,
+  EditorBranchConflictKind,
+  EditorBranchConflictStrategy,
+  EditorBranchConflictTarget,
+  EditorBranchControls,
+  EditorBranchDiff,
+  EditorBranchMergeOptions,
+  EditorBranchMergeResult,
+  EditorBranchOptions,
+  EditorBranchRebaseOptions,
+  EditorBranchRebaseResult,
+} from './interfaces/branch';
 export type {
   BucketIndexSpec,
   EditorBucketIndex,

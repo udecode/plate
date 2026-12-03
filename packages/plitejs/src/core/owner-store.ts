@@ -454,12 +454,31 @@ export type EditorIndexRuntimeHooks = {
   onCommit: (commit: EditorCommit) => void;
 };
 
+/** Singly-linked causal commit node for active child document branches (no back-pointer so GC collects dead prefixes). */
+export type BranchCommitNode = {
+  readonly change: DocumentChange;
+  next: BranchCommitNode | null;
+  readonly replaced: boolean;
+  readonly schemaChanged: boolean;
+  readonly version: number;
+};
+
+export type BranchPublishCapture = Readonly<{
+  commit: EditorCommit;
+  commitNode: BranchCommitNode | undefined;
+  document: EditorDocumentValue;
+}>;
+
 export interface EditorOwnerStore {
   activeCaretRootWatch: ActiveCaretRootWatch | undefined;
   admissionChecks: Set<EditorAdmissionCheck> | undefined;
   admissionRevision: number;
   baseComposing: boolean;
   baseFocused: boolean;
+  branchPluginInputs: PluginInput[] | undefined;
+  branchPublishCapture: ((capture: BranchPublishCapture) => void) | undefined;
+  branchRefs: Set<WeakRef<object>> | undefined;
+  branchTail: BranchCommitNode | undefined;
   caretTargetWatch: CaretTargetWatch | undefined;
   children: ChildrenSource | undefined;
   commitListeners: Set<EditorCommitListener> | undefined;
@@ -517,6 +536,10 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   admissionRevision: 0,
   baseComposing: false,
   baseFocused: false,
+  branchPluginInputs: undefined,
+  branchPublishCapture: undefined,
+  branchRefs: undefined,
+  branchTail: undefined,
   caretTargetWatch: undefined,
   children: undefined,
   commitListeners: undefined,
@@ -602,9 +625,112 @@ export const hasInitializedOwnerStore = (editor: Editor): boolean => {
   return store?.children !== undefined && store.roots !== undefined;
 };
 
+/** @internal */
+export const pruneBranchRefs = (store: EditorOwnerStore): boolean => {
+  const refs = store.branchRefs;
+
+  if (!refs || refs.size === 0) {
+    store.branchRefs = undefined;
+    store.branchTail = undefined;
+
+    return false;
+  }
+
+  for (const ref of [...refs]) {
+    if (ref.deref() === undefined) {
+      refs.delete(ref);
+    }
+  }
+
+  if (refs.size === 0) {
+    store.branchRefs = undefined;
+    store.branchTail = undefined;
+
+    return false;
+  }
+
+  return true;
+};
+
+/** @internal */
+export const recordBranchParentCommit = (
+  store: EditorOwnerStore,
+  commit: EditorCommit,
+  getPublishedDocument: () => EditorDocumentValue,
+  replaced: boolean,
+  schemaChanged: boolean
+): void => {
+  const hasBranches = pruneBranchRefs(store);
+
+  if (hasBranches) {
+    const node: BranchCommitNode = {
+      change: commit.changes,
+      next: null,
+      replaced,
+      schemaChanged,
+      version: commit.version,
+    };
+
+    if (store.branchTail) {
+      store.branchTail.next = node;
+    }
+    store.branchTail = node;
+  }
+
+  if (store.branchPublishCapture) {
+    store.branchPublishCapture({
+      commit,
+      commitNode: store.branchTail,
+      document: getPublishedDocument(),
+    });
+  }
+};
+
 export const documentReplacement = defineUpdateAnnotation<boolean>({
   key: 'document.replace',
 });
+
+/** @internal */
+export const branchInternalSync = defineUpdateAnnotation<boolean>({
+  key: 'branch.internalSync',
+});
+
+const BRANCH_AUTHORS = new WeakMap<object, string>();
+
+/** @internal */
+export const getBranchAuthor = (editor: object): string | undefined =>
+  BRANCH_AUTHORS.get(editor);
+
+/** @internal */
+export const setBranchAuthor = (editor: object, authorId: string): void => {
+  BRANCH_AUTHORS.set(editor, authorId);
+};
+
+type BranchCreatorHost = (
+  sourceEditor: unknown,
+  options?: unknown,
+  context?: unknown
+) => unknown;
+
+let branchCreatorHost: BranchCreatorHost | null = null;
+
+/** @internal */
+export const registerBranchCreatorHost = (creator: BranchCreatorHost): void => {
+  branchCreatorHost = creator;
+};
+
+/** @internal */
+export const invokeBranchCreatorHost = (
+  sourceEditor: unknown,
+  options?: unknown,
+  context?: unknown
+): unknown => {
+  if (!branchCreatorHost) {
+    throw new Error('Document branch runtime host is not initialized.');
+  }
+
+  return branchCreatorHost(sourceEditor, options, context);
+};
 
 export const ensureContextSpecKeyOverlay = (
   editor: Editor,

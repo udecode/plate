@@ -11,6 +11,7 @@ import {
   type EditorDocumentValue,
   type Element,
   ElementApi,
+  isEditorBranch,
   NodeApi,
   type NodeKey,
   type Path,
@@ -3682,7 +3683,8 @@ const createEditorAgentRuntime = (
     blockId: string,
     expectedRevision: string,
     mode: SuggestEditMode,
-    preRevision: string
+    preRevision: string,
+    effectiveDelivery: EditDelivery
   ):
     | Readonly<{
         blockId: string;
@@ -3794,7 +3796,11 @@ const createEditorAgentRuntime = (
       };
     }
 
-    if (!isInsert && editor.plugin(AuthoredPlugin).installed) {
+    if (
+      !isInsert &&
+      !(effectiveDelivery === 'direct' && isEditorBranch(editor)) &&
+      editor.plugin(AuthoredPlugin).installed
+    ) {
       const pendingAtPath = editor
         .plugin(AuthoredPlugin)
         .read.changes({ at: path }).items;
@@ -3953,7 +3959,8 @@ const createEditorAgentRuntime = (
         blockId,
         expectedRevision,
         mode,
-        preRevision
+        preRevision,
+        effectiveDelivery
       );
 
       if (!target.ok) return target.error;

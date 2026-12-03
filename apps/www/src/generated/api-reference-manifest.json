@@ -2005,6 +2005,185 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:EditorBranch": {
+          "aliases": [],
+          "documentation": "Copy-on-write document branch that preserves its source editor's exact plugin surface.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranch",
+          "runtime": false,
+          "signature": "type EditorBranch<TEditor extends EditorRuntimeCarrier = Editor> = ('root' extends keyof TEditor ? Omit<TEditor, 'root'> : TEditor) & EditorBranchControls<ValueOf<TEditor>>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs:EditorBranchBlockedReason": {
+          "aliases": [],
+          "documentation": "Reason a branch `rebase()` or `merge()` was blocked before applying changes.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchBlockedReason",
+          "runtime": false,
+          "signature": "type EditorBranchBlockedReason = 'active-update' | 'destroyed' | 'invalid-target' | 'lineage-broken' | 'read-only' | 'refused' | 'schema-mismatch' | 'write-policy';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchCheckpoint": {
+          "aliases": [],
+          "documentation": "Opaque shallow copy-on-write checkpoint captured on an `EditorBranch`.",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorBranchCheckpoint",
+          "runtime": false,
+          "signature": "interface EditorBranchCheckpoint<V extends Value = Value> {\n  readonly [branchCheckpointBrand]: true;\n  readonly document: EditorDocumentValue<V>;\n  readonly selection: Selection;\n}",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs:EditorBranchConflict": {
+          "aliases": [],
+          "documentation": "Deterministic localized conflict reported by `branch.rebase()` or `branch.merge()`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchConflict",
+          "runtime": false,
+          "signature": "type EditorBranchConflict = Readonly<{\n  baseValue?: unknown;\n  branchValue?: unknown;\n  /** Deterministic content-addressed conflict ID for `resolutions`. */\n  id: string;\n  kind: EditorBranchConflictKind;\n  parentValue?: unknown;\n  reason: string;\n  target: EditorBranchConflictTarget;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchConflictChoice": {
+          "aliases": [],
+          "documentation": "Per-conflict override choosing either the branch or parent side.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchConflictChoice",
+          "runtime": false,
+          "signature": "type EditorBranchConflictChoice = 'branch' | 'parent';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchConflictKind": {
+          "aliases": [],
+          "documentation": "Classification of one 3-way branch conflict.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchConflictKind",
+          "runtime": false,
+          "signature": "type EditorBranchConflictKind = 'property' | 'record' | 'root' | 'structure' | 'text-overlap';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchConflictStrategy": {
+          "aliases": [],
+          "documentation": "Merge or rebase conflict resolution strategy.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchConflictStrategy",
+          "runtime": false,
+          "signature": "type EditorBranchConflictStrategy = 'abort' | 'branch' | 'parent';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchConflictTarget": {
+          "aliases": [],
+          "documentation": "Exact target of a 3-way merge or rebase conflict.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchConflictTarget",
+          "runtime": false,
+          "signature": "type EditorBranchConflictTarget = Readonly<{\n  id: string;\n  kind: 'element';\n  property?: string;\n  root?: string;\n}> | Readonly<{\n  field?: string;\n  id: string;\n  kind: 'record';\n  set: string;\n}> | Readonly<{\n  kind: 'root';\n  root: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchControls": {
+          "aliases": [],
+          "documentation": "Branch control methods exposed directly on an `EditorBranch`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchControls",
+          "runtime": false,
+          "signature": "type EditorBranchControls<V extends Value = Value> = Readonly<{\n  /** Capture an O(1) shallow checkpoint of the branch's document, selection, and persistent causal stack. */\n  checkpoint: () => EditorBranchCheckpoint<V>;\n  /** Read the exact causal diff between this branch's current base and head. */\n  diff: () => EditorBranchDiff<V>;\n  /** Three-way merge this branch's causal changes into its parent (or `options.target`) atomically. */\n  merge: (options?: EditorBranchMergeOptions) => EditorBranchMergeResult<V>;\n  /** Three-way rebase this branch's causal changes onto the parent's latest head. */\n  rebase: (options?: EditorBranchRebaseOptions) => EditorBranchRebaseResult<V>;\n  /** Atomically restore this branch to an earlier checkpoint from this branch and rewind its causal stack. */\n  restore: (checkpoint: EditorBranchCheckpoint<V>) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs:EditorBranchDiff": {
+          "aliases": [],
+          "documentation": "Exact causal diff between a branch's current base and head.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchDiff",
+          "runtime": false,
+          "signature": "type EditorBranchDiff<V extends Value = Value> = Readonly<{\n  base: EditorDocumentValue<V>;\n  change: DocumentChange;\n  changedRecordSets: readonly string[];\n  changedRoots: readonly string[];\n  empty: boolean;\n  head: EditorDocumentValue<V>;\n  /** True when the parent editor has committed changes since this branch's base. */\n  parentChanged: boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs:EditorBranchMergeOptions": {
+          "aliases": [],
+          "documentation": "Options for `branch.merge(options?)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchMergeOptions",
+          "runtime": false,
+          "signature": "type EditorBranchMergeOptions = Readonly<{\n  /** Compute and verify the merge outcome via admission checks without mutating target or branch. */\n  dryRun?: boolean;\n  /** Per-conflict deterministic choices keyed by `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  /** Conflict strategy: `'abort'` (default), `'branch'`, or `'parent'`. */\n  strategy?: EditorBranchConflictStrategy;\n  /**\n   * Optional target editor or view sharing the branch's parent owner\n   * (for example an authored `propose` view). Defaults to the branch's source\n   * editor/view.\n   */\n  target?: EditorRuntimeCarrier;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchMergeResult": {
+          "aliases": [],
+          "documentation": "Outcome of `branch.merge(options?)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchMergeResult",
+          "runtime": false,
+          "signature": "type EditorBranchMergeResult<V extends Value = Value> = Readonly<{\n  change: DocumentChange;\n  document: EditorDocumentValue<V>;\n  fastForward: boolean;\n  status: 'merged';\n}> | Readonly<{\n  document: EditorDocumentValue<V>;\n  status: 'unchanged';\n}> | Readonly<{\n  base: EditorDocumentValue<V>;\n  branch: EditorDocumentValue<V>;\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  parent: EditorDocumentValue<V>;\n  status: 'conflict';\n}> | Readonly<{\n  message: string;\n  reason: EditorBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs:EditorBranchOptions": {
+          "aliases": [],
+          "documentation": "Options for `editor.branch(options?)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchOptions",
+          "runtime": false,
+          "signature": "type EditorBranchOptions<V extends Value = Value> = Readonly<{\n  /**\n   * Optional starting document snapshot or checkpoint. Defaults to the source\n   * editor's current stored document (O(1) structural sharing). Passing an\n   * arbitrary external document creates a detached sandbox branch.\n   */\n  at?: EditorBranchCheckpoint<V> | EditorDocumentValue<ReadValue<V>> | EditorDocumentValue<V>;\n  /** Optional logical ID for the created branch editor. */\n  id?: string;\n  /** Optional initial selection inside the branch. Defaults to `null`. */\n  selection?: PersistedSelection;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs:EditorBranchRebaseOptions": {
+          "aliases": [],
+          "documentation": "Options for `branch.rebase(options?)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchRebaseOptions",
+          "runtime": false,
+          "signature": "type EditorBranchRebaseOptions = Readonly<{\n  /** Compute the rebased outcome without mutating the branch. */\n  dryRun?: boolean;\n  /** Per-conflict deterministic choices keyed by `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  /** Conflict strategy: `'abort'` (default), `'branch'`, or `'parent'`. */\n  strategy?: EditorBranchConflictStrategy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorBranchRebaseResult": {
+          "aliases": [],
+          "documentation": "Outcome of `branch.rebase(options?)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorBranchRebaseResult",
+          "runtime": false,
+          "signature": "type EditorBranchRebaseResult<V extends Value = Value> = Readonly<{\n  base: EditorDocumentValue<V>;\n  change: DocumentChange;\n  document: EditorDocumentValue<V>;\n  status: 'rebased' | 'unchanged';\n}> | Readonly<{\n  base: EditorDocumentValue<V>;\n  branch: EditorDocumentValue<V>;\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  parent: EditorDocumentValue<V>;\n  status: 'conflict';\n}> | Readonly<{\n  message: string;\n  reason: EditorBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
         "platejs:EditorBreakExitOptions": {
           "aliases": [],
           "documentation": "",
@@ -5447,6 +5626,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:isEditorBranch": {
+          "aliases": [],
+          "documentation": "Runtime type guard identifying a document branch created via `editor.branch()`.",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "isEditorBranch",
+          "runtime": true,
+          "signature": "declare function isEditorBranch<TEditor extends EditorRuntimeCarrier>(value: TEditor): value is TEditor & EditorBranchControls<ValueOf<TEditor>>;\ndeclare function isEditorBranch(value: unknown): value is EditorBranch;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier"
+          ]
+        },
         "platejs:isUrl": {
           "aliases": [],
           "documentation": "Loosely validate whether a value is a URL string.",
@@ -5927,7 +6119,7 @@
           "kind": "type",
           "name": "MarksOf",
           "runtime": false,
-          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$1<TextProps<TextOf<N>>>>;",
+          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$2<TextProps<TextOf<N>>>>;",
           "source": null,
           "typeParameters": [
             "N"
@@ -8234,15 +8426,13 @@
           ]
         },
         "platejs:schema": {
-          "aliases": [
-            "schema$1"
-          ],
+          "aliases": [],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema$1: SchemaDefinitionApi",
+          "signature": "schema: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },
@@ -19763,6 +19953,185 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:EditorBranch": {
+          "aliases": [],
+          "documentation": "Copy-on-write document branch that preserves its source editor's exact plugin surface.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranch",
+          "runtime": false,
+          "signature": "type EditorBranch<TEditor extends EditorRuntimeCarrier = Editor> = ('root' extends keyof TEditor ? Omit<TEditor, 'root'> : TEditor) & EditorBranchControls<ValueOf<TEditor>>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/react:EditorBranchBlockedReason": {
+          "aliases": [],
+          "documentation": "Reason a branch `rebase()` or `merge()` was blocked before applying changes.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchBlockedReason",
+          "runtime": false,
+          "signature": "type EditorBranchBlockedReason = 'active-update' | 'destroyed' | 'invalid-target' | 'lineage-broken' | 'read-only' | 'refused' | 'schema-mismatch' | 'write-policy';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchCheckpoint": {
+          "aliases": [],
+          "documentation": "Opaque shallow copy-on-write checkpoint captured on an `EditorBranch`.",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorBranchCheckpoint",
+          "runtime": false,
+          "signature": "interface EditorBranchCheckpoint<V extends Value = Value> {\n  readonly [branchCheckpointBrand]: true;\n  readonly document: EditorDocumentValue<V>;\n  readonly selection: Selection;\n}",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/react:EditorBranchConflict": {
+          "aliases": [],
+          "documentation": "Deterministic localized conflict reported by `branch.rebase()` or `branch.merge()`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchConflict",
+          "runtime": false,
+          "signature": "type EditorBranchConflict = Readonly<{\n  baseValue?: unknown;\n  branchValue?: unknown;\n  /** Deterministic content-addressed conflict ID for `resolutions`. */\n  id: string;\n  kind: EditorBranchConflictKind;\n  parentValue?: unknown;\n  reason: string;\n  target: EditorBranchConflictTarget;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchConflictChoice": {
+          "aliases": [],
+          "documentation": "Per-conflict override choosing either the branch or parent side.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchConflictChoice",
+          "runtime": false,
+          "signature": "type EditorBranchConflictChoice = 'branch' | 'parent';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchConflictKind": {
+          "aliases": [],
+          "documentation": "Classification of one 3-way branch conflict.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchConflictKind",
+          "runtime": false,
+          "signature": "type EditorBranchConflictKind = 'property' | 'record' | 'root' | 'structure' | 'text-overlap';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchConflictStrategy": {
+          "aliases": [],
+          "documentation": "Merge or rebase conflict resolution strategy.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchConflictStrategy",
+          "runtime": false,
+          "signature": "type EditorBranchConflictStrategy = 'abort' | 'branch' | 'parent';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchConflictTarget": {
+          "aliases": [],
+          "documentation": "Exact target of a 3-way merge or rebase conflict.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchConflictTarget",
+          "runtime": false,
+          "signature": "type EditorBranchConflictTarget = Readonly<{\n  id: string;\n  kind: 'element';\n  property?: string;\n  root?: string;\n}> | Readonly<{\n  field?: string;\n  id: string;\n  kind: 'record';\n  set: string;\n}> | Readonly<{\n  kind: 'root';\n  root: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchControls": {
+          "aliases": [],
+          "documentation": "Branch control methods exposed directly on an `EditorBranch`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchControls",
+          "runtime": false,
+          "signature": "type EditorBranchControls<V extends Value = Value> = Readonly<{\n  /** Capture an O(1) shallow checkpoint of the branch's document, selection, and persistent causal stack. */\n  checkpoint: () => EditorBranchCheckpoint<V>;\n  /** Read the exact causal diff between this branch's current base and head. */\n  diff: () => EditorBranchDiff<V>;\n  /** Three-way merge this branch's causal changes into its parent (or `options.target`) atomically. */\n  merge: (options?: EditorBranchMergeOptions) => EditorBranchMergeResult<V>;\n  /** Three-way rebase this branch's causal changes onto the parent's latest head. */\n  rebase: (options?: EditorBranchRebaseOptions) => EditorBranchRebaseResult<V>;\n  /** Atomically restore this branch to an earlier checkpoint from this branch and rewind its causal stack. */\n  restore: (checkpoint: EditorBranchCheckpoint<V>) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/react:EditorBranchDiff": {
+          "aliases": [],
+          "documentation": "Exact causal diff between a branch's current base and head.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchDiff",
+          "runtime": false,
+          "signature": "type EditorBranchDiff<V extends Value = Value> = Readonly<{\n  base: EditorDocumentValue<V>;\n  change: DocumentChange;\n  changedRecordSets: readonly string[];\n  changedRoots: readonly string[];\n  empty: boolean;\n  head: EditorDocumentValue<V>;\n  /** True when the parent editor has committed changes since this branch's base. */\n  parentChanged: boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/react:EditorBranchMergeOptions": {
+          "aliases": [],
+          "documentation": "Options for `branch.merge(options?)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchMergeOptions",
+          "runtime": false,
+          "signature": "type EditorBranchMergeOptions = Readonly<{\n  /** Compute and verify the merge outcome via admission checks without mutating target or branch. */\n  dryRun?: boolean;\n  /** Per-conflict deterministic choices keyed by `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  /** Conflict strategy: `'abort'` (default), `'branch'`, or `'parent'`. */\n  strategy?: EditorBranchConflictStrategy;\n  /**\n   * Optional target editor or view sharing the branch's parent owner\n   * (for example an authored `propose` view). Defaults to the branch's source\n   * editor/view.\n   */\n  target?: EditorRuntimeCarrier;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchMergeResult": {
+          "aliases": [],
+          "documentation": "Outcome of `branch.merge(options?)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchMergeResult",
+          "runtime": false,
+          "signature": "type EditorBranchMergeResult<V extends Value = Value> = Readonly<{\n  change: DocumentChange;\n  document: EditorDocumentValue<V>;\n  fastForward: boolean;\n  status: 'merged';\n}> | Readonly<{\n  document: EditorDocumentValue<V>;\n  status: 'unchanged';\n}> | Readonly<{\n  base: EditorDocumentValue<V>;\n  branch: EditorDocumentValue<V>;\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  parent: EditorDocumentValue<V>;\n  status: 'conflict';\n}> | Readonly<{\n  message: string;\n  reason: EditorBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/react:EditorBranchOptions": {
+          "aliases": [],
+          "documentation": "Options for `editor.branch(options?)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchOptions",
+          "runtime": false,
+          "signature": "type EditorBranchOptions<V extends Value = Value> = Readonly<{\n  /**\n   * Optional starting document snapshot or checkpoint. Defaults to the source\n   * editor's current stored document (O(1) structural sharing). Passing an\n   * arbitrary external document creates a detached sandbox branch.\n   */\n  at?: EditorBranchCheckpoint<V> | EditorDocumentValue<ReadValue<V>> | EditorDocumentValue<V>;\n  /** Optional logical ID for the created branch editor. */\n  id?: string;\n  /** Optional initial selection inside the branch. Defaults to `null`. */\n  selection?: PersistedSelection;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/react:EditorBranchRebaseOptions": {
+          "aliases": [],
+          "documentation": "Options for `branch.rebase(options?)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchRebaseOptions",
+          "runtime": false,
+          "signature": "type EditorBranchRebaseOptions = Readonly<{\n  /** Compute the rebased outcome without mutating the branch. */\n  dryRun?: boolean;\n  /** Per-conflict deterministic choices keyed by `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  /** Conflict strategy: `'abort'` (default), `'branch'`, or `'parent'`. */\n  strategy?: EditorBranchConflictStrategy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorBranchRebaseResult": {
+          "aliases": [],
+          "documentation": "Outcome of `branch.rebase(options?)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorBranchRebaseResult",
+          "runtime": false,
+          "signature": "type EditorBranchRebaseResult<V extends Value = Value> = Readonly<{\n  base: EditorDocumentValue<V>;\n  change: DocumentChange;\n  document: EditorDocumentValue<V>;\n  status: 'rebased' | 'unchanged';\n}> | Readonly<{\n  base: EditorDocumentValue<V>;\n  branch: EditorDocumentValue<V>;\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  parent: EditorDocumentValue<V>;\n  status: 'conflict';\n}> | Readonly<{\n  message: string;\n  reason: EditorBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
         "platejs/react:EditorBreakExitOptions": {
           "aliases": [],
           "documentation": "",
@@ -23665,6 +24034,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:isEditorBranch": {
+          "aliases": [],
+          "documentation": "Runtime type guard identifying a document branch created via `editor.branch()`.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "isEditorBranch",
+          "runtime": true,
+          "signature": "declare function isEditorBranch<TEditor extends EditorRuntimeCarrier>(value: TEditor): value is TEditor & EditorBranchControls<ValueOf<TEditor>>;\ndeclare function isEditorBranch(value: unknown): value is EditorBranch;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier"
+          ]
+        },
         "platejs/react:isUrl": {
           "aliases": [],
           "documentation": "Loosely validate whether a value is a URL string.",
@@ -24200,7 +24582,7 @@
           "kind": "type",
           "name": "MarksOf",
           "runtime": false,
-          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$1<TextProps<TextOf<N>>>>;",
+          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$2<TextProps<TextOf<N>>>>;",
           "source": null,
           "typeParameters": [
             "N"
@@ -26923,15 +27305,13 @@
           ]
         },
         "platejs/react:schema": {
-          "aliases": [
-            "schema$1"
-          ],
+          "aliases": [],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema$1: SchemaDefinitionApi",
+          "signature": "schema: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },

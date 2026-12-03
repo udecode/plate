@@ -4,6 +4,7 @@ import {
   cloneEditorJsonValue,
   type CompiledEditorSchema,
   containsCompleteEditorSchema,
+  createBranchEditor,
   createDetachedEditorSchema,
   createDormantEditor,
   createEditor as createPliteEditor,
@@ -11,6 +12,7 @@ import {
   defineEditorSchema,
   type Editor as RuntimeEditor,
   EDITOR_DOCUMENT_FIELDS,
+  type EditorBranchFactoryInput,
   type EditorCoreStateView,
   type EditorDocumentValue,
   type EditorRecordIssue,
@@ -20,6 +22,7 @@ import {
   type RuntimePluginReference,
   type EditorLifecycleErrorSink,
   EditorSchemaValidationError,
+  getBranchDynamicPluginInputs,
   getCompiledEditorSchema,
   getCompiledEditorSchemaFromApi,
   getEditorAuthoredDocumentCapability,
@@ -38,9 +41,11 @@ import {
   readEditorOptions,
   readingCovered,
   readPersistedEnvelope,
+  registerEditorBranchFactory,
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
+  shareBranchDocumentStore,
   type SnapshotInput,
   type Value,
   withCompiledEditorSchemaCapabilityEntries,
@@ -75,7 +80,10 @@ import {
   clearPlateRuntimeCandidate,
   getPlateRuntimeOwner,
 } from '../../internal/plugin/plateRuntime';
-import { clearPluginStores } from '../../internal/plugin/pluginStore';
+import {
+  clearPluginStores,
+  copyPluginStores,
+} from '../../internal/plugin/pluginStore';
 import {
   collectPlatePluginSourceCandidates,
   createPlateModelPublication,
@@ -889,7 +897,7 @@ type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
 /** @internal */
 export const buildEditor = <TEditor extends Editor = Editor>(
   options: BuildEditorOptions<TEditor>,
-  dormant = false
+  dormant: boolean | 'branch' = false
 ): Editor => {
   const {
     clipboardFormatKey,
@@ -912,9 +920,11 @@ export const buildEditor = <TEditor extends Editor = Editor>(
     maxLength,
     readOnly,
   };
-  const editor = (dormant
-    ? createDormantEditor(runtimeOptions)
-    : createPliteEditor(runtimeOptions)) as unknown as Editor;
+  const editor = (dormant === 'branch'
+    ? createBranchEditor(runtimeOptions)
+    : dormant
+      ? createDormantEditor(runtimeOptions)
+      : createPliteEditor(runtimeOptions)) as unknown as Editor;
 
   setEditorPluginInputValidator(editor, assertNoPlatePluginInput);
 
@@ -960,6 +970,46 @@ export const buildEditor = <TEditor extends Editor = Editor>(
         schema
       );
     });
+
+    registerEditorBranchFactory(
+      editor,
+      (branchInput: EditorBranchFactoryInput) => {
+        const dynamicRuntimePlugins = getBranchDynamicPluginInputs(
+          branchInput.sourceOwner
+        ) as readonly RuntimePluginReference[];
+        const branchPlugins =
+          dynamicRuntimePlugins.length > 0
+            ? [...plugins, ...dynamicRuntimePlugins]
+            : plugins;
+        const branchEditor = buildEditor(
+          {
+            ...(clipboardFormatKey !== undefined ? { clipboardFormatKey } : {}),
+            ...(branchInput.id !== undefined ? { id: branchInput.id } : {}),
+            ...(branchInput.initialSelection !== undefined
+              ? { initialSelection: branchInput.initialSelection }
+              : {}),
+            initialValue: branchInput.initialValue,
+            ...(lifecycleErrorSink !== undefined ? { lifecycleErrorSink } : {}),
+            ...(maxLength !== undefined ? { maxLength } : {}),
+            plugins: branchPlugins,
+            readOnly: false,
+            ...(schema !== undefined ? { schema } : {}),
+            userId: editorUserId,
+          },
+          'branch'
+        );
+
+        copyPluginStores(branchInput.sourceOwner, branchEditor);
+        if (branchInput.trustedSharedSource) {
+          shareBranchDocumentStore(
+            branchInput.trustedSharedSource,
+            branchEditor
+          );
+        }
+
+        return branchEditor;
+      }
+    );
 
     return editor;
   } catch (error) {

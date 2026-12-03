@@ -1,0 +1,1495 @@
+import type {
+  EditorBranch,
+  EditorBranchCheckpoint,
+  EditorBranchConflictChoice,
+  EditorBranchConflictStrategy,
+  EditorBranchControls,
+  EditorBranchDiff,
+  EditorBranchMergeOptions,
+  EditorBranchMergeResult,
+  EditorBranchOptions,
+  EditorBranchRebaseOptions,
+  EditorBranchRebaseResult,
+} from '../interfaces/branch';
+import type {
+  AnyEditor as Editor,
+  EditorCommit,
+  EditorDocumentValue,
+  EditorLifecycleErrorSink,
+  PersistedSelection,
+  PluginInput,
+  PluginReference,
+  Selection,
+  Value,
+  ValueOf,
+} from '../interfaces/editor';
+import { getDefined } from '../internal/get-defined';
+import {
+  configureAuthoredView,
+  hasAuthoredRuntime,
+  isAuthoredPreview,
+  resolveAuthoredAuthor,
+} from './authored-runtime';
+import { computeThreeWayBranchMerge } from './branch-merge';
+import {
+  bindV4DocumentChange,
+  createV4DocumentChange,
+  DocumentChange,
+  getInternalDocumentChangeEntries,
+  getInternalDocumentChangeRecords,
+  getV4RecordSteps,
+  getV4Steps,
+} from './change/document-change';
+import { jsonEqual } from './change/json';
+import { extractV4Between } from './change/v4/extract';
+import { gridSchemaSpecOf } from './change/v4/grid';
+import {
+  collectAllValueElementIds,
+  remintIntroducedV4Steps,
+} from './change/v4/ids';
+import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
+import { isDocumentView } from './document-view-read';
+import { getEditorLifetime } from './editor-lifetime';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntime,
+  getEditorRuntimeOwner,
+  hasEditorRuntime,
+} from './editor-runtime';
+import { getEditorLifecycleErrorSink } from './lifecycle-error';
+import {
+  type BranchCommitNode,
+  type BranchPublishCapture,
+  branchInternalSync,
+  type EditorOwnerStore,
+  getOwnerStore,
+  peekOwnerStore,
+  pruneBranchRefs,
+  setBranchAuthor,
+} from './owner-store';
+import { getPluginCompartmentOwner } from './plugin-compartment';
+import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
+import {
+  getEditorDocumentValue,
+  hasOpenDraft,
+  subscribeCommit,
+} from './public-state';
+import {
+  getRecordIds,
+  getRecordSetVersion,
+  getValueRecords,
+  hasValueRecords,
+  readRecord,
+} from './record-store';
+import { EditorRefusalError } from './refusal';
+import { schemaSetValuedResolver } from './schema-compiler';
+import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
+import { getLiveSelection } from './state-view';
+import type { SpeculativeUpdate } from './update-policy';
+import { isProposeOnlyEditor } from './view-presentation';
+
+type LocalBranchCommitNode = Readonly<{
+  change: DocumentChange;
+  prev: LocalBranchCommitNode | null;
+}>;
+
+type CheckpointRecord = Readonly<{
+  baseEpoch: number;
+  branch: object;
+  document: EditorDocumentValue;
+  localHead: LocalBranchCommitNode | null;
+  selection: Selection;
+}>;
+
+export type EditorBranchFactoryInput = Readonly<{
+  initialSelection?: PersistedSelection;
+  initialValue: EditorDocumentValue;
+  id?: string;
+  sourceOwner: Editor;
+  trustedSharedSource?: Editor;
+}>;
+
+export type EditorBranchFactory = (input: EditorBranchFactoryInput) => Editor;
+
+type DefaultBranchEditorCreator = (
+  input: Readonly<{
+    id?: string;
+    initialSelection?: PersistedSelection;
+    initialValue: EditorDocumentValue;
+    lifecycleErrorSink?: EditorLifecycleErrorSink;
+    maxLength?: number;
+    plugins?: readonly PluginInput[];
+    trustedSharedSource?: Editor;
+  }>
+) => Editor;
+
+const BRANCH_CHECKPOINTS = new WeakMap<object, CheckpointRecord>();
+const BRANCH_MARKERS = new WeakSet<object>();
+const CUSTOM_BRANCH_FACTORIES = new WeakMap<Editor, EditorBranchFactory>();
+let defaultBranchEditorCreator: DefaultBranchEditorCreator | null = null;
+let branchIdCounter = 0;
+
+/** @internal */
+export const setDefaultBranchEditorCreator = (
+  creator: DefaultBranchEditorCreator
+): void => {
+  defaultBranchEditorCreator = creator;
+};
+
+/**
+ * Register a first-party branch editor factory (used by `platejs` to clone
+ * compiled Plate plugins, `userId`, and `PLUGIN_STORES`).
+ *
+ * @internal
+ */
+export const registerEditorBranchFactory = (
+  editor: EditorRuntimeCarrier,
+  factory: EditorBranchFactory
+): void => {
+  CUSTOM_BRANCH_FACTORIES.set(getEditorRuntimeOwner(editor), factory);
+};
+
+/**
+ * Share the immutable persistent tree and record stores from `source` into `target`
+ * when `target` was freshly created from `source`'s current document snapshot.
+ *
+ * @internal
+ */
+export const shareBranchDocumentStore = (
+  source: EditorRuntimeCarrier,
+  target: EditorRuntimeCarrier
+): void => {
+  const sourceStore = getOwnerStore(getEditorRuntimeOwner(source));
+  const targetStore = getOwnerStore(getEditorRuntimeOwner(target));
+
+  if (sourceStore.roots) targetStore.roots = sourceStore.roots;
+  if (sourceStore.children) targetStore.children = sourceStore.children;
+  targetStore.records = sourceStore.records;
+};
+
+const resolveLiveBranchPlugins = (
+  parentOwner: Editor,
+  inputs: readonly PluginInput[] | undefined
+): readonly PluginInput[] | undefined => {
+  if (!inputs || inputs.length === 0) return inputs;
+
+  const liveCompartments = new Map<object, PluginReference>();
+
+  for (const record of getPluginRegistry(parentOwner).plugins.values()) {
+    const owner = getPluginCompartmentOwner(record.descriptor);
+
+    if (owner) liveCompartments.set(owner, record.descriptor);
+  }
+
+  if (liveCompartments.size === 0) return inputs;
+
+  const rewrite = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(rewrite);
+    if (item && typeof item === 'object') {
+      const owner = getPluginCompartmentOwner(item as PluginReference);
+
+      if (owner && liveCompartments.has(owner)) {
+        return liveCompartments.get(owner);
+      }
+    }
+
+    return item;
+  };
+
+  return inputs.map((item) => rewrite(item) as PluginInput);
+};
+
+/**
+ * Read runtime plugin inputs registered on `source` via `editor.install(...)`,
+ * with live `PluginCompartment` descriptors resolved.
+ *
+ * @internal
+ */
+export const getBranchDynamicPluginInputs = (
+  source: EditorRuntimeCarrier
+): readonly PluginInput[] => {
+  const owner = getEditorRuntimeOwner(source);
+
+  return (
+    resolveLiveBranchPlugins(owner, getOwnerStore(owner).branchPluginInputs) ??
+    []
+  );
+};
+
+/** Runtime type guard identifying a document branch created via `editor.branch()`. */
+export function isEditorBranch<TEditor extends EditorRuntimeCarrier>(
+  value: TEditor
+): value is TEditor & EditorBranchControls<ValueOf<TEditor>>;
+export function isEditorBranch(value: unknown): value is EditorBranch;
+export function isEditorBranch(value: unknown): boolean {
+  return (
+    typeof value === 'object' && value !== null && BRANCH_MARKERS.has(value)
+  );
+}
+
+const registerParentBranchRef = (
+  parentStore: EditorOwnerStore,
+  branchObj: object
+): Readonly<{ ref: WeakRef<object>; startNode: BranchCommitNode }> => {
+  let refs = parentStore.branchRefs;
+
+  if (!refs) {
+    refs = new Set();
+    parentStore.branchRefs = refs;
+  }
+
+  const ref = new WeakRef(branchObj);
+
+  refs.add(ref);
+
+  if (!parentStore.branchTail) {
+    parentStore.branchTail = {
+      change: DocumentChange.empty,
+      next: null,
+      replaced: false,
+      schemaChanged: false,
+      version: parentStore.snapshotVersion,
+    };
+  }
+
+  return { ref, startNode: parentStore.branchTail };
+};
+
+const unregisterParentBranchRef = (
+  parentStore: EditorOwnerStore | undefined,
+  ref: WeakRef<object> | null
+): void => {
+  if (!parentStore || !ref) return;
+  parentStore.branchRefs?.delete(ref);
+  pruneBranchRefs(parentStore);
+};
+
+const ALLOWED_BRANCH_OPTIONS = new Set(['at', 'id', 'selection']);
+const ALLOWED_REBASE_OPTIONS = new Set(['dryRun', 'resolutions', 'strategy']);
+const ALLOWED_MERGE_OPTIONS = new Set([
+  'dryRun',
+  'resolutions',
+  'strategy',
+  'target',
+]);
+
+const assertClosedOptions = (
+  options: unknown,
+  allowed: ReadonlySet<string>,
+  label: string
+): void => {
+  if (options === undefined) return;
+  if (
+    typeof options !== 'object' ||
+    options === null ||
+    Array.isArray(options)
+  ) {
+    throw new TypeError(`${label} options must be a plain object.`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.has(key)) {
+      throw new TypeError(`Unknown ${label} option "${key}".`);
+    }
+  }
+};
+
+const readStrategy = (strategy: unknown): EditorBranchConflictStrategy => {
+  if (strategy === undefined) return 'abort';
+  if (strategy === 'abort' || strategy === 'branch' || strategy === 'parent') {
+    return strategy;
+  }
+
+  throw new TypeError(
+    `Invalid branch conflict strategy "${typeof strategy === 'string' ? strategy : JSON.stringify(strategy)}". Expected "abort", "branch", or "parent".`
+  );
+};
+
+const readResolutions = (
+  resolutions: unknown
+): Readonly<Record<string, EditorBranchConflictChoice>> | undefined => {
+  if (resolutions === undefined) return undefined;
+  if (
+    typeof resolutions !== 'object' ||
+    resolutions === null ||
+    Array.isArray(resolutions)
+  ) {
+    throw new TypeError('Branch conflict resolutions must be a plain object.');
+  }
+
+  const out: Record<string, EditorBranchConflictChoice> = {};
+
+  for (const [id, choice] of Object.entries(resolutions)) {
+    if (choice !== 'branch' && choice !== 'parent') {
+      throw new TypeError(
+        `Invalid branch resolution choice "${String(choice)}" for conflict "${id}".`
+      );
+    }
+    out[id] = choice;
+  }
+
+  return out;
+};
+
+const collectLocalChanges = (
+  head: LocalBranchCommitNode | null
+): DocumentChange[] => {
+  const reversed: DocumentChange[] = [];
+  let cursor = head;
+
+  while (cursor !== null) {
+    reversed.push(cursor.change);
+    cursor = cursor.prev;
+  }
+
+  reversed.reverse();
+
+  return reversed;
+};
+
+const composeLocalChanges = (
+  changes: readonly DocumentChange[],
+  base: EditorDocumentValue
+): DocumentChange => {
+  if (changes.length === 0) return DocumentChange.empty;
+  if (changes.length === 1) return getDefined(changes[0]);
+
+  let composed = getDefined(changes[0]);
+
+  for (let i = 1; i < changes.length; i += 1) {
+    composed = composed.compose(getDefined(changes[i]), base);
+  }
+
+  return composed;
+};
+
+const readParentLineageSince = (
+  startNode: BranchCommitNode | null
+): Readonly<{
+  changes: DocumentChange[];
+  replaced: boolean;
+  schemaChanged: boolean;
+  tail: BranchCommitNode | null;
+}> => {
+  if (!startNode) {
+    return { changes: [], replaced: false, schemaChanged: false, tail: null };
+  }
+
+  const changes: DocumentChange[] = [];
+  let replaced = false;
+  let schemaChanged = false;
+  let cursor: BranchCommitNode | null = startNode;
+
+  while (cursor.next !== null) {
+    cursor = cursor.next;
+    if (cursor.schemaChanged) schemaChanged = true;
+    if (cursor.replaced) replaced = true;
+    if (!cursor.change.empty) changes.push(cursor.change);
+  }
+
+  return { changes, replaced, schemaChanged, tail: cursor };
+};
+
+const remintChangeForTarget = (
+  target: Editor,
+  parentOwner: Editor,
+  targetHead: EditorDocumentValue,
+  change: DocumentChange,
+  viewAuthor: string | undefined,
+  dryRun = false
+): DocumentChange => {
+  if (change.empty) return change;
+
+  const isSyncBound = isBoundToSharedRoom(parentOwner);
+  const compiled = getCompiledEditorSchema(parentOwner);
+  const isSetValued = schemaSetValuedResolver(compiled);
+  const steps =
+    getV4Steps(change) ??
+    extractV4Between(targetHead, change.apply(targetHead), { isSetValued });
+
+  if (steps.length === 0) return change;
+
+  const occupiedIds = collectAllValueElementIds(targetHead);
+  const effectiveAuthor = resolveAuthoredAuthor(target) ?? viewAuthor;
+  const actorMint =
+    effectiveAuthor !== undefined
+      ? readSyncActorElementMint(parentOwner, effectiveAuthor)
+      : null;
+  let dryCounter = 0;
+  const nextId = dryRun
+    ? () => {
+        dryCounter += 1;
+
+        return `${actorMint?.scope ?? compiled.elementIdMint.scope}.dry.${dryCounter}`;
+      }
+    : actorMint
+      ? () => actorMint.next()
+      : () => compiled.elementIdMint.next();
+
+  const { idMap, steps: remintedSteps } = remintIntroducedV4Steps(
+    steps,
+    occupiedIds,
+    nextId,
+    { before: targetHead, forceAll: isSyncBound }
+  );
+
+  if (idMap.size === 0) return change;
+
+  const immutableOps = getInternalDocumentChangeRecords(change);
+  const recordSteps = getV4RecordSteps(change);
+  const allSteps = [...remintedSteps];
+
+  for (const rs of recordSteps) {
+    if (!allSteps.includes(rs)) allSteps.push(rs);
+  }
+
+  return bindV4DocumentChange(
+    createV4DocumentChange(allSteps, {
+      ...(immutableOps.size > 0 ? { records: immutableOps } : {}),
+    }),
+    targetHead
+  );
+};
+
+export type CreateBranchContext = Readonly<{
+  /** Optional frozen document snapshot when invoked on a `document` view. */
+  documentViewSnapshot?: EditorDocumentValue;
+  /** Optional view author inherited from the source view. */
+  viewAuthor?: string;
+}>;
+
+const withExplicitRecords = <V extends Value>(
+  doc: EditorDocumentValue<V>
+): EditorDocumentValue<V> =>
+  hasValueRecords(doc) ? doc : { ...doc, records: {} };
+
+/**
+ * Create an isolated copy-on-write document branch from `sourceEditor` (or a view).
+ *
+ * @internal
+ */
+export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
+  sourceEditor: TEditor,
+  options?: EditorBranchOptions<ValueOf<TEditor>> | EditorBranchOptions,
+  context: CreateBranchContext = {}
+): EditorBranch<TEditor> => {
+  assertClosedOptions(options, ALLOWED_BRANCH_OPTIONS, 'editor.branch()');
+
+  const sourceAsEditor: Editor = sourceEditor as unknown as Editor;
+  const parentOwner = getEditorRuntimeOwner(sourceAsEditor);
+
+  if (getEditorLifetime(parentOwner) === 'destroyed') {
+    throw new Error('Cannot create a document branch from a destroyed editor.');
+  }
+  if (hasOpenDraft(parentOwner)) {
+    throw new Error(
+      'Cannot create a document branch during an active editor update.'
+    );
+  }
+
+  const parentStore = getOwnerStore(parentOwner);
+  const isFromDocumentView =
+    context.documentViewSnapshot !== undefined ||
+    isDocumentView(sourceAsEditor);
+  const confinementRequired = isProposeOnlyEditor(sourceAsEditor);
+
+  let initialDocument: EditorDocumentValue;
+  let detached = isFromDocumentView;
+  let trustedSharedSource: Editor | undefined;
+
+  if (options?.at !== undefined) {
+    const cpRecord = BRANCH_CHECKPOINTS.get(options.at);
+
+    initialDocument = cpRecord
+      ? cpRecord.document
+      : (options.at as EditorDocumentValue);
+    sourceAsEditor.read.schema.assertDocument(initialDocument);
+    detached = true;
+  } else if (context.documentViewSnapshot !== undefined) {
+    initialDocument = context.documentViewSnapshot;
+    detached = true;
+  } else {
+    initialDocument = getEditorDocumentValue(parentOwner);
+    trustedSharedSource = parentOwner;
+  }
+
+  const branchId =
+    options?.id ?? `${parentOwner.id}:branch:${(branchIdCounter += 1)}`;
+  const customFactory = CUSTOM_BRANCH_FACTORIES.get(parentOwner);
+
+  let branchEditor: Editor;
+
+  if (customFactory) {
+    branchEditor = customFactory({
+      id: branchId,
+      initialSelection: options?.selection,
+      initialValue: initialDocument,
+      sourceOwner: parentOwner,
+      trustedSharedSource,
+    });
+  } else {
+    if (!defaultBranchEditorCreator) {
+      throw new Error('Default branch editor creator has not been registered.');
+    }
+    branchEditor = defaultBranchEditorCreator({
+      id: branchId,
+      initialSelection: options?.selection,
+      initialValue: initialDocument,
+      lifecycleErrorSink: getEditorLifecycleErrorSink(parentOwner),
+      maxLength: parentStore.maxLength,
+      plugins: resolveLiveBranchPlugins(
+        parentOwner,
+        parentStore.branchPluginInputs
+      ),
+      trustedSharedSource,
+    });
+  }
+
+  const branchAuthor =
+    context.viewAuthor ?? resolveAuthoredAuthor(sourceAsEditor) ?? undefined;
+
+  if (hasAuthoredRuntime(branchEditor)) {
+    setBranchAuthor(branchEditor, branchAuthor ?? branchEditor.id);
+    configureAuthoredView(branchEditor, { intent: 'edit' });
+  } else if (branchAuthor !== undefined) {
+    setBranchAuthor(branchEditor, branchAuthor);
+  }
+
+  const branchStore = getOwnerStore(branchEditor);
+  let base: EditorDocumentValue = getEditorDocumentValue(branchEditor);
+  let baseEpoch = 0;
+  let localHead: LocalBranchCommitNode | null = null;
+  let expectedSyncCommit: EditorCommit | null = null;
+  let capturingReentrantBranchWrites = false;
+  let reentrantDuringMerge: DocumentChange[] = [];
+  let destroyed = false;
+
+  const withLocalMeta = (
+    doc: EditorDocumentValue,
+    metaSource: EditorDocumentValue
+  ): EditorDocumentValue => {
+    if (metaSource.meta !== undefined) {
+      return { ...doc, meta: metaSource.meta };
+    }
+    if (doc.meta === undefined) return doc;
+
+    const { meta: _ignored, ...rest } = doc;
+
+    return rest;
+  };
+
+  const parentReg = !detached
+    ? registerParentBranchRef(parentStore, branchEditor)
+    : null;
+  let baseCommitNode: BranchCommitNode | null = parentReg?.startNode ?? null;
+  let parentRef: WeakRef<object> | null = parentReg?.ref ?? null;
+
+  const stopBranchSub = subscribeCommit(branchEditor, (commit) => {
+    if (expectedSyncCommit !== null && commit === expectedSyncCommit) {
+      expectedSyncCommit = null;
+
+      return;
+    }
+    if (commit.changes.empty) return;
+    if (capturingReentrantBranchWrites) {
+      reentrantDuringMerge.push(commit.changes);
+
+      return;
+    }
+    localHead = Object.freeze({
+      change: commit.changes,
+      prev: localHead,
+    });
+  });
+
+  const assertBranchAlive = () => {
+    if (destroyed || getEditorLifetime(branchEditor) === 'destroyed') {
+      throw new Error('Cannot operate on a destroyed document branch.');
+    }
+  };
+
+  const syncBranchDocument = (
+    currentDoc: EditorDocumentValue,
+    targetDoc: EditorDocumentValue,
+    selection?: Selection,
+    preserveLocalMeta = false,
+    onSyncPublished?: (syncedDoc: EditorDocumentValue) => void
+  ): EditorDocumentValue => {
+    const nextDoc: EditorDocumentValue = preserveLocalMeta
+      ? withLocalMeta(withExplicitRecords(targetDoc), currentDoc)
+      : withExplicitRecords(targetDoc);
+    const needsReplace = !jsonEqual(currentDoc, nextDoc);
+    const currentRecords = getValueRecords(currentDoc);
+    const targetRecords = getValueRecords(targetDoc);
+    const droppedRecords: Array<readonly [string, string]> = [];
+
+    for (const set of Object.keys(currentRecords)) {
+      if (set === V4_RECORD_META_SET || set === V4_REGISTER_SET) continue;
+
+      const targetVersion = getRecordSetVersion(targetRecords, set);
+
+      for (const id of getRecordIds(currentRecords, set)) {
+        if (readRecord(targetVersion, id) === undefined) {
+          droppedRecords.push([set, id]);
+        }
+      }
+    }
+
+    if (
+      !needsReplace &&
+      droppedRecords.length === 0 &&
+      selection === undefined
+    ) {
+      onSyncPublished?.(nextDoc);
+
+      return nextDoc;
+    }
+
+    const previousBranchCapture = branchStore.branchPublishCapture;
+    let capturedSync = false;
+
+    branchStore.branchPublishCapture = (capture) => {
+      if (!capturedSync) {
+        capturedSync = true;
+        expectedSyncCommit = capture.commit;
+        onSyncPublished?.(capture.document);
+      }
+      previousBranchCapture?.(capture);
+    };
+
+    try {
+      getEditorRuntime(branchEditor).update(
+        (tx) => {
+          tx.annotations.set(branchInternalSync, true);
+          if (needsReplace) {
+            tx.value.replace(nextDoc);
+          }
+          for (const [set, id] of droppedRecords) {
+            tx.records.drop(set, id);
+          }
+          if (selection !== undefined) {
+            tx.selection.set(selection);
+          }
+        },
+        { skipCorrections: true, tags: ['history-isolate'] }
+      );
+    } finally {
+      branchStore.branchPublishCapture = previousBranchCapture;
+      if (!capturedSync) expectedSyncCommit = null;
+    }
+
+    if (!capturedSync) {
+      throw new Error(
+        'Document branch internal sync was refused before publication.'
+      );
+    }
+
+    return nextDoc;
+  };
+
+  const originalDestroy = branchEditor.destroy;
+
+  const controls: EditorBranchControls = {
+    checkpoint: () => {
+      assertBranchAlive();
+      const doc = getEditorDocumentValue(branchEditor);
+      const selection = getLiveSelection(branchEditor);
+      const handle = Object.freeze({
+        document: doc,
+        selection,
+      }) as EditorBranchCheckpoint;
+
+      BRANCH_CHECKPOINTS.set(handle, {
+        baseEpoch,
+        branch: branchEditor,
+        document: doc,
+        localHead,
+        selection,
+      });
+
+      return handle;
+    },
+
+    diff: (): EditorBranchDiff => {
+      assertBranchAlive();
+      const head = getEditorDocumentValue(branchEditor);
+      const localChanges = collectLocalChanges(localHead);
+      const composed = composeLocalChanges(localChanges, base);
+
+      const changedRoots = new Set<string>();
+
+      for (const [root] of getInternalDocumentChangeEntries(composed)) {
+        changedRoots.add(root);
+      }
+      for (const root of composed.createRoots) changedRoots.add(root);
+      for (const root of composed.deleteRoots) changedRoots.add(root);
+
+      const changedRecordSets = new Set<string>();
+
+      for (const [set] of getInternalDocumentChangeRecords(composed)) {
+        if (set !== V4_RECORD_META_SET) changedRecordSets.add(set);
+      }
+      for (const step of getV4RecordSteps(composed)) {
+        if (step.recordSet !== V4_RECORD_META_SET) {
+          changedRecordSets.add(step.recordSet);
+        }
+      }
+
+      let parentChanged = false;
+
+      if (getEditorLifetime(parentOwner) !== 'destroyed') {
+        if (detached) {
+          const currentParentDoc = getEditorDocumentValue(parentOwner);
+
+          parentChanged = !jsonEqual(
+            withLocalMeta(base, currentParentDoc),
+            currentParentDoc
+          );
+        } else {
+          const lineage = readParentLineageSince(baseCommitNode);
+
+          parentChanged =
+            lineage.changes.length > 0 ||
+            lineage.replaced ||
+            lineage.schemaChanged;
+        }
+      }
+
+      const alignedBase = withLocalMeta(base, head);
+
+      return Object.freeze({
+        base: alignedBase,
+        change: composed,
+        changedRecordSets: Object.freeze([...changedRecordSets].sort()),
+        changedRoots: Object.freeze([...changedRoots].sort()),
+        empty: composed.empty,
+        head,
+        parentChanged,
+      });
+    },
+
+    restore: (checkpoint: EditorBranchCheckpoint) => {
+      assertBranchAlive();
+      if (hasOpenDraft(branchEditor)) {
+        throw new Error(
+          'Cannot restore a document branch checkpoint during an active update.'
+        );
+      }
+
+      const record =
+        typeof checkpoint === 'object' && checkpoint !== null
+          ? BRANCH_CHECKPOINTS.get(checkpoint)
+          : undefined;
+
+      if (!record || record.branch !== branchEditor) {
+        throw new Error(
+          'Invalid checkpoint: checkpoint does not belong to this document branch.'
+        );
+      }
+      if (record.baseEpoch !== baseEpoch) {
+        throw new Error(
+          'Stale checkpoint: branch base changed after rebase or merge.'
+        );
+      }
+
+      const currentDoc = getEditorDocumentValue(branchEditor);
+      const { localHead: restoredHead } = record;
+
+      syncBranchDocument(
+        currentDoc,
+        record.document,
+        record.selection,
+        false,
+        () => {
+          localHead = restoredHead;
+        }
+      );
+    },
+
+    rebase: (
+      rebaseOptions?: EditorBranchRebaseOptions
+    ): EditorBranchRebaseResult => {
+      assertBranchAlive();
+      assertClosedOptions(
+        rebaseOptions,
+        ALLOWED_REBASE_OPTIONS,
+        'branch.rebase()'
+      );
+
+      const strategy = readStrategy(rebaseOptions?.strategy);
+      const resolutions = readResolutions(rebaseOptions?.resolutions);
+      const dryRun = rebaseOptions?.dryRun === true;
+
+      if (getEditorLifetime(parentOwner) === 'destroyed') {
+        return Object.freeze({
+          message: 'Cannot rebase because the parent editor was destroyed.',
+          reason: 'destroyed',
+          status: 'blocked',
+        });
+      }
+      if (hasOpenDraft(branchEditor) || hasOpenDraft(parentOwner)) {
+        return Object.freeze({
+          message: 'Cannot rebase during an active editor update.',
+          reason: 'active-update',
+          status: 'blocked',
+        });
+      }
+
+      if (
+        !jsonEqual(
+          branchEditor.read.schema.identity(),
+          parentOwner.read.schema.identity()
+        )
+      ) {
+        return Object.freeze({
+          message: 'Cannot rebase because branch and parent schemas differ.',
+          reason: 'schema-mismatch',
+          status: 'blocked',
+        });
+      }
+
+      const parentHead = getEditorDocumentValue(parentOwner);
+      const branchHead = getEditorDocumentValue(branchEditor);
+      const localChanges = collectLocalChanges(localHead);
+
+      if (detached) {
+        if (!jsonEqual(base, parentHead)) {
+          return Object.freeze({
+            message:
+              'Cannot rebase a detached branch onto a diverged parent document.',
+            reason: 'lineage-broken',
+            status: 'blocked',
+          });
+        }
+        const composed = composeLocalChanges(localChanges, base);
+
+        return Object.freeze({
+          base: parentHead,
+          change: composed,
+          document: branchHead,
+          status: 'unchanged',
+        });
+      }
+
+      const lineage = readParentLineageSince(baseCommitNode);
+
+      if (lineage.schemaChanged) {
+        return Object.freeze({
+          message:
+            'Cannot rebase because the parent editor reconfigured its schema since this branch forked.',
+          reason: 'schema-mismatch',
+          status: 'blocked',
+        });
+      }
+      if (lineage.replaced) {
+        return Object.freeze({
+          message:
+            'Cannot rebase because the parent document was replaced since this branch forked.',
+          reason: 'lineage-broken',
+          status: 'blocked',
+        });
+      }
+
+      if (lineage.changes.length === 0) {
+        const composed = composeLocalChanges(localChanges, base);
+
+        return Object.freeze({
+          base: parentHead,
+          change: composed,
+          document: branchHead,
+          status: 'unchanged',
+        });
+      }
+
+      if (localChanges.length === 0) {
+        const alignedParent = withLocalMeta(parentHead, branchHead);
+
+        if (!dryRun) {
+          syncBranchDocument(branchHead, parentHead, undefined, true, () => {
+            base = alignedParent;
+            baseCommitNode = lineage.tail;
+            baseEpoch += 1;
+            localHead = null;
+          });
+        }
+
+        return Object.freeze({
+          base: alignedParent,
+          change: DocumentChange.empty,
+          document: alignedParent,
+          status: 'rebased',
+        });
+      }
+
+      const compiled = getCompiledEditorSchema(branchEditor);
+      const mergeOut = computeThreeWayBranchMerge({
+        base,
+        branchChanges: localChanges,
+        branchHead,
+        gridSpec: gridSchemaSpecOf(compiled),
+        isSetValued: schemaSetValuedResolver(compiled),
+        parentChanges: lineage.changes,
+        parentHead,
+        resolutions,
+        schema: compiled,
+        strategy,
+        validateDocument: (doc) => {
+          branchEditor.read.schema.assertDocument(doc);
+        },
+      });
+
+      if (mergeOut.kind === 'conflict') {
+        return Object.freeze({
+          base,
+          branch: branchHead,
+          conflicts: mergeOut.conflicts,
+          parent: parentHead,
+          status: 'conflict',
+        });
+      }
+
+      const rebasedChange =
+        mergeOut.kind === 'merged' ? mergeOut.change : DocumentChange.empty;
+      const rebasedDoc =
+        mergeOut.kind === 'merged' ? mergeOut.document : parentHead;
+      const alignedParent = withLocalMeta(parentHead, branchHead);
+      const alignedRebased = withLocalMeta(rebasedDoc, branchHead);
+
+      if (!dryRun) {
+        syncBranchDocument(branchHead, rebasedDoc, undefined, true, () => {
+          base = alignedParent;
+          baseCommitNode = lineage.tail;
+          baseEpoch += 1;
+          localHead = rebasedChange.empty
+            ? null
+            : Object.freeze({ change: rebasedChange, prev: null });
+        });
+      }
+
+      return Object.freeze({
+        base: alignedParent,
+        change: rebasedChange,
+        document: alignedRebased,
+        status: 'rebased',
+      });
+    },
+
+    merge: (
+      mergeOptions?: EditorBranchMergeOptions
+    ): EditorBranchMergeResult => {
+      assertBranchAlive();
+      assertClosedOptions(
+        mergeOptions,
+        ALLOWED_MERGE_OPTIONS,
+        'branch.merge()'
+      );
+
+      const strategy = readStrategy(mergeOptions?.strategy);
+      const resolutions = readResolutions(mergeOptions?.resolutions);
+      const dryRun = mergeOptions?.dryRun === true;
+      const rawTarget: Editor = (mergeOptions?.target ??
+        sourceAsEditor) as Editor;
+
+      if (!hasEditorRuntime(rawTarget)) {
+        return Object.freeze({
+          message: 'Merge target is not a valid editor or editor view.',
+          reason: 'invalid-target',
+          status: 'blocked',
+        });
+      }
+
+      const targetOwner = getEditorRuntimeOwner(rawTarget);
+
+      if (targetOwner !== parentOwner) {
+        return Object.freeze({
+          message:
+            'Merge target must be the branch parent editor or a view of the same parent editor.',
+          reason: 'invalid-target',
+          status: 'blocked',
+        });
+      }
+
+      if (getEditorLifetime(parentOwner) === 'destroyed') {
+        return Object.freeze({
+          message: 'Cannot merge because the parent editor was destroyed.',
+          reason: 'destroyed',
+          status: 'blocked',
+        });
+      }
+
+      if (confinementRequired && !isProposeOnlyEditor(rawTarget)) {
+        return Object.freeze({
+          message:
+            'A branch created from a propose-only view can merge only into a propose-only view.',
+          reason: 'write-policy',
+          status: 'blocked',
+        });
+      }
+
+      if (hasOpenDraft(branchEditor) || hasOpenDraft(parentOwner)) {
+        return Object.freeze({
+          message: 'Cannot merge during an active editor update.',
+          reason: 'active-update',
+          status: 'blocked',
+        });
+      }
+
+      if (isFromDocumentView) {
+        return Object.freeze({
+          message:
+            'A branch created from a read-only document view cannot merge into the live editor.',
+          reason: 'read-only',
+          status: 'blocked',
+        });
+      }
+
+      if (isDocumentView(rawTarget) || rawTarget.read.view.isReadOnly()) {
+        return Object.freeze({
+          message: 'Cannot merge into a read-only editor or document view.',
+          reason: 'read-only',
+          status: 'blocked',
+        });
+      }
+      if (isAuthoredPreview(rawTarget)) {
+        return Object.freeze({
+          message: 'Cannot merge into an authored preview view.',
+          reason: 'write-policy',
+          status: 'blocked',
+        });
+      }
+
+      if (
+        !jsonEqual(
+          branchEditor.read.schema.identity(),
+          rawTarget.read.schema.identity()
+        )
+      ) {
+        return Object.freeze({
+          message: 'Cannot merge because branch and target schemas differ.',
+          reason: 'schema-mismatch',
+          status: 'blocked',
+        });
+      }
+
+      const targetHead = getEditorDocumentValue(parentOwner);
+      const branchHead = getEditorDocumentValue(branchEditor);
+      const localChanges = collectLocalChanges(localHead);
+
+      if (localChanges.length === 0) {
+        return Object.freeze({
+          document: targetHead,
+          status: 'unchanged',
+        });
+      }
+
+      let parentChanges: readonly DocumentChange[] = [];
+      let lineageTail: BranchCommitNode | null = baseCommitNode;
+
+      if (detached) {
+        if (!jsonEqual(withLocalMeta(base, targetHead), targetHead)) {
+          return Object.freeze({
+            message:
+              'Cannot merge a detached branch onto a diverged parent document.',
+            reason: 'lineage-broken',
+            status: 'blocked',
+          });
+        }
+      } else {
+        const lineage = readParentLineageSince(baseCommitNode);
+
+        if (lineage.schemaChanged) {
+          return Object.freeze({
+            message:
+              'Cannot merge because the parent editor reconfigured its schema since this branch forked.',
+            reason: 'schema-mismatch',
+            status: 'blocked',
+          });
+        }
+        if (lineage.replaced) {
+          return Object.freeze({
+            message:
+              'Cannot merge because the parent document was replaced since this branch forked.',
+            reason: 'lineage-broken',
+            status: 'blocked',
+          });
+        }
+        parentChanges = lineage.changes;
+        lineageTail = lineage.tail;
+      }
+
+      const compiled = getCompiledEditorSchema(parentOwner);
+      const mergeOut = computeThreeWayBranchMerge({
+        base,
+        branchChanges: localChanges,
+        branchHead,
+        gridSpec: gridSchemaSpecOf(compiled),
+        isSetValued: schemaSetValuedResolver(compiled),
+        parentChanges,
+        parentHead: targetHead,
+        resolutions,
+        schema: compiled,
+        strategy,
+        validateDocument: (doc) => {
+          rawTarget.read.schema.assertDocument(doc);
+        },
+      });
+
+      if (mergeOut.kind === 'unchanged') {
+        if (!dryRun) {
+          const alignedTarget = withLocalMeta(targetHead, branchHead);
+
+          if (parentRef === null) {
+            const reg = registerParentBranchRef(parentStore, branchEditor);
+
+            parentRef = reg.ref;
+            lineageTail = reg.startNode;
+          }
+          syncBranchDocument(branchHead, targetHead, undefined, true, () => {
+            base = alignedTarget;
+            baseCommitNode =
+              lineageTail ?? parentStore.branchTail ?? baseCommitNode;
+            detached = false;
+            baseEpoch += 1;
+            localHead = null;
+          });
+        }
+
+        return Object.freeze({
+          document: targetHead,
+          status: 'unchanged',
+        });
+      }
+
+      if (mergeOut.kind === 'conflict') {
+        return Object.freeze({
+          base,
+          branch: branchHead,
+          conflicts: mergeOut.conflicts,
+          parent: targetHead,
+          status: 'conflict',
+        });
+      }
+
+      const changeToApply = remintChangeForTarget(
+        rawTarget,
+        parentOwner,
+        targetHead,
+        mergeOut.change,
+        context.viewAuthor,
+        dryRun
+      );
+      const previewDoc =
+        changeToApply === mergeOut.change
+          ? mergeOut.document
+          : changeToApply.apply(targetHead);
+
+      if (jsonEqual(previewDoc, targetHead)) {
+        if (!dryRun) {
+          const alignedTarget = withLocalMeta(targetHead, branchHead);
+
+          if (parentRef === null) {
+            const reg = registerParentBranchRef(parentStore, branchEditor);
+
+            parentRef = reg.ref;
+            lineageTail = reg.startNode;
+          }
+          syncBranchDocument(branchHead, targetHead, undefined, true, () => {
+            base = alignedTarget;
+            baseCommitNode =
+              lineageTail ?? parentStore.branchTail ?? baseCommitNode;
+            detached = false;
+            baseEpoch += 1;
+            localHead = null;
+          });
+        }
+
+        return Object.freeze({
+          document: targetHead,
+          status: 'unchanged',
+        });
+      }
+
+      if (dryRun) {
+        let admitted = false;
+        let dryRunError: unknown;
+        let dryRunThrew = false;
+
+        try {
+          admitted = getEditorRuntime(rawTarget).can(
+            (tx) => {
+              tx.changes.apply(changeToApply);
+            },
+            { tags: ['history-isolate'] }
+          );
+        } catch (error) {
+          dryRunThrew = true;
+          dryRunError = error;
+        }
+
+        if (dryRunThrew) {
+          if (dryRunError instanceof EditorRefusalError) {
+            const refusalObj = dryRunError.refusal as {
+              reason?: unknown;
+            } | null;
+            const isWritePolicy =
+              typeof refusalObj === 'object' &&
+              refusalObj !== null &&
+              refusalObj.reason === 'write-policy';
+
+            return Object.freeze({
+              message: dryRunError.message,
+              reason: isWritePolicy ? 'write-policy' : 'refused',
+              status: 'blocked',
+            });
+          }
+
+          return Object.freeze({
+            message:
+              dryRunError instanceof Error
+                ? dryRunError.message
+                : 'Target editor rejected the merged change.',
+            reason: 'refused',
+            status: 'blocked',
+          });
+        }
+
+        if (!admitted) {
+          return Object.freeze({
+            message: 'Target editor refused the merged change.',
+            reason: isProposeOnlyEditor(rawTarget) ? 'write-policy' : 'refused',
+            status: 'blocked',
+          });
+        }
+
+        return Object.freeze({
+          change: changeToApply,
+          document: previewDoc,
+          fastForward: mergeOut.fastForward,
+          status: 'merged',
+        });
+      }
+
+      // Register detached branch before committing so parentStore records the
+      // merge commit node and tracks all subsequent parent commits.
+      const registeredForMerge = parentRef === null;
+
+      if (registeredForMerge) {
+        const reg = registerParentBranchRef(parentStore, branchEditor);
+
+        parentRef = reg.ref;
+      }
+
+      // Real atomic commit with publication-boundary capture BEFORE any
+      // commit observers can re-enter and write further edits to target or branch.
+      // Never run branchEditor.update() inside parentStore.branchPublishCapture so
+      // parent listeners, history, authored runtime, and sync always observe the
+      // parent commit first and cannot be aborted by a branch-side guard.
+      const trial: SpeculativeUpdate = { committed: false };
+      let captured: BranchPublishCapture | null = null;
+      const previousCapture = parentStore.branchPublishCapture;
+
+      reentrantDuringMerge = [];
+
+      parentStore.branchPublishCapture = (capture) => {
+        if (captured === null) {
+          captured = capture;
+          capturingReentrantBranchWrites = true;
+        }
+        previousCapture?.(capture);
+      };
+
+      let applyError: unknown;
+      let threw = false;
+
+      try {
+        getEditorRuntime(rawTarget).update(
+          (tx) => {
+            tx.changes.apply(changeToApply);
+          },
+          {
+            speculative: trial,
+            tags: ['history-isolate'],
+          }
+        );
+      } catch (error) {
+        threw = true;
+        applyError = error;
+      } finally {
+        parentStore.branchPublishCapture = previousCapture;
+        capturingReentrantBranchWrites = false;
+      }
+
+      if (!trial.committed) {
+        reentrantDuringMerge = [];
+        if (registeredForMerge) {
+          unregisterParentBranchRef(parentStore, parentRef);
+          parentRef = null;
+        }
+        if ('refusal' in trial) {
+          const refusalObj = trial.refusal as { reason?: unknown } | null;
+          const isWritePolicy =
+            typeof refusalObj === 'object' &&
+            refusalObj !== null &&
+            refusalObj.reason === 'write-policy';
+
+          return Object.freeze({
+            message:
+              threw && applyError instanceof Error
+                ? applyError.message
+                : 'Target editor refused the merged change.',
+            reason: isWritePolicy ? 'write-policy' : 'refused',
+            status: 'blocked',
+          });
+        }
+        if (threw) {
+          if (applyError instanceof EditorRefusalError) {
+            const refusalObj = applyError.refusal as {
+              reason?: unknown;
+            } | null;
+            const isWritePolicy =
+              typeof refusalObj === 'object' &&
+              refusalObj !== null &&
+              refusalObj.reason === 'write-policy';
+
+            return Object.freeze({
+              message: applyError.message,
+              reason: isWritePolicy ? 'write-policy' : 'refused',
+              status: 'blocked',
+            });
+          }
+
+          return Object.freeze({
+            message:
+              applyError instanceof Error
+                ? applyError.message
+                : 'Target editor rejected the merged change.',
+            reason: 'refused',
+            status: 'blocked',
+          });
+        }
+
+        return Object.freeze({
+          document: targetHead,
+          status: 'unchanged',
+        });
+      }
+
+      const published = captured as BranchPublishCapture | null;
+      const landedDoc =
+        published?.document ?? getEditorDocumentValue(parentOwner);
+      const landedChange = published?.commit.changes ?? changeToApply;
+      const reentrantWrites = reentrantDuringMerge;
+
+      reentrantDuringMerge = [];
+
+      const nextBaseCommitNode =
+        published?.commitNode ??
+        (!detached
+          ? (parentStore.branchTail ?? baseCommitNode)
+          : baseCommitNode);
+      const currentBranchDoc = getEditorDocumentValue(branchEditor);
+      const alignedLanded = withLocalMeta(landedDoc, currentBranchDoc);
+
+      if (reentrantWrites.length === 0) {
+        syncBranchDocument(branchHead, landedDoc, undefined, true, () => {
+          base = alignedLanded;
+          if (published?.commitNode) {
+            baseCommitNode = published.commitNode;
+            detached = false;
+          } else if (!detached) {
+            baseCommitNode = nextBaseCommitNode;
+          }
+          baseEpoch += 1;
+          localHead = null;
+        });
+      } else {
+        const preReentrantBaseAligned = withLocalMeta(landedDoc, branchHead);
+
+        if (jsonEqual(branchHead, preReentrantBaseAligned)) {
+          // Fast-forward: branchEditor already held landedDoc when the
+          // re-entrant parent observer wrote to branchEditor.
+          base = alignedLanded;
+          if (published?.commitNode) {
+            baseCommitNode = published.commitNode;
+            detached = false;
+          } else if (!detached) {
+            baseCommitNode = nextBaseCommitNode;
+          }
+          baseEpoch += 1;
+          let nextLocalHead: LocalBranchCommitNode | null = null;
+
+          for (const ch of reentrantWrites) {
+            nextLocalHead = Object.freeze({
+              change: ch,
+              prev: nextLocalHead,
+            });
+          }
+          localHead = nextLocalHead;
+        } else {
+          // Non-fast-forward with re-entrant branch writes during parent
+          // observers: sync branchEditor to landedDoc then replay the
+          // re-entrant changes so neither side's edits are lost.
+          syncBranchDocument(
+            currentBranchDoc,
+            landedDoc,
+            undefined,
+            true,
+            () => {
+              base = alignedLanded;
+              if (published?.commitNode) {
+                baseCommitNode = published.commitNode;
+                detached = false;
+              } else if (!detached) {
+                baseCommitNode = nextBaseCommitNode;
+              }
+              baseEpoch += 1;
+              localHead = null;
+            }
+          );
+          for (const ch of reentrantWrites) {
+            getEditorRuntime(branchEditor).update(
+              (tx) => {
+                tx.changes.apply(ch);
+              },
+              { tags: ['history-isolate'] }
+            );
+          }
+        }
+      }
+
+      if (threw && applyError !== undefined) {
+        // Commit succeeded, then a downstream commit observer threw; rethrow
+        // after branch cursors have safely advanced.
+        throw applyError instanceof Error
+          ? applyError
+          : new Error(
+              typeof applyError === 'string'
+                ? applyError
+                : 'Branch merge commit failed.'
+            );
+      }
+
+      return Object.freeze({
+        change: landedChange,
+        document: landedDoc,
+        fastForward: mergeOut.fastForward,
+        status: 'merged',
+      });
+    },
+  };
+
+  Object.assign(branchEditor, controls, {
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      stopBranchSub();
+      unregisterParentBranchRef(peekOwnerStore(parentOwner), parentRef);
+      localHead = null;
+      baseCommitNode = null;
+      originalDestroy();
+    },
+  });
+
+  BRANCH_MARKERS.add(branchEditor);
+
+  return branchEditor as unknown as EditorBranch<TEditor>;
+};

@@ -14,6 +14,7 @@ import {
   type SyncStoppedReason,
 } from '../core/authored-runtime';
 import { isDocumentView } from '../core/document-view-read';
+import { isBranchEditor } from '../core/editor-lifetime';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
@@ -428,6 +429,48 @@ export const sync = (options: SyncPluginOptions) => {
   return definePlugin('sync', {
     activate: ({ acquire, editor, onCleanup }) => {
       const owner = getEditorRuntimeOwner(editor);
+
+      if (isBranchEditor(owner)) {
+        const branchStatus: SyncStatus = Object.freeze({
+          connection: 'offline' as const,
+          stalled: false,
+          unsent: 0,
+          version: null,
+        });
+        const noopUnsubscribe = () => () => {};
+        const branchController: SyncController = Object.freeze({
+          decide: () => Promise.resolve(refused('stopped')),
+          kept: () => EMPTY_KEPT,
+          recover: () => Promise.resolve(),
+          remoteCursor: () => null,
+          remoteCursorIds: () => EMPTY_IDS,
+          remoteCursors: () => EMPTY_CURSORS,
+          restart: () => {},
+          setOnline: () => {},
+          setPresenceMeta: () => {},
+          status: () => branchStatus,
+          subscribeEvent: noopUnsubscribe,
+          subscribeKept: noopUnsubscribe,
+          subscribeRemoteCursor: () => () => {},
+          subscribeRemoteCursorIds: noopUnsubscribe,
+          subscribeRemoteCursors: noopUnsubscribe,
+          subscribeStatus: noopUnsubscribe,
+          whenSynced: () =>
+            Promise.reject(new Error('Sync is inactive on a document branch.')),
+        });
+
+        controllers.set(owner, branchController);
+        ACTIVE_CONTROLLERS.set(owner, branchController);
+        onCleanup(() => {
+          controllers.delete(owner);
+          if (ACTIVE_CONTROLLERS.get(owner) === branchController) {
+            ACTIVE_CONTROLLERS.delete(owner);
+          }
+        });
+
+        return;
+      }
+
       // Bind shared-room ownership synchronously at activation before async claim.
       const unbindRoom = bindSharedRoom(editor);
 

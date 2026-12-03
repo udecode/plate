@@ -88,10 +88,19 @@ export { isPersistedEffect } from '../core/state-handles';
 export {
   getEditorAuthoredDocumentCapability,
   withCompiledEditorSchemaCapabilityEntries,
+  createBranchEditor,
   createDormantEditor,
   initializePluginEntries,
   initializePlugins,
 } from '../create-editor';
+export { isBranchEditor } from '../core/editor-lifetime';
+export {
+  getBranchDynamicPluginInputs,
+  registerEditorBranchFactory,
+  shareBranchDocumentStore,
+  type EditorBranchFactory,
+  type EditorBranchFactoryInput,
+} from '../core/branch';
 export { isAuthorId } from '../core/authored-document-capability';
 export {
   createAuthoredEditorView,

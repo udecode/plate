@@ -134,7 +134,7 @@ import {
   type NodeList,
   rootNodesOf,
 } from './change/document-index';
-import { isRecord } from './change/json';
+import { isRecord, jsonEqual } from './change/json';
 import { copyRoot, lazyRootOf, visitRootNames } from './change/lazy-root';
 import {
   type ChangeFacts,
@@ -241,6 +241,7 @@ import {
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryRuntime,
+  branchInternalSync,
   type EditorTransactionGuard,
   EMPTY_CHILDREN,
   getActiveDocumentChangeBuilder,
@@ -265,6 +266,7 @@ import {
   NO_RESERVED_ROOTS,
   peekOwnerStore,
   isEditorDryRun,
+  recordBranchParentCommit,
   rootsOfValue,
   rootSourceOf,
   setDocumentState,
@@ -5978,6 +5980,9 @@ export const runEditorTransaction = <R>(
             const transactionGuards = [...(store.guards ?? [])];
             const schemaIdentity =
               pluginSchemaIdentity ?? getEditorSchema(editor).identity();
+            const branchSchemaChanged =
+              Boolean(pluginPublication) &&
+              !jsonEqual(getEditorSchema(editor).identity(), schemaIdentity);
             const runGuards = () => {
               runEditorAdmissionChecks(
                 admissionChecks,
@@ -6019,6 +6024,7 @@ export const runEditorTransaction = <R>(
               draftRoots,
               beforeValue,
               afterValue,
+              branchSchemaChanged,
               canonicalChanges,
               canonicalIndexes,
               beforeSnapshot,
@@ -6047,6 +6053,7 @@ export const runEditorTransaction = <R>(
             beforeValue,
             afterValue,
             afterSnapshot,
+            branchSchemaChanged,
             canonicalChanges,
             canonicalIndexes,
             change,
@@ -6157,6 +6164,15 @@ export const runEditorTransaction = <R>(
             );
             anchorPublication?.publish();
             anchorsPublished = true;
+            recordBranchParentCommit(
+              store,
+              change,
+              () => getEditorDocumentValue(editor),
+              snapshot.reason === 'replace' &&
+                snapshot.annotations.get(branchInternalSync.key)?.value !==
+                  true,
+              branchSchemaChanged
+            );
           } catch (error) {
             if (!anchorsPublished) anchorPublication?.rollback();
             throw error;

@@ -319,3 +319,128 @@ export const setPluginStore = <C extends AnyBasePluginDefinition>(
 
   getPluginStoreEntry(getPlateRuntimeOwner(editor)).plugins.set(name, store);
 };
+
+const cloneBranchPluginValue = (
+  value: unknown,
+  seen: WeakMap<object, unknown>
+): unknown => {
+  if (value === null || typeof value !== 'object') return value;
+  if (isImmutablePluginData(value) || isNominalPluginDescriptor(value)) {
+    return value;
+  }
+  if (seen.has(value)) return seen.get(value);
+  if (value instanceof Date) {
+    const cloned = new Date(value);
+
+    seen.set(value, cloned);
+
+    return cloned;
+  }
+  if (value instanceof RegExp) {
+    const cloned = new RegExp(value.source, value.flags);
+
+    seen.set(value, cloned);
+
+    return cloned;
+  }
+  if (value instanceof Map) {
+    const cloned = new Map();
+
+    seen.set(value, cloned);
+    for (const [k, v] of value) {
+      cloned.set(
+        cloneBranchPluginValue(k, seen),
+        cloneBranchPluginValue(v, seen)
+      );
+    }
+
+    return cloned;
+  }
+  if (value instanceof Set) {
+    const cloned = new Set();
+
+    seen.set(value, cloned);
+    for (const item of value) {
+      cloned.add(cloneBranchPluginValue(item, seen));
+    }
+
+    return cloned;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const Ctor = value.constructor as new (buf: ArrayBufferLike) => unknown;
+    const cloned = new Ctor(
+      value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
+    );
+
+    seen.set(value, cloned);
+
+    return cloned;
+  }
+  if (value instanceof ArrayBuffer) {
+    const cloned = value.slice(0);
+
+    seen.set(value, cloned);
+
+    return cloned;
+  }
+  if (Array.isArray(value)) {
+    const cloned: unknown[] = [];
+
+    seen.set(value, cloned);
+    for (const item of value) {
+      cloned.push(cloneBranchPluginValue(item, seen));
+    }
+
+    return cloned;
+  }
+  const proto = Object.getPrototypeOf(value);
+
+  if (proto === Object.prototype || proto === null) {
+    const cloned: Record<string, unknown> =
+      proto === null ? Object.create(null) : {};
+
+    seen.set(value, cloned);
+    for (const key of Reflect.ownKeys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+
+      if (!desc) continue;
+      if ('value' in desc) {
+        Object.defineProperty(cloned, key, {
+          configurable: true,
+          enumerable: desc.enumerable,
+          value: cloneBranchPluginValue(desc.value, seen),
+          writable: true,
+        });
+      } else {
+        Object.defineProperty(cloned, key, desc);
+      }
+    }
+
+    return cloned;
+  }
+
+  return value;
+};
+
+/** Clone each Plate plugin's current runtime store state from `source` into `target`. */
+export const copyPluginStores = (source: object, target: object): void => {
+  const sourceEntry = PLUGIN_STORES.get(getPlateRuntimeOwner(source));
+  const targetEntry = PLUGIN_STORES.get(getPlateRuntimeOwner(target));
+
+  if (!sourceEntry || !targetEntry) return;
+
+  for (const [name, rawSource] of sourceEntry.plugins) {
+    const rawTarget = targetEntry.plugins.get(name);
+
+    if (!rawSource || !rawTarget) continue;
+
+    const sourceStore = rawSource as InternalPluginStore;
+    const targetStore = rawTarget as InternalPluginStore;
+    const cloned = cloneBranchPluginValue(
+      sourceStore.base.store.getState(),
+      new WeakMap()
+    ) as Record<string, unknown>;
+
+    targetStore.base.set('state', snapshotPluginState(cloned, false));
+  }
+};

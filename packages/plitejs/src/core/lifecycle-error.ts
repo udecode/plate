@@ -27,6 +27,12 @@ export const setEditorLifecycleErrorSink = <
   }
 };
 
+/** @internal */
+export const getEditorLifecycleErrorSink = (
+  editor: BaseEditor<any, any>
+): EditorLifecycleErrorSink | undefined =>
+  EDITOR_LIFECYCLE_ERROR_SINKS.get(getEditorRuntimeOwner(editor));
+
 type SourcedLifecycleError = Extract<
   EditorLifecycleError<unknown>,
   { source: string }

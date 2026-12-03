@@ -5,6 +5,10 @@ import {
   authoredDocumentCapabilityPoint,
   type NativeAuthoredDocumentCapability,
 } from './core/authored-document-capability';
+import {
+  createDocumentBranch,
+  setDefaultBranchEditorCreator,
+} from './core/branch';
 import type { DocumentChange } from './core/change/document-change';
 import { createCommandDispatch } from './core/command-registry';
 import {
@@ -37,9 +41,11 @@ import {
   type InternalEditorSchemaApi,
 } from './core/editor-schema';
 import { loadElementIds } from './core/element-id';
+import { getOwnerStore, registerBranchCreatorHost } from './core/owner-store';
 import {
   createEditorViewPluginApis,
   destroyEditor,
+  markEditorBranch,
   markEditorDormant,
   type PreparedEditorSchemaCompilation,
   prepareInitialPluginPublication,
@@ -658,7 +664,15 @@ export const createDormantEditor = <
   const TPlugins extends readonly unknown[] = readonly [],
 >(
   options: CreateEditorOptions<V, TPlugins> = {}
-): Editor<V, TPlugins> => createEditorImplementation(options, true);
+): Editor<V, TPlugins> => createEditorImplementation(options, 'dormant');
+
+/** @internal */
+export const createBranchEditor = <
+  V extends Value = Value,
+  const TPlugins extends readonly unknown[] = readonly [],
+>(
+  options: CreateEditorOptions<V, TPlugins> = {}
+): Editor<V, TPlugins> => createEditorImplementation(options, 'branch');
 
 /** @internal */
 export const createEditorFromResolved = <
@@ -667,16 +681,19 @@ export const createEditorFromResolved = <
 >(
   options: CreateEditorOptions<V, TPlugins>,
   dormant: boolean
-): Editor<V, TPlugins> => createEditorImplementation(options, dormant, true);
+): Editor<V, TPlugins> =>
+  createEditorImplementation(options, dormant ? 'dormant' : 'live', true);
 
 const createEditorImplementation = <
   V extends Value,
   const TPlugins extends readonly unknown[],
 >(
   options: CreateEditorOptions<V, TPlugins>,
-  dormant: boolean,
+  lifetime: 'branch' | 'dormant' | 'live' | boolean,
   validated = false
 ): Editor<V, TPlugins> => {
+  const resolvedLifetime: 'branch' | 'dormant' | 'live' =
+    typeof lifetime === 'boolean' ? (lifetime ? 'dormant' : 'live') : lifetime;
   ensureCoreStateHostsRegistered();
   ensureTransactionViewRuntimeHostRegistered();
   const resolved = validated
@@ -785,9 +802,20 @@ const createEditorImplementation = <
     }
   );
 
+  registerBranchCreatorHost(
+    createDocumentBranch as (
+      sourceEditor: unknown,
+      options?: unknown,
+      context?: unknown
+    ) => unknown
+  );
+
   const baseEditor: Editor<V, TPlugins> = {
     api: Object.create(null) as Editor<V, TPlugins>['api'],
     anchor: anchorApi,
+    branch(this, branchOptions) {
+      return createDocumentBranch(this, branchOptions);
+    },
     can,
     id: resolved.id ?? createEditorId(),
     plugin: undefined as unknown as Editor<V, TPlugins>['plugin'],
@@ -795,8 +823,25 @@ const createEditorImplementation = <
     read,
     subscribeCommit: (listener) => subscribeCommit(editor, listener),
     update,
-    install: (plugin, pluginOptions) =>
-      extendEditor(editor, plugin, pluginOptions),
+    install: (plugin, pluginOptions) => {
+      const uninstall = extendEditor(editor, plugin, pluginOptions);
+      const ownerStore = getOwnerStore(editor);
+      const entry = plugin;
+
+      ownerStore.branchPluginInputs ??= [];
+      ownerStore.branchPluginInputs.push(entry);
+
+      return (uninstallOptions) => {
+        uninstall(uninstallOptions);
+        const list = ownerStore.branchPluginInputs;
+
+        if (list) {
+          const idx = list.lastIndexOf(entry);
+
+          if (idx !== -1) list.splice(idx, 1);
+        }
+      };
+    },
     destroy: () => destroyEditor(editor),
   };
 
@@ -813,7 +858,8 @@ const createEditorImplementation = <
   } satisfies InternalEditorRuntime<V>;
 
   setEditorRuntime(editor, runtime);
-  if (dormant) markEditorDormant(editor);
+  if (resolvedLifetime === 'dormant') markEditorDormant(editor);
+  else if (resolvedLifetime === 'branch') markEditorBranch(editor);
 
   const baseRegistry = createPluginRegistry();
 
@@ -856,6 +902,9 @@ const createEditorImplementation = <
   armSchemaBootstrap(editor);
 
   if (resolved.plugins) {
+    getOwnerStore(editor).branchPluginInputs = [
+      resolved.plugins as PluginInput,
+    ];
     publishInitialPlugins(
       editor as AnyEditor,
       resolved.plugins as PluginInput,
@@ -944,3 +993,50 @@ const createEditorImplementation = <
 
   return editor;
 };
+
+const flattenBranchPlugins = (
+  inputs: readonly PluginInput[]
+): PluginInput[] => {
+  const flat: PluginInput[] = [];
+  const visit = (item: unknown) => {
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+    } else if (item !== undefined && item !== null) {
+      flat.push(item as PluginInput);
+    }
+  };
+
+  for (const input of inputs) visit(input);
+
+  return flat;
+};
+
+setDefaultBranchEditorCreator((input) => {
+  const flatPlugins =
+    input.plugins && input.plugins.length > 0
+      ? flattenBranchPlugins(input.plugins)
+      : [];
+  const branch = createBranchEditor<Value, readonly PluginInput[]>({
+    id: input.id,
+    ...(input.initialSelection !== undefined
+      ? { initialSelection: input.initialSelection }
+      : {}),
+    initialValue: input.initialValue,
+    ...(input.lifecycleErrorSink !== undefined
+      ? { lifecycleErrorSink: input.lifecycleErrorSink }
+      : {}),
+    ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}),
+    ...(flatPlugins.length > 0 ? { plugins: flatPlugins } : {}),
+  }) as unknown as AnyEditor;
+
+  if (input.trustedSharedSource) {
+    const sourceStore = getOwnerStore(input.trustedSharedSource);
+    const branchStore = getOwnerStore(branch);
+
+    if (sourceStore.roots) branchStore.roots = sourceStore.roots;
+    if (sourceStore.children) branchStore.children = sourceStore.children;
+    branchStore.records = sourceStore.records;
+  }
+
+  return branch;
+});

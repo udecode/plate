@@ -41,6 +41,7 @@ export {
   fractionalKeysBetween,
   getEditorRuntimeOwner,
   isEditor,
+  isEditorBranch,
   isValidFractionalKey,
   locateAt,
   materializeRecordCrdtState,

@@ -1063,6 +1063,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'branch-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:branch-invariants',
+    light: 'pnpm check:branch-invariants --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/branch-invariants.ts',
+      'packages/plitejs/src/core/branch.ts',
+      'packages/plitejs/src/core/branch-merge.ts',
+      'packages/plitejs/src/interfaces/branch.ts',
+      'packages/plitejs/src/core/editor-lifetime.ts',
+      'packages/plitejs/src/core/owner-store.ts',
+      'packages/plitejs/src/core/transaction-runner.ts',
+      'packages/plitejs/src/core/change/v4/ids.ts',
+      'packages/plitejs/src/core/change/v4/rebase.ts',
+      'packages/plitejs/src/create-editor.ts',
+      'packages/plitejs/src/editor-runtime-view.ts',
+      'packages/plitejs/src/sync/plugin.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'sync-simulation',
     cores: 4,
     private: true,
