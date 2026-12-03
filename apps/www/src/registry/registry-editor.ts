@@ -412,7 +412,11 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
-      examples: ['prompt-editor-demo', 'context-chips-demo'],
+      examples: [
+        'prompt-editor-demo',
+        'context-chips-demo',
+        'element-pick-composer-demo',
+      ],
     },
     name: 'prompt-editor',
     title: 'Prompt Editor',
@@ -790,6 +794,31 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'chat-table-morph',
     title: 'Chat Table Morph',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.',
+    files: [
+      {
+        path: 'components/editor/element-pick-composer-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/element-pick-composer.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/ai', title: 'AI' },
+        { route: '/docs/prompt-editor', title: 'Prompt Editor' },
+      ],
+      examples: ['element-pick-composer-demo'],
+      label: 'New',
+    },
+    name: 'element-pick-composer',
+    title: 'Element Pick Composer',
     type: 'registry:component',
   },
   {

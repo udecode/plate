@@ -1000,6 +1000,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Tweak a Pro Plan pricing card from chat: turn on Inspect, click the Upgrade button to drop it into the composer as a chip, ask for pill + emerald, and watch the validated prop patch pulse onto the live preview with a before/after diff and one-step undo.',
+      files: [
+        {
+          path: 'examples/element-pick-composer-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ai',
+            title: 'AI',
+          },
+          {
+            route: '/docs/prompt-editor',
+            title: 'Prompt Editor',
+          },
+        ],
+      },
+      name: 'element-pick-composer-demo',
+      title: 'Element pick composer',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

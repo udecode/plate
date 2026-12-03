@@ -46,7 +46,8 @@
     "examples": [
       "ai-demo",
       "ink-steer-chat-demo",
-      "chat-table-morph-demo"
+      "chat-table-morph-demo",
+      "element-pick-composer-demo"
     ],
     "label": "New"
   },

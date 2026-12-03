@@ -2353,6 +2353,122 @@
         ]
       }
     ],
+    "element-pick-composer": [
+      {
+        "name": "ElementPickByokPopover",
+        "props": [
+          {
+            "name": "byok",
+            "required": true,
+            "type": "ElementPickByokState"
+          },
+          {
+            "name": "onChange",
+            "required": true,
+            "type": "(patch: Partial<ElementPickByokState>) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/element-pick-composer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "element-pick-byok-trigger"
+            ]
+          }
+        ],
+        "description": "Sparkles button and popover for an optional OpenAI-compatible endpoint. Off by default: the offline compiler answers every prompt, and a model patch passes the same closed-props validator."
+      },
+      {
+        "name": "ElementPickComposerWorkspace",
+        "props": [
+          {
+            "name": "onReset",
+            "required": true,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/element-pick-composer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "element-pick-composer",
+              "element-pick-inspect",
+              "element-pick-submit",
+              "element-pick-suggestion",
+              "element-pick-undo"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Split workbench: an agent chat with `PromptEditor` on the left and a live component preview on the right. Inspect turns any card element into a composer chip, prompts compile into validated prop patches, and each patch pulses on the card with a one-step undo."
+      },
+      {
+        "name": "ElementPickPreview",
+        "props": [
+          {
+            "name": "inspect",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onBillingChange",
+            "required": true,
+            "type": "( billing: ElementPickComponentSpec['amount']['billing'] ) => void"
+          },
+          {
+            "name": "onPick",
+            "required": true,
+            "type": "(id: InspectElementId) => void"
+          },
+          {
+            "name": "pulse",
+            "required": true,
+            "type": "Pulse | null"
+          },
+          {
+            "name": "spec",
+            "required": true,
+            "type": "ElementPickComponentSpec"
+          },
+          {
+            "name": "targets",
+            "required": true,
+            "type": "readonly InspectElementId[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/element-pick-composer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-inspect-id",
+            "values": [
+              "amount",
+              "features",
+              "guarantee",
+              "popular",
+              "pricing",
+              "title",
+              "upgrade"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "element-pick-card",
+              "element-pick-preview",
+              "element-pick-upgrade"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "The live Pro Plan card in a dot-grid canvas. With Inspect on, hovering outlines the innermost `data-inspect-id` element and a click hands it to `onPick` instead of running its own action."
+      }
+    ],
     "emailpress": [
       {
         "name": "CtaButtonElementStatic",

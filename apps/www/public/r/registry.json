@@ -841,7 +841,8 @@
         ],
         "examples": [
           "prompt-editor-demo",
-          "context-chips-demo"
+          "context-chips-demo",
+          "element-pick-composer-demo"
         ]
       },
       "type": "registry:component"
@@ -1575,6 +1576,55 @@
         ],
         "examples": [
           "chat-table-morph-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "element-pick-composer",
+      "title": "Element Pick Composer",
+      "description": "Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/bubble.json",
+        "https://platejs.org/r/marker.json",
+        "https://platejs.org/r/message.json",
+        "https://platejs.org/r/prompt-editor.json",
+        "button",
+        "input",
+        "input-group",
+        "label",
+        "popover",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/element-pick-composer-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/element-pick-composer-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/element-pick-composer.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/element-pick-composer.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai",
+            "title": "AI"
+          },
+          {
+            "route": "/docs/prompt-editor",
+            "title": "Prompt Editor"
+          }
+        ],
+        "examples": [
+          "element-pick-composer-demo"
         ],
         "label": "New"
       },
@@ -3634,7 +3684,8 @@
         "examples": [
           "ai-demo",
           "ink-steer-chat-demo",
-          "chat-table-morph-demo"
+          "chat-table-morph-demo",
+          "element-pick-composer-demo"
         ],
         "label": "New"
       },

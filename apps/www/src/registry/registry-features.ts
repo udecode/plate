@@ -275,7 +275,12 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Chat',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: ['ai-demo', 'ink-steer-chat-demo', 'chat-table-morph-demo'],
+      examples: [
+        'ai-demo',
+        'ink-steer-chat-demo',
+        'chat-table-morph-demo',
+        'element-pick-composer-demo',
+      ],
       label: 'New',
     },
   },

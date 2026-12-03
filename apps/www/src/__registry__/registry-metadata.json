@@ -1,5 +1,5 @@
 {
-  "generation": "adaa31c0d5dcf7c758a384d95cb5d975a21afe465a532ca0582433e8530f0ecf",
+  "generation": "63d7cde0c8f1b5c3264f800b24d479b80eeb28847894f4c4eb7d228c346b29d6",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -843,7 +843,8 @@
             ],
             "examples": [
               "prompt-editor-demo",
-              "context-chips-demo"
+              "context-chips-demo",
+              "element-pick-composer-demo"
             ]
           },
           "name": "prompt-editor",
@@ -1607,6 +1608,56 @@
             "@plate/message",
             "@plate/prompt-editor",
             "@plate/records",
+            "button",
+            "input",
+            "input-group",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
+          "description": "Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.",
+          "files": [
+            {
+              "path": "components/editor/element-pick-composer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/element-pick-composer-engine.ts"
+            },
+            {
+              "path": "components/editor/element-pick-composer.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/element-pick-composer.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "examples": [
+              "element-pick-composer-demo"
+            ],
+            "label": "New"
+          },
+          "name": "element-pick-composer",
+          "title": "Element Pick Composer",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/bubble",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/prompt-editor",
             "button",
             "input",
             "input-group",
@@ -3679,7 +3730,8 @@
             "examples": [
               "ai-demo",
               "ink-steer-chat-demo",
-              "chat-table-morph-demo"
+              "chat-table-morph-demo",
+              "element-pick-composer-demo"
             ],
             "label": "New"
           },
@@ -9161,6 +9213,35 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/chat-table-morph"
+          ]
+        },
+        {
+          "description": "Tweak a Pro Plan pricing card from chat: turn on Inspect, click the Upgrade button to drop it into the composer as a chip, ask for pill + emerald, and watch the validated prop patch pulse onto the live preview with a before/after diff and one-step undo.",
+          "files": [
+            {
+              "path": "examples/element-pick-composer-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "registry": false
+          },
+          "name": "element-pick-composer-demo",
+          "title": "Element pick composer",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/element-pick-composer"
           ]
         },
         {
@@ -12640,7 +12721,8 @@
             ],
             "examples": [
               "prompt-editor-demo",
-              "context-chips-demo"
+              "context-chips-demo",
+              "element-pick-composer-demo"
             ]
           },
           "name": "prompt-editor",
@@ -13404,6 +13486,56 @@
             "@plate/message",
             "@plate/prompt-editor",
             "@plate/records",
+            "button",
+            "input",
+            "input-group",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
+          "description": "Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.",
+          "files": [
+            {
+              "path": "components/editor/element-pick-composer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/element-pick-composer-engine.ts"
+            },
+            {
+              "path": "components/editor/element-pick-composer.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/element-pick-composer.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "examples": [
+              "element-pick-composer-demo"
+            ],
+            "label": "New"
+          },
+          "name": "element-pick-composer",
+          "title": "Element Pick Composer",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/bubble",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/prompt-editor",
             "button",
             "input",
             "input-group",
@@ -15474,7 +15606,8 @@
             "examples": [
               "ai-demo",
               "ink-steer-chat-demo",
-              "chat-table-morph-demo"
+              "chat-table-morph-demo",
+              "element-pick-composer-demo"
             ],
             "label": "New"
           },
@@ -20956,6 +21089,35 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/chat-table-morph"
+          ]
+        },
+        {
+          "description": "Tweak a Pro Plan pricing card from chat: turn on Inspect, click the Upgrade button to drop it into the composer as a chip, ask for pill + emerald, and watch the validated prop patch pulse onto the live preview with a before/after diff and one-step undo.",
+          "files": [
+            {
+              "path": "examples/element-pick-composer-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "registry": false
+          },
+          "name": "element-pick-composer-demo",
+          "title": "Element pick composer",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/element-pick-composer"
           ]
         },
         {

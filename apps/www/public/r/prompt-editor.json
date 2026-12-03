@@ -44,7 +44,8 @@
     ],
     "examples": [
       "prompt-editor-demo",
-      "context-chips-demo"
+      "context-chips-demo",
+      "element-pick-composer-demo"
     ]
   },
   "type": "registry:component"

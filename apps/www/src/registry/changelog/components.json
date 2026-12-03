@@ -132,6 +132,8 @@
       "2026-09-02-comments-ownership",
       "2026-08-18-isolate-docx-file-io"
     ],
+    "element-pick-composer": ["2026-12-03-element-pick-composer-demo"],
+    "element-pick-composer-demo": ["2026-12-03-element-pick-composer-demo"],
     "find": [
       "2026-12-03-find-preserve-case-and-open-find",
       "2026-12-01-find-closed-bar-scroll",

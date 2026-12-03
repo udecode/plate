@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-element-pick-composer-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-element-pick-composer-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Click-to-Inspect UI Preview in Composer demo",
+  "targets": [
+    {
+      "name": "element-pick-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/element-pick-composer-engine.ts",
+        "apps/www/src/registry/components/editor/element-pick-composer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "element-pick-composer-demo",
+      "files": [
+        "apps/www/src/registry/examples/element-pick-composer-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-element-pick-composer-click-inspect-ui-preview-c4a319b0",
+      "kind": "new",
+      "summary": "Add `ElementPickComposerWorkspace`, `ElementPickPreview`, and `ElementPickByokPopover` for click-to-inspect element targeting into `PromptEditor`, schema-validated live prop patching with diff pulse, and one-step undo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["element-pick-composer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-element-pick-composer-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-element-pick-composer-demo-2",
+      "kind": "behavior",
+      "summary": "Add a Click-to-Inspect UI Preview in Composer demo pairing `PromptEditor` chat with an interactive Pro Plan preview card, DevTools hover outlines across 7 elements, inline prop diff pills, and an optional bring-your-own-model popover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["element-pick-composer-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-element-pick-composer-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -154,6 +154,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-element-pick-composer-demo",
+      "href": "/registry/changelog/2026-12-03-element-pick-composer-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Click-to-Inspect UI Preview in Composer demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["element-pick-composer", "element-pick-composer-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-export-toolbar-shared-state-value",
       "href": "/registry/changelog/2026-12-03-export-toolbar-shared-state-value.json",
       "status": "draft",
