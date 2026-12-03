@@ -5,6 +5,7 @@ import {
   type EditorSchemaOverride,
   type EditorStateSchemaApi,
   type Node,
+  type RecordSetHandle,
   type SchemaBlockContentOptions,
   type SchemaContent,
   type SchemaContentRule,
@@ -1140,7 +1141,8 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
   const properties: SchemaProperty[] = [];
   const roots: Record<string, SchemaContent> = Object.create(null);
   const bindingsByRootName = new Map<string, string>();
-  const records: Record<string, SchemaRecordSet> = Object.create(null);
+  const records: Record<string, RecordSetHandle | SchemaRecordSet> =
+    Object.create(null);
   const bindingsByRecordSetName = new Map<string, string>();
   const contributions: Record<string, EditorSchemaContribution> =
     Object.create(null);
@@ -1299,7 +1301,7 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
     }
 
     const declaredRecordEntries = Object.entries(declaration?.records ?? {});
-    const declaredRecords: Record<string, SchemaRecordSet> =
+    const declaredRecords: Record<string, RecordSetHandle | SchemaRecordSet> =
       Object.create(null);
 
     for (const [recordSetName, recordSpec] of declaredRecordEntries) {

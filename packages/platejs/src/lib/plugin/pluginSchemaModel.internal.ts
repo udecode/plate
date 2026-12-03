@@ -4,6 +4,7 @@ import type {
   Element,
   PropertyValueDescriptor,
   PropertyValueOf,
+  RecordSetHandle,
   SchemaContent,
   SchemaContentRootContribution,
   SchemaElement,
@@ -13,6 +14,7 @@ import type {
   SchemaPropertyKey,
   SchemaProperty,
   SchemaPropertyDefinition,
+  SchemaRecordSet,
   SchemaTarget,
   SchemaTextProperty,
   SchemaTextPropertyDefinition,
@@ -321,6 +323,15 @@ type PluginDeclarationContentRoots<TDeclaration> =
     ? TContentRoots
     : readonly [];
 
+type PluginDeclarationRecords<TDeclaration> =
+  TDeclaration extends Readonly<{
+    records: infer TRecords extends Readonly<
+      Record<string, RecordSetHandle | SchemaRecordSet>
+    >;
+  }>
+    ? Readonly<{ records: TRecords }>
+    : unknown;
+
 type PluginDeclarationRoots<TDeclaration> =
   TDeclaration extends Readonly<{
     roots: infer TRoots extends Readonly<Record<string, SchemaContent>>;
@@ -370,6 +381,7 @@ type LowerPluginSchemaDeclaration<
     ...PluginMarkProperties<TDeclaration, TPropertyKey>,
   ];
 }> &
+  PluginDeclarationRecords<TDeclaration> &
   PluginDeclarationRoots<TDeclaration>;
 
 type InferExactPluginSchemaContributionForDefinition<

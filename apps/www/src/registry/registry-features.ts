@@ -1657,7 +1657,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'agent-artifact-workspace',
     type: 'registry:component',
     description:
-      'Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, and per-turn rewind checkpoints.',
+      'Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, per-turn rewind checkpoints, inline version pills with read-only preview and compare, a zero-token Design inspector, and Share & Remix snapshots.',
     title: 'Agent Artifact Workspace',
     meta: {
       docs: [{ route: '/docs/ai' }],
@@ -1729,6 +1729,27 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/ai' }],
       examples: ['mcp-app-artifact-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/agent-workspace-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-ux.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-ux',
+    type: 'registry:component',
+    description:
+      'Artifact review UI: a zero-token design inspector over closed tokens with one-step undo, inline v1 · v2 ★ · v3 version pills with bookmarks and read-only preview, and numbered element-anchored preview pins that batch into chat.',
+    title: 'Artifact UX',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['chat-doc-artifact-demo', 'element-pick-composer-demo'],
     },
   },
   {

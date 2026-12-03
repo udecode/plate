@@ -5,15 +5,20 @@ import {
   ArrowUpIcon,
   CheckIcon,
   Columns2Icon,
+  CopyIcon,
+  EyeIcon,
   FileCodeIcon,
   FileTextIcon,
   GitBranchIcon,
+  GitForkIcon,
   ListTodoIcon,
   LockIcon,
   MessageSquareTextIcon,
+  PaletteIcon,
   PencilIcon,
   QuoteIcon,
   RotateCcwIcon,
+  Share2Icon,
   SparklesIcon,
   SquareIcon,
   XIcon,
@@ -42,15 +47,19 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { AgentArtifactWorkspaceStatic } from '@/registry/components/editor/agent-artifact-workspace-static';
 import {
   type AgentArtifactDescriptor,
   type AgentArtifactKind,
   type AgentPermissionTier,
   type ArtifactCheckpoint,
+  type ArtifactDesignTokenValues,
   type ArtifactReviewComment,
   appendArtifactCheckpoint,
+  buildLocalArtifactFork,
   canonicalizeWorkspaceJson,
   computeStreamedWordDiff,
+  diffArtifactDesignRecords,
   diffWords,
   formatReviewCommentChip,
   permissionTierRank,
@@ -58,8 +67,19 @@ import {
   type ReviewCommentChip,
   resolvePermissionTier,
   resolveRewindCheckpoint,
+  toggleCheckpointBookmark,
   type WordDiffSpan,
 } from '@/registry/components/editor/agent-workspace-engine';
+import {
+  applyArtifactDesignRecordUpdate,
+  ArtifactDesignInspector,
+  ArtifactDesignPlugin,
+  ArtifactVersionPills,
+  getArtifactDesignClasses,
+  projectArtifactShareSnapshot,
+  readArtifactDesignRecord,
+  readArtifactDesignState,
+} from '@/registry/components/editor/artifact-ux';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { DocumentDiff } from '@/registry/components/editor/diff';
@@ -98,6 +118,8 @@ export type AgentWorkspaceTurn = Readonly<{
 }>;
 
 export type AgentWorkspaceMessage = Readonly<{
+  /** The checkpoint this agent turn produced, shown as an inline version pill. */
+  checkpointId?: string;
   comments?: readonly ArtifactReviewComment[];
   id: string;
   role: 'agent' | 'event' | 'user';
@@ -233,9 +255,38 @@ const ARTIFACT_PLUGINS = [
   ...CodeBlockKit,
   AuthoredPlugin,
   ...SuggestionKit,
+  ArtifactDesignPlugin,
 ];
 
-const DIFF_PLUGINS = [...BasicNodesKit, ...CodeBlockKit, AuthoredPlugin];
+const DIFF_PLUGINS = [
+  ...BasicNodesKit,
+  ...CodeBlockKit,
+  AuthoredPlugin,
+  ArtifactDesignPlugin,
+];
+
+// The design inspector styles one frame around the artifact content.
+const FRAME_ID = 'artifact-frame';
+
+type VersionPreview = Readonly<{
+  againstId: string | null;
+  artifactId: string;
+  checkpointId: string;
+  compare: boolean;
+}>;
+
+type DesignStep = ReturnType<Editor['read']['history']>['undos'][number];
+
+const sha256Hex = async (text: string) => {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(text)
+  );
+
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+};
 
 const SEGMENT =
   'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
@@ -560,6 +611,16 @@ export function AgentArtifactWorkspace({
       artifacts.map((item) => [`${item.id}:turn-0`, item.document])
     ),
   }));
+  const [forks, setForks] = React.useState<readonly AgentWorkspaceArtifact[]>(
+    []
+  );
+  const [preview, setPreview] = React.useState<VersionPreview | null>(null);
+  const [designOpen, setDesignOpen] = React.useState(false);
+  const [designSteps, setDesignSteps] = React.useState<readonly DesignStep[]>(
+    []
+  );
+  const [shareOpen, setShareOpen] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
   const turnRef = React.useRef<TurnHandle | null>(null);
   const seqRef = React.useRef(0);
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
@@ -584,18 +645,33 @@ export function AgentArtifactWorkspace({
     []
   );
 
-  const active = artifacts.find((item) => item.id === activeId) ?? artifacts[0];
+  const allArtifacts = forks.length > 0 ? [...artifacts, ...forks] : artifacts;
+  const active =
+    allArtifacts.find((item) => item.id === activeId) ?? allArtifacts[0];
 
   if (!active) return null;
 
   const tier = resolvePermissionTier(requestedTier, cap).effective;
   const streaming = messages.some((item) => item.turn?.status === 'streaming');
   const titles = Object.fromEntries(
-    artifacts.map((item) => [item.id, item.title])
+    allArtifacts.map((item) => [item.id, item.title])
   );
   const activeCheckpoints = history.checkpoints.filter(
     (item) => item.artifactId === active.id
   );
+  const liveCheckpoint = activeCheckpoints.at(-1);
+  const liveDoc = docs[active.id] ?? active.document;
+  const designRecord = readArtifactDesignRecord(liveDoc, FRAME_ID);
+  const designDiffs = diffArtifactDesignRecords(
+    readArtifactDesignState(
+      liveCheckpoint ? history.snapshots[liveCheckpoint.id] : undefined
+    ),
+    readArtifactDesignState(liveDoc)
+  );
+  const activePreview =
+    preview?.artifactId === active.id && history.snapshots[preview.checkpointId]
+      ? preview
+      : null;
   const openComments = comments.filter(
     (item) => item.artifactId === active.id && !item.resolved
   );
@@ -630,6 +706,13 @@ export function AgentArtifactWorkspace({
               turn: { ...item.turn, ...patch },
             }
           : item
+      )
+    );
+
+  const attachCheckpoint = (messageId: string, checkpointId: string) =>
+    setMessages((list) =>
+      list.map((item) =>
+        item.id === messageId ? { ...item, checkpointId } : item
       )
     );
 
@@ -669,12 +752,118 @@ export function AgentArtifactWorkspace({
         snapshots: { ...prev.snapshots, [id]: document },
       };
     });
+
+    return id;
   };
 
   const selectArtifact = (artifactId: string) => {
     if (artifactId === active.id) return;
     stopTurn('switched');
     setActiveId(artifactId);
+    setPreview(null);
+    setDesignSteps([]);
+    setNotice(null);
+  };
+
+  const previewVersion = (checkpointId: string) => {
+    const checkpoint = history.checkpoints.find(
+      (item) => item.id === checkpointId
+    );
+
+    if (!checkpoint) return;
+
+    // Compare mode keeps the previewed side and picks the other side.
+    if (
+      activePreview?.compare &&
+      checkpoint.artifactId === activePreview.artifactId
+    ) {
+      setPreview({
+        ...activePreview,
+        againstId: checkpointId === liveCheckpoint?.id ? null : checkpointId,
+      });
+      return;
+    }
+    if (checkpoint.artifactId !== active.id) {
+      selectArtifact(checkpoint.artifactId);
+    }
+    setLayout('split');
+    setPreview(
+      checkpointId ===
+        history.checkpoints.findLast(
+          (item) => item.artifactId === checkpoint.artifactId
+        )?.id
+        ? null
+        : {
+            againstId: null,
+            artifactId: checkpoint.artifactId,
+            checkpointId,
+            compare: false,
+          }
+    );
+  };
+
+  const toggleBookmark = (checkpointId: string) =>
+    setHistory((prev) => ({
+      ...prev,
+      checkpoints: toggleCheckpointBookmark(prev.checkpoints, checkpointId),
+    }));
+
+  const updateDesign = (editor: Editor, patch: ArtifactDesignTokenValues) => {
+    if (!applyArtifactDesignRecordUpdate(editor, FRAME_ID, patch)) return;
+
+    const step = editor.read.history().undos.at(-1);
+
+    if (step) setDesignSteps((prev) => [...prev, step]);
+  };
+
+  const undoDesign = (editor: Editor) => {
+    if (editor.read.history().undos.at(-1) !== designSteps.at(-1)) return;
+    editor.api.history.undo();
+    setDesignSteps((prev) => prev.slice(0, -1));
+  };
+
+  const shareId = `share-${active.id}-v${liveCheckpoint?.version ?? active.version}`;
+
+  const copyShareLink = async () => {
+    const url = `${window.location.origin}${window.location.pathname}#${shareId}`;
+
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setNotice('Copy failed. Your browser blocked clipboard access.');
+    }
+  };
+
+  const remix = async () => {
+    const document = projectArtifactShareSnapshot(liveDoc);
+    const snapshotSha256 = await sha256Hex(canonicalizeWorkspaceJson(document));
+    const fork = buildLocalArtifactFork({
+      document,
+      forkedAt: timestamp(),
+      forkedBy: userId,
+      kind: active.kind,
+      language: active.language,
+      newArtifactId: nextId(`${active.id}-remix`),
+      shareId,
+      snapshotSha256,
+      title: `${active.title} remix`,
+    });
+    const { id } = fork.artifact;
+
+    setForks((prev) => [...prev, { ...fork.artifact, document }]);
+    setDocs((prev) => ({ ...prev, [id]: document }));
+    setBaselines((prev) => ({ ...prev, [id]: document }));
+    setHistory((prev) => ({
+      checkpoints: appendArtifactCheckpoint(prev.checkpoints, fork.checkpoint),
+      snapshots: { ...prev.snapshots, [fork.checkpoint.id]: document },
+    }));
+    setShareOpen(false);
+    stopTurn('switched');
+    setActiveId(id);
+    setPreview(null);
+    setDesignSteps([]);
     setNotice(null);
   };
 
@@ -900,11 +1089,14 @@ export function AgentArtifactWorkspace({
         stopped === 'failed' ||
         stopped === 'stopped'
       ) {
-        recordCheckpoint(editor, artifact, {
-          label: `Turn ${turnIndex} · stopped`,
-          tier: turnTier,
-          turnIndex,
-        });
+        attachCheckpoint(
+          messageId,
+          recordCheckpoint(editor, artifact, {
+            label: `Turn ${turnIndex} · stopped`,
+            tier: turnTier,
+            turnIndex,
+          })
+        );
       }
       return;
     }
@@ -919,11 +1111,14 @@ export function AgentArtifactWorkspace({
       { status },
       reply || `Rewrote ${describeTarget(target)} in ${artifact.title}.`
     );
-    recordCheckpoint(editor, artifact, {
-      label: `Turn ${turnIndex}`,
-      tier: turnTier,
-      turnIndex,
-    });
+    attachCheckpoint(
+      messageId,
+      recordCheckpoint(editor, artifact, {
+        label: `Turn ${turnIndex}`,
+        tier: turnTier,
+        turnIndex,
+      })
+    );
   };
 
   const decideTurn = (
@@ -950,6 +1145,8 @@ export function AgentArtifactWorkspace({
     if (!found || !snapshot) return;
 
     stopTurn('rewound');
+    setPreview(null);
+    setDesignSteps([]);
     editor.update((tx) => {
       tx.history.newBatch();
       tx.value.replace(structuredClone(snapshot));
@@ -994,11 +1191,27 @@ export function AgentArtifactWorkspace({
       >
         {(editor) => {
           const content = (
-            <ArtifactContent
-              className={layout === 'inline' ? 'px-4 py-3 ps-9' : undefined}
-              title={active.title}
-            />
+            <div
+              className={cn(
+                'transition-[margin,padding,background-color,border-color,border-radius,box-shadow] duration-300',
+                getArtifactDesignClasses(designRecord)
+              )}
+              data-artifact-node={FRAME_ID}
+            >
+              <ArtifactContent
+                className={layout === 'inline' ? 'px-4 py-3 ps-9' : undefined}
+                title={active.title}
+              />
+            </div>
           );
+          const previewSnapshot = activePreview
+            ? history.snapshots[activePreview.checkpointId]
+            : undefined;
+          const previewCheckpoint = activePreview
+            ? activeCheckpoints.find(
+                (item) => item.id === activePreview.checkpointId
+              )
+            : undefined;
 
           return (
             <div
@@ -1023,7 +1236,7 @@ export function AgentArtifactWorkspace({
                   className={cn(SEGMENT_GROUP, 'max-w-full overflow-x-auto')}
                   role="tablist"
                 >
-                  {artifacts.map((item) => {
+                  {allArtifacts.map((item) => {
                     const selected = item.id === active.id;
 
                     return (
@@ -1031,6 +1244,9 @@ export function AgentArtifactWorkspace({
                         key={item.id}
                         aria-selected={selected}
                         className={SEGMENT}
+                        data-remix={
+                          forks.some((fork) => fork.id === item.id) || undefined
+                        }
                         data-state={selected ? 'on' : 'off'}
                         onClick={() => selectArtifact(item.id)}
                         role="tab"
@@ -1113,7 +1329,25 @@ export function AgentArtifactWorkspace({
                         <WorkspaceMessage
                           key={message.id}
                           activeArtifactId={active.id}
+                          checkpoint={
+                            message.checkpointId
+                              ? history.checkpoints.find(
+                                  (item) => item.id === message.checkpointId
+                                )
+                              : undefined
+                          }
+                          liveCheckpointId={
+                            message.turn
+                              ? history.checkpoints.findLast(
+                                  (item) =>
+                                    item.artifactId === message.turn?.artifactId
+                                )?.id
+                              : undefined
+                          }
                           message={message}
+                          onPreview={previewVersion}
+                          onToggleBookmark={toggleBookmark}
+                          previewId={activePreview?.checkpointId ?? null}
                           onDecide={(action) =>
                             decideTurn(editor, message, action)
                           }
@@ -1264,10 +1498,113 @@ export function AgentArtifactWorkspace({
                       <span className="min-w-0 truncate text-sm font-medium">
                         {active.title}
                       </span>
-                      <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline">
-                        v{activeCheckpoints.at(-1)?.version ?? active.version}
-                      </span>
-                      <div className="ms-auto flex shrink-0 items-center gap-1.5">
+                      <div className="ms-auto flex shrink-0 items-center gap-1">
+                        <Popover onOpenChange={setDesignOpen} open={designOpen}>
+                          <PopoverTrigger asChild>
+                            <Button
+                              aria-label="Design"
+                              aria-pressed={designOpen}
+                              className="h-8 gap-1.5 px-2 text-xs"
+                              data-slot="artifact-design-toggle"
+                              data-state={designOpen ? 'on' : 'off'}
+                              size="sm"
+                              title="Restyle the artifact without a model turn"
+                              variant="ghost"
+                            >
+                              <PaletteIcon className="size-3.5" />
+                              <span className="hidden lg:inline">Design</span>
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align="end"
+                            className="w-auto border-0 bg-transparent p-0 shadow-none"
+                          >
+                            <ArtifactDesignInspector
+                              canUndo={
+                                designSteps.length > 0 &&
+                                editor.read.history().undos.at(-1) ===
+                                  designSteps.at(-1)
+                              }
+                              diffs={designDiffs}
+                              locked={activePreview !== null}
+                              lockedReason="Previewing"
+                              onChange={(patch) => updateDesign(editor, patch)}
+                              onUndo={() => undoDesign(editor)}
+                              target="Artifact frame"
+                              value={designRecord ?? {}}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        <Popover onOpenChange={setShareOpen} open={shareOpen}>
+                          <PopoverTrigger asChild>
+                            <Button
+                              aria-label="Share"
+                              className="h-8 gap-1.5 px-2 text-xs"
+                              data-slot="artifact-share-trigger"
+                              size="sm"
+                              variant="ghost"
+                            >
+                              <Share2Icon className="size-3.5" />
+                              <span className="hidden lg:inline">Share</span>
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align="end"
+                            className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3"
+                            data-slot="artifact-share-popover"
+                          >
+                            <div className="space-y-0.5">
+                              <p className="text-sm font-medium">
+                                Share a read-only snapshot
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Pending suggestions, locks and review comments
+                                stay private.
+                              </p>
+                            </div>
+                            {shareOpen ? (
+                              <AgentArtifactWorkspaceStatic
+                                artifact={{
+                                  ...active,
+                                  document:
+                                    projectArtifactShareSnapshot(liveDoc),
+                                  version:
+                                    liveCheckpoint?.version ?? active.version,
+                                }}
+                                className={cn(
+                                  'max-h-56 overflow-y-auto text-xs',
+                                  getArtifactDesignClasses(designRecord),
+                                  'm-0 sm:m-0'
+                                )}
+                              />
+                            ) : null}
+                            <div className="flex items-center gap-2">
+                              <Button
+                                className="h-8 flex-1 gap-1.5 text-xs"
+                                data-slot="artifact-share-copy"
+                                onClick={() => void copyShareLink()}
+                                size="sm"
+                                variant="outline"
+                              >
+                                {copied ? (
+                                  <CheckIcon className="size-3.5" />
+                                ) : (
+                                  <CopyIcon className="size-3.5" />
+                                )}
+                                {copied ? 'Copied' : 'Copy link'}
+                              </Button>
+                              <Button
+                                className="h-8 flex-1 gap-1.5 text-xs"
+                                data-slot="artifact-remix-trigger"
+                                onClick={() => void remix()}
+                                size="sm"
+                              >
+                                <GitForkIcon className="size-3.5" />
+                                Remix
+                              </Button>
+                            </div>
+                          </PopoverContent>
+                        </Popover>
                         <div
                           aria-label="Artifact view"
                           className={SEGMENT_GROUP}
@@ -1310,7 +1647,29 @@ export function AgentArtifactWorkspace({
                         </Button>
                       </div>
                     </div>
-                    {openComments.length > 0 ? (
+                    <div className="flex h-9 shrink-0 items-center border-b px-2.5">
+                      <ArtifactVersionPills
+                        compareLabel={
+                          activePreview?.compare ? 'Comparing' : 'Compare'
+                        }
+                        liveId={liveCheckpoint?.id}
+                        onCompare={
+                          activePreview
+                            ? () =>
+                                setPreview({
+                                  ...activePreview,
+                                  againstId: null,
+                                  compare: !activePreview.compare,
+                                })
+                            : undefined
+                        }
+                        onSelect={previewVersion}
+                        onToggleBookmark={toggleBookmark}
+                        previewId={activePreview?.checkpointId ?? null}
+                        versions={activeCheckpoints}
+                      />
+                    </div>
+                    {openComments.length > 0 && !activePreview ? (
                       <div
                         className="flex shrink-0 gap-1.5 overflow-x-auto border-b px-3 py-1.5 [scrollbar-width:none]"
                         data-slot="agent-review-comments"
@@ -1324,7 +1683,35 @@ export function AgentArtifactWorkspace({
                         ))}
                       </div>
                     ) : null}
-                    {paneMode === 'edit' ? (
+                    {activePreview && previewSnapshot && previewCheckpoint ? (
+                      <VersionPreviewPane
+                        againstLabel={
+                          activePreview.againstId
+                            ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
+                            : `v${liveCheckpoint?.version ?? active.version} live`
+                        }
+                        againstSnapshot={
+                          (activePreview.againstId
+                            ? history.snapshots[activePreview.againstId]
+                            : undefined) ?? liveDoc
+                        }
+                        artifact={active}
+                        checkpoint={previewCheckpoint}
+                        compare={activePreview.compare}
+                        onExit={() => setPreview(null)}
+                        onRestore={() =>
+                          rewind(editor, activePreview.checkpointId)
+                        }
+                        onToggleCompare={() =>
+                          setPreview({
+                            ...activePreview,
+                            againstId: null,
+                            compare: !activePreview.compare,
+                          })
+                        }
+                        snapshot={previewSnapshot}
+                      />
+                    ) : paneMode === 'edit' ? (
                       <>
                         <SuggestionReviewBar />
                         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1393,6 +1780,140 @@ function TurnDiff({
       identity="authoritative"
       plugins={DIFF_PLUGINS}
     />
+  );
+}
+
+function VersionPreviewPane({
+  againstLabel,
+  againstSnapshot,
+  artifact,
+  checkpoint,
+  compare,
+  onExit,
+  onRestore,
+  onToggleCompare,
+  snapshot,
+}: {
+  againstLabel: string;
+  againstSnapshot: EditorDocumentValue;
+  artifact: AgentArtifactDescriptor;
+  checkpoint: ArtifactCheckpoint;
+  compare: boolean;
+  onExit: () => void;
+  onRestore: () => void;
+  onToggleCompare: () => void;
+  snapshot: EditorDocumentValue;
+}) {
+  const designDiffs = diffArtifactDesignRecords(
+    readArtifactDesignState(snapshot),
+    readArtifactDesignState(againstSnapshot)
+  );
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-slot="artifact-version-preview"
+      data-state={compare ? 'compare' : 'preview'}
+    >
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/40 px-3 py-1.5"
+        data-slot="artifact-preview-banner"
+        role="status"
+      >
+        <EyeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">
+          {compare
+            ? `v${checkpoint.version} → ${againstLabel}`
+            : `Previewing v${checkpoint.version} · read-only`}
+        </span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            className="h-7 px-2 text-xs"
+            data-slot="artifact-preview-exit"
+            onClick={onExit}
+            size="sm"
+            variant="ghost"
+          >
+            Return to live
+          </Button>
+          <Button
+            aria-pressed={compare}
+            className="h-7 px-2 text-xs aria-pressed:bg-background aria-pressed:shadow-xs"
+            data-slot="artifact-preview-compare"
+            onClick={onToggleCompare}
+            size="sm"
+            variant="ghost"
+          >
+            Compare
+          </Button>
+          <Button
+            className="h-7 gap-1 px-2 text-xs"
+            data-slot="artifact-preview-restore"
+            onClick={onRestore}
+            size="sm"
+            variant="outline"
+          >
+            <RotateCcwIcon className="size-3" />
+            Restore
+          </Button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {compare ? (
+          <div className="flex flex-col gap-2">
+            {designDiffs.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {designDiffs.map((diff) => (
+                  <span
+                    key={`${diff.targetId}:${diff.token}`}
+                    className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                    data-slot="artifact-design-diff-badge"
+                  >
+                    {diff.token}
+                    <span className="line-through">{diff.before}</span>→
+                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                      {diff.after}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <DocumentDiff
+              after={
+                projectAuthoredDocument(againstSnapshot, {
+                  projection: 'proposed',
+                }).document
+              }
+              afterLabel={againstLabel}
+              before={
+                projectAuthoredDocument(snapshot, { projection: 'proposed' })
+                  .document
+              }
+              beforeLabel={`v${checkpoint.version}`}
+              defaultView="unified"
+              identity="authoritative"
+              plugins={DIFF_PLUGINS}
+            />
+          </div>
+        ) : (
+          <AgentArtifactWorkspaceStatic
+            artifact={{
+              ...artifact,
+              document: snapshot,
+              version: checkpoint.version,
+            }}
+            className={cn(
+              getArtifactDesignClasses(
+                readArtifactDesignRecord(snapshot, FRAME_ID)
+              ),
+              'm-0 sm:m-0'
+            )}
+            permissionTier={checkpoint.permissionTier}
+            projection="proposed"
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1585,15 +2106,25 @@ function ReviewCommentButton({
 
 function WorkspaceMessage({
   activeArtifactId,
+  checkpoint,
+  liveCheckpointId,
   message,
   onDecide,
   onOpen,
+  onPreview,
+  onToggleBookmark,
+  previewId,
   titles,
 }: {
   activeArtifactId: string;
+  checkpoint?: ArtifactCheckpoint;
+  liveCheckpointId?: string;
   message: AgentWorkspaceMessage;
   onDecide: (action: 'accept' | 'reject') => void;
   onOpen: (artifactId: string) => void;
+  onPreview: (checkpointId: string) => void;
+  onToggleBookmark: (checkpointId: string) => void;
+  previewId: string | null;
   titles: Readonly<Record<string, string>>;
 }) {
   if (message.role === 'event') {
@@ -1650,6 +2181,16 @@ function WorkspaceMessage({
             onOpen={() => onOpen(turn.artifactId)}
             title={titles[turn.artifactId] ?? 'the artifact'}
             turn={turn}
+          />
+        ) : null}
+        {checkpoint ? (
+          <ArtifactVersionPills
+            className="mt-1.5"
+            liveId={liveCheckpointId}
+            onSelect={onPreview}
+            onToggleBookmark={onToggleBookmark}
+            previewId={previewId}
+            versions={[checkpoint]}
           />
         ) : null}
       </div>

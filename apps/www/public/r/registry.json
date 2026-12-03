@@ -1749,11 +1749,12 @@
     {
       "name": "element-pick-composer",
       "title": "Element Pick Composer",
-      "description": "Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.",
+      "description": "Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs. Zero-token inspector edits share one undo stack with prompts, and version pills, preview pins and Share & Remix ride along.",
       "dependencies": [
         "cn"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/artifact-ux.json",
         "https://platejs.org/r/bubble.json",
         "https://platejs.org/r/marker.json",
         "https://platejs.org/r/message.json",
@@ -6429,13 +6430,14 @@
     {
       "name": "agent-artifact-workspace",
       "title": "Agent Artifact Workspace",
-      "description": "Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, and per-turn rewind checkpoints.",
+      "description": "Reusable split-screen or inline live Plate artifact workspace beside chat (Doc, Plan, Code) with word-level streamed tracked diffs, SuggestionReviewBar, DocumentDiff turn review, block review comment chips, permission tiers, per-turn rewind checkpoints, inline version pills with read-only preview and compare, a zero-token Design inspector, and Share & Remix snapshots.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/artifact-ux.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/code-block.json",
         "https://platejs.org/r/diff.json",
@@ -6579,6 +6581,44 @@
         ],
         "examples": [
           "mcp-app-artifact-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "artifact-ux",
+      "title": "Artifact UX",
+      "description": "Artifact review UI: a zero-token design inspector over closed tokens with one-step undo, inline v1 · v2 ★ · v3 version pills with bookmarks and read-only preview, and numbered element-anchored preview pins that batch into chat.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/agent-workspace-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/agent-workspace-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/artifact-ux.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-ux.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ],
+        "examples": [
+          "chat-doc-artifact-demo",
+          "element-pick-composer-demo"
         ]
       },
       "type": "registry:component"

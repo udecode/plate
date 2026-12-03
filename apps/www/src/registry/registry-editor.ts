@@ -881,7 +881,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs and one-step undo.',
+      'Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs. Zero-token inspector edits share one undo stack with prompts, and version pills, preview pins and Share & Remix ride along.',
     files: [
       {
         path: 'components/editor/element-pick-composer-engine.ts',

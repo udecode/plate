@@ -15,6 +15,7 @@ import type {
   Element,
   Path,
   PropertyValueDescriptor,
+  RecordSetHandle,
   SchemaBlockContentOptions,
   SchemaContent,
   SchemaContentRootContribution,
@@ -445,7 +446,9 @@ export type PluginSchemaPropertyMap = Readonly<
 export type PluginSchemaRootMap = Readonly<Record<string, SchemaContent>>;
 
 /** Named document or session record sets contributed by a plugin schema. */
-export type PluginSchemaRecordMap = Readonly<Record<string, SchemaRecordSet>>;
+export type PluginSchemaRecordMap = Readonly<
+  Record<string, RecordSetHandle | SchemaRecordSet>
+>;
 
 type PluginElementSchemaDeclaration = Readonly<{
   contentRoots?: readonly SchemaContentRootContribution[];

@@ -136,6 +136,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
           'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, Spotlighting & pma1. receipts',
       },
       {
+        id: 'artifact-ux-share-remix-security',
+        title:
+          'Artifact design-token locks, zero-oracle Share/Remix forks & signed fork receipts',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
@@ -824,7 +829,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,mcp-apps.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

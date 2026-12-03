@@ -103,7 +103,13 @@
             "name": "data-access"
           },
           {
+            "name": "data-artifact-node"
+          },
+          {
             "name": "data-layout"
+          },
+          {
+            "name": "data-remix"
           },
           {
             "name": "data-slot",
@@ -112,7 +118,12 @@
               "agent-artifact-chat",
               "agent-artifact-pane",
               "agent-artifact-workspace",
-              "agent-review-comments"
+              "agent-review-comments",
+              "artifact-design-toggle",
+              "artifact-remix-trigger",
+              "artifact-share-copy",
+              "artifact-share-popover",
+              "artifact-share-trigger"
             ]
           },
           {
@@ -1456,6 +1467,253 @@
           }
         ],
         "description": "Read-only, line-numbered HTML source with light tag and attribute coloring."
+      }
+    ],
+    "artifact-ux": [
+      {
+        "name": "ArtifactDesignInspector",
+        "props": [
+          {
+            "name": "onChange",
+            "required": true,
+            "type": "(patch: ArtifactDesignTokenValues) => void"
+          },
+          {
+            "name": "target",
+            "required": true,
+            "type": "string",
+            "description": "Name of the inspected element, like `Artifact frame` or `<Button#cta>`."
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "ArtifactDesignTokenValues"
+          },
+          {
+            "name": "canUndo",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "copy",
+            "required": false,
+            "type": "Readonly<{ label: string; maxLength?: number; value: string }>",
+            "description": "Optional inline text field committed on blur or Enter."
+          },
+          {
+            "name": "diffs",
+            "required": false,
+            "type": "ReadonlyArray< Readonly<{ after: string; before: string; token: string }> >",
+            "default": "NO_DIFFS"
+          },
+          {
+            "name": "locked",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "lockedReason",
+            "required": false,
+            "type": "string",
+            "default": "'Locked'"
+          },
+          {
+            "name": "onClose",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onCopyChange",
+            "required": false,
+            "type": "(value: string) => void"
+          },
+          {
+            "name": "onUndo",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "options",
+            "required": false,
+            "type": "ArtifactDesignOptions",
+            "default": "ALL_DESIGN_OPTIONS"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-ux.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-design-diff",
+              "artifact-design-inspector",
+              "artifact-design-locked",
+              "artifact-design-token-cost",
+              "artifact-design-undo"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Compact visual inspector for closed design tokens. Every change is a direct edit that costs no model tokens, and `onUndo` reverts the last one."
+      },
+      {
+        "name": "ArtifactPinOverlay",
+        "props": [
+          {
+            "name": "active",
+            "required": true,
+            "type": "boolean",
+            "description": "Pin mode: a click on a target drops a pin instead of acting."
+          },
+          {
+            "name": "frameRef",
+            "required": true,
+            "type": "React.RefObject<HTMLElement | null>"
+          },
+          {
+            "name": "onBodyChange",
+            "required": true,
+            "type": "(id: string, body: string) => void"
+          },
+          {
+            "name": "onDraftDone",
+            "required": true,
+            "type": "() => void",
+            "description": "Enter in the note field: the draft pin is done."
+          },
+          {
+            "name": "onPlace",
+            "required": true,
+            "type": "( pin: Readonly<{ pinX: number; pinY: number; targetId: string }> ) => void"
+          },
+          {
+            "name": "onRemove",
+            "required": true,
+            "type": "(id: string) => void"
+          },
+          {
+            "name": "onSend",
+            "required": true,
+            "type": "( pins: readonly ArtifactReviewComment[], chips: readonly ReviewCommentChip[] ) => void",
+            "description": "Sends every unsent pin with a note, plus its chat-safe chip."
+          },
+          {
+            "name": "pins",
+            "required": true,
+            "type": "readonly ArtifactReviewComment[]"
+          },
+          {
+            "name": "draftId",
+            "required": false,
+            "type": "string | null",
+            "default": "null",
+            "description": "The pin whose note is being typed."
+          },
+          {
+            "name": "getTargetLabel",
+            "required": false,
+            "type": "(targetId: string) => string",
+            "default": "readOwnTargetLabel"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-ux.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ref"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-pin",
+              "artifact-pin-note",
+              "artifact-pin-orphans",
+              "artifact-pin-overlay",
+              "artifact-pin-send",
+              "artifact-pin-tray"
+            ]
+          },
+          {
+            "name": "data-state",
+            "values": [
+              "anchored",
+              "orphaned"
+            ]
+          }
+        ],
+        "description": "Numbered preview pins over the `data-artifact-node` or `data-inspect-id` elements inside `frameRef`. Render it in a `relative` box that also holds the frame. Pins whose target is hidden, zero-sized or gone move to the orphan tray, and `onSend` batches every unsent pin into chat chips."
+      },
+      {
+        "name": "ArtifactVersionPills",
+        "props": [
+          {
+            "name": "onSelect",
+            "required": true,
+            "type": "(id: string) => void"
+          },
+          {
+            "name": "versions",
+            "required": true,
+            "type": "readonly ArtifactVersionPill[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "compareLabel",
+            "required": false,
+            "type": "string",
+            "default": "'Compare'"
+          },
+          {
+            "name": "liveId",
+            "required": false,
+            "type": "string",
+            "description": "The live version; defaults to the last one."
+          },
+          {
+            "name": "onCompare",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onToggleBookmark",
+            "required": false,
+            "type": "(id: string) => void"
+          },
+          {
+            "name": "previewId",
+            "required": false,
+            "type": "string | null",
+            "default": "null",
+            "description": "The previewed version, or null while the live version shows."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-ux.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-version-bookmark",
+              "artifact-version-compare",
+              "artifact-version-pill",
+              "artifact-version-pills"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Inline `v1 · v2 ★ · v3` scrubber. Selecting a pill only previews it; the live version stays untouched until the host restores one."
       }
     ],
     "blackout-redaction": [
@@ -3206,8 +3464,18 @@
           {
             "name": "data-slot",
             "values": [
+              "artifact-preview-banner",
+              "artifact-preview-exit",
+              "artifact-preview-restore",
+              "artifact-remix-trigger",
+              "artifact-share-copy",
+              "artifact-share-popover",
+              "artifact-share-trigger",
               "element-pick-composer",
+              "element-pick-direct-edit",
               "element-pick-inspect",
+              "element-pick-pin",
+              "element-pick-remix-badge",
               "element-pick-submit",
               "element-pick-suggestion",
               "element-pick-undo"
@@ -3251,6 +3519,24 @@
             "name": "targets",
             "required": true,
             "type": "readonly InspectElementId[]"
+          },
+          {
+            "name": "frameRef",
+            "required": false,
+            "type": "React.RefObject<HTMLDivElement | null>",
+            "description": "The scrolling canvas that holds every `data-inspect-id` element."
+          },
+          {
+            "name": "pinning",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "status",
+            "required": false,
+            "type": "React.ReactNode",
+            "description": "Toolbar content shown while neither Inspect nor Pin is on."
           }
         ],
         "source": "apps/www/src/registry/components/editor/element-pick-composer.tsx",
@@ -3270,6 +3556,7 @@
           {
             "name": "data-slot",
             "values": [
+              "element-pick-canvas",
               "element-pick-card",
               "element-pick-preview",
               "element-pick-upgrade"

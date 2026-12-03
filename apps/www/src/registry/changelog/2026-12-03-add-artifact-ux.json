@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-add-artifact-ux",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-add-artifact-ux.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Artifact UX design inspector, version pills, preview pins and Share & Remix",
+  "targets": [
+    {
+      "name": "artifact-ux",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-workspace-engine.ts",
+        "apps/www/src/registry/components/editor/artifact-ux.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "element-pick-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/element-pick-composer-engine.ts",
+        "apps/www/src/registry/components/editor/element-pick-composer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-artifact-ux-design-inspector-version-pills-9e9295f1",
+      "kind": "new",
+      "summary": "Add `ArtifactDesignPlugin`, `ArtifactDesignInspector`, `ArtifactVersionPills` and `ArtifactPinOverlay` for zero-token design edits with one-step undo, `v1 · v2 ★ · v3` version scrubbing with bookmarks, and numbered preview pins that batch into chat",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-ux"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-artifact-ux",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-agent-artifact-workspace-artifact-ux-4b7e1c2d",
+      "kind": "behavior",
+      "summary": "Add inline version pills with read-only preview, compare and restore, a Design inspector for the artifact frame, and a Share popover with a sanitized snapshot and one-click Remix",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-artifact-ux",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-element-pick-composer-artifact-ux-8d3f5a60",
+      "kind": "behavior",
+      "summary": "Put inspector edits and prompt patches on one undo stack, and add version pills, Pin mode with Send to chat, and Share & Remix",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["element-pick-composer"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-artifact-ux",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

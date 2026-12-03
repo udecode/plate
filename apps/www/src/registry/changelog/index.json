@@ -77,6 +77,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-add-artifact-ux",
+      "href": "/registry/changelog/2026-12-03-add-artifact-ux.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Artifact UX design inspector, version pills, preview pins and Share & Remix",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "artifact-ux",
+        "agent-artifact-workspace",
+        "element-pick-composer"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-agent-composer",
       "href": "/registry/changelog/2026-12-03-agent-composer.json",
       "status": "draft",

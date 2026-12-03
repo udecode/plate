@@ -1,0 +1,22 @@
+---
+id: 2026-12-03-add-artifact-ux
+date: 2026-12-03
+status: draft
+kind: new
+summary: 'Add Artifact UX design inspector, version pills, preview pins and Share & Remix'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-artifact-ux-design-inspector-version-pills-9e9295f1","kind":"new","migrationNotes":[]} -->
+
+- **`artifact-ux`**: Add `ArtifactDesignPlugin`, `ArtifactDesignInspector`, `ArtifactVersionPills` and `ArtifactPinOverlay` for zero-token design edits with one-step undo, `v1 · v2 ★ · v3` version scrubbing with bookmarks, and numbered preview pins that batch into chat
+
+<!-- entry: {"id":"2026-12-03-agent-artifact-workspace-artifact-ux-4b7e1c2d","kind":"behavior","migrationNotes":[]} -->
+
+- **`agent-artifact-workspace`**: Add inline version pills with read-only preview, compare and restore, a Design inspector for the artifact frame, and a Share popover with a sanitized snapshot and one-click Remix
+
+<!-- entry: {"id":"2026-12-03-element-pick-composer-artifact-ux-8d3f5a60","kind":"behavior","migrationNotes":[]} -->
+
+- **`element-pick-composer`**: Put inspector edits and prompt patches on one undo stack, and add version pills, Pin mode with Send to chat, and Share & Remix

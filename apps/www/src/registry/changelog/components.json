@@ -1,7 +1,10 @@
 {
   "schemaVersion": 1,
   "components": {
-    "agent-artifact-workspace": ["2026-12-03-add-agent-artifact-workspace"],
+    "agent-artifact-workspace": [
+      "2026-12-03-add-agent-artifact-workspace",
+      "2026-12-03-add-artifact-ux"
+    ],
     "agent-artifact-workspace-static": [
       "2026-12-03-add-agent-artifact-workspace"
     ],
@@ -11,6 +14,11 @@
     "agent-starter-demo": ["2026-12-03-add-agent-starter"],
     "artifact-sandbox": ["2026-12-03-add-artifact-sandbox"],
     "artifact-sandbox-static": ["2026-12-03-add-artifact-sandbox"],
+    "artifact-ux": ["2026-12-03-add-artifact-ux"],
+    "element-pick-composer": [
+      "2026-12-03-add-artifact-ux",
+      "2026-12-03-element-pick-composer-demo"
+    ],
     "prompt-editor": [
       "2026-12-03-agent-composer",
       "2026-12-03-prompt-editor-paste-and-preview-focus",
@@ -163,7 +171,6 @@
       "2026-09-02-comments-ownership",
       "2026-08-18-isolate-docx-file-io"
     ],
-    "element-pick-composer": ["2026-12-03-element-pick-composer-demo"],
     "element-pick-composer-demo": ["2026-12-03-element-pick-composer-demo"],
     "find": [
       "2026-12-03-find-preserve-case-and-open-find",

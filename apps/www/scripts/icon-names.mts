@@ -437,6 +437,20 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiGitBranchLine',
     tabler: 'IconGitBranch',
   },
+  GitCompareArrows: {
+    hugeicons: 'GitCompareIcon',
+    lucide: 'GitCompareArrowsIcon',
+    phosphor: 'GitDiffIcon',
+    remixicon: 'RiGitPullRequestLine',
+    tabler: 'IconGitCompare',
+  },
+  GitFork: {
+    hugeicons: 'GitForkIcon',
+    lucide: 'GitForkIcon',
+    phosphor: 'GitForkIcon',
+    remixicon: 'RiGitForkLine',
+    tabler: 'IconGitFork',
+  },
   Grid2X2: {
     hugeicons: 'LayoutGridIcon',
     lucide: 'Grid2X2',
@@ -667,6 +681,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'LockKeyOpenIcon',
     remixicon: 'RiLockUnlockLine',
     tabler: 'IconLockOpen',
+  },
+  MapPin: {
+    hugeicons: 'Location01Icon',
+    lucide: 'MapPinIcon',
+    phosphor: 'MapPinIcon',
+    remixicon: 'RiMapPinLine',
+    tabler: 'IconMapPin',
   },
   MessageSquareText: {
     hugeicons: 'Comment01Icon',
@@ -906,12 +927,26 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiSearchLine',
     tabler: 'IconSearch',
   },
+  Send: {
+    hugeicons: 'SentIcon',
+    lucide: 'SendIcon',
+    phosphor: 'PaperPlaneTiltIcon',
+    remixicon: 'RiSendPlaneLine',
+    tabler: 'IconSend',
+  },
   Settings: {
     hugeicons: 'SettingsIcon',
     lucide: 'Settings',
     phosphor: 'GearIcon',
     remixicon: 'RiSettingsLine',
     tabler: 'IconSettings',
+  },
+  Share2: {
+    hugeicons: 'Share08Icon',
+    lucide: 'Share2Icon',
+    phosphor: 'ShareNetworkIcon',
+    remixicon: 'RiShareLine',
+    tabler: 'IconShare',
   },
   ShieldCheck: {
     hugeicons: 'SecurityCheckIcon',
