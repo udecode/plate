@@ -128,16 +128,22 @@ export const computeDocxIdSeeds = (
     }
   }
 
+  const maxAnnotationId = Math.max(
+    envelope.maxIds.bookmarkId,
+    envelope.maxIds.commentId,
+    envelope.maxIds.revisionId
+  );
+
   return Object.freeze({
     abstractNumId: envelope.maxIds.abstractNumId,
-    bookmarkId: envelope.maxIds.bookmarkId,
+    bookmarkId: maxAnnotationId,
     docPrId: envelope.maxIds.docPrId,
     mediaPaths: new Set(
       [...sourcePackage.entries.keys()].map((part) => part.toLowerCase())
     ),
     numId: envelope.maxIds.numId,
     relIdOffset: maxRelNum,
-    revisionId: envelope.maxIds.revisionId,
+    revisionId: maxAnnotationId,
   });
 };
 
@@ -1515,6 +1521,7 @@ export const tryPatchDocxEnvelope = (
   };
   const usedDocRelIds = new Set<string>();
   const keptCoreRelTypes = new Set<string>();
+  let keptSettingsPart: string | null = null;
 
   // 1. Keep core preserved source parts & referenced source sub-parts (headers, footers, charts, diagrams, images, hyperlinks, endnotes).
   for (const rel of sourceMainRels) {
@@ -1694,6 +1701,7 @@ export const tryPatchDocxEnvelope = (
       copiedContentTypes.set(destPart, ct);
       usedDocRelIds.add(rel.id);
       keptCoreRelTypes.add(kind);
+      if (kind === 'settings') keptSettingsPart = destPart;
       appendRelationshipElement(finalDocRelsDoc.root, {
         id: rel.id,
         target: relativeTargetFrom('word/document.xml', destPart),
@@ -1831,6 +1839,43 @@ export const tryPatchDocxEnvelope = (
       target: relTarget,
       type: rel.type,
     });
+  }
+
+  // Strip dangling <w:footnotePr> / <w:endnotePr> from preserved settings.xml when
+  // the corresponding footnotes.xml / endnotes.xml part is absent in the final package.
+  if (keptSettingsPart) {
+    const finalRelTypes = new Set(
+      xmlChildElements(finalDocRelsDoc.root)
+        .filter((el) => el.local === 'Relationship')
+        .map((el) => relTypeLocal(xmlGetAttribute(el, 'Type') ?? ''))
+    );
+    const hasFootnotesPart = finalRelTypes.has('footnotes');
+    const hasEndnotesPart = finalRelTypes.has('endnotes');
+
+    if (!(hasFootnotesPart && hasEndnotesPart)) {
+      const settingsBytes = finalEntries.get(keptSettingsPart);
+
+      if (settingsBytes) {
+        const settingsDoc = parseXmlTree(decodeXml(settingsBytes));
+        let mutated = false;
+
+        for (const child of [...xmlChildElements(settingsDoc.root)]) {
+          if (
+            (!hasFootnotesPart && isWordElement(child, 'footnotePr')) ||
+            (!hasEndnotesPart && isWordElement(child, 'endnotePr'))
+          ) {
+            xmlRemoveNode(child);
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          finalEntries.set(
+            keptSettingsPart,
+            encodeXml(serializeXmlTree(settingsDoc, true))
+          );
+        }
+      }
+    }
   }
 
   // Always write regenerated docProps/core.xml (onEdit: 'drop', zero author PII leak).

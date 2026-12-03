@@ -38,6 +38,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-docx-author-names-and-summary-wrap",
+      "href": "/registry/changelog/2026-12-03-docx-author-names-and-summary-wrap.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Pass getAuthor for Word tracked-change names and wrap long export summaries",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "export-toolbar-button",
+        "import-toolbar-button",
+        "docx-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-docx-author-names-and-summary-wrap",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-docx-author-names-and-summary-wrap.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Pass getAuthor for Word tracked-change names and wrap long export summaries",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-document-shell.ts",
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "docx-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-export-toolbar-pass-getauthor-word-tracked-fcb8f3a6",
+      "kind": "behavior",
+      "summary": "Pass getAuthor for Word tracked-change names and wrap long export summaries",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "export-toolbar-button",
+        "import-toolbar-button",
+        "docx-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-docx-author-names-and-summary-wrap",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

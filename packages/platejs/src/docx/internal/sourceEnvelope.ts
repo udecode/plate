@@ -575,7 +575,6 @@ export const buildDocxSourceEnvelope = ({
       !inspected.hasHiddenText &&
       !inspected.hasOpaqueContent &&
       !inspected.hasComments &&
-      !inspected.hasRevisions &&
       (singleNodeType === 'paragraph' ||
         singleNodeType === 'p' ||
         singleNodeType === 'heading' ||

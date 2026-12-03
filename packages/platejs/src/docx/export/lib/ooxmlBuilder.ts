@@ -229,12 +229,15 @@ const stampCommentLastParagraphId = (
   return result;
 };
 
-const collectReviewAuthorsFromBlocks = (
+const collectReviewInfoFromBlocks = (
   blocks: readonly CompiledBlock[],
-  authors: Set<string>
+  authors: Set<string>,
+  state: { maxRevisionId: number }
 ): void => {
   const addRev = (rev: DocxRevision | null | undefined) => {
-    if (rev?.author) authors.add(rev.author);
+    if (!rev) return;
+    if (rev.author) authors.add(rev.author);
+    if (rev.id > state.maxRevisionId) state.maxRevisionId = rev.id;
   };
   const addRun = (run: ReviewRun | undefined) => {
     if (!run) return;
@@ -265,15 +268,15 @@ const collectReviewAuthorsFromBlocks = (
       addRev(block.paragraphBreakRevision?.revision);
       walkInlines(block.children);
     } else if (block.kind === 'blockquote') {
-      collectReviewAuthorsFromBlocks(block.children, authors);
+      collectReviewInfoFromBlocks(block.children, authors, state);
     } else if (block.kind === 'toc') {
       addRun(block.reviewRun);
-      collectReviewAuthorsFromBlocks(block.children, authors);
+      collectReviewInfoFromBlocks(block.children, authors, state);
     } else if (block.kind === 'table') {
       for (const row of block.rows) {
         addRev(row.rowRevision?.revision);
         for (const cell of row.cells) {
-          collectReviewAuthorsFromBlocks(cell.children, authors);
+          collectReviewInfoFromBlocks(cell.children, authors, state);
         }
       }
     } else if (block.kind === 'blockImage') {
@@ -287,6 +290,21 @@ const collectReviewAuthorsFromBlocks = (
       addRun(block.reviewRun);
     }
   }
+};
+
+const collectReviewAuthorsFromBlocks = (
+  blocks: readonly CompiledBlock[],
+  authors: Set<string>
+): void => {
+  collectReviewInfoFromBlocks(blocks, authors, { maxRevisionId: 0 });
+};
+
+const maxRevisionIdFromBlocks = (blocks: readonly CompiledBlock[]): number => {
+  const state = { maxRevisionId: 0 };
+
+  collectReviewInfoFromBlocks(blocks, new Set<string>(), state);
+
+  return state.maxRevisionId;
 };
 
 type LevelRules = Readonly<{
@@ -989,7 +1007,19 @@ export const buildOoxmlPackage = (
   options: BuildOoxmlOptions
 ): BuiltOoxmlPackage => {
   const { idSeeds, signal, styles } = options;
-  const revisionIdOffset = idSeeds?.revisionId ?? 0;
+  const maxCompiledRevisionId = Math.max(
+    maxRevisionIdFromBlocks(compiled.blocks),
+    ...compiled.footnotes.map((fn) => maxRevisionIdFromBlocks(fn.blocks))
+  );
+  // Word shares one annotation w:id namespace across revisions and bookmarks.
+  const revisionIdOffset = Math.max(
+    idSeeds?.revisionId ?? 0,
+    idSeeds?.bookmarkId ?? 0
+  );
+  const maxRevisionIdUsed =
+    maxCompiledRevisionId > 0
+      ? revisionIdOffset + maxCompiledRevisionId
+      : revisionIdOffset;
   const revisionAttrs = ({ at, author, id }: DocxRevision) => ({
     'w:author': author,
     ...(at > 0 ? { 'w:date': new Date(at).toISOString() } : {}),
@@ -1059,8 +1089,10 @@ export const buildOoxmlPackage = (
   );
 
   // Pre-register heading/summary bookmarks so forward TOC links resolve.
-  let nextBookmarkId =
-    idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0;
+  let nextBookmarkId = Math.max(
+    idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0,
+    maxCompiledRevisionId > 0 ? maxRevisionIdUsed + 1 : 0
+  );
   const bookmarks = new Map<string, Readonly<{ id: number; name: string }>>();
   const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
     for (const block of blocks) {

@@ -147,13 +147,14 @@ Word footnotes resolved through the document's `footnotes` relationship import a
 
 ### Retain the source for later export
 
-Set `retainSource: true` when the same editor imports, edits, and exports a Word file. A successful import then includes `source`. It is a `DocxSource` when exact export can return the package unchanged. Otherwise it is `null`, with a `source-unavailable` warning that names the first part exact export cannot admit. Keep the source in application state, pass it to `exportDocx`, and dispose it when the document closes or another file replaces it.
+Set `retainSource: true` when the same editor imports, edits, and exports a Word file. A successful import then includes `source`. It is a `DocxSource` when the package passes passive admission for exact reuse or source-aware envelope patching. Otherwise it is `null`, with a `source-unavailable` warning that names the first part admission refused. Keep the source in application state, pass it to `exportDocx`, and dispose it when the document closes or another file replaces it.
 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
 import { exportDocx } from "platejs/docx/export";
 import { importDocx } from "platejs/docx/import";
 
 const imported = await importDocx(file, {
+  getAuthor: (userId) => users[userId],
   plugins: BaseEditorKit,
   retainSource: true,
 });
@@ -163,6 +164,7 @@ if (!imported.ok) return imported.diagnostics;
 editor.update.value.replace(imported.document);
 
 const exported = await exportDocx(editor, {
+  getAuthor: (userId) => users[userId],
   projection: "review",
   source: imported.source,
 });
@@ -170,17 +172,19 @@ const exported = await exportDocx(editor, {
 imported.source?.dispose();
 ```
 
-Exact export admits a closed set of passive package content:
+Source admission accepts a closed set of passive Transitional and Strict Open XML package content, including Word for Mac `0xa220` zero-padded ZIP growth hints and Central-Directory-verified bit-3 data descriptors:
 
-- the OPC-resolved main document part, styles, settings, numbering, fonts, and theme;
-- headers, footers, footnotes, endnotes, and comments;
+- the OPC-resolved main document part, styles, `stylesWithEffects`, settings, `webSettings`, numbering, fonts, and theme;
+- headers, footers, footnotes, endnotes, comments, and `people.xml`;
 - core, extended, and custom document properties and a thumbnail;
+- passive XML-only charts, SmartArt diagrams, and DrawingML shapes without embedded workbooks;
 - AVIF, BMP, GIF, JPEG, PNG, and WebP images reached through internal relationships;
-- hyperlinks whose destination is absolute and meets the navigation floor.
+- hyperlinks whose destination is absolute and meets the navigation floor, plus internal `\l` bookmark anchors;
+- allowlisted passive field instructions (`PAGE`, `NUMPAGES`, `SECTIONPAGES`, `REF`, `PAGEREF`, `TOC`, `DATE`, `TIME`, `CREATEDATE`, `SAVEDATE`, `PRINTDATE`, `SEQ`, `STYLEREF`, `MERGEFIELD`, `AUTHOR`, `TITLE`, `SUBJECT`, `KEYWORDS`, `FILENAME`, `DOCPROPERTY`, and safe `HYPERLINK`).
 
-`PAGE` is the only recognized field instruction. Any other part, relationship, duplicate root metadata part, markup namespace, field instruction, XML processing instruction, or uninspected ZIP metadata (archive or entry comments, non-standard extra fields, digital signatures, or unreferenced byte gaps) leaves `source` null. That includes unsafe or relative hyperlinks, other external relationships, macros, ActiveX controls, OLE objects, imported HTML chunks, external templates, custom XML data other than Plate's review part, and SVG or EMF images. A null source does not mean the import lost content; exporting without a source generates the document from editor content.
+Any other part, relationship, duplicate root metadata part, active or unknown namespace, non-allowlisted field instruction, XML processing instruction, or uninspected ZIP metadata (archive or entry comments, non-standard extra fields, forged data descriptors, digital signatures, or unreferenced byte gaps) leaves `source` null. That includes unsafe or relative hyperlinks, other external relationships, macros, ActiveX controls, OLE objects, `word/embeddings/*` chart workbooks, imported HTML chunks, external templates, custom XML data other than Plate's review part, and SVG or EMF images. A null source does not mean the import lost content; exporting without a source generates the document from editor content.
 
-`DocxSource` retains the admitted compressed package plus immutable document, comment, schema, and limit correspondence. It does not retain expanded ZIP entries or an editor reference. `dispose()` is idempotent. An export that already acquired the source can finish after disposal; later exports report `source-unavailable` and generate a fresh DOCX.
+`DocxSource` retains the admitted compressed package plus immutable atomic body-unit provenance, comment, schema, and limit correspondence outside the editor JSON model. It does not retain expanded ZIP entries or an editor reference. `dispose()` is idempotent. An export that already acquired the source can finish after disposal; later exports report `source-unavailable` and generate a fresh DOCX.
 
 ### Import comments
 
@@ -206,7 +210,7 @@ Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revis
 
 Without `AuthoredPlugin`, or when the revisions cannot map to the installed schema, the importer flattens them into the proposed document and reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`).
 
-A file that Plate exported for review also holds Plate's review part. The importer restores only `AuthoredPlugin`-owned record sets and each reviewed block whose Word paragraphs are unchanged since export, verifying that both proposed and accepted visible text match the Word document and rejecting DOCX-dropped properties (such as `locked`) or disallowed link/image URLs. A block whose paragraphs were edited in Word, a package with multiple review parts, or a review part that fails verification falls back to native Word revisions and reports a warning.
+A file that Plate exported for review also holds Plate's review part. The importer restores only `AuthoredPlugin`-owned record sets and each reviewed block whose Word paragraphs are unchanged since export, verifying that both proposed and accepted visible text match the Word document and rejecting DOCX-dropped properties (such as `locked`) or disallowed link/image URLs. Pass `getAuthor` on `importDocx` when `exportDocx` resolved user IDs to display names: verification checks that `(getAuthor(claimedUserId)?.name.trim() || claimedUserId)` matches the visible Word `w:author` name without trusting `word/people.xml`, so Word Desktop `Windows Live` saves keep canonical user IDs while spoofed review claims fail closed. A block whose paragraphs were edited in Word, a package with multiple review parts, or a review part that fails verification falls back to native Word revisions and reports a warning.
 
 ### Import list numbering
 
@@ -361,16 +365,21 @@ Before returning a generated file, export checks the written package against the
 
 ### Source-aware export
 
-With a valid `source`, an unchanged `review` export returns the admitted file byte for byte. Exact reuse requires the same compiled schema, an unchanged review document, unchanged or omitted comments, no `title`, `margins`, `orientation`, `pageSize`, `styles`, or `fontFamily` option, and no `pageNumber: true`.
+With a valid `source`, an unchanged `review` export returns the admitted file byte for byte. Exact reuse requires the same compiled schema, an unchanged review document, unchanged resolved `getAuthor` display names, unchanged or omitted comments, no `title`, `margins`, `orientation`, `pageSize`, `styles`, or `fontFamily` option, and no `pageNumber: true`.
 
-If an exact check fails, `exportDocx` regenerates the complete document body. It keeps these source units when their internal relationships are closed, reachable, and nonconflicting:
+When the document, comments, projection, or layout options change on a Transitional `source` without an explicit `styles` or `fontFamily` override, `exportDocx` runs atomic OOXML envelope patching instead of discarding untouched Word markup:
 
-- headers and footers from a document with one section, including their images and hyperlinks;
-- non-linked custom document properties.
+- unchanged body units matched by imported element ID splice verbatim into the preserved `<w:document>` root, keeping custom XML namespaces, `mc:Ignorable`, untouched fields, content controls, and XML-only charts/diagrams intact;
+- modified single-paragraph clauses whose paragraph-level Plate properties did not change patch in place inside the source `<w:p>`, preserving custom `w:pStyle`, legal `w:numPr`, shading, borders, and inline `<w:sectPr>` breaks;
+- untouched `styles.xml`, `theme1.xml`, `numbering.xml`, `settings.xml`, `fontTable.xml`, `webSettings.xml`, and `stylesWithEffects.xml` stay intact, with new styles, numbering definitions, and fonts merged additively and all generated IDs seeded above the source maximum;
+- section-scoped headers and footers across multiple sections, per-ID filtered `word/endnotes.xml` (keeping only notes referenced by surviving blocks), and `docProps/custom.xml` entries whose linked bookmarks survived are retained via transitive `.rels` reachability GC;
+- explicit `pageSize`, `margins`, `orientation`, and `pageNumber: true` patch cleanly onto preserved `<w:sectPr>` elements and footers;
+- `docProps/core.xml` always regenerates on edit so source author metadata never leaks, and non-review (`accepted` / `proposed`) exports strip revisions and hidden text (`w:vanish`) from preserved stories and refuse to splice raw hidden-text or revision-bearing units;
+- `customXml/item1.xml` review fingerprints compute last over the final merged package.
 
-The regenerated package has its own core document properties and regenerates `word/footnotes.xml` from the editor's footnote nodes. It omits source body XML, body-only parts such as endnotes and body images, and headers and footers from a document with multiple sections. It also omits the source core and extended properties and the package thumbnail: the core properties, such as the author, title and creation date, the extended properties, which count pages and words and hold details such as the company name, and the thumbnail, which pictures the body. A custom property linked to body text (`linkTarget`) is omitted on regenerated export, and `docProps/custom.xml` is omitted when no non-linked custom properties remain. Diagnostics report why the source was rewritten and identify each omitted source part.
+Strict Open XML sources support exact byte reuse when unchanged and regenerate Transitional OOXML when edited. Passing explicit `styles` or `fontFamily` overrides source styling and falls back to generated styling with safe single-section header/footer and custom-property preservation. Diagnostics report why the source was rewritten and identify each omitted source part.
 
-When regeneration is required, omitted `comments` means that no comments are generated. Pass the current app-owned comment set explicitly to retain comments after an edit. Imported comment ranges are not relocated automatically.
+When regeneration or patching runs, omitted `comments` means that no comments are generated. Pass the current app-owned comment set explicitly to retain comments after an edit. Imported comment ranges are not relocated automatically.
 
 ### Export comments
 
@@ -387,10 +396,13 @@ const { comments, omittedCount } = toDocxComments(editor, {
 
 const result = await exportDocx(editor, {
   comments,
+  getAuthor: (userId) => users[userId],
   projection: "review",
   source: importedSource,
 });
 ```
+
+Pass the same `getAuthor` callback to `toDocxComments`, `exportDocx`, and `importDocx` using the shared `DocxCommentAuthor` shape (`{ name: string; initials?: string }`). `exportDocx` resolves each tracked-change author ID synchronously once before async serialization, writes human display names to `w:author` and deduplicated MS-DOCX `word/people.xml`, falls back to the raw user ID when `getAuthor` returns null or a blank name, and emits a `revision-author` warning when two distinct user IDs resolve to the same display name.
 
 `toDocxComments` exports attached range threads and, for the `review` projection, pending suggestion threads (`type: 'change'`). Passing `originals` preserves original Word IDs, authors, timestamps, unresolved `resolved: null` state, and array order so unchanged exports keep exact `source` reuse, while a reopened Word comment exports with `resolved: false`.
 
@@ -424,9 +436,8 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 | Embedded images during import                                      | Decode bounded internal raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, `AVIF`) through `BaseImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`; omit external, non-raster, comment, oversized, or unmapped images with `resource-omitted` |
 | Code blocks                                                        | Export with Word's `HTML Preformatted` style and import back into `BaseCodeBlockPlugin` while preserving spaces, line breaks, comments, and tracked revisions |
 | Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |
-| Single-section headers and footers                                 | Keep safe closed source subgraphs during source-aware export; do not map them into the editor document. Import reports one that holds content as dropped |
-| Multiple-section headers and footers, and endnotes                 | Inspect and bound their package parts; omit them from edited source-aware output with diagnostics. Import reports them as dropped content, except a part that draws nothing, such as one that holds only Word's separator notes or an empty styled paragraph |
-| Fields, text boxes, shapes, charts, SmartArt, and embedded objects | Keep reachable plain text when conversion exposes it; report unsupported or omitted content                 |
+| Single- and multi-section headers, footers, and endnotes           | Preserve section-scoped headers, footers, and surviving per-ID endnotes during envelope-patched export; sanitize revisions and hidden text on `accepted`/`proposed` exports. Import reports non-empty header, footer, or endnote content as dropped unless only empty separator notes or blank styled paragraphs exist |
+| Fields, content controls, XML charts, SmartArt, and drawings       | Preserve untouched allowlisted fields, content controls, and passive XML-only charts/diagrams/drawings verbatim during source-aware export; keep reachable plain text on import and report unsupported content. Refuse embedded `.xlsx` chart workbooks and active objects under source admission |
 | Plate named roots and metadata                                     | Emitted named roots export text, comments, and tracked revisions without a `named-root` warning (without review-part bookmark round-trip); unrendered named roots and document metadata are omitted with a `lossy-content` warning and kept in authored JSON |
 | Equations                                                          | Export as Word math, or as TeX inside a Word equation when the converter does not cover the notation. Import reads Word math into `equation` and `inlineEquation` nodes, with TeX rebuilt from the equation's structure, or into TeX text when those plugins are not installed. A display equation that shares its paragraph with a comment, tracked change or text, or sits in a list item or an indented paragraph, imports inline |
 | Task lists                                                         | Give a to-do item a ☑ or ☐ list marker from its `checked` value; import a bullet level drawn as ☐, ☑ or ☒ as a task item with its checked state |
@@ -451,13 +462,14 @@ importDocx(
 ): Promise<DocxImportResult>
 ```
 
-`DocxImportOptions` requires `plugins` and accepts `schema`, a cooperative
-`signal`, `lossPolicy`, partial `limits` overrides, and
-`retainSource`. Import captures that detached target before its first await and
-never reads a live editor or mutable plugin store. Every limit must be a
-positive safe integer. Literal `retainSource: true` conditionally adds
-`source: DocxSource | null` to a successful result; omitted or literal `false`
-does not.
+`DocxImportOptions` requires `plugins` and accepts `schema`, `getAuthor`
+(using the shared `DocxCommentAuthor` type to verify restored review-part user
+IDs against visible Word `w:author` names), a cooperative `signal`,
+`lossPolicy`, partial `limits` overrides, and `retainSource`. Import captures
+that detached target before its first await and never reads a live editor or
+mutable plugin store. Every limit must be a positive safe integer. Literal
+`retainSource: true` conditionally adds `source: DocxSource | null` to a
+successful result; omitted or literal `false` does not.
 
 | Default limit      |   Value |
 | ------------------ | ------: |
@@ -506,6 +518,7 @@ exportDocx(
 | `plugins`               | `readonly RuntimePluginReference[]`      | Required when exporting a detached `EditorDocumentValue`; omitted when exporting a live `Editor` |
 | `schema`                | `EditorApplicationSchema`                | Optional application schema matching a detached `EditorDocumentValue` |
 | `comments`              | `readonly DocxComment[]`                 | Comment records whose ranges address the stored document |
+| `getAuthor`             | `(userId: string) => DocxCommentAuthor \| null \| undefined` | Resolves tracked-change user IDs to human Word `w:author` display names; shares `DocxCommentAuthor` with `toDocxComments` and `importDocx` |
 | `allowRemoteImages`     | `boolean`                                | Fetch remote HTTP(S) images to embed; defaults to `false` |
 | `fontFamily`            | `string`                                 | Document body font when `styles.body.run.fontFamily` is omitted; rebuilds an unchanged `source` |
 | `lossPolicy`            | `'allow' \| 'reject'`                    | Fail on dropped content, or return it as warnings; defaults to `'reject'` |
