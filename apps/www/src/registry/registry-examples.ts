@@ -1824,7 +1824,8 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
-      description: 'Copy paste from DOCX to Plate.',
+      description:
+        'Paste from Word, drop or import a .docx redline with tracked changes and comments, review it, and export back to Word.',
       files: [
         { path: 'examples/docx-demo.tsx', type: 'registry:example' },
         {
@@ -1833,21 +1834,7 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'docx-demo',
-      title: 'Serializing Docx',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Open a Word redline with tracked changes and comments, review it, and export it back to .docx.',
-      files: [
-        { path: 'examples/docx-review-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/docx-review-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'docx-review-demo',
-      title: 'Word Redline Review',
+      title: 'Word DOCX & Redline Review',
       type: 'registry:example',
     },
     {

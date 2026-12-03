@@ -7263,9 +7263,99 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
     }
+
+    // 47. Word Desktop save round-trip: truncating w:date seconds/ms to :00Z keeps _ReviewBlock fingerprints valid, and w16du:dateUtc overrides fake-Z local w:date.
+    {
+      const savedEditor = createEditor({
+        initialValue: [
+          { children: [{ text: 'Payment net 45.' }], type: 'paragraph' },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'elena',
+      });
+
+      createEditorView(savedEditor, {
+        authored: { intent: 'propose' },
+        authorId: 'elena',
+      }).update.text.insert(' (revised)', { at: { offset: 14, path: [0, 0] } });
+
+      const savedExp = await exportDocx(savedEditor, { projection: 'review' });
+
+      if (!savedExp.ok) {
+        throw new Error('Expected review export for Word save simulation');
+      }
+      const savedPkg = await readBoundedDocxPackage(
+        savedExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const rawDoc = new TextDecoder().decode(
+        savedPkg.entries.get('word/document.xml')
+      );
+      // Simulate Word Desktop truncating revision date seconds/ms to :00Z on save.
+      const wordSavedDoc = rawDoc.replace(
+        /w:date="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}):\d{2}(?:\.\d+)?Z"/g,
+        'w:date="$1:00Z"'
+      );
+      const savedEntries = new Map(savedPkg.entries);
+
+      savedEntries.set(
+        'word/document.xml',
+        new TextEncoder().encode(wordSavedDoc)
+      );
+      const wordSavedImp = await importDocx(
+        await writeDocxPackage(savedEntries),
+        {
+          lossPolicy: 'reject',
+          plugins: [...REVIEW_PLUGINS],
+        }
+      );
+
+      if (!wordSavedImp.ok || wordSavedImp.diagnostics.length > 0) {
+        throw new Error(
+          `Expected _ReviewBlock binding to survive Word minute-precision date truncation, got: ${JSON.stringify(wordSavedImp.diagnostics)}`
+        );
+      }
+
+      const utcEntries = new Map<string, Uint8Array>([
+        [
+          '[Content_Types].xml',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+          ),
+        ],
+        [
+          '_rels/.rels',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+          ),
+        ],
+        [
+          'word/document.xml',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w16du="http://schemas.microsoft.com/office/word/2023/wordml/word16du"><w:body><w:p><w:ins w:id="1" w:author="WordUser" w:date="2026-12-03T00:58:00Z" w16du:dateUtc="2026-12-02T23:58:00Z"><w:r><w:t>Hello</w:t></w:r></w:ins></w:p><w:sectPr/></w:body></w:document>'
+          ),
+        ],
+      ]);
+      const utcImp = await importDocx(await writeDocxPackage(utcEntries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+      const expectedMs = Date.parse('2026-12-02T23:58:00Z');
+      const firstMark = (
+        (utcImp.ok ? utcImp.document.children[0] : undefined) as
+          | { children?: Array<{ authored?: Array<{ at?: number }> }> }
+          | undefined
+      )?.children?.[0]?.authored?.[0];
+
+      if (!utcImp.ok || firstMark?.at !== expectedMs) {
+        throw new Error(
+          `Expected w16du:dateUtc (${expectedMs}) to override fake-Z local w:date, got: ${JSON.stringify(firstMark)}`
+        );
+      }
+    }
   }
 
-  return cases.length + 46;
+  return cases.length + 47;
 };
 
 const main = async () => {

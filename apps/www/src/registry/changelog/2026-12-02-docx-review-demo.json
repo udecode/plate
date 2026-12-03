@@ -14,14 +14,14 @@
   "release": {
     "status": "unresolved"
   },
-  "kind": "new",
-  "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+  "kind": "behavior",
+  "summary": "Upgrade DOCX demo with Word redline review, drag-and-drop import, and tracked-change author registration",
   "targets": [
     {
-      "name": "docx-review-demo",
+      "name": "docx-demo",
       "files": [
-        "apps/www/src/registry/examples/docx-review-demo.tsx",
-        "apps/www/src/registry/examples/values/docx-review-value.tsx"
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -37,12 +37,12 @@
   ],
   "entries": [
     {
-      "id": "2026-12-02-docx-review-word-redline-demo-register-c61cc4b5",
-      "kind": "new",
-      "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+      "id": "2026-12-02-docx-review-demo-3b8c2c1a",
+      "kind": "behavior",
+      "summary": "Upgrade `docx-demo` into a drag-and-drop Word redline review workspace with tracked changes, threaded comments, and Review/Final/Original views, and register tracked-change authors on DOCX import.",
       "details": [],
       "migrationNotes": [],
-      "targets": ["docx-review-demo", "import-toolbar-button"],
+      "targets": ["docx-demo", "import-toolbar-button"],
       "source": {
         "line": 14,
         "row": 1,

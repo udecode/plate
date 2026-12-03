@@ -129,11 +129,18 @@ const wordAttribute = (element: XmlElement, name: string): string | null =>
 const isWord = (element: XmlElement, ...names: string[]) =>
   isWordElement(element) && names.includes(element.local);
 
-// Word drops the milliseconds of a revision date when it saves.
+const W16DU_NS =
+  'http://schemas.microsoft.com/office/word/2023/wordml/word16du';
+
+// Word truncates revision dates to minute precision when it saves and writes UTC in w16du:dateUtc.
 const revisionKey = (element: XmlElement) => {
-  const time = Date.parse(wordAttribute(element, 'date') ?? '');
+  const rawDate =
+    xmlGetAttribute(element, 'dateUtc', W16DU_NS) ??
+    wordAttribute(element, 'date') ??
+    '';
+  const time = Date.parse(rawDate);
   const date = Number.isFinite(time)
-    ? new Date(Math.floor(time / 1000) * 1000).toISOString()
+    ? new Date(Math.floor(time / 60_000) * 60_000).toISOString()
     : '';
 
   return `${element.local} ${wordAttribute(element, 'author') ?? ''} ${date}`;

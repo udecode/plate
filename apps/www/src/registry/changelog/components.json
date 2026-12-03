@@ -73,6 +73,7 @@
     ],
     "docx-demo": [
       "2026-12-03-import-popover-and-dropzone",
+      "2026-12-02-docx-review-demo",
       "2026-09-24-export-menu-projection",
       "2026-09-02-comments-ownership",
       "2026-08-18-isolate-docx-file-io"
@@ -437,7 +438,6 @@
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"
     ],
-    "docx-review-demo": ["2026-12-02-docx-review-demo"],
     "export-toolbar-button": [
       "2026-12-02-export-shell-and-popover-craft",
       "2026-12-02-ui-print-sync-realm-hardening",

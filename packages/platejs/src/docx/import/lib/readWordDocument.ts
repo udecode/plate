@@ -1258,7 +1258,12 @@ export const readWordStory = (
         })
       );
     }
-    const rawDate = wordAttr(el, 'date');
+    const rawDate =
+      xmlGetAttribute(
+        el,
+        'dateUtc',
+        'http://schemas.microsoft.com/office/word/2023/wordml/word16du'
+      ) ?? wordAttr(el, 'date');
     const parsedDate = parseRevisionDate(rawDate);
 
     if (rawDate !== undefined && parsedDate === null) {

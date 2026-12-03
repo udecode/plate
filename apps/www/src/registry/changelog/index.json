@@ -316,8 +316,8 @@
       "id": "2026-12-02-docx-review-demo",
       "href": "/registry/changelog/2026-12-02-docx-review-demo.json",
       "status": "draft",
-      "kind": "new",
-      "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+      "kind": "behavior",
+      "summary": "Upgrade DOCX demo with Word redline review, drag-and-drop import, and tracked-change author registration",
       "change": {
         "type": "source",
         "date": "2026-12-02",
@@ -326,7 +326,7 @@
       "release": {
         "status": "unresolved"
       },
-      "targets": ["docx-review-demo", "import-toolbar-button"],
+      "targets": ["docx-demo", "import-toolbar-button"],
       "entries": 1,
       "diagnostics": []
     },
