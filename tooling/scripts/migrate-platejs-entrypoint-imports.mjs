@@ -26,6 +26,56 @@ const sourceExtensions = new Set([
   '.tsx',
 ]);
 const documentationExtensions = new Set(['.md', '.mdx']);
+const jsCodeFenceLanguages = new Set([
+  'cjs',
+  'cts',
+  'javascript',
+  'js',
+  'jsx',
+  'mjs',
+  'mts',
+  'ts',
+  'tsx',
+  'typescript',
+]);
+
+const maskNonJsMarkdownFences = (source) => {
+  const lines = source.split('\n');
+  let activeFence = null;
+
+  return lines
+    .map((line) => {
+      if (activeFence) {
+        const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line);
+        if (
+          closeMatch &&
+          closeMatch[1].startsWith(activeFence.char) &&
+          closeMatch[1].length >= activeFence.len
+        ) {
+          activeFence = null;
+          return line;
+        }
+
+        return activeFence.keep ? line : ' '.repeat(line.length);
+      }
+
+      const openMatch = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/u.exec(line);
+      if (
+        openMatch &&
+        (!openMatch[1].startsWith('`') || !openMatch[2].includes('`'))
+      ) {
+        const lang = openMatch[2].trim().split(/\s+/u)[0]?.toLowerCase() ?? '';
+        activeFence = {
+          char: openMatch[1][0],
+          keep: jsCodeFenceLanguages.has(lang),
+          len: openMatch[1].length,
+        };
+      }
+
+      return line;
+    })
+    .join('\n');
+};
 
 const resolveLocalModule = (filename, specifier) => {
   const target = path.resolve(path.dirname(filename), specifier);
@@ -267,14 +317,23 @@ for (const relativeFilename of files) {
     continue;
   }
   if (documentationExtensions.has(extension)) {
+    const scanSource = maskNonJsMarkdownFences(source);
     const importPattern =
       /(?:import|export)\s+(?:type\s+)?(?:[$\w]+\s*,\s*)?\{[^}]*\}\s+from\s+(['"])platejs(?:\/react)?\1\s*;?/gu;
-    const replacements = [...source.matchAll(importPattern)]
+    const replacements = [...scanSource.matchAll(importPattern)]
       .map((match) => {
-        const statement = parse(match[0], {
-          plugins: ['jsx', 'typescript'],
-          sourceType: 'module',
-        }).program.body[0];
+        let statement;
+        try {
+          statement = parse(match[0], {
+            plugins: ['jsx', 'typescript'],
+            sourceType: 'module',
+          }).program.body[0];
+        } catch (error) {
+          throw new Error(
+            `Cannot parse import in ${relativeFilename}: ${error.message}`,
+            { cause: error }
+          );
+        }
         const replacement = rewriteModuleDeclaration(statement, match[0]);
 
         return replacement === null
