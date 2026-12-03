@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-docx-demo-single-table-redline",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-docx-demo-single-table-redline.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Combine both tracked row changes in one table in docx-demo",
+  "targets": [
+    {
+      "name": "docx-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-docx-combine-both-tracked-row-891805d9",
+      "kind": "behavior",
+      "summary": "Combine both tracked row changes in one table in docx-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["docx-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-docx-demo-single-table-redline",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

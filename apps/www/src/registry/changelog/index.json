@@ -60,6 +60,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-docx-demo-single-table-redline",
+      "href": "/registry/changelog/2026-12-03-docx-demo-single-table-redline.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Combine both tracked row changes in one table in docx-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["docx-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

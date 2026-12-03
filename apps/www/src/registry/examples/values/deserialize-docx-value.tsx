@@ -56,21 +56,14 @@ export const deserializeDocxValue: Value = [
   p(PAYMENT),
   h(2, '9. Limitation of Liability'),
   p(CAP),
-  h(2, 'Schedule A. Commercial Terms'),
+  h(2, 'Schedule A. Commercial and Security Terms'),
   {
     type: 'table',
     children: [
-      row(['Item', 'Commercial term'], true),
+      row(['Item', 'Term'], true),
       row(['Subscription fee', '$184,000 per year, invoiced annually']),
       row(['Legacy SLA credit', '10% of monthly fees per missed hour']),
       row(['Support', '24/7, one-hour response on P1 incidents']),
-    ],
-  },
-  h(2, 'Schedule B. Security Obligations'),
-  {
-    type: 'table',
-    children: [
-      row(['Control', 'Evidence'], true),
       row(['Data encryption', 'AES-256 at rest, TLS 1.3 in transit']),
     ],
   },
@@ -173,7 +166,6 @@ export const createDocxDemoEditor = () => {
       at: { path: [5, 0], offset: CAP.length - 1 },
     });
   });
-  // A table takes one pending row change at a time, so each schedule carries one.
   marcus.update((tx) => {
     tx.history.skip();
     tx.authored.propose({ changeId: 'msa-sla-credit' });
@@ -187,7 +179,7 @@ export const createDocxDemoEditor = () => {
         'Annual security audit',
         'SOC 2 Type II report, delivered each March',
       ]),
-      { at: [9, 2] }
+      { at: [7, 5] }
     );
   });
 
