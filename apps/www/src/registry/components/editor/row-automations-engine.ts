@@ -1555,6 +1555,38 @@ function applyActionSteps(
           };
         }
         for (const [key, val] of Object.entries(checked.sanitized)) {
+          if (
+            key !== 'status' &&
+            !normalizeRowScalarEquality(nextValues[key], val)
+          ) {
+            return {
+              changedFields: [],
+              code: 'self-approval-forbidden',
+              createdUpdateRequests: [],
+              ok: false,
+              pendingWebhooks: [],
+              reason: `Approver cannot modify non-status field "${key}" while approving and locking a row.`,
+              row: input.row,
+              run: {
+                actorId: input.actor.actorId,
+                actorIsAgent: input.actor.isAgent,
+                buttonId: input.buttonId,
+                changedFields: [],
+                correlationId: input.correlationId,
+                hopDepth: input.hopDepth,
+                idempotencyKey: input.idempotencyKey,
+                reason: `Approver cannot modify non-status field "${key}" while approving and locking a row.`,
+                rowId: input.row.id,
+                ruleId: input.ruleId,
+                runId,
+                status: 'blocked',
+                tableId: input.tableId,
+                timestamp,
+                triggerKind: input.triggerKind,
+                webhookCount: 0,
+              },
+            };
+          }
           if (!normalizeRowScalarEquality(nextValues[key], val)) {
             changedFieldSet.add(key);
           }

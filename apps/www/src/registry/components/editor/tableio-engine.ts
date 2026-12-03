@@ -4158,6 +4158,23 @@ export function planTableMerge(
   const matchedExistingIds = new Set<string>();
   const entries: TableMergeRowDiff[] = [];
 
+  const allocateNewRowId = (rowIndex: number): string => {
+    if (options.generateRowId) {
+      for (let attempt = 0; attempt < 32; attempt += 1) {
+        const candidate = options.generateRowId(rowIndex);
+        if (candidate && !usedRowIds.has(candidate)) {
+          usedRowIds.add(candidate);
+          return candidate;
+        }
+      }
+    }
+    return makeOpaqueRowId(
+      options.idPrefix ?? existingTable.schema.id,
+      rowIndex,
+      usedRowIds
+    );
+  };
+
   for (let i = 0; i < sourceTable.rows.length; i++) {
     const srcRow = sourceTable.rows[i];
     const rawRow = sourceTable.rawCells?.[i];
@@ -4217,21 +4234,13 @@ export function planTableMerge(
         changes: [],
         reason: rowErrors.join('; '),
         sourceRowIndex: i,
-        targetRowId: makeOpaqueRowId(
-          options.idPrefix ?? existingTable.schema.id,
-          i,
-          usedRowIds
-        ),
+        targetRowId: allocateNewRowId(i),
       });
       continue;
     }
 
     if (mode === 'append' || (mode === 'replace' && !pkMapping)) {
-      const newId = makeOpaqueRowId(
-        options.idPrefix ?? existingTable.schema.id,
-        i,
-        usedRowIds
-      );
+      const newId = allocateNewRowId(i);
       const changes: TableMergeCellChange[] = [...presentTargets].map(
         (colId) => ({
           after: coercedCells[colId],
@@ -4349,21 +4358,7 @@ export function planTableMerge(
         targetRowId: targetRow.id,
       });
     } else {
-      let newId: string;
-      if (options.generateRowId) {
-        let candidate = options.generateRowId(i);
-        while (!candidate || usedRowIds.has(candidate)) {
-          candidate = options.generateRowId(i);
-        }
-        usedRowIds.add(candidate);
-        newId = candidate;
-      } else {
-        newId = makeOpaqueRowId(
-          options.idPrefix ?? existingTable.schema.id,
-          i,
-          usedRowIds
-        );
-      }
+      const newId = allocateNewRowId(i);
       const changes: TableMergeCellChange[] = [...presentTargets].map(
         (colId) => ({
           after: coercedCells[colId],
