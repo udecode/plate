@@ -32579,17 +32579,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/toc/react:tocHeadingsIndex": {
-          "aliases": [],
-          "documentation": "Incremental reactive index of every titled content heading in the active\nroot, in document order. Skips non-content subtrees, void ancestors, inline\nvoid text, and whitespace-only titles, and uses early cutoff so paragraph\nedits and heading edits that leave titles unchanged skip downstream updates.",
-          "entrypoint": "platejs/toc/react",
-          "kind": "const",
-          "name": "tocHeadingsIndex",
-          "runtime": true,
-          "signature": "tocHeadingsIndex: EditorIndex<readonly Heading[]>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/toc/react:TocPlugin": {
           "aliases": [],
           "documentation": "React table of contents plugin adapted from `BaseTocPlugin`.",
