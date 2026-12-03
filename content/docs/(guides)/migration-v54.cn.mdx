@@ -1,0 +1,271 @@
+---
+title: 升级到 v54
+description: 使用自动 codemod、包映射表和渐进式 npm 别名，将 Plate v53 应用从 @platejs/* 迁移到 platejs v54。
+docs:
+  - route: /docs/installation
+    title: Installation
+  - route: /docs/document-model
+    title: Document Model
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Plate v54 将多个 `@platejs/*` 包合并为单一的 `platejs` 包和具名子路径，重命名了编辑器外壳组件与元素类型，并将读写统一到 `editor.read` 和 `editor.update`。
+
+本指南用于升级现有的 Plate v53 应用。如果只需要迁移数据库中保存的 v53 JSON 文档，请查看 [文档模型](/docs/document-model) 和 [编辑器](/docs/editor)。
+
+## 自动 Codemod
+
+先运行 `v53-to-v54` codemod，自动重写源码中的导入路径、外壳组件、Hook、插件名称以及常见的字面量元素类型。
+
+在不写入文件的情况下预览变更：
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --print
+```
+
+直接就地应用迁移：
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src
+```
+
+Codemod 会自动完成以下安全重写：
+
+- 将 `@platejs/*` 导入合并为 `platejs`、`platejs/react` 及各功能子路径（如 `platejs/table/react`、`platejs/markdown`、`platejs/comments/react`、`platejs/authored/react` 等），合并已有 `platejs` 导入并保留 `type` 导入与 `as` 别名。
+- 重命名核心 Hook 与外壳组件（`usePlateEditor` -> `useCreateEditor`、`createPlateEditor` / `createSlateEditor` -> `createEditor`、`createPlatePlugin` / `createSlatePlugin` -> `definePlugin`、`toPlatePlugin` -> `toReactPlugin`、`Plate` -> `EditorRoot`、`PlateContent` -> `EditorContent`、`PlateElement` -> `EditorElement`、`PlateLeaf` -> `EditorLeaf`、`PlateText` -> `EditorText`、`PlateStatic` -> `EditorStatic` 及其对应的 Props 类型）。
+- 重命名发生合并或更名的功能插件（`CommentPlugin` -> `CommentsPlugin`、`SuggestionPlugin` -> `AuthoredReactPlugin`、`ColumnPlugin` -> `ColumnGroupPlugin`、`TogglePlugin` -> `DetailsPlugin`、`FindReplacePlugin` -> `BaseFindPlugin`、`DocxPlugin` -> `WordPastePlugin`、`ExcalidrawPlugin` -> `BoardPlugin`、`YjsPlugin` -> `SyncReactPlugin`、`SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`）。
+- 将单参数的 `.withComponent(Component)` 重写为 `.configure({ component: Component })`，并将 `useCreateEditor` / `createEditor` 中的 `value` 选项重写为 `initialValue`。
+- 重写源码中的元素字面量类型（`'p'` -> `'paragraph'`、`'a'` -> `'link'`、`'hr'` -> `'horizontalRule'`、`'code_block'` -> `'codeBlock'`、`'column_group'` -> `'columnGroup'`、`'inline_equation'` -> `'inlineEquation'`、`'tr'` -> `'tableRow'`、`'td'` -> `'tableCell'`、`'th'` -> `'tableCell'` 加 `header: true`，以及 `'h1'`..`'h6'` -> `'heading'` 加 `level: 1..6`）。
+- 更新 `package.json`：添加或升级 `platejs`，仅移除包内已无任何文件引用的旧 `@platejs/*` 包，同时保留 `@platejs/cli`、`@platejs/test` 以及未迁移文件仍在引用的旧 `@platejs/*` 包。
+- 对迁入复制 UI 套件的包（`@platejs/dnd`、`@platejs/slash-command`、`@platejs/emoji`、`@platejs/autoformat`、`@platejs/selection`）保持原样，并输出 `TODO(plate-codemod:...)` 注释与控制台诊断信息，提示需要手动处理的 `<EditorRoot onChange>`、旧版变更调用和 `serializePlainText`。
+
+常用参数：`--dry`、`--print`、`--force`（跳过 git 工作区干净检查）、`--no-install` 和 `--no-package-json`。
+
+## 包合并映射
+
+Plate v54 将核心运行时、React 绑定、标准块与标记插件以及独立功能插件统一收拢到 `platejs` 单包中，仅保留 `@platejs/cli` 和 `@platejs/test` 两个作用域包。
+
+只需安装一次 `platejs`：
+
+```bash
+npm install platejs@beta
+```
+
+| v53 包 | v54 替代路径 | 说明 |
+| --- | --- | --- |
+| `@platejs/core`、`@platejs/slate`、`@platejs/utils` | `platejs` | 核心运行时、文档模型、`SingleBlockPlugin`、`TrailingBlockPlugin` |
+| `@platejs/core/react`、`@platejs/utils/react` | `platejs/react` | `useCreateEditor`、`EditorRoot`、`EditorContent`、Hooks、标准 React 插件 |
+| `@platejs/core/static` | `platejs/static` | `EditorStatic`、`EditorElement`、`EditorLeaf`、`EditorText`；`serializeHtml` 迁至 `platejs/html` |
+| `@platejs/basic-nodes`、`@platejs/basic-styles`、`@platejs/code-block`、`@platejs/indent`、`@platejs/link`、`@platejs/list` | `platejs`（基础）/ `platejs/react`（React） | 标准插件直接由根入口与 `/react` 入口导出 |
+| `@platejs/ai` / `/react` | `platejs/ai` / `platejs/ai/react` | `AIPlugin`、`CopilotPlugin`、`createEditorAgent`、`useEditorAgent` |
+| `@platejs/callout` / `/react` | `platejs/callout` / `platejs/callout/react` | `BaseCalloutPlugin`、`CalloutPlugin` |
+| `@platejs/combobox/react` | `platejs/combobox/react` | `useCombobox` 搭配复制 UI `@plate/combobox` |
+| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | 更名为 `BaseCommentsPlugin` 与 `CommentsPlugin` |
+| `@platejs/date` / `/react` | `platejs/date` / `platejs/date/react` | `BaseDatePlugin`、`DatePlugin` |
+| `@platejs/diff` | `platejs/diff` | 结构化 Diff 工具 |
+| `@platejs/docx` | `platejs/docx/paste` | 更名为 `WordPastePlugin` |
+| `@platejs/docx-io` | `platejs/docx/import`、`platejs/docx/export` | `importDocx` 与 `exportDocx` |
+| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | 由 `BaseBoardPlugin` / `BoardPlugin` 替代（`migrateV54` 会转换旧 `excalidraw` 块） |
+| `@platejs/find-replace` | `platejs/find` | 更名为 `BaseFindPlugin` |
+| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`、`FootnotePlugin`、`FootnoteDefinitionPlugin` |
+| `@platejs/layout` / `/react` | `platejs/column` / `platejs/column/react` | 更名为 `BaseColumnGroupPlugin` / `ColumnGroupPlugin` 与 `ColumnItemPlugin` |
+| `@platejs/markdown` | `platejs/markdown` | `MarkdownPlugin`、`MarkdownSyncPlugin`、`parseMarkdown`、`serializeMarkdown` |
+| `@platejs/math` / `/react` | `platejs/math` / `platejs/math/react` | `EquationPlugin`、`InlineEquationPlugin` |
+| `@platejs/media` / `/react` | `platejs/media` / `platejs/media/react` | `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin`、`MediaEmbedPlugin`、`MediaPlugin` |
+| `@platejs/mention` / `/react` | `platejs/mention` / `platejs/mention/react` | `BaseMentionPlugin`、`MentionPlugin` |
+| `@platejs/resizable` | `platejs/resizable/react` | 尺寸调整工具与复制 UI `@plate/resize-handle` |
+| `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | 由 `AuthoredPlugin` 与 `AuthoredReactPlugin` 替代 |
+| `@platejs/tabbable` / `/react` | `platejs/tabbable/react` | `TabbablePlugin` |
+| `@platejs/table` / `/react` | `platejs/table` / `platejs/table/react` | `TablePlugin`、`TableRowPlugin`、`TableCellPlugin` |
+| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `BaseTocPlugin`、`TocPlugin` |
+| `@platejs/toggle` / `/react` | `platejs/details` / `platejs/details/react` | 由 `BaseDetailsPlugin` / `DetailsPlugin` 与 `DetailsSummaryPlugin` 替代 |
+| `@platejs/yjs` / `/react` | `platejs/sync` / `platejs/sync/react` | 由 `SyncPlugin` 与 `SyncReactPlugin` 替代 |
+| `@platejs/playwright`、`@platejs/test-utils` | `@platejs/test/playwright`、`platejs/testing` | 浏览器与单元测试辅助工具 |
+| `@platejs/autoformat`、`@platejs/dnd`、`@platejs/emoji`、`@platejs/slash-command`、`@platejs/selection`、`@platejs/caption`、`@platejs/floating`、`@platejs/tag` | 复制的 Plate UI 套件（`@plate/*`）或内置运行时规则 | 使用 `npx shadcn@latest add @plate/<name>` 安装 |
+
+## 编辑器创建与插件注册
+
+将 v53 的编辑器创建器、外壳组件、组件绑定与变更回调替换为 v54 对应写法：
+
+```diff
+- const editor = usePlateEditor({
+-   plugins: [
+-     BoldPlugin,
+-     HeadingPlugin.withComponent(HeadingElement),
+-   ],
+-   value: [{ type: 'p', children: [{ text: 'Hello' }] }],
+- });
+-
+- return (
+-   <Plate editor={editor} onChange={({ value }) => save(value)}>
+-     <PlateContent placeholder="Write..." />
+-   </Plate>
+- );
++ const editor = useCreateEditor({
++   plugins: [
++     BoldPlugin,
++     HeadingPlugin.configure({ component: HeadingElement }),
++   ],
++   initialValue: [{ type: 'paragraph', children: [{ text: 'Hello' }] }],
++ });
++
++ return (
++   <EditorRoot editor={editor} onValueChange={({ value }) => save(value)}>
++     <EditorContent placeholder="Write..." />
++   </EditorRoot>
++ );
+```
+
+最小可运行的 v54 React 编辑器：
+
+```tsx title="src/components/note-editor.tsx"
+'use client';
+
+import type { Value } from 'platejs';
+import {
+  BoldPlugin,
+  EditorContent,
+  EditorRoot,
+  HeadingPlugin,
+  ParagraphPlugin,
+  useCreateEditor,
+} from 'platejs/react';
+
+const initialValue: Value = [
+  { type: 'heading', level: 2, children: [{ text: 'Summary' }] },
+  { type: 'paragraph', children: [{ text: 'Start writing here.' }] },
+];
+
+export function NoteEditor({ onSave }: { onSave: (value: Value) => void }) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  });
+
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ value }) => onSave(value.children)}
+    >
+      <EditorContent placeholder="Write a note..." />
+    </EditorRoot>
+  );
+}
+```
+
+## 元素类型与存储文档迁移
+
+Plate v54 会根据已安装插件构建封闭的 Schema 并校验文档。如果直接把旧版 `type: 'p'` 传入 v54 编辑器，会触发 `EditorSchemaValidationError`。
+
+常见重命名：
+
+- `'p'` -> `'paragraph'`
+- `'a'` -> `'link'`
+- `'hr'` -> `'horizontalRule'`
+- `'h1'`..`'h6'` -> `'heading'` 加 `level: 1..6`
+- `'code_block'` / `'code_line'` -> `'codeBlock'`（单一含换行的文本子节点，`lang` -> `language`）
+- `'column_group'` -> `'columnGroup'`，`'inline_equation'` -> `'inlineEquation'`
+- `'img'` -> `'image'`，`'media_embed'` -> `'mediaEmbed'`（图注内联节点直接存入 `children`）
+- `'tr'` -> `'tableRow'`，`'td'` / `'th'` -> `'tableCell'`（表头带 `header: true`，`colSizes` -> `columnWidths`）
+- `align` -> `textAlign`，`listStyleType` -> `listType` / `listStyle`，`subscript` / `superscript` -> `script: 'sub' | 'sup'`
+
+对于已持久化的 v53 文档，使用 `platejs/migrations` 中的 `migrateV54` 与 `defineDocumentMigrations`、`migrateDocument` 完成升级：
+
+```ts title="src/editor/migrations.ts"
+import {
+  BaseBoldPlugin,
+  BaseHeadingPlugin,
+  BaseLinkPlugin,
+  BaseParagraphPlugin,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  migrateDocument,
+  migrateV54,
+} from 'platejs/migrations';
+
+const plugins = [
+  BaseParagraphPlugin,
+  BaseHeadingPlugin,
+  BaseBoldPlugin,
+  BaseLinkPlugin,
+] as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins,
+  schema: { id: 'app-document', version: 54 },
+  steps: { 54: migrateV54 },
+});
+
+export function upgradeStoredV53Document(rawV53Value: unknown) {
+  return migrateDocument(rawV53Value, {
+    migrations: EditorMigrations,
+    source: 53,
+  });
+}
+```
+
+## 纯文本与编解码器变化
+
+在 v54 中，`serializePlainText` 返回 `{ data, diagnostics }` 而非纯字符串，且接收实时 `editor` 或离线 `(document, { plugins })` 参数，不能只传 `value`：
+
+```diff
+- onChange={({ value }) => {
+-   setPreview(serializePlainText(value));
+- }}
++ onValueChange={({ editor }) => {
++   setPreview(serializePlainText(editor).data);
++ }}
+```
+
+其他编解码器入口：
+
+- Markdown：`platejs/markdown`（`MarkdownPlugin`、`parseMarkdown`、`serializeMarkdown`）
+- HTML：`platejs/html`（浏览器）与 `platejs/html/server`（Node.js，`serializeHtml` 已从 `platejs/static` 迁出）
+- 静态渲染：`platejs/static`（`EditorStatic`、`renderStaticHtml`）
+- DOCX：`platejs/docx/paste`（`WordPastePlugin`）、`platejs/docx/import`（`importDocx`）、`platejs/docx/export`（`exportDocx`）
+
+## 大型多编辑器应用的渐进式并行迁移
+
+如果仓库中有大量基于 `@platejs/*` 的 v53 编辑器，可以通过 npm 包别名并行安装 Plate v54，逐个路由迁移而无需一次性重写全部编辑器：
+
+<Steps>
+
+### 添加并行 npm 别名
+
+在 `package.json` 中保留现有 v53 依赖，并新增 `platejs-v54` 别名：
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@platejs/core": "^53.3.6",
+    "@platejs/basic-nodes": "^53.3.6",
+    "platejs-v54": "npm:platejs@beta"
+  }
+}
+```
+
+### 逐个目录迁移
+
+1. 对单个编辑器目录运行 codemod，并跳过修改 `package.json`：
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src/features/notes --no-package-json
+```
+
+2. 将该目录下的 `platejs` 导入暂时指向 `platejs-v54`（`platejs-v54`、`platejs-v54/react`、`platejs-v54/*`），确保 `tsconfig.json` 使用 `"moduleResolution": "bundler"`（或 `"node16"` / `"nodenext"`）。
+3. 在浏览器中验证输入、选区、粘贴、撤销重做和持久化后发布。
+
+### 全部迁完后移除别名
+
+最后一个 v53 编辑器完成迁移后，将 `platejs-v54` 替换为 `platejs`，移除剩余旧 `@platejs/*` 依赖（保留 `@platejs/cli` 和 `@platejs/test`），并将导入路径改回 `platejs`。
+
+</Steps>
+
+## 相关文档
+
+- [安装指南](/docs/installation)
+- [文档模型](/docs/document-model)
+- [导入与导出](/docs/serializing)
+- [定价与 Plate Pro](/pricing)

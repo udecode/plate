@@ -15,7 +15,8 @@ import prompts from 'prompts';
 
 import { getPackageManager } from '../deps/utils/get-package-manager';
 import { CODEMODS, getCodemod } from './registry';
-import type { CodemodDiagnostic } from './types';
+import { V54_KEPT_SCOPED_PACKAGES } from './transforms/v53-to-v54-classification';
+import type { CodemodDiagnostic, CodemodPackageJsonPolicy } from './types';
 
 const SOURCE_EXTENSIONS = new Set([
   '.cjs',
@@ -42,6 +43,9 @@ const IGNORED_DIRECTORIES = new Set([
 
 const PLITE_RESIDUAL_PATTERN =
   /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"]plitejs(?:\/[^'"]*)?['"]/;
+
+const LEGACY_PLATE_PACKAGE_PATTERN =
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"](@platejs\/[a-z0-9-]+)(?:\/[^'"]*)?['"]/g;
 
 const readCliVersion = (): string => {
   const req = createRequire(import.meta.url);
@@ -77,6 +81,7 @@ export type RunCodemodOptions = Readonly<{
 export type PackageJsonSwapResult = Readonly<{
   addedPlatejs: boolean;
   packageJsonPath: string | null;
+  removedPackages?: readonly string[];
   removedPlitejs: boolean;
   residualFiles: readonly string[];
   updated: boolean;
@@ -191,9 +196,137 @@ const DEP_SECTIONS = [
   'peerDependencies',
 ] as const;
 
+const scanPackageForResidualLegacyPlate = (
+  packageRoot: string
+): { packages: Set<string>; residualFiles: string[] } => {
+  const files = collectSourceFiles(packageRoot);
+  const packages = new Set<string>();
+  const residualFiles: string[] = [];
+
+  for (const file of files) {
+    const content = readFileSync(file, 'utf-8');
+    let fileHasLegacy = false;
+    for (const match of content.matchAll(LEGACY_PLATE_PACKAGE_PATTERN)) {
+      const pkg = match[1];
+      if (!pkg || V54_KEPT_SCOPED_PACKAGES.has(pkg)) continue;
+      packages.add(pkg);
+      fileHasLegacy = true;
+    }
+    if (fileHasLegacy) {
+      residualFiles.push(file);
+    }
+  }
+
+  return { packages, residualFiles };
+};
+
+const isPreservedVersionSpec = (spec: string): boolean =>
+  spec.startsWith('workspace:') ||
+  spec.startsWith('catalog:') ||
+  spec.startsWith('npm:') ||
+  spec.startsWith('file:') ||
+  spec.startsWith('link:');
+
+const isPreV54VersionSpec = (spec: string): boolean => {
+  if (isPreservedVersionSpec(spec)) return false;
+  const match = /(\d+)/.exec(spec);
+  if (!match) return false;
+  return Number(match[1]) < 54;
+};
+
+const sortPackageDeps = (pkg: PackageJsonDoc) => {
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg[section];
+    if (deps) {
+      const sorted: Record<string, string> = {};
+      for (const key of Object.keys(deps).sort()) {
+        const val = deps[key];
+        if (val !== undefined) {
+          sorted[key] = val;
+        }
+      }
+      pkg[section] = sorted;
+    }
+  }
+};
+
+const updateOwningPackageJsonForV54 = (
+  packageJsonPath: string,
+  dry: boolean
+): PackageJsonSwapResult => {
+  const packageRoot = dirname(packageJsonPath);
+  const { packages: residualPackages, residualFiles } =
+    scanPackageForResidualLegacyPlate(packageRoot);
+  const raw = readFileSync(packageJsonPath, 'utf-8');
+  const pkg = JSON.parse(raw) as PackageJsonDoc;
+
+  const existingPlatejsSection = DEP_SECTIONS.find(
+    (section) => typeof pkg[section]?.platejs === 'string'
+  );
+  const existingPlatejsSpec = existingPlatejsSection
+    ? pkg[existingPlatejsSection]?.platejs
+    : undefined;
+
+  let addedPlatejs = false;
+  if (!existingPlatejsSection) {
+    pkg.dependencies = {
+      ...pkg.dependencies,
+      platejs: `^${cliVersion}`,
+    };
+    addedPlatejs = true;
+  } else if (
+    existingPlatejsSpec &&
+    isPreV54VersionSpec(existingPlatejsSpec) &&
+    residualPackages.size === 0
+  ) {
+    pkg[existingPlatejsSection] = {
+      ...pkg[existingPlatejsSection],
+      platejs: `^${cliVersion}`,
+    };
+    addedPlatejs = true;
+  }
+
+  const removedPackages: string[] = [];
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg[section];
+    if (!deps) continue;
+    for (const depName of Object.keys(deps)) {
+      if (
+        !depName.startsWith('@platejs/') ||
+        V54_KEPT_SCOPED_PACKAGES.has(depName) ||
+        residualPackages.has(depName)
+      ) {
+        continue;
+      }
+      delete deps[depName];
+      removedPackages.push(depName);
+    }
+  }
+
+  const updated = addedPlatejs || removedPackages.length > 0;
+  if (updated && !dry) {
+    sortPackageDeps(pkg);
+    writeFileSync(
+      packageJsonPath,
+      `${JSON.stringify(pkg, null, 2)}\n`,
+      'utf-8'
+    );
+  }
+
+  return {
+    addedPlatejs,
+    packageJsonPath,
+    removedPackages: removedPackages.sort(),
+    removedPlitejs: false,
+    residualFiles,
+    updated,
+  };
+};
+
 const updateOwningPackageJson = (
   targetPath: string,
-  dry: boolean
+  dry: boolean,
+  policy: CodemodPackageJsonPolicy = 'plite-to-plate'
 ): PackageJsonSwapResult => {
   const packageJsonPath = findNearestPackageJson(targetPath);
   if (!packageJsonPath) {
@@ -204,6 +337,10 @@ const updateOwningPackageJson = (
       residualFiles: [],
       updated: false,
     };
+  }
+
+  if (policy === 'v53-to-v54') {
+    return updateOwningPackageJsonForV54(packageJsonPath, dry);
   }
 
   const packageRoot = dirname(packageJsonPath);
@@ -249,19 +386,7 @@ const updateOwningPackageJson = (
 
   const updated = addedPlatejs || removedPlitejs;
   if (updated && !dry) {
-    for (const section of DEP_SECTIONS) {
-      const deps = pkg[section];
-      if (deps) {
-        const sorted: Record<string, string> = {};
-        for (const key of Object.keys(deps).sort()) {
-          const val = deps[key];
-          if (val !== undefined) {
-            sorted[key] = val;
-          }
-        }
-        pkg[section] = sorted;
-      }
-    }
+    sortPackageDeps(pkg);
     writeFileSync(
       packageJsonPath,
       `${JSON.stringify(pkg, null, 2)}\n`,
@@ -351,7 +476,11 @@ export const runCodemod = async (
     options.packageJson !== false &&
     filesChanged > 0
   ) {
-    packageJson = updateOwningPackageJson(targetPath, dry);
+    packageJson = updateOwningPackageJson(
+      targetPath,
+      dry,
+      codemod.packageJsonPolicy
+    );
 
     if (
       !dry &&
@@ -398,6 +527,11 @@ const formatSummary = (
       const actions: string[] = [];
       if (summary.packageJson.addedPlatejs) actions.push('added platejs');
       if (summary.packageJson.removedPlitejs) actions.push('removed plitejs');
+      if (summary.packageJson.removedPackages?.length) {
+        actions.push(
+          `removed ${summary.packageJson.removedPackages.join(', ')}`
+        );
+      }
       lines.push(
         `${dry ? 'Would update' : 'Updated'} ${relPkg} (${actions.join(', ')}).`
       );
@@ -405,7 +539,7 @@ const formatSummary = (
     if (summary.packageJson.residualFiles.length > 0) {
       lines.push(
         kleur.yellow(
-          `Kept plitejs in ${relPkg} because ${summary.packageJson.residualFiles.length} file(s) still reference plitejs:`
+          `Kept legacy packages in ${relPkg} because ${summary.packageJson.residualFiles.length} file(s) still reference them:`
         )
       );
       for (const file of summary.packageJson.residualFiles.slice(0, 10)) {
@@ -451,7 +585,7 @@ export const registerCodemodCommand = (program: Command) => {
   program
     .command('codemod')
     .description('Run automated Plate migration codemods.')
-    .argument('[transform]', 'codemod name (e.g. plite-to-plate)')
+    .argument('[transform]', 'codemod name (e.g. v53-to-v54, plite-to-plate)')
     .argument('[path]', 'target file or directory', '.')
     .option('--dry', 'preview changes without writing files or package.json')
     .option('--print', 'print transformed file contents to stdout')

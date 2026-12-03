@@ -1,0 +1,373 @@
+---
+title: Upgrade to v54
+description: Upgrade a Plate v53 app from @platejs/* packages to platejs v54 using the automated codemod, package map, and incremental npm aliasing.
+docs:
+  - route: /docs/installation
+    title: Installation
+  - route: /docs/document-model
+    title: Document Model
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Plate v54 consolidates the multi-package `@platejs/*` namespace into one `platejs` package with named subpaths, renames the editor shell components and element types, and moves reads and writes onto `editor.read` and `editor.update`.
+
+Use this guide to upgrade an existing Plate v53 app. If you only need to upgrade stored v53 JSON documents in a database, see [Document Model](/docs/document-model) and [Editor](/docs/editor).
+
+## Automated codemod
+
+Run the `v53-to-v54` codemod first to rewrite imports, shell components, hooks, plugin descriptors, and common literal element types across your source folder.
+
+Preview changes without writing files:
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --print
+```
+
+Apply the migration in place:
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src
+```
+
+The codemod performs these safe rewrites automatically:
+
+- Consolidates `@platejs/*` imports into `platejs`, `platejs/react`, and feature subpaths (`platejs/table/react`, `platejs/markdown`, `platejs/comments/react`, `platejs/authored/react`, and others), merging into existing `platejs` imports while preserving `type` imports and `as` aliases.
+- Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).
+- Renames feature plugins whose packages merged or changed names (`CommentPlugin` -> `CommentsPlugin`, `SuggestionPlugin` -> `AuthoredReactPlugin`, `ColumnPlugin` -> `ColumnGroupPlugin`, `TogglePlugin` -> `DetailsPlugin`, `FindReplacePlugin` -> `BaseFindPlugin`, `DocxPlugin` -> `WordPastePlugin`, `ExcalidrawPlugin` -> `BoardPlugin`, `YjsPlugin` -> `SyncReactPlugin`, `SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`).
+- Rewrites single-argument `.withComponent(Component)` calls to `.configure({ component: Component })` and `value` options on `useCreateEditor` / `createEditor` to `initialValue`.
+- Rewrites literal element types in source code (`'p'` -> `'paragraph'`, `'a'` -> `'link'`, `'hr'` -> `'horizontalRule'`, `'code_block'` -> `'codeBlock'`, `'column_group'` -> `'columnGroup'`, `'inline_equation'` -> `'inlineEquation'`, `'tr'` -> `'tableRow'`, `'td'` -> `'tableCell'`, `'th'` -> `'tableCell'` with `header: true`, and `'h1'`..`'h6'` -> `'heading'` with `level: 1..6`).
+- Updates `package.json`: adds or upgrades `platejs`, removes `@platejs/*` packages that no file in the package still imports, and keeps `@platejs/cli`, `@platejs/test`, and any legacy `@platejs/*` package still referenced by unmigrated files.
+- Leaves UI-moved packages (`@platejs/dnd`, `@platejs/slash-command`, `@platejs/emoji`, `@platejs/autoformat`, `@platejs/selection`) intact and emits `TODO(plate-codemod:...)` comments and console diagnostics for manual follow-ups such as `<EditorRoot onChange>`, legacy transforms, and `serializePlainText`.
+
+Useful flags: `--dry`, `--print`, `--force` (bypass the clean git working tree check), `--no-install`, and `--no-package-json`.
+
+## Package consolidation
+
+Plate v54 ships the core runtime, React bindings, standard blocks and marks, and independent feature plugins from one `platejs` package. Only `@platejs/cli` and `@platejs/test` remain scoped packages.
+
+Install `platejs` once:
+
+```bash
+npm install platejs@beta
+```
+
+| v53 package | v54 replacement | Notes |
+| --- | --- | --- |
+| `@platejs/core`, `@platejs/slate`, `@platejs/utils` | `platejs` | Core runtime, document model, `SingleBlockPlugin`, `TrailingBlockPlugin` |
+| `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `EditorRoot`, `EditorContent`, hooks, standard React plugins |
+| `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `EditorText`; `serializeHtml` moved to `platejs/html` |
+| `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list` | `platejs` (base) / `platejs/react` (React) | Standard plugins ship at the root and `/react` entrypoints |
+| `@platejs/ai` / `/react` | `platejs/ai` / `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAgent`, `useEditorAgent` |
+| `@platejs/callout` / `/react` | `platejs/callout` / `platejs/callout/react` | `BaseCalloutPlugin`, `CalloutPlugin` |
+| `@platejs/combobox/react` | `platejs/combobox/react` | `useCombobox` plus copied `@plate/combobox` UI |
+| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | Renamed to `BaseCommentsPlugin` and `CommentsPlugin` |
+| `@platejs/date` / `/react` | `platejs/date` / `platejs/date/react` | `BaseDatePlugin`, `DatePlugin` |
+| `@platejs/diff` | `platejs/diff` | Structural diff utilities |
+| `@platejs/docx` | `platejs/docx/paste` | Renamed to `WordPastePlugin` |
+| `@platejs/docx-io` | `platejs/docx/import`, `platejs/docx/export` | `importDocx` and `exportDocx` |
+| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | Replaced by `BaseBoardPlugin` / `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
+| `@platejs/find-replace` | `platejs/find` | Renamed to `BaseFindPlugin` |
+| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`, `FootnotePlugin`, `FootnoteDefinitionPlugin` |
+| `@platejs/layout` / `/react` | `platejs/column` / `platejs/column/react` | Renamed to `BaseColumnGroupPlugin` / `ColumnGroupPlugin` and `ColumnItemPlugin` |
+| `@platejs/markdown` | `platejs/markdown` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown` |
+| `@platejs/math` / `/react` | `platejs/math` / `platejs/math/react` | `EquationPlugin`, `InlineEquationPlugin` |
+| `@platejs/media` / `/react` | `platejs/media` / `platejs/media/react` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `MediaPlugin` |
+| `@platejs/mention` / `/react` | `platejs/mention` / `platejs/mention/react` | `BaseMentionPlugin`, `MentionPlugin` |
+| `@platejs/resizable` | `platejs/resizable/react` | Resizable helpers and copied `@plate/resize-handle` UI |
+| `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | Replaced by `AuthoredPlugin` and `AuthoredReactPlugin` |
+| `@platejs/tabbable` / `/react` | `platejs/tabbable/react` | `TabbablePlugin` |
+| `@platejs/table` / `/react` | `platejs/table` / `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin` |
+| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `BaseTocPlugin`, `TocPlugin` |
+| `@platejs/toggle` / `/react` | `platejs/details` / `platejs/details/react` | Replaced by `BaseDetailsPlugin` / `DetailsPlugin` and `DetailsSummaryPlugin` |
+| `@platejs/yjs` / `/react` | `platejs/sync` / `platejs/sync/react` | Replaced by `SyncPlugin` and `SyncReactPlugin` |
+| `@platejs/playwright`, `@platejs/test-utils` | `@platejs/test/playwright`, `platejs/testing` | Browser and unit test helpers |
+| `@platejs/autoformat`, `@platejs/dnd`, `@platejs/emoji`, `@platejs/slash-command`, `@platejs/selection`, `@platejs/caption`, `@platejs/floating`, `@platejs/tag` | Copied Plate UI kits (`@plate/*`) or built-in runtime rules | Install with `npx shadcn@latest add @plate/<name>` |
+
+Before and after import consolidation:
+
+```diff
+- import { Plate, PlateContent, usePlateEditor } from '@platejs/core/react';
+- import { BoldPlugin, HeadingPlugin } from '@platejs/basic-nodes/react';
+- import { LinkPlugin } from '@platejs/link/react';
+- import { TablePlugin } from '@platejs/table/react';
+- import { CommentPlugin } from '@platejs/comment/react';
+- import { SuggestionPlugin } from '@platejs/suggestion/react';
++ import {
++   BoldPlugin,
++   EditorContent,
++   EditorRoot,
++   HeadingPlugin,
++   LinkPlugin,
++   useCreateEditor,
++ } from 'platejs/react';
++ import { TablePlugin } from 'platejs/table/react';
++ import { CommentsPlugin } from 'platejs/comments/react';
++ import { AuthoredReactPlugin } from 'platejs/authored/react';
+```
+
+## Editor creation and plugin registration
+
+Replace v53 editor creators, shell components, component attachment calls, and change callbacks with the v54 equivalents:
+
+```diff
+- const editor = usePlateEditor({
+-   plugins: [
+-     BoldPlugin,
+-     HeadingPlugin.withComponent(HeadingElement),
+-   ],
+-   value: [{ type: 'p', children: [{ text: 'Hello' }] }],
+- });
+-
+- return (
+-   <Plate editor={editor} onChange={({ value }) => save(value)}>
+-     <PlateContent placeholder="Write..." />
+-   </Plate>
+- );
++ const editor = useCreateEditor({
++   plugins: [
++     BoldPlugin,
++     HeadingPlugin.configure({ component: HeadingElement }),
++   ],
++   initialValue: [{ type: 'paragraph', children: [{ text: 'Hello' }] }],
++ });
++
++ return (
++   <EditorRoot editor={editor} onValueChange={({ value }) => save(value)}>
++     <EditorContent placeholder="Write..." />
++   </EditorRoot>
++ );
+```
+
+Key contract differences to verify after the codemod runs:
+
+1. **Initial value:** Pass `initialValue` to `useCreateEditor` or `createEditor` (not `value`). For controlled state, see [Controlled Value](/docs/controlled).
+2. **Component binding:** Attach custom React renderers with `Plugin.configure({ component })` instead of `.withComponent(...)`.
+3. **Custom plugins:** Replace `createPlatePlugin` and `createSlatePlugin` with `definePlugin('name', { ... })` from `platejs/react` (or `platejs` for server/headless code). Declare element and mark structure under `schema: { element: ... }` or `schema: { mark: ... }`. See [Plugin](/docs/plugin).
+4. **Observers:** Replace `<Plate onChange>` with `<EditorRoot onValueChange>` for document persistence, `onSelectionChange` for selection updates, or `onCommit` for transaction inspection.
+5. **Reads and writes:** Replace legacy editor transform chains with `editor.read.*` / `editor.read((state) => ...)` for reads and `editor.update.*` / `editor.update((tx) => ...)` / `editor.plugin(Plugin).update.*` for writes. See [Editor Methods](/docs/editor-methods).
+6. **Hooks:** `useEditor()` returns the stable editor instance (replacing `useEditorRef`). Replace `useEditorState` reads with `useEditorSelector((editor) => ...)` so components re-render only when their derived slice changes.
+
+Minimal v54 React editor:
+
+```tsx title="src/components/note-editor.tsx"
+'use client';
+
+import type { Value } from 'platejs';
+import {
+  BoldPlugin,
+  EditorContent,
+  EditorRoot,
+  HeadingPlugin,
+  ParagraphPlugin,
+  useCreateEditor,
+} from 'platejs/react';
+
+const initialValue: Value = [
+  { type: 'heading', level: 2, children: [{ text: 'Summary' }] },
+  { type: 'paragraph', children: [{ text: 'Start writing here.' }] },
+];
+
+export function NoteEditor({ onSave }: { onSave: (value: Value) => void }) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  });
+
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ value }) => onSave(value.children)}
+    >
+      <EditorContent placeholder="Write a note..." />
+    </EditorRoot>
+  );
+}
+```
+
+## Element type and document migrations
+
+Plate v54 validates documents against the closed schema built from your installed plugins. Passing legacy v53 node types such as `type: 'p'` fails schema validation with `EditorSchemaValidationError` unless the document is migrated or the schema explicitly remaps the type.
+
+| v53 stored shape | v54 stored shape | Notes |
+| --- | --- | --- |
+| `type: 'p'` | `type: 'paragraph'` | Owned by `ParagraphPlugin` (`BaseParagraphPlugin`) |
+| `type: 'a'` | `type: 'link'` | Owned by `LinkPlugin` (`BaseLinkPlugin`) |
+| `type: 'hr'` | `type: 'horizontalRule'` | Owned by `HorizontalRulePlugin` |
+| `type: 'h1'`..`'h6'` | `type: 'heading', level: 1..6` | One `HeadingPlugin` with numeric `level` |
+| `type: 'code_block'` + `code_line` children, `lang` | `type: 'codeBlock'`, single newline-delimited text child, `language` | Flattens `code_line` wrappers |
+| `type: 'column_group'` | `type: 'columnGroup'` | Owned by `ColumnGroupPlugin` |
+| `type: 'inline_equation'` | `type: 'inlineEquation'` | Owned by `InlineEquationPlugin` |
+| `type: 'img'` + `caption` prop | `type: 'image'` with caption inline nodes in `children` | Also renames `initialWidth`/`initialHeight` to `naturalWidth`/`naturalHeight` |
+| `type: 'media_embed'` + `caption` prop | `type: 'mediaEmbed'` with caption inline nodes in `children` | Owned by `MediaEmbedPlugin` |
+| `type: 'tr'`, `'td'`, `'th'`, `colSizes`, `background` | `type: 'tableRow'`, `'tableCell'` (`header: true` for headers), `columnWidths`, `backgroundColor` | Row `size` -> `height`; border `size` -> `width` |
+| `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` |
+| `listStyleType` (`'disc'`, `'decimal'`, `'todo'`) | `listType` (`'bulleted'`, `'numbered'`, `'task'`) + optional `listStyle` + `listId` | Owned by `ListPlugin` |
+| `subscript: true` / `superscript: true` text marks | `script: 'sub'` / `script: 'sup'` | Owned by `ScriptPlugin` |
+| `suggestion_*` text marks | Native `AuthoredPlugin` review state | Requires `AuthoredPlugin` in the migration target |
+
+### Migrating stored v53 documents
+
+Use `migrateV54` from `platejs/migrations` with `defineDocumentMigrations` and `migrateDocument` to upgrade stored v53 JSON documents (or run `npx @platejs/cli@beta migrate run` against JSON files on disk):
+
+```ts title="src/editor/migrations.ts"
+import {
+  BaseBoldPlugin,
+  BaseHeadingPlugin,
+  BaseLinkPlugin,
+  BaseParagraphPlugin,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  migrateDocument,
+  migrateV54,
+} from 'platejs/migrations';
+
+const plugins = [
+  BaseParagraphPlugin,
+  BaseHeadingPlugin,
+  BaseBoldPlugin,
+  BaseLinkPlugin,
+] as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins,
+  schema: { id: 'app-document', version: 54 },
+  steps: { 54: migrateV54 },
+});
+
+export function upgradeStoredV53Document(rawV53Value: unknown) {
+  return migrateDocument(rawV53Value, {
+    migrations: EditorMigrations,
+    source: 53,
+  });
+}
+```
+
+If an existing editor must keep reading or writing a legacy element type string while other services still expect `'p'`, remap that type in `schema.overrides` instead of patching plugin internals:
+
+```ts title="src/editor/legacy-paragraph-type.ts"
+import { schema } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs/react';
+
+export const editor = createEditor({
+  plugins: [ParagraphPlugin],
+  schema: {
+    overrides: [
+      schema.override(ParagraphPlugin, {
+        element: { type: 'p' },
+      }),
+    ],
+  },
+});
+```
+
+## Plain text and codec changes
+
+### `serializePlainText`
+
+In v54, `serializePlainText` returns `{ data, diagnostics }` instead of a bare string, and accepts either a live `editor` or a detached `(document, { plugins })` pair. Do not pass `value` alone.
+
+```diff
+- onChange={({ value }) => {
+-   setPreview(serializePlainText(value));
+- }}
++ onValueChange={({ editor }) => {
++   setPreview(serializePlainText(editor).data);
++ }}
+```
+
+For detached conversion outside a mounted editor (such as an API route or worker):
+
+```ts title="src/lib/extract-plain-text.ts"
+import {
+  BaseHeadingPlugin,
+  BaseParagraphPlugin,
+  serializePlainText,
+  type EditorDocumentValue,
+} from 'platejs';
+
+const plugins = [BaseParagraphPlugin, BaseHeadingPlugin] as const;
+
+export function extractPlainText(document: EditorDocumentValue): string {
+  return serializePlainText(document, { plugins }).data;
+}
+```
+
+### Markdown, HTML, and DOCX codecs
+
+| Format | v54 entrypoint | Primary exports |
+| --- | --- | --- |
+| Plain text | `platejs`, `platejs/react` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
+| Markdown | `platejs/markdown` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown` |
+| HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml`, `serializeHtml` |
+| HTML (Node.js / server) | `platejs/html/server` | `parseHtml`, `serializeHtml` (requires optional peer `linkedom` for parsing) |
+| Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
+| DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx/import`, `platejs/docx/export` | `WordPastePlugin`, `importDocx`, `exportDocx` |
+
+Note that `serializeHtml` moved from `platejs/static` to `platejs/html` (and `platejs/html/server` for Node.js). Use `renderStaticHtml` from `platejs/static` when rendering `<EditorStatic>` to an HTML string on the server. See [Import & Export](/docs/serializing).
+
+## Incremental side-by-side migration for large apps
+
+Apps with many v53 editors across `@platejs/*` packages do not need a big-bang rewrite. Install Plate v54 under an npm package alias so new or upgraded routes run v54 beside untouched v53 editors in the same repository.
+
+<Steps>
+
+### Add a side-by-side npm alias
+
+Add `platejs-v54` in `package.json` alongside your existing v53 `@platejs/*` dependencies:
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@platejs/core": "^53.3.6",
+    "@platejs/basic-nodes": "^53.3.6",
+    "platejs-v54": "npm:platejs@beta"
+  }
+}
+```
+
+Pin an exact beta version (such as `"npm:platejs@54.0.0-beta.19"`) if your lockfile policy avoids floating prerelease tags. Run your package manager install (`npm install`, `pnpm install`, or `bun install`).
+
+### Verify bundler and TypeScript resolution
+
+Set `"moduleResolution": "bundler"` (or `"node16"` / `"nodenext"`) in `tsconfig.json` so subpath imports like `platejs-v54/react` and `platejs-v54/markdown` resolve through `package.json` `exports` in Vite, TanStack Start, Next.js, and TypeScript.
+
+### Migrate one editor surface at a time
+
+1. Run the codemod on a single folder without touching `package.json`:
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src/features/notes --no-package-json
+```
+
+2. Point imports in that migrated folder from `platejs` to `platejs-v54` (`platejs-v54`, `platejs-v54/react`, `platejs-v54/*`) while other routes remain on v53.
+3. Verify typing, selection, paste, undo/redo, and save/load in the browser for that route, then ship.
+
+### Remove the alias when the last editor upgrades
+
+Once the final v53 editor moves off `@platejs/*`:
+
+1. Replace `"platejs-v54": "npm:platejs@beta"` with `"platejs": "^54.0.0-beta.19"` (or `platejs@beta`) and remove all remaining legacy `@platejs/*` packages (keeping `@platejs/cli` and `@platejs/test`).
+2. Replace `platejs-v54` import specifiers with `platejs`.
+3. Run your typecheck, production build, and browser tests.
+
+</Steps>
+
+## Verification checklist
+
+1. Run `tsc --noEmit` (or `tsc -b`) and confirm zero missing exports or option mismatches.
+2. Run `npx @platejs/cli@beta generate` if your app commits generated editor schema types.
+3. Run `migrateDocument` with `migrateV54` against a sample of real stored v53 documents from staging or production fixtures.
+4. Test typing, Enter/Backspace, undo/redo, copy/paste, formatting shortcuts, and `onValueChange` persistence in a real browser.
+
+## Next steps
+
+- [Installation](/docs/installation) for React 19.2 and React Compiler requirements.
+- [Document Model](/docs/document-model) for v54 node contracts and `migrateV54` rules.
+- [Editor](/docs/editor) for `defineDocumentMigrations` and `plate migrate run`.
+- [Import & Export](/docs/serializing) for plain text, Markdown, HTML, and DOCX codecs.
+
+## Pro and Business
+
+Upgrading a large app with customized copied Plate UI files? Plate Pro includes the `plate-upgrade` skill for repeatable upgrades across copied registry components, plus the `Potion`, `Paper`, and `Plate Agent` starters. See [Pricing](/pricing).

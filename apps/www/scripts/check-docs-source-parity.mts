@@ -218,7 +218,12 @@ async function checkPackageDocs() {
       }
     }
 
-    if (!relativePath.startsWith(`migration${path.sep}`)) {
+    const isMigrationDoc =
+      relativePath.startsWith(`migration${path.sep}`) ||
+      relativePath === `(guides)${path.sep}migration-v54.mdx` ||
+      relativePath === `(guides)${path.sep}migration-v54.cn.mdx`;
+
+    if (!isMigrationDoc) {
       if (source.includes('@platejs/*')) {
         errors.push(
           `${relativePath}: teaches the retired @platejs/* namespace`

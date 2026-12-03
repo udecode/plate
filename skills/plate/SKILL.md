@@ -18,7 +18,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 
 ## Pick your path
 
-1. **Set up Plate in a new or existing app:** read [references/setup.md](references/setup.md).
+1. **Set up Plate in a new or existing app (or upgrade from v53):** read [references/setup.md](references/setup.md) and `migration-v54.md` in `node_modules/platejs/dist/docs/`.
 2. **Author or customize plugins, schemas, transforms, or codecs:** read [references/plugins.md](references/plugins.md).
 3. **Install, customize, or sync copied Plate UI kits:** read [references/ui-and-sync.md](references/ui-and-sync.md).
 4. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).

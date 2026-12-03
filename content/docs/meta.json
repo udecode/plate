@@ -20,6 +20,7 @@
     "[Skills](/docs/agents/skills)",
     "[MCP Server](/docs/agents/mcp)",
     "---Guides---",
+    "[Upgrade to v54](/docs/migration-v54)",
     "[Collaboration](/docs/collaboration)",
     "[AI & Editor Agents](/docs/ai-agents)",
     "[Import & Export](/docs/serializing)",
@@ -338,6 +339,19 @@
       },
       "/docs/feature-kits": {
         "titleCn": "功能套件"
+      },
+      "/docs/migration-v54": {
+        "title": "Upgrade to v54",
+        "titleCn": "升级到 v54",
+        "description": "Upgrade a Plate v53 app from @platejs/* packages to platejs v54 using the automated codemod, package map, and incremental npm aliasing.",
+        "keywords": [
+          "migration",
+          "upgrade",
+          "v53",
+          "v54",
+          "codemod",
+          "alias"
+        ]
       },
       "/docs/upload": {
         "titleCn": "上传文件",

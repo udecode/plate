@@ -65,3 +65,14 @@ the installed version.
 
 1. Run the app's typecheck and build.
 2. Open the editor route in a real browser and confirm typing `# Heading`, toggling bold (`Cmd/Ctrl+B`), and opening `/` (if slash kit is installed) work with zero console errors.
+
+## Upgrading from Plate v53
+
+When a project still imports legacy v53 scoped packages, read `node_modules/platejs/dist/docs/migration-v54.md` (or `https://beta.platejs.org/docs/migration-v54.md`) and run the automated codemod first:
+
+```bash
+npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --print
+npx @platejs/cli@beta codemod v53-to-v54 ./src
+```
+
+For large multi-editor apps that must upgrade one route at a time, install `"platejs-v54": "npm:platejs@beta"` side by side and pass `--no-package-json` to the codemod.
