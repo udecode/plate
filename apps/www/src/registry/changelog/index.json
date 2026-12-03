@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-blackout-redaction-demo",
+      "href": "/registry/changelog/2026-12-03-blackout-redaction-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add blackout marker redaction component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["blackout-redaction", "blackout-redaction-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-diff-merge-workspace",
       "href": "/registry/changelog/2026-12-03-diff-merge-workspace.json",
       "status": "draft",

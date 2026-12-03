@@ -622,6 +622,28 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.',
+    files: [
+      {
+        path: 'components/editor/blackout-redaction-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/blackout-redaction.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ink', title: 'Ink' }],
+      examples: ['blackout-redaction-demo'],
+      label: 'New',
+    },
+    name: 'blackout-redaction',
+    title: 'Blackout Redaction',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

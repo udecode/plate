@@ -28,7 +28,8 @@
     "examples": [
       "ink-demo",
       "pengpt-demo",
-      "ink-gestures-demo"
+      "ink-gestures-demo",
+      "blackout-redaction-demo"
     ]
   },
   "type": "registry:component"

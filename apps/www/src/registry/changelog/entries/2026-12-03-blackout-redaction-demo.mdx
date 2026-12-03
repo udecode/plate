@@ -1,0 +1,15 @@
+---
+id: 2026-12-03-blackout-redaction-demo
+date: 2026-12-03
+status: draft
+kind: new
+summary: 'Add blackout marker redaction component and demo'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-blackout-redaction-marker-demo-f6881082","kind":"new","migrationNotes":[]} -->
+
+- **`blackout-redaction`**: Add `BlackoutRedactionKit`, a `redacted` mark plus a black-marker ink layer that turns Plate Ink strokes into redactions, with `projectClientDocument`, `verifyClientZeroLeak` and `createRedactionVisibilityFilter` for a client copy that drops fully redacted blocks and holds no redacted bytes or ink
+- **`blackout-redaction-demo`**: Add an offer-letter demo with a black marker, an offline PII scan, an Author/Client view toggle, and clean text and HTML export

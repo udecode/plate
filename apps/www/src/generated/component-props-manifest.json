@@ -210,6 +210,48 @@
         ]
       }
     ],
+    "blackout-redaction": [
+      {
+        "name": "BlackoutClientView",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/blackout-redaction.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "blackout-client-view"
+            ]
+          }
+        ],
+        "description": "Read-only client copy: hidden blocks dropped, every redaction a sentinel bar."
+      },
+      {
+        "name": "BlackoutMarkerController",
+        "props": [
+          {
+            "name": "onRedact",
+            "required": false,
+            "type": "(spanCount: number) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/blackout-redaction.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "blackout-ghost"
+            ]
+          }
+        ],
+        "description": "Converts each committed black-marker stroke into `redacted` marks across every block it touched, leaving a 200ms ink-settle ghost behind."
+      }
+    ],
     "board": [
       {
         "name": "BoardArrowElement",

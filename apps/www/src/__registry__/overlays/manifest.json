@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "4c467e9293d85c449b8a316b760b61b8c08e0f030332d84963022217828d09b6",
-  "itemCount": 255,
+  "generation": "25d7d12864e7b8a5de24798eaf65fd864417e540a8693e70bd6598535e91a5e6",
+  "itemCount": 256,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "91281a2950061e19b25be9e544938ad3a7efea75c9091da68191c476b9d5a2e5",
@@ -273,6 +273,7 @@
     "r/basic-marks-static.json": "e84d06ad4d200b562ba6853e823653b61f16c2b73bd97896123e61d4dbdb1650",
     "r/basic-marks.json": "8b223a1dbc83b1e24dde3f7cca639681149250a0c443576136ecac5908deb3ac",
     "r/basic-nodes.json": "53e5cd589de0f4ee7f3e9f3078a3868d5110410a3e860299a92b473e8cbbdcde",
+    "r/blackout-redaction.json": "1bd48a4b6907bb23ec1f180fe59ae9b2f7ba50e532f6c03d293b8c32bb3be85a",
     "r/block-list-static.json": "240783836733a5bf657e56a596f10a8caaaa60c42b113681671e76aaf1dcd51b",
     "r/block-list.json": "99fccda7a515768bf8b8b495e3fc36381d543a7fc6c6f5f23301604b63be8a9d",
     "r/block-menu.json": "72834d1e4e2477c0bab4851ac0619ab2d32c2c5d09cf9b023362a4d20d210d9f",
@@ -392,7 +393,7 @@
     "r/ink-dock.json": "266351bd092d7090fcee9fdb89a6f6043662859f0cfec417e25f041bcb8bfc9a",
     "r/ink-gestures.json": "6c09a33a1c4480df284ac19d1ac02600b71298eda544d30723f8cf1f85a6a1d8",
     "r/ink-switch-toolbar-button.json": "a25481b878822416437176d1d70fc07ac89f177e5288743cf35dbbe4c8cb62f1",
-    "r/ink.json": "736ec31f41b4df4f325d4a760503ee59eafbae207e860237bb7b31f2dbe14f78",
+    "r/ink.json": "0a62fb919becb2e4c4ded4776b127292098e866208c6c9cb2152001083b6ee42",
     "r/inline-combobox.json": "b6c669a195fef9e1da15e218aca597b46118282b53abee674b03c6ec56b594d8",
     "r/insert-toolbar-button.json": "576d83d2295d8e9df9f1e2f0224ed43f5523d7746326a534e9236834b5189e17",
     "r/installation-next-demo.json": "51a78d64cfce257dc2bced7dc4cff9e9f8407338bcdbde9ae0e0c1fe47cf569d",
@@ -462,7 +463,7 @@
     "r/records.json": "076a44bbcdda67e7a7e0351a581acbbcd17895be753421f5ae54f116ade5ec3e",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "2d97191781fcfbc77701014d508e439fb54a8f3fae75708056b2ee96c85ad3da",
+    "r/registry.json": "9dc9813bc174df61e168e9001e954f02f89e1fa4bbc26cd49e4947fad0131a8e",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",

@@ -1239,6 +1239,52 @@
       "type": "registry:component"
     },
     {
+      "name": "blackout-redaction",
+      "title": "Blackout Redaction",
+      "description": "Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks-static.json",
+        "https://platejs.org/r/basic-marks-static.json",
+        "https://platejs.org/r/editor-static.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/blackout-redaction-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/blackout-redaction-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/blackout-redaction.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/blackout-redaction.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ink",
+            "title": "Ink"
+          }
+        ],
+        "examples": [
+          "blackout-redaction-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "voice-suggestions",
       "title": "Voice Suggestions",
       "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
@@ -3558,7 +3604,8 @@
         "examples": [
           "ink-demo",
           "pengpt-demo",
-          "ink-gestures-demo"
+          "ink-gestures-demo",
+          "blackout-redaction-demo"
         ]
       },
       "type": "registry:component"

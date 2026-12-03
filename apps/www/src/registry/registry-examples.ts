@@ -594,6 +594,28 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Drag a black marker across an offer letter to redact salary, tax IDs and internal notes, then flip to the client view to see a verified copy with zero sensitive bytes.',
+      files: [
+        {
+          path: 'examples/blackout-redaction-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+        ],
+      },
+      name: 'blackout-redaction-demo',
+      title: 'Blackout marker redaction',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {

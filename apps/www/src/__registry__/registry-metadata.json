@@ -1,5 +1,5 @@
 {
-  "generation": "4c467e9293d85c449b8a316b760b61b8c08e0f030332d84963022217828d09b6",
+  "generation": "25d7d12864e7b8a5de24798eaf65fd864417e540a8693e70bd6598535e91a5e6",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1264,6 +1264,53 @@
             "@plate/suggestion",
             "button",
             "input"
+          ]
+        },
+        {
+          "description": "Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.",
+          "files": [
+            {
+              "path": "components/editor/blackout-redaction-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/blackout-redaction-engine.ts"
+            },
+            {
+              "path": "components/editor/blackout-redaction.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/blackout-redaction.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "examples": [
+              "blackout-redaction-demo"
+            ],
+            "label": "New"
+          },
+          "name": "blackout-redaction",
+          "title": "Blackout Redaction",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor-static",
+            "@plate/toolbar",
+            "button",
+            "popover"
           ]
         },
         {
@@ -3602,7 +3649,8 @@
             "examples": [
               "ink-demo",
               "pengpt-demo",
-              "ink-gestures-demo"
+              "ink-gestures-demo",
+              "blackout-redaction-demo"
             ]
           },
           "name": "ink",
@@ -7823,6 +7871,43 @@
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Drag a black marker across an offer letter to redact salary, tax IDs and internal notes, then flip to the client view to see a verified copy with zero sensitive bytes.",
+          "files": [
+            {
+              "path": "examples/blackout-redaction-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "blackout-redaction-demo",
+          "title": "Blackout marker redaction",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/blackout-redaction",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/toolbar"
           ]
         },
         {
@@ -11943,6 +12028,53 @@
           ]
         },
         {
+          "description": "Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.",
+          "files": [
+            {
+              "path": "components/editor/blackout-redaction-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/blackout-redaction-engine.ts"
+            },
+            {
+              "path": "components/editor/blackout-redaction.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/blackout-redaction.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "examples": [
+              "blackout-redaction-demo"
+            ],
+            "label": "New"
+          },
+          "name": "blackout-redaction",
+          "title": "Blackout Redaction",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor-static",
+            "@plate/toolbar",
+            "button",
+            "popover"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -14276,7 +14408,8 @@
             "examples": [
               "ink-demo",
               "pengpt-demo",
-              "ink-gestures-demo"
+              "ink-gestures-demo",
+              "blackout-redaction-demo"
             ]
           },
           "name": "ink",
@@ -18497,6 +18630,43 @@
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Drag a black marker across an offer letter to redact salary, tax IDs and internal notes, then flip to the client view to see a verified copy with zero sensitive bytes.",
+          "files": [
+            {
+              "path": "examples/blackout-redaction-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "blackout-redaction-demo",
+          "title": "Blackout marker redaction",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/blackout-redaction",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/toolbar"
           ]
         },
         {

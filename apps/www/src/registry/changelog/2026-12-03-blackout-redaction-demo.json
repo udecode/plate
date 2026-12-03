@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-blackout-redaction-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-blackout-redaction-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add blackout marker redaction component and demo",
+  "targets": [
+    {
+      "name": "blackout-redaction",
+      "files": [
+        "apps/www/src/registry/components/editor/blackout-redaction-engine.ts",
+        "apps/www/src/registry/components/editor/blackout-redaction.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "blackout-redaction-demo",
+      "files": ["apps/www/src/registry/examples/blackout-redaction-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-blackout-redaction-marker-demo-f6881082",
+      "kind": "new",
+      "summary": "Add `BlackoutRedactionKit`, a `redacted` mark plus a black-marker ink layer that turns Plate Ink strokes into redactions, with `projectClientDocument`, `verifyClientZeroLeak` and `createRedactionVisibilityFilter` for a client copy that drops fully redacted blocks and holds no redacted bytes or ink",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["blackout-redaction"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-blackout-redaction-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-blackout-redaction-demo-2",
+      "kind": "wiring",
+      "summary": "Add an offer-letter demo with a black marker, an offline PII scan, an Author/Client view toggle, and clean text and HTML export",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["blackout-redaction-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-blackout-redaction-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
