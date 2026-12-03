@@ -46,7 +46,10 @@
     },
     {
       "name": "procedure-demo",
-      "files": ["apps/www/src/registry/examples/procedure-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/procedure-demo.tsx",
+        "apps/www/src/registry/examples/values/procedure-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

@@ -176,6 +176,10 @@
       "2026-12-02-pengpt-demo",
       "2026-12-02-wave-2a-product-demos"
     ],
+    "procedure-demo": [
+      "2026-12-03-polish-procedure-demo",
+      "2026-12-02-simplify-workflow-demos"
+    ],
     "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
     "records": [
       "2026-12-03-records-dataviz",
@@ -716,7 +720,6 @@
     ],
     "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
     "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
-    "procedure-demo": ["2026-12-02-simplify-workflow-demos"],
     "reference-demo": [
       "2026-12-02-simplify-workflow-demos",
       "2026-12-01-reference-wikilinks-backlinks"

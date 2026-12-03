@@ -1341,9 +1341,13 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Run a branching incident runbook with clickable workflow callout buttons, Stop-Step gates, inline diagnostic fields, confirmation prompts, and an append-only audit trail kept separate from the template.',
+        'Run a Checkout API rollback runbook: Stop-Step gated checklist, inline severity fields, a confirm-gated rollback callout, a SEV-1 escalation branch, and an ops agent that waits on the Stop Step, all logged to the run history.',
       files: [
         { path: 'examples/procedure-demo.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/procedure-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [{ route: '/docs/callout', title: 'Callout' }],

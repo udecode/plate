@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-procedure-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-procedure-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the procedure demo into a Checkout API rollback runbook",
+  "targets": [
+    {
+      "name": "procedure-demo",
+      "files": [
+        "apps/www/src/registry/examples/procedure-demo.tsx",
+        "apps/www/src/registry/examples/values/procedure-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-procedure-redesign-demo-into-checkout-770af051",
+      "kind": "behavior",
+      "summary": "Replace the minimal rollback stub with a Checkout API production rollback runbook (`values/procedure-value.ts`) featuring an inline ops-agent gate banner, visible gated rollback actions, and an auto-expanding SEV-1 escalation branch.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["procedure-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-procedure-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

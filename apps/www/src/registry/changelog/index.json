@@ -210,6 +210,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-procedure-demo",
+      "href": "/registry/changelog/2026-12-03-polish-procedure-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign the procedure demo into a Checkout API rollback runbook",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["procedure-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-smart-chip-demo",
       "href": "/registry/changelog/2026-12-03-polish-smart-chip-demo.json",
       "status": "draft",

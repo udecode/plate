@@ -1,0 +1,14 @@
+---
+id: 2026-12-03-polish-procedure-demo
+date: 2026-12-03
+status: draft
+kind: behavior
+summary: 'Redesign the procedure demo into a Checkout API rollback runbook'
+change: { 'type': 'source', 'date': '2026-12-03', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-03-procedure-redesign-demo-into-checkout-770af051","kind":"behavior","migrationNotes":[]} -->
+
+- **`procedure-demo`**: Replace the minimal rollback stub with a Checkout API production rollback runbook (`values/procedure-value.ts`) featuring an inline ops-agent gate banner, visible gated rollback actions, and an auto-expanding SEV-1 escalation branch.
