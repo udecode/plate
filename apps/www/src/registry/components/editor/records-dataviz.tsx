@@ -109,9 +109,9 @@ function Segmented<T extends string>({
   value,
 }: {
   label: string;
-  options: ReadonlyArray<readonly [T, string]>;
+  options: ReadonlyArray<readonly [NoInfer<T>, string]>;
   value: T;
-  onChange: (value: T) => void;
+  onChange: (value: NoInfer<T>) => void;
 }) {
   return (
     <div
