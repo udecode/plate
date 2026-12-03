@@ -853,6 +853,20 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs:BucketIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for an incremental O(delta) record bucket index.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BucketIndexSpec",
+          "runtime": false,
+          "signature": "type BucketIndexSpec<TSpec extends SchemaRecordSet, TKey extends string | number = string> = Readonly<{\n  compute?: never;\n  from: RecordSetHandle<string, TSpec>;\n  keyed?: never;\n  keys: (record: RecordValueOfSpec<NoInfer<TSpec>>, id: string) => readonly TKey[];\n  order?: 'id' | 'record-order';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TSpec extends SchemaRecordSet",
+            "TKey extends string | number = string"
+          ]
+        },
         "platejs:BulletedListRules": {
           "aliases": [],
           "documentation": "",
@@ -1315,6 +1329,19 @@
           "typeParameters": [
             "TValue = null",
             "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
+        "platejs:defineIndex": {
+          "aliases": [],
+          "documentation": "Define a standalone, demand-driven reactive index handle.\n\nNominal by object identity (`name` is diagnostic only). Supports three modes:\n- Singleton derived query: `{ compute(ctx), equals? }`\n- Keyed Salsa DAG query: `{ keyed: true, compute(ctx, key), equals?, onCycle?, maxEntries? }`\n- Incremental O(delta) record bucket index: `{ from, keys(record, id), order? }`",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "defineIndex",
+          "runtime": true,
+          "signature": "declare function defineIndex<TValue>(name: string, spec: SingletonIndexSpec<TValue>): EditorIndex<TValue>;\ndeclare function defineIndex<TValue, TKey extends string | number = string>(name: string, spec: KeyedIndexSpec<TValue, TKey>): EditorKeyedIndex<TKey, TValue>;\ndeclare function defineIndex<TSpec extends SchemaRecordSet, TKey extends string | number = string>(name: string, spec: BucketIndexSpec<TSpec, TKey>): EditorBucketIndex<TKey>;",
+          "source": null,
+          "typeParameters": [
+            "TValue"
           ]
         },
         "platejs:defineInputRule": {
@@ -1989,6 +2016,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:EditorBucketIndex": {
+          "aliases": [],
+          "documentation": "Incremental O(delta) inverted bucket index handle over a typed record set.",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorBucketIndex",
+          "runtime": false,
+          "signature": "interface EditorBucketIndex<TKey extends string | number = string> {\n  readonly kind: 'bucket';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexKeyInWitness]?: (key: TKey) => void;\n  readonly [indexKeyOutWitness]?: TKey;\n  readonly [indexValueWitness]?: readonly string[];\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string | number = string"
+          ]
+        },
         "platejs:EditorCan": {
           "aliases": [],
           "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the last committed editor state without mutating document state,\ncaches, or listeners. Never joins an active update, and returns `false`\nwhile the view is read-only.",
@@ -2256,7 +2296,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /** Read keyed records from document or session record sets. */\n  records: EditorStateRecordsApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  /** Read a demand-driven incremental reactive index defined with `defineIndex`. */\n  index: EditorIndexReader;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /** Read keyed records from document or session record sets. */\n  records: EditorStateRecordsApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -2440,6 +2480,41 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:EditorIndex": {
+          "aliases": [],
+          "documentation": "Singleton derived index handle. Nominal by object identity (`name` is diagnostic only).",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorIndex",
+          "runtime": false,
+          "signature": "interface EditorIndex<out TValue = unknown> {\n  readonly kind: 'singleton';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexValueWitness]?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "out TValue = unknown"
+          ]
+        },
+        "platejs:EditorIndexCycleError": {
+          "aliases": [],
+          "documentation": "Error thrown when a derived index encounters a dependency cycle and no `onCycle` handler is defined.",
+          "entrypoint": "platejs",
+          "kind": "class",
+          "name": "EditorIndexCycleError",
+          "runtime": true,
+          "signature": "declare class EditorIndexCycleError extends Error {\n  readonly cycle: readonly string[];\n  constructor(cycle: readonly string[]);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorIndexReader": {
+          "aliases": [],
+          "documentation": "Callable index reader exposed on `editor.read.index`, `state.index`, `tx.index`, and `ctx.index`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorIndexReader",
+          "runtime": false,
+          "signature": "type EditorIndexReader = {\n  <TValue>(index: EditorIndex<TValue>): TValue;\n  <TKey extends string | number, TValue>(index: EditorKeyedIndex<TKey, TValue>, key: NoInfer<TKey>): TValue;\n  <TKey extends string | number>(index: EditorBucketIndex<TKey>, key: NoInfer<TKey>): readonly string[];\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:EditorInstalledApiGroups": {
           "aliases": [],
           "documentation": "",
@@ -2513,6 +2588,20 @@
           "signature": "type EditorJsonValue = boolean | null | number | string | readonly EditorJsonValue[] | EditorJsonObject;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:EditorKeyedIndex": {
+          "aliases": [],
+          "documentation": "Keyed Salsa DAG index handle. Nominal by object identity (`name` is diagnostic only).",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "EditorKeyedIndex",
+          "runtime": false,
+          "signature": "interface EditorKeyedIndex<TKey extends string | number = string, out TValue = unknown> {\n  readonly kind: 'keyed';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexKeyInWitness]?: (key: TKey) => void;\n  readonly [indexKeyOutWitness]?: TKey;\n  readonly [indexValueWitness]?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string | number = string",
+            "out TValue = unknown"
+          ]
         },
         "platejs:EditorLevelsOptions": {
           "aliases": [],
@@ -3363,7 +3452,7 @@
           "kind": "type",
           "name": "EditorSelectorDependency",
           "runtime": false,
-          "signature": "type EditorSelectorDependency = EditorCommitChangeKind | EditorStateField<any> | EditorViewStateDependency | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey: NodeKey | null | undefined;\n  nodeKeys?: never;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey?: never;\n  nodeKeys: readonly NodeKey[] | null | undefined;\n}> | Readonly<{\n  field?: string;\n  id?: string;\n  recordSet: string | RecordSetHandle;\n}>;",
+          "signature": "type EditorSelectorDependency = EditorCommitChangeKind | EditorIndex | EditorStateField<any> | EditorViewStateDependency | Readonly<{\n  index: EditorStringKeyIndexHandle;\n  key: string;\n}> | Readonly<{\n  index: EditorNumberKeyIndexHandle;\n  key: number;\n}> | Readonly<{\n  index: EditorMixedKeyIndexHandle;\n  key: string | number;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey: NodeKey | null | undefined;\n  nodeKeys?: never;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey?: never;\n  nodeKeys: readonly NodeKey[] | null | undefined;\n}> | Readonly<{\n  field?: string;\n  id?: string;\n  recordSet: string | RecordSetHandle;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -4828,6 +4917,76 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:IndexElementEntry": {
+          "aliases": [],
+          "documentation": "Element entry returned by `ctx.nodes.byType(...)` without path tracking.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexElementEntry",
+          "runtime": false,
+          "signature": "type IndexElementEntry<TElement extends Element$1 = Element$1> = Readonly<{\n  key: NodeKey;\n  node: TElement;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TElement extends Element$1 = Element$1"
+          ]
+        },
+        "platejs:IndexElementPathEntry": {
+          "aliases": [],
+          "documentation": "Element entry returned by `ctx.nodes.byType(..., { paths: true })` with path tracking.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexElementPathEntry",
+          "runtime": false,
+          "signature": "type IndexElementPathEntry<TElement extends Element$1 = Element$1> = Readonly<{\n  key: NodeKey;\n  node: TElement;\n  path: Path;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TElement extends Element$1 = Element$1"
+          ]
+        },
+        "platejs:IndexReadContext": {
+          "aliases": [],
+          "documentation": "Tracked read context passed to `defineIndex` compute and `onCycle` callbacks.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexReadContext",
+          "runtime": false,
+          "signature": "type IndexReadContext = Readonly<{\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  index: EditorIndexReader;\n  key: (node: Descendant) => NodeKey;\n  nodes: IndexReadNodesApi;\n  records: IndexReadRecordsApi;\n  root: NamedRootKey | undefined;\n  roots: () => readonly EditorRootEntry[];\n  schema: IndexSchemaView;\n  text: Readonly<{\n    /** Concatenate content text inside `node`, skipping void and non-content subtrees (tracks authored). */\n    content: (node: Descendant) => string;\n  }>;\n  /** Read the complete stored document value across all roots and document records (tracks all roots, records, and state fields). */\n  value: () => EditorDocumentValue<ReadValue>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:IndexReadNodesApi": {
+          "aliases": [],
+          "documentation": "Tracked node read API exposed inside `defineIndex` compute callbacks.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexReadNodesApi",
+          "runtime": false,
+          "signature": "type IndexReadNodesApi = Readonly<{\n  /** Return ancestor elements of `key` from outermost to immediate parent (tracked per ancestor). */\n  ancestors: (key: NodeKey, root?: NamedRootKey) => readonly ReadElement[];\n  /** Lookup one element across all roots by its stored `id` (tracks both hits and `null` misses). */\n  byId: (id: string) => EditorElementEntry | null;\n  /** Query elements of one or more persisted types in document order via `Topology` in O(K log N). */\n  byType: {\n    (types: string | readonly string[], options: Readonly<{\n      paths: true;\n      root?: NamedRootKey;\n    }>): readonly IndexElementPathEntry[];\n    (types: string | readonly string[], options?: Readonly<{\n      paths?: false;\n      root?: NamedRootKey;\n    }>): readonly IndexElementEntry[];\n  };\n  /** Read root children for the active root or an explicit named root (tracks that root's tree). */\n  children: (root?: NamedRootKey) => ReadValue;\n  /** Read whether a node is active content under the current authored projection (tracks authored verdicts). */\n  isContent: (node: Node) => boolean;\n  /** Read one node by `NodeKey` without tracking its path (tracks node content and presence). */\n  node: (key: NodeKey, root?: NamedRootKey) => ReadNode | undefined;\n  /** Read the current `Path` of one `NodeKey` (tracks presence and root structure). */\n  path: (key: NodeKey, root?: NamedRootKey) => Path | undefined;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:IndexReadRecordsApi": {
+          "aliases": [],
+          "documentation": "Tracked record read API exposed inside `defineIndex` compute callbacks.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexReadRecordsApi",
+          "runtime": false,
+          "signature": "type IndexReadRecordsApi = Readonly<{\n  count: (set: string | RecordSetHandle) => number;\n  entries: <THandle extends RecordSetHandle | string>(set: THandle) => ReadonlyArray<readonly [string, THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>]>;\n  get: <THandle extends RecordSetHandle | string>(set: THandle, id: string) => (THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>) | undefined;\n  getField: {\n    <THandle extends RecordSetHandle, TField extends Extract<keyof RecordValueOfSpec<THandle['spec']>, string>>(set: THandle, id: string, field: TField): RecordValueOfSpec<THandle['spec']>[TField] | undefined;\n    (set: string, id: string, field: string): EditorJsonValue | undefined;\n  };\n  has: (set: string | RecordSetHandle, id: string) => boolean;\n  ids: (set: string | RecordSetHandle) => readonly string[];\n  ordered: <THandle extends RecordSetHandle | string>(set: THandle) => ReadonlyArray<readonly [string, THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>]>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:IndexSchemaView": {
+          "aliases": [],
+          "documentation": "Pure, schema-revision-tracked schema inspection view exposed inside `defineIndex`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "IndexSchemaView",
+          "runtime": false,
+          "signature": "type IndexSchemaView = Readonly<{\n  allowsElementType: EditorStateSchemaApi['allowsElementType'];\n  element: EditorStateSchemaApi['element'];\n  /** Return the configured element type string for an installed plugin descriptor or name, or `undefined`. */\n  elementType: (plugin: PluginReference | string) => string | undefined;\n  getElementBehavior: EditorStateSchemaApi['getElementBehavior'];\n  getElementContentRoots: EditorStateSchemaApi['getElementContentRoots'];\n  getElementSlicePolicy: EditorStateSchemaApi['getElementSlicePolicy'];\n  getProperty: EditorStateSchemaApi['getProperty'];\n  getVocabulary: EditorStateSchemaApi['getVocabulary'];\n  hasContentRoots: EditorStateSchemaApi['hasContentRoots'];\n  identity: EditorStateSchemaApi['identity'];\n  isAtom: EditorStateSchemaApi['isAtom'];\n  isBlock: EditorStateSchemaApi['isBlock'];\n  isElementTypeInGroup: EditorStateSchemaApi['isElementTypeInGroup'];\n  isInline: EditorStateSchemaApi['isInline'];\n  /** Return whether `plugin` is currently installed on this editor. */\n  isInstalled: (plugin: PluginReference | string) => boolean;\n  isIsolating: EditorStateSchemaApi['isIsolating'];\n  isMarkableVoid: EditorStateSchemaApi['isMarkableVoid'];\n  isObject: EditorStateSchemaApi['isObject'];\n  isReadOnly: EditorStateSchemaApi['isReadOnly'];\n  isSelectable: EditorStateSchemaApi['isSelectable'];\n  isVoid: EditorStateSchemaApi['isVoid'];\n  property: EditorStateSchemaApi['property'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:InferApi": {
           "aliases": [],
           "documentation": "",
@@ -5342,6 +5501,20 @@
           "signature": "type JsonNode = JsonRecord & ({\n  children: readonly JsonNode[];\n  text?: never;\n} | {\n  children?: never;\n  text: string;\n});",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:KeyedIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for a keyed Salsa DAG index.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "KeyedIndexSpec",
+          "runtime": false,
+          "signature": "type KeyedIndexSpec<TValue, TKey extends string | number = string> = Readonly<{\n  compute: (ctx: IndexReadContext, key: TKey) => TValue;\n  equals?: (previous: TValue, next: TValue) => boolean;\n  from?: never;\n  keyed: true;\n  maxEntries?: number;\n  onCycle?: (ctx: IndexReadContext, key: NoInfer<TKey>, cycle: readonly string[]) => NoInfer<TValue>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue",
+            "TKey extends string | number = string"
+          ]
         },
         "platejs:LeafEdge": {
           "aliases": [],
@@ -9174,6 +9347,19 @@
           "signature": "SingleLinePlugin: BasePlugin<Readonly<{\n  commands: true;\n  corrections: true;\n  override: true;\n}> & Readonly<{\n  name: \"singleLine\";\n}> & Readonly<Record<never, never>>>",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:SingletonIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for a singleton derived index.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SingletonIndexSpec",
+          "runtime": false,
+          "signature": "type SingletonIndexSpec<TValue> = Readonly<{\n  compute: (ctx: IndexReadContext) => TValue;\n  equals?: (previous: TValue, next: TValue) => boolean;\n  from?: never;\n  keyed?: never;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue"
+          ]
         },
         "platejs:SliceLanding": {
           "aliases": [],
@@ -18131,6 +18317,20 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs/react:BucketIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for an incremental O(delta) record bucket index.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BucketIndexSpec",
+          "runtime": false,
+          "signature": "type BucketIndexSpec<TSpec extends SchemaRecordSet, TKey extends string | number = string> = Readonly<{\n  compute?: never;\n  from: RecordSetHandle<string, TSpec>;\n  keyed?: never;\n  keys: (record: RecordValueOfSpec<NoInfer<TSpec>>, id: string) => readonly TKey[];\n  order?: 'id' | 'record-order';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TSpec extends SchemaRecordSet",
+            "TKey extends string | number = string"
+          ]
+        },
         "platejs/react:BulletedListRules": {
           "aliases": [],
           "documentation": "",
@@ -18663,6 +18863,19 @@
           "typeParameters": [
             "TValue = null",
             "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
+        "platejs/react:defineIndex": {
+          "aliases": [],
+          "documentation": "Define a standalone, demand-driven reactive index handle.\n\nNominal by object identity (`name` is diagnostic only). Supports three modes:\n- Singleton derived query: `{ compute(ctx), equals? }`\n- Keyed Salsa DAG query: `{ keyed: true, compute(ctx, key), equals?, onCycle?, maxEntries? }`\n- Incremental O(delta) record bucket index: `{ from, keys(record, id), order? }`",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "defineIndex",
+          "runtime": true,
+          "signature": "declare function defineIndex<TValue>(name: string, spec: SingletonIndexSpec<TValue>): EditorIndex<TValue>;\ndeclare function defineIndex<TValue, TKey extends string | number = string>(name: string, spec: KeyedIndexSpec<TValue, TKey>): EditorKeyedIndex<TKey, TValue>;\ndeclare function defineIndex<TSpec extends SchemaRecordSet, TKey extends string | number = string>(name: string, spec: BucketIndexSpec<TSpec, TKey>): EditorBucketIndex<TKey>;",
+          "source": null,
+          "typeParameters": [
+            "TValue"
           ]
         },
         "platejs/react:defineInputRule": {
@@ -19561,6 +19774,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:EditorBucketIndex": {
+          "aliases": [],
+          "documentation": "Incremental O(delta) inverted bucket index handle over a typed record set.",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorBucketIndex",
+          "runtime": false,
+          "signature": "interface EditorBucketIndex<TKey extends string | number = string> {\n  readonly kind: 'bucket';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexKeyInWitness]?: (key: TKey) => void;\n  readonly [indexKeyOutWitness]?: TKey;\n  readonly [indexValueWitness]?: readonly string[];\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string | number = string"
+          ]
+        },
         "platejs/react:EditorCan": {
           "aliases": [],
           "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the last committed editor state without mutating document state,\ncaches, or listeners. Never joins an active update, and returns `false`\nwhile the view is read-only.",
@@ -19878,7 +20104,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /** Read keyed records from document or session record sets. */\n  records: EditorStateRecordsApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  /** Read a demand-driven incremental reactive index defined with `defineIndex`. */\n  index: EditorIndexReader;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /** Read keyed records from document or session record sets. */\n  records: EditorStateRecordsApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -20109,6 +20335,41 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:EditorIndex": {
+          "aliases": [],
+          "documentation": "Singleton derived index handle. Nominal by object identity (`name` is diagnostic only).",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorIndex",
+          "runtime": false,
+          "signature": "interface EditorIndex<out TValue = unknown> {\n  readonly kind: 'singleton';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexValueWitness]?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "out TValue = unknown"
+          ]
+        },
+        "platejs/react:EditorIndexCycleError": {
+          "aliases": [],
+          "documentation": "Error thrown when a derived index encounters a dependency cycle and no `onCycle` handler is defined.",
+          "entrypoint": "platejs/react",
+          "kind": "class",
+          "name": "EditorIndexCycleError",
+          "runtime": true,
+          "signature": "declare class EditorIndexCycleError extends Error {\n  readonly cycle: readonly string[];\n  constructor(cycle: readonly string[]);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorIndexReader": {
+          "aliases": [],
+          "documentation": "Callable index reader exposed on `editor.read.index`, `state.index`, `tx.index`, and `ctx.index`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorIndexReader",
+          "runtime": false,
+          "signature": "type EditorIndexReader = {\n  <TValue>(index: EditorIndex<TValue>): TValue;\n  <TKey extends string | number, TValue>(index: EditorKeyedIndex<TKey, TValue>, key: NoInfer<TKey>): TValue;\n  <TKey extends string | number>(index: EditorBucketIndex<TKey>, key: NoInfer<TKey>): readonly string[];\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:EditorInstalledApiGroups": {
           "aliases": [],
           "documentation": "",
@@ -20182,6 +20443,20 @@
           "signature": "type EditorJsonValue = boolean | null | number | string | readonly EditorJsonValue[] | EditorJsonObject;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:EditorKeyedIndex": {
+          "aliases": [],
+          "documentation": "Keyed Salsa DAG index handle. Nominal by object identity (`name` is diagnostic only).",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "EditorKeyedIndex",
+          "runtime": false,
+          "signature": "interface EditorKeyedIndex<TKey extends string | number = string, out TValue = unknown> {\n  readonly kind: 'keyed';\n  readonly name: string;\n  readonly '~index.handle': true;\n  readonly [indexKeyInWitness]?: (key: TKey) => void;\n  readonly [indexKeyOutWitness]?: TKey;\n  readonly [indexValueWitness]?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string | number = string",
+            "out TValue = unknown"
+          ]
         },
         "platejs/react:EditorLeaf": {
           "aliases": [],
@@ -21130,7 +21405,7 @@
           "kind": "type",
           "name": "EditorSelectorDependency",
           "runtime": false,
-          "signature": "type EditorSelectorDependency = EditorCommitChangeKind | EditorStateField<any> | EditorViewStateDependency | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey: NodeKey | null | undefined;\n  nodeKeys?: never;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey?: never;\n  nodeKeys: readonly NodeKey[] | null | undefined;\n}> | Readonly<{\n  field?: string;\n  id?: string;\n  recordSet: string | RecordSetHandle;\n}>;",
+          "signature": "type EditorSelectorDependency = EditorCommitChangeKind | EditorIndex | EditorStateField<any> | EditorViewStateDependency | Readonly<{\n  index: EditorStringKeyIndexHandle;\n  key: string;\n}> | Readonly<{\n  index: EditorNumberKeyIndexHandle;\n  key: number;\n}> | Readonly<{\n  index: EditorMixedKeyIndexHandle;\n  key: string | number;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey: NodeKey | null | undefined;\n  nodeKeys?: never;\n}> | Readonly<{\n  kind?: EditorCommitRuntimeChangeKind;\n  nodeKey?: never;\n  nodeKeys: readonly NodeKey[] | null | undefined;\n}> | Readonly<{\n  field?: string;\n  id?: string;\n  recordSet: string | RecordSetHandle;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -22849,6 +23124,76 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:IndexElementEntry": {
+          "aliases": [],
+          "documentation": "Element entry returned by `ctx.nodes.byType(...)` without path tracking.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexElementEntry",
+          "runtime": false,
+          "signature": "type IndexElementEntry<TElement extends Element$1 = Element$1> = Readonly<{\n  key: NodeKey;\n  node: TElement;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TElement extends Element$1 = Element$1"
+          ]
+        },
+        "platejs/react:IndexElementPathEntry": {
+          "aliases": [],
+          "documentation": "Element entry returned by `ctx.nodes.byType(..., { paths: true })` with path tracking.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexElementPathEntry",
+          "runtime": false,
+          "signature": "type IndexElementPathEntry<TElement extends Element$1 = Element$1> = Readonly<{\n  key: NodeKey;\n  node: TElement;\n  path: Path;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TElement extends Element$1 = Element$1"
+          ]
+        },
+        "platejs/react:IndexReadContext": {
+          "aliases": [],
+          "documentation": "Tracked read context passed to `defineIndex` compute and `onCycle` callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexReadContext",
+          "runtime": false,
+          "signature": "type IndexReadContext = Readonly<{\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  index: EditorIndexReader;\n  key: (node: Descendant) => NodeKey;\n  nodes: IndexReadNodesApi;\n  records: IndexReadRecordsApi;\n  root: NamedRootKey | undefined;\n  roots: () => readonly EditorRootEntry[];\n  schema: IndexSchemaView;\n  text: Readonly<{\n    /** Concatenate content text inside `node`, skipping void and non-content subtrees (tracks authored). */\n    content: (node: Descendant) => string;\n  }>;\n  /** Read the complete stored document value across all roots and document records (tracks all roots, records, and state fields). */\n  value: () => EditorDocumentValue<ReadValue>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:IndexReadNodesApi": {
+          "aliases": [],
+          "documentation": "Tracked node read API exposed inside `defineIndex` compute callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexReadNodesApi",
+          "runtime": false,
+          "signature": "type IndexReadNodesApi = Readonly<{\n  /** Return ancestor elements of `key` from outermost to immediate parent (tracked per ancestor). */\n  ancestors: (key: NodeKey, root?: NamedRootKey) => readonly ReadElement[];\n  /** Lookup one element across all roots by its stored `id` (tracks both hits and `null` misses). */\n  byId: (id: string) => EditorElementEntry | null;\n  /** Query elements of one or more persisted types in document order via `Topology` in O(K log N). */\n  byType: {\n    (types: string | readonly string[], options: Readonly<{\n      paths: true;\n      root?: NamedRootKey;\n    }>): readonly IndexElementPathEntry[];\n    (types: string | readonly string[], options?: Readonly<{\n      paths?: false;\n      root?: NamedRootKey;\n    }>): readonly IndexElementEntry[];\n  };\n  /** Read root children for the active root or an explicit named root (tracks that root's tree). */\n  children: (root?: NamedRootKey) => ReadValue;\n  /** Read whether a node is active content under the current authored projection (tracks authored verdicts). */\n  isContent: (node: Node) => boolean;\n  /** Read one node by `NodeKey` without tracking its path (tracks node content and presence). */\n  node: (key: NodeKey, root?: NamedRootKey) => ReadNode | undefined;\n  /** Read the current `Path` of one `NodeKey` (tracks presence and root structure). */\n  path: (key: NodeKey, root?: NamedRootKey) => Path | undefined;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:IndexReadRecordsApi": {
+          "aliases": [],
+          "documentation": "Tracked record read API exposed inside `defineIndex` compute callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexReadRecordsApi",
+          "runtime": false,
+          "signature": "type IndexReadRecordsApi = Readonly<{\n  count: (set: string | RecordSetHandle) => number;\n  entries: <THandle extends RecordSetHandle | string>(set: THandle) => ReadonlyArray<readonly [string, THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>]>;\n  get: <THandle extends RecordSetHandle | string>(set: THandle, id: string) => (THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>) | undefined;\n  getField: {\n    <THandle extends RecordSetHandle, TField extends Extract<keyof RecordValueOfSpec<THandle['spec']>, string>>(set: THandle, id: string, field: TField): RecordValueOfSpec<THandle['spec']>[TField] | undefined;\n    (set: string, id: string, field: string): EditorJsonValue | undefined;\n  };\n  has: (set: string | RecordSetHandle, id: string) => boolean;\n  ids: (set: string | RecordSetHandle) => readonly string[];\n  ordered: <THandle extends RecordSetHandle | string>(set: THandle) => ReadonlyArray<readonly [string, THandle extends RecordSetHandle ? RecordValueOfSpec<THandle['spec']> : Readonly<Record<string, EditorJsonValue>>]>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:IndexSchemaView": {
+          "aliases": [],
+          "documentation": "Pure, schema-revision-tracked schema inspection view exposed inside `defineIndex`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "IndexSchemaView",
+          "runtime": false,
+          "signature": "type IndexSchemaView = Readonly<{\n  allowsElementType: EditorStateSchemaApi['allowsElementType'];\n  element: EditorStateSchemaApi['element'];\n  /** Return the configured element type string for an installed plugin descriptor or name, or `undefined`. */\n  elementType: (plugin: PluginReference | string) => string | undefined;\n  getElementBehavior: EditorStateSchemaApi['getElementBehavior'];\n  getElementContentRoots: EditorStateSchemaApi['getElementContentRoots'];\n  getElementSlicePolicy: EditorStateSchemaApi['getElementSlicePolicy'];\n  getProperty: EditorStateSchemaApi['getProperty'];\n  getVocabulary: EditorStateSchemaApi['getVocabulary'];\n  hasContentRoots: EditorStateSchemaApi['hasContentRoots'];\n  identity: EditorStateSchemaApi['identity'];\n  isAtom: EditorStateSchemaApi['isAtom'];\n  isBlock: EditorStateSchemaApi['isBlock'];\n  isElementTypeInGroup: EditorStateSchemaApi['isElementTypeInGroup'];\n  isInline: EditorStateSchemaApi['isInline'];\n  /** Return whether `plugin` is currently installed on this editor. */\n  isInstalled: (plugin: PluginReference | string) => boolean;\n  isIsolating: EditorStateSchemaApi['isIsolating'];\n  isMarkableVoid: EditorStateSchemaApi['isMarkableVoid'];\n  isObject: EditorStateSchemaApi['isObject'];\n  isReadOnly: EditorStateSchemaApi['isReadOnly'];\n  isSelectable: EditorStateSchemaApi['isSelectable'];\n  isVoid: EditorStateSchemaApi['isVoid'];\n  property: EditorStateSchemaApi['property'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:InferApi": {
           "aliases": [],
           "documentation": "",
@@ -23396,6 +23741,20 @@
           "signature": "KbdPlugin: Plugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"kbd\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>>",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:KeyedIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for a keyed Salsa DAG index.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "KeyedIndexSpec",
+          "runtime": false,
+          "signature": "type KeyedIndexSpec<TValue, TKey extends string | number = string> = Readonly<{\n  compute: (ctx: IndexReadContext, key: TKey) => TValue;\n  equals?: (previous: TValue, next: TValue) => boolean;\n  from?: never;\n  keyed: true;\n  maxEntries?: number;\n  onCycle?: (ctx: IndexReadContext, key: NoInfer<TKey>, cycle: readonly string[]) => NoInfer<TValue>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue",
+            "TKey extends string | number = string"
+          ]
         },
         "platejs/react:LeafEdge": {
           "aliases": [],
@@ -27724,6 +28083,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SingletonIndexSpec": {
+          "aliases": [],
+          "documentation": "Specification for a singleton derived index.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SingletonIndexSpec",
+          "runtime": false,
+          "signature": "type SingletonIndexSpec<TValue> = Readonly<{\n  compute: (ctx: IndexReadContext) => TValue;\n  equals?: (previous: TValue, next: TValue) => boolean;\n  from?: never;\n  keyed?: never;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue"
+          ]
+        },
         "platejs/react:SliceLanding": {
           "aliases": [],
           "documentation": "",
@@ -28905,6 +29277,19 @@
           "source": null,
           "typeParameters": [
             "TRoot extends RootKey = RootKey"
+          ]
+        },
+        "platejs/react:useEditorIndex": {
+          "aliases": [],
+          "documentation": "Subscribe to one demand-driven `defineIndex` value on the selected Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useEditorIndex",
+          "runtime": true,
+          "signature": "declare function useEditorIndex<TValue>(index: EditorIndex<TValue>): TValue;\ndeclare function useEditorIndex<TKey extends string | number, TValue>(index: EditorKeyedIndex<TKey, TValue>, key: NoInfer<TKey>): TValue;\ndeclare function useEditorIndex<TKey extends string | number>(index: EditorBucketIndex<TKey>, key: NoInfer<TKey>): readonly string[];",
+          "source": null,
+          "typeParameters": [
+            "TValue"
           ]
         },
         "platejs/react:useEditorReadOnly": {
@@ -32180,6 +32565,28 @@
           "name": "TocDefinition",
           "runtime": false,
           "signature": "type TocDefinition = DefinitionOf<typeof BaseTocPlugin>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/toc:tocHeadingsIndex": {
+          "aliases": [],
+          "documentation": "Incremental reactive index of every titled content heading in the active\nroot, in document order. Skips non-content subtrees, void ancestors, inline\nvoid text, and whitespace-only titles, and uses early cutoff so paragraph\nedits and heading edits that leave titles unchanged skip downstream updates.",
+          "entrypoint": "platejs/toc",
+          "kind": "const",
+          "name": "tocHeadingsIndex",
+          "runtime": true,
+          "signature": "tocHeadingsIndex: EditorIndex<readonly Heading[]>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/toc/react:tocHeadingsIndex": {
+          "aliases": [],
+          "documentation": "Incremental reactive index of every titled content heading in the active\nroot, in document order. Skips non-content subtrees, void ancestors, inline\nvoid text, and whitespace-only titles, and uses early cutoff so paragraph\nedits and heading edits that leave titles unchanged skip downstream updates.",
+          "entrypoint": "platejs/toc/react",
+          "kind": "const",
+          "name": "tocHeadingsIndex",
+          "runtime": true,
+          "signature": "tocHeadingsIndex: EditorIndex<readonly Heading[]>",
           "source": null,
           "typeParameters": []
         },
