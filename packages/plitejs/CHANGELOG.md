@@ -1,5 +1,22 @@
 # plite
 
+## 54.0.0-beta.16
+
+### Patch Changes
+
+- [`b0e7e42`](https://github.com/udecode/plate/commit/b0e7e427a2323a586741aee4e1270395640081c7) by [@zbeyens](https://github.com/zbeyens) – Resolve stored grid nodes inside projected command frames in `AuthoredPlugin` `read.gridLocked`.
+
+- [`b63f05c`](https://github.com/udecode/plate/commit/b63f05c667777015ab476b709b5c67c25834500f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Allow multiple compatible pending row, column, and independent format changes in one authored table grid, including row revisions that do not cross vertical merge boundaries, while keeping all accept and reject decision orders rectangular.
+  - Expose mark-aware `projectLocationMap` on `NativeAuthoredDocumentCapability` and remove the legacy diff-based `projectAuthoredRange` helper.
+  - Support closed-schema wildcard named-root families (`prefix:*`, such as `header:*` and `footer:*`) in Plite core schema compilation and document fitting, and extend `plitejs/pagination` `PageSettings` and `paginationPageField` with `orientation`, `customSize`, `columns`, `sections`, `differentFirstPage`, and `differentOddEven`.
+
+- [`ff9f40a`](https://github.com/udecode/plate/commit/ff9f40abf33d01a178a26864d39348d4cbaa8148) by [@zbeyens](https://github.com/zbeyens) –
+  - Add typed mutable CRDT record sets (`defineRecordSet`, `SchemaRecordSet` `fields`, `mixins`, `tagField`, `mutable`, `orderField`, `scope: 'session' | 'document'`, `unknownFields`, and per-field `acl` / `scopeTags`) with `read.records.*`, `tx.records.patch`, `commit.changed.records()`, and O(1) `dependsOn: 'records' | { recordSet, id?, field? }` selector buckets.
+  - Export base-62 fractional-index utilities (`fractionalKeyBetween`, `fractionalKeysBetween`, `isValidFractionalKey`, `compareFractionalKeys`) and bounded join-semilattice record CRDT primitives (`createRecordStamp`, `compareRecordStamp`, `createRecordCrdtState`, `applyRecordCrdtOp`, `mergeRecordCrdtState`, `materializeRecordCrdtState`).
+  - Replace the v4 `set_register` wire step with unified `patch_record` (`put | patch | drop`), store `records['shared-state']` entries as direct JSON `{ value, writeId }` instead of double-encoded strings, and bump `SYNC_RULES` to 12.
+
 ## 54.0.0-beta.15
 
 ## 54.0.0-beta.14
