@@ -10,7 +10,7 @@ description: Run 40 deterministic must-fail security canaries and validate your 
 ## What it enforces
 
 - **Fail-fast profile readiness gate:** `assertSecurityProfileReady(kernel.profile)` rejects policies missing a non-empty `policyVersion`, redaction, propose-only agent confinement, audit hash chaining, approval gates, or media allowlists before CI runs deeper suites.
-- **40 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four security boundaries:
+- **40 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Agent confinement, Managed Workspace Policy, composer DLP, Live Blocks and MCP Apps CSP guards, artifact locks, Share/Remix forks, and board isolation.
   - **Approvals & audit trails:** Revision-pinned approvals, separation of duties, voting quorums, signing packets, ink review gates, and tamper-evident WORM audit chains.

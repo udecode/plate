@@ -79,8 +79,8 @@ const COPY = {
     foundingBadge: 'Founding Plus 永久权益保障',
     freeBillingNote: 'MIT 永久开源',
     heroSubtitle:
-      '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供生产级蓝图、自有源码模块与服务端安全。',
-    heroTitle: '完全拥有你的编辑器，只为生产级蓝图与服务端安全付费。',
+      '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供全栈模板、自有源码模块与服务端安全。',
+    heroTitle: '完全拥有你的编辑器，只为全栈模板、模块与服务端安全付费。',
     legalHeading: '许可与法律',
     legend: {
       custom: '定制 / 说明',
@@ -100,8 +100,8 @@ const COPY = {
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
     openLegacyPortal: '打开 v53 Plus 门户',
     seeDeliverables: {
-      business: `查看模块与 ${BUSINESS_CANARY_COUNT} 项安全测试`,
-      pro: `查看蓝图与 ${PRO_SLICE_COUNT} 个模块`,
+      business: `查看安全与 ${BUSINESS_CANARY_COUNT} 项测试`,
+      pro: `查看模板与 ${PRO_SLICE_COUNT} 个模块`,
     },
     terms: [
       '仅按年计费，无月付方案',
@@ -138,9 +138,8 @@ const COPY = {
     foundingBadge: 'Founding Plus grandfathering',
     freeBillingNote: 'MIT open source forever',
     heroSubtitle:
-      'Every core package, plugin, codec, and copied UI component stays MIT. Paid plans add production blueprints, source modules you own, and server-side security.',
-    heroTitle:
-      'Own your editor. Pay only for production blueprints and server-side security.',
+      'Every core package, plugin, codec, and UI kit stays MIT. Paid tiers add full-stack apps, copy-owned modules, and self-hosted security.',
+    heroTitle: 'Own your editor. Pay only for apps, modules, and security.',
     legalHeading: 'License and legal',
     legend: {
       custom: 'Custom / info',
@@ -164,8 +163,8 @@ const COPY = {
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
     openLegacyPortal: 'Open v53 Plus portal',
     seeDeliverables: {
-      business: `See modules & ${BUSINESS_CANARY_COUNT} breach checks`,
-      pro: `See blueprints & ${PRO_SLICE_COUNT} modules`,
+      business: `See security & ${BUSINESS_CANARY_COUNT} checks`,
+      pro: `See apps & ${PRO_SLICE_COUNT} modules`,
     },
     terms: [
       'Annual billing only, no monthly plan',
@@ -391,7 +390,7 @@ export function PricingPageClient({
 
   return (
     <div className="container-wrapper flex-1">
-      <div className="container mx-auto max-w-6xl px-4 pt-6 pb-16 md:px-6 md:pt-8">
+      <div className="container mx-auto max-w-6xl px-4 pt-5 pb-16 md:px-6 md:pt-7">
         <React.Suspense fallback={null}>
           <CheckoutBanner accountHref={accountHref} locale={locale} />
         </React.Suspense>
@@ -403,23 +402,25 @@ export function PricingPageClient({
           <p className="mx-auto mt-2.5 max-w-2xl text-base text-balance text-muted-foreground">
             {t.heroSubtitle}
           </p>
-          <p className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            {t.metaLine.map((item, index) => (
-              <React.Fragment key={item}>
-                {index > 0 && (
-                  <span aria-hidden className="text-border">
-                    ·
-                  </span>
-                )}
-                <span>{item}</span>
-              </React.Fragment>
+          <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {t.metaLine.map((item) => (
+              <li
+                key={item}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <span
+                  aria-hidden
+                  className="size-1 shrink-0 rounded-full bg-emerald-500/70"
+                />
+                {item}
+              </li>
             ))}
-          </p>
+          </ul>
         </section>
 
         <section
           aria-label="Pricing tiers"
-          className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-7 md:grid-cols-2 xl:grid-cols-4"
+          className="mt-5 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-6 md:grid-cols-2 xl:grid-cols-4"
         >
           {PRICING_TIERS.map((tier) => {
             const price = formatTierHeadlinePrice(tier, t);
@@ -588,7 +589,7 @@ export function PricingPageClient({
                 <div className="mt-4 flex items-end">
                   {docsTier && (
                     <a
-                      className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="inline-flex items-center gap-1 rounded-sm text-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       data-deliverables-link={docsTier}
                       href={`#${docsTier}-deliverables`}
                       onClick={(event) => {

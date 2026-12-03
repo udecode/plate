@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
+import { BUSINESS_CANARY_COUNT } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 type VisualLocale = 'cn' | 'en';
@@ -76,8 +77,9 @@ const VISUAL_COPY = {
       leaked: '已泄露',
       regression: '模拟回归',
       sarif: 'SARIF → GitHub Code Scanning',
-      summaryBad: '31/32 项攻击被拦截 · 1 条边界失守',
-      summaryOk: '32/32 项攻击被拦截',
+      more: (count: number) => `··· 其余 ${count} 项`,
+      summaryBad: `${BUSINESS_CANARY_COUNT - 1}/${BUSINESS_CANARY_COUNT} 项攻击被拦截 · 1 条边界失守`,
+      summaryOk: `${BUSINESS_CANARY_COUNT}/${BUSINESS_CANARY_COUNT} 项攻击被拦截`,
     },
   },
   en: {
@@ -138,8 +140,9 @@ const VISUAL_COPY = {
       leaked: 'leaked',
       regression: 'Simulate regression',
       sarif: 'SARIF → GitHub Code Scanning',
-      summaryBad: '31/32 attacks blocked · 1 boundary broken',
-      summaryOk: '32/32 attacks blocked',
+      more: (count: number) => `··· ${count} more`,
+      summaryBad: `${BUSINESS_CANARY_COUNT - 1}/${BUSINESS_CANARY_COUNT} attacks blocked · 1 boundary broken`,
+      summaryOk: `${BUSINESS_CANARY_COUNT}/${BUSINESS_CANARY_COUNT} attacks blocked`,
     },
   },
 } as const;
@@ -404,7 +407,9 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
               </li>
             );
           })}
-          <li className="text-neutral-600">··· 28 more</li>
+          <li className="text-neutral-600">
+            {t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}
+          </li>
         </ul>
         <p
           className={cn(

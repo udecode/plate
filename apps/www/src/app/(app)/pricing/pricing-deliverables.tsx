@@ -3,6 +3,7 @@
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
+  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -21,6 +22,7 @@ import {
   BUSINESS_SKILLS,
   PRO_SKILLS,
   PRO_SLICES,
+  PRO_TEMPLATES,
   type ProSliceCategory,
 } from '@/app/(app)/account/account-catalog';
 import { LabelPill } from '@/components/label-pill';
@@ -39,7 +41,7 @@ import {
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
-import { hrefWithLocale } from '@/lib/withLocale';
+import { hrefWithLocale, toLinkHref } from '@/lib/withLocale';
 
 import {
   AgentGateFlow,
@@ -194,8 +196,16 @@ const COPY = {
       runsOn: '运行环境',
     },
     pro: {
+      agent: {
+        description:
+          'Next.js 16 + AI SDK v7 智能体工作区，含 PromptEditor、实时文档与白板产物、Better Auth、D1 持久化与 DO 同步。',
+        liveDemo: '在线演示',
+        starterDemo: '入门演示',
+        status: '抢先体验',
+        templates: '模板文档',
+      },
       blueprintsDescription: '可直接克隆并完全拥有的完整应用。',
-      blueprintsTitle: '旗舰蓝图',
+      blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
       heading: 'Plate Pro 包含什么',
       mobile: {
@@ -219,7 +229,7 @@ const COPY = {
       slicesDescription:
         '每个模块都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。',
       slicesTitle: '自有源码生产模块',
-      subtitle: `3 个旗舰蓝图、${PRO_SLICE_COUNT} 个附带私有 README 的生产模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
+      subtitle: `4 个旗舰模板、${PRO_SLICE_COUNT} 个附带私有 README 的自有源码模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
     },
   },
   en: {
@@ -358,8 +368,16 @@ const COPY = {
       runsOn: 'Runs on',
     },
     pro: {
+      agent: {
+        description:
+          'Next.js 16 + AI SDK v7 agent workspace with a rich prompt editor, live doc and board artifacts, Better Auth, D1 persistence, and DO sync.',
+        liveDemo: 'Live demo',
+        starterDemo: 'Starter demo',
+        status: 'Early access',
+        templates: 'Template docs',
+      },
       blueprintsDescription: 'Complete apps you clone and own.',
-      blueprintsTitle: 'Flagship blueprints',
+      blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
       heading: 'What ships with Plate Pro',
       mobile: {
@@ -384,7 +402,7 @@ const COPY = {
       slicesDescription:
         'Each module copies TypeScript source and a private README into your repo, ready to edit.',
       slicesTitle: 'Production modules you own',
-      subtitle: `3 flagship blueprints, ${PRO_SLICE_COUNT} production modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
+      subtitle: `4 flagship templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
     },
   },
 } as const;
@@ -621,6 +639,79 @@ export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
   );
 }
 
+function FlagshipCard({
+  actions,
+  codes,
+  description,
+  icon: Icon,
+  slot,
+  status,
+  title,
+}: {
+  actions: ReadonlyArray<{ href: string; label: string; external?: boolean }>;
+  codes: readonly string[];
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  slot: string;
+  status: string;
+  title: string;
+}) {
+  return (
+    <article
+      className="flex h-full min-w-0 flex-col rounded-xl border bg-card p-4"
+      data-slot={slot}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50">
+          <Icon aria-hidden className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold">{title}</h4>
+            <LabelPill label="Pro" />
+            <span className="text-xs text-muted-foreground">{status}</span>
+          </div>
+          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+            {description}
+          </p>
+          <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
+            {codes.map((code) => (
+              <code key={code} className="break-all text-foreground">
+                {code}
+              </code>
+            ))}
+          </p>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3 text-sm">
+        {actions.map((action) =>
+          action.external ? (
+            <a
+              key={action.label}
+              className={QUIET_LINK}
+              href={action.href}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {action.label}
+              <ArrowUpRightIcon aria-hidden className="size-3.5" />
+            </a>
+          ) : (
+            <Link
+              key={action.label}
+              className={QUIET_LINK}
+              href={toLinkHref(action.href)}
+            >
+              {action.label}
+              <ArrowRightIcon aria-hidden className="size-3.5" />
+            </Link>
+          )
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
   const t = COPY[locale].pro;
   const { labels } = COPY[locale];
@@ -628,6 +719,10 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
   const templatesHref = hrefWithLocale('/docs/pro/templates', locale);
   const mobileSlice = PRO_SLICES.find(
     (slice) => slice.name === 'potion-mobile'
+  );
+  const agentSlice = PRO_SLICES.find((slice) => slice.name === 'agent-starter');
+  const agentTemplate = PRO_TEMPLATES.find(
+    (template) => template.name === 'agent'
   );
   const visibleSlices =
     tab === 'all'
@@ -652,7 +747,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
 
       <div className="mt-8">
         <SubsectionHeader
-          count={3}
+          count={4}
           description={t.blueprintsDescription}
           title={t.blueprintsTitle}
         />
@@ -678,54 +773,55 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
           />
         </div>
 
-        {mobileSlice && (
-          <article
-            className="mt-4 flex flex-col gap-4 rounded-xl border bg-card p-4 md:flex-row md:items-center md:justify-between md:gap-6"
-            data-slot="potion-mobile-card"
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50">
-                <SmartphoneIcon aria-hidden className="size-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-semibold">Potion Mobile</h4>
-                  <LabelPill label="Pro" />
-                  <span className="text-xs text-muted-foreground">
-                    {t.mobile.status}
-                  </span>
-                </div>
-                <p className="mt-1 text-sm text-pretty text-muted-foreground">
-                  {t.mobile.description}
-                </p>
-                <p className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
-                  <code className="break-all text-foreground">
-                    @plate-pro/{mobileSlice.name}
-                  </code>
-                  <span aria-hidden className="text-border">
-                    ·
-                  </span>
-                  <code className="break-all text-foreground">
-                    plate-deploy-expo
-                  </code>
-                </p>
-              </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-4 text-sm md:pl-4">
-              <Link
-                className={QUIET_LINK}
-                href={hrefWithLocale(mobileSlice.docHref, locale)}
-              >
-                {t.mobile.docs}
-                <ArrowRightIcon aria-hidden className="size-3.5" />
-              </Link>
-              <Link className={QUIET_LINK} href={templatesHref}>
-                {t.mobile.templates}
-                <ArrowRightIcon aria-hidden className="size-3.5" />
-              </Link>
-            </div>
-          </article>
-        )}
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          {agentSlice && (
+            <FlagshipCard
+              actions={[
+                ...(agentTemplate?.demoHref
+                  ? [
+                      {
+                        external: true,
+                        href: agentTemplate.demoHref,
+                        label: t.agent.liveDemo,
+                      },
+                    ]
+                  : []),
+                ...(agentSlice.demoHref
+                  ? [
+                      {
+                        href: hrefWithLocale(agentSlice.demoHref, locale),
+                        label: t.agent.starterDemo,
+                      },
+                    ]
+                  : []),
+                { href: templatesHref, label: t.agent.templates },
+              ]}
+              codes={[`@plate-pro/${agentSlice.name}`, 'plate-plus/agent']}
+              description={t.agent.description}
+              icon={BotIcon}
+              slot="plate-agent-card"
+              status={t.agent.status}
+              title="Plate Agent"
+            />
+          )}
+          {mobileSlice && (
+            <FlagshipCard
+              actions={[
+                {
+                  href: hrefWithLocale(mobileSlice.docHref, locale),
+                  label: t.mobile.docs,
+                },
+                { href: templatesHref, label: t.mobile.templates },
+              ]}
+              codes={[`@plate-pro/${mobileSlice.name}`, 'plate-deploy-expo']}
+              description={t.mobile.description}
+              icon={SmartphoneIcon}
+              slot="potion-mobile-card"
+              status={t.mobile.status}
+              title="Potion Mobile"
+            />
+          )}
+        </div>
       </div>
 
       <div className="mt-12">

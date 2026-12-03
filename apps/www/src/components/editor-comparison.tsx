@@ -35,6 +35,7 @@ const COPY = {
     filter: '筛选对比编辑器',
     outdated: '过时说法',
     read: '阅读',
+    scrollHint: '向右滑动对比全部',
   },
   en: {
     capability: 'Capability',
@@ -42,6 +43,7 @@ const COPY = {
     filter: 'Filter compared editors',
     outdated: 'Outdated claim',
     read: 'Read',
+    scrollHint: 'Scroll to compare all',
   },
 } as const;
 
@@ -129,6 +131,86 @@ function ToneLegend({ locale }: { locale: EditorComparisonLocale }) {
   );
 }
 
+function ScrollFade({
+  children,
+  className,
+  hint,
+  scrollClassName,
+  ...dataProps
+}: {
+  children: React.ReactNode;
+  hint: string;
+  scrollClassName: string;
+  className?: string;
+  'data-editor-comparison'?: string;
+}) {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = React.useState({
+    atEnd: true,
+    scrollable: false,
+  });
+
+  const measure = React.useCallback(() => {
+    const el = scrollRef.current;
+
+    if (!el) return;
+
+    const scrollable = el.scrollWidth - el.clientWidth > 1;
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+
+    setOverflow((prev) =>
+      prev.scrollable === scrollable && prev.atEnd === atEnd
+        ? prev
+        : { atEnd, scrollable }
+    );
+  }, []);
+
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    const observer = new ResizeObserver(measure);
+
+    measure();
+
+    if (el) observer.observe(el);
+    if (el?.firstElementChild) observer.observe(el.firstElementChild);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [measure]);
+
+  const showCue = overflow.scrollable && !overflow.atEnd;
+
+  return (
+    <div className={cn('min-w-0', className)} {...dataProps}>
+      {overflow.scrollable && (
+        <p
+          aria-hidden
+          className={cn(
+            'mb-1.5 flex items-center justify-end gap-1 text-xs text-muted-foreground transition-opacity',
+            !showCue && 'opacity-0'
+          )}
+        >
+          {hint}
+          <ArrowRightIcon className="size-3" />
+        </p>
+      )}
+      <div className="relative">
+        <div ref={scrollRef} className={scrollClassName} onScroll={measure}>
+          {children}
+        </div>
+        <div
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute inset-y-px right-px w-12 rounded-r-[11px] bg-linear-to-l from-card to-transparent transition-opacity',
+            showCue ? 'opacity-100' : 'opacity-0'
+          )}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function EditorComparisonMatrix({
   locale = 'en',
 }: {
@@ -172,7 +254,10 @@ export function EditorComparisonMatrix({
         <ToneLegend locale={locale} />
       </div>
 
-      <div className="relative overflow-x-auto rounded-xl border bg-card [--cap-w:128px] sm:[--cap-w:184px]">
+      <ScrollFade
+        hint={t.scrollHint}
+        scrollClassName="relative overflow-x-auto rounded-xl border bg-card [--cap-w:128px] sm:[--cap-w:184px]"
+      >
         <table className="w-full border-separate border-spacing-0 text-left text-sm">
           <thead>
             <tr>
@@ -257,7 +342,7 @@ export function EditorComparisonMatrix({
             </tbody>
           ))}
         </table>
-      </div>
+      </ScrollFade>
     </div>
   );
 }
@@ -270,9 +355,11 @@ export function EditorPricingComparison({
   const t = COPY[locale];
 
   return (
-    <div
-      className="relative mt-6 overflow-x-auto rounded-xl border bg-card"
+    <ScrollFade
+      className="mt-6"
       data-editor-comparison="pricing"
+      hint={t.scrollHint}
+      scrollClassName="relative overflow-x-auto rounded-xl border bg-card"
     >
       <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-sm">
         <thead>
@@ -333,7 +420,7 @@ export function EditorPricingComparison({
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollFade>
   );
 }
 

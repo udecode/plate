@@ -3,7 +3,7 @@ title: Pro Installation
 description: Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.
 ---
 
-Install `@plate-pro/*` slices and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
+Install `@plate-pro/*` modules and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
 
 ## Prerequisites
 
@@ -49,25 +49,25 @@ Add the `@plate-pro` registry entry to `components.json` (add `@plate-business` 
 }
 ```
 
-## 3. Install `@plate-pro/*` slices
+## 3. Install `@plate-pro/*` modules
 
-Export `PLATE_API_KEY` in your shell and add any slice from the [Plate Pro catalog](/docs/pro):
+Export `PLATE_API_KEY` in your shell and add any module from the [Plate Pro catalog](/docs/pro):
 
 ```bash
 npx shadcn@latest add @plate-pro/collab-do
 ```
 
-Multiple slices can be added in one command:
+Multiple modules can be added in one command:
 
 ```bash
 npx shadcn@latest add @plate-pro/collab-do @plate-pro/floating-discussion @plate-pro/approvals
 ```
 
-Each slice copies owned TypeScript files and any required MIT `@plate/*` registry dependencies straight into your project.
+Each module copies owned TypeScript files and any required MIT `@plate/*` registry dependencies straight into your project.
 
-## 4. Upgrade customized slices with 3-way `plate sync`
+## 4. Upgrade customized modules with 3-way `plate sync`
 
-Because slices install as source files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
+Because modules install as source files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
 
 ```bash
 npx @platejs/cli sync @plate-pro/collab-do
@@ -97,7 +97,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --tok
 
 ## 6. Invite developers to the `plate-plus` GitHub org
 
-Full template repositories (`Potion`, `Paper`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
+Full template repositories (`Potion`, `Paper`, `Plate Agent`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
 
 1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
 2. Enter each developer's GitHub username and click **Send invite**. Flat per-org billing includes unlimited developer seats.

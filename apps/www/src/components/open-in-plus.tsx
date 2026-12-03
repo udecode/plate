@@ -16,7 +16,7 @@ const i18n = {
     explore: 'Explore Plate Pro',
     pricing: 'Pricing',
     productionReady:
-      'Living AI blueprints, self-host deploy skills, and server security modules.',
+      'Full-stack AI templates, self-host deploy skills, and server security modules.',
   },
 };
 

@@ -172,14 +172,14 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
     badge: 'Beta rate',
-    cardAvailabilityNote: 'Potion live · Slices early access',
+    cardAvailabilityNote: 'Potion live · Modules early access',
     cardDescription:
       'Full-stack app templates plus self-host deploy and upgrade skills.',
     cardHighlights: [
-      'Potion & Paper flagship apps',
+      'Potion, Paper & Plate Agent',
       'Potion Mobile (Expo) app',
       `${PRO_SLICE_COUNT} @plate-pro/* modules`,
-      'Bundled private module READMEs',
+      'Bundled module READMEs',
       '4 deploy & upgrade skills',
       'Playwright UI & IME suites',
     ],
@@ -280,7 +280,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, relational rollups, workbook attestation, aggregate oracle small-bucket suppression, role-scoped database portals and Row Owners, quarantined CSV/XLSX imports and redacted multi-sheet XLSX exports, row automation SoD locks and SSRF signed webhooks, sources/backlinks, citation corpus-grounding & ethical walls, context chips, agent composer skill/DLP/steer guards, agent workspace managed policy & trust kernel, agent starter trust boundaries, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries covering wire redaction, field and portal ACLs, AI agent and MCP Apps sandboxing, Live Blocks, revision-pinned approvals, quarantined CSV/XLSX imports, Git pre-merge gates, WORM audit chains, and zero-network Compliance PDF (zero customer PII)`,
       },
     ],
     description:
@@ -386,8 +386,8 @@ const MATRIX_PERPETUAL: PricingMatrixCell = {
 const MATRIX_BLUEPRINTS: PricingMatrixCell = {
   label: { cn: '已上线 + 早期', en: 'Live + early' },
   note: {
-    cn: `Potion 已上线；Paper 与 ${PRO_SLICE_COUNT} 个切片为早期访问`,
-    en: `Potion live; Paper & ${PRO_SLICE_COUNT} slices in early access`,
+    cn: `Potion 已上线；Paper、Agent 与 ${PRO_SLICE_COUNT} 个模块为早期访问`,
+    en: `Potion live; Paper, Agent & ${PRO_SLICE_COUNT} modules in early access`,
   },
   tone: 'early',
 };
@@ -490,7 +490,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
   },
   {
     id: 'blueprints',
-    label: { cn: '蓝图与工作流', en: 'Blueprints & workflows' },
+    label: { cn: '模板与工作流', en: 'Templates & workflows' },
     rows: [
       {
         cells: {
@@ -501,8 +501,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'blueprints',
         label: {
-          cn: `活体蓝图（Potion、Paper、${PRO_SLICE_COUNT} 个切片）`,
-          en: `Full-stack templates (Potion, Paper, ${PRO_SLICE_COUNT} modules)`,
+          cn: `全栈模板（Potion、Paper、Agent、${PRO_SLICE_COUNT} 个模块）`,
+          en: `Full-stack templates (Potion, Paper, Agent, ${PRO_SLICE_COUNT} modules)`,
         },
       },
       {
@@ -606,7 +606,7 @@ export const FOUNDING_PLUS_SUMMARY = {
   businessLoyaltyDiscountPercent: 20,
   legacyPortalUrl: 'https://pro.platejs.org',
   rules: [
-    'Existing Plate Plus lifetime buyers (€299 Personal and €799 Teams) keep lifetime blueprint access under a Founding Plus badge.',
+    'Existing Plate Plus lifetime buyers (€299 Personal and €799 Teams) keep lifetime template access under a Founding Plus badge.',
     'Founding Plus Personal buyers auto-upgrade from 1 developer seat to 1 org with unlimited developers and own apps, matching Pro with no €499 upgrade needed.',
     'pro.platejs.org stays live for Plate v53 Plus buyers so existing apps never depend on WIP beta infrastructure.',
     'Founding Plus holders receive a 20% loyalty discount when upgrading to Business ($4,990/yr).',
@@ -628,7 +628,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion demo.',
+      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion demo.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
@@ -644,7 +644,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Existing €299 Personal and €799 Teams buyers are grandfathered under a Founding Plus badge with lifetime blueprint access, auto-upgraded to unlimited org developers, and get 20% off Business. pro.platejs.org stays live for v53 buyers.',
+      'Existing €299 Personal and €799 Teams buyers are grandfathered under a Founding Plus badge with lifetime template access, auto-upgraded to unlimited org developers, and get 20% off Business. pro.platejs.org stays live for v53 buyers.',
     question:
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },

@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
+  CloudOffIcon,
   CopyIcon,
   CreditCardIcon,
   KeyRoundIcon,
@@ -154,6 +155,7 @@ const COPY = {
     creatingKey: '创建中...',
     dismiss: '关闭',
     errApiReach: '无法连接 api.platejs.org，请重试。',
+    errorHeading: '账户服务暂不可用',
     errCreateKey: '无法创建 API 密钥。',
     errEnterGithub: '请输入 GitHub 用户名。',
     errInvite: '无法发送 GitHub 组织邀请。',
@@ -164,12 +166,14 @@ const COPY = {
     googleUnavailableNote: 'Google 登录暂未在 api.platejs.org 上启用。',
     heading: '账户与组织权限',
     inviteButton: '发送邀请',
+    inviteLabel: '团队成员 GitHub 用户名',
     invitePlaceholder: 'GitHub 用户名（例如 octocat）',
     inviting: '发送中...',
+    keyNameLabel: 'API 密钥名称',
     keyPlaceholder: '密钥名称（例如 CI 或本地开发）',
     keyScopeAll: '全部 Business（skills:read + verify:run）',
     keyScopeLabel: '密钥权限范围',
-    keyScopeSkills: '仅技能与切片（skills:read）',
+    keyScopeSkills: '仅技能与模块（skills:read）',
     keyScopeVerify: '仅 CI 验证（verify:run）',
     lastUsed: '最后使用',
     legacyPortal: 'v53 Plus 门户',
@@ -190,7 +194,7 @@ const COPY = {
       '需要 Pro、Business 或 Founding Plus 权限以邀请组织成员。',
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
-    proCardLabel: 'Pro 蓝图与技能',
+    proCardLabel: 'Pro 模板与技能',
     proSetupIntro: `在 .env.local 中设置 PLATE_API_KEY，在 components.json 中添加 @plate-pro（https://api.platejs.org/r/{name}.json，使用 ${BEARER_HEADER_EXAMPLE}），然后同步 Pro 技能：`,
     retry: '重试',
     revoke: '撤销',
@@ -202,7 +206,7 @@ const COPY = {
     signOut: '退出登录',
     signingOut: '正在退出...',
     subtitle:
-      '使用 GitHub 或 Google 登录，查看 Founding Plus、Pro 或 Business 方案、管理团队 GitHub 席位、访问账单门户并签发 API 密钥。公开文档与定价页保持 100% 静态零认证开销。',
+      '使用 GitHub 或 Google 登录，管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
     unlimitedDevs: '不限组织开发者',
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     viewPricing: '查看定价',
@@ -237,6 +241,7 @@ const COPY = {
     creatingKey: 'Creating...',
     dismiss: 'Dismiss',
     errApiReach: 'Could not reach api.platejs.org. Please retry.',
+    errorHeading: 'Account service unavailable',
     errCreateKey: 'Could not create API key.',
     errEnterGithub: 'Enter a GitHub username.',
     errInvite: 'Could not send GitHub org invite.',
@@ -248,12 +253,14 @@ const COPY = {
       'Google sign-in is not enabled on api.platejs.org yet.',
     heading: 'Account & org access',
     inviteButton: 'Send invite',
+    inviteLabel: 'Teammate GitHub username',
     invitePlaceholder: 'GitHub username (e.g. octocat)',
     inviting: 'Inviting...',
+    keyNameLabel: 'API key name',
     keyPlaceholder: 'Key name (e.g. CI or local dev)',
     keyScopeAll: 'Full Business (skills:read + verify:run)',
     keyScopeLabel: 'API key scope',
-    keyScopeSkills: 'Skills & slices only (skills:read)',
+    keyScopeSkills: 'Skills & modules only (skills:read)',
     keyScopeVerify: 'CI verify only (verify:run)',
     lastUsed: 'Last used',
     legacyPortal: 'v53 Plus portal',
@@ -274,7 +281,7 @@ const COPY = {
       'Pro, Business, or Founding Plus access is required to invite org teammates.',
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
-    proCardLabel: 'Pro blueprints & skills',
+    proCardLabel: 'Pro templates & skills',
     proSetupIntro: `Set PLATE_API_KEY in .env.local, add @plate-pro to components.json (https://api.platejs.org/r/{name}.json with ${BEARER_HEADER_EXAMPLE}), and sync Pro skills:`,
     retry: 'Retry',
     revoke: 'Revoke',
@@ -286,7 +293,7 @@ const COPY = {
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     subtitle:
-      'Sign in with GitHub or Google to inspect your Founding Plus or org plan, manage team GitHub seats, open billing, and create API keys. Public docs and pricing stay 100% static with zero auth overhead.',
+      'Sign in with GitHub or Google to manage your org plan, team GitHub seats, billing, and API keys.',
     unlimitedDevs: 'Unlimited org devs',
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     viewPricing: 'View pricing',
@@ -807,24 +814,40 @@ export function AccountPageClient({
         )}
 
         {state.status === 'error' && (
-          <div className="mt-8 rounded-xl border bg-card p-6">
-            <p className="text-sm text-foreground">{state.error}</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                onClick={() => void loadAccount()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <RefreshCwIcon className="size-3.5" />
-                {t.retry}
-              </Button>
-              <Button asChild size="sm">
-                <a href={githubSignInHref}>
-                  <Icons.gitHub className="size-3.5" />
-                  {t.continueGitHub}
-                </a>
-              </Button>
+          <div
+            className="mt-8 rounded-xl border bg-card p-5 md:p-6"
+            data-slot="account-error-card"
+            role="alert"
+          >
+            <div className="flex items-start gap-3.5">
+              <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-muted-foreground">
+                <CloudOffIcon aria-hidden className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-semibold tracking-tight">
+                  {t.errorHeading}
+                </h2>
+                <p className="mt-1 text-sm text-pretty text-muted-foreground">
+                  {state.error}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Button asChild size="sm">
+                    <a href={githubSignInHref}>
+                      <Icons.gitHub className="size-3.5" />
+                      {t.continueGitHub}
+                    </a>
+                  </Button>
+                  <Button
+                    onClick={() => void loadAccount()}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <RefreshCwIcon className="size-3.5" />
+                    {t.retry}
+                  </Button>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1084,7 +1107,7 @@ export function AccountPageClient({
                     onSubmit={(event) => void handleCreateKey(event)}
                   >
                     <Input
-                      aria-label="API key name"
+                      aria-label={t.keyNameLabel}
                       maxLength={64}
                       onChange={(event) => setKeyName(event.target.value)}
                       placeholder={t.keyPlaceholder}
@@ -1093,7 +1116,7 @@ export function AccountPageClient({
                     {state.data.entitlement.hasPlateVerifyCi && (
                       <select
                         aria-label={t.keyScopeLabel}
-                        className="h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        className="h-9 shrink-0 cursor-pointer rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
                         onChange={(event) =>
                           setKeyScopePreset(
                             event.target.value as ApiKeyScopePreset
@@ -1111,7 +1134,6 @@ export function AccountPageClient({
                     <Button
                       className="shrink-0"
                       disabled={isCreatingKey}
-                      size="sm"
                       type="submit"
                     >
                       {isCreatingKey ? t.creatingKey : t.createKey}
@@ -1197,7 +1219,7 @@ export function AccountPageClient({
                     onSubmit={(event) => void handleInviteMember(event)}
                   >
                     <Input
-                      aria-label="Teammate GitHub username"
+                      aria-label={t.inviteLabel}
                       onChange={(event) =>
                         setInviteUsername(event.target.value)
                       }
@@ -1207,7 +1229,6 @@ export function AccountPageClient({
                     <Button
                       className="shrink-0"
                       disabled={isInviting}
-                      size="sm"
                       type="submit"
                     >
                       {isInviting ? t.inviting : t.inviteButton}

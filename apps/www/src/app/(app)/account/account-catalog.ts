@@ -212,7 +212,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/potion.git',
     demoHref: 'https://potion.platejs.org',
     description:
-      'Notion-style collaborative workspace blueprint on Plate beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
+      'Notion-style collaborative workspace template on Plate beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'potion',
     repoUrl: 'https://github.com/plate-plus/potion',
@@ -222,7 +222,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     availability: 'early-access',
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
     description:
-      'Paginated document and review workspace blueprint on Plate beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
+      'Paginated document and review workspace template on Plate beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
     name: 'paper',
     repoUrl: 'https://github.com/plate-plus/paper',
@@ -233,7 +233,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
     demoHref: 'https://agent.ziad-beyens.workers.dev',
     description:
-      'Next.js 16 + AI SDK v7 agent workspace blueprint with rich PromptEditor, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence, and Durable Object sync.',
+      'Next.js 16 + AI SDK v7 agent workspace template with rich PromptEditor, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'agent',
     repoUrl: 'https://github.com/plate-plus/agent',
@@ -584,7 +584,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/live-block-demo',
     description:
-      '42 curated Plate-styled vertical catalog components, zero-JS RSC static renderer, zero-platejs SpecStream & vision Worker, If-Match CAS actions, and Records/smart-chip bindings.',
+      '47 curated Plate-styled vertical catalog components, zero-JS RSC static renderer, zero-platejs SpecStream, vision, and Explainer Pack Worker, If-Match CAS actions, and Records/Board/MCP bindings.',
     docHref: '/docs/pro/slices/live-blocks',
     files: [
       '@lib/live-blocks/live-blocks-catalog.ts',
