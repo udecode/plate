@@ -131,6 +131,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-card-studio-iridesse-foil",
+      "href": "/registry/changelog/2026-12-03-card-studio-iridesse-foil.json",
+      "status": "draft",
+      "kind": "update",
+      "summary": "Add Xerox Iridesse 6-color spot foil channels and 3D tilt shimmer to Card Studio",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["card-studio"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-chat-table-morph-demo",
       "href": "/registry/changelog/2026-12-03-chat-table-morph-demo.json",
       "status": "draft",

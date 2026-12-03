@@ -11,7 +11,23 @@ export type CardView = 'back' | 'cover' | 'inside';
 
 export type CardFormatId = '5x7' | 'a6' | 'bifold';
 
-export type FulfillmentRailId = 'gelato' | 'lob' | 'postgrid';
+export type FulfillmentRailId = 'gelato' | 'iridesse' | 'lob' | 'postgrid';
+
+export type SpotInkId = 'clear' | 'gold' | 'none' | 'pink' | 'silver' | 'white';
+
+export type SpotInkSpec = Readonly<{
+  accentColor: string;
+  cmykFallback: readonly [number, number, number, number];
+  fieryName: string;
+  id: SpotInkId;
+  isClearGloss: boolean;
+  isMetallic: boolean;
+  label: string;
+  pdfName: string;
+  shimmerColor: string;
+  shortLabel: string;
+  swatchBackground: string;
+}>;
 
 export type CoverThemeId = 'botanical' | 'linen' | 'midnight' | 'terracotta';
 
@@ -132,6 +148,7 @@ export type PrintPdfInput = Readonly<{
   rail: FulfillmentRailId;
   recipient: RecipientRecord;
   signers: readonly GroupSigner[];
+  spotInk?: SpotInkId;
   stickers: readonly CoverStickerId[];
   totalRecipients: number;
   userStrokes: readonly InkStroke[];
@@ -147,6 +164,7 @@ export type PrintPreflightSummary = Readonly<{
   pixelDimensions: string;
   railLabel: string;
   recipientLabel: string;
+  spotInkLabel: string;
   trimDimensions: string;
 }>;
 
@@ -225,6 +243,13 @@ export const FULFILLMENT_RAILS: Record<FulfillmentRailId, FulfillmentRailSpec> =
       label: 'Gelato',
       postalClearZone: 'Envelope window · 90 × 45 mm',
     },
+    iridesse: {
+      bleedNote: '3 mm bleed · CMYK + 2 Specialty Dry Inks',
+      endpoint: 'Fiery EX-P 6 RIP · Xerox Iridesse 6-Color Press',
+      id: 'iridesse',
+      label: 'Xerox Iridesse',
+      postalClearZone: '6-station inline · 52–400 gsm · Spot overprint',
+    },
     lob: {
       bleedNote: '0.125 in bleed · 0.125 in safe zone',
       endpoint: 'POST /v1/postcards · Lob Print & Mail',
@@ -240,6 +265,102 @@ export const FULFILLMENT_RAILS: Record<FulfillmentRailId, FulfillmentRailSpec> =
       postalClearZone: 'Address + IMb barcode · 3.5 × 2.0 in',
     },
   };
+
+/** Standard Xerox Iridesse / Fiery EX-P 6 specialty dry ink spot channels. */
+export const SPOT_INKS: Record<SpotInkId, SpotInkSpec> = {
+  clear: {
+    accentColor: '#e7e2d8',
+    cmykFallback: [0.12, 0, 0.02, 0],
+    fieryName: 'Clear',
+    id: 'clear',
+    isClearGloss: true,
+    isMetallic: false,
+    label: 'Clear Gloss',
+    pdfName: 'Clear',
+    shimmerColor: 'rgba(255, 255, 255, 0.65)',
+    shortLabel: 'Clear',
+    swatchBackground:
+      'linear-gradient(135deg, #f8fafc 0%, #cbd5e1 46%, #ffffff 55%, #e2e8f0 100%)',
+  },
+  gold: {
+    accentColor: '#d7b262',
+    cmykFallback: [0.08, 0.24, 0.72, 0.14],
+    fieryName: 'Gold',
+    id: 'gold',
+    isClearGloss: false,
+    isMetallic: true,
+    label: 'Metallic Gold',
+    pdfName: 'Gold',
+    shimmerColor: 'rgba(255, 236, 179, 0.85)',
+    shortLabel: 'Gold',
+    swatchBackground:
+      'linear-gradient(135deg, #9a6e24 0%, #f5dc8b 45%, #c89a3d 72%, #fff1bf 100%)',
+  },
+  none: {
+    accentColor: '',
+    cmykFallback: [0, 0, 0, 0],
+    fieryName: '',
+    id: 'none',
+    isClearGloss: false,
+    isMetallic: false,
+    label: 'CMYK Only',
+    pdfName: '',
+    shimmerColor: 'transparent',
+    shortLabel: 'CMYK',
+    swatchBackground:
+      'conic-gradient(from 45deg, #06b6d4 0deg 90deg, #ec4899 90deg 180deg, #facc15 180deg 270deg, #18181b 270deg 360deg)',
+  },
+  pink: {
+    accentColor: '#ff4fa3',
+    cmykFallback: [0, 0.88, 0.12, 0],
+    fieryName: 'Fluorescent Pink',
+    id: 'pink',
+    isClearGloss: false,
+    isMetallic: false,
+    label: 'Fluorescent Pink',
+    pdfName: 'Fluorescent#20Pink',
+    shimmerColor: 'rgba(255, 130, 198, 0.8)',
+    shortLabel: 'Pink',
+    swatchBackground:
+      'linear-gradient(135deg, #ff2a8a 0%, #ff7ec0 52%, #e11d74 100%)',
+  },
+  silver: {
+    accentColor: '#d6dbe3',
+    cmykFallback: [0.24, 0.18, 0.16, 0.18],
+    fieryName: 'Silver',
+    id: 'silver',
+    isClearGloss: false,
+    isMetallic: true,
+    label: 'Metallic Silver',
+    pdfName: 'Silver',
+    shimmerColor: 'rgba(241, 245, 249, 0.9)',
+    shortLabel: 'Silver',
+    swatchBackground:
+      'linear-gradient(135deg, #64748b 0%, #f1f5f9 45%, #94a3b8 72%, #ffffff 100%)',
+  },
+  white: {
+    accentColor: '#f8f7f3',
+    cmykFallback: [0, 0, 0, 0],
+    fieryName: 'White',
+    id: 'white',
+    isClearGloss: false,
+    isMetallic: false,
+    label: 'Opaque White',
+    pdfName: 'White',
+    shimmerColor: 'rgba(255, 255, 255, 0.55)',
+    shortLabel: 'White',
+    swatchBackground: 'linear-gradient(135deg, #ffffff 0%, #f1f0ec 100%)',
+  },
+};
+
+export const SPOT_INK_OPTIONS: readonly SpotInkSpec[] = [
+  SPOT_INKS.gold,
+  SPOT_INKS.silver,
+  SPOT_INKS.white,
+  SPOT_INKS.clear,
+  SPOT_INKS.pink,
+  SPOT_INKS.none,
+];
 
 export const COVER_THEMES: Record<CoverThemeId, CoverThemeSpec> = {
   botanical: {
@@ -1033,6 +1154,8 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
   const spec = CARD_FORMATS[input.format];
   const rail = FULFILLMENT_RAILS[input.rail];
   const theme = COVER_THEMES[input.coverTheme];
+  const spot = SPOT_INKS[input.spotInk ?? 'gold'];
+  const hasSpotChannel = spot.id !== 'none';
 
   const pageTrimW =
     input.format === 'bifold' ? spec.trimWidthPt / 2 : spec.trimWidthPt;
@@ -1066,13 +1189,28 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
   const [mutR, mutG, mutB] = theme.mutedHex;
 
   const titleLines = wrapLines(input.coverTitle, 22).slice(0, 3);
+  const spotBorderCmds = hasSpotChannel
+    ? [
+        'q /GS_OP gs /CS_SPOT CS 1 SCN 0.9 w',
+        `${fmtNum(trimX0 + 22)} ${fmtNum(trimY0 + 22)} ${fmtNum(pageTrimW - 44)} ${fmtNum(pageTrimH - 44)} re S`,
+        `${fmtNum(trimX0 + 28)} ${fmtNum(trimY0 + 28)} ${fmtNum(pageTrimW - 56)} ${fmtNum(pageTrimH - 56)} re S`,
+        'Q',
+      ]
+    : [
+        `${fmtNum(accR)} ${fmtNum(accG)} ${fmtNum(accB)} RG 0.75 w`,
+        `${fmtNum(trimX0 + 22)} ${fmtNum(trimY0 + 22)} ${fmtNum(pageTrimW - 44)} ${fmtNum(pageTrimH - 44)} re S`,
+      ];
+
+  const spotRecipientStamp = hasSpotChannel
+    ? `q /GS_OP gs BT /F1 9 Tf /CS_SPOT cs 1 scn ${fmtNum(trimX0 + 36)} ${fmtNum(trimY0 + 46)} Td (${escapePdfText(`Prepared for ${input.recipient.firstName} ${input.recipient.lastName} - ${input.recipient.company}`)}) Tj ET Q`
+    : `BT /F1 9 Tf ${fmtNum(accR)} ${fmtNum(accG)} ${fmtNum(accB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY0 + 46)} Td (${escapePdfText(`Prepared for ${input.recipient.firstName} ${input.recipient.lastName} - ${input.recipient.company}`)}) Tj ET`;
+
   const coverStream = [
     // Fill full bleed box
     `${fmtNum(bgR)} ${fmtNum(bgG)} ${fmtNum(bgB)} rg`,
     `${fmtNum(bleedX0)} ${fmtNum(bleedY0)} ${fmtNum(bleedX1 - bleedX0)} ${fmtNum(bleedY1 - bleedY0)} re f`,
-    // Editorial hairline border inside trim
-    `${fmtNum(accR)} ${fmtNum(accG)} ${fmtNum(accB)} RG 0.75 w`,
-    `${fmtNum(trimX0 + 22)} ${fmtNum(trimY0 + 22)} ${fmtNum(pageTrimW - 44)} ${fmtNum(pageTrimH - 44)} re S`,
+    // Editorial hairline border inside trim (uses Fiery /Separation spot ink + overprint when enabled)
+    ...spotBorderCmds,
     // Subtitle
     `BT /F1 8 Tf ${fmtNum(mutR)} ${fmtNum(mutG)} ${fmtNum(mutB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY1 - 62)} Td (${escapePdfText(input.coverSubtitle)}) Tj ET`,
     // Title
@@ -1080,11 +1218,20 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
       (line, idx) =>
         `BT /F2 22 Tf ${fmtNum(inkR)} ${fmtNum(inkG)} ${fmtNum(inkB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY1 - 128 - idx * 28)} Td (${escapePdfText(line)}) Tj ET`
     ),
-    // Recipient personalization stamp on cover bottom
-    `BT /F1 9 Tf ${fmtNum(accR)} ${fmtNum(accG)} ${fmtNum(accB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY0 + 46)} Td (${escapePdfText(`Prepared for ${input.recipient.firstName} ${input.recipient.lastName} - ${input.recipient.company}`)}) Tj ET`,
-    // Active stickers indicator
-    input.stickers.length > 0
-      ? `BT /F1 7.5 Tf ${fmtNum(mutR)} ${fmtNum(mutG)} ${fmtNum(mutB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY0 + 32)} Td (${escapePdfText(`Embellishments: ${input.stickers.join(', ')}`)}) Tj ET`
+    // Variable-data recipient personalization foil stamp on cover bottom
+    spotRecipientStamp,
+    // Active stickers and spot-channel press callout
+    input.stickers.length > 0 || hasSpotChannel
+      ? `BT /F1 7.5 Tf ${fmtNum(mutR)} ${fmtNum(mutG)} ${fmtNum(mutB)} rg ${fmtNum(trimX0 + 36)} ${fmtNum(trimY0 + 32)} Td (${escapePdfText(
+          [
+            hasSpotChannel ? `Spot Ink: ${spot.fieryName} (Overprint ON)` : '',
+            input.stickers.length > 0
+              ? `Embellishments: ${input.stickers.join(', ')}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' | ')
+        )}) Tj ET`
       : '',
     cropMarks,
   ]
@@ -1195,12 +1342,25 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
   const fontSerifId = addObj(
     '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>'
   );
+  const spotColorSpaceId = hasSpotChannel
+    ? addObj(
+        `[ /Separation /${spot.pdfName} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [${spot.cmykFallback.map(fmtNum).join(' ')}] /N 1 >> ]`
+      )
+    : null;
+  const overprintGsId = hasSpotChannel
+    ? addObj('<< /Type /ExtGState /OP true /op true /OPM 1 >>')
+    : null;
 
   const pageIds: number[] = [];
-  for (const stream of pageStreams) {
+  for (let pageIndex = 0; pageIndex < pageStreams.length; pageIndex += 1) {
+    const stream = pageStreams[pageIndex];
     const contentId = addObj(
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
     );
+    const spotResources =
+      pageIndex === 0 && spotColorSpaceId && overprintGsId
+        ? ` /ColorSpace << /CS_SPOT ${spotColorSpaceId} 0 R >> /ExtGState << /GS_OP ${overprintGsId} 0 R >>`
+        : '';
     const pageId = addObj(
       [
         '<< /Type /Page',
@@ -1208,7 +1368,7 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
         `/MediaBox [0 0 ${fmtNum(mediaW)} ${fmtNum(mediaH)}]`,
         `/BleedBox [${fmtNum(bleedX0)} ${fmtNum(bleedY0)} ${fmtNum(bleedX1)} ${fmtNum(bleedY1)}]`,
         `/TrimBox [${fmtNum(trimX0)} ${fmtNum(trimY0)} ${fmtNum(trimX1)} ${fmtNum(trimY1)}]`,
-        `/Resources << /Font << /F1 ${fontSansId} 0 R /F2 ${fontSerifId} 0 R >> >>`,
+        `/Resources << /Font << /F1 ${fontSansId} 0 R /F2 ${fontSerifId} 0 R >>${spotResources} >>`,
         `/Contents ${contentId} 0 R >>`,
       ].join(' ')
     );
@@ -1219,7 +1379,7 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
   objects[pagesId - 1] =
     `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
 
-  const header = `%PDF-1.4\n% Card Studio - 300 DPI Print-Ready (${spec.id}, ${rail.label})\n`;
+  const header = `%PDF-1.4\n% Card Studio - 300 DPI Print-Ready (${spec.id}, ${rail.label}${hasSpotChannel ? `, Spot: ${spot.fieryName}` : ''})\n`;
   let body = header;
   const offsets: number[] = [0];
 
@@ -1256,6 +1416,9 @@ export function buildPrintReadyPdf(input: PrintPdfInput): {
       pixelDimensions: `${spec.pxWidthWithBleed} × ${spec.pxHeightWithBleed} px`,
       railLabel: rail.label,
       recipientLabel: `${input.recipient.firstName} ${input.recipient.lastName} · ${input.recipient.company}`,
+      spotInkLabel: hasSpotChannel
+        ? `${spot.fieryName} (/Separation /${spot.pdfName})`
+        : 'CMYK process only',
       trimDimensions: `${spec.trimWidthMm} × ${spec.trimHeightMm} mm`,
     },
   };

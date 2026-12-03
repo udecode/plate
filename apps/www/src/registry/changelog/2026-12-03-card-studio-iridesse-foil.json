@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-card-studio-iridesse-foil",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-card-studio-iridesse-foil.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Add Xerox Iridesse 6-color spot foil channels and 3D tilt shimmer to Card Studio",
+  "targets": [
+    {
+      "name": "card-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/card-studio-engine.ts",
+        "apps/www/src/registry/components/editor/card-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-card-studio-iridesse-spot-foil-shimmer-8b3d1e42",
+      "kind": "update",
+      "summary": "Add Xerox Iridesse (`Fiery EX-P 6`) 6-color specialty dry ink channels (`Gold`, `Silver`, `White`, `Clear`, `Fluorescent Pink`, `CMYK`), real PDF `/Separation` + `/ExtGState /OP true` overprint output in `buildPrintReadyPdf`, and interactive 3D cover pointer tilt with metallic foil shimmer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["card-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-card-studio-iridesse-foil",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

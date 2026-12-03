@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "b3596026bea5d17f6b508dbbf1757f38415763068eae2b108f4d19d05256545c",
+  "generation": "512bf7d178e4ef2e3bc852c40ce04a4a6ea89a8ab43cdd36cd1bd247c6a29729",
   "itemCount": 284,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -297,7 +297,7 @@
     "r/callout.json": "366dbfb0182b7567318a06aeeb3bf987fa19937b8ad358ff33fc73ed5385d152",
     "r/caption-static.json": "264ccc02824797704464e79232408cf03bc67b817f6465c763d8943f74ba46de",
     "r/caption.json": "b39dc08fa534cb1afd25f61a4cca549625a2838bf0e3f7537387d9d83025c7f1",
-    "r/card-studio.json": "b4ac798f9b812c53b4cc50432d1bb57fa49f38c659db05433e294532ecf82e97",
+    "r/card-studio.json": "43c0a0790e59b8986e730b6c2d2146cc7cbc31b46fd3a45d8412148ee238b6da",
     "r/chat-doc-artifact-demo.json": "cd715f303e607bdd1796e04066f8b6b9f863da27ae7b40a3d184b9cee3f2ef8f",
     "r/chat-table-morph.json": "1e5af77e50daa3813d3c75338550c1e42a68fb25c29ecfde827f59b6d3b65700",
     "r/citation-static.json": "73ef6454fbafeaaf777001b6f846158228e65239cf3279c7c7f015818186ad36",

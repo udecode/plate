@@ -85,6 +85,10 @@ import {
   resolveMergeTemplate,
   SEEDED_GROUP_SIGNERS,
   serializeRecipientsCsv,
+  SPOT_INK_OPTIONS,
+  SPOT_INKS,
+  type SpotInkId,
+  type SpotInkSpec,
   strokesToSvgPath,
   TOTAL_BATCH_RECIPIENTS,
   VOICE_TAKES,
@@ -418,7 +422,8 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
   const photoUrlRef = React.useRef<string | null>(null);
   const [showBleed, setShowBleed] = React.useState(false);
   const [formatId, setFormatId] = React.useState<CardFormatId>('5x7');
-  const [railId, setRailId] = React.useState<FulfillmentRailId>('lob');
+  const [railId, setRailId] = React.useState<FulfillmentRailId>('iridesse');
+  const [spotInkId, setSpotInkId] = React.useState<SpotInkId>('gold');
   const [recipientIndex, setRecipientIndex] = React.useState(0);
   const [customRows, setCustomRows] = React.useState<RecipientRecord[] | null>(
     null
@@ -454,6 +459,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
   const theme = COVER_THEMES[themeId];
   const format = CARD_FORMATS[formatId];
   const rail = FULFILLMENT_RAILS[railId];
+  const spotInk = SPOT_INKS[spotInkId];
   const total = customRows?.length ?? TOTAL_BATCH_RECIPIENTS;
   const recipient = React.useMemo(
     () => getBatchRecipient(recipientIndex, customRows ?? undefined),
@@ -525,6 +531,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
       signers: SEEDED_GROUP_SIGNERS.map((signer) =>
         signer === SORA ? { ...signer, signed: soraSigned } : signer
       ),
+      spotInk: spotInkId,
       stickers,
       totalRecipients: total,
       userStrokes,
@@ -536,7 +543,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
     );
     setExportBadge({
       filename: summary.filename,
-      label: `${summary.dpi} DPI · ${summary.pageCount}p · ${(summary.byteLength / 1024).toFixed(1)} KB`,
+      label: `${summary.dpi} DPI · ${spotPassLabel(spotInk)} · ${summary.pageCount}p · ${(summary.byteLength / 1024).toFixed(1)} KB`,
     });
   };
 
@@ -605,7 +612,9 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
             format={format}
             onFormat={setFormatId}
             onRail={setRailId}
+            onSpotInk={setSpotInkId}
             rail={rail}
+            spotInk={spotInk}
           />
           <Button
             aria-label="Export PDF"
@@ -664,120 +673,125 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
                     <div className="absolute inset-x-[6%] -bottom-6 h-12 rounded-[50%] bg-black/30 blur-2xl dark:bg-black/80" />
                   </div>
 
-                  <div
-                    className={cn(
-                      'absolute inset-0 transition-transform duration-700 transform-3d',
-                      EASE_PAPER
-                    )}
-                    data-slot="card-studio-card"
-                    data-view={view}
-                    style={{
-                      transform: `translateX(var(--card-shift)) rotateY(${view === 'back' ? 180 : 0}deg)`,
-                    }}
-                  >
-                    <CardFace
-                      className={cn(
-                        'transition-opacity duration-300',
-                        view === 'inside'
-                          ? 'opacity-100'
-                          : 'pointer-events-none opacity-0 delay-450',
-                        insidePanel === 'signers' &&
-                          'max-md:pointer-events-none max-md:opacity-0'
-                      )}
-                      inert={view !== 'inside'}
-                    >
-                      <LetterSheet
-                        fontId={fontId}
-                        key={editorKey}
-                        mode={bodyMode}
-                        onFont={setFontId}
-                        onMode={setBodyMode}
-                        onTemplateChange={setTemplate}
-                        recipient={recipient}
-                        total={total}
-                      />
-                    </CardFace>
-                    <CardFace back inert={view !== 'back'}>
-                      <BackSheet
-                        format={format}
-                        rail={rail}
-                        recipient={recipient}
-                        showGuides={showBleed}
-                        theme={theme}
-                        total={total}
-                      />
-                    </CardFace>
-
+                  <CoverTilt active={view === 'cover'}>
                     <div
                       className={cn(
-                        'absolute inset-0 origin-left transition-transform duration-700',
-                        !(settledInside && view === 'inside') && 'transform-3d',
+                        'absolute inset-0 transition-transform duration-700 transform-3d',
                         EASE_PAPER
                       )}
-                      data-slot="card-studio-cover-leaf"
+                      data-slot="card-studio-card"
+                      data-view={view}
                       style={{
-                        transform:
-                          settledInside && view === 'inside'
-                            ? 'translateX(-100%)'
-                            : `rotateY(${view === 'inside' ? -180 : 0}deg) translateZ(2px)`,
+                        transform: `translateX(var(--card-shift)) rotateY(${view === 'back' ? 180 : 0}deg)`,
                       }}
                     >
                       <CardFace
-                        className={cn(
-                          'shadow-[1px_1px_0_#e9e2d4,2px_2px_0_#d8cfbe,3px_3px_0_#cbc1ae]',
-                          settledInside && view === 'inside' && 'hidden'
-                        )}
-                        inert={view !== 'cover'}
-                      >
-                        <CoverSheet
-                          onSubtitle={setCoverSubtitle}
-                          onTitle={setCoverTitle}
-                          photoUrl={photoUrl}
-                          recipient={recipient}
-                          stickers={stickers}
-                          subtitle={coverSubtitle}
-                          theme={theme}
-                          title={coverTitle}
-                        />
-                      </CardFace>
-                      <CardFace
-                        back={!(settledInside && view === 'inside')}
                         className={cn(
                           'transition-opacity duration-300',
                           view === 'inside'
                             ? 'opacity-100'
                             : 'pointer-events-none opacity-0 delay-450',
-                          insidePanel === 'letter' &&
+                          insidePanel === 'signers' &&
                             'max-md:pointer-events-none max-md:opacity-0'
                         )}
                         inert={view !== 'inside'}
                       >
-                        <SignersSheet
-                          inkColor={inkColor}
-                          onInkColor={setInkColor}
-                          onSoraSigned={markSoraSigned}
-                          onStrokes={setUserStrokes}
-                          soraSigned={soraSigned}
-                          strokes={userStrokes}
+                        <LetterSheet
+                          fontId={fontId}
+                          key={editorKey}
+                          mode={bodyMode}
+                          onFont={setFontId}
+                          onMode={setBodyMode}
+                          onTemplateChange={setTemplate}
+                          recipient={recipient}
+                          total={total}
                         />
                       </CardFace>
-                    </div>
-                  </div>
+                      <CardFace back inert={view !== 'back'}>
+                        <BackSheet
+                          format={format}
+                          rail={rail}
+                          recipient={recipient}
+                          showGuides={showBleed}
+                          theme={theme}
+                          total={total}
+                        />
+                      </CardFace>
 
-                  {showBleed && (
-                    <PrintGuides
-                      bleedFraction={format.bleedIn / panelWidthIn}
-                      className={layout.footprint}
-                      safeFraction={format.safeIn / panelWidthIn}
-                      showFold={view === 'inside'}
-                    />
-                  )}
+                      <div
+                        className={cn(
+                          'absolute inset-0 origin-left transition-transform duration-700',
+                          !(settledInside && view === 'inside') &&
+                            'transform-3d',
+                          EASE_PAPER
+                        )}
+                        data-slot="card-studio-cover-leaf"
+                        style={{
+                          transform:
+                            settledInside && view === 'inside'
+                              ? 'translateX(-100%)'
+                              : `rotateY(${view === 'inside' ? -180 : 0}deg) translateZ(2px)`,
+                        }}
+                      >
+                        <CardFace
+                          className={cn(
+                            'shadow-[1px_1px_0_#e9e2d4,2px_2px_0_#d8cfbe,3px_3px_0_#cbc1ae]',
+                            settledInside && view === 'inside' && 'hidden'
+                          )}
+                          inert={view !== 'cover'}
+                        >
+                          <CoverSheet
+                            onSubtitle={setCoverSubtitle}
+                            onTitle={setCoverTitle}
+                            photoUrl={photoUrl}
+                            recipient={recipient}
+                            spotInk={spotInk}
+                            stickers={stickers}
+                            subtitle={coverSubtitle}
+                            theme={theme}
+                            title={coverTitle}
+                          />
+                        </CardFace>
+                        <CardFace
+                          back={!(settledInside && view === 'inside')}
+                          className={cn(
+                            'transition-opacity duration-300',
+                            view === 'inside'
+                              ? 'opacity-100'
+                              : 'pointer-events-none opacity-0 delay-450',
+                            insidePanel === 'letter' &&
+                              'max-md:pointer-events-none max-md:opacity-0'
+                          )}
+                          inert={view !== 'inside'}
+                        >
+                          <SignersSheet
+                            inkColor={inkColor}
+                            onInkColor={setInkColor}
+                            onSoraSigned={markSoraSigned}
+                            onStrokes={setUserStrokes}
+                            soraSigned={soraSigned}
+                            strokes={userStrokes}
+                          />
+                        </CardFace>
+                      </div>
+                    </div>
+
+                    {showBleed && (
+                      <PrintGuides
+                        bleedFraction={format.bleedIn / panelWidthIn}
+                        className={layout.footprint}
+                        safeFraction={format.safeIn / panelWidthIn}
+                        showFold={view === 'inside'}
+                      />
+                    )}
+                  </CoverTilt>
                 </div>
 
                 {showBleed && (
                   <p className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/85 px-2.5 py-1 font-mono text-xs text-muted-foreground backdrop-blur">
                     <span className="size-1.5 rounded-full bg-fuchsia-500" />
-                    {formatSpecLabel(format)} · 300 DPI · {rail.label}
+                    {formatSpecLabel(format)} · 300 DPI ·{' '}
+                    {spotPassLabel(spotInk)} · {railShortLabel(rail)}
                   </p>
                 )}
               </div>
@@ -819,6 +833,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
                     />
                   ))}
                 </div>
+                <SpotInkPopover onSpotInk={setSpotInkId} spotInk={spotInk} />
                 <Separator
                   className="h-5! max-sm:hidden"
                   orientation="vertical"
@@ -927,6 +942,108 @@ function formatSpecLabel(format: CardFormatSpec) {
   return `${format.trimWidthIn.toFixed(2)}" × ${format.trimHeightIn.toFixed(2)}" · ${format.bleedIn}" bleed`;
 }
 
+const railShortLabel = (rail: FulfillmentRailSpec) =>
+  rail.id === 'iridesse' ? 'Iridesse' : rail.label;
+
+const spotPassLabel = (spot: SpotInkSpec) =>
+  spot.id === 'none' ? 'CMYK' : `${spot.shortLabel} spot`;
+
+const spotChannelLabel = (spot: SpotInkSpec) =>
+  spot.id === 'none'
+    ? 'CMYK 4-color process'
+    : `CMYK + /Separation /${spot.pdfName} · Overprint ON`;
+
+type CoverLight = Readonly<{ x: number; y: number }>;
+
+const CENTER_LIGHT: CoverLight = { x: 0.5, y: 0.5 };
+const MAX_TILT_DEG = 6;
+
+/** Damped pointer position over the cover, `0..1` on each axis. */
+const CoverLightContext = React.createContext<CoverLight>(CENTER_LIGHT);
+
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+/**
+ * Tilts the closed card toward the pointer and feeds a damped light position to
+ * the foil layers. Light lives here so only the foil consumers re-render per
+ * frame, never the letter editor passed in as children.
+ */
+function CoverTilt({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  const [light, setLight] = React.useState(CENTER_LIGHT);
+  const [hovering, setHovering] = React.useState(false);
+  const current = React.useRef(CENTER_LIGHT);
+  const target = React.useRef(CENTER_LIGHT);
+  const frame = React.useRef(0);
+
+  React.useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    },
+    []
+  );
+
+  const tick = () => {
+    const { x, y } = current.current;
+    const goal = target.current;
+    const settled = Math.abs(goal.x - x) + Math.abs(goal.y - y) < 0.002;
+    const next = settled
+      ? goal
+      : { x: x + (goal.x - x) * 0.18, y: y + (goal.y - y) * 0.18 };
+
+    current.current = next;
+    setLight(next);
+    frame.current = settled ? 0 : requestAnimationFrame(tick);
+  };
+
+  const aim = (next: CoverLight) => {
+    target.current = next;
+    if (!frame.current) frame.current = requestAnimationFrame(tick);
+  };
+
+  const shown = active ? light : CENTER_LIGHT;
+
+  return (
+    <div
+      className={cn(
+        'absolute inset-0 transition-transform transform-3d motion-reduce:transform-none!',
+        hovering && active ? 'duration-200 ease-out' : 'duration-500'
+      )}
+      data-slot="card-studio-tilt"
+      onPointerLeave={() => {
+        setHovering(false);
+        aim(CENTER_LIGHT);
+      }}
+      onPointerMove={(event) => {
+        if (!active || event.pointerType === 'touch') return;
+
+        const rect = event.currentTarget.getBoundingClientRect();
+
+        setHovering(true);
+        aim({
+          x: clamp01((event.clientX - rect.left) / rect.width),
+          y: clamp01((event.clientY - rect.top) / rect.height),
+        });
+      }}
+      style={
+        active
+          ? {
+              transform: `rotateX(${((0.5 - shown.y) * MAX_TILT_DEG * 2).toFixed(2)}deg) rotateY(${((shown.x - 0.5) * MAX_TILT_DEG * 2).toFixed(2)}deg)`,
+            }
+          : undefined
+      }
+    >
+      <CoverLightContext value={shown}>{children}</CoverLightContext>
+    </div>
+  );
+}
+
 function StudioDock({
   children,
   label,
@@ -1029,31 +1146,47 @@ function PrintGuides({
   );
 }
 
-function CoverEngraving({ accent }: { accent: string }) {
+function CoverEngraving({
+  accent,
+  filter,
+  shimmer,
+}: {
+  accent: string;
+  filter?: string;
+  shimmer: string | null;
+}) {
+  const light = React.use(CoverLightContext);
+  const gradientId = React.useId();
+  const paint = shimmer ? `url(#${gradientId})` : accent;
+  // Project the pointer onto the gradient axis (0,0)→(200,90) in viewBox space,
+  // so the glint crosses the engraving right under the light.
+  const glint =
+    (light.x * 200 * 200 + light.y * 132 * 90) / (200 * 200 + 90 * 90);
+  const at = (delta: number) => clamp01(glint + delta);
   const sprig = (
     <g>
       <path d="M40 112C36 92 44 74 38 52" />
       <path
         d="M39 98C30 96 25 90 24 82C32 84 37 90 39 98Z"
-        fill={accent}
+        fill={paint}
         fillOpacity={0.14}
       />
       <path
         d="M40 88C49 86 54 80 55 72C47 74 42 80 40 88Z"
-        fill={accent}
+        fill={paint}
         fillOpacity={0.14}
       />
       <path
         d="M39 76C31 73 28 67 28 60C35 63 38 69 39 76Z"
-        fill={accent}
+        fill={paint}
         fillOpacity={0.14}
       />
       <path
         d="M39 66C46 63 49 57 49 51C43 54 40 60 39 66Z"
-        fill={accent}
+        fill={paint}
         fillOpacity={0.14}
       />
-      <circle cx={38} cy={50} fill={accent} r={1.8} />
+      <circle cx={38} cy={50} fill={paint} r={1.8} />
     </g>
   );
 
@@ -1062,11 +1195,32 @@ function CoverEngraving({ accent }: { accent: string }) {
       aria-hidden
       className="w-full"
       fill="none"
-      stroke={accent}
+      stroke={paint}
       strokeLinecap="round"
       strokeWidth={0.9}
+      style={{ filter }}
       viewBox="0 0 200 132"
     >
+      {shimmer && (
+        <defs>
+          <linearGradient
+            gradientUnits="userSpaceOnUse"
+            id={gradientId}
+            x1={0}
+            x2={200}
+            y1={0}
+            y2={90}
+          >
+            <stop offset={0} stopColor={accent} />
+            <stop offset={at(-0.16)} stopColor={accent} />
+            <stop offset={at(-0.05)} stopColor={shimmer} />
+            <stop offset={at(0)} stopColor="#fffdf4" />
+            <stop offset={at(0.05)} stopColor={shimmer} />
+            <stop offset={at(0.16)} stopColor={accent} />
+            <stop offset={1} stopColor={accent} />
+          </linearGradient>
+        </defs>
+      )}
       {SUN_RAYS.map((ray) => (
         <line
           key={ray.id}
@@ -1083,7 +1237,7 @@ function CoverEngraving({ accent }: { accent: string }) {
           key={radius}
         />
       ))}
-      <circle cx={100} cy={112} fill={accent} fillOpacity={0.3} r={11} />
+      <circle cx={100} cy={112} fill={paint} fillOpacity={0.3} r={11} />
       <line x1={12} x2={188} y1={112} y2={112} />
       <line strokeOpacity={0.45} x1={30} x2={170} y1={118} y2={118} />
       <line strokeOpacity={0.25} x1={52} x2={148} y1={124} y2={124} />
@@ -1103,6 +1257,7 @@ function CoverSheet({
   onTitle,
   photoUrl,
   recipient,
+  spotInk,
   stickers,
   subtitle,
   theme,
@@ -1112,17 +1267,41 @@ function CoverSheet({
   onTitle: (value: string) => void;
   photoUrl: string | null;
   recipient: RecipientRecord;
+  spotInk: SpotInkSpec;
   stickers: readonly CoverStickerId[];
   subtitle: string;
   theme: CoverThemeSpec;
   title: string;
 }) {
   const muted = rgb(theme.mutedHex);
+  // Clear gloss varnishes over the stock's own accent; every other spot ink
+  // replaces it.
+  const foil = spotInk.id === 'none' || spotInk.isClearGloss ? null : spotInk;
+  const accent = foil?.accentColor ?? theme.accent;
+  const shimmer = foil && foil.id !== 'white' ? foil.shimmerColor : null;
+  // Near-white foils vanish on pale stock, so they read as a blind deboss.
+  const debossed =
+    foil !== null && theme.bgHex.every((channel) => channel > 0.85);
+  const engravingFilter =
+    [
+      debossed &&
+        'drop-shadow(0 0.6px 0 rgb(120 88 52 / 0.55)) drop-shadow(0 -0.4px 0 rgb(255 255 255 / 0.9))',
+      foil?.id === 'pink' && 'drop-shadow(0 0 1.5px rgb(255 79 163 / 0.6))',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
+  const hairline: React.CSSProperties = {
+    borderColor: accent,
+    boxShadow: debossed
+      ? '0 1px 0 rgb(120 88 52 / 0.32), inset 0 1px 0 rgb(120 88 52 / 0.32)'
+      : undefined,
+  };
 
   return (
     <div
       className="relative flex size-full flex-col items-center px-[12%] pt-[14%] pb-[11%] text-center"
       data-slot="card-studio-cover"
+      data-spot-ink={spotInk.id}
       style={{ backgroundColor: rgb(theme.bgHex), color: rgb(theme.inkHex) }}
     >
       <div
@@ -1132,12 +1311,12 @@ function CoverSheet({
       <div
         aria-hidden
         className="pointer-events-none absolute inset-[4.5%] border"
-        style={{ borderColor: theme.accent }}
+        style={hairline}
       />
       <div
         aria-hidden
         className="pointer-events-none absolute inset-[6.2%] border opacity-45"
-        style={{ borderColor: theme.accent }}
+        style={hairline}
       />
 
       <input
@@ -1156,11 +1335,15 @@ function CoverSheet({
             role="img"
             style={{
               backgroundImage: `url(${photoUrl})`,
-              boxShadow: `0 0 0 1px ${theme.accent}, 0 0 0 5px transparent, 0 0 0 6px ${theme.accent}`,
+              boxShadow: `0 0 0 1px ${accent}, 0 0 0 5px transparent, 0 0 0 6px ${accent}`,
             }}
           />
         ) : (
-          <CoverEngraving accent={theme.accent} />
+          <CoverEngraving
+            accent={accent}
+            filter={engravingFilter}
+            shimmer={shimmer}
+          />
         )}
       </div>
 
@@ -1173,17 +1356,13 @@ function CoverSheet({
         value={title}
       />
 
-      <p
-        className="relative mt-auto text-[8.5px] font-semibold tracking-[0.28em] uppercase"
-        data-slot="card-studio-foil"
-        style={{
-          color: theme.accent,
-          textShadow: '0 1px 0 rgb(0 0 0 / 0.18)',
-        }}
-      >
+      <FoilStamp accent={accent} debossed={debossed} shimmer={shimmer}>
         Prepared for {recipient.firstName} {recipient.lastName} ·{' '}
         {recipient.company}
-      </p>
+      </FoilStamp>
+
+      {shimmer && <CoverSheen shimmer={shimmer} />}
+      {spotInk.isClearGloss && <CoverSheen />}
 
       {stickers.includes('airmail') && (
         <div
@@ -1256,6 +1435,75 @@ function CoverSheet({
         </svg>
       )}
     </div>
+  );
+}
+
+/** Variable-data foil line; a shimmering ink catches the cover light. */
+function FoilStamp({
+  accent,
+  children,
+  debossed,
+  shimmer,
+}: {
+  accent: string;
+  children: React.ReactNode;
+  debossed: boolean;
+  shimmer: string | null;
+}) {
+  const light = React.use(CoverLightContext);
+  const at = Math.round(light.x * 100);
+  const edge = debossed
+    ? '0 1px 0 rgb(120 88 52 / 0.5), 0 -0.5px 0 rgb(255 255 255 / 0.9)'
+    : '0 1px 0 rgb(0 0 0 / 0.18)';
+
+  return (
+    <p
+      className={cn(
+        'relative mt-auto text-[8.5px] font-semibold tracking-[0.28em] uppercase',
+        shimmer && 'bg-clip-text text-transparent'
+      )}
+      data-slot="card-studio-foil"
+      style={
+        shimmer
+          ? {
+              backgroundImage: `linear-gradient(100deg, ${accent} 0%, ${accent} ${at - 16}%, ${shimmer} ${at - 6}%, #fffdf4 ${at}%, ${shimmer} ${at + 6}%, ${accent} ${at + 16}%, ${accent} 100%)`,
+              // text-shadow would paint over clipped text, so the edge is a filter.
+              filter: debossed
+                ? 'drop-shadow(0 1px 0 rgb(120 88 52 / 0.45))'
+                : 'drop-shadow(0 1px 0 rgb(0 0 0 / 0.22))',
+            }
+          : { color: accent, textShadow: edge }
+      }
+    >
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Light sweep over the whole cover: a soft metallic band for foils, or a crisp
+ * clear-varnish streak when `shimmer` is absent.
+ */
+function CoverSheen({ shimmer }: { shimmer?: string }) {
+  const light = React.use(CoverLightContext);
+  // At 200% size, a position of (1 - x) centers the band under the pointer.
+  const backgroundPosition = `${((1 - light.x) * 100).toFixed(1)}% ${((1 - light.y) * 100).toFixed(1)}%`;
+
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        'pointer-events-none absolute inset-0 bg-size-[200%_200%]',
+        shimmer ? 'opacity-80 mix-blend-soft-light' : 'mix-blend-screen'
+      )}
+      data-slot="card-studio-sheen"
+      style={{
+        backgroundImage: shimmer
+          ? `linear-gradient(118deg, transparent 26%, ${shimmer} 47%, rgba(255, 255, 255, 0.72) 50%, ${shimmer} 53%, transparent 74%)`
+          : 'linear-gradient(118deg, transparent 44.5%, rgba(255, 255, 255, 0.28) 45%, rgba(255, 255, 255, 0.28) 49%, transparent 49.5%, transparent 50.5%, rgba(255, 255, 255, 0.16) 51%, rgba(255, 255, 255, 0.16) 52%, transparent 52.5%)',
+        backgroundPosition,
+      }}
+    />
   );
 }
 
@@ -2562,30 +2810,129 @@ function RecipientStepper({
   );
 }
 
-function FormatPopover({
-  format,
-  onFormat,
-  onRail,
-  rail,
+function SpotSwatch({
+  className,
+  spot,
 }: {
-  format: CardFormatSpec;
-  onFormat: (format: CardFormatId) => void;
-  onRail: (rail: FulfillmentRailId) => void;
-  rail: FulfillmentRailSpec;
+  className?: string;
+  spot: SpotInkSpec;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'size-3 shrink-0 rounded-full shadow-[inset_0_1px_1px_rgb(255_255_255/0.5)] ring-1 ring-black/15 dark:ring-white/20',
+        className
+      )}
+      style={{ background: spot.swatchBackground }}
+    />
+  );
+}
+
+function SpotInkPicker({
+  onSpotInk,
+  spotInk,
+}: {
+  onSpotInk: (spotInk: SpotInkId) => void;
+  spotInk: SpotInkSpec;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div
+        aria-label="Specialty dry ink"
+        className="grid grid-cols-3 gap-1"
+        role="radiogroup"
+      >
+        {SPOT_INK_OPTIONS.map((option) => (
+          <button
+            aria-checked={option.id === spotInk.id}
+            aria-label={option.label}
+            className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5 text-xs font-medium transition-colors hover:bg-accent data-[state=on]:border-foreground data-[state=on]:bg-accent"
+            data-state={option.id === spotInk.id ? 'on' : 'off'}
+            key={option.id}
+            onClick={() => onSpotInk(option.id)}
+            role="radio"
+            title={option.label}
+            type="button"
+          >
+            <SpotSwatch spot={option} />
+            {option.shortLabel}
+          </button>
+        ))}
+      </div>
+      <p
+        className="font-mono text-xs text-muted-foreground"
+        data-slot="card-studio-spot-channel"
+      >
+        {spotChannelLabel(spotInk)}
+      </p>
+    </div>
+  );
+}
+
+function SpotInkPopover({
+  onSpotInk,
+  spotInk,
+}: {
+  onSpotInk: (spotInk: SpotInkId) => void;
+  spotInk: SpotInkSpec;
 }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          aria-label={`Spot ink: ${spotInk.label}`}
+          className="rounded-full px-2.5"
+          size="sm"
+          variant="ghost"
+        >
+          <SpotSwatch spot={spotInk} />
+          {spotInk.shortLabel}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="center" className="w-72 space-y-2" side="top">
+        <p className="text-xs font-medium text-muted-foreground">
+          Specialty dry ink · {spotInk.label}
+        </p>
+        <SpotInkPicker onSpotInk={onSpotInk} spotInk={spotInk} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function FormatPopover({
+  format,
+  onFormat,
+  onRail,
+  onSpotInk,
+  rail,
+  spotInk,
+}: {
+  format: CardFormatSpec;
+  onFormat: (format: CardFormatId) => void;
+  onRail: (rail: FulfillmentRailId) => void;
+  onSpotInk: (spotInk: SpotInkId) => void;
+  rail: FulfillmentRailSpec;
+  spotInk: SpotInkSpec;
+}) {
+  const iridesse = rail.id === 'iridesse';
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
           aria-label="Format and print rail"
-          className="max-sm:size-8 max-sm:px-0"
+          className="max-sm:size-8 max-sm:gap-1 max-sm:px-0"
           size="sm"
           variant="ghost"
         >
           <SlidersHorizontalIcon />
           <span className="max-md:hidden">
-            {format.shortLabel} · {rail.label}
+            {format.shortLabel} · {railShortLabel(rail)}
           </span>
+          {spotInk.id !== 'none' && (
+            <SpotSwatch className="size-1.5 ring-0" spot={spotInk} />
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 space-y-3">
@@ -2613,11 +2960,11 @@ function FormatPopover({
           <p className="text-xs font-medium text-muted-foreground">
             Print rail
           </p>
-          <div className="mt-1.5 grid grid-cols-3 gap-1">
+          <div className="mt-1.5 grid grid-cols-2 gap-1">
             {Object.values(FULFILLMENT_RAILS).map((option) => (
               <button
                 aria-pressed={option.id === rail.id}
-                className="rounded-md border border-border px-2 py-1.5 text-xs font-medium transition-colors hover:bg-accent data-[state=on]:border-foreground data-[state=on]:bg-accent"
+                className="rounded-md border border-border px-2 py-1.5 text-left text-xs font-medium transition-colors hover:bg-accent data-[state=on]:border-foreground data-[state=on]:bg-accent"
                 data-state={option.id === rail.id ? 'on' : 'off'}
                 key={option.id}
                 onClick={() => onRail(option.id)}
@@ -2626,6 +2973,21 @@ function FormatPopover({
                 {option.label}
               </button>
             ))}
+          </div>
+        </section>
+        <section>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              Specialty dry ink
+            </p>
+            {iridesse && (
+              <span className="font-mono text-xs text-amber-700 dark:text-amber-300">
+                6-color press
+              </span>
+            )}
+          </div>
+          <div className="mt-1.5">
+            <SpotInkPicker onSpotInk={onSpotInk} spotInk={spotInk} />
           </div>
         </section>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md bg-muted/60 p-2.5 font-mono text-xs">
@@ -2637,8 +2999,14 @@ function FormatPopover({
           </dd>
           <dt className="text-muted-foreground">Bleed</dt>
           <dd>{rail.bleedNote}</dd>
-          <dt className="text-muted-foreground">Postal</dt>
-          <dd>{rail.postalClearZone}</dd>
+          <dt className="text-muted-foreground">
+            {iridesse ? 'Press' : 'Postal'}
+          </dt>
+          <dd className={cn(iridesse && 'text-amber-700 dark:text-amber-300')}>
+            {rail.postalClearZone}
+          </dd>
+          <dt className="text-muted-foreground">Route</dt>
+          <dd>{rail.endpoint}</dd>
         </dl>
       </PopoverContent>
     </Popover>
