@@ -1,23 +1,15 @@
 'use client';
 
-import type { EditorDocumentValue, Value } from 'platejs';
+import type { EditorDocumentValue } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type ApplyDiffResult,
   applyDiff,
-  type ComparedChange,
   compare,
   type Comparison,
-  type ComparisonSpan,
   prepareDiff,
 } from 'platejs/diff';
-import {
-  EditorContent,
-  EditorRoot,
-  useCreateEditor,
-  useEditor,
-} from 'platejs/react';
-import { useSyncApi } from 'platejs/sync/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -25,428 +17,282 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 
-type SavedRevision = Readonly<{
-  id: number;
-  value: EditorDocumentValue;
-}>;
+type Revision = Readonly<{ id: number; value: EditorDocumentValue }>;
+type Selection = Readonly<{ comparison: Comparison; ids: readonly string[] }>;
 
-const previewPlugins = [...BasicMarksKit, AuthoredPlugin];
+const previewPlugins = [...BasicNodesKit, AuthoredPlugin];
 
-const initialValue: Value = [
-  {
-    children: [{ text: 'Save a revision after each edit to compare them.' }],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Edit this ' },
-      { bold: true, text: 'text' },
-      { text: ', then save a revision.' },
-    ],
-    type: 'paragraph',
-  },
-];
+// One line per block, keyed by block id: `#` marks a heading level and `**`
+// wraps bold text. Ids stay stable across drafts, so the diff matches blocks
+// by identity and shows the edits inside them.
+const spec: Readonly<Record<string, string>> = {
+  title: '## Offline mode for field teams',
+  problem: 'Crews lose signal underground and retype every lost report.',
+  goals: '### Goals',
+  queue: 'Queue edits on the device and replay them in order once online.',
+  badge: 'Show a **Pending sync** badge on every document with unsent changes.',
+  merge: 'Resolve conflicts with a three-way merge instead of last write wins.',
+  nonGoals: '### Non-goals',
+  peers: 'Peer-to-peer sync between devices on the same network.',
+  history: 'Editing history older than 30 days on the device.',
+  rolloutHeading: '### Rollout',
+  rollout: 'Beta with 40 crews in March, general availability in May.',
+};
 
-const spanListKey = (spans: readonly ComparisonSpan[]) =>
-  spans.map(({ from, root, to }) => `${root ?? ''}:${from}:${to}`).join('|');
+const draft = (
+  edits: Readonly<Record<string, string | null>>
+): EditorDocumentValue => ({
+  children: Object.entries(spec).flatMap(([id, source]) => {
+    const line = id in edits ? edits[id] : source;
+    if (!line) return [];
 
-const changeSignature = (change: ComparedChange) =>
-  `${spanListKey(change.before)}=>${spanListKey(change.after)}`;
+    const level = /^#+/u.exec(line)?.[0].length ?? 0;
+    const children = line
+      .slice(level)
+      .trim()
+      .split('**')
+      .map((text, index) => (index % 2 ? { bold: true, text } : { text }));
 
-const reverseCloseRequired = (
-  changes: readonly ComparedChange[],
-  seeds: readonly string[]
+    return level > 0
+      ? [{ children, id, level, type: 'heading' }]
+      : [{ children, id, type: 'paragraph' }];
+  }),
+});
+
+const reviewEdits = {
+  badge: 'Show a Pending sync badge on every document with unsent changes.',
+  problem: 'Crews lose signal underground and lose unsent edits.',
+  rollout: 'Beta with 20 crews in March, general availability in June.',
+};
+
+const savedRevisions: readonly Revision[] = [
+  draft({
+    ...reviewEdits,
+    history: null,
+    merge: null,
+    problem: 'Crews lose signal on site.',
+    rollout: 'Beta in March.',
+    title: '## Offline mode',
+  }),
+  draft(reviewEdits),
+].map((value, index) => ({ id: index + 1, value }));
+
+// Restoring some changes also leaves out every change that needs one of them.
+const withDependents = (
+  changes: Comparison['changes'],
+  seeds: Comparison['changes']
 ) => {
-  const dependents = new Map<string, string[]>();
+  const excluded = new Set(seeds.map(({ id }) => id));
 
-  for (const change of changes) {
-    for (const required of change.requiredChangeIds) {
-      const list = dependents.get(required);
-
-      if (list) list.push(change.id);
-      else dependents.set(required, [change.id]);
-    }
-  }
-
-  const excluded = new Set(seeds);
-  const queue = [...excluded];
-
-  for (const id of queue) {
-    for (const dependent of dependents.get(id) ?? []) {
-      if (!excluded.has(dependent)) {
-        excluded.add(dependent);
-        queue.push(dependent);
-      }
+  for (let size = -1; size !== excluded.size;) {
+    ({ size } = excluded);
+    for (const { id, requiredChangeIds } of changes) {
+      if (requiredChangeIds.some((r) => excluded.has(r))) excluded.add(id);
     }
   }
 
   return excluded;
 };
 
-const describeApplyOutcome = (outcome: ApplyDiffResult): string | null => {
-  if (outcome.kind === 'applied') return null;
-  if (outcome.kind === 'unchanged') {
-    return 'Document already matches the selected revision.';
-  }
-  if (outcome.kind === 'stale') {
-    return outcome.reason === 'room-head'
-      ? 'The room updated before restore finished. Review the latest diff and try again.'
-      : 'Document changed before restore finished. Review the updated diff and try again.';
-  }
-  if (outcome.reason === 'write-policy') {
-    return 'Restore is blocked while the editor is read-only or in suggesting mode.';
-  }
-  if (outcome.reason === 'room-unavailable') {
-    return 'Sync room is unavailable. Reconnect before restoring.';
-  }
+const spansKey = ({ after, before }: Comparison['changes'][number]) =>
+  [...before, null, ...after]
+    .map((span) => (span ? `${span.root}:${span.from}:${span.to}` : '=>'))
+    .join(' ');
 
-  return 'Could not apply this restore safely.';
-};
-
-function RevisionPreview({ value }: { value: EditorDocumentValue }) {
-  const editor = useCreateEditor({
-    initialValue: value,
-    plugins: BasicMarksKit,
-  });
-
-  return (
-    <EditorRoot editor={editor} readOnly>
-      <EditorContent
-        aria-label="Selected revision"
-        className="min-h-28 rounded-md border bg-muted/20 p-3 text-sm outline-none"
-      />
-    </EditorRoot>
-  );
-}
-
-function RevisionControls({
-  activeComparison,
-  onClearSelection,
-  onSave,
-  onSelectRevision,
-  onStatus,
-  revisions,
-  selectedChangeIds,
-  selectedIndex,
-  selectedRevision,
-  status,
-}: {
-  activeComparison: Comparison | null;
-  onClearSelection: () => void;
-  onSave: (revision: EditorDocumentValue) => void;
-  onSelectRevision: (id: number) => void;
-  onStatus: (message: string | null) => void;
-  revisions: readonly SavedRevision[];
-  selectedChangeIds: readonly string[];
-  selectedIndex: number;
-  selectedRevision: SavedRevision;
-  status: string | null;
-}) {
-  const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const [restoring, setRestoring] = React.useState(false);
-
-  const restoreTarget = async (
-    baseline: EditorDocumentValue,
-    target: EditorDocumentValue,
-    initialSyncVersion?: number | null
-  ) => {
-    const syncVersionBefore =
-      initialSyncVersion !== undefined
-        ? initialSyncVersion
-        : (syncApi?.status().version ?? null);
-    const comparison = await compare({
-      after: target,
-      before: baseline,
-      identity: 'authoritative',
-      schema: editor.read.schema,
-    });
-    if (syncApi && syncApi.status().version !== syncVersionBefore) {
-      return { kind: 'stale', reason: 'room-head' } as const;
-    }
-    const prepared = prepareDiff({
-      comparison,
-      editor,
-      schema: editor.read.schema,
-    });
-
-    if (prepared.kind !== 'ready') {
-      onStatus('Could not prepare this restore for the current document.');
-      return null;
-    }
-
-    return applyDiff({ diff: prepared.diff, editor });
-  };
-
-  const handleRestoreAll = async () => {
-    setRestoring(true);
-    onStatus(null);
-
-    try {
-      const syncVersionBefore = syncApi?.status().version ?? null;
-      const baseline = structuredClone(editor.read.value());
-      const outcome = await restoreTarget(
-        baseline,
-        selectedRevision.value,
-        syncVersionBefore
-      );
-
-      if (outcome) {
-        onStatus(describeApplyOutcome(outcome));
-        if (outcome.kind === 'applied') onClearSelection();
-      }
-    } finally {
-      setRestoring(false);
-    }
-  };
-
-  const handleRestoreSelected = async () => {
-    if (!activeComparison || selectedChangeIds.length === 0) return;
-
-    setRestoring(true);
-    onStatus(null);
-
-    try {
-      const syncVersionBefore = syncApi?.status().version ?? null;
-      const liveBaseline = structuredClone(editor.read.value());
-      const selectedSet = new Set(selectedChangeIds);
-      const selectedSignatures = new Set(
-        activeComparison.changes
-          .filter(({ id }) => selectedSet.has(id))
-          .map(changeSignature)
-      );
-      const liveComparison = await compare({
-        after: liveBaseline,
-        before: selectedRevision.value,
-        identity: 'authoritative',
-        schema: editor.read.schema,
-      });
-      if (syncApi && syncApi.status().version !== syncVersionBefore) {
-        onStatus(describeApplyOutcome({ kind: 'stale', reason: 'room-head' }));
-        return;
-      }
-      const matchedIds = liveComparison.changes
-        .filter((change) => selectedSignatures.has(changeSignature(change)))
-        .map(({ id }) => id);
-
-      if (matchedIds.length !== selectedSignatures.size) {
-        onStatus(
-          'Selected changes are out of date. Review the diff and select again.'
-        );
-        return;
-      }
-
-      const excluded = reverseCloseRequired(liveComparison.changes, matchedIds);
-      const keepIds = liveComparison.changes
-        .filter(({ id }) => !excluded.has(id))
-        .map(({ id }) => id);
-      const kept = prepareDiff({
-        comparison: liveComparison,
-        groupIds: keepIds,
-        schema: editor.read.schema,
-      });
-
-      if (kept.kind !== 'ready') {
-        onStatus(
-          'Cannot restore only those changes because they depend on adjacent edits.'
-        );
-        return;
-      }
-
-      const outcome = await restoreTarget(
-        liveBaseline,
-        kept.diff.after,
-        syncVersionBefore
-      );
-
-      if (outcome) {
-        onStatus(describeApplyOutcome(outcome));
-        if (outcome.kind === 'applied') onClearSelection();
-      }
-    } finally {
-      setRestoring(false);
-    }
-  };
-
-  return (
-    <>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Edit the document to compare it live against a saved revision.
-        </p>
-        <Button
-          onClick={() => onSave(structuredClone(editor.read.value()))}
-          size="sm"
-        >
-          Save revision
-        </Button>
-      </div>
-
-      <EditorContent
-        aria-label="Editable document"
-        className="min-h-28 rounded-md border p-3 text-sm outline-none"
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <label
-            className="text-sm font-medium"
-            htmlFor="version-history-revision"
-          >
-            Revision to compare:
-          </label>
-          <NativeSelect
-            id="version-history-revision"
-            onChange={(event) => onSelectRevision(Number(event.target.value))}
-            size="sm"
-            value={String(selectedRevision.id)}
-          >
-            {revisions.map(({ id }, index) => (
-              <NativeSelectOption key={id} value={String(id)}>
-                Revision {index + 1}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <Button
-            aria-label={`Restore revision ${selectedIndex + 1}`}
-            disabled={restoring}
-            onClick={() => void handleRestoreAll()}
-            size="sm"
-            variant="outline"
-          >
-            Restore
-          </Button>
-          {selectedChangeIds.length > 0 && (
-            <Button
-              aria-label={`Restore ${selectedChangeIds.length} selected ${selectedChangeIds.length === 1 ? 'change' : 'changes'}`}
-              disabled={restoring}
-              onClick={() => void handleRestoreSelected()}
-              size="sm"
-            >
-              Restore selected ({selectedChangeIds.length})
-            </Button>
-          )}
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {revisions.length} {revisions.length === 1 ? 'revision' : 'revisions'}{' '}
-          saved
-        </span>
-      </div>
-
-      {status && (
-        <p
-          aria-live="polite"
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
-          role="status"
-        >
-          {status}
-        </p>
-      )}
-    </>
-  );
-}
+const describeOutcome = (outcome: ApplyDiffResult | null) =>
+  outcome?.kind === 'applied'
+    ? null
+    : outcome?.kind === 'unchanged'
+      ? 'Already matches this revision.'
+      : 'Could not restore safely. Review the diff and try again.';
 
 export default function VersionHistoryDemo() {
   const editor = useCreateEditor({
-    initialValue,
-    plugins: BasicMarksKit,
+    initialValue: draft({}),
+    plugins: BasicNodesKit,
   });
-  const [revisions, setRevisions] = React.useState<readonly SavedRevision[]>(
-    () => [{ id: 0, value: structuredClone(editor.read.value()) }]
+  const [revisions, setRevisions] = React.useState(savedRevisions);
+  const [beforeId, setBeforeId] = React.useState(2);
+  const [afterId, setAfterId] = React.useState('current');
+  const [current, setCurrent] = React.useState<EditorDocumentValue>(() =>
+    structuredClone(editor.read.value())
   );
-  const [selectedRevisionId, setSelectedRevisionId] = React.useState(0);
-  const [currentValue, setCurrentValue] = React.useState<EditorDocumentValue>(
-    () => structuredClone(editor.read.value())
-  );
-  const [selectedChanges, setSelectedChanges] = React.useState<Readonly<{
-    comparison: Comparison;
-    ids: readonly string[];
-  }> | null>(null);
+  const [selection, setSelection] = React.useState<Selection | null>(null);
   const [status, setStatus] = React.useState<string | null>(null);
-  const [diffView, setDiffView] = React.useState<'split' | 'unified'>(
-    'unified'
-  );
+  const { schema } = editor.read;
+  const before = revisions.find(({ id }) => id === beforeId) ?? revisions[0];
+  const after = revisions.find(({ id }) => String(id) === afterId);
+  const selected = selection?.ids.length ?? 0;
+  const reset = () => {
+    setSelection(null);
+    setStatus(null);
+  };
 
-  const selectedIndex = Math.max(
-    0,
-    revisions.findIndex(({ id }) => id === selectedRevisionId)
-  );
-  const selectedRevision = revisions[selectedIndex] ?? revisions[0];
+  const restore = async (
+    next: () => EditorDocumentValue | Promise<EditorDocumentValue | string>
+  ) => {
+    const target = await next();
+
+    if (typeof target === 'string') {
+      setStatus(target);
+      return;
+    }
+    const comparison = await compare({
+      after: target,
+      before: structuredClone(editor.read.value()),
+      identity: 'authoritative',
+      schema,
+    });
+    const prepared = prepareDiff({ comparison, editor, schema });
+
+    setStatus(
+      describeOutcome(
+        prepared.kind === 'ready'
+          ? await applyDiff({ diff: prepared.diff, editor })
+          : null
+      )
+    );
+  };
+
+  // The diff's comparison carries its preview schema, so compare the live
+  // document again and match picks by span; keeping the rest undoes them.
+  const keepUnselected = async ({ comparison, ids }: Selection) => {
+    const picked = new Set(
+      comparison.changes.filter(({ id }) => ids.includes(id)).map(spansKey)
+    );
+    const live = await compare({
+      after: structuredClone(editor.read.value()),
+      before: before.value,
+      identity: 'authoritative',
+      schema,
+    });
+    const matched = live.changes.filter((change) =>
+      picked.has(spansKey(change))
+    );
+    const excluded = withDependents(live.changes, matched);
+    const kept = prepareDiff({
+      comparison: live,
+      groupIds: live.changes.flatMap(({ id }) =>
+        excluded.has(id) ? [] : [id]
+      ),
+      schema,
+    });
+
+    if (matched.length !== picked.size) return 'Selection is out of date.';
+
+    return kept.kind === 'ready'
+      ? kept.diff.after
+      : 'Those changes depend on nearby edits. Select them together.';
+  };
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <div className="flex flex-col gap-3 p-3">
       <EditorRoot
         editor={editor}
         onValueChange={({ value }) => {
-          setCurrentValue(structuredClone(value));
-          setSelectedChanges(null);
-          setStatus(null);
+          setCurrent(structuredClone(value));
+          reset();
         }}
       >
-        <RevisionControls
-          activeComparison={selectedChanges?.comparison ?? null}
-          onClearSelection={() => setSelectedChanges(null)}
-          onSave={(revision) =>
-            setRevisions((current) => [
-              ...current,
-              { id: current.length, value: revision },
-            ])
-          }
-          onSelectRevision={(id) => {
-            setSelectedRevisionId(id);
-            setSelectedChanges(null);
-            setStatus(null);
-          }}
-          onStatus={setStatus}
-          revisions={revisions}
-          selectedChangeIds={selectedChanges?.ids ?? []}
-          selectedIndex={selectedIndex}
-          selectedRevision={selectedRevision}
-          status={status}
+        <EditorContent
+          aria-label="Editable document"
+          className="rounded-md border px-5 py-3 text-sm outline-none"
         />
-      </EditorRoot>
+        <div className="flex flex-wrap items-center gap-2">
+          <NativeSelect
+            aria-label="Compare from"
+            onChange={(event) => {
+              setBeforeId(Number(event.target.value));
+              reset();
+            }}
+            size="sm"
+            value={String(before.id)}
+          >
+            {revisions.map(({ id }) => (
+              <NativeSelectOption key={id} value={String(id)}>
+                Revision {id}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <span aria-hidden="true" className="text-sm text-muted-foreground">
+            →
+          </span>
+          <NativeSelect
+            aria-label="Compare to"
+            onChange={(event) => {
+              setAfterId(event.target.value);
+              reset();
+            }}
+            size="sm"
+            value={after ? String(after.id) : 'current'}
+          >
+            <NativeSelectOption value="current">Current</NativeSelectOption>
+            {revisions.map(({ id }) => (
+              <NativeSelectOption key={id} value={String(id)}>
+                Revision {id}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          {!after && (
+            <Button
+              aria-label={`Restore revision ${before.id}`}
+              onClick={() => void restore(() => before.value)}
+              size="sm"
+              variant="outline"
+            >
+              Restore
+            </Button>
+          )}
+          {!after && selection && (
+            <Button
+              aria-label={`Restore ${selected} selected ${selected === 1 ? 'change' : 'changes'}`}
+              onClick={() => void restore(() => keepUnselected(selection))}
+              size="sm"
+            >
+              Restore selected ({selected})
+            </Button>
+          )}
+          <Button
+            className="ml-auto"
+            onClick={() => {
+              const value = structuredClone(editor.read.value());
 
-      {/* The split view's original pane already shows the selected revision,
-          so the diff takes the full width there. */}
-      <div
-        className={
-          diffView === 'split'
-            ? 'grid items-start gap-4'
-            : 'grid items-start gap-4 md:grid-cols-2'
-        }
-      >
-        {diffView === 'unified' && (
-          <section className="min-w-0 space-y-2">
-            <h3 className="flex min-h-8 items-center text-sm font-medium">
-              Revision {selectedIndex + 1}
-            </h3>
-            <RevisionPreview
-              key={selectedRevision.id}
-              value={selectedRevision.value}
-            />
-          </section>
+              setRevisions((list) => [...list, { id: list.length + 1, value }]);
+            }}
+            size="sm"
+            variant="secondary"
+          >
+            Save revision
+          </Button>
+        </div>
+        {status && (
+          <p
+            aria-live="polite"
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs"
+            role="status"
+          >
+            {status}
+          </p>
         )}
-
-        <section aria-label="Diff" className="min-w-0">
-          <DocumentDiff
-            after={currentValue}
-            afterLabel="Current"
-            before={selectedRevision.value}
-            beforeLabel={`Revision ${selectedIndex + 1}`}
-            identity="authoritative"
-            onSelectionChange={(ids, comparison) =>
-              setSelectedChanges(ids.length > 0 ? { comparison, ids } : null)
-            }
-            onViewChange={setDiffView}
-            plugins={previewPlugins}
-            showInspector
-            view={diffView}
-          />
-        </section>
-      </div>
+      </EditorRoot>
+      <DocumentDiff
+        after={after?.value ?? current}
+        afterLabel={after ? `Revision ${after.id}` : 'Current'}
+        before={before.value}
+        beforeLabel={`Revision ${before.id}`}
+        identity="authoritative"
+        onSelectionChange={
+          after
+            ? undefined
+            : (ids, comparison) =>
+                setSelection(ids.length > 0 ? { comparison, ids } : null)
+        }
+        plugins={previewPlugins}
+        showInspector
+      />
     </div>
   );
 }

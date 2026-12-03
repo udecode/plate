@@ -16,8 +16,8 @@ This example runs a three-way merge between a captured base snapshot, a live edi
 ## Usage
 
 - `merge({ base, current, incoming, resolutions, schema })` from `platejs/diff` merges three document snapshots by stable element identity and accepts ID-less drafts (such as AI or Markdown output).
-- `applyDiff({ editor, diff })` from `platejs/diff` commits the resolved `PreparedDiff` directly onto the live solo editor in one undoable step without installing `AuthoredPlugin`.
-- `MergeView` displays an optional drafting state while the incoming branch streams, updates a single read-only merged preview editor in place, renders conflict cards with **Keep current**, **Take incoming**, **Keep both**, and **Custom** controls, and guards against stale writes when the live document changes.
+- `applyDiff({ editor, diff })` from `platejs/diff` commits the resolved `PreparedDiff` directly onto a live solo or connected synced editor in one undoable step without installing `AuthoredPlugin`.
+- `MergeView` displays an optional drafting state while the incoming branch streams, updates a single read-only merged preview editor in place with highlighted `previewSpans` conflict regions, renders conflict cards with inline word-level diffs, click-to-scroll preview sync, keyboard stepping (`F7` / `Shift+F7` and `Mod+Alt+[` / `Mod+Alt+]`), bulk resolution (**Keep all current** / **Take all incoming**) for multi-conflict merges, per-conflict **Keep current**, **Take incoming**, **Keep both**, and **Custom** controls, and guards against stale writes when the live document or sync room changes.
 - `BasicMarksKit` and `AlignKit` configure the editable document and merged preview.
 
 ## Resolve conflicts and apply directly
@@ -46,4 +46,4 @@ See [Version History](/docs/examples/version-history) for two-way revision compa
 
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake and multi-author change-request review helpers built on `platejs/diff` and `AuthoredPlugin`. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake and multi-author change-request review helpers built on `platejs/diff` and `AuthoredPlugin`. Plate Business adds `@plate-business/security-kernel` (`pcr1.` signed comparison receipts, revision-pinned approval gates, and WORM audit logs) plus `plate verify` CI probes (`CHANGE-REQUEST-STALE-COMPARISON`, `CHANGE-REQUEST-RECEIPT-TAMPER`, `CHANGE-REQUEST-WORD-REDLINE-FIDELITY`). See [Pricing](/pricing).

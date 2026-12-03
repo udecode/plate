@@ -15,8 +15,7 @@
     "apps/www/src/registry/examples/procedure-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/records-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/version-history-demo.tsx": ["loc>300"]
+    "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"]
   },
   "demo-synthetic-copy": {},
   "demo-visible-json": {

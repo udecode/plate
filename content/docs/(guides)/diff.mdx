@@ -6,7 +6,7 @@ docs:
     title: Plate Pro
 ---
 
-`platejs/diff` compares immutable, schema-valid Plate documents without mutating editor state and applies checked diffs directly to a live solo editor. Pair it with `<DocumentDiff>` and `<MergeView>` from the Plate UI registry when users review revisions or merge diverged drafts.
+`platejs/diff` compares immutable, schema-valid Plate documents without mutating editor state and applies checked diffs directly to a live solo or synced editor. Pair it with `<DocumentDiff>` and `<MergeView>` from the Plate UI registry when users review revisions or merge diverged drafts.
 
 ## Install
 
@@ -74,11 +74,10 @@ if (prepared.kind === "ready") {
 }
 ```
 
-- `prepareDiff` checks comparison integrity, schema identity, element IDs, and `requiredChangeIds` closure, returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
-- `applyDiff` checks write policy, solo room state, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. It returns `{ kind: "applied" | "unchanged" }`, `{ kind: "stale", reason }`, or `{ kind: "blocked", reason }`.
-- `applyDiff` refuses editors attached to a live sync room (`{ kind: "blocked", reason: "room-unavailable" }`), read-only views, and proposing views (`{ kind: "blocked", reason: "write-policy" }`).
+- `prepareDiff` checks comparison integrity, schema identity, element IDs, and `requiredChangeIds` closure (capturing `{ epoch, version }` when `editor` is attached to a synced room), returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
+- `applyDiff` checks room availability, write policy, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. When attached to a connected synced room with zero unsent edits, `applyDiff` settles atomically through a conditional-head commit and returns `{ kind: "stale", reason: "room-head" }` if the room moved concurrently. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is offline, stopped, or has unsent local edits, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
 
-See the interactive [Version History demo](/docs/examples/version-history) for side-by-side `<DocumentDiff>` inspection, keyboard hunk stepping (`F7` / `Shift+F7`), and selective group restore.
+See the interactive [Version History demo](/docs/examples/version-history) for Unified and Split `<DocumentDiff>` inspection, unchanged-section collapsing, keyboard hunk stepping (`F7` / `Shift+F7` and `Mod+Alt+[` / `Mod+Alt+]`), and selective group restore.
 
 ## Three-way merge
 
@@ -102,7 +101,7 @@ if (result.kind === "ready") {
 
 Disjoint edits merge automatically; overlapping edits return structured conflicts with deterministic IDs so unrelated live edits keep existing conflict choices intact. Pass resolutions until `result.kind === "ready"`, then apply `result.diff`.
 
-See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` conflict cards (**Keep current**, **Take incoming**, **Keep both**, **Custom**) and live streaming drafts.
+See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` live preview conflict highlights, inline word-level conflict diffs, bulk resolution, keyboard stepping (`F7` / `Shift+F7`), conflict cards (**Keep current**, **Take incoming**, **Keep both**, **Custom**), and streaming drafts.
 
 ## Choose between direct diff and suggestions
 
@@ -111,4 +110,4 @@ See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` conflic
 
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake (propose-over-current and direct redline modes with `lossy-content` diagnostics) and headless multi-author change-request review helpers built on `platejs/diff` and `AuthoredPlugin`. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake (propose-over-current and direct redline modes with `lossy-content` diagnostics) and headless multi-author change-request review helpers built on `platejs/diff` and `AuthoredPlugin`. Plate Business adds `@plate-business/security-kernel` (`pcr1.` signed comparison receipts, revision-pinned approval gates, and WORM audit logs) plus `plate verify` CI probes (`CHANGE-REQUEST-STALE-COMPARISON`, `CHANGE-REQUEST-RECEIPT-TAMPER`, `CHANGE-REQUEST-WORD-REDLINE-FIDELITY`). See [Pricing](/pricing).

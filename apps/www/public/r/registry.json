@@ -7273,7 +7273,7 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/diff.json",
         "button",
         "native-select"

@@ -548,12 +548,18 @@ function EffectDetails({
 }
 
 export function Diff({
+  activeChangeId: controlledActiveChangeId,
   className,
   comparison,
+  onSelectChange,
   onSelectionChange,
 }: {
+  /** Highlighted group; pair it with `onSelectChange` to follow another view. */
+  activeChangeId?: string | null;
   className?: string;
   comparison: Comparison;
+  /** Called when the user activates a group by clicking or stepping. */
+  onSelectChange?: (changeId: string) => void;
   onSelectionChange?: (changeIds: readonly string[]) => void;
 }) {
   const sectionRef = React.useRef<HTMLElement>(null);
@@ -601,11 +607,19 @@ export function Diff({
   const [selectedChangeId, setSelectedChangeId] = React.useState<string | null>(
     null
   );
+  const requestedChangeId =
+    controlledActiveChangeId === undefined
+      ? selectedChangeId
+      : controlledActiveChangeId;
   const activeChangeId = visibleChanges.some(
-    ({ id }) => id === selectedChangeId
+    ({ id }) => id === requestedChangeId
   )
-    ? selectedChangeId
+    ? requestedChangeId
     : (visibleChanges[0]?.id ?? null);
+  const selectChange = (changeId: string) => {
+    setSelectedChangeId(changeId);
+    onSelectChange?.(changeId);
+  };
   const activeIndex = Math.max(
     0,
     visibleChanges.findIndex(({ id }) => id === activeChangeId)
@@ -681,7 +695,7 @@ export function Diff({
       (activeIndex + direction + visibleChanges.length) % visibleChanges.length;
     const next = visibleChanges[nextIndex];
 
-    setSelectedChangeId(next.id);
+    selectChange(next.id);
     requestAnimationFrame(() => {
       scrollToElement(
         Array.from(
@@ -837,7 +851,9 @@ export function Diff({
                     />
                   )}
                   <button
-                    onClick={() => setSelectedChangeId(change.id)}
+                    aria-current={change.id === activeChangeId || undefined}
+                    className="cursor-pointer hover:underline"
+                    onClick={() => selectChange(change.id)}
                     type="button"
                   >
                     Change {index + 1}
@@ -1318,6 +1334,31 @@ const pairSplitBlocks = (
 
 type SpacerRect = Readonly<{ height: number; top: number }>;
 
+const foldAttribute = 'data-diff-collapsed';
+
+const foldClassName = [
+  '[&_[data-diff-collapsed=true]]:hidden!',
+  '[&_[data-diff-collapsed=fold]]:invisible',
+  '[&_[data-diff-collapsed=fold]]:h-9!',
+  '[&_[data-diff-collapsed=fold]]:overflow-hidden',
+].join(' ');
+
+/** One aligned row of top-level blocks, listed per pane. */
+type FoldRow = Readonly<{
+  blocks: ReadonlyArray<readonly HTMLElement[]>;
+  changed: boolean;
+}>;
+
+type FoldRun = Readonly<{ count: number; first: number; key: string }>;
+
+type FoldRect = Readonly<{
+  count: number;
+  height: number;
+  key: string;
+  side: number;
+  top: number;
+}>;
+
 const topLevelBlocksOf = (content: HTMLElement) =>
   Array.from(
     content.querySelectorAll<HTMLElement>(
@@ -1340,6 +1381,8 @@ const alignSplitBlocks = (
     const origin = contents[side].getBoundingClientRect().top;
 
     return paneBlocks.map((block, index) => {
+      if (block.getAttribute(foldAttribute) === 'true') return null;
+
       const rect = block.getBoundingClientRect();
       const previous = paneBlocks[index - 1];
 
@@ -1359,6 +1402,8 @@ const alignSplitBlocks = (
   const raised = measured.map(() => new Map<number, number>());
 
   for (const anchor of layout.anchors) {
+    if (anchor.some((index, side) => !measured[side][index])) continue;
+
     const tops = anchor.map(
       (index, side) =>
         (measured[side][index]?.top ?? 0) + (shifts[side][index] ?? 0)
@@ -1380,7 +1425,7 @@ const alignSplitBlocks = (
   raised.forEach((extras, side) => {
     for (const [index, extra] of extras) {
       blocks[side][index].style.marginTop =
-        `${measured[side][index].collapsedTop + extra}px`;
+        `${(measured[side][index]?.collapsedTop ?? 0) + extra}px`;
     }
   });
 
@@ -1406,11 +1451,261 @@ const alignSplitBlocks = (
   ) as Record<string, SpacerRect>;
 };
 
-const resetSplitBlocks = (contents: readonly HTMLElement[]) => {
+const resetBlocks = (contents: readonly HTMLElement[]) => {
   for (const block of contents.flatMap(topLevelBlocksOf)) {
     block.style.marginTop = '';
+    block.removeAttribute(foldAttribute);
   }
 };
+
+const isTouchedBlock = (block: HTMLElement, selector: string) =>
+  block.matches(selector) || block.querySelector(selector) !== null;
+
+const unifiedRowsOf = (contents: readonly HTMLElement[]): FoldRow[] =>
+  contents.flatMap(topLevelBlocksOf).map((block) => ({
+    blocks: [[block]],
+    changed: isTouchedBlock(block, '[data-editor-authored-kind]'),
+  }));
+
+// Split rows follow the paired layout: each anchor is one row holding a block
+// per pane, and each gap between anchors is one changed row.
+const splitRowsOf = (
+  contents: readonly HTMLElement[],
+  layout: ReturnType<typeof pairSplitBlocks>
+) => {
+  const blocks = contents.map(topLevelBlocksOf);
+  const rows: FoldRow[] = [];
+  const next = [0, 0];
+
+  for (const anchor of [...layout.anchors, null]) {
+    const gap = blocks.map((paneBlocks, side) =>
+      paneBlocks.slice(next[side], anchor?.[side])
+    );
+
+    if (gap.some((paneBlocks) => paneBlocks.length > 0)) {
+      rows.push({ blocks: gap, changed: true });
+    }
+    if (!anchor) break;
+
+    const pair = anchor.map((index, side) => {
+      next[side] = index + 1;
+
+      return blocks[side][index] ? [blocks[side][index]] : [];
+    });
+
+    rows.push({
+      blocks: pair,
+      changed: pair.some(
+        (paneBlocks) =>
+          paneBlocks.length === 0 ||
+          paneBlocks.some((block) =>
+            isTouchedBlock(block, '[data-diff-hunk-id]')
+          )
+      ),
+    });
+  }
+
+  return rows;
+};
+
+// Unchanged rows farther than `context` rows from every change fold, in runs
+// of at least two so a fold never hides less than it costs.
+const foldRunsOf = (rows: readonly FoldRow[], context: number) => {
+  const changed = rows.flatMap((row, index) => (row.changed ? [index] : []));
+  const runs: FoldRun[] = [];
+
+  if (changed.length === 0) return runs;
+
+  let first = -1;
+
+  for (let index = 0; index <= rows.length; index += 1) {
+    if (
+      index < rows.length &&
+      changed.every((row) => Math.abs(row - index) > context)
+    ) {
+      if (first < 0) first = index;
+      continue;
+    }
+    if (first >= 0 && index - first >= 2) {
+      runs.push({ count: index - first, first, key: `${first}:${index - 1}` });
+    }
+    first = -1;
+  }
+
+  return runs;
+};
+
+// Folded blocks stay in Plite's DOM and only gain an attribute: the first
+// block of a run keeps a short invisible slot under its fold button, and the
+// rest are hidden.
+const applyFolds = (
+  rows: readonly FoldRow[],
+  runs: readonly FoldRun[],
+  expanded: ReadonlySet<string> | null
+) => {
+  const folded = new Map<HTMLElement, string>();
+
+  for (const { count, first, key } of expanded ? runs : []) {
+    if (expanded?.has(key)) continue;
+    for (let index = first; index < first + count; index += 1) {
+      for (const block of rows[index].blocks.flat()) {
+        folded.set(block, index === first ? 'fold' : 'true');
+      }
+    }
+  }
+
+  for (const block of rows.flatMap(({ blocks }) => blocks.flat())) {
+    const next = folded.get(block);
+
+    if (block.getAttribute(foldAttribute) === (next ?? null)) continue;
+    if (next) block.setAttribute(foldAttribute, next);
+    else block.removeAttribute(foldAttribute);
+  }
+};
+
+const foldRectsOf = (
+  contents: readonly HTMLElement[],
+  rows: readonly FoldRow[],
+  runs: readonly FoldRun[],
+  expanded: ReadonlySet<string> | null
+) =>
+  runs.flatMap(({ count, first, key }) =>
+    !expanded || expanded.has(key)
+      ? []
+      : contents.flatMap((content, side) => {
+          const slot = rows[first].blocks[side]?.[0];
+
+          if (!slot) return [];
+
+          const rect = slot.getBoundingClientRect();
+
+          return [
+            {
+              count,
+              height: rect.height,
+              key,
+              side,
+              top: rect.top - content.getBoundingClientRect().top,
+            },
+          ];
+        })
+  );
+
+const sameFoldRects = (left: readonly FoldRect[], right: readonly FoldRect[]) =>
+  left.length === right.length &&
+  left.every(
+    (rect, index) =>
+      rect.key === right[index].key &&
+      rect.side === right[index].side &&
+      rect.top === right[index].top &&
+      rect.height === right[index].height
+  );
+
+// Folds, aligns, then measures each fold button's slot, again whenever a pane
+// resizes. Folding runs before `align` so split rows align without the
+// hidden blocks.
+const useFoldLayout = (
+  options: Readonly<{
+    align?: (contents: readonly HTMLElement[]) => void;
+    contents: () => readonly HTMLElement[] | null;
+    contextBlocks: number;
+    expanded: ReadonlySet<string> | null;
+    layoutKey: unknown;
+    onFoldRuns: (runs: readonly FoldRun[]) => void;
+    rowsOf: (contents: readonly HTMLElement[]) => readonly FoldRow[];
+  }>
+) => {
+  const optionsRef = React.useRef(options);
+  const [rects, setRects] = React.useState<readonly FoldRect[]>([]);
+  const { contextBlocks, expanded, layoutKey } = options;
+
+  useIsomorphicLayoutEffect(() => {
+    optionsRef.current = options;
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const contents = optionsRef.current.contents();
+
+    if (!contents) return undefined;
+
+    const layout = () => {
+      const { align, onFoldRuns, rowsOf } = optionsRef.current;
+      const rows = rowsOf(contents);
+      const runs = foldRunsOf(rows, contextBlocks);
+
+      applyFolds(rows, runs, expanded);
+      align?.(contents);
+
+      const next = foldRectsOf(contents, rows, runs, expanded);
+
+      setRects((current) => (sameFoldRects(current, next) ? current : next));
+      onFoldRuns(runs);
+    };
+
+    layout();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => resetBlocks(contents);
+    }
+
+    // Relaying out in the next frame keeps the height change it causes out of
+    // the current observation, which would otherwise report a resize loop.
+    // Blocks are observed too, since one can grow while its root keeps size.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(layout);
+    });
+
+    for (const content of contents) {
+      for (const element of [
+        ...content.querySelectorAll('[data-editor-root]'),
+        ...topLevelBlocksOf(content),
+      ]) {
+        observer.observe(element);
+      }
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      resetBlocks(contents);
+    };
+  }, [contextBlocks, expanded, layoutKey]);
+
+  return rects;
+};
+
+function FoldButtons({
+  onExpand,
+  rects,
+  side,
+}: {
+  onExpand: (key: string) => void;
+  rects: readonly FoldRect[];
+  side: number;
+}) {
+  return rects.flatMap((rect) =>
+    rect.side === side ? (
+      <button
+        key={rect.key}
+        // The split view repeats each fold in both panes; one is enough for
+        // assistive technology.
+        aria-hidden={side > 0 || undefined}
+        className="absolute inset-x-3 flex cursor-pointer items-center justify-center gap-2 rounded-xs border border-dashed bg-muted/50 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        data-diff-fold={rect.key}
+        onClick={() => onExpand(rect.key)}
+        style={{ height: rect.height, top: rect.top }}
+        tabIndex={side > 0 ? -1 : undefined}
+        type="button"
+      >
+        Show {rect.count} unchanged {rect.count === 1 ? 'block' : 'blocks'}
+      </button>
+    ) : (
+      []
+    )
+  );
+}
 
 // Hunks follow `comparison.changes`, each holding the outermost painted
 // elements of that change in each pane, so a hunk highlights on both sides.
@@ -1424,8 +1719,9 @@ const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
   );
 
   return comparison.changes
-    .map(({ id }) =>
-      painted.map((elements) =>
+    .map(({ id }) => ({
+      id,
+      panes: painted.map((elements) =>
         elements.filter((element) => {
           if (element.getAttribute('data-diff-hunk-id') !== id) return false;
 
@@ -1439,9 +1735,9 @@ const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
 
           return true;
         })
-      )
-    )
-    .filter((hunk) => hunk.some((group) => group.length > 0));
+      ),
+    }))
+    .filter(({ panes }) => panes.some((group) => group.length > 0));
 };
 
 const touchesNamedRoot = ({ change, changes }: Comparison) =>
@@ -1515,19 +1811,28 @@ const destroyEditor = (editor: Editor | null | undefined) => {
 };
 
 const emptyPlugins: readonly PluginReference[] = [];
+const noFoldKeys: ReadonlySet<string> = new Set();
 
 function SplitDiffView({
   afterLabel,
   beforeLabel,
   comparison,
+  contextBlocks,
   editor,
+  expanded,
   onContainerRef,
+  onExpand,
+  onFoldRuns,
 }: {
   afterLabel: string;
   beforeLabel: string;
   comparison: Comparison;
+  contextBlocks: number;
   editor: Editor;
+  expanded: ReadonlySet<string> | null;
   onContainerRef: React.RefCallback<HTMLDivElement>;
+  onExpand: (key: string) => void;
+  onFoldRuns: (runs: readonly FoldRun[]) => void;
 }) {
   // The accepted preview is the original document and the proposed preview
   // the modified one, each with its own marks, types, URLs and structure.
@@ -1579,18 +1884,8 @@ function SplitDiffView({
     [onContainerRef]
   );
 
-  useIsomorphicLayoutEffect(() => {
-    const container = containerRef.current;
-    const contents = diffPanes.flatMap(
-      (pane) =>
-        container?.querySelector<HTMLElement>(
-          `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
-        ) ?? []
-    );
-
-    if (contents.length !== diffPanes.length) return undefined;
-
-    const align = () => {
+  const foldRects = useFoldLayout({
+    align: (contents) => {
       const next = alignSplitBlocks(contents, splitLayout);
 
       setSpacerRects((current) =>
@@ -1603,47 +1898,36 @@ function SplitDiffView({
           ? current
           : next
       );
-    };
+    },
+    contents: () => {
+      const contents = diffPanes.flatMap(
+        (pane) =>
+          containerRef.current?.querySelector<HTMLElement>(
+            `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
+          ) ?? []
+      );
 
-    align();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return () => resetSplitBlocks(contents);
-    }
-
-    // Realigning in the next frame keeps the height change it causes out of
-    // the current observation, which would otherwise report a resize loop.
-    // Blocks are observed too, since one can grow while its root keeps size.
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(align);
-    });
-
-    for (const content of contents) {
-      for (const element of [
-        ...content.querySelectorAll('[data-editor-root]'),
-        ...topLevelBlocksOf(content),
-      ]) {
-        observer.observe(element);
-      }
-    }
-
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      resetSplitBlocks(contents);
-    };
-  }, [splitLayout]);
+      return contents.length === diffPanes.length ? contents : null;
+    },
+    contextBlocks,
+    expanded,
+    layoutKey: splitLayout,
+    onFoldRuns,
+    rowsOf: (contents) => splitRowsOf(contents, splitLayout),
+  });
 
   return (
     <div
       ref={setContainer}
-      className={cn('grid grid-cols-2 gap-3', activeHunkClassName)}
+      className={cn(
+        'grid grid-cols-2 gap-3',
+        activeHunkClassName,
+        foldClassName
+      )}
       data-slot="document-diff-split"
       data-split-diff={comparison.id}
     >
-      {diffPanes.map((pane) => {
+      {diffPanes.map((pane, side) => {
         const label = pane === 'before' ? beforeLabel : afterLabel;
 
         return (
@@ -1685,6 +1969,7 @@ function SplitDiffView({
                   []
                 )
               )}
+              <FoldButtons onExpand={onExpand} rects={foldRects} side={side} />
             </div>
           </section>
         );
@@ -1713,7 +1998,14 @@ type DocumentDiffProps = (
     /** Split view label of the original document. */
     beforeLabel?: string;
     className?: string;
+    /** Controlled `Changes only` mode; pair it with `onCollapseUnchangedChange`. */
+    collapseUnchanged?: boolean;
+    /** Unchanged top-level blocks kept visible around each change. Defaults to 1. */
+    contextBlocks?: number;
+    /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
+    defaultCollapseUnchanged?: boolean;
     defaultView?: 'split' | 'unified';
+    onCollapseUnchangedChange?: (collapsed: boolean) => void;
     onSelectionChange?: (
       changeIds: readonly string[],
       comparison: Comparison
@@ -1760,9 +2052,13 @@ export function DocumentDiff({
   before,
   beforeLabel = 'Original',
   className,
+  collapseUnchanged,
   comparison: providedComparison,
+  contextBlocks = 1,
+  defaultCollapseUnchanged = false,
   defaultView = 'unified',
   identity,
+  onCollapseUnchangedChange,
   onSelectionChange,
   onViewChange,
   plugins = emptyPlugins,
@@ -1778,6 +2074,16 @@ export function DocumentDiff({
     if (next === diffView) return;
     if (controlledView === undefined) setUncontrolledView(next);
     onViewChange?.(next);
+  };
+
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = React.useState(
+    defaultCollapseUnchanged
+  );
+  const collapsed = collapseUnchanged ?? uncontrolledCollapsed;
+
+  const changeCollapsed = (next: boolean) => {
+    if (collapseUnchanged === undefined) setUncontrolledCollapsed(next);
+    onCollapseUnchangedChange?.(next);
   };
 
   const [stablePlugins, setStablePlugins] = React.useState(plugins);
@@ -2041,6 +2347,8 @@ export function DocumentDiff({
   const [hunks, setHunks] = React.useState<Readonly<{
     active: number;
     count: number;
+    /** Change id of each split hunk; inline hunks carry none. */
+    ids: ReadonlyArray<string | null>;
     importedIds: ReadonlySet<string>;
   }> | null>(null);
 
@@ -2053,12 +2361,17 @@ export function DocumentDiff({
         ? container
         : null;
 
-      hunksRef.current =
+      const collected =
         container && importedIds && comparison
           ? split
             ? collectSplitHunks(split, comparison)
-            : collectInlineHunks(container, importedIds).map((group) => [group])
+            : collectInlineHunks(container, importedIds).map((group) => ({
+                id: null,
+                panes: [group],
+              }))
           : [];
+
+      hunksRef.current = collected.map(({ panes }) => panes);
 
       if (container && importedIds) {
         const count = hunksRef.current.length;
@@ -2071,6 +2384,7 @@ export function DocumentDiff({
                     ? current.active
                     : 0,
                 count,
+                ids: collected.map(({ id }) => id),
                 importedIds,
               }
             : null
@@ -2094,15 +2408,89 @@ export function DocumentDiff({
     });
   }, [hunks]);
 
-  const navigateHunk = (direction: -1 | 1) => {
+  const activateHunk = (active: number) => {
     if (!hunks) return;
-    const active = (hunks.active + direction + hunks.count) % hunks.count;
-
     setHunks({ ...hunks, active });
     for (const group of hunksRef.current[active] ?? []) {
       scrollToElement(group[0]);
     }
   };
+
+  const navigateHunk = (direction: -1 | 1) => {
+    if (!hunks) return;
+    activateHunk((hunks.active + direction + hunks.count) % hunks.count);
+  };
+
+  // Split hunks carry their change id. Inline hunks split a change into one
+  // stop per replaced run, so a change maps to its index, clamped.
+  const [pickedChange, setPickedChange] = React.useState<Readonly<{
+    hunk: number;
+    id: string;
+  }> | null>(null);
+  const changeIdOfHunk = (index: number) =>
+    hunks?.ids[index] ??
+    comparison?.changes[Math.min(index, comparison.changes.length - 1)]?.id ??
+    null;
+  const activeChangeId = hunks
+    ? pickedChange?.hunk === hunks.active
+      ? pickedChange.id
+      : changeIdOfHunk(hunks.active)
+    : null;
+
+  const selectChange = (changeId: string) => {
+    if (!hunks || !comparison) return;
+
+    const index = isSplit
+      ? hunks.ids.indexOf(changeId)
+      : Math.min(
+          comparison.changes.findIndex(({ id }) => id === changeId),
+          hunks.count - 1
+        );
+
+    if (index < 0) return;
+    setPickedChange({ hunk: index, id: changeId });
+    activateHunk(index);
+  };
+
+  const foldScope = `${comparison?.id ?? ''}:${diffView}:${collapsed}`;
+  const [expandedDraft, setExpandedDraft] = React.useState<
+    Readonly<{ keys: ReadonlySet<string>; scope: string }>
+  >(() => ({ keys: noFoldKeys, scope: foldScope }));
+  const expandedKeys =
+    expandedDraft.scope === foldScope ? expandedDraft.keys : noFoldKeys;
+  const expanded = collapsed ? expandedKeys : null;
+  const [foldRuns, setFoldRuns] = React.useState<readonly FoldRun[]>([]);
+  const reportFoldRuns = React.useCallback((runs: readonly FoldRun[]) => {
+    setFoldRuns((current) =>
+      current.length === runs.length &&
+      current.every(({ key }, index) => key === runs[index].key)
+        ? current
+        : runs
+    );
+  }, []);
+  const expandFold = (key: string) => {
+    setExpandedDraft({
+      keys: new Set([...expandedKeys, key]),
+      scope: foldScope,
+    });
+  };
+  const context = Math.max(0, Math.floor(contextBlocks));
+  const unifiedRef = React.useRef<HTMLDivElement | null>(null);
+  const setUnifiedContainer = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      unifiedRef.current = node;
+      hunkContainerRef(node);
+    },
+    [hunkContainerRef]
+  );
+  const unifiedFoldRects = useFoldLayout({
+    contents: () => (unifiedRef.current ? [unifiedRef.current] : null),
+    contextBlocks: context,
+    expanded,
+    layoutKey: isSplit ? null : (committedEditor ?? null),
+    onFoldRuns: reportFoldRuns,
+    rowsOf: unifiedRowsOf,
+  });
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const keyStateRef = React.useRef({ hunks, navigateHunk });
@@ -2189,6 +2577,21 @@ export function DocumentDiff({
                 </Button>
               ))}
             </div>
+            {comparison &&
+              comparison.changes.length > 0 &&
+              foldRuns.length > 0 && (
+                <Button
+                  aria-pressed={collapsed}
+                  data-slot="document-diff-collapse-toggle"
+                  data-state={collapsed ? 'on' : 'off'}
+                  onClick={() => changeCollapsed(!collapsed)}
+                  size="xs"
+                  type="button"
+                  variant={collapsed ? 'secondary' : 'outline'}
+                >
+                  Changes only
+                </Button>
+              )}
             {hunks && (
               <div className="flex items-center gap-1">
                 <Button
@@ -2225,14 +2628,18 @@ export function DocumentDiff({
           afterLabel={afterLabel}
           beforeLabel={beforeLabel}
           comparison={comparison}
+          contextBlocks={context}
           editor={committedEditor}
+          expanded={expanded}
           onContainerRef={hunkContainerRef}
+          onExpand={expandFold}
+          onFoldRuns={reportFoldRuns}
         />
       ) : comparison && committedEditor ? (
         <div
           key="unified"
-          ref={hunkContainerRef}
-          className={activeHunkClassName}
+          ref={setUnifiedContainer}
+          className={cn('relative', activeHunkClassName, foldClassName)}
           data-inline-diff={comparison.id}
         >
           <EditorRoot
@@ -2248,6 +2655,11 @@ export function DocumentDiff({
               )}
             />
           </EditorRoot>
+          <FoldButtons
+            onExpand={expandFold}
+            rects={unifiedFoldRects}
+            side={0}
+          />
         </div>
       ) : comparison ? (
         <Diff
@@ -2268,7 +2680,9 @@ export function DocumentDiff({
           </summary>
           <div className="border-t p-3">
             <Diff
+              activeChangeId={activeChangeId}
               comparison={comparison}
+              onSelectChange={selectChange}
               onSelectionChange={handleSelectionChange}
             />
           </div>

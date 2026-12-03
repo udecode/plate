@@ -1,6 +1,46 @@
 {
   "schemaVersion": 1,
   "components": {
+    "diff": [
+      "2026-12-03-diff-merge-workspace",
+      "2026-12-01-suggestion-review-bar",
+      "2026-11-30-diff-block-styles-and-move-preview",
+      "2026-11-30-diff-direct-restore",
+      "2026-11-30-diff-document-diff-and-cleanup",
+      "2026-11-30-diff-project-pending-authored",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-11-28-diff-two-way-only",
+      "2026-11-28-inline-diff-links",
+      "2026-11-28-version-history-inline-diff",
+      "2026-11-27-diff-and-cursor-colors",
+      "2026-11-23-fix-diff-paragraph-text",
+      "2026-11-20-fix-reduced-motion-scroll",
+      "2026-11-17-cn-package",
+      "2026-09-15-structural-diff"
+    ],
+    "merge-view": [
+      "2026-12-03-diff-merge-workspace",
+      "2026-11-30-merge-view-and-demo"
+    ],
+    "version-history-demo": [
+      "2026-12-03-diff-merge-workspace",
+      "2026-11-30-diff-direct-restore",
+      "2026-11-30-diff-document-diff-and-cleanup",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-11-30-sync-ui-parity",
+      "2026-11-28-diff-two-way-only",
+      "2026-11-28-version-history-inline-diff",
+      "2026-11-27-diff-and-cursor-colors",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-10-13-suggestions-review-tree",
+      "2026-10-07-editor-user",
+      "2026-09-15-structural-diff",
+      "2026-08-31-inline-component-props",
+      "2026-08-20-format-version-history-values",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-12-canonical-node-props",
+      "2025-11-20-biome-ultracite"
+    ],
     "import-toolbar-button": [
       "2026-12-03-import-popover-and-dropzone",
       "2026-12-02-docx-review-demo",
@@ -1111,22 +1151,6 @@
       "2026-12-01-suggestion-review-bar",
       "2026-12-01-ui-menu-parity-print-and-deps"
     ],
-    "diff": [
-      "2026-12-01-suggestion-review-bar",
-      "2026-11-30-diff-block-styles-and-move-preview",
-      "2026-11-30-diff-direct-restore",
-      "2026-11-30-diff-document-diff-and-cleanup",
-      "2026-11-30-diff-project-pending-authored",
-      "2026-11-30-diff-split-view-and-suggestion-cards",
-      "2026-11-28-diff-two-way-only",
-      "2026-11-28-inline-diff-links",
-      "2026-11-28-version-history-inline-diff",
-      "2026-11-27-diff-and-cursor-colors",
-      "2026-11-23-fix-diff-paragraph-text",
-      "2026-11-20-fix-reduced-motion-scroll",
-      "2026-11-17-cn-package",
-      "2026-09-15-structural-diff"
-    ],
     "suggestion-demo": [
       "2026-12-01-suggestion-review-bar",
       "2026-11-30-diff-split-view-and-suggestion-cards",
@@ -1793,24 +1817,6 @@
       "2026-11-30-fix-export-toolbar-button",
       "2026-11-07-docx-fewer-install-dependencies"
     ],
-    "version-history-demo": [
-      "2026-11-30-diff-direct-restore",
-      "2026-11-30-diff-document-diff-and-cleanup",
-      "2026-11-30-diff-split-view-and-suggestion-cards",
-      "2026-11-30-sync-ui-parity",
-      "2026-11-28-diff-two-way-only",
-      "2026-11-28-version-history-inline-diff",
-      "2026-11-27-diff-and-cursor-colors",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-10-13-suggestions-review-tree",
-      "2026-10-07-editor-user",
-      "2026-09-15-structural-diff",
-      "2026-08-31-inline-component-props",
-      "2026-08-20-format-version-history-values",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-12-canonical-node-props",
-      "2025-11-20-biome-ultracite"
-    ],
     "emoji-picker": [
       "2026-11-30-emoji-ergonomics",
       "2026-11-19-rtl-editor-ui",
@@ -1976,7 +1982,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],
-    "merge-view": ["2026-11-30-merge-view-and-demo"],
     "merge-demo": ["2026-11-30-merge-view-and-demo"],
     "prompt-editor-demo": [
       "2026-11-30-prompt-editor-codec-and-ergonomics",

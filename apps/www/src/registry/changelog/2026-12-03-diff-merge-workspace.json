@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-diff-merge-workspace",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-diff-merge-workspace.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add unchanged-section collapsing, card-to-hunk sync, and live merge preview conflict highlights",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "merge-view",
+      "files": ["apps/www/src/registry/components/editor/merge-view.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "version-history-demo",
+      "files": ["apps/www/src/registry/examples/version-history-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-diff-unchanged-section-collapsing-card-ea51647a",
+      "kind": "behavior",
+      "summary": "Add unchanged-section collapsing, card-to-hunk sync, and live merge preview conflict highlights",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff", "merge-view", "version-history-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-diff-merge-workspace",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

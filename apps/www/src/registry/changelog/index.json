@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-diff-merge-workspace",
+      "href": "/registry/changelog/2026-12-03-diff-merge-workspace.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add unchanged-section collapsing, card-to-hunk sync, and live merge preview conflict highlights",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["diff", "merge-view", "version-history-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

@@ -1251,9 +1251,21 @@
             "type": "Comparison"
           },
           {
+            "name": "activeChangeId",
+            "required": false,
+            "type": "string | null",
+            "description": "Highlighted group; pair it with `onSelectChange` to follow another view."
+          },
+          {
             "name": "className",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "onSelectChange",
+            "required": false,
+            "type": "(changeId: string) => void",
+            "description": "Called when the user activates a group by clicking or stepping."
           },
           {
             "name": "onSelectionChange",
@@ -1292,6 +1304,7 @@
             "name": "data-slot",
             "values": [
               "document-diff",
+              "document-diff-collapse-toggle",
               "document-diff-view-toggle"
             ]
           },
@@ -1301,7 +1314,7 @@
         ],
         "description": "Compares two documents (or renders a pre-computed `Comparison`) inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly, and pending authored suggestions on `before` and `after` are projected to their accepted state before diffing. The split view shows the original and modified documents side by side as the preview editor's accepted and proposed previews, each painting its side of every change, with paired top-level blocks aligned.",
         "extends": [
-          "Readonly<{ /** Split view label of the modified document. */ afterLabel?: string; /** Split view label of the original document. */ beforeLabel?: string; className?: string; defaultView?: 'split' | 'unified'; onSelectionChange?: ( changeIds: readonly string[], comparison: Comparison ) => void; onViewChange?: (view: 'split' | 'unified') => void; /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */ plugins?: readonly PluginReference[]; schema?: CreateEditorOptions['schema']; showInspector?: boolean; userId?: string; /** Controlled view mode; pair it with `onViewChange`. */ view?: 'split' | 'unified'; }>"
+          "Readonly<{ /** Split view label of the modified document. */ afterLabel?: string; /** Split view label of the original document. */ beforeLabel?: string; className?: string; /** Controlled `Changes only` mode; pair it with `onCollapseUnchangedChange`. */ collapseUnchanged?: boolean; /** Unchanged top-level blocks kept visible around each change. Defaults to 1. */ contextBlocks?: number; /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */ defaultCollapseUnchanged?: boolean; defaultView?: 'split' | 'unified'; onCollapseUnchangedChange?: (collapsed: boolean) => void; onSelectionChange?: ( changeIds: readonly string[], comparison: Comparison ) => void; onViewChange?: (view: 'split' | 'unified') => void; /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */ plugins?: readonly PluginReference[]; schema?: CreateEditorOptions['schema']; showInspector?: boolean; userId?: string; /** Controlled view mode; pair it with `onViewChange`. */ view?: 'split' | 'unified'; }>"
         ]
       }
     ],
@@ -2547,6 +2560,9 @@
         "props": [],
         "source": "apps/www/src/registry/components/editor/merge-view.tsx",
         "dataAttributes": [
+          {
+            "name": "data-active"
+          },
           {
             "name": "data-conflict-id"
           },
