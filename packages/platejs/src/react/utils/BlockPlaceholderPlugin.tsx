@@ -51,22 +51,6 @@ type BlockPlaceholderTarget = Readonly<{
   placeholder: string;
 }>;
 
-const isElementStateEmpty = (editor: Editor, element: Element) =>
-  !NodeApi.hasProps(element, {
-    ignore: (key) => {
-      if (key === 'type') return true;
-      if (typeof element.type !== 'string') return false;
-
-      return (
-        editor.read.schema.property({
-          key,
-          placement: 'element',
-          type: element.type,
-        })?.role === 'metadata'
-      );
-    },
-  });
-
 const hasSingleEmptyTextLeaf = (node: Descendant): boolean => {
   let current: Descendant | undefined = node;
 
@@ -81,7 +65,6 @@ const hasSingleEmptyTextLeaf = (node: Descendant): boolean => {
 };
 
 const getBlockPlaceholderTarget = (
-  editor: Editor,
   queryEditor: Editor,
   viewEditor: PliteReactEditor,
   state: Readonly<BlockPlaceholderPluginState>,
@@ -114,17 +97,14 @@ const getBlockPlaceholderTarget = (
     return null;
   }
 
-  const children = viewEditor.read.children();
-  const firstNode = children[0];
+  if (view.hasEditorPlaceholder) {
+    const children = viewEditor.read.children();
+    const firstNode = children[0];
 
-  if (!firstNode) return null;
-
-  if (children.length === 1) {
-    if (view.hasEditorPlaceholder) {
-      if (hasSingleEmptyTextLeaf(firstNode)) return null;
-    } else if (
-      viewEditor.read.nodes.isEmpty(firstNode) &&
-      isElementStateEmpty(editor, firstNode)
+    if (
+      children.length === 1 &&
+      firstNode &&
+      hasSingleEmptyTextLeaf(firstNode)
     ) {
       return null;
     }
@@ -178,13 +158,7 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
       const target = useEditorSelector(
         viewEditor,
         () =>
-          getBlockPlaceholderTarget(
-            editor,
-            queryEditor,
-            viewEditor,
-            pluginState,
-            view
-          ),
+          getBlockPlaceholderTarget(queryEditor, viewEditor, pluginState, view),
         { dependsOn: ['document', 'selection', 'state'] }
       );
 

@@ -6,7 +6,7 @@ docs:
     title: Demo
 ---
 
-Block Placeholder publishes a transient `placeholder` attribute on the active empty block. It is view-local UI state, not stored document content. Use the editor-level `placeholder` prop on `EditorContent` for the globally empty editor state.
+Block Placeholder publishes a transient `placeholder` attribute on the active empty block. It is view-local UI state, not stored document content. Use the editor-level `placeholder` prop on `EditorContent` when you also want a placeholder while the editor is unfocused.
 
 <ComponentPreview name="block-placeholder-demo" caption="Click into the empty block and type #, >, or [] to see contextual placeholders disappear as you type." />
 
@@ -64,7 +64,7 @@ BlockPlaceholderPlugin.configure({
 | `BlockPlaceholderPlugin` | `platejs/react` | Tracks the active empty block per mounted view and publishes transient rendered attributes. |
 | `BlockPlaceholderKit` | Registry | Configures contextual placeholder copy and pseudo-element styling. |
 | `block-placeholder-demo` | Registry example | Shows contextual placeholders on empty blocks inside a live editor. |
-| `EditorContent` `placeholder` prop | `platejs/react` | Covers the globally empty editor state. |
+| `EditorContent` `placeholder` prop | `platejs/react` | Covers the globally empty editor state, including when unfocused. |
 
 The active target belongs to each mounted editor view and never enters plugin state or document data.
 
@@ -143,10 +143,8 @@ The plugin shows a placeholder only when every gate passes.
 | Focus | Editor is focused and has a selection. |
 | Selection | Selection is collapsed. |
 | Active block | `editor.read.nodes.block()` returns an empty block. |
-| Whole editor | When `EditorContent` has a `placeholder`, single-block empty editors (including single empty containers such as a blockquote or callout) show only the editor placeholder. Without an editor `placeholder`, a pristine single empty default block stays hidden while empty blocks with structural properties (such as a heading or list item) or nested containers qualify. |
+| Whole editor | When `EditorContent` has a `placeholder`, single-block empty editors (including single empty containers such as a blockquote or callout) show only the editor placeholder. Without an editor `placeholder`, any focused active empty block qualifies, including the sole empty block of an empty editor. |
 | Resolver | `placeholder` resolves to a non-empty string. |
-
-The pristine-block check treats `type` and compiled element properties declared with `role: "metadata"` as empty-state metadata.
 
 ## Styling
 
