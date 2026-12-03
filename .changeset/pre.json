@@ -539,6 +539,7 @@
     "plitejs-sync-refusal",
     "plitejs-sync-room-spares-ids",
     "plitejs-sync-server-run",
+    "plitejs-sync-welcome-presence",
     "plitejs-table-one-pending-change",
     "plitejs-taken-back-spare",
     "plitejs-time-based-drag-autoscroll",

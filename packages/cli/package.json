@@ -1,6 +1,6 @@
 {
   "name": "@platejs/cli",
-  "version": "54.0.0-beta.18",
+  "version": "54.0.0-beta.19",
   "description": "Generate exact Plate editor schema contracts, migrations, and codemods.",
   "keywords": [
     "codegen",
@@ -59,7 +59,7 @@
     "platejs": "workspace:^"
   },
   "peerDependencies": {
-    "platejs": ">=54.0.0-beta.18"
+    "platejs": ">=54.0.0-beta.19"
   },
   "peerDependenciesMeta": {
     "platejs": {
