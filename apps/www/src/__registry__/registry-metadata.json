@@ -1,5 +1,5 @@
 {
-  "generation": "a775594183a9ebd229bc53d0323e4bc565021a78747ed33a8b4a75ffec7bc84a",
+  "generation": "29485f46c8db22a501c3b0a7a10bbe79386c1572163fb513c026744833f19e6f",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9916,6 +9916,14 @@
           "files": [
             {
               "path": "examples/field-submit-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/field-submit-value.ts",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/field-submit-value.ts",
               "type": "registry:example"
             }
           ],
@@ -21146,6 +21154,14 @@
           "files": [
             {
               "path": "examples/field-submit-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/field-submit-value.ts",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/field-submit-value.ts",
               "type": "registry:example"
             }
           ],

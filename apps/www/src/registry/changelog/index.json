@@ -214,6 +214,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-field-submit-demo",
+      "href": "/registry/changelog/2026-12-03-polish-field-submit-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Frame the lease submission demo with a segmented role switcher, primary sample prefill trigger, and docked summary and print preview",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["field-submit-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-ink-gestures-demo",
       "href": "/registry/changelog/2026-12-03-polish-ink-gestures-demo.json",
       "status": "draft",

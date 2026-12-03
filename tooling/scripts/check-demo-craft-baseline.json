@@ -2,7 +2,6 @@
   "demo-harness-control": {},
   "demo-size": {
     "apps/www/src/registry/examples/context-chips-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/field-submit-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/markdown-streaming-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/pagination-demo.tsx": ["loc>300"],
@@ -12,9 +11,6 @@
   "demo-visible-json": {
     "apps/www/src/registry/examples/document-migration-demo.tsx": [
       "JSON.stringify(editor.read.persisted({ selection: true }))"
-    ],
-    "apps/www/src/registry/examples/field-submit-demo.tsx": [
-      "const json = (value: unknown) => JSON.stringify(value, sortedKeys);"
     ],
     "apps/www/src/registry/examples/ink-demo.tsx": ["JSON.stringify({"],
     "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [

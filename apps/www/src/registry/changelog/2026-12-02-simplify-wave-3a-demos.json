@@ -35,7 +35,11 @@
     },
     {
       "name": "field-submit-demo",
-      "files": ["apps/www/src/registry/examples/field-submit-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/field-submit-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

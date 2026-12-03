@@ -1541,6 +1541,14 @@ export const demoExamples: Registry['items'] = (
         "Prefill sample data, validate each role's required and conditional fields with human inline errors, and review a grouped summary or print preview.",
       files: [
         { path: 'examples/field-submit-demo.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/field-submit-value.ts',
+          type: 'registry:example',
+        },
+        {
+          path: 'examples/values/cn/field-submit-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [{ route: '/docs/field', title: 'Field' }],
