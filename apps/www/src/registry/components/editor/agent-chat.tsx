@@ -29,6 +29,7 @@ import {
   NodeApi,
   RangeApi,
   SelectionApi,
+  TextApi,
 } from 'platejs';
 import type { EditorAgent, EditorAgentAccess } from 'platejs/ai';
 import {
@@ -320,18 +321,62 @@ function AgentMarkdown({
 
     return final.slice.content;
   }, [markdownApi, source, stream, streaming]);
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
+  const lastEntry =
+    streaming && fragment
+      ? NodeApi.last({ children: fragment, type: '' }, [])
+      : null;
+  const lastNode = lastEntry?.[0] ?? null;
+  const lastPathKey =
+    lastEntry && TextApi.isText(lastNode) && lastNode.text.length > 0
+      ? lastEntry[1].join(',')
+      : null;
 
-  if (!fragment) {
-    return <p className="whitespace-pre-wrap">{markdown}</p>;
-  }
+  // Marks the model-last text node while streaming, so the caret costs no
+  // extra DOM node and a finished reply keeps no marker.
+  React.useLayoutEffect(() => {
+    if (!lastPathKey) return undefined;
+
+    const candidate = wrapperRef.current?.querySelector<HTMLElement>(
+      `[data-editor-node="text"][data-editor-path="${lastPathKey}"]`
+    );
+    const target =
+      candidate && !candidate.closest('[data-editor-spacer]')
+        ? candidate
+        : null;
+
+    target?.setAttribute('data-editor-streaming-end', '');
+
+    return () => target?.removeAttribute('data-editor-streaming-end');
+  }, [fragment, lastPathKey]);
+
+  const endWithoutText = streaming && lastPathKey === null;
 
   return (
-    <EditorStatic
-      className="text-sm [&_[data-slot=editor-content]]:p-0"
-      editor={editor}
-      fragment={fragment}
-      variant="none"
-    />
+    <div ref={wrapperRef} data-slot="agent-markdown">
+      {fragment ? (
+        <EditorStatic
+          className={cn(
+            'text-sm [&_[data-slot=editor-content]]:p-0',
+            streaming &&
+              '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-2 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-primary [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+          )}
+          editor={editor}
+          fragment={fragment}
+          variant="none"
+        />
+      ) : (
+        <p className="whitespace-pre-wrap">{markdown}</p>
+      )}
+      {/* Stays mounted so the preview's `:last-child` styles never shift. */}
+      <span
+        data-editor-streaming-end={endWithoutText ? '' : undefined}
+        className={cn(
+          'size-2 animate-pulse rounded-full bg-primary align-middle',
+          endWithoutText ? 'inline-block' : 'hidden'
+        )}
+      />
+    </div>
   );
 }
 

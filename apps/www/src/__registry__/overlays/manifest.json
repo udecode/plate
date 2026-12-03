@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "679f41a282d253a1566b2fb09ceb508efb4af8b8abfb7062c806ef11c073652f",
+  "generation": "9bd030484f6494d5db435f576b628b2fa44ae07d27fc916ce5a2e38d3f206236",
   "itemCount": 269,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -256,12 +256,12 @@
     "overlays/radix-vega/link.json": "5cea9ebac2e15c971e19858c8f6b8f0b74a9f83ab44070492869ebfe53a2ee7d",
     "overlays/radix-vega/registry.json": "bf0cb42a526c847408a50e2e7284d7445206d28499ca8cfefd68825b428ade4d",
     "overlays/radix-vega/toolbar.json": "b66c5aba433884bd049e30cb8df73eb7ff8c2f678cffa5b778a459181d2d21a9",
-    "r/agent-chat.json": "1e77770ba1b078624c380a9e29534d6c273b31ecc12dd9174daf151b7c99f700",
+    "r/agent-chat.json": "b763daf2b508df155b6de63e08aea2389bcb3830522448eb060125060b308548",
     "r/agent-trace-drawer.json": "22517ccbfecc95a6633b588853497b4b4899363c5f786755b36fbfc31dfe3476",
     "r/ai-api.json": "41a4a83b6387201b7b588c974cee461fa6713aea1173be962fe33e27f0da4bfd",
     "r/ai-caret.json": "da83757574517bb3ba1ddeb1c611e1c223f6d2693a2f097526efeb5f3e946922",
     "r/ai-config.json": "6eaa9a8ca48cacb25d85938b66cf891af184ad3e03c63451a222c6f7454e8065",
-    "r/ai-menu.json": "132530a4188a5c8ea36c4e41af7536133fd73fef2ab0e6c866f1f40179b7c3ff",
+    "r/ai-menu.json": "4906569081ce0be1bfcb4f0b86fd1d50dc019099525d1eb53ebc5354d96ea571",
     "r/ai-toolbar-button.json": "6b4c849f3e9adb938aa6119ea0e289fbb267c69d69ffe3699239f8f885462681",
     "r/ai.json": "7222f0ebac518604ee24f0a2790e7b065e68a517cd778e9da6b7794c61db32b6",
     "r/align-toolbar-button.json": "7acb75fd2380f3849ea138d04583a43508a07689c7709117a75390c9cf810269",
@@ -413,7 +413,7 @@
     "r/lock-static.json": "56e58a1e641d860459e182de1c16a33516ad76f85583702bfa979a4f1d2b08fe",
     "r/lock.json": "1db1aa6037c175bb94e173ae1a02a8b08c8987690c018d82f17b914789c6a400",
     "r/mark-toolbar-button.json": "760ba3302bc11066f9d789990e486e10ff34c7cd96c91831ceedd52645624c96",
-    "r/markdown-streaming-demo.json": "4e19cfec46c3e60435232d8063f85fd4386f80ec3c082ae427ca2340529f2aef",
+    "r/markdown-streaming-demo.json": "3a0614b9f27befbd74606bc244f4aba4ece41e72d23bbd3e55f96a8ba03ad1d3",
     "r/markdown-to-editor-demo.json": "908b0a74bda6a08d66d6cde1f4a6ad47f556fa65b7e9cd51a01767431ff76170",
     "r/markdown.json": "2587f2f0e49f7ac3524cf6148f6996664b15b48bcf1ae0354fe9e0ac96812932",
     "r/marker.json": "efdc3d2fe80d66b70412f15edf89a9974b2843c2d07e515f5c6d294480a53d17",

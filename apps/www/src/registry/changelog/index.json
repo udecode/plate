@@ -632,6 +632,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-streaming-scroll-and-caret",
+      "href": "/registry/changelog/2026-12-03-streaming-scroll-and-caret.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Yield streaming auto-scroll on user scroll-up and add live streaming carets",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ai-menu", "agent-chat", "markdown-streaming-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-suggestions-review-craft",
       "href": "/registry/changelog/2026-12-03-suggestions-review-craft.json",
       "status": "draft",

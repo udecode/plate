@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-streaming-scroll-and-caret",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-streaming-scroll-and-caret.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Yield streaming auto-scroll on user scroll-up and add live streaming carets",
+  "targets": [
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "markdown-streaming-demo",
+      "files": [
+        "apps/www/src/registry/examples/markdown-streaming-demo.tsx",
+        "apps/www/src/registry/examples/markdown-streaming-inspector.tsx",
+        "apps/www/src/registry/examples/values/markdown-streaming-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-ai-menu-yield-streaming-auto-scroll-f258ea25",
+      "kind": "fix",
+      "summary": "Yield streaming auto-scroll on user scroll-up and add live streaming carets",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "agent-chat", "markdown-streaming-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-streaming-scroll-and-caret",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

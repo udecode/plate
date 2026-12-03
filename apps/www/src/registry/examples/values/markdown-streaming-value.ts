@@ -11,7 +11,14 @@ import type {
   MarkdownStream,
   MarkdownStreamSnapshot,
 } from 'platejs/markdown';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 // Model-like tokens: short word pieces, numbers and single symbols, each with
 // its trailing whitespace, so tags such as <columnGroup> arrive in pieces.
@@ -428,6 +435,193 @@ export function useMarkdownStreamPlayer({
       } else {
         void run(status === 'idle' && position < chunks.length ? position : 0);
       }
+    },
+  };
+}
+
+// How far from the bottom the reader may sit and still count as following.
+const FOLLOW_SLACK = 40;
+
+const distanceToBottom = (scroller: HTMLElement) =>
+  scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+// The editable preview scrolls its editor or container and the static one its
+// root, so the scroller is the nearest scrollable box around the editor root.
+const findScroller = (output: HTMLElement) => {
+  let fallback: HTMLElement | null = null;
+
+  for (
+    let element = output.querySelector<HTMLElement>('[data-editor="true"]');
+    element && element !== output;
+    element = element.parentElement
+  ) {
+    const { overflowY } = getComputedStyle(element);
+
+    if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
+    if (element.scrollHeight > element.clientHeight) return element;
+    fallback ??= element;
+  }
+
+  return fallback;
+};
+
+// Live text runs may share one host without a per-text path, so the last
+// non-empty text is found from the last block backward instead of by path.
+const findLastText = (root: Element) => {
+  for (
+    let block = root.lastElementChild;
+    block;
+    block = block.previousElementSibling
+  ) {
+    const texts = block.querySelectorAll('[data-editor-node="text"]');
+
+    for (let index = texts.length - 1; index >= 0; index--) {
+      const text = texts[index];
+
+      if (
+        !text.closest('[data-editor-spacer]') &&
+        text.textContent?.replaceAll(/[\u200B\uFEFF]/g, '')
+      ) {
+        return text;
+      }
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Keeps a streaming preview at its end until the reader scrolls away, and
+ * marks its last text with `data-editor-streaming-end` only while streaming.
+ * `away` says the reader sits above the end, and `scrollToEnd` re-pins.
+ */
+export function useStreamFollow(status: StreamStatus) {
+  const outputRef = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  // Our own writes fire scroll events too; `writtenTop` tells them apart.
+  const follow = useRef<{
+    pinned: boolean;
+    scroller: HTMLElement | null;
+    writtenTop: number;
+  }>({ pinned: true, scroller: null, writtenTop: 0 });
+  const previousStatus = useRef(status);
+  const streaming = status === 'streaming';
+
+  // A layout effect, so the marker is gone before a finished preview paints.
+  useLayoutEffect(() => {
+    const output = outputRef.current;
+    const state = follow.current;
+    if (!output) return undefined;
+
+    let marked: Element | null = null;
+    const resolve = () => {
+      const scroller = findScroller(output);
+
+      if (scroller !== state.scroller) {
+        state.scroller = scroller;
+        state.writtenTop = scroller?.scrollTop ?? 0;
+      }
+
+      return scroller;
+    };
+    const sync = () => {
+      const scroller = resolve();
+
+      if (streaming) {
+        const root = output.querySelector('[data-editor="true"]');
+        const last = root ? findLastText(root) : null;
+
+        if (last !== marked) {
+          marked?.removeAttribute('data-editor-streaming-end');
+        }
+        last?.setAttribute('data-editor-streaming-end', '');
+        marked = last;
+      }
+      if (!scroller) return;
+      if (streaming && state.pinned) {
+        // A reader scroll whose event has not arrived yet still wins.
+        if (
+          scroller.scrollTop !== state.writtenTop &&
+          distanceToBottom(scroller) > FOLLOW_SLACK
+        ) {
+          state.pinned = false;
+        } else {
+          scroller.scrollTop = scroller.scrollHeight;
+          state.writtenTop = scroller.scrollTop;
+        }
+      }
+      setAway(distanceToBottom(scroller) > FOLLOW_SLACK);
+    };
+    const repin = () => {
+      const scroller = resolve();
+      if (!scroller) return;
+
+      state.pinned = distanceToBottom(scroller) <= FOLLOW_SLACK;
+      setAway(!state.pinned);
+    };
+    const onScroll = (event: Event) => {
+      const scroller = resolve();
+
+      if (
+        scroller &&
+        event.target === scroller &&
+        scroller.scrollTop !== state.writtenTop
+      ) {
+        repin();
+      }
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) state.pinned = false;
+    };
+    const onTouchMove = () => {
+      state.pinned = false;
+    };
+    // Resuming a pause keeps the reader where they scrolled to.
+    if (streaming && previousStatus.current !== 'paused') {
+      state.pinned = true;
+      state.writtenTop = resolve()?.scrollTop ?? 0;
+    }
+    previousStatus.current = status;
+
+    const observer = new MutationObserver(sync);
+
+    observer.observe(output, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    sync();
+    // Scroll events do not bubble, so the output listens in the capture phase.
+    output.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    });
+    output.addEventListener('wheel', onWheel, { passive: true });
+    output.addEventListener('touchmove', onTouchMove, { passive: true });
+    output.addEventListener('touchend', repin, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      marked?.removeAttribute('data-editor-streaming-end');
+      output.removeEventListener('scroll', onScroll, { capture: true });
+      output.removeEventListener('wheel', onWheel);
+      output.removeEventListener('touchmove', onTouchMove);
+      output.removeEventListener('touchend', repin);
+    };
+  }, [status, streaming]);
+
+  return {
+    away,
+    outputRef,
+    scrollToEnd: () => {
+      const state = follow.current;
+      const { scroller } = state;
+      if (!scroller) return;
+
+      scroller.scrollTop = scroller.scrollHeight;
+      state.writtenTop = scroller.scrollTop;
+      state.pinned = true;
+      setAway(false);
     },
   };
 }

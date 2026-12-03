@@ -62,18 +62,95 @@ import {
 
 import { EditorStatic } from './editor-static';
 
-const scrollAIPreviewEnd = (editor: Editor, draft: HTMLElement | null) => {
-  const scrollElement = editor.api.dom.scroll();
-  const target = draft?.querySelector<HTMLElement>('[data-editor-ai-end]');
-  if (!scrollElement || !target) return;
+// How far the draft end sits below the center of the scroll viewport.
+const aiPreviewEndOffset = (scrollElement: HTMLElement, draft: HTMLElement) => {
+  const target = draft.querySelector<HTMLElement>('[data-editor-ai-end]');
+  if (!target) return null;
 
   const scrollBounds = scrollElement.getBoundingClientRect();
   const targetBounds = target.getBoundingClientRect();
 
-  scrollElement.scrollTop +=
+  return (
     targetBounds.top +
     targetBounds.height / 2 -
-    (scrollBounds.top + scrollBounds.height / 2);
+    (scrollBounds.top + scrollBounds.height / 2)
+  );
+};
+
+/**
+ * Keeps the streaming draft end centered until the reader scrolls away, and
+ * resumes once they scroll back within 64px of it. Returns the cleanup.
+ */
+const followAIPreviewEnd = (editor: Editor, draft: HTMLElement) => {
+  const scrollElement = editor.api.dom.scroll();
+  const Observer = draft.ownerDocument.defaultView?.ResizeObserver;
+  if (!scrollElement || !Observer) return undefined;
+
+  let pinned = true;
+  // Our own writes fire scroll events too; this tells them apart.
+  let writtenTop = scrollElement.scrollTop;
+  const nearEnd = () => {
+    const offset = aiPreviewEndOffset(scrollElement, draft);
+    const atMax =
+      scrollElement.scrollHeight -
+        scrollElement.scrollTop -
+        scrollElement.clientHeight <=
+      1;
+    const atMin = scrollElement.scrollTop <= 1;
+
+    return (
+      offset === null ||
+      Math.abs(offset) <= 64 ||
+      (atMax && offset > 0) ||
+      (atMin && offset < 0)
+    );
+  };
+  // Scrolling up or touching the list hands control to the reader; the scroll
+  // or touch end that follows re-pins it near the end.
+  const onWheel = (event: WheelEvent) => {
+    if (event.deltaY < 0) pinned = false;
+  };
+  const onTouchMove = () => {
+    pinned = false;
+  };
+  const onTouchEnd = () => {
+    pinned = nearEnd();
+  };
+  const onScroll = () => {
+    if (scrollElement.scrollTop !== writtenTop) pinned = nearEnd();
+  };
+  // The draft resizes as it streams. Scrolling from the resize callback reads
+  // layout the browser has already computed, rather than forcing it after
+  // every render.
+  const observer = new Observer(() => {
+    if (!pinned) return;
+    // A user scroll whose event has not arrived yet still wins.
+    if (scrollElement.scrollTop !== writtenTop && !nearEnd()) {
+      pinned = false;
+
+      return;
+    }
+
+    const offset = aiPreviewEndOffset(scrollElement, draft);
+    if (offset === null) return;
+
+    scrollElement.scrollTop += offset;
+    writtenTop = scrollElement.scrollTop;
+  });
+
+  observer.observe(draft);
+  scrollElement.addEventListener('wheel', onWheel, { passive: true });
+  scrollElement.addEventListener('touchmove', onTouchMove, { passive: true });
+  scrollElement.addEventListener('touchend', onTouchEnd, { passive: true });
+  scrollElement.addEventListener('scroll', onScroll, { passive: true });
+
+  return () => {
+    observer.disconnect();
+    scrollElement.removeEventListener('wheel', onWheel);
+    scrollElement.removeEventListener('touchmove', onTouchMove);
+    scrollElement.removeEventListener('touchend', onTouchEnd);
+    scrollElement.removeEventListener('scroll', onScroll);
+  };
 };
 
 /**
@@ -105,19 +182,13 @@ export function AIChatEditor({
       ? lastEntry[1].join(',')
       : null;
 
-  // The draft resizes as it streams. Scrolling from the resize callback reads
-  // layout the browser has already computed, rather than forcing it after
-  // every render.
+  // Each stream starts pinned; a finished draft never moves the reader.
   React.useEffect(() => {
     const draft = draftRef.current;
-    const Observer = draft?.ownerDocument.defaultView?.ResizeObserver;
-    if (!draft || !Observer) return undefined;
+    if (!streaming || !draft) return undefined;
 
-    const observer = new Observer(() => scrollAIPreviewEnd(editor, draft));
-    observer.observe(draft);
-
-    return () => observer.disconnect();
-  }, [editor]);
+    return followAIPreviewEnd(editor, draft);
+  }, [editor, streaming]);
 
   // Marks the exact model-last text node in O(1) without adding a preview-only
   // decoration plugin to the host editor.

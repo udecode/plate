@@ -1,6 +1,6 @@
 'use client';
 import { cn } from 'cn';
-import { Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
+import { ArrowDownIcon, Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { useMemo, useState } from 'react';
 
@@ -42,6 +42,7 @@ import {
   initialBrief,
   statusLabels,
   useMarkdownStreamPlayer,
+  useStreamFollow,
 } from '@/registry/examples/values/markdown-streaming-value';
 
 // The editable preview holds streamed content only, like the static one. AI
@@ -91,6 +92,7 @@ export default function MarkdownStreamingDemo() {
       (mode === 'static' ? editorStatic : editor).api.markdown.stream(),
   });
   const { chunks, output, position, status } = player;
+  const { away, outputRef, scrollToEnd } = useStreamFollow(output.status);
   // Rendering reads every block's decorations, so the static output renders
   // only for a new parse, not for chunk arrivals or each parse's urgent pass.
   const staticOutput = useMemo(
@@ -198,25 +200,39 @@ export default function MarkdownStreamingDemo() {
           )}
         </div>
 
-        <div
-          className="h-[460px] sm:h-[500px] [&_h2]:mt-0"
-          data-stream-output=""
-        >
-          {player.preview === 'static' ? (
-            staticOutput
-          ) : (
-            <EditorRoot editor={editor}>
-              <EditorFrame className="h-full">
-                <EditorContainer>
-                  <Editor
-                    variant="demo"
-                    className="pt-6 pb-16"
-                    placeholder="Press Stream to generate a response"
-                    spellCheck={false}
-                  />
-                </EditorContainer>
-              </EditorFrame>
-            </EditorRoot>
+        <div className="relative">
+          <div
+            ref={outputRef}
+            className="h-[460px] sm:h-[500px] [&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-2 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-primary [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[''] [&_h2]:mt-0"
+            data-stream-output=""
+          >
+            {player.preview === 'static' ? (
+              staticOutput
+            ) : (
+              <EditorRoot editor={editor}>
+                <EditorFrame className="h-full">
+                  <EditorContainer>
+                    <Editor
+                      variant="demo"
+                      className="pt-6 pb-16"
+                      placeholder="Press Stream to generate a response"
+                      spellCheck={false}
+                    />
+                  </EditorContainer>
+                </EditorFrame>
+              </EditorRoot>
+            )}
+          </div>
+          {away && (
+            <Button
+              aria-label="Scroll to bottom"
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background text-foreground shadow-md hover:bg-muted"
+              size="icon-sm"
+              variant="secondary"
+              onClick={scrollToEnd}
+            >
+              <ArrowDownIcon className="size-4" />
+            </Button>
           )}
         </div>
 
