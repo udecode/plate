@@ -58,7 +58,7 @@ const partsOf = (node: JsonNode, gridRoles: GridRoles): JsonNode[] =>
 
 const unplacedPendingGrid = () =>
   unrepresentable(
-    'Review cannot hold this table change: a table takes one row, column or format suggestion at a time. Decide its pending change first.',
+    'Review cannot hold this table change because it conflicts with a pending row, column, or column-width suggestion on the same target. Decide its pending change first.',
     'grid'
   );
 
@@ -261,9 +261,14 @@ const partMarksOf = (table: JsonNode, gridRoles: GridRoles, marks: Marks) => {
   const own = ownChangesOf(table, marks);
   const places = new Map<string, string>();
   const take = (node: JsonNode, place: string) => {
-    for (const { change, kind } of marks(node)) {
-      if (!own.has(change) && (kind === 'insert' || kind === 'delete')) {
-        places.set(change, `${places.get(change) ?? ''} ${kind}@${place}`);
+    for (const mark of marks(node)) {
+      if (
+        !own.has(mark.change) &&
+        (mark.kind === 'insert' || mark.kind === 'delete')
+      ) {
+        const key = incarnationOf(mark);
+
+        places.set(key, `${places.get(key) ?? ''} ${mark.kind}@${place}`);
       }
     }
   };
@@ -401,9 +406,73 @@ const deletionsOf = (table: JsonNode, gridRoles: GridRoles, marks: Marks) => {
   return counts;
 };
 
+const hasGridChangeConflict = (
+  table: JsonNode,
+  gridRoles: GridRoles,
+  marks: Marks
+): boolean => {
+  const own = ownChangesOf(table, marks);
+  const now = gridChangesOf(table, gridRoles, marks);
+
+  if (struck(table, marks) && now.size > 0) return true;
+
+  const widthChanges = new Set<string>();
+
+  for (const mark of marks(table)) {
+    if (
+      !own.has(mark.change) &&
+      mark.kind === 'format' &&
+      mark.key === 'columnWidths'
+    ) {
+      widthChanges.add(mark.change);
+    }
+  }
+  if (widthChanges.size > 1) return true;
+
+  const columnStructuralChanges = new Set<string>();
+
+  for (const row of partsOf(table, gridRoles)) {
+    const rowStructural = new Set<string>();
+
+    for (const mark of marks(row)) {
+      if (
+        !own.has(mark.change) &&
+        (mark.kind === 'insert' || mark.kind === 'delete')
+      ) {
+        rowStructural.add(mark.change);
+      }
+    }
+    if (rowStructural.size > 1) return true;
+
+    for (const cell of partsOf(row, gridRoles)) {
+      const cellStructural = new Set<string>();
+
+      for (const mark of marks(cell)) {
+        if (
+          !own.has(mark.change) &&
+          !rowStructural.has(mark.change) &&
+          (mark.kind === 'insert' || mark.kind === 'delete')
+        ) {
+          cellStructural.add(mark.change);
+        }
+      }
+      if (cellStructural.size > 1) return true;
+      for (const change of cellStructural) columnStructuralChanges.add(change);
+    }
+  }
+
+  if (widthChanges.size > 0) {
+    for (const change of columnStructuralChanges) {
+      if (!widthChanges.has(change)) return true;
+    }
+  }
+
+  return false;
+};
+
 const wholePartKinds = (
   table: JsonNode,
-  change: string,
+  incarnation: string,
   gridRoles: GridRoles,
   marks: Marks,
   kindsSoFar: ReadonlySet<string> | undefined
@@ -412,16 +481,20 @@ const wholePartKinds = (
   const markOf = (node: JsonNode) =>
     marks(node).find(
       (mark) =>
-        mark.change === change &&
+        incarnationOf(mark) === incarnation &&
         (mark.kind === 'insert' || mark.kind === 'delete')
     );
+  const allRows = partsOf(table, gridRoles);
+  const rowMarks = allRows.map((row) => markOf(row));
   let rows = 0;
   let columns: string | null = null;
   let lone = false;
-  let merged = false;
+  let anyMerged = false;
+  let crossesRowMerge = false;
 
-  for (const row of partsOf(table, gridRoles)) {
-    const rowMark = markOf(row);
+  for (let rowIndex = 0; rowIndex < allRows.length; rowIndex += 1) {
+    const row = allRows[rowIndex];
+    const rowMark = rowMarks[rowIndex];
     const places: number[] = [];
 
     if (rowMark) {
@@ -429,9 +502,33 @@ const wholePartKinds = (
       kinds.add(rowMark.kind);
     }
     partsOf(row, gridRoles).forEach((cell, index) => {
-      merged ||= gridRoles
-        .spansOf(cell)
-        .some((span) => span !== undefined && span !== null && span !== 1);
+      const [colSpan, rowSpan] = gridRoles.spansOf(cell);
+      const cs =
+        typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
+          ? colSpan
+          : 1;
+      const rs =
+        typeof rowSpan === 'number' && Number.isFinite(rowSpan) && rowSpan > 1
+          ? rowSpan
+          : 1;
+
+      anyMerged ||= cs > 1 || rs > 1;
+      if (rs > 1) {
+        const baseKind = rowMark?.kind ?? null;
+
+        for (let k = 1; k < rs; k += 1) {
+          const targetIdx = rowIndex + k;
+
+          if (targetIdx >= allRows.length) {
+            if (baseKind !== null) crossesRowMerge = true;
+            break;
+          }
+          if ((rowMarks[targetIdx]?.kind ?? null) !== baseKind) {
+            crossesRowMerge = true;
+            break;
+          }
+        }
+      }
       const cellMark = rowMark ? undefined : markOf(cell);
 
       if (cellMark) {
@@ -447,22 +544,25 @@ const wholePartKinds = (
 
   if (lone) return null;
   if (rows === 0 && places.length === 0) return kinds;
+  if (rows > 0 && places.length === 0) {
+    return !crossesRowMerge && kinds.size === 1 ? kinds : null;
+  }
 
-  return !merged &&
-    (rows === 0 || places.length === 0) &&
+  return !anyMerged &&
+    rows === 0 &&
     places.every((place, index) => place === places[0] + index) &&
     kinds.size === 1
     ? kinds
     : null;
 };
 
-const resizesMarkedRow = (net: GridNet, change: string, marks: Marks) =>
+const resizesMarkedRow = (net: GridNet, incarnation: string, marks: Marks) =>
   [...net.resizedRows].some(
     ([from, row]) =>
       !net.removedRows.has(from) &&
       marks(row).some(
         (mark) =>
-          mark.change === change &&
+          incarnationOf(mark) === incarnation &&
           (mark.kind === 'insert' || mark.kind === 'delete')
       )
   );
@@ -756,14 +856,18 @@ const judgeNonReplayGrid = (
     now.size > 0 &&
     (added.length > 0 || !struck(before, sides.before));
 
-  if ((added.length > 0 && was.size > 0) || strikesGridChange) {
+  if (
+    strikesGridChange ||
+    (added.length > 0 && hasGridChangeConflict(after, gridRoles, sides.after))
+  ) {
     throw unplacedPendingGrid();
   }
 
   const placesBefore = partMarksOf(before, gridRoles, sides.before);
+  const rowCountChanged = net.addsRow || net.removedRows.size > 0;
 
   for (const [change, places] of partMarksOf(after, gridRoles, sides.after)) {
-    if (placesBefore.get(change) === places) continue;
+    if (!rowCountChanged && placesBefore.get(change) === places) continue;
 
     const kinds = wholePartKinds(
       after,
@@ -1028,22 +1132,24 @@ const leavesWholeGridChange = (
 ): boolean => {
   if (!afterTable) return true;
 
-  const now = gridChangesOf(afterTable, gridRoles, marksAfter);
-
-  if (now.size > 1 || (struck(afterTable, marksAfter) && now.size > 0)) {
+  if (hasGridChangeConflict(afterTable, gridRoles, marksAfter)) {
     return false;
   }
-  for (const change of now) {
+  for (const incarnation of partMarksOf(
+    afterTable,
+    gridRoles,
+    marksAfter
+  ).keys()) {
     const kinds = wholePartKinds(
       afterTable,
-      change,
+      incarnation,
       gridRoles,
       marksAfter,
-      kindsByChange.get(change)
+      kindsByChange.get(incarnation)
     );
 
     if (!kinds) return false;
-    kindsByChange.set(change, kinds);
+    kindsByChange.set(incarnation, kinds);
   }
 
   return true;
