@@ -152,6 +152,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-records-relations-workbook",
+      "href": "/registry/changelog/2026-12-03-records-relations-workbook.json",
+      "status": "draft",
+      "kind": "feature",
+      "summary": "Add typed relational tables, two-way back-links, bounded rollups, and multi-sheet workbook formulas (XLOOKUP, INDEX/MATCH, PMT) to records",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["records", "records-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-table-craft",
       "href": "/registry/changelog/2026-12-03-records-table-craft.json",
       "status": "draft",

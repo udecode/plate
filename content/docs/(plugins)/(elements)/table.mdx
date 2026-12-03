@@ -63,9 +63,9 @@ const editor = createEditor({
 
 ## Examples
 
-### Calculated ledger and workspace query views
+### Calculated workbooks, relational rollups, and workspace query views
 
-Install the copied `@plate/records` registry bundle to add exact-decimal formula evaluation (`=qty * unit_price`, `=SUM(D2:D5)`), a live footer summary row, CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`) over workspace frontmatter without adding runtime dependencies or modifying table core.
+Install the copied `@plate/records` registry bundle to add exact-decimal single-table and cross-sheet workbook formula evaluation (`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`, `=INDEX(...)`, `=MATCH(...)`, `=PMT(...)`, `=SUM(line_total)`), a live footer summary row with heading-derived sheet badges, `RelationalWorkspaceView` for typed relations, two-way back-links, and bounded rollups (`SUM`, `COUNT`, `UNIQUE`, `MIN`, `MAX`, `AVG`, `LIST`), CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`) over workspace frontmatter without adding runtime dependencies or modifying table core.
 
 ```bash
 pnpm dlx shadcn@latest add @plate/records
@@ -77,6 +77,7 @@ import { createEditor } from 'platejs/react';
 import {
   LedgerTableKit,
   RecordsQueryKit,
+  RelationalWorkspaceView,
 } from '@/components/editor/records';
 
 const editor = createEditor({
@@ -86,7 +87,7 @@ const editor = createEditor({
 
 <ComponentPreview
   name="records-demo"
-  caption="Edit a Qty cell to recalculate line totals and footer sums live, export sanitized CSV, switch between Table, Board, and Cards query views, or edit workspace YAML frontmatter to update matching rows."
+  caption="Edit a Rate Card price or Deal Quote quantity to recalculate cross-sheet XLOOKUP, INDEX/MATCH, and PMT cells live, relink a deal in the Accounts/Deals relational workspace to update rollups and back-links, export sanitized CSV, or switch between Table, Board, and Cards query views."
 />
 
 ## Usage
@@ -367,4 +368,4 @@ Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/database-block`](/docs/pro/slices/database-block) for structured database table and board views with column schema validation, CSV export endpoints, and D1 or Postgres row persistence, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for cross-browser table navigation proofs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.recordsAccess` field ACL redaction and `exportSecureRecordsCsv` OWASP CSV-injection neutralization) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`). See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/database-block`](/docs/pro/slices/database-block) for structured database table and board views with column schema validation, tenant-scoped relational D1 persistence (`relational-store.ts`), `/records/relations/evaluate` and `/records/workbook/evaluate` Worker routes, CSV export endpoints, and D1 or Postgres row persistence, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for cross-browser table navigation proofs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.recordsAccess` row/field ACL redaction, two-world relational join/rollup non-interference, `pwb1.` signed multi-sheet workbook attestation receipts, and `exportSecureRecordsCsv` OWASP CSV-injection neutralization) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`, `RELATIONS-TRANSITIVE-ROLLUP-LEAK`, `RELATIONS-CYCLE-OR-DEPTH-DOS`, `WORKBOOK-CROSS-SHEET-TAMPER`, `WORKBOOK-ATTESTATION-RECEIPT-TAMPER`). See [Pricing](/pricing).

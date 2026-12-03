@@ -17,6 +17,7 @@ import {
   LedgerTableKit,
   RecordsQueryKit,
   RecordsQueryPlugin,
+  RelationalWorkspaceView,
 } from '@/registry/components/editor/records';
 import { parseFrontmatterRecord } from '@/registry/components/editor/records-engine';
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
@@ -25,6 +26,7 @@ import {
   useSectorPreset,
 } from '@/registry/examples/sector-preset-picker';
 import {
+  INITIAL_RELATIONAL_ACCOUNTS,
   RECORDS_SECTOR_PRESETS,
   type RecordsSectorPreset,
 } from '@/registry/examples/values/records-presets';
@@ -39,6 +41,7 @@ function RecordsWorkbench({
   const [notes, setNotes] = React.useState(preset.notes);
   const [selectedNoteIdx, setSelectedNoteIdx] = React.useState(0);
   const [showSourceNotes, setShowSourceNotes] = React.useState(false);
+  const [workspace, setWorkspace] = React.useState(INITIAL_RELATIONAL_ACCOUNTS);
 
   const records = React.useMemo(
     () =>
@@ -117,12 +120,25 @@ function RecordsWorkbench({
                   <EditorContainer variant="default">
                     <Editor
                       className="px-8 pt-3 pb-8"
-                      placeholder="Type a ledger formula like =qty * unit_price..."
+                      placeholder="Type a ledger formula like =qty * rate..."
                       variant="none"
                     />
                   </EditorContainer>
                 </EditorFrame>
               </EditorRoot>
+              <section
+                aria-label="Accounts and deals"
+                className="px-8 pb-8"
+                data-slot="records-relations"
+              >
+                <h3 className="mb-2 text-sm font-semibold text-foreground">
+                  Accounts &amp; Deals
+                </h3>
+                <RelationalWorkspaceView
+                  workspace={workspace}
+                  onWorkspaceChange={setWorkspace}
+                />
+              </section>
             </div>
 
             {showSourceNotes && (
@@ -194,7 +210,7 @@ function RecordsWorkbench({
 export default function RecordsDemo() {
   const [presetId, setPresetId] = useSectorPreset(
     RECORDS_SECTOR_PRESETS,
-    'finance-expenses'
+    'deal-quote'
   );
   const preset =
     RECORDS_SECTOR_PRESETS.find((item) => item.id === presetId) ??

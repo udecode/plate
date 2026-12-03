@@ -268,7 +268,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.',
+      'A two-sheet quote workbook where a rate card reprices the deal quote live through XLOOKUP, INDEX/MATCH and PMT, an Accounts and Deals workspace with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.',
     files: [
       { path: 'examples/records-demo.tsx', type: 'registry:example' },
       { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },

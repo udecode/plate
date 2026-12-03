@@ -1377,7 +1377,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'records',
     type: 'registry:component',
     description:
-      'Calculated ledger tables with exact-decimal formulas and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.',
+      'Calculated ledger tables with exact-decimal formulas, live cross-sheet references (XLOOKUP, INDEX/MATCH, PMT) between tables in one document, a relational workspace view with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.',
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],
@@ -1402,7 +1402,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'records-static',
     type: 'registry:component',
     description:
-      'Static server renderers for calculated ledger tables and workspace frontmatter query blocks.',
+      'Static server renderers for calculated ledger tables with cross-sheet formulas, relational workspace tables, and workspace frontmatter query blocks.',
     title: 'Records & Ledger Static',
     meta: {
       docs: [{ route: '/docs/table' }],

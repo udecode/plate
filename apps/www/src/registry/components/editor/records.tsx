@@ -10,10 +10,12 @@ import {
   Columns3Icon,
   DownloadIcon,
   Grid2X2,
+  Link2Icon,
   ListIcon,
   Radical,
   SearchIcon,
   TableIcon,
+  TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -39,7 +41,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -48,18 +52,28 @@ import {
 
 import {
   type BasesViewType,
+  type DocumentWorkbookExtraction,
   type FormulaScalar,
   type LedgerEvaluation,
   type LedgerTableNodeLike,
+  type RelationalColumnDef,
+  type RelationalEvaluation,
+  type RelationalTableEvaluation,
+  type RelationalWorkspaceInput,
+  type WorkbookEvaluation,
   type WorkspaceRecord,
   evaluateBasesQuery,
   evaluateLedgerTable,
+  evaluateRelationalWorkspace,
+  evaluateWorkbook,
   exportLedgerCsv,
   exportRecordsRowsCsv,
+  extractDocumentWorkbook,
   formatFormulaScalar,
   formatRoundedDecimal,
   isBlockedPropertyKey,
   isDecimalValue,
+  isFormulaError,
   parseBasesQuerySpec,
 } from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
@@ -75,6 +89,52 @@ const LedgerTableContext = React.createContext<LedgerEvaluation | null>(null);
 // ships its own formula-safe CSV export.
 const LEDGER_DATA_TOOLS = { csv: false, sort: false };
 const EMPTY_RECORDS: readonly WorkspaceRecord[] = [];
+
+type DocumentWorkbook = Readonly<{
+  authoredMode: 'accepted' | 'original';
+  evaluation: WorkbookEvaluation;
+  extraction: DocumentWorkbookExtraction;
+  fingerprint: readonly unknown[];
+}>;
+
+// One evaluation per editor, reused while every table node and sheet name is
+// unchanged, so prose edits never recompute ledger tables.
+const DOCUMENT_WORKBOOK_CACHE = new WeakMap<object, DocumentWorkbook>();
+
+function readDocumentWorkbook(
+  editor: object,
+  children: readonly unknown[],
+  authoredMode: 'accepted' | 'original'
+): DocumentWorkbook | null {
+  const extraction = extractDocumentWorkbook(children, {
+    authoredMode,
+  });
+  if (extraction.sheets.length < 2) return null;
+  const fingerprint = extraction.sheets.flatMap((sheet) => [
+    sheet.table,
+    sheet.name,
+    sheet.aliases?.join('\n') ?? '',
+  ]);
+  const cached = DOCUMENT_WORKBOOK_CACHE.get(editor);
+  if (
+    cached?.authoredMode === authoredMode &&
+    cached.fingerprint.length === fingerprint.length &&
+    cached.fingerprint.every((part, idx) => part === fingerprint[idx])
+  ) {
+    return cached;
+  }
+  const workbook = {
+    authoredMode,
+    evaluation: evaluateWorkbook(
+      { sheets: extraction.sheets },
+      { authoredMode }
+    ),
+    extraction,
+    fingerprint,
+  };
+  DOCUMENT_WORKBOOK_CACHE.set(editor, workbook);
+  return workbook;
+}
 
 export function LedgerTableElement(
   props: EditorElementProps<typeof TablePlugin>
@@ -97,19 +157,42 @@ export function LedgerTableElement(
 
   // Subscribe to live table content changes because Plite's element memo equality
   // ignores descendant text mutations on ancestor elements.
-  const evaluation = useEditorSelector(
+  const { evaluation, sheetName } = useEditorSelector(
     (ed) => {
       const { id } = props.element;
       const liveTable =
         (id
           ? (ed.read.nodes.byId(id)?.node as LedgerTableNodeLike | undefined)
           : undefined) ?? props.element;
-      return evaluateLedgerTable(
-        liveTable,
-        authoredMode === 'original' ? { authoredMode } : undefined
+      const workbook = readDocumentWorkbook(
+        ed,
+        ed.read.children(),
+        authoredMode
       );
+      const sheetId = workbook?.extraction.sheetIdByTableNode.get(liveTable);
+      const sheetEvaluation = sheetId
+        ? workbook?.evaluation.sheets[sheetId]
+        : undefined;
+      if (workbook && sheetId && sheetEvaluation) {
+        return {
+          evaluation: sheetEvaluation,
+          sheetName: workbook.extraction.sheetNameById[sheetId] ?? sheetId,
+        };
+      }
+      return {
+        evaluation: evaluateLedgerTable(
+          liveTable,
+          authoredMode === 'original' ? { authoredMode } : undefined
+        ),
+        sheetName: null,
+      };
     },
-    { dependsOn: ['text', 'structure', 'properties', 'authored'] }
+    {
+      dependsOn: ['text', 'structure', 'properties', 'authored'],
+      equalityFn: (next, previous) =>
+        next.evaluation === previous.evaluation &&
+        next.sheetName === previous.sheetName,
+    }
   );
 
   const [copiedCsv, setCopiedCsv] = React.useState(false);
@@ -153,7 +236,7 @@ export function LedgerTableElement(
       <TableDataToolsContext value={LEDGER_DATA_TOOLS}>
         <TableElement {...props}>
           {props.children}
-          {hasSummaries && evaluation.colCount > 0 && (
+          {(hasSummaries || sheetName) && evaluation.colCount > 0 && (
             <tr
               className="text-xs text-muted-foreground select-none"
               contentEditable={false}
@@ -193,6 +276,15 @@ export function LedgerTableElement(
                           <Radical className="size-3.5 shrink-0" />
                           Ledger ({evaluation.formulaCount} fx)
                         </span>
+                        {sheetName && (
+                          <span
+                            className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
+                            data-ledger-sheet={sheetName}
+                            title={`Reference as ${sheetName}!A1`}
+                          >
+                            {sheetName}
+                          </span>
+                        )}
                         <button
                           aria-label="Copy formula-safe CSV"
                           className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
@@ -1014,3 +1106,467 @@ export function RecordsQueryElement(
 export const RecordsQueryKit = [
   RecordsQueryPlugin.configure({ component: RecordsQueryElement }),
 ];
+
+type RowLabels = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+function readRelationalRowLabels(evaluation: RelationalEvaluation): RowLabels {
+  const labels = new Map<string, ReadonlyMap<string, string>>();
+  for (const table of Object.values(evaluation.tables)) {
+    const primary = table.primaryColumn ?? table.columns[0]?.id ?? '';
+    labels.set(
+      table.id,
+      new Map(
+        table.rows.map((row) => [
+          row.id,
+          formatFormulaScalar(readRecordValue(row.values, primary)) || row.id,
+        ])
+      )
+    );
+  }
+  return labels;
+}
+
+function formatRelationalValue(value: FormulaScalar): string {
+  if (isDecimalValue(value) && value.value.includes('.')) {
+    return formatRoundedDecimal(value.value, 2);
+  }
+  return formatFormulaScalar(value);
+}
+
+function setRelationLinks(
+  workspace: RelationalWorkspaceInput,
+  target: Readonly<{ columnId: string; rowId: string; tableId: string }>,
+  ids: readonly string[],
+  multiple: boolean
+): RelationalWorkspaceInput {
+  return {
+    ...workspace,
+    tables: workspace.tables.map((table) =>
+      table.schema.id === target.tableId
+        ? {
+            ...table,
+            rows: table.rows.map((row) =>
+              row.id === target.rowId
+                ? {
+                    ...row,
+                    cells: {
+                      ...row.cells,
+                      [target.columnId]: multiple ? ids : (ids[0] ?? null),
+                    },
+                  }
+                : row
+            ),
+          }
+        : table
+    ),
+  };
+}
+
+function RelationChips({
+  ids,
+  labels,
+  variant,
+}: {
+  ids: readonly string[];
+  labels: ReadonlyMap<string, string> | undefined;
+  variant: 'backlink' | 'relation';
+}) {
+  if (ids.length === 0) {
+    return <span className="text-muted-foreground/60">—</span>;
+  }
+  return (
+    <span className="flex flex-wrap gap-1">
+      {ids.map((id) => (
+        <span
+          key={id}
+          className={cn(
+            'inline-flex max-w-40 items-center gap-1 truncate rounded px-1.5 py-0.5 text-[11px] font-medium',
+            variant === 'relation'
+              ? 'bg-primary/10 text-primary'
+              : 'bg-muted text-muted-foreground'
+          )}
+          data-relation-chip={variant}
+        >
+          {variant === 'backlink' && <Link2Icon className="size-3 shrink-0" />}
+          {labels?.get(id) ?? id}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function RelationalWorkspaceView({
+  activeTableId,
+  className,
+  onActiveTableChange,
+  onWorkspaceChange,
+  workspace,
+}: {
+  activeTableId?: string;
+  className?: string;
+  onActiveTableChange?: (tableId: string) => void;
+  onWorkspaceChange?: (next: RelationalWorkspaceInput) => void;
+  workspace: RelationalWorkspaceInput;
+}) {
+  const evaluation = React.useMemo(
+    () => evaluateRelationalWorkspace(workspace),
+    [workspace]
+  );
+  const labels = React.useMemo(
+    () => readRelationalRowLabels(evaluation),
+    [evaluation]
+  );
+  const [localTableId, setLocalTableId] = React.useState(
+    () => workspace.tables[0]?.schema.id ?? ''
+  );
+  const [copiedCsv, setCopiedCsv] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const requestedId = activeTableId ?? localTableId;
+  const table =
+    (Object.hasOwn(evaluation.tables, requestedId)
+      ? evaluation.tables[requestedId]
+      : undefined) ??
+    Object.values(evaluation.tables)[0] ??
+    null;
+  const backlinkColumns = (table?.backlinkColumns ?? []).filter(
+    (backlink) => !table?.columns.some((col) => col.id === backlink.columnId)
+  );
+  const issueCount = evaluation.cycles.length + evaluation.orphanLinks.length;
+
+  const selectTable = (tableId: string) => {
+    setLocalTableId(tableId);
+    onActiveTableChange?.(tableId);
+  };
+
+  const handleExportCsv = () => {
+    if (!table) return;
+    const columnLabels: Record<string, string> = Object.create(null);
+    const columns: string[] = [];
+    for (const col of table.columns) {
+      columns.push(col.id);
+      columnLabels[col.id] = col.name;
+    }
+    for (const backlink of backlinkColumns) {
+      columns.push(backlink.columnId);
+      columnLabels[backlink.columnId] =
+        evaluation.tables[backlink.sourceTableId]?.name ?? backlink.columnId;
+    }
+    const rows = table.rows.map((row) => {
+      const values: Record<string, FormulaScalar> = Object.create(null);
+      for (const col of table.columns) {
+        values[col.id] =
+          col.kind === 'relation'
+            ? (row.links[col.id] ?? [])
+                .map((id) => labels.get(col.targetTable)?.get(id) ?? id)
+                .join(', ')
+            : readRecordValue(row.values, col.id);
+      }
+      for (const backlink of backlinkColumns) {
+        values[backlink.columnId] = (row.backlinks[backlink.columnId] ?? [])
+          .map((id) => labels.get(backlink.sourceTableId)?.get(id) ?? id)
+          .join(', ');
+      }
+      return values;
+    });
+    const csv = exportRecordsRowsCsv(columns, columnLabels, rows);
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return;
+    }
+    void navigator.clipboard
+      .writeText(csv)
+      .then(() => {
+        setCopiedCsv(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedCsv(false);
+        }, 1800);
+      })
+      .catch(() => {});
+  };
+
+  const renderCell = (
+    col: RelationalColumnDef,
+    row: RelationalTableEvaluation['rows'][number]
+  ) => {
+    if (col.kind === 'relation') {
+      const ids = row.links[col.id] ?? [];
+      const chips = (
+        <RelationChips
+          ids={ids}
+          labels={labels.get(col.targetTable)}
+          variant="relation"
+        />
+      );
+      const targetRows = evaluation.tables[col.targetTable]?.rows ?? [];
+      if (!onWorkspaceChange || !table) return chips;
+      const isMultiple = col.multiple !== false;
+      const relink = (nextIds: readonly string[]) =>
+        onWorkspaceChange(
+          setRelationLinks(
+            workspace,
+            { columnId: col.id, rowId: row.id, tableId: table.id },
+            nextIds,
+            isMultiple
+          )
+        );
+      return (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger>
+            <button
+              aria-label={`Edit ${col.name} for ${labels.get(table.id)?.get(row.id) ?? row.id}`}
+              className="group -mx-1 flex w-full items-center justify-between gap-1 rounded px-1 py-0.5 text-left hover:bg-accent"
+              data-relation-picker={`${row.id}.${col.id}`}
+              type="button"
+            >
+              {chips}
+              <ChevronDownIcon className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent align="start">
+              <DropdownMenuLabel>
+                Link {evaluation.tables[col.targetTable]?.name ?? col.name}
+              </DropdownMenuLabel>
+              {isMultiple ? (
+                targetRows.map((target) => {
+                  const linked = ids.includes(target.id);
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={target.id}
+                      checked={linked}
+                      data-relation-option={target.id}
+                      onSelect={(event) => {
+                        // Keep the picker open while toggling several links.
+                        event.preventDefault();
+                        relink(
+                          linked
+                            ? ids.filter((id) => id !== target.id)
+                            : [...ids, target.id]
+                        );
+                      }}
+                    >
+                      {labels.get(col.targetTable)?.get(target.id) ?? target.id}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })
+              ) : (
+                <DropdownMenuRadioGroup
+                  value={ids[0] ?? ''}
+                  onValueChange={(value) =>
+                    relink(typeof value === 'string' && value ? [value] : [])
+                  }
+                >
+                  {targetRows.map((target) => (
+                    <DropdownMenuRadioItem
+                      key={target.id}
+                      data-relation-option={target.id}
+                      value={target.id}
+                    >
+                      {labels.get(col.targetTable)?.get(target.id) ?? target.id}
+                    </DropdownMenuRadioItem>
+                  ))}
+                  {ids.length > 0 && (
+                    <DropdownMenuRadioItem
+                      data-relation-option="__clear__"
+                      value=""
+                    >
+                      None
+                    </DropdownMenuRadioItem>
+                  )}
+                </DropdownMenuRadioGroup>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenu>
+      );
+    }
+    const value = readRecordValue(row.values, col.id);
+    const display = formatRelationalValue(value);
+    if (col.kind === 'rollup') {
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          <span className="font-mono tabular-nums">{display || '—'}</span>
+          <span
+            className="rounded bg-muted px-1 py-px text-[9px] font-semibold tracking-wide text-muted-foreground uppercase"
+            data-rollup-agg={col.agg}
+          >
+            {col.agg}
+          </span>
+        </span>
+      );
+    }
+    if (col.kind === 'formula') {
+      return (
+        <span
+          className={cn(
+            'font-mono tabular-nums',
+            isFormulaError(value) ? 'text-destructive' : 'text-primary'
+          )}
+          title={`=${col.formula}`}
+        >
+          {display}
+        </span>
+      );
+    }
+    return (
+      <span
+        className={cn(
+          (typeof value === 'number' || isDecimalValue(value)) &&
+            'font-mono tabular-nums'
+        )}
+      >
+        {display}
+      </span>
+    );
+  };
+
+  return (
+    <div
+      className={cn(
+        'rounded-lg border border-border bg-card text-card-foreground',
+        className
+      )}
+      data-relational-workspace={table?.id}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div
+          aria-label="Tables"
+          className="flex flex-wrap items-center gap-1"
+          role="tablist"
+        >
+          {Object.values(evaluation.tables).map((entry) => {
+            const selected = entry.id === table?.id;
+            return (
+              <Button
+                key={entry.id}
+                aria-selected={selected}
+                className="h-7 gap-1.5 px-2.5 text-xs"
+                data-relational-tab={entry.id}
+                role="tab"
+                size="sm"
+                type="button"
+                variant={selected ? 'secondary' : 'ghost'}
+                onClick={() => selectTable(entry.id)}
+              >
+                <TableIcon className="size-3.5" />
+                {entry.name}
+                <span className="text-muted-foreground">
+                  {entry.rows.length}
+                </span>
+              </Button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          {issueCount > 0 && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive"
+              data-relational-issues={issueCount}
+              role="status"
+              title={[
+                ...evaluation.cycles.map((cycle) => `Cycle: ${cycle}`),
+                ...evaluation.orphanLinks.map(
+                  (link) =>
+                    `${link.tableId}.${link.columnId} → missing ${link.targetTableId}/${link.targetRowId}`
+                ),
+              ].join('\n')}
+            >
+              <TriangleAlertIcon className="size-3" />
+              {evaluation.cycles.length > 0 &&
+                `${evaluation.cycles.length} cycle${evaluation.cycles.length === 1 ? '' : 's'}`}
+              {evaluation.cycles.length > 0 &&
+                evaluation.orphanLinks.length > 0 &&
+                ' · '}
+              {evaluation.orphanLinks.length > 0 &&
+                `${evaluation.orphanLinks.length} broken link${evaluation.orphanLinks.length === 1 ? '' : 's'}`}
+            </span>
+          )}
+          <Button
+            aria-label="Copy formula-safe CSV"
+            className="h-7 gap-1 px-2 text-xs"
+            data-relational-export-csv="true"
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={handleExportCsv}
+          >
+            <DownloadIcon className="size-3" />
+            {copiedCsv ? 'Copied CSV' : 'CSV'}
+          </Button>
+        </div>
+      </div>
+      {table && (
+        <div className="overflow-x-auto" role="tabpanel">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                {table.columns.map((col) => (
+                  <th key={col.id} className="px-3 py-2 font-medium">
+                    {col.name}
+                  </th>
+                ))}
+                {backlinkColumns.map((backlink) => (
+                  <th key={backlink.columnId} className="px-3 py-2 font-medium">
+                    <span className="inline-flex items-center gap-1">
+                      <Link2Icon className="size-3" />
+                      {evaluation.tables[backlink.sourceTableId]?.name ??
+                        backlink.columnId}
+                    </span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-border last:border-b-0 hover:bg-muted/20"
+                  data-relational-row={row.id}
+                >
+                  {table.columns.map((col, idx) => (
+                    <td
+                      key={col.id}
+                      className={cn(
+                        'px-3 py-2 align-middle',
+                        idx === 0 && 'font-medium text-foreground'
+                      )}
+                      data-relational-cell={col.id}
+                    >
+                      {renderCell(col, row)}
+                    </td>
+                  ))}
+                  {backlinkColumns.map((backlink) => (
+                    <td
+                      key={backlink.columnId}
+                      className="px-3 py-2 align-middle"
+                      data-relational-cell={backlink.columnId}
+                    >
+                      <RelationChips
+                        ids={row.backlinks[backlink.columnId] ?? []}
+                        labels={labels.get(backlink.sourceTableId)}
+                        variant="backlink"
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

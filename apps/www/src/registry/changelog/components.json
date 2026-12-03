@@ -130,10 +130,14 @@
     ],
     "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
     "records": [
+      "2026-12-03-records-relations-workbook",
       "2026-12-03-records-table-craft",
       "2026-12-02-simplify-workflow-demos"
     ],
-    "records-static": ["2026-12-03-records-table-craft"],
+    "records-static": [
+      "2026-12-03-records-relations-workbook",
+      "2026-12-03-records-table-craft"
+    ],
     "table": [
       "2026-12-03-table-ux-craft",
       "2026-12-01-table-toolbar-and-static-guards",

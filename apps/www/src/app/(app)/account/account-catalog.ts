@@ -54,7 +54,7 @@ export type CatalogEntitlement = {
   isFoundingPlus: boolean;
 };
 
-export const BUSINESS_CANARY_COUNT = 27;
+export const BUSINESS_CANARY_COUNT = 28;
 
 export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {

@@ -2965,6 +2965,9 @@
             ]
           },
           {
+            "name": "data-ledger-sheet"
+          },
+          {
             "name": "data-ledger-summary-row",
             "values": [
               "true"
@@ -3026,6 +3029,72 @@
         "extends": [
           "EditorElementProps<typeof RecordsQueryPlugin>"
         ]
+      },
+      {
+        "name": "RelationalWorkspaceView",
+        "props": [
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "activeTableId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onActiveTableChange",
+            "required": false,
+            "type": "(tableId: string) => void"
+          },
+          {
+            "name": "onWorkspaceChange",
+            "required": false,
+            "type": "(next: RelationalWorkspaceInput) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-relation-option",
+            "values": [
+              "__clear__"
+            ]
+          },
+          {
+            "name": "data-relation-picker"
+          },
+          {
+            "name": "data-relational-cell"
+          },
+          {
+            "name": "data-relational-export-csv",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-relational-issues"
+          },
+          {
+            "name": "data-relational-row"
+          },
+          {
+            "name": "data-relational-tab"
+          },
+          {
+            "name": "data-relational-workspace"
+          },
+          {
+            "name": "data-rollup-agg"
+          }
+        ]
       }
     ],
     "records-static": [
@@ -3051,6 +3120,9 @@
         "source": "apps/www/src/registry/components/editor/records-static.tsx",
         "dataAttributes": [
           {
+            "name": "data-ledger-sheet"
+          },
+          {
             "name": "data-ledger-summary-row",
             "values": [
               "true"
@@ -3075,6 +3147,44 @@
         ],
         "extends": [
           "EditorElementProps<typeof BaseRecordsQueryPlugin>"
+        ]
+      },
+      {
+        "name": "RelationalWorkspaceStatic",
+        "props": [
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "activeTableId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-relational-cell"
+          },
+          {
+            "name": "data-relational-issues"
+          },
+          {
+            "name": "data-relational-table"
+          },
+          {
+            "name": "data-relational-workspace-static",
+            "values": [
+              "true"
+            ]
+          }
         ]
       }
     ],

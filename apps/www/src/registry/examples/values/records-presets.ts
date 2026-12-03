@@ -1,5 +1,11 @@
 import type { Value } from 'platejs';
 
+import {
+  type RelationalWorkspaceInput,
+  type RollupAggKind,
+  decimal,
+} from '@/registry/components/editor/records-engine';
+
 export type RecordsWorkspaceNote = Readonly<{
   label: string;
   markdown: string;
@@ -8,7 +14,7 @@ export type RecordsWorkspaceNote = Readonly<{
 
 export type RecordsSectorPreset = Readonly<{
   document: Value;
-  id: 'finance-expenses' | 'hiring-pipeline';
+  id: 'deal-quote' | 'finance-expenses' | 'hiring-pipeline';
   label: string;
   notes: readonly RecordsWorkspaceNote[];
   query: string;
@@ -45,7 +51,210 @@ const note = (path: string, label: string, lines: readonly string[]) => ({
   path,
 });
 
+const rollup = (
+  id: string,
+  name: string,
+  agg: RollupAggKind,
+  targetColumn: string,
+  filter?: string
+) => ({
+  agg,
+  ...(filter ? { filter } : {}),
+  id,
+  kind: 'rollup' as const,
+  name,
+  relationColumn: 'deals',
+  targetColumn,
+});
+
+export const INITIAL_RELATIONAL_ACCOUNTS: RelationalWorkspaceInput = {
+  tables: [
+    {
+      rows: [
+        { cells: { name: 'Acme Corp', tier: 'Enterprise' }, id: 'acme' },
+        {
+          cells: { name: 'Northstar Legal', tier: 'Business' },
+          id: 'northstar',
+        },
+        { cells: { name: 'Studio Kite', tier: 'Pro' }, id: 'kite' },
+      ],
+      schema: {
+        columns: [
+          { id: 'name', kind: 'text', name: 'Account' },
+          { id: 'tier', kind: 'select', name: 'Tier' },
+          rollup('won_arr', 'Won ARR', 'sum', 'arr', 'status == "Won"'),
+          rollup('deal_count', 'Deal count', 'count', 'arr'),
+          rollup('stages', 'Stages', 'unique', 'status'),
+          {
+            formula: 'won_arr * 0.08',
+            id: 'commission',
+            kind: 'formula',
+            name: 'Commission',
+          },
+        ],
+        id: 'accounts',
+        name: 'Accounts',
+        primaryColumn: 'name',
+      },
+    },
+    {
+      rows: [
+        ['acme-renewal', 'Acme Renewal', 'acme', 'Won', '44700'],
+        ['acme-expansion', 'Acme Expansion', 'acme', 'Proposal', '17880'],
+        ['northstar-cpq', 'Northstar CPQ', 'northstar', 'Won', '107388'],
+        ['kite-workspace', 'Kite Workspace', 'kite', 'Discovery', '10728'],
+      ].map(([id, title, account, status, arr]) => ({
+        cells: { account, arr: decimal(arr), status, title },
+        id,
+      })),
+      schema: {
+        columns: [
+          { id: 'title', kind: 'text', name: 'Deal' },
+          {
+            backlinkColumn: 'deals',
+            id: 'account',
+            kind: 'relation',
+            multiple: false,
+            name: 'Account',
+            targetTable: 'accounts',
+            twoWay: true,
+          },
+          { id: 'status', kind: 'select', name: 'Stage' },
+          { id: 'arr', kind: 'number', name: 'ARR' },
+        ],
+        id: 'deals',
+        name: 'Deals',
+        primaryColumn: 'title',
+      },
+    },
+  ],
+};
+
+const RATE = 'XLOOKUP(sku, rate_card!A2:A4, rate_card!C2:C4)';
+const PLAN = '=INDEX(rate_card!A2:C4, MATCH(sku, rate_card!A2:A4, 0), 2)';
+const MONTHLY = '=ROUND(PMT(0.005, 36, -line_total), 2)';
+
 export const RECORDS_SECTOR_PRESETS: readonly RecordsSectorPreset[] = [
+  {
+    document: [
+      { children: [{ text: 'Rate Card' }], level: 2, type: 'heading' },
+      {
+        children: [
+          {
+            text: 'List prices. Change one and the quote below reprices.',
+          },
+        ],
+        type: 'paragraph',
+      },
+      ledgerTable(
+        ['SKU', 'Plan', 'Unit Price'],
+        [
+          ['PRO-SEAT', 'Plate Pro seat', '149.00'],
+          ['BIZ-SEAT', 'Plate Business seat', '499.00'],
+          ['SLA', 'Priority support SLA', '99.50'],
+        ]
+      ),
+      { children: [{ text: 'Deal Quote' }], level: 2, type: 'heading' },
+      {
+        children: [
+          {
+            text: 'Northstar Legal, 36-month term at 6% APR. Edit a quantity or SKU.',
+          },
+        ],
+        type: 'paragraph',
+      },
+      ledgerTable(
+        ['SKU', 'Plan', 'Qty', 'Rate', 'Line Total', 'Monthly'],
+        [
+          ['BIZ-SEAT', PLAN, '12', `=${RATE}`, '=qty * rate', MONTHLY],
+          ['PRO-SEAT', PLAN, '25', `=${RATE}`, '=qty * rate', MONTHLY],
+          ['SLA', PLAN, '1', `=${RATE}`, '=qty * rate', MONTHLY],
+          ['Quote Total', '', '', '', '=SUM(line_total)', '=SUM(monthly)'],
+        ]
+      ),
+      { children: [{ text: 'Active Pipeline' }], level: 3, type: 'heading' },
+    ],
+    id: 'deal-quote',
+    label: 'Deal Quote',
+    notes: [
+      note('deals/acme-renewal.md', 'Acme Renewal', [
+        '---',
+        'title: Acme Enterprise Renewal',
+        'owner: Ada',
+        'status: Won',
+        'seats: 25',
+        'unit_price: 149.00',
+        'tags: [enterprise, q4]',
+        '---',
+        'Annual renewal signed with self-hosted Cloudflare sync.',
+      ]),
+      note('deals/northstar-cpq.md', 'Northstar CPQ', [
+        '---',
+        'title: Northstar Legal CPQ',
+        'owner: Grace',
+        'status: Proposal',
+        'seats: 12',
+        'unit_price: 499.00',
+        'tags: [legal, business]',
+        '---',
+        'Requires field-level ACLs and verified contract totals.',
+      ]),
+      note('deals/studio-kite.md', 'Studio Kite', [
+        '---',
+        'title: Studio Kite Workspace',
+        'owner: Lin',
+        'status: Discovery',
+        'seats: 6',
+        'unit_price: 149.00',
+        'tags: [pro, design]',
+        '---',
+        'Evaluating frontmatter query views for client workspaces.',
+      ]),
+    ],
+    query: [
+      'filters:',
+      '  and:',
+      '    - file.inFolder("deals")',
+      '    - seats >= 5',
+      'formulas:',
+      '  arr: "seats * unit_price"',
+      "  formatted_arr: \"if(seats, '$' + (seats * unit_price).toFixed(2), '$0.00')\"",
+      'properties:',
+      '  title:',
+      '    displayName: Deal',
+      '  owner:',
+      '    displayName: Owner',
+      '  status:',
+      '    displayName: Stage',
+      '  seats:',
+      '    displayName: Seats',
+      '  file.name:',
+      '    displayName: Deal Note',
+      '  formula.arr:',
+      '    displayName: Monthly Value ($)',
+      '  formula.formatted_arr:',
+      '    displayName: Monthly Value',
+      'views:',
+      '  - type: table',
+      '    name: Pipeline Table',
+      '    order: [title, owner, status, seats, formula.arr]',
+      '    sort:',
+      '      - property: formula.arr',
+      '        direction: DESC',
+      '    summaries:',
+      '      seats: Sum',
+      '      formula.arr: Sum',
+      '  - type: board',
+      '    name: Stage Board',
+      '    order: [title, owner, seats, formula.formatted_arr]',
+      '    groupBy:',
+      '      property: status',
+      '      direction: ASC',
+      '  - type: cards',
+      '    name: Deal Cards',
+      '    order: [title, owner, status, seats, formula.formatted_arr]',
+    ].join('\n'),
+  },
   {
     document: [
       {
