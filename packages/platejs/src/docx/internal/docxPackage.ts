@@ -110,10 +110,14 @@ const isValidZipExtraField = (
       return gidSize <= 8 && 3 + uidSize + gidSize === dataSize;
     }
     case 0xa2_20: {
+      if (isCentral || dataSize < 4) return false;
+      const signature = view.getUint16(dataOffset, true);
+      const padVal = view.getUint16(dataOffset + 2, true);
+      const padBytes = dataSize - 4;
+
       if (
-        dataSize < 4 ||
-        view.getUint16(dataOffset, true) !== 0xa0_28 ||
-        view.getUint16(dataOffset + 2, true) !== 0x00_00
+        signature !== 0xa0_28 ||
+        (padVal !== 0x00_00 && padVal !== padBytes)
       ) {
         return false;
       }
@@ -230,11 +234,13 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
     return true;
   }
 
-  // Walk central directory records and collect local header offsets & compressed sizes.
+  // Walk central directory records and collect local header offsets, CRC & sizes.
   const cdEntries: Array<{
     compressedSize: number;
+    crc32: number;
     flags: number;
     localOffset: number;
+    uncompressedSize: number;
   }> = [];
   let cdPos = cdOffset;
 
@@ -242,7 +248,9 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
     if (cdPos + 46 > cdEndExpected) return true;
     if (view.getUint32(cdPos, true) !== 0x02_01_4b_50) return true;
     const flags = view.getUint16(cdPos + 8, true);
+    const crc32 = view.getUint32(cdPos + 16, true);
     let compressedSize = view.getUint32(cdPos + 20, true);
+    let uncompressedSize = view.getUint32(cdPos + 24, true);
     const nameLen = view.getUint16(cdPos + 28, true);
     const extraLen = view.getUint16(cdPos + 30, true);
     const commentLen = view.getUint16(cdPos + 32, true);
@@ -254,7 +262,7 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
     const hasCdZip64Sentinel =
       compressedSize === 0xff_ff_ff_ff ||
       localOffset === 0xff_ff_ff_ff ||
-      view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff ||
+      uncompressedSize === 0xff_ff_ff_ff ||
       view.getUint16(cdPos + 34, true) === 0xff_ff;
 
     if (extraStart + extraLen > cdEndExpected) return true;
@@ -275,7 +283,7 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
     if (
       compressedSize === 0xff_ff_ff_ff ||
       localOffset === 0xff_ff_ff_ff ||
-      view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff
+      uncompressedSize === 0xff_ff_ff_ff
     ) {
       let ex = extraStart;
       const exEnd = extraStart + extraLen;
@@ -288,8 +296,9 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
         if (id === 0x00_01) {
           let z = ex;
 
-          if (view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff) {
+          if (uncompressedSize === 0xff_ff_ff_ff) {
             if (z + 8 > ex + sz) return true;
+            uncompressedSize = Number(view.getBigUint64(z, true));
             z += 8;
           }
           if (compressedSize === 0xff_ff_ff_ff) {
@@ -307,7 +316,13 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
       }
     }
 
-    cdEntries.push({ compressedSize, flags, localOffset });
+    cdEntries.push({
+      compressedSize,
+      crc32,
+      flags,
+      localOffset,
+      uncompressedSize,
+    });
     cdPos = extraStart + extraLen + commentLen;
   }
 
@@ -345,19 +360,34 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
 
     let nextOffset = extraStart + extraLen + entry.compressedSize;
 
-    // Optional data descriptor when bit 3 (0x0008) is set.
+    // Validate bit-3 (0x0008) data descriptor against Central Directory fields.
     if ((entry.flags & 0x00_08) !== 0) {
-      const hasZip64 = entry.compressedSize >= 0xff_ff_ff_ff;
+      const hasZip64 =
+        entry.compressedSize >= 0xff_ff_ff_ff ||
+        entry.uncompressedSize >= 0xff_ff_ff_ff;
       const descriptorBodySize = hasZip64 ? 20 : 12;
+      const hasSig =
+        nextOffset + 4 <= cdOffset &&
+        view.getUint32(nextOffset, true) === 0x08_07_4b_50;
+      const descStart = hasSig ? nextOffset + 4 : nextOffset;
+
+      if (descStart + descriptorBodySize > cdOffset) return true;
+      const descCrc = view.getUint32(descStart, true);
+      const descComp = hasZip64
+        ? Number(view.getBigUint64(descStart + 4, true))
+        : view.getUint32(descStart + 4, true);
+      const descUncomp = hasZip64
+        ? Number(view.getBigUint64(descStart + 12, true))
+        : view.getUint32(descStart + 8, true);
 
       if (
-        nextOffset + 4 <= cdOffset &&
-        view.getUint32(nextOffset, true) === 0x08_07_4b_50
+        descCrc !== entry.crc32 ||
+        descComp !== entry.compressedSize ||
+        descUncomp !== entry.uncompressedSize
       ) {
-        nextOffset += 4 + descriptorBodySize;
-      } else {
-        nextOffset += descriptorBodySize;
+        return true;
       }
+      nextOffset = descStart + descriptorBodySize;
     }
 
     if (nextOffset > cdOffset) return true;

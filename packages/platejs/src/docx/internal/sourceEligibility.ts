@@ -53,7 +53,11 @@ export const describeDocxSourceViolation = ({
   `${part} ${VIOLATION_PHRASES[feature]}${detail ? ` (${detail})` : ''}`;
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const STRICT_WORD = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
 const DRAWINGML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const STRICT_DRAWINGML = 'http://purl.oclc.org/ooxml/drawingml/main';
+const CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+const STRICT_CHART = 'http://purl.oclc.org/ooxml/drawingml/chart';
 const RELATIONSHIPS_NS =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const STRICT_RELATIONSHIPS_NS =
@@ -64,22 +68,63 @@ const VML_WORD = 'urn:schemas-microsoft-com:office:word';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const CUSTOM_XML =
   'http://schemas.openxmlformats.org/officeDocument/2006/customXml';
+const STRICT_CUSTOM_XML = 'http://purl.oclc.org/ooxml/officeDocument/customXml';
 const CUSTOM_XML_ITEM = 'application/xml';
 
-// Element namespaces of the writer, its comment parts as Word writes them, the
-// source-preservation fixtures and the licensed Word corpus. Markup in any other
-// namespace is unverified.
+const isWordNamespace = (uri: string) => uri === WORD || uri === STRICT_WORD;
+const isDrawingMlNamespace = (uri: string) =>
+  uri === DRAWINGML || uri === STRICT_DRAWINGML;
+const canonicalNamespace = (uri: string): string => {
+  if (uri === STRICT_WORD) return WORD;
+  if (uri === STRICT_DRAWINGML) return DRAWINGML;
+  if (uri === STRICT_CHART) return CHART;
+
+  return uri;
+};
+
+// Passive Transitional, Strict OOXML, modern Word 365, and DrawingML/Chart/Diagram
+// namespaces. Active/executable elements inside them remain blocked by ACTIVE_ELEMENTS.
 const PASSIVE_NAMESPACES: ReadonlySet<string> = new Set([
+  'http://purl.oclc.org/ooxml/drawingml/chart',
+  'http://purl.oclc.org/ooxml/drawingml/chartDrawing',
+  'http://purl.oclc.org/ooxml/drawingml/diagram',
+  'http://purl.oclc.org/ooxml/drawingml/lockedCanvas',
+  'http://purl.oclc.org/ooxml/drawingml/main',
+  'http://purl.oclc.org/ooxml/drawingml/picture',
+  'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing',
+  'http://purl.oclc.org/ooxml/officeDocument/customProperties',
+  STRICT_CUSTOM_XML,
+  'http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes',
+  'http://purl.oclc.org/ooxml/officeDocument/extendedProperties',
+  'http://purl.oclc.org/ooxml/officeDocument/math',
+  STRICT_WORD,
   'http://purl.org/dc/dcmitype/',
   'http://purl.org/dc/elements/1.1/',
   'http://purl.org/dc/terms/',
+  'http://schemas.microsoft.com/office/drawing/2010/main',
+  'http://schemas.microsoft.com/office/drawing/2010/picture',
+  'http://schemas.microsoft.com/office/drawing/2012/chart',
+  'http://schemas.microsoft.com/office/drawing/2012/chartStyle',
+  'http://schemas.microsoft.com/office/drawing/2014/chartex',
   'http://schemas.microsoft.com/office/thememl/2012/main',
   'http://schemas.microsoft.com/office/word/2010/wordml',
+  'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas',
+  'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
+  'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup',
+  'http://schemas.microsoft.com/office/word/2010/wordprocessingInk',
   'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
   'http://schemas.microsoft.com/office/word/2012/wordml',
+  'http://schemas.microsoft.com/office/word/2015/wordml/symex',
   'http://schemas.microsoft.com/office/word/2016/wordml/cid',
+  'http://schemas.microsoft.com/office/word/2018/wordml',
   'http://schemas.microsoft.com/office/word/2018/wordml/cex',
-  'http://schemas.openxmlformats.org/drawingml/2006/main',
+  'http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash',
+  'http://schemas.microsoft.com/office/word/2023/wordml/word16du',
+  CHART,
+  'http://schemas.openxmlformats.org/drawingml/2006/chartDrawing',
+  'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+  'http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas',
+  DRAWINGML,
   'http://schemas.openxmlformats.org/drawingml/2006/picture',
   'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
   'http://schemas.openxmlformats.org/markup-compatibility/2006',
@@ -102,9 +147,9 @@ const REVIEW_PART_NAMESPACES: ReadonlySet<string> = new Set([
 
 // Elements that embed, fetch or run content even when their relationship is
 // also refused: OLE and ActiveX objects, imported chunks, external templates and
-// schemas, subdocuments, frames, mail-merge data and XSLT. Macro projects are
-// parts, so the relationship vocabulary refuses them.
+// schemas, subdocuments, frames, mail-merge data, XSLT, and chart embedded workbooks.
 const ACTIVE_ELEMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [CHART, new Set(['externalData'])],
   [
     DRAWINGML,
     new Set(['audioFile', 'quickTimeFile', 'videoFile', 'wavAudioFile']),
@@ -139,8 +184,142 @@ const VML_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
   'src',
 ]);
 
-// The writer's page-number field is the only recognized instruction.
-const RECOGNIZED_FIELDS: ReadonlySet<string> = new Set(['PAGE']);
+// Allowlist of passive Word field instructions (matched case-insensitively on
+// every frame of the complex-field stack). HYPERLINK also validates its target.
+const RECOGNIZED_FIELDS: ReadonlySet<string> = new Set([
+  'AUTHOR',
+  'CREATEDATE',
+  'DATE',
+  'DOCPROPERTY',
+  'EQ',
+  'FILENAME',
+  'HYPERLINK',
+  'MERGEFIELD',
+  'NUMPAGES',
+  'PAGE',
+  'PAGEREF',
+  'PRINTDATE',
+  'REF',
+  'SAVEDATE',
+  'SECTION',
+  'SECTIONPAGES',
+  'SEQ',
+  'STYLEREF',
+  'SUBJECT',
+  'SYMBOL',
+  'TIME',
+  'TITLE',
+  'TOC',
+]);
+
+const tokenizeFieldArgs = (input: string): readonly string[] | null => {
+  const tokens: string[] = [];
+  let index = 0;
+
+  while (index < input.length) {
+    while (index < input.length && /\s/u.test(input[index])) index += 1;
+    if (index >= input.length) break;
+    if (input[index] === '"') {
+      index += 1;
+      let token = '';
+      let closed = false;
+
+      while (index < input.length) {
+        const ch = input[index];
+
+        if (ch === '\\' && index + 1 < input.length) {
+          token += input[index + 1];
+          index += 2;
+        } else if (ch === '"') {
+          closed = true;
+          index += 1;
+          break;
+        } else {
+          token += ch;
+          index += 1;
+        }
+      }
+      if (!closed) return null;
+      tokens.push(token);
+    } else {
+      const start = index;
+
+      while (index < input.length && !/\s/u.test(input[index])) index += 1;
+      tokens.push(input.slice(start, index));
+    }
+  }
+
+  return tokens;
+};
+
+const isAllowedHyperlinkField = (rest: string): boolean => {
+  const tokens = tokenizeFieldArgs(rest);
+
+  if (!tokens || tokens.length === 0) return false;
+  let target: string | null = null;
+  let hasBookmarkAnchor = false;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+
+    if (token.startsWith('\\')) {
+      const flag = token.toLowerCase();
+
+      if (flag === '\\l') {
+        if (i + 1 >= tokens.length) return false;
+        hasBookmarkAnchor = true;
+        i += 1;
+      } else if (flag === '\\o' || flag === '\\t' || flag === '\\*') {
+        if (i + 1 >= tokens.length) return false;
+        i += 1;
+      } else if (flag === '\\m' || flag === '\\n' || flag === '\\h') {
+        continue;
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (target !== null) return false;
+    target = token;
+  }
+
+  if (target !== null) {
+    const decision = decideUrl('navigation', target, {
+      allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+    });
+
+    return decision.ok && /^[a-z][a-z\d+.-]*:/iu.test(decision.url);
+  }
+
+  return hasBookmarkAnchor;
+};
+
+const checkFieldInstruction = (
+  instruction: string
+): SourceViolationInit | null => {
+  const normalized = instruction.trim();
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)(?:[\s\u00A0]+([\s\S]*))?$/u.exec(
+    normalized
+  );
+
+  if (!match) {
+    return {
+      detail: normalized.split(/\s+/u, 1)[0] || 'empty',
+      feature: 'field-instruction',
+    };
+  }
+  const name = match[1].toUpperCase();
+  const rest = match[2] ?? '';
+
+  if (!RECOGNIZED_FIELDS.has(name)) {
+    return { detail: name, feature: 'field-instruction' };
+  }
+  if (name === 'HYPERLINK' && !isAllowedHyperlinkField(rest)) {
+    return { detail: 'HYPERLINK', feature: 'field-instruction' };
+  }
+
+  return null;
+};
 
 const ascii = (value: string) =>
   Array.from(value, (character) => character.charCodeAt(0));
@@ -264,12 +443,44 @@ const PACKAGE_VOCABULARY: RelationshipVocabulary = new Map(
   Array.from(ROOT_PARTS, ([type, { contentTypes }]) => [type, contentTypes])
 );
 
+const canonicalRelationshipType = (type: string): string =>
+  type.startsWith(`${STRICT_RELATIONSHIPS_NS}/`)
+    ? `${OFFICE_RELATIONSHIPS}/${type.slice(STRICT_RELATIONSHIPS_NS.length + 1)}`
+    : type;
+
 export const docxRootPartOnEdit = (type: string): RootPartOnEdit | undefined =>
-  ROOT_PARTS.get(type)?.onEdit;
+  ROOT_PARTS.get(canonicalRelationshipType(type))?.onEdit;
 
 const CONTENT_VOCABULARY: RelationshipVocabulary = new Map([
   [HYPERLINK, []],
   [`${OFFICE_RELATIONSHIPS}/image`, RASTER_TYPES],
+]);
+
+const CHART_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+const CHART_STYLE_CONTENT_TYPE = 'application/vnd.ms-office.chartstyle+xml';
+const CHART_COLOR_STYLE_CONTENT_TYPE =
+  'application/vnd.ms-office.chartcolorstyle+xml';
+const DIAGRAM_DATA_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml';
+const DIAGRAM_LAYOUT_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml';
+const DIAGRAM_STYLE_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml';
+const DIAGRAM_COLORS_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml';
+
+const CHART_VOCABULARY: RelationshipVocabulary = new Map([
+  [HYPERLINK, []],
+  [`${OFFICE_RELATIONSHIPS}/image`, RASTER_TYPES],
+  [
+    'http://schemas.microsoft.com/office/2011/relationships/chartStyle',
+    [CHART_STYLE_CONTENT_TYPE],
+  ],
+  [
+    'http://schemas.microsoft.com/office/2011/relationships/chartColorStyle',
+    [CHART_COLOR_STYLE_CONTENT_TYPE],
+  ],
 ]);
 
 /**
@@ -289,6 +500,26 @@ const MAIN_DOCUMENT_PARTS: ReadonlyMap<
   [
     `${OFFICE_RELATIONSHIPS}/image`,
     { contentTypes: RASTER_TYPES, onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/chart`,
+    { contentTypes: [CHART_CONTENT_TYPE], onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/diagramColors`,
+    { contentTypes: [DIAGRAM_COLORS_CONTENT_TYPE], onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/diagramData`,
+    { contentTypes: [DIAGRAM_DATA_CONTENT_TYPE], onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/diagramLayout`,
+    { contentTypes: [DIAGRAM_LAYOUT_CONTENT_TYPE], onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/diagramQuickStyle`,
+    { contentTypes: [DIAGRAM_STYLE_CONTENT_TYPE], onEdit: 'body' },
   ],
   [
     `${OFFICE_RELATIONSHIPS}/comments`,
@@ -400,11 +631,13 @@ const MAIN_DOCUMENT_VOCABULARY: RelationshipVocabulary = new Map(
 );
 
 export const docxMainPartOnEdit = (type: string): MainPartOnEdit | undefined =>
-  MAIN_DOCUMENT_PARTS.get(type)?.onEdit;
+  MAIN_DOCUMENT_PARTS.get(canonicalRelationshipType(type))?.onEdit;
 
 const RELATIONSHIPS_BY_OWNER: ReadonlyMap<string, RelationshipVocabulary> =
   new Map([
     [MAIN_DOCUMENT, MAIN_DOCUMENT_VOCABULARY],
+    [CHART_CONTENT_TYPE, CHART_VOCABULARY],
+    [DIAGRAM_DATA_CONTENT_TYPE, CONTENT_VOCABULARY],
     [
       CUSTOM_XML_ITEM,
       new Map([
@@ -447,7 +680,7 @@ const parseOrNull = <T>(parse: () => T): T | null => {
 
 const wordAttribute = (tag: SaxesTagNS, local: string) =>
   Object.values(tag.attributes).find(
-    (attribute) => attribute.uri === WORD && attribute.local === local
+    (attribute) => isWordNamespace(attribute.uri) && attribute.local === local
   )?.value;
 
 /** Collects the first non-passive markup of one XML part during its SAX pass. */
@@ -464,14 +697,9 @@ export const createDocxMarkupInspector = (part: string) => {
     first ??= violation(part, init);
   };
   const checkInstruction = (instruction: string) => {
-    const normalized = instruction.trim();
+    const issue = checkFieldInstruction(instruction);
 
-    if (!RECOGNIZED_FIELDS.has(normalized)) {
-      fail({
-        detail: normalized.split(/\s+/, 1)[0] || 'empty',
-        feature: 'field-instruction',
-      });
-    }
+    if (issue) fail(issue);
   };
   const openField = (tag: SaxesTagNS) => {
     const type = wordAttribute(tag, 'fldCharType');
@@ -494,7 +722,7 @@ export const createDocxMarkupInspector = (part: string) => {
     close(tag: SaxesTagNS) {
       if (
         instructionDepth > 0 &&
-        tag.uri === WORD &&
+        isWordNamespace(tag.uri) &&
         (tag.local === 'instrText' || tag.local === 'delInstrText')
       ) {
         instructionDepth -= 1;
@@ -515,8 +743,8 @@ export const createDocxMarkupInspector = (part: string) => {
     },
     open(tag: SaxesTagNS) {
       const isAllowedHyperlinkElement =
-        (tag.uri === WORD && tag.local === 'hyperlink') ||
-        (tag.uri === DRAWINGML &&
+        (isWordNamespace(tag.uri) && tag.local === 'hyperlink') ||
+        (isDrawingMlNamespace(tag.uri) &&
           (tag.local === 'hlinkClick' || tag.local === 'hlinkHover'));
 
       for (const attribute of Object.values(tag.attributes)) {
@@ -553,7 +781,7 @@ export const createDocxMarkupInspector = (part: string) => {
 
         return;
       }
-      if (ACTIVE_ELEMENTS.get(tag.uri)?.has(tag.local)) {
+      if (ACTIVE_ELEMENTS.get(canonicalNamespace(tag.uri))?.has(tag.local)) {
         fail({ detail: tag.local, feature: 'active-content' });
 
         return;
@@ -569,7 +797,7 @@ export const createDocxMarkupInspector = (part: string) => {
 
         return;
       }
-      if (tag.uri !== WORD) return;
+      if (!isWordNamespace(tag.uri)) return;
       if (tag.local === 'fldSimple') {
         checkInstruction(wordAttribute(tag, 'instr') ?? '');
       } else if (tag.local === 'fldChar') {
@@ -643,15 +871,16 @@ export const findDocxSourceViolations = (
       continue;
     }
     for (const relationship of relationships) {
-      const detail = relationshipName(relationship.type);
-      const targetTypes = owner.vocabulary.get(relationship.type);
+      const canonicalType = canonicalRelationshipType(relationship.type);
+      const detail = relationshipName(canonicalType);
+      const targetTypes = owner.vocabulary.get(canonicalType);
 
       if (relationship.external) {
         const nonHyperlinkIds = pkg.xmlNonHyperlinkRelIds.get(owner.part);
 
         if (
           !targetTypes ||
-          relationship.type !== HYPERLINK ||
+          canonicalType !== HYPERLINK ||
           !isDocxHyperlinkTarget(relationship.target) ||
           nonHyperlinkIds?.has(relationship.id)
         ) {
@@ -680,7 +909,7 @@ export const findDocxSourceViolations = (
         );
         continue;
       }
-      if (relationship.type === `${OFFICE_RELATIONSHIPS}/customXml`) {
+      if (canonicalType === `${OFFICE_RELATIONSHIPS}/customXml`) {
         if (!isCustomXmlItem(target)) {
           violations.push(
             violation(target, { detail: contentType, feature: 'part' })
@@ -694,12 +923,12 @@ export const findDocxSourceViolations = (
           );
         }
       }
-      if (relationship.type === OFFICE_DOCUMENT) {
+      if (canonicalType === OFFICE_DOCUMENT) {
         mainDocuments += 1;
       } else if (owner.part === '') {
-        const count = (rootRelationshipCounts.get(relationship.type) ?? 0) + 1;
+        const count = (rootRelationshipCounts.get(canonicalType) ?? 0) + 1;
 
-        rootRelationshipCounts.set(relationship.type, count);
+        rootRelationshipCounts.set(canonicalType, count);
         if (count > 1) {
           violations.push(
             violation(relationshipsPart, { detail, feature: 'relationship' })

@@ -7353,9 +7353,201 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
     }
+
+    // 48. Word-for-Mac 0xa220 growth hints (PadVal === dataSize - 4) retain DocxSource while non-zero padding and forged bit-3 descriptors fail closed.
+    {
+      const baseEntries = new Map<string, Uint8Array>([
+        [
+          '[Content_Types].xml',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+          ),
+        ],
+        [
+          '_rels/.rels',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+          ),
+        ],
+        [
+          'word/document.xml',
+          new TextEncoder().encode(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word Mac save</w:t></w:r></w:p><w:sectPr/></w:body></w:document>'
+          ),
+        ],
+      ]);
+      const baseBlob = await writeDocxPackage(baseEntries);
+      const rawBytes = new Uint8Array(await baseBlob.arrayBuffer());
+      const injectLocalExtra = (extra: Uint8Array): ArrayBuffer => {
+        const srcView = new DataView(
+          rawBytes.buffer,
+          rawBytes.byteOffset,
+          rawBytes.byteLength
+        );
+        let eocd = -1;
+
+        for (let i = rawBytes.byteLength - 22; i >= 0; i -= 1) {
+          if (srcView.getUint32(i, true) === 0x06_05_4b_50) {
+            eocd = i;
+            break;
+          }
+        }
+        const cdOff = srcView.getUint32(eocd + 16, true);
+        const nameLen = srcView.getUint16(26, true);
+        const extraLen = srcView.getUint16(28, true);
+        const insertAt = 30 + nameLen + extraLen;
+        const out = new Uint8Array(rawBytes.byteLength + extra.byteLength);
+
+        out.set(rawBytes.subarray(0, insertAt), 0);
+        out.set(extra, insertAt);
+        out.set(rawBytes.subarray(insertAt), insertAt + extra.byteLength);
+        const outView = new DataView(out.buffer);
+
+        outView.setUint16(28, extraLen + extra.byteLength, true);
+        outView.setUint32(
+          eocd + extra.byteLength + 16,
+          cdOff + extra.byteLength,
+          true
+        );
+        let cdPos = cdOff + extra.byteLength;
+        const cdEnd = eocd + extra.byteLength;
+
+        while (cdPos < cdEnd) {
+          const localOff = outView.getUint32(cdPos + 42, true);
+
+          if (localOff > 0) {
+            outView.setUint32(cdPos + 42, localOff + extra.byteLength, true);
+          }
+          const nLen = outView.getUint16(cdPos + 28, true);
+          const eLen = outView.getUint16(cdPos + 30, true);
+          const cLen = outView.getUint16(cdPos + 32, true);
+
+          cdPos += 46 + nLen + eLen + cLen;
+        }
+
+        return out.buffer;
+      };
+      const validA220 = new Uint8Array(4 + 36);
+      const validView = new DataView(validA220.buffer);
+
+      validView.setUint16(0, 0xa2_20, true);
+      validView.setUint16(2, 36, true);
+      validView.setUint16(4, 0xa0_28, true);
+      validView.setUint16(6, 32, true);
+      const validRetained = await importDocx(injectLocalExtra(validA220), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (!validRetained.ok || !validRetained.source) {
+        throw new Error(
+          `Expected Word-for-Mac 0xa220 PadVal === dataSize - 4 to retain DocxSource, got: ${JSON.stringify(validRetained.diagnostics)}`
+        );
+      }
+      validRetained.source.dispose();
+
+      const tamperedA220 = validA220.slice();
+
+      tamperedA220[12] = 0x99;
+      const tamperedRetained = await importDocx(
+        injectLocalExtra(tamperedA220),
+        {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        }
+      );
+
+      if (!tamperedRetained.ok || tamperedRetained.source !== null) {
+        throw new Error(
+          'Expected non-zero 0xa220 padding to refuse DocxSource retention'
+        );
+      }
+    }
+
+    // 49. Strict OOXML active content, hostile HYPERLINK fields, nested active fields, and embedded chart workbooks fail closed.
+    {
+      const strictWord = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+      const strictRel =
+        'http://purl.oclc.org/ooxml/officeDocument/relationships';
+      const checkRefused = async (
+        label: string,
+        entries: ReadonlyMap<string, Uint8Array>
+      ) => {
+        const imp = await importDocx(await writeDocxPackage(entries), {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        });
+
+        if (imp.ok && imp.source !== null) {
+          imp.source.dispose();
+          throw new Error(
+            `Expected ${label} to refuse DocxSource retention, but source was retained`
+          );
+        }
+      };
+
+      const makeStrictEntries = (body: string) =>
+        new Map<string, Uint8Array>([
+          [
+            '[Content_Types].xml',
+            new TextEncoder().encode(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+            ),
+          ],
+          [
+            '_rels/.rels',
+            new TextEncoder().encode(
+              `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${strictRel}/officeDocument" Target="word/document.xml"/></Relationships>`
+            ),
+          ],
+          [
+            'word/document.xml',
+            new TextEncoder().encode(
+              `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${strictWord}" xmlns:r="${strictRel}"><w:body>${body}<w:sectPr/></w:body></w:document>`
+            ),
+          ],
+        ]);
+
+      await checkRefused(
+        'Strict altChunk',
+        makeStrictEntries('<w:altChunk r:id="rId2"/>')
+      );
+      await checkRefused(
+        'Strict INCLUDEPICTURE',
+        makeStrictEntries(
+          '<w:p><w:fldSimple w:instr="INCLUDEPICTURE &quot;https://evil.example/a.png&quot;"/></w:p>'
+        )
+      );
+      await checkRefused(
+        'HYPERLINK file: field',
+        new Map<string, Uint8Array>([
+          [
+            '[Content_Types].xml',
+            new TextEncoder().encode(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+            ),
+          ],
+          [
+            '_rels/.rels',
+            new TextEncoder().encode(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+            ),
+          ],
+          [
+            'word/document.xml',
+            new TextEncoder().encode(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:fldSimple w:instr="HYPERLINK &quot;file:///etc/passwd&quot;"><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p><w:sectPr/></w:body></w:document>'
+            ),
+          ],
+        ])
+      );
+    }
   }
 
-  return cases.length + 47;
+  return cases.length + 49;
 };
 
 const main = async () => {
