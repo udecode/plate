@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.21
+
+### Patch Changes
+
+- [`3263784`](https://github.com/udecode/plate/commit/3263784e029063fd39f7d15e49599de290ebc638) by [@zbeyens](https://github.com/zbeyens) –
+  - Add writable bidirectional lenses (`defineLens`, `defineRecordLens`, `composeLenses`, `EditorLensError`, `createEditorView(editor, { lens })`, and `<EditorRoot lens>`) for confined, live-editable projections over blocks, subtrees, named roots, and typed records
+
 ## 54.0.0-beta.20
 
 ### Patch Changes
