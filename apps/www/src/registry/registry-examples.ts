@@ -1077,6 +1077,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Design, fold, and mail a physical card in 3D: unfold from front cover to a live Plate inside spread with multiplayer group signing and an ink pad, rewrite or translate the inside letter with inline AI/voice diffs, step through 250 CSV mail-merge recipients, toggle 3 mm bleed and crop marks, and download a 300 DPI print-ready PDF.',
+      files: [
+        {
+          path: 'examples/card-studio-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestion',
+          },
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+        ],
+      },
+      name: 'card-studio-demo',
+      title: 'Physical card studio',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

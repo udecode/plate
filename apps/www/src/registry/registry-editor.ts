@@ -876,6 +876,31 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Physical card and direct-mail studio with tactile 3D front/inside/back folding, live multiplayer group signing and vector ink pad, AI/voice inside-letter tracked diffs, 1-of-250 CSV mail merge, bleed/crop-mark preflight, and 300 DPI print-ready PDF export.',
+    files: [
+      {
+        path: 'components/editor/card-studio-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/card-studio.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/suggestion', title: 'Suggestion' },
+        { route: '/docs/ink', title: 'Ink' },
+      ],
+      examples: ['card-studio-demo'],
+      label: 'New',
+    },
+    name: 'card-studio',
+    title: 'Physical Card Studio',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

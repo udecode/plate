@@ -251,6 +251,13 @@ const VIRAL_BLOCKS = [
     slug: 'sketch-to-block-demo',
     title: 'Sketch to block',
   },
+  {
+    description:
+      'Fold a 3D physical card with multiplayer ink signing, AI/voice letter diffs, 1-of-250 mail merge and 300 DPI print PDF.',
+    docHref: '/docs/suggestion',
+    slug: 'card-studio-demo',
+    title: 'Physical Card Studio',
+  },
 ].map((block): Block => ({ ...block, category: 'viral', tier: 'MIT' }));
 
 export const BLOCKS = [...SLICE_BLOCKS, ...VIRAL_BLOCKS];

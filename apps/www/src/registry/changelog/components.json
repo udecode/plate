@@ -33,6 +33,8 @@
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
     ],
+    "card-studio": ["2026-12-03-card-studio-demo"],
+    "card-studio-demo": ["2026-12-03-card-studio-demo"],
     "chat-table-morph": ["2026-12-03-chat-table-morph-demo"],
     "chat-table-morph-demo": ["2026-12-03-chat-table-morph-demo"],
     "records-portal": ["2026-12-03-database-portals"],

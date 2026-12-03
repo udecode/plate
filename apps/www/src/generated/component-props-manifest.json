@@ -1630,6 +1630,40 @@
         ]
       }
     ],
+    "card-studio": [
+      {
+        "name": "CardStudioWorkspace",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/card-studio.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "card-studio",
+              "card-studio-bar",
+              "card-studio-card",
+              "card-studio-cover-leaf",
+              "card-studio-object",
+              "card-studio-preflight",
+              "card-studio-stage"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-view"
+          }
+        ],
+        "description": "Physical card studio: 3D folding card, live mail merge and print-ready PDF."
+      }
+    ],
     "chat-table-morph": [
       {
         "name": "ChatTableMorphArtifact",

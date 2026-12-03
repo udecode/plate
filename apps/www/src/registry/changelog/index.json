@@ -113,6 +113,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-card-studio-demo",
+      "href": "/registry/changelog/2026-12-03-card-studio-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Physical Card Studio component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["card-studio", "card-studio-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-chat-table-morph-demo",
       "href": "/registry/changelog/2026-12-03-chat-table-morph-demo.json",
       "status": "draft",

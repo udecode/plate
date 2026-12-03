@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-card-studio-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-card-studio-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Physical Card Studio component and demo",
+  "targets": [
+    {
+      "name": "card-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/card-studio-engine.ts",
+        "apps/www/src/registry/components/editor/card-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "card-studio-demo",
+      "files": ["apps/www/src/registry/examples/card-studio-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-card-studio-physical-3d-fold-print-pdf-a94e7c21",
+      "kind": "new",
+      "summary": "Add `CardStudioWorkspace` and zero-import `card-studio-engine.ts` for tactile 3D front/inside/back card folding, multiplayer group signing with a live ink pad, AI tone/language and voice inside-letter tracked diffs, 1-of-250 CSV mail merge, bleed/crop-mark preflight overlays, and 4-page 300 DPI print-ready PDF export",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["card-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-card-studio-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-card-studio-demo-2",
+      "kind": "behavior",
+      "summary": "Add a Physical Card Studio demo at `/blocks/card-studio-demo` showcasing 3D folded stationery, live inside-spread Plate editing, group signing, batch mail merge, and print-ready PDF download",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["card-studio-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-card-studio-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
