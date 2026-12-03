@@ -76,24 +76,31 @@ export const isAt = <E extends Editor>(
 
       if (!blockEntry) return false;
 
-      if (start) {
-        return editor.api.isStart(at, blockEntry[1]);
+      if (start && !editor.api.isStart(at, blockEntry[1])) {
+        return false;
       }
 
-      if (end) {
-        return editor.api.isEnd(at, blockEntry[1]);
+      if (end && !editor.api.isEnd(at, blockEntry[1])) {
+        return false;
       }
+
+      return true;
     }
 
     return false;
   }
   // Handle Range
   if (RangeApi.isRange(at)) {
+    if (!text && !blocks && !block && !start && !end) return false;
+
     const [startPoint, endPoint] = RangeApi.edges(at);
 
-    // Check if range is in single text node
-    if (text) {
-      return PathApi.equals(startPoint.path, endPoint.path);
+    if (text && !PathApi.equals(startPoint.path, endPoint.path)) {
+      return false;
+    }
+
+    if (!blocks && !block && !start && !end) {
+      return true;
     }
 
     const startBlock = editor.api.block({
@@ -105,28 +112,38 @@ export const isAt = <E extends Editor>(
       ...options,
     });
 
-    // Handle blocks edge cases
     if (blocks) {
       if (!startBlock && !endBlock) return false;
-      if (!startBlock || !endBlock) return true;
+      if (
+        startBlock &&
+        endBlock &&
+        PathApi.equals(startBlock[1], endBlock[1])
+      ) {
+        return false;
+      }
+    }
 
-      return !PathApi.equals(startBlock[1], endBlock[1]);
+    if (block || start || end) {
+      if (!startBlock || !endBlock) return false;
+      if (block && !PathApi.equals(startBlock[1], endBlock[1])) {
+        return false;
+      }
+      if (
+        start &&
+        !(
+          editor.api.isStart(startPoint, startBlock[1]) ||
+          (RangeApi.isExpanded(at) &&
+            editor.api.isStart(endPoint, startBlock[1]))
+        )
+      ) {
+        return false;
+      }
+      if (end && !editor.api.isEnd(endPoint, endBlock[1])) {
+        return false;
+      }
     }
-    if (!startBlock || !endBlock) return false;
-    // Check if range is in single block
-    if (block) {
-      return PathApi.equals(startBlock[1], endBlock[1]);
-    }
-    // Check block boundaries
-    if (start) {
-      return (
-        editor.api.isStart(startPoint, startBlock[1]) ||
-        (RangeApi.isExpanded(at) && editor.api.isStart(endPoint, startBlock[1]))
-      );
-    }
-    if (end) {
-      return editor.api.isEnd(endPoint, endBlock[1]);
-    }
+
+    return true;
   }
 
   return false;
