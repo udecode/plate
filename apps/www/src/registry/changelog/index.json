@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-add-agent-canvas",
+      "href": "/registry/changelog/2026-12-03-add-agent-canvas.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Agent Canvas multimodal chat-canvas components and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["agent-canvas", "agent-canvas-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-blackout-redaction-demo",
       "href": "/registry/changelog/2026-12-03-blackout-redaction-demo.json",
       "status": "draft",

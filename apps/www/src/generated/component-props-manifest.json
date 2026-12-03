@@ -1,5 +1,474 @@
 {
   "components": {
+    "agent-canvas": [
+      {
+        "name": "AgentCanvasStatic",
+        "props": [
+          {
+            "name": "thread",
+            "required": true,
+            "type": "AgentCanvasThread"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-canvas-static"
+            ]
+          }
+        ],
+        "description": "Server-safe transcript of an agent canvas thread with its tables evaluated."
+      },
+      {
+        "name": "AgentCanvasWorkspace",
+        "props": [
+          {
+            "name": "thread",
+            "required": true,
+            "type": "AgentCanvasThread"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultTab",
+            "required": false,
+            "type": "(typeof CANVAS_TABS)[number]['value']",
+            "default": "'table'"
+          },
+          {
+            "name": "playback",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-message-role",
+            "values": [
+              "assistant",
+              "user"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-canvas-workspace"
+            ]
+          },
+          {
+            "name": "data-table-pill"
+          }
+        ],
+        "description": "A chat thread beside a three-mode canvas: steer replies and UI captures with Ink, send board fairies and cite clusters, and edit streamed tables live. Every artifact hands context back to the chat composer."
+      },
+      {
+        "name": "AgentReplyBlock",
+        "props": [
+          {
+            "name": "block",
+            "required": true,
+            "type": "MarkdownReplyBlock"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-block-id"
+          }
+        ],
+        "description": "Renders one Markdown reply block; tables render as a compact grid."
+      },
+      {
+        "name": "BoardChatDock",
+        "props": [
+          {
+            "name": "board",
+            "required": true,
+            "type": "AgentCanvasBoard"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onCite",
+            "required": false,
+            "type": "(chip: AgentCanvasChip, prompt: BoardChatPromptChip) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-arrow"
+          },
+          {
+            "name": "data-board-id"
+          },
+          {
+            "name": "data-board-overlay"
+          },
+          {
+            "name": "data-board-shape"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "board-chat-dock"
+            ]
+          }
+        ],
+        "description": "A spatial board docked beside chat: select notes, send a fairy to cluster, connect, compare or summarize them, and cite the selection into chat."
+      },
+      {
+        "name": "ChatTableArtifact",
+        "props": [
+          {
+            "name": "markdown",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultView",
+            "required": false,
+            "type": "(typeof TABLE_VIEWS)[number]['value']",
+            "default": "'ledger'"
+          },
+          {
+            "name": "onShare",
+            "required": false,
+            "type": "(chip: AgentCanvasChip) => void"
+          },
+          {
+            "name": "streaming",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "tableIndex",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string",
+            "default": "'Table'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-chat-table"
+          },
+          {
+            "name": "data-chat-table-total"
+          },
+          {
+            "name": "data-chat-table-view",
+            "values": [
+              "chart",
+              "pivot",
+              "timeline"
+            ]
+          },
+          {
+            "name": "data-edited"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-artifact"
+            ]
+          },
+          {
+            "name": "data-streaming"
+          }
+        ],
+        "description": "Upgrades a streamed Markdown table into a live artifact: click a cell to edit it, and the exact-decimal totals, Timeline, Chart and Pivot follow."
+      },
+      {
+        "name": "ChatTableArtifactStatic",
+        "props": [
+          {
+            "name": "markdown",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "tableIndex",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-chat-table-total"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-artifact-static"
+            ]
+          }
+        ],
+        "description": "Server-safe calculated ledger and spend chart for a chat Markdown table."
+      },
+      {
+        "name": "InkSteerCard",
+        "props": [
+          {
+            "name": "target",
+            "required": true,
+            "type": "| Readonly<{ kind: 'reply'; markdown: string; title: string }> | Readonly<{ kind: 'screenshot'; screenshot: AgentCanvasScreenshot }>"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultInstruction",
+            "required": false,
+            "type": "string",
+            "default": "''"
+          },
+          {
+            "name": "onSteer",
+            "required": false,
+            "type": "(turn: InkSteerTurn) => void"
+          },
+          {
+            "name": "quickMarkBlockId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-layer"
+          },
+          {
+            "name": "data-ink-surface"
+          },
+          {
+            "name": "data-ink-target"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "ink-steer-card"
+            ]
+          }
+        ],
+        "description": "An assistant reply or UI capture with a freehand Ink layer. Marks become a validated steer packet; the preview is engine-rendered vector SVG."
+      },
+      {
+        "name": "InkSteerStatic",
+        "props": [
+          {
+            "name": "strokes",
+            "required": true,
+            "type": "readonly InkSteerStroke[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "instruction",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "markdown",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "screenshot",
+            "required": false,
+            "type": "AgentCanvasScreenshot"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "ink-steer-static"
+            ]
+          }
+        ],
+        "description": "Server-safe reply or UI capture with its Ink marks drawn on top."
+      }
+    ],
+    "agent-canvas-static": [
+      {
+        "name": "AgentCanvasStatic",
+        "props": [
+          {
+            "name": "thread",
+            "required": true,
+            "type": "AgentCanvasThread"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-canvas-static"
+            ]
+          }
+        ],
+        "description": "Server-safe transcript of an agent canvas thread with its tables evaluated."
+      },
+      {
+        "name": "AgentReplyBlock",
+        "props": [
+          {
+            "name": "block",
+            "required": true,
+            "type": "MarkdownReplyBlock"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-block-id"
+          }
+        ],
+        "description": "Renders one Markdown reply block; tables render as a compact grid."
+      },
+      {
+        "name": "ChatTableArtifactStatic",
+        "props": [
+          {
+            "name": "markdown",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "tableIndex",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-chat-table-total"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-artifact-static"
+            ]
+          }
+        ],
+        "description": "Server-safe calculated ledger and spend chart for a chat Markdown table."
+      },
+      {
+        "name": "InkSteerStatic",
+        "props": [
+          {
+            "name": "strokes",
+            "required": true,
+            "type": "readonly InkSteerStroke[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "instruction",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "markdown",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "screenshot",
+            "required": false,
+            "type": "AgentCanvasScreenshot"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "ink-steer-static"
+            ]
+          }
+        ],
+        "description": "Server-safe reply or UI capture with its Ink marks drawn on top."
+      }
+    ],
     "agent-chat": [
       {
         "name": "AgentChat",

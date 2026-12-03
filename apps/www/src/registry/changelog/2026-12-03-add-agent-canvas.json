@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-add-agent-canvas",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-add-agent-canvas.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Agent Canvas multimodal chat-canvas components and demo",
+  "targets": [
+    {
+      "name": "agent-canvas",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-canvas-engine.ts",
+        "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "apps/www/src/registry/components/editor/agent-canvas.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-canvas-static",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-canvas-engine.ts",
+        "apps/www/src/registry/components/editor/agent-canvas-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-agent-canvas-multimodal-chat-components-demo-35316a82",
+      "kind": "new",
+      "summary": "Add Agent Canvas multimodal chat-canvas components and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-canvas", "agent-canvas-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-agent-canvas",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

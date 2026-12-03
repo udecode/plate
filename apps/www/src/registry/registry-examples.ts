@@ -337,6 +337,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A Q4 product launch chat beside a three-mode canvas: mark up the launch page or the agent plan with Ink to send a steer turn, send board fairies to cluster and cite notes into chat, and edit a streamed budget table live across Ledger, Timeline, Chart, and Pivot.',
+    files: [
+      { path: 'examples/agent-canvas-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/agent-canvas-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+    },
+    name: 'agent-canvas-demo',
+    title: 'Agent Canvas',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

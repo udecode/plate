@@ -1590,6 +1590,53 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/agent-canvas-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-canvas-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-canvas.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-canvas',
+    type: 'registry:component',
+    description:
+      'A chat thread beside a multimodal canvas: Ink steer marks on replies and UI captures, a docked board with Pip, Milo and Sera fairies that cite clusters into chat, and streamed Markdown tables upgraded to live exact-decimal Ledger, Timeline, Chart and Pivot views.',
+    title: 'Agent Canvas',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['agent-canvas-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/agent-canvas-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-canvas-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-canvas-static',
+    registryDependencies: ['@plate/records-static'],
+    type: 'registry:component',
+    description:
+      'Static server renderers for Agent Canvas threads, Ink steer marks, and chat tables with exact-decimal totals and a spend chart.',
+    title: 'Agent Canvas Static',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['agent-canvas-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/playbook-engine.ts',
         type: 'registry:lib',
       },

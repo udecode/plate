@@ -118,6 +118,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Live smart chip OAuth isolation',
       },
       { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
+      {
+        id: 'board-overlay-isolation',
+        title: 'Board overlay isolation & frame locks',
+      },
     ],
     id: 'agents',
   },
@@ -218,12 +222,14 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/board-demo',
     description:
-      'Visual canvas workspace with BaseBoardPlugin, seven shape plugins, confined spatial agent tools, and overlay sync.',
+      'Visual canvas workspace with BaseBoardPlugin, seven shape plugins, confined spatial agent tools, per-viewer overlay sync, and multimodal chat-canvas D1 Worker.',
     docHref: '/docs/pro/slices/board-workspace',
     files: [
+      '@lib/board/agent-canvas-engine.ts',
       '@lib/board/board-workspace.ts',
       '@lib/board/board-overlay.ts',
       '@lib/board/board-agent-tools.ts',
+      '@lib/board/board-canvas-handler.ts',
       '@lib/board/README.md',
     ],
     infra: 'Browser + Cloudflare DO room (optional AI agent)',

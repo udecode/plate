@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "84ca9a147a11c34ff16d986dc467590426aa5b366a07d97b9d4cd92f30ff5821",
-  "itemCount": 271,
+  "generation": "adaa31c0d5dcf7c758a384d95cb5d975a21afe465a532ca0582433e8530f0ecf",
+  "itemCount": 274,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "5f9a51d2b9221b2c31684b500bea4e25fbcb37e6dc684831f3c03bccebe6931d",
@@ -256,6 +256,9 @@
     "overlays/radix-vega/link.json": "5cea9ebac2e15c971e19858c8f6b8f0b74a9f83ab44070492869ebfe53a2ee7d",
     "overlays/radix-vega/registry.json": "bf0cb42a526c847408a50e2e7284d7445206d28499ca8cfefd68825b428ade4d",
     "overlays/radix-vega/toolbar.json": "b66c5aba433884bd049e30cb8df73eb7ff8c2f678cffa5b778a459181d2d21a9",
+    "r/agent-canvas-demo.json": "056f2ade7086752722f2878448f705d13aaf9c67d7c09ae3b2917fa14cafbcfb",
+    "r/agent-canvas-static.json": "281b542c70f4c89d19ccc982643dcbbd6310e1abb36c0537b3317bd0d6512d71",
+    "r/agent-canvas.json": "a50afc3dd2c96f4b259acdfea64a256f6a9910f4a5fdc14f4a270558c37d2e06",
     "r/agent-chat.json": "f50e40a20a057b95a71b97d758856330c6b04458faa7f8f04c080dc3a7d133a0",
     "r/agent-trace-drawer.json": "27257da51103aefd224db04598d7bbe749f3a46c779bb32b5bde2d59f6f97aea",
     "r/ai-api.json": "41a4a83b6387201b7b588c974cee461fa6713aea1173be962fe33e27f0da4bfd",
@@ -470,7 +473,7 @@
     "r/records.json": "026624aa6d76a04f6c84e901e3df865f74b02e51d3a68857e0cda4c50158554a",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "6e667360240219c3dc9648fe069dea2103a036d6c52912c662bbd6b3584577a2",
+    "r/registry.json": "62a358df85b903ac500e95a10b850ea28ef590773f7436a8ca9eadfbf960496f",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

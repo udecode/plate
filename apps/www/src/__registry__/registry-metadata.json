@@ -1,5 +1,5 @@
 {
-  "generation": "84ca9a147a11c34ff16d986dc467590426aa5b366a07d97b9d4cd92f30ff5821",
+  "generation": "adaa31c0d5dcf7c758a384d95cb5d975a21afe465a532ca0582433e8530f0ecf",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -6132,6 +6132,82 @@
         {
           "files": [
             {
+              "path": "components/editor/agent-canvas-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/agent-canvas-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-canvas-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas-static.tsx"
+            },
+            {
+              "path": "components/editor/agent-canvas.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas.tsx"
+            }
+          ],
+          "name": "agent-canvas",
+          "type": "registry:component",
+          "description": "A chat thread beside a multimodal canvas: Ink steer marks on replies and UI captures, a docked board with Pip, Milo and Sera fairies that cite clusters into chat, and streamed Markdown tables upgraded to live exact-decimal Ledger, Timeline, Chart and Pivot views.",
+          "title": "Agent Canvas",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "agent-canvas-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/records",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/agent-canvas-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/agent-canvas-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-canvas-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas-static.tsx"
+            }
+          ],
+          "name": "agent-canvas-static",
+          "type": "registry:component",
+          "description": "Static server renderers for Agent Canvas threads, Ink steer marks, and chat tables with exact-decimal totals and a spend chart.",
+          "title": "Agent Canvas Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "agent-canvas-demo"
+            ]
+          },
+          "dependencies": [
+            "cn"
+          ],
+          "registryDependencies": [
+            "@plate/records-static"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -7941,6 +8017,32 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/records-tableio"
+          ]
+        },
+        {
+          "description": "A Q4 product launch chat beside a three-mode canvas: mark up the launch page or the agent plan with Ink to send a steer turn, send board fairies to cluster and cite notes into chat, and edit a streamed budget table live across Ledger, Timeline, Chart, and Pivot.",
+          "files": [
+            {
+              "path": "examples/agent-canvas-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-canvas-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ]
+          },
+          "name": "agent-canvas-demo",
+          "title": "Agent Canvas",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/agent-canvas"
           ]
         },
         {
@@ -17825,6 +17927,82 @@
         {
           "files": [
             {
+              "path": "components/editor/agent-canvas-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/agent-canvas-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-canvas-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas-static.tsx"
+            },
+            {
+              "path": "components/editor/agent-canvas.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas.tsx"
+            }
+          ],
+          "name": "agent-canvas",
+          "type": "registry:component",
+          "description": "A chat thread beside a multimodal canvas: Ink steer marks on replies and UI captures, a docked board with Pip, Milo and Sera fairies that cite clusters into chat, and streamed Markdown tables upgraded to live exact-decimal Ledger, Timeline, Chart and Pivot views.",
+          "title": "Agent Canvas",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "agent-canvas-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/records",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/agent-canvas-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/agent-canvas-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-canvas-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-canvas-static.tsx"
+            }
+          ],
+          "name": "agent-canvas-static",
+          "type": "registry:component",
+          "description": "Static server renderers for Agent Canvas threads, Ink steer marks, and chat tables with exact-decimal totals and a spend chart.",
+          "title": "Agent Canvas Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "agent-canvas-demo"
+            ]
+          },
+          "dependencies": [
+            "cn"
+          ],
+          "registryDependencies": [
+            "@plate/records-static"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/playbook-engine.ts",
               "type": "registry:lib",
               "target": "@components/editor/playbook-engine.ts"
@@ -19634,6 +19812,32 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/records-tableio"
+          ]
+        },
+        {
+          "description": "A Q4 product launch chat beside a three-mode canvas: mark up the launch page or the agent plan with Ink to send a steer turn, send board fairies to cluster and cite notes into chat, and edit a streamed budget table live across Ledger, Timeline, Chart, and Pivot.",
+          "files": [
+            {
+              "path": "examples/agent-canvas-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-canvas-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ]
+          },
+          "name": "agent-canvas-demo",
+          "title": "Agent Canvas",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/agent-canvas"
           ]
         },
         {
