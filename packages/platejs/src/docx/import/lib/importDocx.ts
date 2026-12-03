@@ -1953,13 +1953,30 @@ const compileDocxImportTarget = <V extends Value>(
                   return decodedCell;
                 };
 
-                const visibleRows = block.rows.filter(
-                  (row) => !row.revision || isVisible([row.revision])
-                );
+                const visibleRows = block.rows
+                  .filter((row) => !row.revision || isVisible([row.revision]))
+                  .map((row) => ({
+                    ...row,
+                    cells: row.cells.filter(
+                      (cell) => !cell.revision || isVisible([cell.revision])
+                    ),
+                  }))
+                  .filter((row) => row.cells.length > 0);
 
                 if (visibleRows.length === 0) {
                   continue;
                 }
+
+                const visibleColumnWidthsPx =
+                  block.columnWidthsPx && block.rows[0]
+                    ? block.rows[0].cells.length === block.columnWidthsPx.length
+                      ? block.columnWidthsPx.filter((_, colIdx) => {
+                          const cell = block.rows[0]?.cells[colIdx];
+
+                          return !cell?.revision || isVisible([cell.revision]);
+                        })
+                      : block.columnWidthsPx
+                    : block.columnWidthsPx;
 
                 if (decoder) {
                   const cellDecoded = new Map<
@@ -1998,9 +2015,9 @@ const compileDocxImportTarget = <V extends Value>(
                       decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: {
-                      ...(block.columnWidthsPx === undefined
+                      ...(visibleColumnWidthsPx === undefined
                         ? {}
-                        : { columnWidthsPx: block.columnWidthsPx }),
+                        : { columnWidthsPx: visibleColumnWidthsPx }),
                       kind: 'table',
                       ...(block.marginLeftPx === undefined
                         ? {}
@@ -2030,20 +2047,113 @@ const compileDocxImportTarget = <V extends Value>(
                         );
                       const markedChildren = decoded.children.map(
                         (rowChild, idx) => {
-                          const rowRev = visibleRows[idx]?.revision;
+                          const visibleRow = visibleRows[idx];
+                          let markedRow: Descendant = rowChild;
+
+                          if (
+                            visibleRow &&
+                            ElementApi.isElement(markedRow) &&
+                            markedRow.children.length ===
+                              visibleRow.cells.length
+                          ) {
+                            const hasCellRevs = visibleRow.cells.some(
+                              (c) => c.revision !== undefined
+                            );
+
+                            if (hasCellRevs) {
+                              markedRow = {
+                                ...markedRow,
+                                children: markedRow.children.map(
+                                  (cellChild, cellIdx) => {
+                                    const cellRev =
+                                      visibleRow.cells[cellIdx]?.revision;
+
+                                    return cellRev
+                                      ? addAuthoredMarksDeep(
+                                          cellChild,
+                                          toAuthoredMarks([cellRev])
+                                        )
+                                      : cellChild;
+                                  }
+                                ),
+                              };
+                            }
+                          }
+                          const rowRev = visibleRow?.revision;
 
                           return rowRev
                             ? addAuthoredMarksDeep(
-                                rowChild,
+                                markedRow,
                                 toAuthoredMarks([rowRev])
                               )
-                            : rowChild;
+                            : markedRow;
                         }
                       );
-                      const tableWithRows: Descendant = {
+                      let tableWithRows: Descendant = {
                         ...decoded,
                         children: markedChildren,
                       };
+
+                      // Align table.columnWidths with proposed widths and record accepted widths
+                      // as a format mark when a single column insertion/deletion is present.
+                      const firstRowCells = visibleRows[0]?.cells ?? [];
+                      const colRevMap = new Map<string, ActiveWordRevision>();
+
+                      for (const c of firstRowCells) {
+                        if (c.revision) {
+                          colRevMap.set(
+                            `${c.revision.mode}:${c.revision.id}`,
+                            c.revision
+                          );
+                        }
+                      }
+                      if (
+                        colRevMap.size === 1 &&
+                        visibleColumnWidthsPx &&
+                        visibleColumnWidthsPx.length === firstRowCells.length &&
+                        'columnWidths' in tableWithRows
+                      ) {
+                        const [onlyColRev] = colRevMap.values();
+                        const proposedWidths = visibleColumnWidthsPx.filter(
+                          (_w, idx) =>
+                            firstRowCells[idx]?.revision?.mode !== 'delete'
+                        );
+                        const acceptedWidths = visibleColumnWidthsPx.filter(
+                          (_w, idx) =>
+                            firstRowCells[idx]?.revision?.mode !== 'insert'
+                        );
+                        const colMark = toAuthoredMarks([onlyColRev])[0];
+
+                        if (
+                          colMark &&
+                          proposedWidths.length > 0 &&
+                          acceptedWidths.length > 0 &&
+                          JSON.stringify(proposedWidths) !==
+                            JSON.stringify(acceptedWidths)
+                        ) {
+                          tableWithRows = mergeAuthoredMarks(
+                            {
+                              ...tableWithRows,
+                              columnWidths: proposedWidths,
+                            },
+                            [
+                              {
+                                at: colMark.at,
+                                author: colMark.author,
+                                before: acceptedWidths as FormatMarkValue,
+                                change: colMark.change,
+                                id: `${colMark.change}:columnWidths`,
+                                key: 'columnWidths',
+                                kind: 'format',
+                                write: {
+                                  kind: 'set',
+                                  value: proposedWidths as FormatMarkValue,
+                                },
+                              },
+                            ]
+                          );
+                        }
+                      }
 
                       finalTable = allRowsSameInsert
                         ? mergeAuthoredMarks(

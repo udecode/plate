@@ -8231,7 +8231,205 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 58;
+  // Case 59-61: Phase 2 multi-row revisions, column revisions (w:cellIns/w:cellDel +
+  // w:tblGridChange), row+column intersection, and non-crossing merged-table row revisions.
+  {
+    const mkCell = (text: string, extra: Record<string, unknown> = {}) => ({
+      children: [{ children: [{ text }], type: 'paragraph' }],
+      type: 'tableCell',
+      ...extra,
+    });
+    const mkRow = (cells: Array<Record<string, unknown>>) => ({
+      children: cells,
+      type: 'tableRow',
+    });
+    const stamp = <T extends Record<string, unknown>>(
+      node: T,
+      mark: Readonly<{
+        at: number;
+        author: string;
+        change: string;
+        kind: 'delete' | 'insert';
+      }>
+    ): T => ({
+      ...node,
+      authored: [...(Array.isArray(node.authored) ? node.authored : []), mark],
+      ...(Array.isArray(node.children)
+        ? {
+            children: node.children.map((child) =>
+              stamp(child as Record<string, unknown>, mark)
+            ),
+          }
+        : {}),
+    });
+
+    const elenaDel = {
+      at: 1_700_000_000_000,
+      author: 'elena',
+      change: 'elena:row-del',
+      kind: 'delete' as const,
+    };
+    const marcusIns = {
+      at: 1_700_000_060_000,
+      author: 'marcus',
+      change: 'marcus:row-ins',
+      kind: 'insert' as const,
+    };
+    const aliceColIns = {
+      at: 1_700_000_120_000,
+      author: 'alice',
+      change: 'alice:col-ins',
+      kind: 'insert' as const,
+    };
+
+    // Case 59: Multi-row (delete + insert) + column insertion in one table
+    const tableDoc = [
+      {
+        children: [
+          mkRow([mkCell('H1'), mkCell('H2'), stamp(mkCell('H3'), aliceColIns)]),
+          stamp(
+            mkRow([
+              mkCell('R1A'),
+              mkCell('R1B'),
+              stamp(mkCell('R1C'), aliceColIns),
+            ]),
+            elenaDel
+          ),
+          stamp(
+            mkRow([
+              mkCell('R2A'),
+              mkCell('R2B'),
+              stamp(mkCell('R2C'), aliceColIns),
+            ]),
+            marcusIns
+          ),
+        ],
+        type: 'table',
+      },
+    ];
+    const ed59 = createEditor({
+      initialValue: tableDoc as Value,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const exp59 = await exportDocx(ed59, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp59.ok) {
+      throw new Error(
+        `Case 59 multi-row+column export failed: ${JSON.stringify(exp59.diagnostics)}`
+      );
+    }
+    const pkg59 = await readBoundedDocxPackage(
+      await exp59.blob.arrayBuffer(),
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec59 = new TextDecoder();
+    const xml59 = dec59.decode(pkg59.entries.get('word/document.xml'));
+
+    if (
+      !xml59.includes('<w:cellIns ') ||
+      !xml59.includes('<w:tblGridChange ') ||
+      !xml59.includes('<w:trPr>')
+    ) {
+      throw new Error('Case 59 missing w:cellIns, w:tblGridChange, or w:trPr');
+    }
+
+    // Case 60: Strict re-import (both with review part and native-only without customXml)
+    const imp59 = await importDocx(exp59.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp59.ok) {
+      throw new Error(
+        `Case 60 strict re-import failed: ${JSON.stringify(imp59.diagnostics)}`
+      );
+    }
+    const strippedEntries = new Map(pkg59.entries);
+
+    strippedEntries.delete('customXml/item1.xml');
+    strippedEntries.delete('customXml/itemProps1.xml');
+    strippedEntries.delete('customXml/_rels/item1.xml.rels');
+    strippedEntries.set(
+      'word/_rels/document.xml.rels',
+      new TextEncoder().encode(
+        dec59
+          .decode(strippedEntries.get('word/_rels/document.xml.rels'))
+          .replace(/<Relationship[^>]*customXml[^>]*\/>/g, '')
+      )
+    );
+    const nativeImp60 = await importDocx(
+      await writeDocxPackage(strippedEntries),
+      { lossPolicy: 'reject', plugins: [...REVIEW_PLUGINS] }
+    );
+
+    if (!nativeImp60.ok) {
+      throw new Error(
+        `Case 60 native table revision import failed: ${JSON.stringify(nativeImp60.diagnostics)}`
+      );
+    }
+    const nativeEd60 = createEditor({
+      initialValue: nativeImp60.document,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const authors60 = new Set(
+      nativeEd60
+        .plugin(AuthoredPlugin)
+        .read.changes()
+        .items.map((c) => c.authorId)
+    );
+
+    if (
+      !(
+        authors60.has('elena') &&
+        authors60.has('marcus') &&
+        authors60.has('alice')
+      )
+    ) {
+      throw new Error(
+        `Case 60 expected elena, marcus, alice changes, got ${JSON.stringify([...authors60])}`
+      );
+    }
+
+    // Case 61: Non-crossing row revision inside a merged table (rowSpan: 2)
+    const mergedEd61 = createEditor({
+      initialValue: [
+        {
+          children: [
+            mkRow([mkCell('Span', { rowSpan: 2 }), mkCell('Top')]),
+            mkRow([mkCell('Bottom')]),
+            stamp(mkRow([mkCell('NewA'), mkCell('NewB')]), marcusIns),
+          ],
+          type: 'table',
+        },
+      ] as Value,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const exp61 = await exportDocx(mergedEd61, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp61.ok) {
+      throw new Error(
+        `Case 61 merged-table non-crossing row export failed: ${JSON.stringify(exp61.diagnostics)}`
+      );
+    }
+    const imp61 = await importDocx(exp61.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp61.ok) {
+      throw new Error(
+        `Case 61 merged-table non-crossing row import failed: ${JSON.stringify(imp61.diagnostics)}`
+      );
+    }
+  }
+
+  return cases.length + 61;
 };
 
 const main = async () => {

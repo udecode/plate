@@ -215,6 +215,7 @@ export type WordTableCell = Readonly<{
   children: readonly WordBlockNode[];
   colSpan?: number;
   header?: boolean;
+  revision?: ActiveWordRevision;
   rowSpan?: number;
 }>;
 
@@ -2846,6 +2847,7 @@ export const readWordStory = (
         colSpan: number;
         explicitBorders?: ParsedCellBorders;
         header: boolean;
+        revision?: ActiveWordRevision;
         rowIndex: number;
         rowSpan: number;
       };
@@ -2875,10 +2877,10 @@ export const readWordStory = (
         );
       };
 
-      if (
-        wordChild(tblPr, 'tblPrChange') ||
-        wordChild(tblGrid, 'tblGridChange')
-      ) {
+      const hasTblGridChange =
+        wordChild(tblGrid, 'tblGridChange') !== undefined;
+
+      if (wordChild(tblPr, 'tblPrChange')) {
         recordTableStructuralRevision();
       }
 
@@ -3013,12 +3015,30 @@ export const readWordStory = (
         walkTableChildren(child, 'tc', (cellEl) => {
           const tcPr = wordChild(cellEl, 'tcPr');
 
-          if (
-            wordChild(tcPr, 'cellDel') ||
-            wordChild(tcPr, 'cellIns') ||
-            wordChild(tcPr, 'cellMerge') ||
-            wordChild(tcPr, 'tcPrChange')
-          ) {
+          const cellDelEl = wordChild(tcPr, 'cellDel');
+          const cellInsEl = wordChild(tcPr, 'cellIns');
+          let cellRevision: ActiveWordRevision | undefined;
+
+          if (cellDelEl && cellInsEl) {
+            recordTableStructuralRevision();
+          } else if (cellDelEl) {
+            const revId = registerRevision(cellDelEl, 'del');
+
+            if (revId) {
+              cellRevision = { id: revId, mode: 'delete' };
+            } else {
+              recordTableStructuralRevision();
+            }
+          } else if (cellInsEl) {
+            const revId = registerRevision(cellInsEl, 'ins');
+
+            if (revId) {
+              cellRevision = { id: revId, mode: 'insert' };
+            } else {
+              recordTableStructuralRevision();
+            }
+          }
+          if (wordChild(tcPr, 'cellMerge') || wordChild(tcPr, 'tcPrChange')) {
             recordTableStructuralRevision();
           }
           const cellShd = readWordShading(wordChild(tcPr, 'shd'));
@@ -3093,6 +3113,7 @@ export const readWordStory = (
             colSpan,
             ...(explicitBorders ? { explicitBorders } : {}),
             header: rowHeader,
+            ...(cellRevision ? { revision: cellRevision } : {}),
             rowIndex,
             rowSpan: 1,
           };
@@ -3153,6 +3174,92 @@ export const readWordStory = (
         }
       }
 
+      const hasAnyCellRevision = rowData.some((row) =>
+        row.cells.some((cell) => cell.revision !== undefined)
+      );
+
+      if (hasAnyCellRevision) {
+        const tableHasMerge = rowData.some((row) =>
+          row.cells.some((cell) => cell.colSpan > 1 || cell.rowSpan > 1)
+        );
+        const byRevisionKey = new Map<string, Map<number, number[]>>();
+
+        rowData.forEach((row, rIdx) => {
+          row.cells.forEach((cell, cIdx) => {
+            if (!cell.revision) return;
+            const key = `${cell.revision.mode}:${cell.revision.id}`;
+            let byRow = byRevisionKey.get(key);
+
+            if (!byRow) {
+              byRow = new Map();
+              byRevisionKey.set(key, byRow);
+            }
+            const list = byRow.get(rIdx) ?? [];
+
+            list.push(cIdx);
+            byRow.set(rIdx, list);
+          });
+        });
+
+        let validWholeColumns = !tableHasMerge && rowData.length > 0;
+        const firstRowLen = rowData[0]?.cells.length ?? 0;
+
+        if (
+          validWholeColumns &&
+          rowData.some((row) => row.cells.length !== firstRowLen)
+        ) {
+          validWholeColumns = false;
+        }
+        if (validWholeColumns) {
+          const allColsDeleted =
+            firstRowLen > 0 &&
+            rowData[0].cells.every((cell) => cell.revision?.mode === 'delete');
+
+          if (allColsDeleted) validWholeColumns = false;
+        }
+        if (validWholeColumns) {
+          for (const byRow of byRevisionKey.values()) {
+            if (byRow.size !== rowData.length) {
+              validWholeColumns = false;
+              break;
+            }
+            let expected: string | null = null;
+
+            for (let r = 0; r < rowData.length; r += 1) {
+              const indices = byRow.get(r);
+
+              if (
+                !indices ||
+                indices.length === 0 ||
+                !indices.every((idx, pos) => idx === indices[0] + pos)
+              ) {
+                validWholeColumns = false;
+                break;
+              }
+              const sig = indices.join(',');
+
+              if (expected === null) expected = sig;
+              else if (expected !== sig) {
+                validWholeColumns = false;
+                break;
+              }
+            }
+            if (!validWholeColumns) break;
+          }
+        }
+
+        if (!validWholeColumns) {
+          recordTableStructuralRevision();
+          for (const row of rowData) {
+            for (const cell of row.cells) {
+              cell.revision = undefined;
+            }
+          }
+        }
+      } else if (hasTblGridChange) {
+        recordTableStructuralRevision();
+      }
+
       const rowCount = rowData.length;
       const resolvedRows = rowData.map((row) => ({
         cells: row.cells.map((cell) => {
@@ -3198,6 +3305,7 @@ export const readWordStory = (
             children: cell.children,
             ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
             ...(cell.header ? { header: true } : {}),
+            ...(cell.revision ? { revision: cell.revision } : {}),
             ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
           };
         }),

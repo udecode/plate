@@ -273,9 +273,11 @@ const collectReviewInfoFromBlocks = (
       addRun(block.reviewRun);
       collectReviewInfoFromBlocks(block.children, authors, state);
     } else if (block.kind === 'table') {
+      addRev(block.gridRevision?.revision);
       for (const row of block.rows) {
         addRev(row.rowRevision?.revision);
         for (const cell of row.cells) {
+          addRev(cell.cellRevision?.revision);
           collectReviewInfoFromBlocks(cell.children, authors, state);
         }
       }
@@ -2378,11 +2380,46 @@ export const buildOoxmlPackage = (
         : null,
     ];
 
-    const tblGrid = el(
-      'w:tblGrid',
-      undefined,
-      colWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w }))
-    );
+    const firstRowCellRevisions = table.rows[0]?.cells ?? [];
+    const firstColumnRevision = firstRowCellRevisions.find(
+      (cell) => cell.cellRevision !== undefined
+    )?.cellRevision?.revision;
+    const gridChangeRevision =
+      table.gridRevision?.revision ?? firstColumnRevision;
+    let tblGridChangeEl: XmlChild = null;
+
+    if (gridChangeRevision) {
+      const acceptedColWidthsTwips =
+        table.gridRevision?.acceptedWidthsPx &&
+        table.gridRevision.acceptedWidthsPx.length > 0
+          ? table.gridRevision.acceptedWidthsPx.map((w) =>
+              Math.max(1, Math.round(pixelToTwip(w) * widthScale))
+            )
+          : colWidthsTwips.filter(
+              (_w, idx) =>
+                firstRowCellRevisions[idx]?.cellRevision?.kind !== 'ins'
+            );
+
+      if (acceptedColWidthsTwips.length > 0) {
+        // ECMA-376 CT_TblGridChange extends CT_Markup (only w:id, no w:author/w:date).
+        tblGridChangeEl = el(
+          'w:tblGridChange',
+          { 'w:id': gridChangeRevision.id + revisionIdOffset },
+          [
+            el(
+              'w:tblGrid',
+              undefined,
+              acceptedColWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w }))
+            ),
+          ]
+        );
+      }
+    }
+
+    const tblGrid = el('w:tblGrid', undefined, [
+      ...colWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w })),
+      tblGridChangeEl,
+    ]);
 
     const rowSpanMap = new Map<number, TableRowSpanState>();
     const emitEmptyCell = (
@@ -2534,6 +2571,12 @@ export const buildOoxmlPackage = (
             bgHex ? el('w:shd', { 'w:fill': bgHex, 'w:val': 'clear' }) : null,
             cell.verticalAlign
               ? el('w:vAlign', { 'w:val': cell.verticalAlign })
+              : null,
+            cell.cellRevision?.kind === 'ins'
+              ? el('w:cellIns', revisionAttrs(cell.cellRevision.revision))
+              : null,
+            cell.cellRevision?.kind === 'del'
+              ? el('w:cellDel', revisionAttrs(cell.cellRevision.revision))
               : null,
           ];
 

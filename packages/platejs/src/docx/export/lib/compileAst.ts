@@ -66,6 +66,7 @@ import {
   type ResolvedDocxImage,
 } from './outputSafety';
 import {
+  type CellRevision,
   type DocxRevision,
   type ParagraphBreakRevision,
   type PreparedDocxReviewBinding,
@@ -73,6 +74,7 @@ import {
   type ReviewRun,
   type RowRevision,
   reviewTargetKey,
+  type TableGridRevision,
 } from './reviewProjection';
 import type { DocxExportStyles, DocxRunStyle } from './styles';
 
@@ -172,6 +174,7 @@ export type CompiledTableCell = Readonly<{
   }>;
   children: readonly CompiledBlock[];
   colSpan?: number;
+  cellRevision?: CellRevision;
   header?: boolean;
   isCalloutIcon?: boolean;
   rowSpan?: number;
@@ -245,6 +248,7 @@ export type CompiledTable = CompiledBlockCommon &
     borders?: 'default' | 'none';
     calloutVariant?: string;
     columnWidthsPx?: readonly number[];
+    gridRevision?: TableGridRevision;
     isCallout?: boolean;
     kind: 'table';
     marginLeftPx?: number;
@@ -417,6 +421,7 @@ type PendingTableCell = {
   backgroundColor?: string;
   borders?: CompiledTableCell['borders'];
   children: PendingBlock[];
+  cellRevision?: CellRevision;
   colSpan?: number;
   header?: boolean;
   isCalloutIcon?: boolean;
@@ -490,6 +495,7 @@ type PendingBlock =
       borders?: 'default' | 'none';
       calloutVariant?: string;
       columnWidthsPx?: readonly number[];
+      gridRevision?: TableGridRevision;
       isCallout?: boolean;
       kind: 'table';
       marginLeftPx?: number;
@@ -2702,6 +2708,11 @@ const compileStorySync = (
       }
 
       if (blocks.length === 1 && review && firstBlock?.kind === 'table') {
+        const gridRev = review.tableGridRevisionByTarget.get(elementTargetKey);
+
+        if (gridRev) {
+          firstBlock.gridRevision = gridRev;
+        }
         firstBlock.rows.forEach((row, rowIndex) => {
           const rowRev = review.rowRevisionsByTarget.get(
             reviewTargetKey(root, 'element', [...path, rowIndex])
@@ -2710,6 +2721,15 @@ const compileStorySync = (
           if (rowRev) {
             row.rowRevision = rowRev;
           }
+          row.cells.forEach((cell, cellIndex) => {
+            const cellRev = review.cellRevisionsByTarget.get(
+              reviewTargetKey(root, 'element', [...path, rowIndex, cellIndex])
+            );
+
+            if (cellRev) {
+              cell.cellRevision = cellRev;
+            }
+          });
         });
       }
 
@@ -4303,6 +4323,7 @@ const resolveBlocksAsync = async (
                 ? { backgroundColor: cell.backgroundColor }
                 : {}),
               ...(cell.borders !== undefined ? { borders: cell.borders } : {}),
+              ...(cell.cellRevision ? { cellRevision: cell.cellRevision } : {}),
               children,
               ...(cell.colSpan !== undefined ? { colSpan: cell.colSpan } : {}),
               ...(cell.header ? { header: true } : {}),
@@ -4336,6 +4357,7 @@ const resolveBlocksAsync = async (
           ...(block.columnWidthsPx !== undefined
             ? { columnWidthsPx: block.columnWidthsPx }
             : {}),
+          ...(block.gridRevision ? { gridRevision: block.gridRevision } : {}),
           ...(block.isCallout ? { isCallout: true } : {}),
           kind: 'table',
           ...(block.marginLeftPx !== undefined
