@@ -5567,6 +5567,7 @@
         "examples": [
           "table-demo",
           "records-demo",
+          "row-automations-demo",
           "screenshot-to-table-demo",
           "voice-ledger-demo"
         ]
@@ -5749,6 +5750,79 @@
         ],
         "examples": [
           "database-portal-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "row-automations",
+      "title": "Row Automations",
+      "description": "Row action buttons with DisableIf guards, status-change and field-change triggers, UTC Vixie cron schedules, atomic approve-and-lock transitions, and scoped external Update Request drawers bound to live Plate tables.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/row-automations-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/row-automations-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/row-automations-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/row-automations-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/row-automations.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/row-automations.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "row-automations-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "row-automations-static",
+      "title": "Row Automations Static",
+      "description": "Static server renderer for row automation tables, button definitions, cron schedules, and recent run logs.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/row-automations-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/row-automations-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/row-automations-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/row-automations-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "row-automations-demo"
         ]
       },
       "type": "registry:component"
@@ -7467,6 +7541,45 @@
         },
         {
           "path": "src/registry/examples/values/portal-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "row-automations-demo",
+      "title": "Row Automations & Update Requests",
+      "description": "Row action buttons with DisableIf guards, status-change triggers, UTC cron schedules, atomic approve-and-lock rows, and scoped external Update Requests bound to live Plate tables.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/lock.json",
+        "https://platejs.org/r/row-automations.json",
+        "https://platejs.org/r/table.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/row-automations-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/sector-preset-picker.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/row-automations-presets.ts",
           "type": "registry:example"
         }
       ],

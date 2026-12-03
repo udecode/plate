@@ -412,6 +412,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-row-automations",
+      "href": "/registry/changelog/2026-12-03-row-automations.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add row automations, action buttons, cron schedules, and external Update Requests",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "row-automations",
+        "row-automations-static",
+        "row-automations-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-screenshot-to-table-demo",
       "href": "/registry/changelog/2026-12-03-screenshot-to-table-demo.json",
       "status": "draft",

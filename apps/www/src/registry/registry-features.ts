@@ -1367,6 +1367,7 @@ export const registryFeatures: Registry['items'] = [
       examples: [
         'table-demo',
         'records-demo',
+        'row-automations-demo',
         'screenshot-to-table-demo',
         'voice-ledger-demo',
       ],
@@ -1482,6 +1483,52 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/table' }],
       examples: ['database-portal-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/row-automations-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/row-automations-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/row-automations.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'row-automations',
+    type: 'registry:component',
+    description:
+      'Row action buttons with DisableIf guards, status-change and field-change triggers, UTC Vixie cron schedules, atomic approve-and-lock transitions, and scoped external Update Request drawers bound to live Plate tables.',
+    title: 'Row Automations',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['row-automations-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/row-automations-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/row-automations-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'row-automations-static',
+    type: 'registry:component',
+    description:
+      'Static server renderer for row automation tables, button definitions, cron schedules, and recent run logs.',
+    title: 'Row Automations Static',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['row-automations-demo'],
     },
   },
   {

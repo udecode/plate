@@ -1,5 +1,5 @@
 {
-  "generation": "7ecde84dfb24843bf678a61427542288e255195b4e34f042d0cbf7c910f6768e",
+  "generation": "47fbbad3b5ba9b71953dd702317aba06e97485f982e5c0e7e7a8148c56531027",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5636,6 +5636,7 @@
             "examples": [
               "table-demo",
               "records-demo",
+              "row-automations-demo",
               "screenshot-to-table-demo",
               "voice-ledger-demo"
             ]
@@ -5838,6 +5839,81 @@
             ]
           },
           "dependencies": [
+            "lucide-react"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/row-automations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/row-automations-engine.ts"
+            },
+            {
+              "path": "components/editor/row-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations-static.tsx"
+            },
+            {
+              "path": "components/editor/row-automations.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations.tsx"
+            }
+          ],
+          "name": "row-automations",
+          "type": "registry:component",
+          "description": "Row action buttons with DisableIf guards, status-change and field-change triggers, UTC Vixie cron schedules, atomic approve-and-lock transitions, and scoped external Update Request drawers bound to live Plate tables.",
+          "title": "Row Automations",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "row-automations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/row-automations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/row-automations-engine.ts"
+            },
+            {
+              "path": "components/editor/row-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations-static.tsx"
+            }
+          ],
+          "name": "row-automations-static",
+          "type": "registry:component",
+          "description": "Static server renderer for row automation tables, button definitions, cron schedules, and recent run logs.",
+          "title": "Row Automations Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "row-automations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
             "lucide-react"
           ]
         },
@@ -7582,6 +7658,46 @@
           "registryDependencies": [
             "@plate/records-portal",
             "button"
+          ]
+        },
+        {
+          "description": "Row action buttons with DisableIf guards, status-change triggers, UTC cron schedules, atomic approve-and-lock rows, and scoped external Update Requests bound to live Plate tables.",
+          "files": [
+            {
+              "path": "examples/row-automations-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/row-automations-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "row-automations-demo",
+          "title": "Row Automations & Update Requests",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/lock",
+            "@plate/row-automations",
+            "@plate/table"
           ]
         },
         {
@@ -16876,6 +16992,7 @@
             "examples": [
               "table-demo",
               "records-demo",
+              "row-automations-demo",
               "screenshot-to-table-demo",
               "voice-ledger-demo"
             ]
@@ -17078,6 +17195,81 @@
             ]
           },
           "dependencies": [
+            "lucide-react"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/row-automations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/row-automations-engine.ts"
+            },
+            {
+              "path": "components/editor/row-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations-static.tsx"
+            },
+            {
+              "path": "components/editor/row-automations.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations.tsx"
+            }
+          ],
+          "name": "row-automations",
+          "type": "registry:component",
+          "description": "Row action buttons with DisableIf guards, status-change and field-change triggers, UTC Vixie cron schedules, atomic approve-and-lock transitions, and scoped external Update Request drawers bound to live Plate tables.",
+          "title": "Row Automations",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "row-automations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/row-automations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/row-automations-engine.ts"
+            },
+            {
+              "path": "components/editor/row-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/row-automations-static.tsx"
+            }
+          ],
+          "name": "row-automations-static",
+          "type": "registry:component",
+          "description": "Static server renderer for row automation tables, button definitions, cron schedules, and recent run logs.",
+          "title": "Row Automations Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "row-automations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
             "lucide-react"
           ]
         },
@@ -18822,6 +19014,46 @@
           "registryDependencies": [
             "@plate/records-portal",
             "button"
+          ]
+        },
+        {
+          "description": "Row action buttons with DisableIf guards, status-change triggers, UTC cron schedules, atomic approve-and-lock rows, and scoped external Update Requests bound to live Plate tables.",
+          "files": [
+            {
+              "path": "examples/row-automations-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/row-automations-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "row-automations-demo",
+          "title": "Row Automations & Update Requests",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/lock",
+            "@plate/row-automations",
+            "@plate/table"
           ]
         },
         {

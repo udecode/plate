@@ -301,6 +301,24 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Row action buttons with DisableIf guards, status-change triggers, UTC cron schedules, atomic approve-and-lock rows, and scoped external Update Requests bound to live Plate tables.',
+    files: [
+      { path: 'examples/row-automations-demo.tsx', type: 'registry:example' },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/row-automations-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/table' }],
+    },
+    name: 'row-automations-demo',
+    title: 'Row Automations & Update Requests',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

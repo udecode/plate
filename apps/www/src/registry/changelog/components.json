@@ -274,6 +274,9 @@
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
+    "row-automations": ["2026-12-03-row-automations"],
+    "row-automations-static": ["2026-12-03-row-automations"],
+    "row-automations-demo": ["2026-12-03-row-automations"],
     "screenshot-to-table": ["2026-12-03-screenshot-to-table-demo"],
     "screenshot-to-table-demo": ["2026-12-03-screenshot-to-table-demo"],
     "sketch-to-block": ["2026-12-03-sketch-to-block-demo"],

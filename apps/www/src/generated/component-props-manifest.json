@@ -4055,6 +4055,166 @@
         ]
       }
     ],
+    "row-automations": [
+      {
+        "name": "RowAutomationsStatic",
+        "props": [
+          {
+            "name": "buttons",
+            "required": true,
+            "type": "readonly RowButtonDefinition[]"
+          },
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly RowAutomationRow[]"
+          },
+          {
+            "name": "rules",
+            "required": true,
+            "type": "readonly RowAutomationRule[]"
+          },
+          {
+            "name": "runs",
+            "required": false,
+            "type": "readonly RowAutomationRunRecord[]"
+          },
+          {
+            "name": "tableTitle",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-row-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "row-automations-static"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      },
+      {
+        "name": "RowAutomationsWorkbench",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "RowAutomationActor"
+          },
+          {
+            "name": "buttons",
+            "required": true,
+            "type": "readonly RowButtonDefinition[]"
+          },
+          {
+            "name": "columns",
+            "required": true,
+            "type": "readonly RowAutomationColumnDef[]"
+          },
+          {
+            "name": "initialRows",
+            "required": true,
+            "type": "readonly RowAutomationRow[]"
+          },
+          {
+            "name": "rules",
+            "required": true,
+            "type": "readonly RowAutomationRule[]"
+          },
+          {
+            "name": "tableId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "actorNames",
+            "required": false,
+            "type": "Readonly<Record<string, string>>"
+          },
+          {
+            "name": "onRowsChange",
+            "required": false,
+            "type": "(rows: readonly RowAutomationRow[]) => void"
+          },
+          {
+            "name": "tableTitle",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/row-automations.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-rule-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "row-automation-feedback",
+              "row-automations"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      }
+    ],
+    "row-automations-static": [
+      {
+        "name": "RowAutomationsStatic",
+        "props": [
+          {
+            "name": "buttons",
+            "required": true,
+            "type": "readonly RowButtonDefinition[]"
+          },
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly RowAutomationRow[]"
+          },
+          {
+            "name": "rules",
+            "required": true,
+            "type": "readonly RowAutomationRule[]"
+          },
+          {
+            "name": "runs",
+            "required": false,
+            "type": "readonly RowAutomationRunRecord[]"
+          },
+          {
+            "name": "tableTitle",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-row-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "row-automations-static"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      }
+    ],
     "screenshot-to-table": [
       {
         "name": "ScreenshotDropSurface",

@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "7ecde84dfb24843bf678a61427542288e255195b4e34f042d0cbf7c910f6768e",
-  "itemCount": 263,
+  "generation": "47fbbad3b5ba9b71953dd702317aba06e97485f982e5c0e7e7a8148c56531027",
+  "itemCount": 266,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "91281a2950061e19b25be9e544938ad3a7efea75c9091da68191c476b9d5a2e5",
@@ -466,9 +466,12 @@
     "r/records.json": "78ba9b1c534f4e351c36b8cd3f177ea039444fe8accc66da7e861406d67f7892",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "635f7acf59ee7cebdc6f8874033bbfd2d34fa61d16e56f8682d435b09de763de",
+    "r/registry.json": "d0083f9c7f5f2d187ca007f00b519b1df7ee2781ab89902754d0d4900a5a23f7",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
+    "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
+    "r/row-automations-static.json": "c908276ae47f6e7a8fa92a6db98082c981f55ca26f1936bf7569917537a3dd2a",
+    "r/row-automations.json": "dde0b406e6d29f1d35f288027387d569af757073a59f78f6495d752a921b0c92",
     "r/screenshot-to-table.json": "ffa2f91b511d5ca84e6484d328f901cd81e1ae4622e45bb85552031ca34eb9f1",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",
     "r/select-editor.json": "eece6c2a8f0ff360a578730e3b03a54db67146bbc5fce41ed4ab2f09e32ec757",
@@ -493,7 +496,7 @@
     "r/tabbable.json": "d9cda4fa36b52ddfb03b0fc527d23fd460cba286534c9a508b6fcf2369fe833d",
     "r/table-static.json": "657c215f6d91fd2192da32ac09b07239795d6b3b3fa8554a37f37aebe9419740",
     "r/table-toolbar-button.json": "9c97189f711b7dff685f138298cb36f742ceb5782642fc705c127a291b38de60",
-    "r/table.json": "dbb2665c9186dfa01aa9627fd301415ff086951f7388293554fa45538f39bc95",
+    "r/table.json": "ce2f16d669366a58665b26783140090a175559ed0d9a6c6940eda086562d50c7",
     "r/template.json": "fd34786403b298f66b75fdd9445ea81844d8da64b6e3144ee8688ab5bc503d27",
     "r/toc-static.json": "cce83dd8fc9b26d5a91aa1cf9846cd45eed8bdd4d9da2d5e4c810b21608bed26",
     "r/toc.json": "fc68306d8ecd95c3196b733a06e7c076bf735b08758c276e331487681e6ee042",

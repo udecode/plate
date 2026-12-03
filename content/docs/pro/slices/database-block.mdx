@@ -17,7 +17,7 @@ description: Embed structured table, board, timeline, calendar, gallery, pivot, 
 - Evaluates spreadsheet formulas, critical-path timeline dependencies, pivot cross-tabs, and exact-decimal charts free of floating-point drift.
 - Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export and CSP-sandboxed server SVG chart rendering (`POST /records/dataviz/project`, `POST /records/chart.svg`).
 - Publishes one database as role-scoped external portals, approval dashboards, and conditional intake forms with Row Owner wire projection, cell-condition access rules, schema locks, and admin View As simulation (try the [Database Portal demo](/blocks/database-portal-demo)).
-- Ships fail-closed Web-Standard HTTP handlers (`records-handler.ts`, `portal-handler.ts`) that authorize every query, visitor token, atomic row edit, and intake submission against your own D1, Postgres, or API data layer.
+- Ships fail-closed Web-Standard HTTP handlers (`records-handler.ts`, `portal-handler.ts`, `row-automations-worker.ts`) that authorize every query, visitor token, atomic row edit, intake submission, row action button, status trigger, UTC cron catch-up schedule, and single-use `pur1.` external Update Request link against your own D1, Postgres, or API data layer (try the [Row Automations demo](/blocks/row-automations-demo)).
 
 ## Quickstart
 
@@ -45,6 +45,7 @@ Installing with `npx shadcn@latest add @plate-pro/database-block` or updating wi
 
 - [Table](/docs/table)
 - [Database Portal Demo](/blocks/database-portal-demo)
+- [Row Automations Demo](/blocks/row-automations-demo)
 - [Security Kernel](/docs/business/security-kernel)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)
