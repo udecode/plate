@@ -35,11 +35,18 @@ const FontItemSchema = z.object({
 const AnswerSchema = z.object({ error: z.string().trim() });
 
 export class ShadcnAnswerError extends Error {
+  readonly retryAfterMs?: number;
   readonly status: number;
 
-  constructor(url: string, status: number, answer: string | undefined) {
+  constructor(
+    url: string,
+    status: number,
+    answer: string | undefined,
+    retryAfterMs?: number
+  ) {
     super(`${url} answered ${status}${answer ? `: ${answer}` : ''}`);
     this.name = 'ShadcnAnswerError';
+    this.retryAfterMs = retryAfterMs;
     this.status = status;
   }
 }
@@ -117,6 +124,24 @@ function getInitParams(config: PlateCreateConfig, preset: string) {
   return params;
 }
 
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+
+  const trimmed = header.trim();
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+
+    return Number.isFinite(seconds) ? seconds * 1000 : undefined;
+  }
+
+  const timestamp = Date.parse(trimmed);
+
+  return Number.isNaN(timestamp)
+    ? undefined
+    : Math.max(0, timestamp - Date.now());
+}
+
 async function fetchJson(url: string): Promise<unknown> {
   const response = await fetch(url, { next: { revalidate: 86_400 } });
 
@@ -125,7 +150,12 @@ async function fetchJson(url: string): Promise<unknown> {
       await response.json().catch(() => null)
     );
 
-    throw new ShadcnAnswerError(url, response.status, answer.data?.error);
+    throw new ShadcnAnswerError(
+      url,
+      response.status,
+      answer.data?.error,
+      parseRetryAfterMs(response.headers.get('retry-after'))
+    );
   }
 
   return response.json();
