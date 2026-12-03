@@ -33,7 +33,8 @@
       }
     ],
     "examples": [
-      "collaboration-demo"
+      "collaboration-demo",
+      "chat-table-morph-demo"
     ],
     "label": "New"
   },

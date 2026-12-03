@@ -38,6 +38,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-chat-table-morph-demo",
+      "href": "/registry/changelog/2026-12-03-chat-table-morph-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Live Trace Pill and Inline Table-to-Chart Artifact chat demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["chat-table-morph", "chat-table-morph-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-database-portals",
       "href": "/registry/changelog/2026-12-03-database-portals.json",
       "status": "draft",

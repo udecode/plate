@@ -1,5 +1,5 @@
 {
-  "generation": "d1022424156ba43fcc8c0d3f7dff6a714a909d0d72717645305cf2acbb55703e",
+  "generation": "84ca9a147a11c34ff16d986dc467590426aa5b366a07d97b9d4cd92f30ff5821",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1553,6 +1553,60 @@
             "@plate/prompt-editor",
             "@plate/suggestion",
             "@plate/user-directory",
+            "button",
+            "input",
+            "input-group",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
+          "description": "AI chat answers as live calculated tables: an inline trace pill (Thought 3s · 2 tools) expands into tool steps, the assistant drops an editable ledger with exact-decimal formulas, and the card morphs into a Timeline or Chart that recalculates on every cell edit.",
+          "files": [
+            {
+              "path": "components/editor/chat-table-morph-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/chat-table-morph-engine.ts"
+            },
+            {
+              "path": "components/editor/chat-table-morph.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/chat-table-morph.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "examples": [
+              "chat-table-morph-demo"
+            ],
+            "label": "New"
+          },
+          "name": "chat-table-morph",
+          "title": "Chat Table Morph",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/message",
+            "@plate/prompt-editor",
+            "@plate/records",
             "button",
             "input",
             "input-group",
@@ -3624,7 +3678,8 @@
             ],
             "examples": [
               "ai-demo",
-              "ink-steer-chat-demo"
+              "ink-steer-chat-demo",
+              "chat-table-morph-demo"
             ],
             "label": "New"
           },
@@ -3664,7 +3719,8 @@
               }
             ],
             "examples": [
-              "collaboration-demo"
+              "collaboration-demo",
+              "chat-table-morph-demo"
             ],
             "label": "New"
           },
@@ -5770,7 +5826,8 @@
             "examples": [
               "records-demo",
               "screenshot-to-table-demo",
-              "voice-ledger-demo"
+              "voice-ledger-demo",
+              "chat-table-morph-demo"
             ]
           },
           "dependencies": [
@@ -8973,6 +9030,35 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/ink-steer-chat"
+          ]
+        },
+        {
+          "description": "Ask an AI chat to audit the Q4 roadmap: a trace pill ticks through two tools, then a live calculated budget table drops into chat and morphs into a Timeline or Chart that recalculates on every cell edit.",
+          "files": [
+            {
+              "path": "examples/chat-table-morph-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "registry": false
+          },
+          "name": "chat-table-morph-demo",
+          "title": "Chat table morph",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/chat-table-morph"
           ]
         },
         {
@@ -13171,6 +13257,60 @@
           ]
         },
         {
+          "description": "AI chat answers as live calculated tables: an inline trace pill (Thought 3s · 2 tools) expands into tool steps, the assistant drops an editable ledger with exact-decimal formulas, and the card morphs into a Timeline or Chart that recalculates on every cell edit.",
+          "files": [
+            {
+              "path": "components/editor/chat-table-morph-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/chat-table-morph-engine.ts"
+            },
+            {
+              "path": "components/editor/chat-table-morph.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/chat-table-morph.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "examples": [
+              "chat-table-morph-demo"
+            ],
+            "label": "New"
+          },
+          "name": "chat-table-morph",
+          "title": "Chat Table Morph",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/message",
+            "@plate/prompt-editor",
+            "@plate/records",
+            "button",
+            "input",
+            "input-group",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -15231,7 +15371,8 @@
             ],
             "examples": [
               "ai-demo",
-              "ink-steer-chat-demo"
+              "ink-steer-chat-demo",
+              "chat-table-morph-demo"
             ],
             "label": "New"
           },
@@ -15271,7 +15412,8 @@
               }
             ],
             "examples": [
-              "collaboration-demo"
+              "collaboration-demo",
+              "chat-table-morph-demo"
             ],
             "label": "New"
           },
@@ -17377,7 +17519,8 @@
             "examples": [
               "records-demo",
               "screenshot-to-table-demo",
-              "voice-ledger-demo"
+              "voice-ledger-demo",
+              "chat-table-morph-demo"
             ]
           },
           "dependencies": [
@@ -20580,6 +20723,35 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/ink-steer-chat"
+          ]
+        },
+        {
+          "description": "Ask an AI chat to audit the Q4 roadmap: a trace pill ticks through two tools, then a live calculated budget table drops into chat and morphs into a Timeline or Chart that recalculates on every cell edit.",
+          "files": [
+            {
+              "path": "examples/chat-table-morph-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              },
+              {
+                "route": "/docs/table",
+                "title": "Table"
+              }
+            ],
+            "registry": false
+          },
+          "name": "chat-table-morph-demo",
+          "title": "Chat table morph",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/chat-table-morph"
           ]
         },
         {

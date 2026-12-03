@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-chat-table-morph-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-chat-table-morph-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Live Trace Pill and Inline Table-to-Chart Artifact chat demo",
+  "targets": [
+    {
+      "name": "chat-table-morph",
+      "files": [
+        "apps/www/src/registry/components/editor/chat-table-morph-engine.ts",
+        "apps/www/src/registry/components/editor/chat-table-morph.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "chat-table-morph-demo",
+      "files": ["apps/www/src/registry/examples/chat-table-morph-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-chat-table-morph-live-trace-pill-inline-ffa67877",
+      "kind": "new",
+      "summary": "Add `ChatTableMorphWorkspace`, `ChatTableMorphTracePill`, `ChatTableMorphArtifact`, and `ChatTableMorphByokPopover` to expand inline tool traces into live calculated `LedgerTableKit` tables inside chat that morph to Timeline or Chart and recalculate totals live on edit",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["chat-table-morph"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-chat-table-morph-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-chat-table-morph-demo-2",
+      "kind": "behavior",
+      "summary": "Add a Chat Table Morph demo seeded with a Q4 roadmap and budget ledger, expandable `Thought 3s · 2 tools` trace pill, inline `Table`, `Timeline`, and `Chart` morphing, follow-up cell edits in `PromptEditor`, and an optional bring-your-own-model popover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["chat-table-morph-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-chat-table-morph-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

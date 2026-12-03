@@ -769,6 +769,31 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'AI chat answers as live calculated tables: an inline trace pill (Thought 3s · 2 tools) expands into tool steps, the assistant drops an editable ledger with exact-decimal formulas, and the card morphs into a Timeline or Chart that recalculates on every cell edit.',
+    files: [
+      {
+        path: 'components/editor/chat-table-morph-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/chat-table-morph.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/ai', title: 'AI' },
+        { route: '/docs/table', title: 'Table' },
+      ],
+      examples: ['chat-table-morph-demo'],
+      label: 'New',
+    },
+    name: 'chat-table-morph',
+    title: 'Chat Table Morph',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

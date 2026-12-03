@@ -275,7 +275,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Chat',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: ['ai-demo', 'ink-steer-chat-demo'],
+      examples: ['ai-demo', 'ink-steer-chat-demo', 'chat-table-morph-demo'],
       label: 'New',
     },
   },
@@ -293,7 +293,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Trace Drawer',
     meta: {
       docs: [{ route: '/docs/sync', title: 'Sync' }],
-      examples: ['collaboration-demo'],
+      examples: ['collaboration-demo', 'chat-table-morph-demo'],
       label: 'New',
     },
   },
@@ -1408,6 +1408,7 @@ export const registryFeatures: Registry['items'] = [
         'records-demo',
         'screenshot-to-table-demo',
         'voice-ledger-demo',
+        'chat-table-morph-demo',
       ],
     },
   },

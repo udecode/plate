@@ -957,6 +957,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Ask an AI chat to audit the Q4 roadmap: a trace pill ticks through two tools, then a live calculated budget table drops into chat and morphs into a Timeline or Chart that recalculates on every cell edit.',
+      files: [
+        {
+          path: 'examples/chat-table-morph-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ai',
+            title: 'AI',
+          },
+          {
+            route: '/docs/table',
+            title: 'Table',
+          },
+        ],
+      },
+      name: 'chat-table-morph-demo',
+      title: 'Chat table morph',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

@@ -61,7 +61,8 @@
     "examples": [
       "records-demo",
       "screenshot-to-table-demo",
-      "voice-ledger-demo"
+      "voice-ledger-demo",
+      "chat-table-morph-demo"
     ]
   },
   "type": "registry:component"

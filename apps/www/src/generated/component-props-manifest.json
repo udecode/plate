@@ -552,6 +552,97 @@
         ]
       }
     ],
+    "chat-table-morph": [
+      {
+        "name": "ChatTableMorphArtifact",
+        "props": [
+          {
+            "name": "artifact",
+            "required": true,
+            "type": "ChatLedgerArtifact"
+          },
+          {
+            "name": "onEditor",
+            "required": false,
+            "type": "(id: string, editor: PlateEditor | null) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/chat-table-morph.tsx",
+        "description": "Live calculated table an assistant turn drops into chat. Edits recalculate its formulas, SUM footer, header total and the Timeline or Chart morph in the same frame."
+      },
+      {
+        "name": "ChatTableMorphByokPopover",
+        "props": [
+          {
+            "name": "byok",
+            "required": true,
+            "type": "ChatTableByokState"
+          },
+          {
+            "name": "onChange",
+            "required": true,
+            "type": "(patch: Partial<ChatTableByokState>) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/chat-table-morph.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-morph-byok-trigger"
+            ]
+          }
+        ],
+        "description": "Sparkles button and popover for an optional OpenAI-compatible endpoint. Off by default: offline ledgers answer every prompt, and a model reply passes the same table validator."
+      },
+      {
+        "name": "ChatTableMorphTracePill",
+        "props": [
+          {
+            "name": "trace",
+            "required": true,
+            "type": "ChatTraceSummary"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/chat-table-morph.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-morph-steps",
+              "chat-table-morph-trace"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Inline trace pill for one assistant turn: a live step ticker while it streams, then `Thought 3s · 2 tools` that expands into the tool steps."
+      },
+      {
+        "name": "ChatTableMorphWorkspace",
+        "props": [
+          {
+            "name": "onReset",
+            "required": true,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/chat-table-morph.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "chat-table-morph",
+              "chat-table-morph-quick-prompt",
+              "chat-table-morph-run",
+              "chat-table-morph-submit"
+            ]
+          }
+        ],
+        "description": "AI chat whose answers are live calculated tables: each turn streams a tool trace, drops an editable ledger, and morphs it into a Timeline or Chart that recalculates on every cell edit. Follow-ups like \"bump agent composer to 6 weeks\" rewrite the earlier table in place."
+      }
+    ],
     "citation": [
       {
         "name": "BibliographyPanel",
