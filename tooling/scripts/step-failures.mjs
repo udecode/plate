@@ -168,10 +168,37 @@ export const failuresOf = (output, root, step) => {
       continue;
     }
     const checkError =
-      /^Error: ((?:API reference manifest is stale|Drifted @plate-pro slice files detected|Registry generation .+ is stale).*)$/u.exec(
+      /^Error: ((?:API reference manifest is stale|Drifted @plate-pro slice files detected|Entrypoint Turbo config is stale|Generated registry output is stale|Public symbol .+ is owned by both .+|Registry generation .+ is stale).*)$/u.exec(
         line
       );
-    if (checkError) add(null, checkError[1]);
+    if (checkError) {
+      add(null, checkError[1]);
+      continue;
+    }
+    const syncSeed = /^(seed \d+ [^:]+: .+)$/u.exec(line);
+    if (syncSeed) {
+      add(null, syncSeed[1]);
+      continue;
+    }
+    const stepReadsExit =
+      /^\[step-reads\] ([\w-]+): (.+? \([\d.]+ s, exit [1-9]\d*\))$/u.exec(
+        line
+      );
+    if (stepReadsExit) {
+      add(null, `${stepReadsExit[1]}: ${stepReadsExit[2]}`);
+      continue;
+    }
+    const stepReadsLeak =
+      /^\[step-reads\] ([\w-]+): (\S+?\.[cm]?[jt]sx?) (reads .+)$/u.exec(line);
+    if (stepReadsLeak) {
+      add(
+        resolve(stepReadsLeak[2], packageName) ?? stepReadsLeak[2],
+        `${stepReadsLeak[1]}: ${stepReadsLeak[3]}`
+      );
+      continue;
+    }
+    const smokeFailed = /(?:^|--message )(Smoke failed: .+)$/u.exec(line);
+    if (smokeFailed) add(null, smokeFailed[1]);
   }
   return failures;
 };
