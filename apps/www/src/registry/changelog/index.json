@@ -59,6 +59,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-add-artifact-sandbox",
+      "href": "/registry/changelog/2026-12-03-add-artifact-sandbox.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Artifact Sandbox Pane components and mcp-app-artifact demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["artifact-sandbox", "artifact-sandbox-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-agent-composer",
       "href": "/registry/changelog/2026-12-03-agent-composer.json",
       "status": "draft",

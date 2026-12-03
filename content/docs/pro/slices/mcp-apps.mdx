@@ -1,0 +1,49 @@
+---
+title: MCP Apps Sandbox Proxy
+description: Self-host a cross-origin Cloudflare Worker double-iframe Sandbox Proxy for SEP-1865 MCP Apps ui:// widgets with HTTP CSP compilation and HostContext theme sync.
+---
+
+<ComponentPreview
+  name="mcp-app-artifact-demo"
+  height="720px"
+  caption="Mount an interactive SEP-1865 ui:// widget beside PromptEditor, drop host-namespaced chips via ui/message, and inspect the live CSP Shield blocking network egress."
+/>
+
+<ProSliceInfo name="mcp-apps" />
+
+## What it solves
+
+- Isolates untrusted HTML, SVG, and SEP-1865 MCP Apps widgets on your own dedicated sandbox subdomain with zero Plate production hosting and zero WebContainers.
+- Compiles strict per-resource HTTP Content-Security-Policy headers and binds each sandbox load to a short-lived signed launch token so server policy and mounted widgets stay aligned.
+- Isolates sibling widgets inside opaque sandboxed frames so one widget cannot inspect another widget's DOM, forge tool calls, or read parent session cookies.
+- Ships as Web-Standard TypeScript with zero editor bundle overhead in your Worker and includes a cross-browser Playwright isolation proof suite (`@plate-pro/playwright-suite`).
+- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite mcp-apps` CI for organization CSP allowlists, template pinning, app-visibility and cross-server tool-call firewalls, Spotlit context updates, and signed WORM audit receipts.
+
+## Quickstart
+
+```ts
+import { createMcpAppsSandboxWorkerHandler } from '@/lib/mcp-apps/mcp-apps-sandbox-worker';
+
+export default {
+  fetch(request: Request, env: { SANDBOX_LAUNCH_SECRET: string }) {
+    const handler = createMcpAppsSandboxWorkerHandler({
+      allowedHostOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      launchTokenSecret: env.SANDBOX_LAUNCH_SECRET,
+      proxyOrigin: 'https://sandbox.example.com',
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/mcp-apps` or `npx @platejs/cli sync @plate-pro/mcp-apps` also copies `src/lib/mcp-apps/README.md` into your repository with full route documentation, signed launch-token flow, and Business security wiring notes.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

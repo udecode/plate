@@ -6443,6 +6443,82 @@
       "type": "registry:component"
     },
     {
+      "name": "artifact-sandbox",
+      "title": "Artifact Sandbox Pane",
+      "description": "Sandboxed HTML/React/SVG and SEP-1865 MCP Apps ui:// artifact preview pane with Preview/Code/Diff tabs reusing DocumentDiff, desktop/mobile and light/dark HostContext sync, inline/fullscreen/pip modes, strict opaque srcdoc or cross-origin double-iframe proxy isolation, and live CSP Shield.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/code-block.json",
+        "https://platejs.org/r/diff.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/artifact-sandbox-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/artifact-sandbox-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/artifact-sandbox-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-sandbox-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/artifact-sandbox.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-sandbox.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ],
+        "examples": [
+          "mcp-app-artifact-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "artifact-sandbox-static",
+      "title": "Artifact Sandbox Pane Static",
+      "description": "Server-safe static snapshot renderer for Artifact Sandbox Pane HTML/SVG and MCP Apps ui:// source previews with compiled CSP summaries.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/artifact-sandbox-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/artifact-sandbox-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/artifact-sandbox-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/artifact-sandbox-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ],
+        "examples": [
+          "mcp-app-artifact-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "playbook",
       "title": "Clause Playbook",
       "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
@@ -8347,6 +8423,37 @@
         },
         {
           "path": "src/registry/examples/values/chat-doc-artifact-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ai"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "mcp-app-artifact-demo",
+      "title": "MCP Apps Artifact Sandbox",
+      "description": "Sandboxed SEP-1865 MCP Apps ui:// pricing widget inside agent chat: widget clicks drop host-namespaced chips into PromptEditor via ui/message while the live CSP Shield blocks outbound network egress, with Code, Preview, and DocumentDiff tabs.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/artifact-sandbox.json",
+        "https://platejs.org/r/prompt-editor.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/mcp-app-artifact-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/mcp-app-artifact-presets.ts",
           "type": "registry:example"
         }
       ],

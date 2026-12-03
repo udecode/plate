@@ -405,6 +405,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Sandboxed SEP-1865 MCP Apps ui:// pricing widget inside agent chat: widget clicks drop host-namespaced chips into PromptEditor via ui/message while the live CSP Shield blocks outbound network egress, with Code, Preview, and DocumentDiff tabs.',
+    files: [
+      { path: 'examples/mcp-app-artifact-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/mcp-app-artifact-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+    },
+    name: 'mcp-app-artifact-demo',
+    title: 'MCP Apps Artifact Sandbox',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },

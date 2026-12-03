@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-add-artifact-sandbox",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-add-artifact-sandbox.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Artifact Sandbox Pane components and mcp-app-artifact demo",
+  "targets": [
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-engine.ts",
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sandbox-static",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-engine.ts",
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-artifact-sandbox-components-demo-4b8e2a7c",
+      "kind": "new",
+      "summary": "Add reusable Artifact Sandbox Pane components and `/blocks/mcp-app-artifact-demo`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-sandbox", "artifact-sandbox-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-artifact-sandbox",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

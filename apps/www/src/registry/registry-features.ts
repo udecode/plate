@@ -1688,6 +1688,52 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/artifact-sandbox-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-sandbox-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/artifact-sandbox.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-sandbox',
+    type: 'registry:component',
+    description:
+      'Sandboxed HTML/React/SVG and SEP-1865 MCP Apps ui:// artifact preview pane with Preview/Code/Diff tabs reusing DocumentDiff, desktop/mobile and light/dark HostContext sync, inline/fullscreen/pip modes, strict opaque srcdoc or cross-origin double-iframe proxy isolation, and live CSP Shield.',
+    title: 'Artifact Sandbox Pane',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['mcp-app-artifact-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/artifact-sandbox-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-sandbox-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-sandbox-static',
+    type: 'registry:component',
+    description:
+      'Server-safe static snapshot renderer for Artifact Sandbox Pane HTML/SVG and MCP Apps ui:// source previews with compiled CSP summaries.',
+    title: 'Artifact Sandbox Pane Static',
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['mcp-app-artifact-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/playbook-engine.ts',
         type: 'registry:lib',
       },

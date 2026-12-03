@@ -1326,6 +1326,138 @@
         "description": "Chat beside a shared Plate artifact with a version scrubber, bookmarks, tracked word diffs between any two revisions, a redacted `#fork=` share link, and one-click remix into a viewer-local editable copy."
       }
     ],
+    "artifact-sandbox": [
+      {
+        "name": "ArtifactSandboxPane",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/artifact-sandbox.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-display-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-sandbox-body",
+              "artifact-sandbox-frame",
+              "artifact-sandbox-header",
+              "artifact-sandbox-pane",
+              "artifact-sandbox-refusal",
+              "artifact-sandbox-stage"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-tab"
+          },
+          {
+            "name": "data-viewport"
+          }
+        ],
+        "description": "Runs an MCP App (SEP-1865) or generated HTML artifact in an isolated iframe with Preview, Code and Diff tabs, a live CSP shield and host theming.",
+        "extends": [
+          "Readonly<{ className?: string; /** Domains the artifact declares; everything else stays blocked. */ csp?: McpUiResourceCsp; defaultDisplayMode?: McpUiDisplayMode; defaultTab?: 'code' | 'diff' | 'preview'; defaultTheme?: McpUiTheme; /** Per-theme CSS variables merged over the pane's neutral host palette. */ hostCssVariables?: Readonly< Partial<Record<McpUiTheme, Readonly<Record<string, string>>>> >; html: string; /** Called with each event the pane logs, including blocked attempts. */ onEvent?: (event: ArtifactSandboxRpcEvent) => void; /** Called for `ui/message`, with a host-built chip the widget cannot forge. */ onMessage?: ( message: Readonly<{ chip: Readonly<{ label: string; ref: string }>; text: string; }> ) => void; onModelContext?: (context: Readonly<Record<string, unknown>>) => void; onToolCall?: ( call: Readonly<{ arguments: Readonly<Record<string, unknown>>; name: string; }> ) => Promise<Record<string, unknown>> | Record<string, unknown>; openLinkPolicy?: OpenLinkPolicy; previousHtml?: string; resourceUri?: string; /** A cross-origin proxy page; without it the pane uses a nested srcdoc shell. */ sandboxProxyUrl?: string; title: string; }>"
+        ]
+      },
+      {
+        "name": "ArtifactSandboxPaneStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-sandbox-resource-uri",
+              "artifact-sandbox-static",
+              "csp-shield"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Server-safe card for a sandboxed HTML artifact: title, resource URI, the compiled CSP summary and the HTML source. It never executes the artifact.",
+        "extends": [
+          "Readonly<{ className?: string; csp?: McpUiResourceCsp; html: string; resourceUri?: string; title: string; }>"
+        ]
+      },
+      {
+        "name": "ArtifactSandboxSource",
+        "props": [
+          {
+            "name": "html",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-sandbox-source"
+            ]
+          }
+        ],
+        "description": "Read-only, line-numbered HTML source with light tag and attribute coloring."
+      }
+    ],
+    "artifact-sandbox-static": [
+      {
+        "name": "ArtifactSandboxPaneStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-sandbox-resource-uri",
+              "artifact-sandbox-static",
+              "csp-shield"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Server-safe card for a sandboxed HTML artifact: title, resource URI, the compiled CSP summary and the HTML source. It never executes the artifact.",
+        "extends": [
+          "Readonly<{ className?: string; csp?: McpUiResourceCsp; html: string; resourceUri?: string; title: string; }>"
+        ]
+      },
+      {
+        "name": "ArtifactSandboxSource",
+        "props": [
+          {
+            "name": "html",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "artifact-sandbox-source"
+            ]
+          }
+        ],
+        "description": "Read-only, line-numbered HTML source with light tag and attribute coloring."
+      }
+    ],
     "blackout-redaction": [
       {
         "name": "BlackoutClientView",

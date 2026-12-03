@@ -1,0 +1,931 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  Ban,
+  Code2,
+  Columns2,
+  EyeIcon,
+  FrameIcon,
+  GitBranchIcon,
+  Lightbulb,
+  LockIcon,
+  PaletteIcon,
+  Scan,
+  SquareSplitHorizontal,
+  TriangleAlert,
+  ZoomOutIcon,
+} from 'lucide-react';
+import type { EditorDocumentValue } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+
+import {
+  buildMcpAppChipRef,
+  buildNestedSrcdocShellHtml,
+  compileMcpUiCsp,
+  MCP_APP_MIME_TYPE,
+  MCP_APPS_PROTOCOL_VERSION,
+  type McpUiDisplayMode,
+  type McpUiHostContext,
+  type McpUiResourceCsp,
+  type McpUiTheme,
+  type OpenLinkPolicy,
+  parseMcpUiRpcMessage,
+  parseMcpUiUri,
+  serializeHostContextCss,
+  validateMcpOpenLinkUrl,
+  validateSandboxBoundary,
+} from './artifact-sandbox-engine';
+import { ArtifactSandboxSource } from './artifact-sandbox-static';
+import { BasicNodesKit } from './basic-nodes';
+import { CodeBlockKit } from './code-block';
+import { DocumentDiff } from './diff';
+
+export {
+  type ArtifactSandboxTabContract,
+  createArtifactSandboxTab,
+} from './artifact-sandbox-engine';
+
+/** One entry of the pane's sandbox activity log. */
+export type ArtifactSandboxRpcEvent = Readonly<{
+  detail: string;
+  direction: 'in' | 'out';
+  id: number;
+  method: string;
+  tone: 'blocked' | 'info' | 'ok';
+}>;
+
+export type ArtifactSandboxPaneProps = Readonly<{
+  className?: string;
+  /** Domains the artifact declares; everything else stays blocked. */
+  csp?: McpUiResourceCsp;
+  defaultDisplayMode?: McpUiDisplayMode;
+  defaultTab?: 'code' | 'diff' | 'preview';
+  defaultTheme?: McpUiTheme;
+  /** Per-theme CSS variables merged over the pane's neutral host palette. */
+  hostCssVariables?: Readonly<
+    Partial<Record<McpUiTheme, Readonly<Record<string, string>>>>
+  >;
+  html: string;
+  /** Called with each event the pane logs, including blocked attempts. */
+  onEvent?: (event: ArtifactSandboxRpcEvent) => void;
+  /** Called for `ui/message`, with a host-built chip the widget cannot forge. */
+  onMessage?: (
+    message: Readonly<{
+      chip: Readonly<{ label: string; ref: string }>;
+      text: string;
+    }>
+  ) => void;
+  onModelContext?: (context: Readonly<Record<string, unknown>>) => void;
+  onToolCall?: (
+    call: Readonly<{
+      arguments: Readonly<Record<string, unknown>>;
+      name: string;
+    }>
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  openLinkPolicy?: OpenLinkPolicy;
+  previousHtml?: string;
+  resourceUri?: string;
+  /** A cross-origin proxy page; without it the pane uses a nested srcdoc shell. */
+  sandboxProxyUrl?: string;
+  title: string;
+}>;
+
+type Lifecycle = 'idle' | 'initialized' | 'initializing';
+
+const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
+  'inline',
+  'fullscreen',
+  'pip',
+];
+const PROXY_SANDBOX = 'allow-scripts allow-same-origin';
+const HOST_INFO = { name: 'artifact-sandbox-pane', version: '1.0.0' };
+const MAX_EVENTS = 24;
+const DIFF_PLUGINS = [...BasicNodesKit, ...CodeBlockKit, AuthoredPlugin];
+
+const HOST_PALETTE: Record<McpUiTheme, Readonly<Record<string, string>>> = {
+  dark: {
+    '--color-accent': '#a5b4fc',
+    '--color-background-primary': '#0c0e13',
+    '--color-background-secondary': '#151821',
+    '--color-border-primary': '#262a36',
+    '--color-text-primary': '#f3f4f7',
+    '--color-text-secondary': '#9ba1b0',
+  },
+  light: {
+    '--color-accent': '#4f46e5',
+    '--color-background-primary': '#ffffff',
+    '--color-background-secondary': '#f5f6f8',
+    '--color-border-primary': '#e3e5ea',
+    '--color-text-primary': '#0d0f14',
+    '--color-text-secondary': '#5c6271',
+  },
+};
+
+const subscribeNever = () => () => {};
+
+const originOf = (url: string) => {
+  try {
+    const { origin } = new URL(url);
+
+    return origin === 'null' ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+};
+
+const contextKey = (context: McpUiHostContext) =>
+  `${context.displayMode}|${context.platform}|${serializeHostContextCss(context)}`;
+
+const toSlug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40);
+
+const contentText = (content: unknown) =>
+  Array.isArray(content)
+    ? content
+        .flatMap((block) =>
+          typeof block === 'object' &&
+          block !== null &&
+          'text' in block &&
+          typeof block.text === 'string'
+            ? [block.text]
+            : []
+        )
+        .join(' ')
+        .trim()
+    : '';
+
+const rawRequestId = (raw: unknown) =>
+  typeof raw === 'object' &&
+  raw !== null &&
+  'id' in raw &&
+  (typeof raw.id === 'string' || typeof raw.id === 'number')
+    ? raw.id
+    : undefined;
+
+const hostOf = (url: unknown) =>
+  typeof url === 'string'
+    ? (originOf(url) ?? url).replace(/^https?:\/\//, '')
+    : '';
+
+const toCodeDocument = (html: string): EditorDocumentValue => ({
+  children: [
+    {
+      children: html
+        .split('\n')
+        .map((line) => ({ children: [{ text: line }], type: 'code_line' })),
+      lang: 'html',
+      type: 'code_block',
+    },
+  ],
+});
+
+/**
+ * Runs an MCP App (SEP-1865) or generated HTML artifact in an isolated iframe
+ * with Preview, Code and Diff tabs, a live CSP shield and host theming.
+ */
+export function ArtifactSandboxPane({
+  className,
+  csp,
+  defaultDisplayMode = 'inline',
+  defaultTab = 'preview',
+  defaultTheme = 'light',
+  hostCssVariables,
+  html,
+  onEvent,
+  onMessage,
+  onModelContext,
+  onToolCall,
+  openLinkPolicy,
+  previousHtml,
+  resourceUri,
+  sandboxProxyUrl,
+  title,
+}: ArtifactSandboxPaneProps) {
+  const iframeRef = React.useRef<HTMLIFrameElement>(null);
+  const sendRef = React.useRef<((payload: object) => void) | null>(null);
+  const lifecycleRef = React.useRef<Lifecycle>('idle');
+  const sentContextRef = React.useRef('');
+  const resourceSentRef = React.useRef(false);
+  const eventIdRef = React.useRef(0);
+  const [lifecycle, setLifecycle] = React.useState<Lifecycle>('idle');
+  const [tab, setTab] = React.useState(defaultTab);
+  const [viewport, setViewport] = React.useState<'desktop' | 'mobile'>(
+    'desktop'
+  );
+  const [theme, setTheme] = React.useState(defaultTheme);
+  React.useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      setTheme(root.classList.contains('dark') ? 'dark' : 'light');
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributeFilter: ['class'], attributes: true });
+
+    return () => observer.disconnect();
+  }, []);
+  const [displayMode, setDisplayMode] = React.useState(defaultDisplayMode);
+  const [events, setEvents] = React.useState<
+    readonly ArtifactSandboxRpcEvent[]
+  >([]);
+  const [blockedCount, setBlockedCount] = React.useState(0);
+  const [reloadKey, setReloadKey] = React.useState(0);
+  const hostOrigin = React.useSyncExternalStore(
+    subscribeNever,
+    () => window.location.origin,
+    () => null
+  );
+
+  const compiled = compileMcpUiCsp(csp);
+  const proxyOrigin = sandboxProxyUrl ? originOf(sandboxProxyUrl) : undefined;
+  const boundary =
+    sandboxProxyUrl && hostOrigin
+      ? validateSandboxBoundary({
+          hostOrigin,
+          proxyOrigin,
+          sandbox: PROXY_SANDBOX,
+          topology: 'double-iframe-proxy',
+        })
+      : null;
+  const refusal = boundary && !boundary.ok ? boundary.reason : null;
+  const parsedUri = resourceUri ? parseMcpUiUri(resourceUri) : null;
+  const hostContext: McpUiHostContext = {
+    availableDisplayModes: DISPLAY_MODES,
+    displayMode,
+    platform: viewport === 'mobile' ? 'mobile' : 'web',
+    styles: {
+      variables: { ...HOST_PALETTE[theme], ...hostCssVariables?.[theme] },
+    },
+    theme,
+  };
+  const currentContextKey = contextKey(hostContext);
+
+  const record = (
+    method: string,
+    detail: string,
+    tone: ArtifactSandboxRpcEvent['tone'],
+    direction: ArtifactSandboxRpcEvent['direction'] = 'in'
+  ) => {
+    eventIdRef.current += 1;
+    const event = { detail, direction, id: eventIdRef.current, method, tone };
+
+    setEvents((current) => [event, ...current].slice(0, MAX_EVENTS));
+    if (tone === 'blocked') setBlockedCount((count) => count + 1);
+    onEvent?.(event);
+  };
+
+  const reply = (id: number | string | undefined, result: object) => {
+    if (id !== undefined) sendRef.current?.({ id, jsonrpc: '2.0', result });
+  };
+
+  const fail = (
+    id: number | string | undefined,
+    code: number,
+    message: string
+  ) => {
+    if (id !== undefined) {
+      sendRef.current?.({ error: { code, message }, id, jsonrpc: '2.0' });
+    }
+  };
+
+  const flushHostContext = () => {
+    if (lifecycleRef.current !== 'initialized') return;
+    if (sentContextRef.current === currentContextKey) return;
+
+    sentContextRef.current = currentContextKey;
+    sendRef.current?.({
+      jsonrpc: '2.0',
+      method: 'ui/notifications/host-context-changed',
+      params: hostContext,
+    });
+    record('host-context-changed', `${theme} · ${displayMode}`, 'info', 'out');
+  };
+
+  const handleRpc = React.useEffectEvent((raw: unknown) => {
+    const parsed = parseMcpUiRpcMessage(raw);
+
+    if (!parsed.ok) {
+      record('rejected', parsed.reason, 'blocked');
+      fail(rawRequestId(raw), parsed.code, parsed.reason);
+
+      return;
+    }
+    if (parsed.message.kind === 'response') return;
+
+    const { id, kind, method, params } = parsed.message;
+
+    if (
+      kind === 'request' &&
+      lifecycleRef.current !== 'initialized' &&
+      method !== 'ui/initialize' &&
+      method !== 'ping'
+    ) {
+      record(method, 'Rejected before initialization', 'blocked');
+      fail(id, -32_600, 'App is not initialized.');
+
+      return;
+    }
+
+    switch (method) {
+      case 'ui/initialize': {
+        lifecycleRef.current = 'initializing';
+        setLifecycle('initializing');
+        sentContextRef.current = currentContextKey;
+        reply(id, {
+          hostCapabilities: {
+            message: {},
+            openLinks: {},
+            updateModelContext: {},
+            ...(onToolCall ? { serverTools: {} } : {}),
+          },
+          hostContext,
+          hostInfo: HOST_INFO,
+          protocolVersion: MCP_APPS_PROTOCOL_VERSION,
+        });
+        record(method, `Protocol ${MCP_APPS_PROTOCOL_VERSION}`, 'ok');
+        break;
+      }
+      case 'ui/notifications/initialized': {
+        if (lifecycleRef.current !== 'initializing') break;
+        lifecycleRef.current = 'initialized';
+        setLifecycle('initialized');
+        record(method, 'Widget ready', 'ok');
+        flushHostContext();
+        break;
+      }
+      case 'ui/notifications/sandbox-proxy-ready': {
+        if (!proxyOrigin || resourceSentRef.current) break;
+        resourceSentRef.current = true;
+        sendRef.current?.({
+          jsonrpc: '2.0',
+          method: 'ui/notifications/sandbox-resource-ready',
+          params: {
+            csp: compiled.effectiveCsp,
+            html,
+            sandbox: 'allow-scripts',
+          },
+        });
+        record('sandbox-resource-ready', proxyOrigin, 'info', 'out');
+        break;
+      }
+      case 'ui/message': {
+        const text = contentText(params.content);
+
+        if (!text) {
+          fail(id, -32_602, 'ui/message needs text content.');
+          break;
+        }
+
+        const chip = buildMcpAppChipRef({
+          label: text,
+          serverId: parsedUri?.host ?? 'local',
+          slug: `${parsedUri?.path.replace(/^\/+/, '') ?? 'widget'}/${toSlug(text)}`,
+        });
+
+        onMessage?.({ chip, text });
+        reply(id, {});
+        record(method, chip.ref, 'ok');
+        break;
+      }
+      case 'ui/open-link': {
+        const check = validateMcpOpenLinkUrl(
+          String(params.url),
+          openLinkPolicy
+        );
+
+        if (check.ok) {
+          window.open(check.normalizedUrl, '_blank', 'noopener,noreferrer');
+          reply(id, {});
+          record(method, check.hostname, 'ok');
+        } else {
+          fail(id, -32_602, check.reason);
+          record(
+            method,
+            `Blocked ${check.code.replaceAll('-', ' ')}`,
+            'blocked'
+          );
+        }
+        break;
+      }
+      case 'ui/request-display-mode': {
+        const mode =
+          DISPLAY_MODES.find((item) => item === params.mode) ?? displayMode;
+
+        setDisplayMode(mode);
+        reply(id, { mode });
+        record(method, mode, 'info');
+        break;
+      }
+      case 'ui/update-model-context': {
+        onModelContext?.(params);
+        reply(id, {});
+        record(method, 'Model context updated', 'info');
+        break;
+      }
+      case 'tools/call': {
+        const name = typeof params.name === 'string' ? params.name : '';
+
+        if (!onToolCall) {
+          fail(id, -32_601, 'This host exposes no tools.');
+          record(method, `${name} · no tool handler`, 'blocked');
+          break;
+        }
+        const args =
+          typeof params.arguments === 'object' && params.arguments !== null
+            ? { ...params.arguments }
+            : {};
+
+        Promise.resolve(onToolCall({ arguments: args, name })).then(
+          (result) => reply(id, result),
+          (error: unknown) => fail(id, -32_603, String(error))
+        );
+        record(method, name, 'info');
+        break;
+      }
+      case 'resources/read': {
+        if (resourceUri && params.uri === resourceUri) {
+          reply(id, {
+            contents: [
+              { mimeType: MCP_APP_MIME_TYPE, text: html, uri: resourceUri },
+            ],
+          });
+        } else {
+          fail(id, -32_602, 'Unknown resource.');
+        }
+        record(method, String(params.uri), 'info');
+        break;
+      }
+      case 'notifications/message': {
+        if (params.logger === 'csp') {
+          const data =
+            typeof params.data === 'object' && params.data !== null
+              ? params.data
+              : {};
+          const directive =
+            'violatedDirective' in data
+              ? String(data.violatedDirective)
+              : 'csp';
+          const target = 'blockedURI' in data ? hostOf(data.blockedURI) : '';
+
+          record('egress', `${directive} · ${target || 'inline'}`, 'blocked');
+        } else {
+          record(
+            'log',
+            typeof params.data === 'string' ? params.data : 'Widget log',
+            'info'
+          );
+        }
+        break;
+      }
+      case 'ping': {
+        reply(id, {});
+        break;
+      }
+      case 'ui/notifications/size-changed': {
+        break;
+      }
+      default: {
+        if (kind === 'request') fail(id, -32_601, `${method} is not handled.`);
+        record(method, 'Not handled by this host', 'info');
+      }
+    }
+  });
+
+  const onUnexpectedNavigation = React.useEffectEvent(() => {
+    record(
+      'navigation',
+      'Widget tried to navigate; sandbox reloaded',
+      'blocked'
+    );
+    setReloadKey((key) => key + 1);
+  });
+
+  const resetLifecycle = React.useEffectEvent(() => {
+    lifecycleRef.current = 'idle';
+    resourceSentRef.current = false;
+    setLifecycle('idle');
+  });
+
+  const buildShell = React.useEffectEvent((channelId: string, origin: string) =>
+    buildNestedSrcdocShellHtml({
+      channelId,
+      cspMetaValue: compiled.metaValue,
+      guestHtml: html,
+      hostContext,
+      hostOrigin: origin,
+    })
+  );
+
+  const syncHostContext = React.useEffectEvent(() => flushHostContext());
+
+  React.useEffect(() => {
+    const frame = iframeRef.current;
+
+    if (!frame || !hostOrigin || refusal) return undefined;
+    resetLifecycle();
+
+    let listener: (event: MessageEvent) => void;
+
+    if (sandboxProxyUrl) {
+      if (!proxyOrigin) return undefined;
+      sendRef.current = (payload) =>
+        frame.contentWindow?.postMessage(payload, proxyOrigin);
+      listener = (event) => {
+        if (event.origin !== proxyOrigin) return;
+        if (event.source !== frame.contentWindow) return;
+        handleRpc(event.data);
+      };
+    } else {
+      const channelId = crypto.randomUUID();
+
+      // The shell runs in an opaque origin, so '*' is the only target that
+      // reaches it; the channel id and source check bind both directions.
+      sendRef.current = (payload) =>
+        frame.contentWindow?.postMessage(
+          { __sandboxShell: true, channelId, payload },
+          '*'
+        );
+      listener = (event) => {
+        if (event.source !== frame.contentWindow) return;
+
+        const data: unknown = event.data;
+
+        if (
+          typeof data !== 'object' ||
+          data === null ||
+          !('__sandboxShell' in data) ||
+          data.__sandboxShell !== true ||
+          !('channelId' in data) ||
+          data.channelId !== channelId
+        ) {
+          return;
+        }
+        if ('event' in data && data.event === 'unexpected-navigation') {
+          onUnexpectedNavigation();
+        } else if ('payload' in data) {
+          handleRpc(data.payload);
+        }
+      };
+      frame.srcdoc = buildShell(channelId, hostOrigin);
+    }
+
+    window.addEventListener('message', listener);
+
+    return () => {
+      window.removeEventListener('message', listener);
+      sendRef.current = null;
+    };
+  }, [
+    compiled.metaValue,
+    hostOrigin,
+    html,
+    proxyOrigin,
+    refusal,
+    reloadKey,
+    sandboxProxyUrl,
+  ]);
+
+  React.useEffect(() => {
+    syncHostContext();
+  }, [currentContextKey]);
+
+  const floating = displayMode !== 'inline';
+  const connectSrc = compiled.directives['connect-src']?.join(' ') ?? "'none'";
+
+  return (
+    <section
+      aria-label={title}
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
+        className
+      )}
+      data-slot="artifact-sandbox-pane"
+      data-state={lifecycle}
+      data-tab={tab}
+    >
+      <header
+        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b px-3 py-2"
+        data-slot="artifact-sandbox-header"
+      >
+        <div className="min-w-0 flex-1 basis-40">
+          <h3 className="truncate text-sm font-medium">{title}</h3>
+          {resourceUri ? (
+            <p className="truncate font-mono text-xs text-muted-foreground">
+              {resourceUri}
+            </p>
+          ) : null}
+        </div>
+        <div
+          aria-label="View"
+          className="inline-flex rounded-lg bg-muted p-0.5"
+          role="tablist"
+        >
+          {(
+            [
+              [
+                'preview',
+                'Preview',
+                <EyeIcon key="preview" className="size-3.5" />,
+              ],
+              ['code', 'Code', <Code2 key="code" className="size-3.5" />],
+              [
+                'diff',
+                'Diff',
+                <GitBranchIcon key="diff" className="size-3.5" />,
+              ],
+            ] as ReadonlyArray<
+              readonly ['code' | 'diff' | 'preview', string, React.ReactNode]
+            >
+          ).map(([value, label, icon]) => (
+            <button
+              key={value}
+              aria-selected={tab === value}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+              data-state={tab === value ? 'active' : 'inactive'}
+              onClick={() => setTab(value)}
+              role="tab"
+              type="button"
+            >
+              {icon}
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-0.5">
+          <Button
+            aria-label={
+              viewport === 'mobile' ? 'Desktop width' : 'Mobile width'
+            }
+            onClick={() =>
+              setViewport((current) =>
+                current === 'mobile' ? 'desktop' : 'mobile'
+              )
+            }
+            size="icon-sm"
+            variant="ghost"
+          >
+            {viewport === 'mobile' ? <FrameIcon /> : <Columns2 />}
+          </Button>
+          <Button
+            aria-label={
+              theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'
+            }
+            onClick={() =>
+              setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
+            }
+            size="icon-sm"
+            variant="ghost"
+          >
+            {theme === 'dark' ? <PaletteIcon /> : <Lightbulb />}
+          </Button>
+          <Button
+            aria-label="Fullscreen"
+            aria-pressed={displayMode === 'fullscreen'}
+            onClick={() =>
+              setDisplayMode((current) =>
+                current === 'fullscreen' ? 'inline' : 'fullscreen'
+              )
+            }
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Scan />
+          </Button>
+          <Button
+            aria-label="Picture in picture"
+            aria-pressed={displayMode === 'pip'}
+            onClick={() =>
+              setDisplayMode((current) =>
+                current === 'pip' ? 'inline' : 'pip'
+              )
+            }
+            size="icon-sm"
+            variant="ghost"
+          >
+            <SquareSplitHorizontal />
+          </Button>
+        </div>
+        <CspShield
+          blockedCount={blockedCount}
+          connectSrc={connectSrc}
+          events={events}
+        />
+      </header>
+      <div
+        className="relative min-h-0 flex-1 overflow-auto bg-muted/40"
+        data-slot="artifact-sandbox-body"
+      >
+        {refusal ? (
+          <div
+            className="m-4 flex gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200"
+            data-slot="artifact-sandbox-refusal"
+            role="alert"
+          >
+            <Ban className="mt-0.5 size-4 shrink-0" />
+            <div>
+              <p className="font-medium">Sandbox refused to mount</p>
+              <p className="mt-1 text-rose-800/80 dark:text-rose-200/80">
+                {refusal}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              floating && 'contents',
+              !floating && tab === 'preview' && 'flex h-full p-3',
+              !floating && tab !== 'preview' && 'hidden'
+            )}
+            data-slot="artifact-sandbox-stage"
+          >
+            <div
+              className={cn(
+                'flex flex-col overflow-hidden border bg-background',
+                displayMode === 'inline' &&
+                  (viewport === 'mobile'
+                    ? 'mx-auto h-full w-full max-w-[390px] rounded-2xl shadow-sm'
+                    : 'h-full w-full rounded-lg'),
+                displayMode === 'fullscreen' &&
+                  'fixed inset-4 z-50 rounded-xl shadow-2xl',
+                displayMode === 'pip' &&
+                  'fixed right-4 bottom-4 z-50 h-[340px] w-[min(380px,calc(100vw-2rem))] rounded-xl shadow-xl'
+              )}
+              data-display-mode={displayMode}
+              data-slot="artifact-sandbox-frame"
+              data-viewport={viewport}
+            >
+              {floating ? (
+                <div className="flex h-8 shrink-0 items-center justify-between border-b px-2 text-xs text-muted-foreground">
+                  <span className="truncate">{title}</span>
+                  <Button
+                    aria-label="Dock widget"
+                    onClick={() => setDisplayMode('inline')}
+                    size="icon-xs"
+                    variant="ghost"
+                  >
+                    <ZoomOutIcon />
+                  </Button>
+                </div>
+              ) : null}
+              {sandboxProxyUrl ? (
+                <iframe
+                  key={reloadKey}
+                  ref={iframeRef}
+                  className="min-h-0 w-full flex-1"
+                  referrerPolicy="no-referrer"
+                  sandbox={PROXY_SANDBOX}
+                  src={sandboxProxyUrl}
+                  title={title}
+                />
+              ) : (
+                <iframe
+                  key={reloadKey}
+                  ref={iframeRef}
+                  className="min-h-0 w-full flex-1"
+                  referrerPolicy="no-referrer"
+                  sandbox="allow-scripts"
+                  title={title}
+                />
+              )}
+            </div>
+          </div>
+        )}
+        {floating && tab === 'preview' && !refusal ? (
+          <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+            <Button
+              onClick={() => setDisplayMode('inline')}
+              size="sm"
+              variant="outline"
+            >
+              <ZoomOutIcon />
+              Dock widget here
+            </Button>
+          </div>
+        ) : null}
+        {tab === 'code' ? (
+          <ArtifactSandboxSource className="bg-background" html={html} />
+        ) : null}
+        {tab === 'diff' ? (
+          previousHtml === undefined ? (
+            <p className="p-6 text-sm text-muted-foreground">
+              No earlier revision to compare yet.
+            </p>
+          ) : (
+            <DocumentDiff
+              after={toCodeDocument(html)}
+              afterLabel="Current"
+              before={toCodeDocument(previousHtml)}
+              beforeLabel="Previous"
+              className="bg-background"
+              defaultView="unified"
+              identity="authoritative"
+              plugins={DIFF_PLUGINS}
+            />
+          )
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function CspShield({
+  blockedCount,
+  connectSrc,
+  events,
+}: {
+  blockedCount: number;
+  connectSrc: string;
+  events: readonly ArtifactSandboxRpcEvent[];
+}) {
+  const blocked = blockedCount > 0;
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          className={cn(
+            'inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+            blocked
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+              : 'border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          )}
+          data-slot="csp-shield"
+          data-state={blocked ? 'blocked' : 'clear'}
+          type="button"
+        >
+          {blocked ? (
+            <TriangleAlert className="size-3.5" />
+          ) : (
+            <LockIcon className="size-3.5" />
+          )}
+          <span className="truncate">
+            CSP Shield ·{' '}
+            {blocked ? 'Blocked egress' : `connect-src ${connectSrc}`}
+          </span>
+          {blocked ? (
+            <span className="rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums">
+              {blockedCount}
+            </span>
+          ) : null}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0">
+        <div className="flex items-center justify-between border-b px-3 py-2">
+          <p className="text-sm font-medium">Sandbox activity</p>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {blockedCount} blocked
+          </p>
+        </div>
+        {events.length === 0 ? (
+          <p className="px-3 py-4 text-xs text-muted-foreground">
+            Waiting for the widget to connect.
+          </p>
+        ) : (
+          <ol
+            className="max-h-72 overflow-y-auto py-1"
+            data-slot="csp-shield-log"
+          >
+            {events.map((event) => (
+              <li
+                key={event.id}
+                className="flex items-start gap-2 px-3 py-1.5 text-xs"
+                data-state={event.tone}
+              >
+                <span
+                  className={cn(
+                    'mt-1 size-1.5 shrink-0 rounded-full',
+                    event.tone === 'blocked' && 'bg-rose-500',
+                    event.tone === 'ok' && 'bg-emerald-500',
+                    event.tone === 'info' && 'bg-muted-foreground/50'
+                  )}
+                />
+                <span className="min-w-0">
+                  <span className="font-mono text-xs text-foreground">
+                    {event.direction === 'out' ? '→ ' : ''}
+                    {event.method}
+                  </span>
+                  <span className="block truncate text-muted-foreground">
+                    {event.detail}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}

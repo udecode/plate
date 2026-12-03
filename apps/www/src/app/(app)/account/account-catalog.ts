@@ -131,6 +131,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
           'Agent artifact section locks, Managed Policy caps, zero-oracle shares & paa1. receipts',
       },
       {
+        id: 'mcp-apps-security',
+        title:
+          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, Spotlighting & pma1. receipts',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
@@ -567,6 +572,23 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     title: 'Ink-Loop Handwriting Review Room',
   },
   {
+    category: 'workspace',
+    demoHref: '/blocks/mcp-app-artifact-demo',
+    description:
+      'Zero-platejs Cloudflare Worker cross-origin Sandbox Proxy for SEP-1865 MCP Apps ui:// widgets with HMAC launch-token binding, HTTP Content-Security-Policy compilation, and HostContext theme sync.',
+    docHref: '/docs/pro/slices/mcp-apps',
+    files: [
+      '@lib/mcp-apps/artifact-sandbox-engine.ts',
+      '@lib/mcp-apps/mcp-apps-sandbox-worker.ts',
+      '@lib/mcp-apps/README.md',
+    ],
+    infra: 'Cloudflare Worker (sandbox.<domain>)',
+    name: 'mcp-apps',
+    registryDependencies: ['@plate/artifact-sandbox'],
+    relatedPluginHref: '/docs/ai',
+    title: 'MCP Apps Cross-Origin Sandbox Proxy',
+  },
+  {
     category: 'governance',
     demoHref: '/blocks/playbook-demo',
     description:
@@ -776,7 +798,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,mcp-apps.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
