@@ -4,16 +4,21 @@ import { cn } from 'cn';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  Calendar,
+  ChartColumnIcon,
   ChevronDownIcon,
   ChevronsUpDown,
   Code2Icon,
   Columns3Icon,
   DownloadIcon,
   Grid2X2,
+  Grid3x3Icon,
+  ImageIcon,
   Link2Icon,
   ListIcon,
   Radical,
   SearchIcon,
+  SlidersHorizontalIcon,
   TableIcon,
   TriangleAlertIcon,
   XIcon,
@@ -51,6 +56,14 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 
 import {
+  RecordsCalendarView,
+  RecordsChartView,
+  RecordsGalleryView,
+  RecordsPivotView,
+  RecordsTimelineView,
+} from './records-dataviz';
+import {
+  type BasesEvaluatedRow,
   type BasesViewType,
   type DocumentWorkbookExtraction,
   type FormulaScalar,
@@ -74,6 +87,7 @@ import {
   isBlockedPropertyKey,
   isDecimalValue,
   isFormulaError,
+  ledgerEvaluationToRecords,
   parseBasesQuerySpec,
 } from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
@@ -134,6 +148,90 @@ function readDocumentWorkbook(
   };
   DOCUMENT_WORKBOOK_CACHE.set(editor, workbook);
   return workbook;
+}
+
+const LEDGER_VIEWS = [
+  ['table', 'Table only'],
+  ['timeline', 'Timeline'],
+  ['calendar', 'Calendar'],
+  ['gallery', 'Gallery'],
+  ['pivot', 'Pivot'],
+  ['chart', 'Chart'],
+] as const;
+type LedgerView = (typeof LEDGER_VIEWS)[number][0];
+
+/**
+ * Live views under an inline ledger. The table above stays mounted and
+ * editable; every edit re-projects its formula-evaluated rows here.
+ */
+function LedgerViewsPanel({
+  evaluation,
+  readOnly,
+}: {
+  evaluation: LedgerEvaluation;
+  readOnly: boolean;
+}) {
+  const [view, setView] = React.useState<LedgerView>('table');
+  const projected = React.useMemo(
+    () => ledgerEvaluationToRecords(evaluation),
+    [evaluation]
+  );
+  const rows = React.useMemo<readonly BasesEvaluatedRow[]>(
+    () =>
+      projected.records.map((record) => ({
+        file: record.file,
+        formulas: {},
+        id: record.id,
+        values: record.properties,
+      })),
+    [projected]
+  );
+  if (rows.length === 0) return null;
+
+  return (
+    <div
+      className="mt-3 overflow-hidden rounded-lg border border-border bg-card text-card-foreground select-none"
+      data-ledger-views={view}
+    >
+      <div
+        aria-label="Ledger views"
+        className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/30 px-2 py-1.5"
+        role="group"
+      >
+        {LEDGER_VIEWS.map(([value, label]) => (
+          <button
+            key={value}
+            aria-pressed={view === value}
+            className={cn(
+              'h-6 rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground',
+              view === value && 'bg-background text-foreground shadow-xs'
+            )}
+            data-ledger-view-option={value}
+            type="button"
+            onClick={() => setView(value)}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="ml-auto pr-1 text-xs text-muted-foreground tabular-nums">
+          {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
+        </span>
+      </div>
+      {view === 'timeline' && (
+        <RecordsTimelineView readOnly={readOnly} rows={rows} />
+      )}
+      {view === 'calendar' && <RecordsCalendarView rows={rows} />}
+      {view === 'gallery' && (
+        <RecordsGalleryView columnLabels={projected.columnLabels} rows={rows} />
+      )}
+      {view === 'pivot' && (
+        <RecordsPivotView columnLabels={projected.columnLabels} rows={rows} />
+      )}
+      {view === 'chart' && (
+        <RecordsChartView columnLabels={projected.columnLabels} rows={rows} />
+      )}
+    </div>
+  );
 }
 
 export function LedgerTableElement(
@@ -234,7 +332,17 @@ export function LedgerTableElement(
   return (
     <LedgerTableContext value={evaluation}>
       <TableDataToolsContext value={LEDGER_DATA_TOOLS}>
-        <TableElement {...props}>
+        <TableElement
+          {...props}
+          afterTable={
+            evaluation.colCount > 0 ? (
+              <LedgerViewsPanel
+                evaluation={evaluation}
+                readOnly={!hasControls}
+              />
+            ) : null
+          }
+        >
           {props.children}
           {(hasSummaries || sheetName) && evaluation.colCount > 0 && (
             <tr
@@ -372,9 +480,14 @@ export const RecordsQueryPlugin = toReactPlugin(BaseRecordsQueryPlugin);
 
 const VIEW_TYPE_ICON: Record<BasesViewType, React.ReactNode> = {
   board: <Columns3Icon className="size-3.5" />,
+  calendar: <Calendar className="size-3.5" />,
   cards: <Grid2X2 className="size-3.5" />,
+  chart: <ChartColumnIcon className="size-3.5" />,
+  gallery: <ImageIcon className="size-3.5" />,
   list: <ListIcon className="size-3.5" />,
+  pivot: <Grid3x3Icon className="size-3.5" />,
   table: <TableIcon className="size-3.5" />,
+  timeline: <SlidersHorizontalIcon className="size-3.5" />,
 };
 
 const SUMMARY_OPTIONS = ['None', 'Count', 'Sum', 'Avg', 'Min', 'Max'] as const;
@@ -470,6 +583,7 @@ export function RecordsQueryElement(
   const source = props.element.source ?? '';
 
   const parsed = React.useMemo(() => parseBasesQuerySpec(source), [source]);
+  const tabsId = React.useId();
 
   const [activeViewName, setActiveViewName] = React.useState<string>(
     () => parsed.spec.views[0]?.name ?? 'Table'
@@ -649,6 +763,44 @@ export function RecordsQueryElement(
 
   const activeSummaries = result.view.summaries ?? {};
   const clearSearch = React.useCallback(() => setSearch(''), []);
+  const viewRows = result.projectionRows ?? result.rows;
+  const activeTabIndex = Math.max(
+    0,
+    parsed.spec.views.findIndex((v) => v.name === result.view.name)
+  );
+  const selectView = (name: string) => {
+    setActiveViewName(name);
+    setSortOverride(null);
+  };
+  const handleTabKeyDown = (event: React.KeyboardEvent) => {
+    const count = parsed.spec.views.length;
+    const next =
+      event.key === 'ArrowRight'
+        ? (activeTabIndex + 1) % count
+        : event.key === 'ArrowLeft'
+          ? (activeTabIndex - 1 + count) % count
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? count - 1
+              : null;
+    const nextView = next === null ? undefined : parsed.spec.views[next];
+    if (!nextView) return;
+    event.preventDefault();
+    selectView(nextView.name);
+    const tabs =
+      event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
+        '[role="tab"]'
+      );
+    tabs?.item(next ?? 0)?.focus();
+  };
+  const emptyState = (
+    <RecordsEmptyState
+      hasSearch={search.length > 0}
+      hasSourceRecords={records.length > 0}
+      onClear={clearSearch}
+    />
+  );
 
   return (
     <EditorElement
@@ -666,21 +818,22 @@ export function RecordsQueryElement(
             className="flex flex-wrap items-center gap-1"
             role="tablist"
           >
-            {parsed.spec.views.map((view) => {
-              const selected = view.name === result.view.name;
+            {parsed.spec.views.map((view, idx) => {
+              const selected = idx === activeTabIndex;
               return (
                 <Button
                   key={view.name}
+                  aria-controls={`${tabsId}-panel`}
                   aria-selected={selected}
                   className="h-7 gap-1.5 px-2.5 text-xs"
+                  id={`${tabsId}-tab-${idx}`}
                   role="tab"
                   size="sm"
+                  tabIndex={selected ? 0 : -1}
                   type="button"
                   variant={selected ? 'secondary' : 'ghost'}
-                  onClick={() => {
-                    setActiveViewName(view.name);
-                    setSortOverride(null);
-                  }}
+                  onClick={() => selectView(view.name)}
+                  onKeyDown={handleTabKeyDown}
                 >
                   {VIEW_TYPE_ICON[view.type]}
                   {view.name}
@@ -771,332 +924,393 @@ export function RecordsQueryElement(
           </div>
         )}
 
-        {result.view.type === 'board' ? (
-          result.groups.length === 0 ? (
-            <RecordsEmptyState
-              hasSearch={search.length > 0}
-              hasSourceRecords={records.length > 0}
-              onClear={clearSearch}
-            />
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 p-3">
-              {result.groups.map((group) => (
-                <div
-                  key={group.key}
-                  className="min-w-0 rounded-md border border-border bg-muted/30 p-2.5"
-                  data-records-board-column={group.label}
-                >
-                  <div className="mb-2 flex min-w-0 items-center justify-between gap-2 text-xs font-semibold">
-                    <span className="truncate">{group.label}</span>
-                    <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
-                      {group.rows.length}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {group.rows.map((row) => (
-                      <div
-                        key={row.id}
-                        className="min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs"
-                      >
-                        <div className="font-medium break-words text-foreground">
-                          {formatFormulaScalar(
-                            readRecordValue(
-                              row.values,
-                              result.columns[0] ?? 'file.name'
-                            ) ?? row.file.name
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
-                          {result.columns.slice(1).map((col) => {
-                            const display = formatFormulaScalar(
-                              readRecordValue(row.values, col)
-                            );
-                            if (!display) return null;
-                            return (
-                              <span
-                                key={col}
-                                className="max-w-full truncate rounded bg-muted px-1.5 py-0.5"
-                              >
-                                {readColumnLabel(result.columnLabels, col)}:{' '}
-                                {display}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        ) : result.view.type === 'cards' ? (
-          result.rows.length === 0 ? (
-            <RecordsEmptyState
-              hasSearch={search.length > 0}
-              hasSourceRecords={records.length > 0}
-              onClear={clearSearch}
-            />
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 p-3">
-              {result.rows.map((row) => (
-                <div
-                  key={row.id}
-                  className="min-w-0 rounded-md border border-border bg-background p-3 text-xs shadow-2xs"
-                  data-records-card={row.id}
-                >
-                  <div className="mb-2 text-sm font-semibold break-words text-foreground">
-                    {formatFormulaScalar(
-                      readRecordValue(
-                        row.values,
-                        result.columns[0] ?? 'file.name'
-                      ) ?? row.file.name
-                    )}
-                  </div>
-                  <dl className="grid grid-cols-2 gap-x-2 gap-y-1">
-                    {result.columns.slice(1).map((col) => (
-                      <React.Fragment key={col}>
-                        <dt className="truncate text-muted-foreground">
-                          {readColumnLabel(result.columnLabels, col)}
-                        </dt>
-                        <dd className="truncate text-right font-mono text-foreground">
-                          {formatFormulaScalar(
-                            readRecordValue(row.values, col)
-                          ) || '-'}
-                        </dd>
-                      </React.Fragment>
-                    ))}
-                  </dl>
-                </div>
-              ))}
-            </div>
-          )
-        ) : result.view.type === 'list' ? (
-          <ul
-            className="divide-y divide-border px-3 py-1 text-xs"
-            data-records-list="true"
-          >
-            {result.rows.length === 0 ? (
-              <li>
-                <RecordsEmptyState
-                  hasSearch={search.length > 0}
-                  hasSourceRecords={records.length > 0}
-                  onClear={clearSearch}
-                />
-              </li>
+        <div
+          aria-labelledby={`${tabsId}-tab-${activeTabIndex}`}
+          id={`${tabsId}-panel`}
+          role="tabpanel"
+        >
+          {result.view.type === 'timeline' ? (
+            viewRows.length === 0 ? (
+              emptyState
             ) : (
-              result.rows.map((row) => (
-                <li
-                  key={row.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2"
-                  data-records-list-item={row.id}
-                >
-                  <span className="font-medium text-foreground">
-                    {formatFormulaScalar(
-                      readRecordValue(
-                        row.values,
-                        result.columns[0] ?? 'file.name'
-                      ) ?? row.file.name
-                    )}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                    {result.columns.slice(1).map((col) => {
-                      const display = formatFormulaScalar(
-                        readRecordValue(row.values, col)
-                      );
-                      if (!display) return null;
+              <RecordsTimelineView
+                key={result.view.name}
+                config={result.view.timeline}
+                readOnly={readOnly}
+                rows={viewRows}
+              />
+            )
+          ) : result.view.type === 'calendar' ? (
+            viewRows.length === 0 ? (
+              emptyState
+            ) : (
+              <RecordsCalendarView
+                key={result.view.name}
+                config={result.view.calendar}
+                rows={viewRows}
+              />
+            )
+          ) : result.view.type === 'gallery' ? (
+            viewRows.length === 0 ? (
+              emptyState
+            ) : (
+              <RecordsGalleryView
+                key={result.view.name}
+                columnLabels={result.columnLabels}
+                config={result.view.gallery}
+                rows={viewRows}
+              />
+            )
+          ) : result.view.type === 'pivot' ? (
+            viewRows.length === 0 ? (
+              emptyState
+            ) : (
+              <RecordsPivotView
+                key={result.view.name}
+                columnLabels={result.columnLabels}
+                config={result.view.pivot}
+                rows={viewRows}
+              />
+            )
+          ) : result.view.type === 'chart' ? (
+            viewRows.length === 0 ? (
+              emptyState
+            ) : (
+              <RecordsChartView
+                key={result.view.name}
+                columnLabels={result.columnLabels}
+                config={result.view.chart}
+                rows={viewRows}
+              />
+            )
+          ) : result.view.type === 'board' ? (
+            result.groups.length === 0 ? (
+              <RecordsEmptyState
+                hasSearch={search.length > 0}
+                hasSourceRecords={records.length > 0}
+                onClear={clearSearch}
+              />
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 p-3">
+                {result.groups.map((group) => (
+                  <div
+                    key={group.key}
+                    className="min-w-0 rounded-md border border-border bg-muted/30 p-2.5"
+                    data-records-board-column={group.label}
+                  >
+                    <div className="mb-2 flex min-w-0 items-center justify-between gap-2 text-xs font-semibold">
+                      <span className="truncate">{group.label}</span>
+                      <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                        {group.rows.length}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {group.rows.map((row) => (
+                        <div
+                          key={row.id}
+                          className="min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs"
+                        >
+                          <div className="font-medium break-words text-foreground">
+                            {formatFormulaScalar(
+                              readRecordValue(
+                                row.values,
+                                result.columns[0] ?? 'file.name'
+                              ) ?? row.file.name
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                            {result.columns.slice(1).map((col) => {
+                              const display = formatFormulaScalar(
+                                readRecordValue(row.values, col)
+                              );
+                              if (!display) return null;
+                              return (
+                                <span
+                                  key={col}
+                                  className="max-w-full truncate rounded bg-muted px-1.5 py-0.5"
+                                >
+                                  {readColumnLabel(result.columnLabels, col)}:{' '}
+                                  {display}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : result.view.type === 'cards' ? (
+            result.rows.length === 0 ? (
+              <RecordsEmptyState
+                hasSearch={search.length > 0}
+                hasSourceRecords={records.length > 0}
+                onClear={clearSearch}
+              />
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 p-3">
+                {result.rows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="min-w-0 rounded-md border border-border bg-background p-3 text-xs shadow-2xs"
+                    data-records-card={row.id}
+                  >
+                    <div className="mb-2 text-sm font-semibold break-words text-foreground">
+                      {formatFormulaScalar(
+                        readRecordValue(
+                          row.values,
+                          result.columns[0] ?? 'file.name'
+                        ) ?? row.file.name
+                      )}
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-2 gap-y-1">
+                      {result.columns.slice(1).map((col) => (
+                        <React.Fragment key={col}>
+                          <dt className="truncate text-muted-foreground">
+                            {readColumnLabel(result.columnLabels, col)}
+                          </dt>
+                          <dd className="truncate text-right font-mono text-foreground">
+                            {formatFormulaScalar(
+                              readRecordValue(row.values, col)
+                            ) || '-'}
+                          </dd>
+                        </React.Fragment>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : result.view.type === 'list' ? (
+            <ul
+              className="divide-y divide-border px-3 py-1 text-xs"
+              data-records-list="true"
+            >
+              {result.rows.length === 0 ? (
+                <li>
+                  <RecordsEmptyState
+                    hasSearch={search.length > 0}
+                    hasSourceRecords={records.length > 0}
+                    onClear={clearSearch}
+                  />
+                </li>
+              ) : (
+                result.rows.map((row) => (
+                  <li
+                    key={row.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2"
+                    data-records-list-item={row.id}
+                  >
+                    <span className="font-medium text-foreground">
+                      {formatFormulaScalar(
+                        readRecordValue(
+                          row.values,
+                          result.columns[0] ?? 'file.name'
+                        ) ?? row.file.name
+                      )}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                      {result.columns.slice(1).map((col) => {
+                        const display = formatFormulaScalar(
+                          readRecordValue(row.values, col)
+                        );
+                        if (!display) return null;
+                        return (
+                          <span key={col}>
+                            {readColumnLabel(result.columnLabels, col)}:{' '}
+                            {display}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </li>
+                ))
+              )}
+            </ul>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40">
+                    {result.columns.map((col) => {
+                      const isSorted = activeSort?.property === col;
+                      const direction = isSorted ? activeSort.direction : null;
                       return (
-                        <span key={col}>
-                          {readColumnLabel(result.columnLabels, col)}: {display}
-                        </span>
+                        <th
+                          key={col}
+                          aria-sort={
+                            direction === 'asc'
+                              ? 'ascending'
+                              : direction === 'desc'
+                                ? 'descending'
+                                : 'none'
+                          }
+                          className="px-3 py-2 font-medium"
+                        >
+                          <button
+                            className={cn(
+                              'inline-flex items-center gap-1 hover:text-foreground',
+                              isSorted
+                                ? 'text-foreground'
+                                : 'text-muted-foreground'
+                            )}
+                            type="button"
+                            onClick={() => toggleSort(col)}
+                          >
+                            {readColumnLabel(result.columnLabels, col)}
+                            {direction === 'asc' ? (
+                              <ArrowUpIcon className="size-3" />
+                            ) : direction === 'desc' ? (
+                              <ArrowDownIcon className="size-3" />
+                            ) : (
+                              <ChevronsUpDown className="size-3 opacity-50" />
+                            )}
+                          </button>
+                        </th>
                       );
                     })}
-                  </div>
-                </li>
-              ))
-            )}
-          </ul>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-border bg-muted/40">
-                  {result.columns.map((col) => {
-                    const isSorted = activeSort?.property === col;
-                    const direction = isSorted ? activeSort.direction : null;
-                    return (
-                      <th
-                        key={col}
-                        aria-sort={
-                          direction === 'asc'
-                            ? 'ascending'
-                            : direction === 'desc'
-                              ? 'descending'
-                              : 'none'
-                        }
-                        className="px-3 py-2 font-medium"
-                      >
-                        <button
-                          className={cn(
-                            'inline-flex items-center gap-1 hover:text-foreground',
-                            isSorted
-                              ? 'text-foreground'
-                              : 'text-muted-foreground'
-                          )}
-                          type="button"
-                          onClick={() => toggleSort(col)}
-                        >
-                          {readColumnLabel(result.columnLabels, col)}
-                          {direction === 'asc' ? (
-                            <ArrowUpIcon className="size-3" />
-                          ) : direction === 'desc' ? (
-                            <ArrowDownIcon className="size-3" />
-                          ) : (
-                            <ChevronsUpDown className="size-3 opacity-50" />
-                          )}
-                        </button>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {result.rows.length === 0 ? (
-                  <tr>
-                    <td
-                      className="p-0"
-                      colSpan={Math.max(1, result.columns.length)}
-                    >
-                      <RecordsEmptyState
-                        hasSearch={search.length > 0}
-                        hasSourceRecords={records.length > 0}
-                        onClear={clearSearch}
-                      />
-                    </td>
                   </tr>
-                ) : (
-                  result.rows.map((row) => (
+                </thead>
+                <tbody>
+                  {result.rows.length === 0 ? (
+                    <tr>
+                      <td
+                        className="p-0"
+                        colSpan={Math.max(1, result.columns.length)}
+                      >
+                        <RecordsEmptyState
+                          hasSearch={search.length > 0}
+                          hasSourceRecords={records.length > 0}
+                          onClear={clearSearch}
+                        />
+                      </td>
+                    </tr>
+                  ) : (
+                    result.rows.map((row) => (
+                      <tr
+                        key={row.id}
+                        className="border-b border-border last:border-b-0 hover:bg-muted/20"
+                      >
+                        {result.columns.map((col, idx) => {
+                          const value = readRecordValue(row.values, col);
+                          return (
+                            <td
+                              key={col}
+                              className={cn(
+                                'px-3 py-2',
+                                idx === 0 && 'font-medium text-foreground',
+                                (typeof value === 'number' ||
+                                  isDecimalValue(value)) &&
+                                  'font-mono tabular-nums'
+                              )}
+                            >
+                              {formatFormulaScalar(value)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {result.columns.length > 0 && (
+                  <tfoot>
                     <tr
-                      key={row.id}
-                      className="border-b border-border last:border-b-0 hover:bg-muted/20"
+                      className="border-t border-border bg-muted/40"
+                      data-records-summary-row="true"
                     >
-                      {result.columns.map((col, idx) => {
-                        const value = readRecordValue(row.values, col);
+                      {result.columns.map((col) => {
+                        const colLabel = readColumnLabel(
+                          result.columnLabels,
+                          col
+                        );
+                        const hasSummary = Object.hasOwn(result.summaries, col);
+                        const summaryRef = Object.hasOwn(activeSummaries, col)
+                          ? activeSummaries[col]
+                          : undefined;
+                        const summaryLabel = summaryRef
+                          ? formatSummaryLabel(summaryRef)
+                          : null;
+                        const summaryValue = hasSummary
+                          ? formatSummaryDisplay(result.summaries[col] ?? null)
+                          : null;
+                        const activeOption = normalizeSummaryOption(summaryRef);
                         return (
                           <td
                             key={col}
-                            className={cn(
-                              'px-3 py-2',
-                              idx === 0 && 'font-medium text-foreground',
-                              (typeof value === 'number' ||
-                                isDecimalValue(value)) &&
-                                'font-mono tabular-nums'
-                            )}
+                            aria-label={`${colLabel} summary`}
+                            className="px-2 py-1"
                           >
-                            {formatFormulaScalar(value)}
+                            <DropdownMenu modal={false}>
+                              <DropdownMenuTrigger>
+                                <button
+                                  aria-label={`Calculate ${colLabel}`}
+                                  className={cn(
+                                    'group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent',
+                                    hasSummary
+                                      ? 'text-foreground'
+                                      : 'text-muted-foreground/70 hover:text-foreground'
+                                  )}
+                                  data-records-summary-trigger={col}
+                                  type="button"
+                                >
+                                  {hasSummary ? (
+                                    <>
+                                      {summaryLabel && (
+                                        <span className="text-[10px] font-medium text-muted-foreground uppercase">
+                                          {summaryLabel}
+                                        </span>
+                                      )}
+                                      <span className="font-mono font-medium tabular-nums">
+                                        {summaryValue}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>Calculate</span>
+                                  )}
+                                  <ChevronDownIcon className="size-3 opacity-50 transition-opacity group-hover:opacity-100" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuPortal>
+                                <DropdownMenuContent align="start">
+                                  <DropdownMenuRadioGroup
+                                    value={activeOption}
+                                    onValueChange={(value) => {
+                                      if (
+                                        SUMMARY_OPTIONS.includes(
+                                          value as SummaryOption
+                                        )
+                                      ) {
+                                        setColumnSummary(
+                                          col,
+                                          value as SummaryOption
+                                        );
+                                      }
+                                    }}
+                                  >
+                                    {SUMMARY_OPTIONS.map((option) => (
+                                      <DropdownMenuRadioItem
+                                        key={option}
+                                        value={option}
+                                      >
+                                        {option}
+                                      </DropdownMenuRadioItem>
+                                    ))}
+                                  </DropdownMenuRadioGroup>
+                                </DropdownMenuContent>
+                              </DropdownMenuPortal>
+                            </DropdownMenu>
                           </td>
                         );
                       })}
                     </tr>
-                  ))
+                  </tfoot>
                 )}
-              </tbody>
-              {result.columns.length > 0 && (
-                <tfoot>
-                  <tr
-                    className="border-t border-border bg-muted/40"
-                    data-records-summary-row="true"
-                  >
-                    {result.columns.map((col) => {
-                      const colLabel = readColumnLabel(
-                        result.columnLabels,
-                        col
-                      );
-                      const hasSummary = Object.hasOwn(result.summaries, col);
-                      const summaryRef = Object.hasOwn(activeSummaries, col)
-                        ? activeSummaries[col]
-                        : undefined;
-                      const summaryLabel = summaryRef
-                        ? formatSummaryLabel(summaryRef)
-                        : null;
-                      const summaryValue = hasSummary
-                        ? formatSummaryDisplay(result.summaries[col] ?? null)
-                        : null;
-                      const activeOption = normalizeSummaryOption(summaryRef);
-                      return (
-                        <td
-                          key={col}
-                          aria-label={`${colLabel} summary`}
-                          className="px-2 py-1"
-                        >
-                          <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger>
-                              <button
-                                aria-label={`Calculate ${colLabel}`}
-                                className={cn(
-                                  'group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent',
-                                  hasSummary
-                                    ? 'text-foreground'
-                                    : 'text-muted-foreground/70 hover:text-foreground'
-                                )}
-                                data-records-summary-trigger={col}
-                                type="button"
-                              >
-                                {hasSummary ? (
-                                  <>
-                                    {summaryLabel && (
-                                      <span className="text-[10px] font-medium text-muted-foreground uppercase">
-                                        {summaryLabel}
-                                      </span>
-                                    )}
-                                    <span className="font-mono font-medium tabular-nums">
-                                      {summaryValue}
-                                    </span>
-                                  </>
-                                ) : (
-                                  <span>Calculate</span>
-                                )}
-                                <ChevronDownIcon className="size-3 opacity-50 transition-opacity group-hover:opacity-100" />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuPortal>
-                              <DropdownMenuContent align="start">
-                                <DropdownMenuRadioGroup
-                                  value={activeOption}
-                                  onValueChange={(value) => {
-                                    if (
-                                      SUMMARY_OPTIONS.includes(
-                                        value as SummaryOption
-                                      )
-                                    ) {
-                                      setColumnSummary(
-                                        col,
-                                        value as SummaryOption
-                                      );
-                                    }
-                                  }}
-                                >
-                                  {SUMMARY_OPTIONS.map((option) => (
-                                    <DropdownMenuRadioItem
-                                      key={option}
-                                      value={option}
-                                    >
-                                      {option}
-                                    </DropdownMenuRadioItem>
-                                  ))}
-                                </DropdownMenuRadioGroup>
-                              </DropdownMenuContent>
-                            </DropdownMenuPortal>
-                          </DropdownMenu>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
-        )}
+              </table>
+            </div>
+          )}
+        </div>
       </div>
       {props.children}
     </EditorElement>

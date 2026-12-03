@@ -1,21 +1,21 @@
 ---
 title: Database Block
-description: Embed structured table, board, and card views with exact-decimal ledger formulas and frontmatter queries over your own database.
+description: Embed structured table, board, timeline, calendar, gallery, pivot, and chart views with exact-decimal ledger formulas and frontmatter queries over your own database.
 ---
 
 <ComponentPreview
   name="records-demo"
   height="560px"
-  caption="Edit frontmatter records or switch between table, board, and cards views to see formulas, filters, and column summaries recalculate live."
+  caption="Edit frontmatter records or switch between table, board, timeline, calendar, gallery, pivot, and chart views to see formulas, filters, and aggregates recalculate live."
 />
 
 <ProSliceInfo name="database-block" />
 
 ## What it solves
 
-- Adds typed database and query block schemas for table, board, cards, and list views inside Plate documents.
-- Evaluates spreadsheet formulas and column summaries with exact decimal arithmetic so totals stay free of floating-point drift.
-- Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export.
+- Adds typed database and query block schemas for table, board, cards, list, timeline, calendar, gallery, pivot, and chart views inside Plate documents.
+- Evaluates spreadsheet formulas, critical-path timeline dependencies, pivot cross-tabs, and exact-decimal charts free of floating-point drift.
+- Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export and CSP-sandboxed server SVG chart rendering (`POST /records/dataviz/project`, `POST /records/chart.svg`).
 - Ships a fail-closed Web-Standard HTTP handler that authorizes every query against your own D1, Postgres, or API data layer.
 
 ## Quickstart

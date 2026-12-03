@@ -2948,6 +2948,22 @@
         ]
       },
       {
+        "name": "LedgerTableCellStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ledger-error"
+          },
+          {
+            "name": "data-ledger-result"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseTableCellPlugin>"
+        ]
+      },
+      {
         "name": "LedgerTableElement",
         "props": [],
         "source": "apps/www/src/registry/components/editor/records.tsx",
@@ -2980,6 +2996,267 @@
         "extends": [
           "EditorElementProps<typeof TablePlugin>"
         ]
+      },
+      {
+        "name": "LedgerTableStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ledger-sheet"
+          },
+          {
+            "name": "data-ledger-summary-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseTablePlugin>"
+        ]
+      },
+      {
+        "name": "RecordsCalendarView",
+        "props": [
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly BasesEvaluatedRow[]"
+          },
+          {
+            "name": "config",
+            "required": false,
+            "type": "BasesCalendarConfig"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-calendar-day"
+          },
+          {
+            "name": "data-calendar-day-list"
+          },
+          {
+            "name": "data-calendar-event"
+          },
+          {
+            "name": "data-calendar-mode"
+          },
+          {
+            "name": "data-calendar-more"
+          },
+          {
+            "name": "data-calendar-title",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-continues-after"
+          },
+          {
+            "name": "data-continues-before"
+          },
+          {
+            "name": "data-records-calendar",
+            "values": [
+              "true"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "RecordsChartSvg",
+        "props": [
+          {
+            "name": "projection",
+            "required": true,
+            "type": "ChartProjection"
+          },
+          {
+            "name": "activeIndex",
+            "required": false,
+            "type": "number | null"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "height",
+            "required": false,
+            "type": "number",
+            "default": "260"
+          },
+          {
+            "name": "onSelectIndex",
+            "required": false,
+            "type": "(index: number | null) => void"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "width",
+            "required": false,
+            "type": "number",
+            "default": "640"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-chart-svg"
+          }
+        ],
+        "description": "Declarative, server-safe SVG for a chart projection. Pass `onSelectIndex` to make each mark focusable and report hover or focus."
+      },
+      {
+        "name": "RecordsChartView",
+        "props": [
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly BasesEvaluatedRow[]"
+          },
+          {
+            "name": "columnLabels",
+            "required": false,
+            "type": "ColumnLabels",
+            "default": "NO_LABELS"
+          },
+          {
+            "name": "config",
+            "required": false,
+            "type": "BasesChartConfig"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-chart-type"
+          },
+          {
+            "name": "data-records-chart",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-chart-tooltip"
+          }
+        ],
+        "description": "Bar, Line or Donut chart over one grouping field, with focusable marks, a live callout for the active bucket, and a data table fallback."
+      },
+      {
+        "name": "RecordsDataTable",
+        "props": [
+          {
+            "name": "table",
+            "required": true,
+            "type": "RecordsExportTable"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-data-table",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-total-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "description": "Semantic table for a records export grid; numeric columns align end."
+      },
+      {
+        "name": "RecordsGalleryView",
+        "props": [
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly BasesEvaluatedRow[]"
+          },
+          {
+            "name": "columnLabels",
+            "required": false,
+            "type": "ColumnLabels",
+            "default": "NO_LABELS"
+          },
+          {
+            "name": "config",
+            "required": false,
+            "type": "BasesGalleryConfig"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-gallery",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-gallery-card"
+          }
+        ],
+        "description": "Card gallery with aspect-ratio and fit toggles and inert-safe covers."
+      },
+      {
+        "name": "RecordsPivotView",
+        "props": [
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly BasesEvaluatedRow[]"
+          },
+          {
+            "name": "columnLabels",
+            "required": false,
+            "type": "ColumnLabels",
+            "default": "NO_LABELS"
+          },
+          {
+            "name": "config",
+            "required": false,
+            "type": "BasesPivotConfig"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-pivot-budget-exceeded",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-pivot-field"
+          },
+          {
+            "name": "data-records-pivot",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "description": "Pivot matrix with drag-to-group fields (buttons do the same moves from the keyboard) and Sum, Avg, Count, Min and Max with row, column and grand totals."
       },
       {
         "name": "RecordsQueryElement",
@@ -3028,6 +3305,133 @@
         ],
         "extends": [
           "EditorElementProps<typeof RecordsQueryPlugin>"
+        ]
+      },
+      {
+        "name": "RecordsQueryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-query-view"
+          },
+          {
+            "name": "data-records-summary-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseRecordsQueryPlugin>"
+        ]
+      },
+      {
+        "name": "RecordsTimelineView",
+        "props": [
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly BasesEvaluatedRow[]"
+          },
+          {
+            "name": "config",
+            "required": false,
+            "type": "BasesTimelineConfig"
+          },
+          {
+            "name": "readOnly",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-critical"
+          },
+          {
+            "name": "data-milestone",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-timeline",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-timeline-critical-badge",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-timeline-dependency"
+          },
+          {
+            "name": "data-timeline-item"
+          },
+          {
+            "name": "data-timeline-shifted"
+          },
+          {
+            "name": "data-timeline-today"
+          },
+          {
+            "name": "data-timeline-warning-badge",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-timeline-what-if",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "description": "Gantt-style timeline with dependency arrows, milestones, the critical path, a Today marker, and a local what-if cascade preview that never edits data."
+      },
+      {
+        "name": "RelationalWorkspaceStatic",
+        "props": [
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "RelationalWorkspaceInput"
+          },
+          {
+            "name": "activeTableId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-relational-cell"
+          },
+          {
+            "name": "data-relational-issues"
+          },
+          {
+            "name": "data-relational-table"
+          },
+          {
+            "name": "data-relational-workspace-static",
+            "values": [
+              "true"
+            ]
+          }
         ]
       },
       {
@@ -3134,10 +3538,93 @@
         ]
       },
       {
+        "name": "RecordsChartSvg",
+        "props": [
+          {
+            "name": "projection",
+            "required": true,
+            "type": "ChartProjection"
+          },
+          {
+            "name": "activeIndex",
+            "required": false,
+            "type": "number | null"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "height",
+            "required": false,
+            "type": "number",
+            "default": "260"
+          },
+          {
+            "name": "onSelectIndex",
+            "required": false,
+            "type": "(index: number | null) => void"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "width",
+            "required": false,
+            "type": "number",
+            "default": "640"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-chart-svg"
+          }
+        ],
+        "description": "Declarative, server-safe SVG for a chart projection. Pass `onSelectIndex` to make each mark focusable and report hover or focus."
+      },
+      {
+        "name": "RecordsDataTable",
+        "props": [
+          {
+            "name": "table",
+            "required": true,
+            "type": "RecordsExportTable"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-data-table",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-total-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "description": "Semantic table for a records export grid; numeric columns align end."
+      },
+      {
         "name": "RecordsQueryStatic",
         "props": [],
         "source": "apps/www/src/registry/components/editor/records-static.tsx",
         "dataAttributes": [
+          {
+            "name": "data-records-query-view"
+          },
           {
             "name": "data-records-summary-row",
             "values": [
@@ -3638,9 +4125,21 @@
     "table": [
       {
         "name": "TableElement",
-        "props": [],
+        "props": [
+          {
+            "name": "afterTable",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
         "source": "apps/www/src/registry/components/editor/table.tsx",
         "dataAttributes": [
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
           {
             "name": "data-table-control-col"
           }

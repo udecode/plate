@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-records-dataviz",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-records-dataviz.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add dependency-aware Timeline/Gantt, Calendar, Gallery, Pivot, and SVG Chart views to @plate/records and LedgerTable",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-records-dataviz-timeline-calendar-gallery-pivot-chart",
+      "kind": "behavior",
+      "summary": "Add dependency-aware Timeline/Gantt, Calendar, Gallery, Pivot, and Bar/Line/Donut SVG Chart views to `@plate/records` and live `LedgerTable` view switching (`TableElement.afterTable`)",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "records-static", "table"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-records-dataviz",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

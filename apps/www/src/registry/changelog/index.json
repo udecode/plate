@@ -192,6 +192,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-records-dataviz",
+      "href": "/registry/changelog/2026-12-03-records-dataviz.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add dependency-aware Timeline/Gantt, Calendar, Gallery, Pivot, and SVG Chart views to @plate/records and LedgerTable",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["records", "records-static", "table"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-relations-workbook",
       "href": "/registry/changelog/2026-12-03-records-relations-workbook.json",
       "status": "draft",

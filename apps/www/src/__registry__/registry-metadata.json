@@ -1,5 +1,5 @@
 {
-  "generation": "eecce25cf9f67576abb7b0a44ef46003eee6726f10323ac719ba6afe9cafef95",
+  "generation": "e2fa48bd555cc5953054a6bfdf01eaafd6a177456c5e2ff2b841db84ff3c7af3",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5529,11 +5529,21 @@
               "path": "components/editor/records.tsx",
               "type": "registry:component",
               "target": "@components/editor/records.tsx"
+            },
+            {
+              "path": "components/editor/records-dataviz.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-dataviz.tsx"
+            },
+            {
+              "path": "components/editor/records-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-static.tsx"
             }
           ],
           "name": "records",
           "type": "registry:component",
-          "description": "Calculated ledger tables with exact-decimal formulas, live cross-sheet references (XLOOKUP, INDEX/MATCH, PMT) between tables in one document, a relational workspace view with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.",
+          "description": "Calculated ledger tables with exact-decimal formulas, cross-sheet workbook references (XLOOKUP, INDEX/MATCH, PMT), relational two-way links and rollups, and Obsidian-Bases live query views (table, board, cards, list, timeline, calendar, gallery, pivot, chart) over workspace frontmatter and inline ledgers.",
           "title": "Records & Ledger",
           "meta": {
             "docs": [
@@ -5556,7 +5566,9 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/inert-remote-media",
             "@plate/table",
+            "@plate/table-static",
             "button",
             "input",
             "textarea"
@@ -5595,6 +5607,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs",
             "remark-parse@^11.0.0",
@@ -16369,11 +16382,21 @@
               "path": "components/editor/records.tsx",
               "type": "registry:component",
               "target": "@components/editor/records.tsx"
+            },
+            {
+              "path": "components/editor/records-dataviz.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-dataviz.tsx"
+            },
+            {
+              "path": "components/editor/records-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-static.tsx"
             }
           ],
           "name": "records",
           "type": "registry:component",
-          "description": "Calculated ledger tables with exact-decimal formulas, live cross-sheet references (XLOOKUP, INDEX/MATCH, PMT) between tables in one document, a relational workspace view with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.",
+          "description": "Calculated ledger tables with exact-decimal formulas, cross-sheet workbook references (XLOOKUP, INDEX/MATCH, PMT), relational two-way links and rollups, and Obsidian-Bases live query views (table, board, cards, list, timeline, calendar, gallery, pivot, chart) over workspace frontmatter and inline ledgers.",
           "title": "Records & Ledger",
           "meta": {
             "docs": [
@@ -16396,7 +16419,9 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/inert-remote-media",
             "@plate/table",
+            "@plate/table-static",
             "button",
             "input",
             "textarea"
@@ -16435,6 +16460,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs",
             "remark-parse@^11.0.0",

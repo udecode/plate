@@ -63,9 +63,15 @@ const editor = createEditor({
 
 ## Examples
 
-### Calculated workbooks, relational rollups, and workspace query views
+### Calculated workbooks, relational rollups, and multi-view charts
 
-Install the copied `@plate/records` registry bundle to add exact-decimal single-table and cross-sheet workbook formula evaluation (`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`, `=INDEX(...)`, `=MATCH(...)`, `=PMT(...)`, `=SUM(line_total)`), a live footer summary row with heading-derived sheet badges, `RelationalWorkspaceView` for typed relations, two-way back-links, and bounded rollups (`SUM`, `COUNT`, `UNIQUE`, `MIN`, `MAX`, `AVG`, `LIST`), CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`) over workspace frontmatter without adding runtime dependencies or modifying table core.
+Install the copied `@plate/records` registry bundle to add exact-decimal single-table and cross-sheet workbook formula evaluation (`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`, `=INDEX(...)`, `=MATCH(...)`, `=PMT(...)`, `=SUM(line_total)`), a live footer summary row with heading-derived sheet badges, `RelationalWorkspaceView` for typed relations, two-way back-links, and bounded rollups (`SUM`, `COUNT`, `UNIQUE`, `MIN`, `MAX`, `AVG`, `LIST`), sanitized CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`, `timeline`, `calendar`, `gallery`, `pivot`, `chart`) over workspace frontmatter or calculated ledger tables without adding runtime dependencies or modifying table core.
+
+- **Timeline / Gantt:** Inclusive UTC day bars with four dependency link types (`FS`, `SS`, `FF`, `SF`), critical-path highlighting, cycle badges, and interactive bar drag/resize with cascade shift.
+- **Calendar:** Month and week grids with multi-day clipped span bars, `+N more` overflow badges, and keyboard date navigation.
+- **Gallery:** Responsive media cards with strict `https:`/`http:`/`/` image URL sanitization and inline field chips.
+- **Pivot:** Interactive row-by-column cross-tabulation with cell-count caps and raw-population average totals.
+- **Charts:** Exact-decimal `bar`, `line`, and `donut` SVG charts with keyboard-accessible data points, hover tooltips, and server-safe static SVG rendering (`RecordsChartSvg`).
 
 ```bash
 pnpm dlx shadcn@latest add @plate/records
@@ -87,7 +93,7 @@ const editor = createEditor({
 
 <ComponentPreview
   name="records-demo"
-  caption="Edit a Rate Card price or Deal Quote quantity to recalculate cross-sheet XLOOKUP, INDEX/MATCH, and PMT cells live, relink a deal in the Accounts/Deals relational workspace to update rollups and back-links, export sanitized CSV, or switch between Table, Board, and Cards query views."
+  caption="Edit a Rate Card price or Qty cell to recalculate cross-sheet XLOOKUP, INDEX/MATCH, PMT, and footer sums live, relink a deal in the Accounts/Deals relational workspace, export sanitized CSV, or switch between Table, Board, Timeline, Calendar, Gallery, Pivot, and Bar, Line, and Donut charts."
 />
 
 ## Usage
@@ -368,4 +374,4 @@ Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/database-block`](/docs/pro/slices/database-block) for structured database table and board views with column schema validation, tenant-scoped relational D1 persistence (`relational-store.ts`), `/records/relations/evaluate` and `/records/workbook/evaluate` Worker routes, CSV export endpoints, and D1 or Postgres row persistence, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for cross-browser table navigation proofs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.recordsAccess` row/field ACL redaction, two-world relational join/rollup non-interference, `pwb1.` signed multi-sheet workbook attestation receipts, and `exportSecureRecordsCsv` OWASP CSV-injection neutralization) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`, `RELATIONS-TRANSITIVE-ROLLUP-LEAK`, `RELATIONS-CYCLE-OR-DEPTH-DOS`, `WORKBOOK-CROSS-SHEET-TAMPER`, `WORKBOOK-ATTESTATION-RECEIPT-TAMPER`). See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/database-block`](/docs/pro/slices/database-block) for structured database, timeline, calendar, gallery, pivot, and chart views with column schema validation, tenant-scoped relational D1 persistence (`relational-store.ts`), `/records/relations/evaluate`, `/records/workbook/evaluate`, `/records/dataviz/project`, and `/records/chart.svg` CSP-sandboxed SVG Worker routes, CSV export endpoints, and D1 or Postgres row persistence, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for cross-browser table navigation proofs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.recordsAccess` row/field ACL redaction, two-world relational join/rollup non-interference, `pwb1.` signed multi-sheet workbook attestation receipts, `AggregateOracleGuard` contributor-level `k`-anonymity, `(1, k)`/`p%` dominance, and 2D complementary pivot suppression via `evaluateSecureAggregateQuery`, and `exportSecureRecordsCsv` OWASP CSV-injection neutralization) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`, `RECORDS-AGGREGATE-*`, `RELATIONS-TRANSITIVE-ROLLUP-LEAK`, `RELATIONS-CYCLE-OR-DEPTH-DOS`, `WORKBOOK-CROSS-SHEET-TAMPER`, `WORKBOOK-ATTESTATION-RECEIPT-TAMPER`). See [Pricing](/pricing).

@@ -155,6 +155,7 @@ export type LedgerTableNodeLike = Readonly<{
   children?: readonly unknown[];
   colSpan?: number;
   header?: boolean;
+  id?: string;
   rowSpan?: number;
   text?: string;
   type?: string;
@@ -200,9 +201,12 @@ export type LedgerEvaluation = Readonly<{
   columnHeaders: readonly string[];
   columnSlugs: readonly string[];
   errorCount: number;
+  excludedRowIndices?: ReadonlySet<number>;
+  footerRowIndices?: ReadonlySet<number>;
   formulaCount: number;
   hasHeaderRow: boolean;
   rowCount: number;
+  rowIds?: readonly string[];
   rows: ReadonlyArray<readonly LedgerCellResult[]>;
   summaries: readonly LedgerColumnSummary[];
   workCount: number;
@@ -265,7 +269,70 @@ export type BasesGroupBy = Readonly<{
   property: string;
 }>;
 
-export type BasesViewType = 'board' | 'cards' | 'list' | 'table';
+export type BasesViewType =
+  | 'board'
+  | 'calendar'
+  | 'cards'
+  | 'chart'
+  | 'gallery'
+  | 'list'
+  | 'pivot'
+  | 'table'
+  | 'timeline';
+
+export type TimelineDependencyType = 'FF' | 'FS' | 'SF' | 'SS';
+
+export type TimelineZoomScale = 'day' | 'month' | 'quarter' | 'week';
+
+export type BasesTimelineConfig = Readonly<{
+  cascadeMode?: 'auto' | 'highlight';
+  colorField?: string;
+  dependencyField?: string;
+  endField?: string;
+  milestoneField?: string;
+  startField?: string;
+  today?: string;
+  zoom?: TimelineZoomScale;
+}>;
+
+export type BasesCalendarConfig = Readonly<{
+  anchorDate?: string;
+  dateField?: string;
+  endDateField?: string;
+  maxChipsPerDay?: number;
+  mode?: 'month' | 'week';
+  month?: string;
+  weekStart?: 'monday' | 'sunday';
+}>;
+
+export type BasesGalleryConfig = Readonly<{
+  aspectRatio?: '1:1' | '16:9' | '4:3';
+  coverField?: string;
+  fit?: 'contain' | 'cover';
+}>;
+
+export type BasesPivotConfig = Readonly<{
+  agg: LedgerSummaryKind;
+  colFields?: readonly string[];
+  maxCells?: number;
+  rowFields: readonly string[];
+  showColTotals?: boolean;
+  showGrandTotal?: boolean;
+  showRowTotals?: boolean;
+  valueField?: string;
+}>;
+
+export type BasesChartType = 'bar' | 'donut' | 'line';
+
+export type BasesChartConfig = Readonly<{
+  agg: LedgerSummaryKind;
+  chartType: BasesChartType;
+  cumulative?: boolean;
+  horizontal?: boolean;
+  maxBuckets?: number;
+  xField: string;
+  yField?: string;
+}>;
 
 export type BasesPropertyMeta = Readonly<{
   displayName?: string;
@@ -273,13 +340,18 @@ export type BasesPropertyMeta = Readonly<{
 }>;
 
 export type BasesViewSpec = Readonly<{
+  calendar?: BasesCalendarConfig;
+  chart?: BasesChartConfig;
   filters?: BasesFilterNode;
+  gallery?: BasesGalleryConfig;
   groupBy?: BasesGroupBy;
   limit?: number;
   name: string;
   order?: readonly string[];
+  pivot?: BasesPivotConfig;
   sort?: readonly BasesSortRule[];
   summaries?: Readonly<Record<string, string>>;
+  timeline?: BasesTimelineConfig;
   type: BasesViewType;
 }>;
 
@@ -328,6 +400,7 @@ export type BasesQueryResult = Readonly<{
   columnLabels: Readonly<Record<string, string>>;
   diagnostics: readonly string[];
   groups: readonly BasesBoardGroup[];
+  projectionRows?: readonly BasesEvaluatedRow[];
   rows: readonly BasesEvaluatedRow[];
   summaries: Readonly<Record<string, FormulaScalar>>;
   totalMatched: number;
@@ -2959,6 +3032,34 @@ function isColumnTotalFormulaForColumn(
   return walk(ast);
 }
 
+function isTopLevelColumnTotalFormula(
+  ast: FormulaAstNode,
+  colIndex: number,
+  colSlug: string,
+  cellRow: number
+): boolean {
+  if (ast.kind === 'call' && AGGREGATE_FN_NAMES.has(ast.name.toUpperCase())) {
+    return isColumnTotalFormulaForColumn(ast, colIndex, colSlug, cellRow);
+  }
+  return false;
+}
+
+const FOOTER_LABEL_RE = /^(total|totals|subtotal|grand\s+total|summary)$/i;
+
+function isAuthoredRowExcluded(
+  rowNode: LedgerTableNodeLike | undefined,
+  authoredMode: 'accepted' | 'all' | 'original'
+): boolean {
+  if (!rowNode || authoredMode === 'all' || !Array.isArray(rowNode.authored)) {
+    return false;
+  }
+  for (const mark of rowNode.authored) {
+    if (authoredMode === 'accepted' && mark?.kind === 'delete') return true;
+    if (authoredMode === 'original' && mark?.kind === 'insert') return true;
+  }
+  return false;
+}
+
 export function evaluateLedgerTable(
   tableNode: LedgerTableNodeLike,
   options?: LedgerEvaluateOptions
@@ -2998,9 +3099,19 @@ export function evaluateLedgerTable(
   let workCount = 0;
   let totalRawCells = 0;
   let occupiedCells = 0;
+  const rowIds: string[] = [];
+  const excludedRowIndices = new Set<number>();
 
   for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
     const rowNode = rawRows[rowIndex] as LedgerTableNodeLike | undefined;
+    rowIds.push(
+      typeof rowNode?.id === 'string' && rowNode.id.trim()
+        ? rowNode.id.trim()
+        : `row-${rowIndex}`
+    );
+    if (isAuthoredRowExcluded(rowNode, authoredMode)) {
+      excludedRowIndices.add(rowIndex);
+    }
     const rowCells = Array.isArray(rowNode?.children) ? rowNode.children : [];
     const placedRow: RawGridCell[] = [];
     let colCursor = 0;
@@ -3241,6 +3352,7 @@ export function evaluateLedgerTable(
                   budgetExceeded = true;
                   return [{ error: '#BUDGET!' }];
                 }
+                if (excludedRowIndices.has(r)) continue;
                 if (r === cell.row && targetCol === cell.col) continue;
                 const candidate = rawByCoord.get(`${r}:${targetCol}`);
                 if (!candidate || candidate.row !== r) continue;
@@ -3444,6 +3556,7 @@ export function evaluateLedgerTable(
     let count = 0;
     const colSlug = columnSlugs[c] ?? `col_${c + 1}`;
     for (let r = dataStartRow; r < rowCount; r += 1) {
+      if (excludedRowIndices.has(r)) continue;
       const cell = evaluatedByCoord.get(`${r}:${c}`);
       if (!cell || cell.row !== r || cell.col !== c) continue;
       if (cell.isFormula) {
@@ -3505,6 +3618,46 @@ export function evaluateLedgerTable(
     });
   }
 
+  const footerRowIndices = new Set<number>();
+  for (let r = dataStartRow; r < rowCount; r += 1) {
+    if (excludedRowIndices.has(r)) continue;
+    let formulaCellsInRow = 0;
+    let topLevelTotalFormulas = 0;
+    let nonEmptyNonFormulaNumeric = 0;
+    let firstNonEmptyText = '';
+    for (let c = 0; c < colCount; c += 1) {
+      const cell = evaluatedByCoord.get(`${r}:${c}`);
+      if (!cell || cell.row !== r || cell.col !== c) continue;
+      const colSlug = columnSlugs[c] ?? `col_${c + 1}`;
+      if (cell.isFormula) {
+        formulaCellsInRow += 1;
+        const parsed = parsedAstByRef.get(cell.ref);
+        if (
+          parsed?.ok &&
+          isTopLevelColumnTotalFormula(parsed.ast, c, colSlug, r)
+        ) {
+          topLevelTotalFormulas += 1;
+        }
+      } else if (cell.rawText) {
+        if (!firstNonEmptyText) firstNonEmptyText = cell.rawText;
+        if (scalarToScaled(cell.value) !== null) {
+          nonEmptyNonFormulaNumeric += 1;
+        }
+      }
+    }
+    const isAggregateFooter =
+      formulaCellsInRow > 0 &&
+      topLevelTotalFormulas === formulaCellsInRow &&
+      nonEmptyNonFormulaNumeric === 0;
+    const isLabeledTotalFooter =
+      r === rowCount - 1 &&
+      FOOTER_LABEL_RE.test(firstNonEmptyText) &&
+      (topLevelTotalFormulas > 0 || nonEmptyNonFormulaNumeric > 0);
+    if (isAggregateFooter || isLabeledTotalFooter) {
+      footerRowIndices.add(r);
+    }
+  }
+
   const evaluation: LedgerEvaluation = {
     ...(budgetExceeded ? { budgetExceeded: true } : {}),
     cellByCoord: evaluatedByCoord,
@@ -3513,9 +3666,12 @@ export function evaluateLedgerTable(
     columnHeaders,
     columnSlugs,
     errorCount,
+    excludedRowIndices,
+    footerRowIndices,
     formulaCount,
     hasHeaderRow,
     rowCount,
+    rowIds,
     rows,
     summaries,
     workCount,
@@ -3786,6 +3942,7 @@ function parseYamlFlowArray(
   let inSingle = false;
   let inDouble = false;
   let bracketDepth = 0;
+  let braceDepth = 0;
   let start = 0;
   for (let i = 0; i <= inner.length; i += 1) {
     const ch = inner[i];
@@ -3804,9 +3961,15 @@ function parseYamlFlowArray(
     if (!inSingle && !inDouble) {
       if (ch === '[') bracketDepth += 1;
       else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      else if (ch === '{') braceDepth += 1;
+      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
     }
     if (
-      (ch === ',' && !inSingle && !inDouble && bracketDepth === 0) ||
+      (ch === ',' &&
+        !inSingle &&
+        !inDouble &&
+        bracketDepth === 0 &&
+        braceDepth === 0) ||
       i === inner.length
     ) {
       const seg = inner.slice(start, i).trim();
@@ -3815,6 +3978,70 @@ function parseYamlFlowArray(
     }
   }
   return items;
+}
+
+function parseYamlFlowMap(
+  raw: string,
+  depth: number,
+  diagnostics?: string[]
+): Record<string, YamlNode> {
+  const obj = Object.create(null) as Record<string, YamlNode>;
+  if (depth > MAX_YAML_DEPTH) {
+    diagnostics?.push(`YAML flow nesting exceeds max depth ${MAX_YAML_DEPTH}`);
+    return obj;
+  }
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return obj;
+  let inSingle = false;
+  let inDouble = false;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let start = 0;
+  for (let i = 0; i <= inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === '\\' && inDouble) {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === '[') bracketDepth += 1;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      else if (ch === '{') braceDepth += 1;
+      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
+    }
+    if (
+      (ch === ',' &&
+        !inSingle &&
+        !inDouble &&
+        bracketDepth === 0 &&
+        braceDepth === 0) ||
+      i === inner.length
+    ) {
+      const seg = inner.slice(start, i).trim();
+      start = i + 1;
+      if (!seg) continue;
+      const colonIdx = findYamlKeySeparator(seg);
+      if (colonIdx <= 0) {
+        diagnostics?.push(
+          `Skipped unparseable flow-map entry: ${seg.slice(0, 40)}`
+        );
+        continue;
+      }
+      const key = unquoteYamlString(seg.slice(0, colonIdx));
+      const valStr = seg.slice(colonIdx + 1).trim();
+      if (isBlockedPropertyKey(key)) continue;
+      obj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
+    }
+  }
+  return obj;
 }
 
 function parseYamlScalar(
@@ -3832,7 +4059,9 @@ function parseYamlScalar(
   if (t.startsWith('[') && t.endsWith(']')) {
     return parseYamlFlowArray(t, depth, diagnostics);
   }
-  if (t === '{}') return Object.create(null);
+  if (t.startsWith('{') && t.endsWith('}')) {
+    return parseYamlFlowMap(t, depth, diagnostics);
+  }
   if (STRICT_DECIMAL_RE.test(t)) {
     const scaled = parseDecimalToScaled(t);
     if (scaled !== null) {
@@ -3917,7 +4146,7 @@ function parseYamlDocument(
           const valStr = rest.slice(colonIdx + 1).trim();
           if (!isBlockedPropertyKey(key)) {
             if (!valStr) {
-              itemObj[key] = parseBlock(seqIndent + 2, depth + 1);
+              itemObj[key] = parseChildBlock(seqIndent + 1, depth + 1);
             } else {
               itemObj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
             }
@@ -4188,11 +4417,233 @@ function parseFilterNode(
 }
 
 const VALID_VIEW_TYPES = new Set<BasesViewType>([
-  'table',
   'board',
+  'calendar',
   'cards',
+  'chart',
+  'gallery',
   'list',
+  'pivot',
+  'table',
+  'timeline',
 ]);
+
+const VALID_SUMMARY_KINDS = new Set<LedgerSummaryKind>([
+  'avg',
+  'count',
+  'max',
+  'min',
+  'sum',
+]);
+
+function parsePositiveIntYaml(value: unknown): number | undefined {
+  if (isDecimalValue(value)) {
+    const parsed = Number.parseInt(value.value, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.trunc(value);
+  }
+  return undefined;
+}
+
+function parseSummaryKindYaml(value: unknown): LedgerSummaryKind | undefined {
+  if (typeof value !== 'string') return undefined;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'average' || lower === 'mean') return 'avg';
+  return VALID_SUMMARY_KINDS.has(lower as LedgerSummaryKind)
+    ? (lower as LedgerSummaryKind)
+    : undefined;
+}
+
+function parseStringField(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function parseStringList(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value
+    .filter((item): item is string => typeof item === 'string' && !!item.trim())
+    .map((item) => item.trim());
+  return out.length > 0 ? out : undefined;
+}
+
+function parseTimelineConfigYaml(
+  raw: unknown
+): BasesTimelineConfig | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const zoomRaw = parseStringField(raw.zoom)?.toLowerCase();
+  const zoom: TimelineZoomScale | undefined =
+    zoomRaw === 'day' ||
+    zoomRaw === 'week' ||
+    zoomRaw === 'month' ||
+    zoomRaw === 'quarter'
+      ? zoomRaw
+      : undefined;
+  const cascadeRaw = parseStringField(raw.cascadeMode)?.toLowerCase();
+  const cascadeMode: 'auto' | 'highlight' | undefined =
+    cascadeRaw === 'auto' || cascadeRaw === 'highlight'
+      ? cascadeRaw
+      : undefined;
+  return {
+    ...(cascadeMode ? { cascadeMode } : {}),
+    ...(parseStringField(raw.colorField)
+      ? { colorField: parseStringField(raw.colorField) }
+      : {}),
+    ...(parseStringField(raw.dependencyField)
+      ? { dependencyField: parseStringField(raw.dependencyField) }
+      : {}),
+    ...(parseStringField(raw.endField)
+      ? { endField: parseStringField(raw.endField) }
+      : {}),
+    ...(parseStringField(raw.milestoneField)
+      ? { milestoneField: parseStringField(raw.milestoneField) }
+      : {}),
+    ...(parseStringField(raw.startField)
+      ? { startField: parseStringField(raw.startField) }
+      : {}),
+    ...(parseStringField(raw.today)
+      ? { today: parseStringField(raw.today) }
+      : {}),
+    ...(zoom ? { zoom } : {}),
+  };
+}
+
+function parseCalendarConfigYaml(
+  raw: unknown
+): BasesCalendarConfig | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const modeRaw = parseStringField(raw.mode)?.toLowerCase();
+  const mode: 'month' | 'week' | undefined =
+    modeRaw === 'month' || modeRaw === 'week' ? modeRaw : undefined;
+  const wsRaw = parseStringField(raw.weekStart)?.toLowerCase();
+  const weekStart: 'monday' | 'sunday' | undefined =
+    wsRaw === 'monday' || wsRaw === 'sunday' ? wsRaw : undefined;
+  const maxChipsPerDay = parsePositiveIntYaml(raw.maxChipsPerDay);
+  return {
+    ...(parseStringField(raw.anchorDate)
+      ? { anchorDate: parseStringField(raw.anchorDate) }
+      : {}),
+    ...(parseStringField(raw.dateField)
+      ? { dateField: parseStringField(raw.dateField) }
+      : {}),
+    ...(parseStringField(raw.endDateField)
+      ? { endDateField: parseStringField(raw.endDateField) }
+      : {}),
+    ...(maxChipsPerDay !== undefined ? { maxChipsPerDay } : {}),
+    ...(mode ? { mode } : {}),
+    ...(parseStringField(raw.month)
+      ? { month: parseStringField(raw.month) }
+      : {}),
+    ...(weekStart ? { weekStart } : {}),
+  };
+}
+
+function parseGalleryConfigYaml(raw: unknown): BasesGalleryConfig | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const arRaw = parseStringField(raw.aspectRatio);
+  const aspectRatio: '1:1' | '16:9' | '4:3' | undefined =
+    arRaw === '16:9' || arRaw === '4:3' || arRaw === '1:1' ? arRaw : undefined;
+  const fitRaw = parseStringField(raw.fit)?.toLowerCase();
+  const fit: 'contain' | 'cover' | undefined =
+    fitRaw === 'contain' || fitRaw === 'cover' ? fitRaw : undefined;
+  return {
+    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(parseStringField(raw.coverField)
+      ? { coverField: parseStringField(raw.coverField) }
+      : {}),
+    ...(fit ? { fit } : {}),
+  };
+}
+
+function parsePivotConfigYaml(raw: unknown): BasesPivotConfig | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const rowFields = parseStringList(raw.rowFields);
+  if (!rowFields) return undefined;
+  const colFields = parseStringList(raw.colFields);
+  const agg = parseSummaryKindYaml(raw.agg) ?? 'count';
+  const maxCells = parsePositiveIntYaml(raw.maxCells);
+  return {
+    agg,
+    ...(colFields ? { colFields } : {}),
+    ...(maxCells !== undefined ? { maxCells } : {}),
+    rowFields,
+    ...(typeof raw.showColTotals === 'boolean'
+      ? { showColTotals: raw.showColTotals }
+      : {}),
+    ...(typeof raw.showGrandTotal === 'boolean'
+      ? { showGrandTotal: raw.showGrandTotal }
+      : {}),
+    ...(typeof raw.showRowTotals === 'boolean'
+      ? { showRowTotals: raw.showRowTotals }
+      : {}),
+    ...(parseStringField(raw.valueField)
+      ? { valueField: parseStringField(raw.valueField) }
+      : {}),
+  };
+}
+
+function parseChartConfigYaml(raw: unknown): BasesChartConfig | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const xField = parseStringField(raw.xField);
+  if (!xField) return undefined;
+  const typeRaw = parseStringField(raw.chartType)?.toLowerCase();
+  const chartType: BasesChartType =
+    typeRaw === 'line' || typeRaw === 'donut' ? typeRaw : 'bar';
+  const agg = parseSummaryKindYaml(raw.agg) ?? 'count';
+  const maxBuckets = parsePositiveIntYaml(raw.maxBuckets);
+  return {
+    agg,
+    chartType,
+    ...(typeof raw.cumulative === 'boolean'
+      ? { cumulative: raw.cumulative }
+      : {}),
+    ...(typeof raw.horizontal === 'boolean'
+      ? { horizontal: raw.horizontal }
+      : {}),
+    ...(maxBuckets !== undefined ? { maxBuckets } : {}),
+    xField,
+    ...(parseStringField(raw.yField)
+      ? { yField: parseStringField(raw.yField) }
+      : {}),
+  };
+}
+
+export function extractViewDependencies(
+  view: BasesViewSpec
+): readonly string[] {
+  const deps = new Set<string>();
+  const add = (field: string | undefined) => {
+    if (field && !hasBlockedPathKey(field)) deps.add(field);
+  };
+  for (const s of view.sort ?? []) add(s.property);
+  if (view.groupBy) add(view.groupBy.property);
+  for (const col of Object.keys(view.summaries ?? {})) add(col);
+  if (view.timeline) {
+    add(view.timeline.startField);
+    add(view.timeline.endField);
+    add(view.timeline.dependencyField);
+    add(view.timeline.colorField);
+    add(view.timeline.milestoneField);
+  }
+  if (view.calendar) {
+    add(view.calendar.dateField);
+    add(view.calendar.endDateField);
+  }
+  if (view.gallery) {
+    add(view.gallery.coverField);
+  }
+  if (view.pivot) {
+    for (const f of view.pivot.rowFields) add(f);
+    for (const f of view.pivot.colFields ?? []) add(f);
+    add(view.pivot.valueField);
+  }
+  if (view.chart) {
+    add(view.chart.xField);
+    add(view.chart.yField);
+  }
+  return [...deps];
+}
 
 export function parseBasesQuerySpec(yaml: string): BasesParseResult {
   const { diagnostics, value } = parseYamlDocument(yaml);
@@ -4277,10 +4728,13 @@ export function parseBasesQuerySpec(yaml: string): BasesParseResult {
         ? (rawType as BasesViewType)
         : rawType === 'kanban'
           ? 'board'
-          : 'table';
+          : rawType === 'gantt'
+            ? 'timeline'
+            : 'table';
       if (
         !VALID_VIEW_TYPES.has(rawType as BasesViewType) &&
-        rawType !== 'kanban'
+        rawType !== 'kanban' &&
+        rawType !== 'gantt'
       ) {
         diagnostics.push(
           `Unsupported view type "${rawType}", falling back to table`
@@ -4370,16 +4824,27 @@ export function parseBasesQuerySpec(yaml: string): BasesParseResult {
         }
       }
 
+      const timelineConfig = parseTimelineConfigYaml(v.timeline);
+      const calendarConfig = parseCalendarConfigYaml(v.calendar);
+      const galleryConfig = parseGalleryConfigYaml(v.gallery);
+      const pivotConfig = parsePivotConfigYaml(v.pivot);
+      const chartConfig = parseChartConfigYaml(v.chart);
+
       views.push({
+        ...(calendarConfig ? { calendar: calendarConfig } : {}),
+        ...(chartConfig ? { chart: chartConfig } : {}),
         ...(v.filters !== undefined
           ? { filters: parseFilterNode(v.filters, diagnostics) }
           : {}),
+        ...(galleryConfig ? { gallery: galleryConfig } : {}),
         ...(groupBy ? { groupBy } : {}),
         ...(limit !== undefined ? { limit } : {}),
         name,
         ...(order ? { order } : {}),
+        ...(pivotConfig ? { pivot: pivotConfig } : {}),
         ...(sort.length > 0 ? { sort } : {}),
         ...(viewSummaries ? { summaries: viewSummaries } : {}),
+        ...(timelineConfig ? { timeline: timelineConfig } : {}),
         type: normalizedType,
       });
     }
@@ -4647,11 +5112,52 @@ export function evaluateBasesQuery(
     for (const col of columns) {
       values[col] = readRecordValue(record, formulas, col);
     }
-    // Include sort/groupBy/summary properties in lookup map before projecting display columns.
-    const extraKeys = new Set<string>();
-    for (const s of view.sort ?? []) extraKeys.add(s.property);
-    if (view.groupBy) extraKeys.add(view.groupBy.property);
-    for (const col of Object.keys(view.summaries ?? {})) extraKeys.add(col);
+    // Include sort/groupBy/summary and dataviz view config properties before projecting display columns.
+    const extraKeys = new Set<string>(extractViewDependencies(view));
+    if (view.type === 'timeline') {
+      if (!view.timeline?.startField) {
+        for (const fallback of TIMELINE_START_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+      if (!view.timeline?.endField) {
+        for (const fallback of TIMELINE_END_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+      if (!view.timeline?.dependencyField) {
+        for (const fallback of TIMELINE_DEP_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+      if (!view.timeline?.colorField) {
+        for (const fallback of TIMELINE_COLOR_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+      if (!view.timeline?.milestoneField) {
+        for (const fallback of TIMELINE_MILESTONE_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+    }
+    if (view.type === 'calendar') {
+      if (!view.calendar?.dateField) {
+        for (const fallback of CALENDAR_DATE_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+      if (!view.calendar?.endDateField) {
+        for (const fallback of CALENDAR_END_CANDIDATES) {
+          extraKeys.add(fallback);
+        }
+      }
+    }
+    if (view.type === 'gallery' && !view.gallery?.coverField) {
+      for (const fallback of ['cover', 'image', 'thumbnail', 'avatar']) {
+        extraKeys.add(fallback);
+      }
+    }
     for (const key of extraKeys) {
       if (!Object.hasOwn(values, key)) {
         values[key] = readRecordValue(record, formulas, key);
@@ -4770,6 +5276,7 @@ export function evaluateBasesQuery(
     columns,
     diagnostics,
     groups,
+    projectionRows: limited,
     rows: finalRows,
     summaries,
     totalMatched,
@@ -4837,13 +5344,192 @@ export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
   for (const view of value.views) {
     if (!isPlainObj(view)) return false;
     if (typeof view.name !== 'string' || !view.name) return false;
-    if (
-      view.type !== 'table' &&
-      view.type !== 'board' &&
-      view.type !== 'cards' &&
-      view.type !== 'list'
-    ) {
+    if (!VALID_VIEW_TYPES.has(view.type as BasesViewType)) {
       return false;
+    }
+    if (view.timeline !== undefined) {
+      if (!isPlainObj(view.timeline)) return false;
+      for (const fKey of [
+        'startField',
+        'endField',
+        'dependencyField',
+        'colorField',
+        'milestoneField',
+      ] as const) {
+        const fv = view.timeline[fKey];
+        if (
+          fv !== undefined &&
+          (typeof fv !== 'string' || hasBlockedPathKey(fv))
+        ) {
+          return false;
+        }
+      }
+      if (
+        view.timeline.zoom !== undefined &&
+        view.timeline.zoom !== 'day' &&
+        view.timeline.zoom !== 'week' &&
+        view.timeline.zoom !== 'month' &&
+        view.timeline.zoom !== 'quarter'
+      ) {
+        return false;
+      }
+      if (
+        view.timeline.cascadeMode !== undefined &&
+        view.timeline.cascadeMode !== 'auto' &&
+        view.timeline.cascadeMode !== 'highlight'
+      ) {
+        return false;
+      }
+      if (
+        view.timeline.today !== undefined &&
+        typeof view.timeline.today !== 'string'
+      ) {
+        return false;
+      }
+    }
+    if (view.calendar !== undefined) {
+      if (!isPlainObj(view.calendar)) return false;
+      for (const fKey of ['dateField', 'endDateField'] as const) {
+        const fv = view.calendar[fKey];
+        if (
+          fv !== undefined &&
+          (typeof fv !== 'string' || hasBlockedPathKey(fv))
+        ) {
+          return false;
+        }
+      }
+      if (
+        view.calendar.mode !== undefined &&
+        view.calendar.mode !== 'month' &&
+        view.calendar.mode !== 'week'
+      ) {
+        return false;
+      }
+      if (
+        view.calendar.weekStart !== undefined &&
+        view.calendar.weekStart !== 'monday' &&
+        view.calendar.weekStart !== 'sunday'
+      ) {
+        return false;
+      }
+      if (
+        view.calendar.month !== undefined &&
+        typeof view.calendar.month !== 'string'
+      ) {
+        return false;
+      }
+      if (
+        view.calendar.anchorDate !== undefined &&
+        typeof view.calendar.anchorDate !== 'string'
+      ) {
+        return false;
+      }
+      if (
+        view.calendar.maxChipsPerDay !== undefined &&
+        (typeof view.calendar.maxChipsPerDay !== 'number' ||
+          !Number.isFinite(view.calendar.maxChipsPerDay) ||
+          view.calendar.maxChipsPerDay < 1)
+      ) {
+        return false;
+      }
+    }
+    if (view.gallery !== undefined) {
+      if (!isPlainObj(view.gallery)) return false;
+      if (
+        view.gallery.coverField !== undefined &&
+        (typeof view.gallery.coverField !== 'string' ||
+          hasBlockedPathKey(view.gallery.coverField))
+      ) {
+        return false;
+      }
+      if (
+        view.gallery.aspectRatio !== undefined &&
+        view.gallery.aspectRatio !== '16:9' &&
+        view.gallery.aspectRatio !== '4:3' &&
+        view.gallery.aspectRatio !== '1:1'
+      ) {
+        return false;
+      }
+      if (
+        view.gallery.fit !== undefined &&
+        view.gallery.fit !== 'cover' &&
+        view.gallery.fit !== 'contain'
+      ) {
+        return false;
+      }
+    }
+    if (view.pivot !== undefined) {
+      if (!isPlainObj(view.pivot)) return false;
+      if (
+        !Array.isArray(view.pivot.rowFields) ||
+        view.pivot.rowFields.length === 0 ||
+        !view.pivot.rowFields.every(
+          (f) => typeof f === 'string' && !hasBlockedPathKey(f)
+        )
+      ) {
+        return false;
+      }
+      if (
+        view.pivot.colFields !== undefined &&
+        (!Array.isArray(view.pivot.colFields) ||
+          !view.pivot.colFields.every(
+            (f) => typeof f === 'string' && !hasBlockedPathKey(f)
+          ))
+      ) {
+        return false;
+      }
+      if (
+        view.pivot.valueField !== undefined &&
+        (typeof view.pivot.valueField !== 'string' ||
+          hasBlockedPathKey(view.pivot.valueField))
+      ) {
+        return false;
+      }
+      if (!VALID_SUMMARY_KINDS.has(view.pivot.agg as LedgerSummaryKind)) {
+        return false;
+      }
+      if (
+        view.pivot.maxCells !== undefined &&
+        (typeof view.pivot.maxCells !== 'number' ||
+          !Number.isFinite(view.pivot.maxCells) ||
+          view.pivot.maxCells < 1)
+      ) {
+        return false;
+      }
+    }
+    if (view.chart !== undefined) {
+      if (!isPlainObj(view.chart)) return false;
+      if (
+        typeof view.chart.xField !== 'string' ||
+        hasBlockedPathKey(view.chart.xField)
+      ) {
+        return false;
+      }
+      if (
+        view.chart.yField !== undefined &&
+        (typeof view.chart.yField !== 'string' ||
+          hasBlockedPathKey(view.chart.yField))
+      ) {
+        return false;
+      }
+      if (
+        view.chart.chartType !== 'bar' &&
+        view.chart.chartType !== 'line' &&
+        view.chart.chartType !== 'donut'
+      ) {
+        return false;
+      }
+      if (!VALID_SUMMARY_KINDS.has(view.chart.agg as LedgerSummaryKind)) {
+        return false;
+      }
+      if (
+        view.chart.maxBuckets !== undefined &&
+        (typeof view.chart.maxBuckets !== 'number' ||
+          !Number.isFinite(view.chart.maxBuckets) ||
+          view.chart.maxBuckets < 1)
+      ) {
+        return false;
+      }
     }
     if (view.filters !== undefined && !isValidBasesFilter(view.filters)) {
       return false;
@@ -7335,4 +8021,2078 @@ export function extractDocumentWorkbook(
   }
 
   return { sheetIdByTableNode, sheetNameById, sheets };
+}
+
+// --- Multi-View Dataviz Engine (UTC Dates, Ledger Adapter, Timeline, Calendar, Gallery, Pivot, SVG Charts) ---
+
+const MS_PER_DAY = 86_400_000;
+const ISO_DATE_PREFIX_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/;
+const TIMELINE_DEP_TAIL_RE = /^(.+?):(FS|SS|FF|SF)([+-]\d+)?$/i;
+
+const TIMELINE_START_CANDIDATES = [
+  'start',
+  'start_date',
+  'startDate',
+  'date',
+] as const;
+const TIMELINE_END_CANDIDATES = [
+  'end',
+  'end_date',
+  'endDate',
+  'due',
+  'due_date',
+] as const;
+const TIMELINE_DEP_CANDIDATES = [
+  'depends_on',
+  'dependencies',
+  'blocked_by',
+] as const;
+const TIMELINE_COLOR_CANDIDATES = [
+  'status',
+  'stage',
+  'category',
+  'owner',
+] as const;
+const TIMELINE_MILESTONE_CANDIDATES = ['milestone', 'is_milestone'] as const;
+const CALENDAR_DATE_CANDIDATES = [
+  'date',
+  'start',
+  'start_date',
+  'startDate',
+  'due',
+  'due_date',
+] as const;
+const CALENDAR_END_CANDIDATES = [
+  'end',
+  'end_date',
+  'endDate',
+  'due',
+  'due_date',
+] as const;
+
+const MAX_TIMELINE_ROWS = 500;
+const MAX_CALENDAR_ROWS = 500;
+const MAX_TIMELINE_EDGES = 2000;
+const MAX_TIMELINE_SPAN_DAYS = 3660;
+const MAX_PIVOT_ROW_FIELDS = 4;
+const MAX_PIVOT_COL_FIELDS = 2;
+const HARD_MAX_PIVOT_CELLS = 2500;
+const HARD_MAX_CHART_BUCKETS = 50;
+const DEFAULT_MAX_CHIPS_PER_DAY = 3;
+const HARD_MAX_CHIPS_PER_DAY = 12;
+
+export type LedgerRecordsProjection = Readonly<{
+  columnLabels: Readonly<Record<string, string>>;
+  columns: readonly string[];
+  records: readonly WorkspaceRecord[];
+}>;
+
+export type TimelineDependency = Readonly<{
+  lagDays: number;
+  targetId: string;
+  type: TimelineDependencyType;
+}>;
+
+export type TimelineItem = Readonly<{
+  colorKey: string | null;
+  dependencies: readonly TimelineDependency[];
+  durationDays: number;
+  endDate: string;
+  endDay: number;
+  id: string;
+  isCritical: boolean;
+  isMilestone: boolean;
+  label: string;
+  row: BasesEvaluatedRow;
+  startDate: string;
+  startDay: number;
+}>;
+
+export type TimelineDependencyViolation = Readonly<{
+  dependencyType: TimelineDependencyType;
+  fromId: string;
+  lagDays: number;
+  requiredStartDay: number;
+  toId: string;
+}>;
+
+export type TimelineProjection = Readonly<{
+  criticalRowIds: readonly string[];
+  cycles: ReadonlyArray<readonly string[]>;
+  diagnostics: readonly string[];
+  items: readonly TimelineItem[];
+  maxDay: number | null;
+  minDay: number | null;
+  todayDay: number | null;
+  unscheduled: readonly BasesEvaluatedRow[];
+  violations: readonly TimelineDependencyViolation[];
+  zoom: TimelineZoomScale;
+}>;
+
+export type TimelineCascadeShift = Readonly<{
+  endDate: string;
+  startDate: string;
+}>;
+
+export type TimelineCascadeResult = Readonly<{
+  cycleDetected: boolean;
+  cycles: ReadonlyArray<readonly string[]>;
+  ok: boolean;
+  shifts: Readonly<Record<string, TimelineCascadeShift>>;
+}>;
+
+export type CalendarSpanEvent = Readonly<{
+  continuesAfter: boolean;
+  continuesBefore: boolean;
+  endDate: string;
+  id: string;
+  label: string;
+  row: BasesEvaluatedRow;
+  spanDays: number;
+  startCol: number;
+  startDate: string;
+}>;
+
+export type CalendarDayCell = Readonly<{
+  date: string;
+  dayNumber: number;
+  dayOfMonth: number;
+  events: readonly BasesEvaluatedRow[];
+  inCurrentMonth: boolean;
+  overflowCount: number;
+  visibleEvents: readonly BasesEvaluatedRow[];
+}>;
+
+export type CalendarWeekRow = Readonly<{
+  days: readonly CalendarDayCell[];
+  spans: readonly CalendarSpanEvent[];
+}>;
+
+export type CalendarProjection = Readonly<{
+  anchorDate: string;
+  diagnostics: readonly string[];
+  gridEndDate: string;
+  gridStartDate: string;
+  maxChipsPerDay: number;
+  mode: 'month' | 'week';
+  monthLabel: string;
+  unscheduled: readonly BasesEvaluatedRow[];
+  weeks: readonly CalendarWeekRow[];
+  weekStart: 'monday' | 'sunday';
+}>;
+
+export type GalleryCardItem = Readonly<{
+  coverUrl: string | null;
+  fields: ReadonlyArray<Readonly<{ key: string; value: string }>>;
+  id: string;
+  row: BasesEvaluatedRow;
+  title: string;
+}>;
+
+export type GalleryProjection = Readonly<{
+  aspectRatio: '1:1' | '16:9' | '4:3';
+  cards: readonly GalleryCardItem[];
+  fit: 'contain' | 'cover';
+}>;
+
+export type PivotCell = Readonly<{
+  count: number;
+  display: string;
+  numericCount: number;
+  value: FormulaScalar;
+}>;
+
+export type PivotRow = Readonly<{
+  cells: ReadonlyArray<PivotCell | null>;
+  key: string;
+  labels: readonly string[];
+  total: PivotCell | null;
+}>;
+
+export type PivotProjection = Readonly<{
+  agg: LedgerSummaryKind;
+  budgetExceeded: boolean;
+  colFields: readonly string[];
+  colHeaders: ReadonlyArray<
+    Readonly<{ key: string; labels: readonly string[] }>
+  >;
+  colTotals: ReadonlyArray<PivotCell | null>;
+  diagnostics: readonly string[];
+  grandTotal: PivotCell | null;
+  rowFields: readonly string[];
+  rows: readonly PivotRow[];
+  valueField: string | null;
+}>;
+
+export type ChartBucket = Readonly<{
+  count: number;
+  display: string;
+  key: string;
+  label: string;
+  numericCount: number;
+  sharePercent: number | null;
+  value: FormulaScalar;
+}>;
+
+export type ChartProjection = Readonly<{
+  agg: LedgerSummaryKind;
+  buckets: readonly ChartBucket[];
+  budgetExceeded: boolean;
+  chartType: BasesChartType;
+  cumulative: boolean;
+  diagnostics: readonly string[];
+  horizontal: boolean;
+  maxValue: DecimalValue | null;
+  minValue: DecimalValue | null;
+  totalValue: DecimalValue | null;
+  xField: string;
+  yField: string | null;
+}>;
+
+export type ChartSvgOptions = Readonly<{
+  description?: string;
+  height?: number;
+  palette?: readonly string[];
+  title?: string;
+  width?: number;
+}>;
+
+/**
+ * Strictly parses an ISO-8601 date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:mm...`) into
+ * a UTC day integer (days since 1970-01-01). Rejects impossible calendar dates
+ * and uses `setUTCFullYear` to avoid two-digit year coercion.
+ */
+export function parseIsoDate(input: unknown): number | null {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  const match = ISO_DATE_PREFIX_RE.exec(trimmed);
+  if (!match) return null;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(0);
+  d.setUTCFullYear(year, month - 1, day);
+  d.setUTCHours(0, 0, 0, 0);
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return Math.floor(d.getTime() / MS_PER_DAY);
+}
+
+/** Formats a UTC day integer back into `YYYY-MM-DD`. */
+export function formatIsoDate(dayNumber: number): string {
+  const d = new Date(Math.trunc(dayNumber) * MS_PER_DAY);
+  const rawYear = d.getUTCFullYear();
+  const year =
+    rawYear < 0
+      ? `-${String(Math.abs(rawYear)).padStart(4, '0')}`
+      : String(rawYear).padStart(4, '0');
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addCalendarDays(
+  isoDate: string,
+  deltaDays: number
+): string | null {
+  const base = parseIsoDate(isoDate);
+  if (base === null || !Number.isFinite(deltaDays)) return null;
+  return formatIsoDate(base + Math.trunc(deltaDays));
+}
+
+export function diffCalendarDays(
+  startIso: string,
+  endIso: string
+): number | null {
+  const start = parseIsoDate(startIso);
+  const end = parseIsoDate(endIso);
+  if (start === null || end === null) return null;
+  return end - start;
+}
+
+function getUtcDayOfWeek(dayNumber: number): number {
+  return new Date(Math.trunc(dayNumber) * MS_PER_DAY).getUTCDay();
+}
+
+export function getMonthGridDays(
+  year: number,
+  monthIndex0: number,
+  weekStart: 'monday' | 'sunday' = 'monday'
+): readonly string[] {
+  const first = new Date(0);
+  first.setUTCFullYear(Math.trunc(year), Math.trunc(monthIndex0), 1);
+  first.setUTCHours(0, 0, 0, 0);
+  const firstDay = Math.floor(first.getTime() / MS_PER_DAY);
+  const dow = getUtcDayOfWeek(firstDay);
+  const offset = weekStart === 'sunday' ? dow : (dow + 6) % 7;
+  const gridStart = firstDay - offset;
+  const out: string[] = [];
+  for (let i = 0; i < 42; i += 1) {
+    out.push(formatIsoDate(gridStart + i));
+  }
+  return out;
+}
+
+export function getWeekGridDays(
+  anchorIso: string,
+  weekStart: 'monday' | 'sunday' = 'monday'
+): readonly string[] {
+  const anchor = parseIsoDate(anchorIso);
+  if (anchor === null) return [];
+  const dow = getUtcDayOfWeek(anchor);
+  const offset = weekStart === 'sunday' ? dow : (dow + 6) % 7;
+  const start = anchor - offset;
+  const out: string[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    out.push(formatIsoDate(start + i));
+  }
+  return out;
+}
+
+function scalarToRecordFieldValue(value: FormulaScalar): RecordFieldValue {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (isDecimalValue(value)) return value;
+  if (isFormulaError(value)) return value.error;
+  if (Array.isArray(value)) {
+    return value.map((item) => formatFormulaScalar(item));
+  }
+  return formatFormulaScalar(value);
+}
+
+/**
+ * Projects a live `LedgerEvaluation` (excluding headers, excluded authored rows,
+ * and aggregate/total footer rows, while inheriting `rowSpan` cell values via
+ * `cellByCoord`) into `WorkspaceRecord[]` so inline tables share the same
+ * multi-view projections as `.base` query blocks.
+ */
+export function ledgerEvaluationToRecords(
+  evaluation: LedgerEvaluation
+): LedgerRecordsProjection {
+  const columns: string[] = [];
+  const columnLabels = Object.create(null) as Record<string, string>;
+  for (let c = 0; c < evaluation.colCount; c += 1) {
+    const rawSlug = evaluation.columnSlugs[c] ?? `col_${c + 1}`;
+    const safeSlug = isBlockedPropertyKey(rawSlug) ? `col_${c + 1}` : rawSlug;
+    columns.push(safeSlug);
+    columnLabels[safeSlug] = evaluation.columnHeaders[c] || safeSlug;
+  }
+
+  const dataStartRow = evaluation.hasHeaderRow ? 1 : 0;
+  const records: WorkspaceRecord[] = [];
+  for (let r = dataStartRow; r < evaluation.rowCount; r += 1) {
+    if (evaluation.excludedRowIndices?.has(r)) continue;
+    if (evaluation.footerRowIndices?.has(r)) continue;
+
+    const properties = Object.create(null) as Record<string, RecordFieldValue>;
+    let hasAnyValue = false;
+    let firstLabel = '';
+
+    for (let c = 0; c < evaluation.colCount; c += 1) {
+      const colKey = columns[c] ?? `col_${c + 1}`;
+      const cell = evaluation.cellByCoord.get(`${r}:${c}`);
+      const fieldVal = cell ? scalarToRecordFieldValue(cell.value) : null;
+      properties[colKey] = fieldVal;
+      if (fieldVal !== null && fieldVal !== '') {
+        hasAnyValue = true;
+        if (!firstLabel && cell) {
+          firstLabel =
+            cell.display || cell.rawText || formatFormulaScalar(cell.value);
+        }
+      }
+    }
+
+    if (!hasAnyValue) continue;
+    const rowId = evaluation.rowIds?.[r] ?? `row-${r}`;
+    const name = firstLabel || rowId;
+    records.push({
+      file: {
+        ext: 'row',
+        folder: 'ledger',
+        name,
+        path: `ledger/${rowId}`,
+      },
+      id: rowId,
+      properties,
+    });
+  }
+
+  return {
+    columnLabels,
+    columns,
+    records,
+  };
+}
+
+function readProjectedRowField(
+  row: BasesEvaluatedRow,
+  field: string | undefined
+): FormulaScalar {
+  if (!field || hasBlockedPathKey(field)) return null;
+  if (Object.hasOwn(row.values, field)) return row.values[field] ?? null;
+  if (field.startsWith('formula.')) {
+    const fName = field.slice('formula.'.length);
+    return Object.hasOwn(row.formulas, fName)
+      ? (row.formulas[fName] ?? null)
+      : null;
+  }
+  if (field.startsWith('file.')) {
+    return readFileMetaProperty(row.file, field.slice('file.'.length));
+  }
+  if (field.startsWith('note.')) {
+    const bare = field.slice('note.'.length);
+    if (Object.hasOwn(row.values, bare)) return row.values[bare] ?? null;
+  }
+  return null;
+}
+
+function firstPresentField(
+  rows: readonly BasesEvaluatedRow[],
+  candidates: readonly string[]
+): string | undefined {
+  for (const candidate of candidates) {
+    for (const row of rows) {
+      const val = readProjectedRowField(row, candidate);
+      if (val !== null && val !== '') return candidate;
+    }
+  }
+  return undefined;
+}
+
+function resolveRowLabel(row: BasesEvaluatedRow): string {
+  const nameVal =
+    readProjectedRowField(row, 'file.name') ??
+    readProjectedRowField(row, 'title') ??
+    readProjectedRowField(row, 'name') ??
+    readProjectedRowField(row, 'task') ??
+    readProjectedRowField(row, 'item');
+  const formatted = formatFormulaScalar(nameVal);
+  if (formatted) return formatted;
+  for (const val of Object.values(row.values)) {
+    const text = formatFormulaScalar(val);
+    if (text) return text;
+  }
+  return row.file.name || row.id;
+}
+
+function parseSingleDependencyToken(
+  rawToken: string
+): TimelineDependency | null {
+  const token = rawToken.trim();
+  if (!token) return null;
+  const match = TIMELINE_DEP_TAIL_RE.exec(token);
+  if (match) {
+    const targetId = match[1].trim();
+    if (!targetId) return null;
+    const type = match[2].toUpperCase() as TimelineDependencyType;
+    const lagDays = match[3] ? Number.parseInt(match[3], 10) : 0;
+    return {
+      lagDays: Number.isFinite(lagDays)
+        ? Math.max(-3650, Math.min(3650, lagDays))
+        : 0,
+      targetId,
+      type,
+    };
+  }
+  return {
+    lagDays: 0,
+    targetId: token,
+    type: 'FS',
+  };
+}
+
+function parseDependenciesField(
+  value: FormulaScalar
+): readonly TimelineDependency[] {
+  if (value === null || value === '' || typeof value === 'boolean') return [];
+  const rawTokens: string[] = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = formatFormulaScalar(item).trim();
+      if (text) rawTokens.push(text);
+    }
+  } else {
+    const text = formatFormulaScalar(value);
+    for (const part of text.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) rawTokens.push(trimmed);
+    }
+  }
+  const deps: TimelineDependency[] = [];
+  for (const tok of rawTokens) {
+    const parsed = parseSingleDependencyToken(tok);
+    if (parsed) deps.push(parsed);
+  }
+  return deps;
+}
+
+function computeRequiredStartDay(
+  predStart: number,
+  predEnd: number,
+  succDur: number,
+  depType: TimelineDependencyType,
+  lagDays: number
+): number {
+  switch (depType) {
+    case 'FS': {
+      return predEnd + 1 + lagDays;
+    }
+    case 'SS': {
+      return predStart + lagDays;
+    }
+    case 'FF': {
+      return predEnd + lagDays - (succDur - 1);
+    }
+    default: {
+      return predStart + lagDays - (succDur - 1);
+    }
+  }
+}
+
+function buildTimelineGraphAnalysis(
+  items: ReadonlyArray<
+    Readonly<{
+      dependencies: readonly TimelineDependency[];
+      durationDays: number;
+      endDay: number;
+      id: string;
+      startDay: number;
+    }>
+  >
+): Readonly<{
+  criticalIds: ReadonlySet<string>;
+  cycles: ReadonlyArray<readonly string[]>;
+  cyclicIds: ReadonlySet<string>;
+  topoOrder: readonly string[];
+  violations: readonly TimelineDependencyViolation[];
+}> {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const outgoing = new Map<
+    string,
+    Array<
+      Readonly<{ lagDays: number; toId: string; type: TimelineDependencyType }>
+    >
+  >();
+  const incoming = new Map<
+    string,
+    Array<
+      Readonly<{
+        fromId: string;
+        lagDays: number;
+        type: TimelineDependencyType;
+      }>
+    >
+  >();
+  for (const item of items) {
+    outgoing.set(item.id, []);
+    incoming.set(item.id, []);
+  }
+
+  let edgeCount = 0;
+  const violations: TimelineDependencyViolation[] = [];
+  for (const item of items) {
+    for (const dep of item.dependencies) {
+      if (edgeCount >= MAX_TIMELINE_EDGES) break;
+      const pred = byId.get(dep.targetId);
+      if (!pred) continue;
+      edgeCount += 1;
+      outgoing.get(pred.id)?.push({
+        lagDays: dep.lagDays,
+        toId: item.id,
+        type: dep.type,
+      });
+      incoming.get(item.id)?.push({
+        fromId: pred.id,
+        lagDays: dep.lagDays,
+        type: dep.type,
+      });
+      const requiredStartDay = computeRequiredStartDay(
+        pred.startDay,
+        pred.endDay,
+        item.durationDays,
+        dep.type,
+        dep.lagDays
+      );
+      if (item.startDay < requiredStartDay) {
+        violations.push({
+          dependencyType: dep.type,
+          fromId: pred.id,
+          lagDays: dep.lagDays,
+          requiredStartDay,
+          toId: item.id,
+        });
+      }
+    }
+  }
+
+  // Tarjan's SCC guarantees every node in any cycle (including chords) is marked cyclic.
+  let nextIndex = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const tarjanStack: string[] = [];
+  const cycles: string[][] = [];
+  const cyclicIds = new Set<string>();
+
+  const strongConnect = (u: string): void => {
+    indices.set(u, nextIndex);
+    lowlink.set(u, nextIndex);
+    nextIndex += 1;
+    tarjanStack.push(u);
+    onStack.add(u);
+
+    for (const edge of outgoing.get(u) ?? []) {
+      const v = edge.toId;
+      if (!indices.has(v)) {
+        strongConnect(v);
+        lowlink.set(u, Math.min(lowlink.get(u) ?? 0, lowlink.get(v) ?? 0));
+      } else if (onStack.has(v)) {
+        lowlink.set(u, Math.min(lowlink.get(u) ?? 0, indices.get(v) ?? 0));
+      }
+    }
+
+    if (lowlink.get(u) === indices.get(u)) {
+      const component: string[] = [];
+      while (tarjanStack.length > 0) {
+        const w = tarjanStack.pop();
+        if (w === undefined) break;
+        onStack.delete(w);
+        component.push(w);
+        if (w === u) break;
+      }
+      const hasSelfLoop =
+        component.length === 1 &&
+        (outgoing.get(u) ?? []).some((e) => e.toId === u);
+      if (component.length > 1 || hasSelfLoop) {
+        const ordered = [...component].reverse();
+        cycles.push([...ordered, ordered[0]]);
+        for (const node of component) cyclicIds.add(node);
+      }
+    }
+  };
+
+  for (const item of items) {
+    if (!indices.has(item.id)) strongConnect(item.id);
+  }
+
+  // Kahn's topological sort over acyclic nodes only.
+  const inDegree = new Map<string, number>();
+  for (const item of items) {
+    if (cyclicIds.has(item.id)) continue;
+    let deg = 0;
+    for (const edge of incoming.get(item.id) ?? []) {
+      if (!cyclicIds.has(edge.fromId)) deg += 1;
+    }
+    inDegree.set(item.id, deg);
+  }
+
+  const queue: string[] = [];
+  for (const item of items) {
+    if (!cyclicIds.has(item.id) && (inDegree.get(item.id) ?? 0) === 0) {
+      queue.push(item.id);
+    }
+  }
+
+  const topoOrder: string[] = [];
+  let qIdx = 0;
+  while (qIdx < queue.length) {
+    const u = queue[qIdx];
+    qIdx += 1;
+    topoOrder.push(u);
+    for (const edge of outgoing.get(u) ?? []) {
+      if (cyclicIds.has(edge.toId)) continue;
+      const nextDeg = (inDegree.get(edge.toId) ?? 1) - 1;
+      inDegree.set(edge.toId, nextDeg);
+      if (nextDeg === 0) queue.push(edge.toId);
+    }
+  }
+
+  // Any remaining nodes unable to enter topoOrder are part of or blocked by cycles.
+  for (const item of items) {
+    if (!cyclicIds.has(item.id) && (inDegree.get(item.id) ?? 0) > 0) {
+      cyclicIds.add(item.id);
+    }
+  }
+
+  // Exact 4-type CPM forward and backward pass over acyclic nodes.
+  const es = new Map<string, number>();
+  const ef = new Map<string, number>();
+  let projectEnd = Number.NEGATIVE_INFINITY;
+
+  for (const id of topoOrder) {
+    const item = byId.get(id);
+    if (!item) continue;
+    let earliestStart = item.startDay;
+    for (const edge of incoming.get(id) ?? []) {
+      if (cyclicIds.has(edge.fromId)) continue;
+      const pEs = es.get(edge.fromId);
+      const pEf = ef.get(edge.fromId);
+      if (pEs === undefined || pEf === undefined) continue;
+      const reqStart = computeRequiredStartDay(
+        pEs,
+        pEf,
+        item.durationDays,
+        edge.type,
+        edge.lagDays
+      );
+      if (reqStart > earliestStart) earliestStart = reqStart;
+    }
+    const earliestFinish = earliestStart + item.durationDays - 1;
+    es.set(id, earliestStart);
+    ef.set(id, earliestFinish);
+    if (earliestFinish > projectEnd) projectEnd = earliestFinish;
+  }
+
+  const ls = new Map<string, number>();
+  const lf = new Map<string, number>();
+  const criticalIds = new Set<string>();
+
+  if (topoOrder.length > 0 && Number.isFinite(projectEnd)) {
+    for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
+      const id = topoOrder[i];
+      const item = byId.get(id);
+      if (!item) continue;
+      const dur = item.durationDays;
+      let latestFinish = projectEnd;
+      for (const edge of outgoing.get(id) ?? []) {
+        if (cyclicIds.has(edge.toId)) continue;
+        const sLs = ls.get(edge.toId);
+        const sLf = lf.get(edge.toId);
+        if (sLs === undefined || sLf === undefined) continue;
+        let boundLf: number;
+        switch (edge.type) {
+          case 'FS': {
+            boundLf = sLs - 1 - edge.lagDays;
+            break;
+          }
+          case 'SS': {
+            boundLf = sLs - edge.lagDays + (dur - 1);
+            break;
+          }
+          case 'FF': {
+            boundLf = sLf - edge.lagDays;
+            break;
+          }
+          case 'SF': {
+            boundLf = sLf - edge.lagDays + (dur - 1);
+            break;
+          }
+        }
+        if (boundLf < latestFinish) latestFinish = boundLf;
+      }
+      const latestStart = latestFinish - (dur - 1);
+      lf.set(id, latestFinish);
+      ls.set(id, latestStart);
+      const earliestStart = es.get(id) ?? item.startDay;
+      if (latestStart - earliestStart <= 0) {
+        criticalIds.add(id);
+      }
+    }
+  }
+
+  return {
+    criticalIds,
+    cycles,
+    cyclicIds,
+    topoOrder,
+    violations,
+  };
+}
+
+/**
+ * Projects rows onto a dependency-aware Timeline/Gantt model using inclusive
+ * calendar days (`durationDays = endDay - startDay + 1`), explicit milestones,
+ * DFS cycle detection, 4-type CPM critical path, and outlier span protection.
+ */
+export function projectTimelineView(
+  rows: readonly BasesEvaluatedRow[],
+  config?: BasesTimelineConfig
+): TimelineProjection {
+  const diagnostics: string[] = [];
+  const zoom: TimelineZoomScale = config?.zoom ?? 'week';
+  const startField =
+    config?.startField ?? firstPresentField(rows, TIMELINE_START_CANDIDATES);
+  const endField =
+    config?.endField ?? firstPresentField(rows, TIMELINE_END_CANDIDATES);
+  const dependencyField =
+    config?.dependencyField ?? firstPresentField(rows, TIMELINE_DEP_CANDIDATES);
+  const colorField =
+    config?.colorField ?? firstPresentField(rows, TIMELINE_COLOR_CANDIDATES);
+  const milestoneField =
+    config?.milestoneField ??
+    firstPresentField(rows, TIMELINE_MILESTONE_CANDIDATES);
+
+  const boundedRows =
+    rows.length > MAX_TIMELINE_ROWS ? rows.slice(0, MAX_TIMELINE_ROWS) : rows;
+  if (rows.length > MAX_TIMELINE_ROWS) {
+    diagnostics.push(`Timeline capped at ${MAX_TIMELINE_ROWS} rows`);
+  }
+
+  const rawItems: Array<{
+    colorKey: string | null;
+    dependencies: readonly TimelineDependency[];
+    durationDays: number;
+    endDate: string;
+    endDay: number;
+    id: string;
+    isMilestone: boolean;
+    label: string;
+    row: BasesEvaluatedRow;
+    startDate: string;
+    startDay: number;
+  }> = [];
+  const unscheduled: BasesEvaluatedRow[] = [];
+
+  for (const row of boundedRows) {
+    const rawStart = readProjectedRowField(row, startField);
+    const rawEnd = readProjectedRowField(row, endField);
+    const parsedStart = parseIsoDate(formatFormulaScalar(rawStart));
+    const parsedEnd = parseIsoDate(formatFormulaScalar(rawEnd));
+
+    const startDay = parsedStart ?? parsedEnd;
+    if (startDay === null) {
+      unscheduled.push(row);
+      continue;
+    }
+    let endDay = parsedEnd ?? startDay;
+    const explicitMilestone =
+      milestoneField !== undefined &&
+      toBoolean(readProjectedRowField(row, milestoneField));
+    const isMilestone = explicitMilestone || parsedEnd === null;
+
+    if (endDay < startDay) {
+      diagnostics.push(
+        `Row "${row.id}" has end date before start date; clamped to start date`
+      );
+      endDay = startDay;
+    }
+
+    const colorRaw = readProjectedRowField(row, colorField);
+    const colorText = formatFormulaScalar(colorRaw);
+    const deps = parseDependenciesField(
+      readProjectedRowField(row, dependencyField)
+    );
+
+    rawItems.push({
+      colorKey: colorText || null,
+      dependencies: deps,
+      durationDays: endDay - startDay + 1,
+      endDate: formatIsoDate(endDay),
+      endDay,
+      id: row.id,
+      isMilestone,
+      label: resolveRowLabel(row),
+      row,
+      startDate: formatIsoDate(startDay),
+      startDay,
+    });
+  }
+
+  // Isolate extreme outlier dates rather than blanking the entire view.
+  const scheduled: typeof rawItems = [];
+  if (rawItems.length > 0) {
+    const sortedStarts = rawItems.map((i) => i.startDay).sort((a, b) => a - b);
+    const medianStart = sortedStarts[Math.floor(sortedStarts.length / 2)];
+    const halfSpan = Math.floor(MAX_TIMELINE_SPAN_DAYS / 2);
+    for (const item of rawItems) {
+      if (
+        item.endDay - item.startDay > MAX_TIMELINE_SPAN_DAYS ||
+        Math.abs(item.startDay - medianStart) > halfSpan
+      ) {
+        diagnostics.push(
+          `Row "${item.id}" falls outside the ${MAX_TIMELINE_SPAN_DAYS}-day timeline window and was moved to unscheduled`
+        );
+        unscheduled.push(item.row);
+      } else {
+        scheduled.push(item);
+      }
+    }
+  }
+
+  const analysis = buildTimelineGraphAnalysis(scheduled);
+  let minDay: number | null = null;
+  let maxDay: number | null = null;
+  const items: TimelineItem[] = scheduled.map((item) => {
+    if (minDay === null || item.startDay < minDay) minDay = item.startDay;
+    if (maxDay === null || item.endDay > maxDay) maxDay = item.endDay;
+    return {
+      ...item,
+      isCritical: analysis.criticalIds.has(item.id),
+    };
+  });
+
+  const todayDay = config?.today ? parseIsoDate(config.today) : null;
+
+  return {
+    criticalRowIds: [...analysis.criticalIds],
+    cycles: analysis.cycles,
+    diagnostics,
+    items,
+    maxDay,
+    minDay,
+    todayDay,
+    unscheduled,
+    violations: analysis.violations,
+    zoom,
+  };
+}
+
+/**
+ * Pure topological relaxation for cascading a timeline task shift along
+ * `FS`/`SS`/`FF`/`SF` dependency edges. Respects existing slack, avoids diamond
+ * double-shifting, never pulls successors earlier on negative shifts, and leaves
+ * cyclic nodes untouched while reporting `cycleDetected`.
+ */
+export function cascadeTimelineShift(
+  rows: readonly BasesEvaluatedRow[],
+  movedRowId: string,
+  deltaDays: number,
+  config?: BasesTimelineConfig
+): TimelineCascadeResult {
+  const projection = projectTimelineView(rows, config);
+  const analysis = buildTimelineGraphAnalysis(projection.items);
+  const byId = new Map(projection.items.map((item) => [item.id, item]));
+  const target = byId.get(movedRowId);
+  if (
+    !target ||
+    !Number.isFinite(deltaDays) ||
+    Math.trunc(deltaDays) === 0 ||
+    analysis.cyclicIds.has(movedRowId)
+  ) {
+    return {
+      cycleDetected: analysis.cycles.length > 0,
+      cycles: analysis.cycles,
+      ok: !!target && !analysis.cyclicIds.has(movedRowId),
+      shifts: {},
+    };
+  }
+
+  const delta = Math.max(
+    -MAX_TIMELINE_SPAN_DAYS,
+    Math.min(MAX_TIMELINE_SPAN_DAYS, Math.trunc(deltaDays))
+  );
+  const newStart = new Map<string, number>();
+  const newEnd = new Map<string, number>();
+  for (const item of projection.items) {
+    newStart.set(item.id, item.startDay);
+    newEnd.set(item.id, item.endDay);
+  }
+
+  const movedStart = target.startDay + delta;
+  const movedEnd = target.endDay + delta;
+  newStart.set(movedRowId, movedStart);
+  newEnd.set(movedRowId, movedEnd);
+
+  const shifts: Record<string, TimelineCascadeShift> = {
+    [movedRowId]: {
+      endDate: formatIsoDate(movedEnd),
+      startDate: formatIsoDate(movedStart),
+    },
+  };
+
+  if (delta > 0) {
+    // Share the same MAX_TIMELINE_EDGES cap and relax only successors reachable from shifted tasks.
+    const incomingMap = new Map<string, TimelineDependency[]>();
+    let edgeCount = 0;
+    for (const item of projection.items) {
+      const list: TimelineDependency[] = [];
+      for (const dep of item.dependencies) {
+        if (edgeCount >= MAX_TIMELINE_EDGES) break;
+        if (!byId.has(dep.targetId)) continue;
+        edgeCount += 1;
+        list.push(dep);
+      }
+      incomingMap.set(item.id, list);
+    }
+    const shiftedIds = new Set<string>([movedRowId]);
+    const movedIdx = analysis.topoOrder.indexOf(movedRowId);
+    if (movedIdx !== -1) {
+      for (let i = movedIdx + 1; i < analysis.topoOrder.length; i += 1) {
+        const id = analysis.topoOrder[i];
+        const item = byId.get(id);
+        if (!item) continue;
+        let requiredStart = item.startDay;
+        let touchesShifted = false;
+        for (const dep of incomingMap.get(id) ?? []) {
+          if (analysis.cyclicIds.has(dep.targetId)) continue;
+          if (!shiftedIds.has(dep.targetId)) continue;
+          touchesShifted = true;
+          const pStart = newStart.get(dep.targetId);
+          const pEnd = newEnd.get(dep.targetId);
+          if (pStart === undefined || pEnd === undefined) continue;
+          const req = computeRequiredStartDay(
+            pStart,
+            pEnd,
+            item.durationDays,
+            dep.type,
+            dep.lagDays
+          );
+          if (req > requiredStart) requiredStart = req;
+        }
+        if (touchesShifted && requiredStart > item.startDay) {
+          const shiftedEnd = requiredStart + item.durationDays - 1;
+          newStart.set(id, requiredStart);
+          newEnd.set(id, shiftedEnd);
+          shiftedIds.add(id);
+          shifts[id] = {
+            endDate: formatIsoDate(shiftedEnd),
+            startDate: formatIsoDate(requiredStart),
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    cycleDetected: analysis.cycles.length > 0,
+    cycles: analysis.cycles,
+    ok: true,
+    shifts,
+  };
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+/**
+ * Projects rows onto a UTC Calendar month (6x7) or week (7-day) grid with
+ * grid-clipped multi-day spans, `+N more` overflow counts, and an unscheduled tray.
+ */
+export function projectCalendarView(
+  rows: readonly BasesEvaluatedRow[],
+  config?: BasesCalendarConfig
+): CalendarProjection {
+  const diagnostics: string[] = [];
+  const mode: 'month' | 'week' = config?.mode === 'week' ? 'week' : 'month';
+  const weekStart: 'monday' | 'sunday' =
+    config?.weekStart === 'sunday' ? 'sunday' : 'monday';
+  const rawChips = config?.maxChipsPerDay;
+  const maxChipsPerDay = Math.max(
+    1,
+    Math.min(
+      HARD_MAX_CHIPS_PER_DAY,
+      typeof rawChips === 'number' && Number.isFinite(rawChips)
+        ? Math.trunc(rawChips)
+        : DEFAULT_MAX_CHIPS_PER_DAY
+    )
+  );
+
+  const dateField =
+    config?.dateField ?? firstPresentField(rows, CALENDAR_DATE_CANDIDATES);
+  const endDateField =
+    config?.endDateField ?? firstPresentField(rows, CALENDAR_END_CANDIDATES);
+
+  const boundedRows = rows.slice(0, MAX_CALENDAR_ROWS);
+  if (rows.length > MAX_CALENDAR_ROWS) {
+    diagnostics.push(
+      `Calendar capped at ${MAX_CALENDAR_ROWS} rows (${rows.length - MAX_CALENDAR_ROWS} omitted)`
+    );
+  }
+
+  const parsedRows: Array<{
+    endDay: number;
+    row: BasesEvaluatedRow;
+    startDay: number;
+  }> = [];
+  const unscheduled: BasesEvaluatedRow[] = [];
+
+  for (const row of boundedRows) {
+    const startDay = parseIsoDate(
+      formatFormulaScalar(readProjectedRowField(row, dateField))
+    );
+    if (startDay === null) {
+      unscheduled.push(row);
+      continue;
+    }
+    const rawEnd =
+      endDateField && endDateField !== dateField
+        ? parseIsoDate(
+            formatFormulaScalar(readProjectedRowField(row, endDateField))
+          )
+        : null;
+    let endDay = rawEnd ?? startDay;
+    if (endDay < startDay) {
+      diagnostics.push(
+        `Calendar row "${row.id}" has end date before start date; clamped to start date`
+      );
+      endDay = startDay;
+    }
+    parsedRows.push({ endDay, row, startDay });
+  }
+
+  let anchorDay: number | null = null;
+  if (config?.anchorDate) {
+    anchorDay = parseIsoDate(config.anchorDate);
+  }
+  if (anchorDay === null && typeof config?.month === 'string') {
+    const monthMatch = /^(\d{4})-(\d{2})$/.exec(config.month.trim());
+    if (monthMatch) {
+      anchorDay = parseIsoDate(`${monthMatch[1]}-${monthMatch[2]}-01`);
+    }
+  }
+  if (anchorDay === null && parsedRows.length > 0) {
+    anchorDay = parsedRows[0].startDay;
+  }
+  if (anchorDay === null) {
+    anchorDay = parseIsoDate('2026-01-01') ?? 20_454;
+  }
+
+  const anchorDateObj = new Date(anchorDay * MS_PER_DAY);
+  const anchorYear = anchorDateObj.getUTCFullYear();
+  const anchorMonth0 = anchorDateObj.getUTCMonth();
+  const anchorIso = formatIsoDate(anchorDay);
+  const firstOfMonth = new Date(0);
+  firstOfMonth.setUTCFullYear(anchorYear, anchorMonth0, 1);
+  firstOfMonth.setUTCHours(0, 0, 0, 0);
+  const firstOfMonthDay = Math.floor(firstOfMonth.getTime() / MS_PER_DAY);
+  const baseDay = mode === 'week' ? anchorDay : firstOfMonthDay;
+  const baseDow = getUtcDayOfWeek(baseDay);
+  const baseOffset = weekStart === 'sunday' ? baseDow : (baseDow + 6) % 7;
+  const gridStartDay = baseDay - baseOffset;
+  const totalGridDays = mode === 'week' ? 7 : 42;
+  const gridEndDay = gridStartDay + totalGridDays - 1;
+  const gridDayNumbers: number[] = [];
+  for (let i = 0; i < totalGridDays; i += 1) {
+    gridDayNumbers.push(gridStartDay + i);
+  }
+  const eventsByDay = new Map<number, BasesEvaluatedRow[]>();
+
+  // Clip every multi-day span strictly to [gridStartDay, gridEndDay] before iterating.
+  for (const entry of parsedRows) {
+    if (entry.endDay < gridStartDay || entry.startDay > gridEndDay) continue;
+    const clippedStart = Math.max(entry.startDay, gridStartDay);
+    const clippedEnd = Math.min(entry.endDay, gridEndDay);
+    for (let d = clippedStart; d <= clippedEnd; d += 1) {
+      const list = eventsByDay.get(d) ?? [];
+      list.push(entry.row);
+      eventsByDay.set(d, list);
+    }
+  }
+
+  const weeks: CalendarWeekRow[] = [];
+  for (let w = 0; w < gridDayNumbers.length; w += 7) {
+    const weekDays = gridDayNumbers.slice(w, w + 7);
+    const weekStartDay = weekDays[0] ?? gridStartDay;
+    const weekEndDay = weekDays.at(-1) ?? gridEndDay;
+
+    const days: CalendarDayCell[] = weekDays.map((dayNumber) => {
+      const iso = formatIsoDate(dayNumber);
+      const dObj = new Date(dayNumber * MS_PER_DAY);
+      const events = eventsByDay.get(dayNumber) ?? [];
+      const visibleEvents = events.slice(0, maxChipsPerDay);
+      return {
+        date: iso,
+        dayNumber,
+        dayOfMonth: dObj.getUTCDate(),
+        events,
+        inCurrentMonth:
+          mode === 'week' ||
+          (dObj.getUTCFullYear() === anchorYear &&
+            dObj.getUTCMonth() === anchorMonth0),
+        overflowCount: Math.max(0, events.length - visibleEvents.length),
+        visibleEvents,
+      };
+    });
+
+    const spans: CalendarSpanEvent[] = [];
+    for (const entry of parsedRows) {
+      if (entry.endDay < weekStartDay || entry.startDay > weekEndDay) continue;
+      const segStart = Math.max(entry.startDay, weekStartDay);
+      const segEnd = Math.min(entry.endDay, weekEndDay);
+      spans.push({
+        continuesAfter: entry.endDay > weekEndDay,
+        continuesBefore: entry.startDay < weekStartDay,
+        endDate: formatIsoDate(entry.endDay),
+        id: entry.row.id,
+        label: resolveRowLabel(entry.row),
+        row: entry.row,
+        spanDays: segEnd - segStart + 1,
+        startCol: segStart - weekStartDay,
+        startDate: formatIsoDate(entry.startDay),
+      });
+    }
+
+    weeks.push({ days, spans });
+  }
+
+  return {
+    anchorDate: anchorIso,
+    diagnostics,
+    gridEndDate: formatIsoDate(gridEndDay),
+    gridStartDate: formatIsoDate(gridStartDay),
+    maxChipsPerDay,
+    mode,
+    monthLabel: `${MONTH_NAMES[anchorMonth0]} ${anchorYear}`,
+    unscheduled,
+    weeks,
+    weekStart,
+  };
+}
+
+/**
+ * Validates Gallery cover URLs via `new URL`, permitting only safe `http:`,
+ * `https:`, or clean same-origin root-relative paths while rejecting
+ * `javascript:`, `data:`, `vbscript:`, protocol-relative `//`, `/\`, and
+ * ASCII control characters.
+ */
+export function sanitizeGalleryUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+  if (trimmed.startsWith('/')) {
+    try {
+      const parsed = new URL(trimmed, 'https://local.invalid');
+      if (parsed.origin !== 'https://local.invalid') return null;
+      const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      if (normalized.startsWith('//') || normalized.startsWith('/\\')) {
+        return null;
+      }
+      return normalized;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function projectGalleryView(
+  rows: readonly BasesEvaluatedRow[],
+  config?: BasesGalleryConfig
+): GalleryProjection {
+  const aspectRatio = config?.aspectRatio ?? '16:9';
+  const fit = config?.fit ?? 'cover';
+  const coverField =
+    config?.coverField ??
+    firstPresentField(rows, ['cover', 'image', 'thumbnail', 'avatar']);
+
+  const cards: GalleryCardItem[] = rows.map((row) => {
+    const coverRaw = readProjectedRowField(row, coverField);
+    const coverUrl = sanitizeGalleryUrl(formatFormulaScalar(coverRaw));
+    const fields: Array<{ key: string; value: string }> = [];
+    for (const [k, v] of Object.entries(row.values)) {
+      if (k === coverField || k === 'file.name') continue;
+      const text = formatFormulaScalar(v);
+      if (text) fields.push({ key: k, value: text });
+    }
+    return {
+      coverUrl,
+      fields,
+      id: row.id,
+      row,
+      title: resolveRowLabel(row),
+    };
+  });
+
+  return {
+    aspectRatio,
+    cards,
+    fit,
+  };
+}
+
+type AggregateAccumulator = {
+  budgetExceeded: boolean;
+  count: number;
+  maxScaled: bigint | null;
+  minScaled: bigint | null;
+  numericCount: number;
+  sumScaled: bigint;
+};
+
+function createAccumulator(): AggregateAccumulator {
+  return {
+    budgetExceeded: false,
+    count: 0,
+    maxScaled: null,
+    minScaled: null,
+    numericCount: 0,
+    sumScaled: 0n,
+  };
+}
+
+function pushToAccumulator(
+  acc: AggregateAccumulator,
+  value: FormulaScalar
+): void {
+  acc.count += 1;
+  const scaled = scalarToScaled(value);
+  if (scaled === null) return;
+  acc.numericCount += 1;
+  if (acc.minScaled === null || scaled < acc.minScaled) acc.minScaled = scaled;
+  if (acc.maxScaled === null || scaled > acc.maxScaled) acc.maxScaled = scaled;
+  if (!acc.budgetExceeded) {
+    try {
+      acc.sumScaled = addScaled(acc.sumScaled, scaled);
+    } catch {
+      acc.budgetExceeded = true;
+    }
+  }
+}
+
+function finalizeAccumulator(
+  acc: AggregateAccumulator,
+  agg: LedgerSummaryKind
+): PivotCell {
+  if (agg === 'count') {
+    const dec: DecimalValue = {
+      kind: 'decimal',
+      value: String(acc.count),
+    };
+    return {
+      count: acc.count,
+      display: dec.value,
+      numericCount: acc.count,
+      value: dec,
+    };
+  }
+  if (acc.numericCount === 0) {
+    return {
+      count: acc.count,
+      display: '',
+      numericCount: 0,
+      value: null,
+    };
+  }
+  if (acc.budgetExceeded && (agg === 'sum' || agg === 'avg')) {
+    return {
+      count: acc.count,
+      display: '#BUDGET!',
+      numericCount: acc.numericCount,
+      value: { error: '#BUDGET!' },
+    };
+  }
+  let scaledResult: bigint | null = null;
+  switch (agg) {
+    case 'sum': {
+      scaledResult = acc.sumScaled;
+      break;
+    }
+    case 'avg': {
+      try {
+        scaledResult = divScaled(
+          acc.sumScaled,
+          BigInt(acc.numericCount) * SCALE_FACTOR
+        );
+      } catch {
+        return {
+          count: acc.count,
+          display: '#BUDGET!',
+          numericCount: acc.numericCount,
+          value: { error: '#BUDGET!' },
+        };
+      }
+      break;
+    }
+    case 'min': {
+      scaledResult = acc.minScaled;
+      break;
+    }
+    case 'max': {
+      scaledResult = acc.maxScaled;
+      break;
+    }
+  }
+  if (scaledResult === null) {
+    return {
+      count: acc.count,
+      display: '',
+      numericCount: acc.numericCount,
+      value: null,
+    };
+  }
+  const formatted = formatScaledDecimal(scaledResult);
+  return {
+    count: acc.count,
+    display: formatted,
+    numericCount: acc.numericCount,
+    value: { kind: 'decimal', value: formatted },
+  };
+}
+
+/**
+ * Projects rows into an exact-decimal multi-dimensional Pivot matrix with
+ * collision-free tuple keys, pre-allocation Cartesian cell cap enforcement, and
+ * raw-population row/col/grand `avg` totals.
+ */
+export function projectPivotView(
+  rows: readonly BasesEvaluatedRow[],
+  config: BasesPivotConfig
+): PivotProjection {
+  const diagnostics: string[] = [];
+  const rowFields = config.rowFields.slice(0, MAX_PIVOT_ROW_FIELDS);
+  const colFields = (config.colFields ?? []).slice(0, MAX_PIVOT_COL_FIELDS);
+  if (config.rowFields.length > MAX_PIVOT_ROW_FIELDS) {
+    diagnostics.push(`Pivot rowFields capped at ${MAX_PIVOT_ROW_FIELDS}`);
+  }
+  if ((config.colFields?.length ?? 0) > MAX_PIVOT_COL_FIELDS) {
+    diagnostics.push(`Pivot colFields capped at ${MAX_PIVOT_COL_FIELDS}`);
+  }
+  const rawMaxCells = config.maxCells;
+  const maxCells = Math.max(
+    1,
+    Math.min(
+      HARD_MAX_PIVOT_CELLS,
+      typeof rawMaxCells === 'number' && Number.isFinite(rawMaxCells)
+        ? Math.trunc(rawMaxCells)
+        : HARD_MAX_PIVOT_CELLS
+    )
+  );
+  const { agg } = config;
+  const valueField = config.valueField ?? null;
+
+  const rowLabelsMap = new Map<string, readonly string[]>();
+  const colLabelsMap = new Map<string, readonly string[]>();
+  const cellAcc = new Map<string, AggregateAccumulator>();
+  const rowTotalAcc = new Map<string, AggregateAccumulator>();
+  const colTotalAcc = new Map<string, AggregateAccumulator>();
+  const grandTotalAcc = createAccumulator();
+
+  let budgetExceeded = false;
+
+  for (const row of rows) {
+    const rLabels = rowFields.map(
+      (f) =>
+        formatFormulaScalar(readProjectedRowField(row, f)) || 'Uncategorized'
+    );
+    const rKey = JSON.stringify(rLabels);
+    const cLabels =
+      colFields.length > 0
+        ? colFields.map(
+            (f) =>
+              formatFormulaScalar(readProjectedRowField(row, f)) ||
+              'Uncategorized'
+          )
+        : ['Value'];
+    const cKey = JSON.stringify(cLabels);
+
+    if (!rowLabelsMap.has(rKey)) rowLabelsMap.set(rKey, rLabels);
+    if (!colLabelsMap.has(cKey)) colLabelsMap.set(cKey, cLabels);
+
+    if (rowLabelsMap.size * Math.max(1, colLabelsMap.size) > maxCells) {
+      budgetExceeded = true;
+      diagnostics.push(`Pivot matrix exceeded maxCells cap (${maxCells})`);
+      break;
+    }
+
+    const val = valueField ? readProjectedRowField(row, valueField) : null;
+    const cellKey = JSON.stringify([rKey, cKey]);
+    let acc = cellAcc.get(cellKey);
+    if (!acc) {
+      acc = createAccumulator();
+      cellAcc.set(cellKey, acc);
+    }
+    pushToAccumulator(acc, val);
+
+    let rAcc = rowTotalAcc.get(rKey);
+    if (!rAcc) {
+      rAcc = createAccumulator();
+      rowTotalAcc.set(rKey, rAcc);
+    }
+    pushToAccumulator(rAcc, val);
+
+    let cAcc = colTotalAcc.get(cKey);
+    if (!cAcc) {
+      cAcc = createAccumulator();
+      colTotalAcc.set(cKey, cAcc);
+    }
+    pushToAccumulator(cAcc, val);
+
+    pushToAccumulator(grandTotalAcc, val);
+  }
+
+  if (budgetExceeded) {
+    return {
+      agg,
+      budgetExceeded: true,
+      colFields,
+      colHeaders: [],
+      colTotals: [],
+      diagnostics,
+      grandTotal: null,
+      rowFields,
+      rows: [],
+      valueField,
+    };
+  }
+
+  const sortedRowKeys = [...rowLabelsMap.keys()].sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const sortedColKeys = [...colLabelsMap.keys()].sort((a, b) =>
+    a.localeCompare(b)
+  );
+
+  const colHeaders = sortedColKeys.map((key) => ({
+    key,
+    labels: colLabelsMap.get(key) ?? ['Value'],
+  }));
+
+  const showRowTotals = config.showRowTotals !== false;
+  const showColTotals = config.showColTotals !== false;
+  const showGrandTotal = config.showGrandTotal !== false;
+
+  const pivotRows: PivotRow[] = sortedRowKeys.map((rKey) => {
+    const cells = sortedColKeys.map((cKey) => {
+      const acc = cellAcc.get(JSON.stringify([rKey, cKey]));
+      return acc ? finalizeAccumulator(acc, agg) : null;
+    });
+    const rAcc = rowTotalAcc.get(rKey);
+    return {
+      cells,
+      key: rKey,
+      labels: rowLabelsMap.get(rKey) ?? [],
+      total: showRowTotals && rAcc ? finalizeAccumulator(rAcc, agg) : null,
+    };
+  });
+
+  const colTotals = showColTotals
+    ? sortedColKeys.map((cKey) => {
+        const cAcc = colTotalAcc.get(cKey);
+        return cAcc ? finalizeAccumulator(cAcc, agg) : null;
+      })
+    : [];
+
+  const grandTotal =
+    showGrandTotal && grandTotalAcc.count > 0
+      ? finalizeAccumulator(grandTotalAcc, agg)
+      : null;
+
+  return {
+    agg,
+    budgetExceeded: false,
+    colFields,
+    colHeaders,
+    colTotals,
+    diagnostics,
+    grandTotal,
+    rowFields,
+    rows: pivotRows,
+    valueField,
+  };
+}
+
+/**
+ * Projects rows into an exact-decimal 1D Bar, Line (with optional cumulative
+ * running sum), or Donut chart model bounded by `HARD_MAX_CHART_BUCKETS`.
+ */
+export function projectChartView(
+  rows: readonly BasesEvaluatedRow[],
+  config: BasesChartConfig
+): ChartProjection {
+  const diagnostics: string[] = [];
+  const rawMaxBuckets = config.maxBuckets;
+  const maxBuckets = Math.max(
+    1,
+    Math.min(
+      HARD_MAX_CHART_BUCKETS,
+      typeof rawMaxBuckets === 'number' && Number.isFinite(rawMaxBuckets)
+        ? Math.trunc(rawMaxBuckets)
+        : HARD_MAX_CHART_BUCKETS
+    )
+  );
+  const { agg } = config;
+  const { chartType } = config;
+  const { xField } = config;
+  const yField = config.yField ?? null;
+  const cumulative = chartType === 'line' && config.cumulative === true;
+  const horizontal = chartType === 'bar' && config.horizontal === true;
+
+  const bucketAcc = new Map<string, AggregateAccumulator>();
+  const overallAcc = createAccumulator();
+  let budgetExceeded = false;
+
+  for (const row of rows) {
+    const label =
+      formatFormulaScalar(readProjectedRowField(row, xField)) ||
+      'Uncategorized';
+    let acc = bucketAcc.get(label);
+    if (!acc) {
+      if (bucketAcc.size >= maxBuckets) {
+        if (!budgetExceeded) {
+          budgetExceeded = true;
+          diagnostics.push(`Chart capped at ${maxBuckets} distinct buckets`);
+        }
+        continue;
+      }
+      acc = createAccumulator();
+      bucketAcc.set(label, acc);
+    }
+    const val = yField ? readProjectedRowField(row, yField) : null;
+    pushToAccumulator(acc, val);
+    pushToAccumulator(overallAcc, val);
+  }
+
+  const sortedKeys = [...bucketAcc.keys()].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+  const rawBuckets: Array<{
+    count: number;
+    key: string;
+    label: string;
+    numericCount: number;
+    scaled: bigint | null;
+    value: FormulaScalar;
+  }> = [];
+
+  let runningSum = 0n;
+  let runningBudgetExceeded = false;
+
+  for (const key of sortedKeys) {
+    const acc = bucketAcc.get(key);
+    if (!acc) continue;
+    const finalized = finalizeAccumulator(acc, agg);
+    let val = finalized.value;
+    let scaled = scalarToScaled(val);
+
+    if (cumulative && scaled !== null) {
+      if (runningBudgetExceeded) {
+        val = { error: '#BUDGET!' };
+        scaled = null;
+      } else {
+        try {
+          runningSum = addScaled(runningSum, scaled);
+          scaled = runningSum;
+          val = { kind: 'decimal', value: formatScaledDecimal(runningSum) };
+        } catch {
+          runningBudgetExceeded = true;
+          val = { error: '#BUDGET!' };
+          scaled = null;
+        }
+      }
+    }
+
+    if (chartType === 'donut' && scaled !== null && scaled < 0n) {
+      diagnostics.push(
+        `Excluded negative bucket "${key}" (${formatScaledDecimal(scaled)}) from donut chart`
+      );
+      continue;
+    }
+
+    rawBuckets.push({
+      count: finalized.count,
+      key,
+      label: key,
+      numericCount: finalized.numericCount,
+      scaled,
+      value: val,
+    });
+  }
+
+  let minScaled: bigint | null = null;
+  let maxScaled: bigint | null = null;
+  let additiveSumScaled = 0n;
+  let additiveSumValid = true;
+  let numericBucketCount = 0;
+
+  for (const b of rawBuckets) {
+    if (b.scaled === null) continue;
+    numericBucketCount += 1;
+    if (minScaled === null || b.scaled < minScaled) minScaled = b.scaled;
+    if (maxScaled === null || b.scaled > maxScaled) maxScaled = b.scaled;
+    if (additiveSumValid) {
+      try {
+        additiveSumScaled = addScaled(additiveSumScaled, b.scaled);
+      } catch {
+        additiveSumValid = false;
+      }
+    }
+  }
+
+  const isAdditiveShare = !cumulative && (agg === 'sum' || agg === 'count');
+
+  const buckets: ChartBucket[] = rawBuckets.map((b) => {
+    let sharePercent: number | null = null;
+    if (
+      isAdditiveShare &&
+      b.scaled !== null &&
+      additiveSumValid &&
+      additiveSumScaled > 0n &&
+      b.scaled >= 0n
+    ) {
+      const bps = Number((b.scaled * 10_000n) / additiveSumScaled);
+      sharePercent = Number((bps / 100).toFixed(2));
+    }
+    return {
+      count: b.count,
+      display: formatFormulaScalar(b.value),
+      key: b.key,
+      label: b.label,
+      numericCount: b.numericCount,
+      sharePercent,
+      value: b.value,
+    };
+  });
+
+  let totalValue: DecimalValue | null = null;
+  if (!cumulative && numericBucketCount > 0) {
+    if (agg === 'sum' || agg === 'count') {
+      if (additiveSumValid) {
+        totalValue = {
+          kind: 'decimal',
+          value: formatScaledDecimal(additiveSumScaled),
+        };
+      }
+    } else {
+      const overallFinal = finalizeAccumulator(overallAcc, agg);
+      if (isDecimalValue(overallFinal.value)) {
+        totalValue = overallFinal.value;
+      }
+    }
+  }
+
+  return {
+    agg,
+    buckets,
+    budgetExceeded,
+    chartType,
+    cumulative,
+    diagnostics,
+    horizontal,
+    maxValue:
+      maxScaled !== null
+        ? { kind: 'decimal', value: formatScaledDecimal(maxScaled) }
+        : null,
+    minValue:
+      minScaled !== null
+        ? { kind: 'decimal', value: formatScaledDecimal(minScaled) }
+        : null,
+    totalValue,
+    xField,
+    yField,
+  };
+}
+
+const DEFAULT_SVG_PALETTE = [
+  '#2563eb',
+  '#0d9488',
+  '#d97706',
+  '#7c3aed',
+  '#e11d48',
+  '#0284c7',
+  '#65a30d',
+  '#ea580c',
+] as const;
+
+function sanitizeXmlText(input: string): string {
+  let clean = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f
+    ) {
+      continue;
+    }
+    clean += input[i];
+  }
+  return clean
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function bigIntRatio(numerator: bigint, denominator: bigint): number {
+  if (denominator === 0n) return 0;
+  // Scale to 10^6 fixed precision in BigInt so huge values like 10^25 vs 10^25+1 stay exact.
+  const MICRO = 1_000_000n;
+  const scaled = (numerator * MICRO) / denominator;
+  return Number(scaled) / 1_000_000;
+}
+
+function fmtCoord(n: number): string {
+  if (!Number.isFinite(n)) return '0.00';
+  return n.toFixed(2);
+}
+
+/**
+ * Emits a deterministic, XSS-safe, responsive standalone SVG string using pure
+ * SVG presentation attributes (compatible with `Content-Security-Policy:
+ * default-src 'none'; sandbox` and zero `<script>` or `on*` handlers).
+ */
+export function renderChartSvg(
+  projection: ChartProjection,
+  options?: ChartSvgOptions
+): string {
+  const width = Math.max(
+    240,
+    Math.min(1600, Math.trunc(options?.width ?? 640))
+  );
+  const height = Math.max(
+    180,
+    Math.min(1200, Math.trunc(options?.height ?? 320))
+  );
+  const palette =
+    options?.palette && options.palette.length > 0
+      ? options.palette
+      : DEFAULT_SVG_PALETTE;
+  const title = sanitizeXmlText(
+    options?.title ??
+      `${projection.chartType.toUpperCase()} chart of ${projection.yField ?? projection.agg} by ${projection.xField}`
+  );
+  const description = sanitizeXmlText(
+    options?.description ??
+      `${projection.buckets.length} bucket(s) aggregated with ${projection.agg}`
+  );
+
+  const numericEntries = projection.buckets
+    .map((b, idx) => ({
+      bucket: b,
+      color: palette[idx % palette.length],
+      scaled: scalarToScaled(b.value) ?? 0n,
+    }))
+    .filter((entry) => !isFormulaError(entry.bucket.value));
+
+  const header = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${title}"><title>${title}</title><desc>${description}</desc>`;
+
+  if (numericEntries.length === 0) {
+    return `${header}<rect x="0" y="0" width="${width}" height="${height}" fill="none" /><text x="${fmtCoord(width / 2)}" y="${fmtCoord(height / 2)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#64748b">No chart data</text></svg>`;
+  }
+
+  if (projection.chartType === 'donut') {
+    const positive = numericEntries.filter((e) => e.scaled > 0n);
+    const total = positive.reduce((acc, e) => acc + e.scaled, 0n);
+    const cx = width * 0.36;
+    const cy = height * 0.5;
+    const outerR = Math.min(cx - 24, cy - 24);
+    const innerR = outerR * 0.58;
+    const parts: string[] = [header];
+
+    if (positive.length === 0 || total === 0n) {
+      parts.push(
+        `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="#cbd5e1" stroke-width="${fmtCoord(outerR - innerR)}" />`
+      );
+    } else if (positive.length === 1) {
+      parts.push(
+        `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="${sanitizeXmlText(positive[0].color)}" stroke-width="${fmtCoord(outerR - innerR)}" />`
+      );
+    } else {
+      let angle = -Math.PI / 2;
+      for (const entry of positive) {
+        const frac = bigIntRatio(entry.scaled, total);
+        const sweep = frac * Math.PI * 2;
+        const endAngle = angle + sweep;
+        const x1 = cx + outerR * Math.cos(angle);
+        const y1 = cy + outerR * Math.sin(angle);
+        const x2 = cx + outerR * Math.cos(endAngle);
+        const y2 = cy + outerR * Math.sin(endAngle);
+        const collapsedArc =
+          Math.abs(x1 - x2) < 0.02 && Math.abs(y1 - y2) < 0.02;
+        if (frac >= 0.9999 || (sweep > Math.PI && collapsedArc)) {
+          parts.push(
+            `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="${sanitizeXmlText(entry.color)}" stroke-width="${fmtCoord(outerR - innerR)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></circle>`
+          );
+        } else if (sweep > 0 && !collapsedArc) {
+          const largeArc = sweep > Math.PI ? 1 : 0;
+          const ix1 = cx + innerR * Math.cos(endAngle);
+          const iy1 = cy + innerR * Math.sin(endAngle);
+          const ix2 = cx + innerR * Math.cos(angle);
+          const iy2 = cy + innerR * Math.sin(angle);
+          const d = `M ${fmtCoord(x1)} ${fmtCoord(y1)} A ${fmtCoord(outerR)} ${fmtCoord(outerR)} 0 ${largeArc} 1 ${fmtCoord(x2)} ${fmtCoord(y2)} L ${fmtCoord(ix1)} ${fmtCoord(iy1)} A ${fmtCoord(innerR)} ${fmtCoord(innerR)} 0 ${largeArc} 0 ${fmtCoord(ix2)} ${fmtCoord(iy2)} Z`;
+          parts.push(
+            `<path d="${d}" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></path>`
+          );
+        }
+        angle = endAngle;
+      }
+    }
+
+    if (projection.totalValue) {
+      parts.push(
+        `<text x="${fmtCoord(cx)}" y="${fmtCoord(cy + 4)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#0f172a">${sanitizeXmlText(projection.totalValue.value)}</text>`
+      );
+    }
+
+    const legendX = Math.max(cx + outerR + 28, width * 0.64);
+    const maxLegend = Math.min(numericEntries.length, 8);
+    for (let i = 0; i < maxLegend; i += 1) {
+      const entry = numericEntries[i];
+      const ly = 36 + i * 24;
+      const pct =
+        entry.bucket.sharePercent !== null
+          ? ` (${entry.bucket.sharePercent}%)`
+          : '';
+      parts.push(
+        `<rect x="${fmtCoord(legendX)}" y="${fmtCoord(ly - 9)}" width="10" height="10" rx="2" fill="${sanitizeXmlText(entry.color)}" />`
+      );
+      parts.push(
+        `<text x="${fmtCoord(legendX + 16)}" y="${fmtCoord(ly)}" font-family="system-ui, sans-serif" font-size="11" fill="#334155">${sanitizeXmlText(entry.bucket.label.slice(0, 18))}: ${sanitizeXmlText(entry.bucket.display)}${sanitizeXmlText(pct)}</text>`
+      );
+    }
+    parts.push('</svg>');
+    return parts.join('');
+  }
+
+  if (projection.chartType === 'bar' && projection.horizontal) {
+    const hPadLeft = 96;
+    const hPadRight = 24;
+    const hPadTop = 20;
+    const hPadBottom = 36;
+    const hPlotW = Math.max(100, width - hPadLeft - hPadRight);
+    const hPlotH = Math.max(80, height - hPadTop - hPadBottom);
+
+    let hMin = 0n;
+    let hMax = 0n;
+    for (const e of numericEntries) {
+      if (e.scaled < hMin) hMin = e.scaled;
+      if (e.scaled > hMax) hMax = e.scaled;
+    }
+    const hSpan = hMax - hMin;
+    const xForScaled = (s: bigint): number => {
+      if (hSpan === 0n) return hPadLeft + hPlotW / 2;
+      const ratio = bigIntRatio(s - hMin, hSpan);
+      return hPadLeft + ratio * hPlotW;
+    };
+    const zeroX = xForScaled(0n);
+    const hParts: string[] = [header];
+    hParts.push(
+      `<line x1="${fmtCoord(zeroX)}" y1="${hPadTop}" x2="${fmtCoord(zeroX)}" y2="${hPadTop + hPlotH}" stroke="#94a3b8" stroke-width="1" />`
+    );
+    hParts.push(
+      `<line x1="${hPadLeft}" y1="${hPadTop + hPlotH}" x2="${hPadLeft + hPlotW}" y2="${hPadTop + hPlotH}" stroke="#cbd5e1" stroke-width="1" />`
+    );
+    hParts.push(
+      `<text x="${hPadLeft}" y="${hPadTop + hPlotH + 16}" text-anchor="start" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(hMin))}</text>`
+    );
+    hParts.push(
+      `<text x="${hPadLeft + hPlotW}" y="${hPadTop + hPlotH + 16}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(hMax))}</text>`
+    );
+    const rowStep = hPlotH / numericEntries.length;
+    const barH = Math.max(8, Math.min(32, rowStep * 0.68));
+    for (let i = 0; i < numericEntries.length; i += 1) {
+      const entry = numericEntries[i];
+      const cy = hPadTop + rowStep * i + rowStep / 2;
+      const valX = xForScaled(entry.scaled);
+      const rectX = Math.min(valX, zeroX);
+      const rectW = Math.max(1, Math.abs(valX - zeroX));
+      hParts.push(
+        `<rect x="${fmtCoord(rectX)}" y="${fmtCoord(cy - barH / 2)}" width="${fmtCoord(rectW)}" height="${fmtCoord(barH)}" rx="3" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></rect>`
+      );
+      hParts.push(
+        `<text x="${hPadLeft - 8}" y="${fmtCoord(cy + 4)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(entry.bucket.label.slice(0, 14))}</text>`
+      );
+    }
+    hParts.push('</svg>');
+    return hParts.join('');
+  }
+
+  // Bar & Line chart layout with exact BigInt domain scaling.
+  const padLeft = 56;
+  const padRight = 20;
+  const padTop = 24;
+  const padBottom = 46;
+  const plotW = Math.max(100, width - padLeft - padRight);
+  const plotH = Math.max(80, height - padTop - padBottom);
+
+  let domainMin = 0n;
+  let domainMax = 0n;
+  for (const e of numericEntries) {
+    if (e.scaled < domainMin) domainMin = e.scaled;
+    if (e.scaled > domainMax) domainMax = e.scaled;
+  }
+  const span = domainMax - domainMin;
+  const yForScaled = (s: bigint): number => {
+    if (span === 0n) return padTop + plotH / 2;
+    const ratio = bigIntRatio(domainMax - s, span);
+    return padTop + ratio * plotH;
+  };
+  const zeroY = yForScaled(0n);
+
+  const parts: string[] = [header];
+  // Baseline & gridlines
+  parts.push(
+    `<line x1="${padLeft}" y1="${fmtCoord(zeroY)}" x2="${padLeft + plotW}" y2="${fmtCoord(zeroY)}" stroke="#94a3b8" stroke-width="1" />`
+  );
+  parts.push(
+    `<line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" stroke="#cbd5e1" stroke-width="1" />`
+  );
+  parts.push(
+    `<text x="${padLeft - 6}" y="${padTop + 4}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(domainMax))}</text>`
+  );
+  parts.push(
+    `<text x="${padLeft - 6}" y="${padTop + plotH}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(domainMin))}</text>`
+  );
+
+  const step = plotW / numericEntries.length;
+
+  if (projection.chartType === 'line') {
+    const coords = numericEntries.map((entry, i) => ({
+      entry,
+      x: padLeft + step * i + step / 2,
+      y: yForScaled(entry.scaled),
+    }));
+    const pointStr = coords
+      .map((pt) => `${fmtCoord(pt.x)},${fmtCoord(pt.y)}`)
+      .join(' ');
+    parts.push(
+      `<polyline fill="none" stroke="${sanitizeXmlText(palette[0])}" stroke-width="2.5" points="${pointStr}" />`
+    );
+    for (const pt of coords) {
+      parts.push(
+        `<circle cx="${fmtCoord(pt.x)}" cy="${fmtCoord(pt.y)}" r="4" fill="${sanitizeXmlText(palette[0])}"><title>${sanitizeXmlText(pt.entry.bucket.label)}: ${sanitizeXmlText(pt.entry.bucket.display)}</title></circle>`
+      );
+      parts.push(
+        `<text x="${fmtCoord(pt.x)}" y="${padTop + plotH + 18}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(pt.entry.bucket.label.slice(0, 12))}</text>`
+      );
+    }
+  } else {
+    const barW = Math.max(8, Math.min(48, step * 0.68));
+    for (let i = 0; i < numericEntries.length; i += 1) {
+      const entry = numericEntries[i];
+      const cx = padLeft + step * i + step / 2;
+      const valY = yForScaled(entry.scaled);
+      const rectY = Math.min(valY, zeroY);
+      const rectH = Math.max(1, Math.abs(valY - zeroY));
+      parts.push(
+        `<rect x="${fmtCoord(cx - barW / 2)}" y="${fmtCoord(rectY)}" width="${fmtCoord(barW)}" height="${fmtCoord(rectH)}" rx="3" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></rect>`
+      );
+      parts.push(
+        `<text x="${fmtCoord(cx)}" y="${padTop + plotH + 18}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(entry.bucket.label.slice(0, 12))}</text>`
+      );
+    }
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
 }

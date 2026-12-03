@@ -178,6 +178,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCalendarLine',
     tabler: 'IconCalendar',
   },
+  ChartColumn: {
+    hugeicons: 'ChartColumnIcon',
+    lucide: 'ChartColumnIcon',
+    phosphor: 'ChartBarIcon',
+    remixicon: 'RiBarChart2Line',
+    tabler: 'IconChartBar',
+  },
   Check: {
     hugeicons: 'Tick02Icon',
     lucide: 'Check',

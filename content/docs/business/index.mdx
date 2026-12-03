@@ -1,9 +1,9 @@
 ---
 title: Plate Business
-description: Enforce self-hosted server security boundaries, run 28 must-fail security canaries, and gate PRs with plate verify CI.
+description: Enforce self-hosted server security boundaries, run 29 must-fail security canaries, and gate PRs with plate verify CI.
 ---
 
-Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 28 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
+Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 29 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
 
 - **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
 - **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
@@ -27,15 +27,15 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | --- | --- | --- | --- |
 | `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, WORM SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
 | `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | Zero-network `renderCompliancePdf` worker: irreversible AST redaction before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 28 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox`. | [Security Proof](/docs/business/security-proof) |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 29 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox`. | [Security Proof](/docs/business/security-proof) |
 
 ### Honest wire-redaction scope
 
 `SyncServerOptions.projectRead` isolates `access: 'read'` WebSocket peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports. Live `access: 'suggest'` peers sharing one canonical room receive canonical room state; use `kernel.createSubRoomConfig(...)` whenever counterparties require isolated live co-editing.
 
-## 28 must-fail security canaries
+## 29 must-fail security canaries
 
-`@plate-business/security-proof` ships 28 deterministic canaries. Every canary asserts both that your configured policy blocks the attack and that its negative control trips when the guard is removed.
+`@plate-business/security-proof` ships 29 deterministic canaries. Every canary asserts both that your configured policy blocks the attack and that its negative control trips when the guard is removed.
 
 | # | Canary ID | Security boundary proved |
 | --- | --- | --- |
@@ -67,6 +67,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | 26 | `emailpress-paywall-and-broadcast-isolation` | RBAC and subscriber-tier paywall stripping, per-recipient HMAC `epu1.` RFC 8058 unsubscribe isolation, CRLF/SSRF refusal, and `pep1.` seals. |
 | 27 | `ink-loop-review-gate` | Revision-pinned handwriting execution gates with domain-separated `pir1.` signed receipts, separation-of-duties review, redaction isolation, and WORM audit chains. |
 | 28 | `relations-workbook-acl` | Two-world relational join/rollup non-interference, denied-column rollup refusal, server-side multi-sheet workbook verification, and domain-separated `pwb1.` attestation receipts. |
+| 29 | `records-aggregate-oracle` | Contributor-level `k`-anonymity, `(1, k)` and `p%` dominance, 2D complementary pivot suppression with margin withholding, and zero-oracle aggregate queries via `AggregateOracleGuard`. |
 
 ## `plate verify` CI and GitHub Action
 

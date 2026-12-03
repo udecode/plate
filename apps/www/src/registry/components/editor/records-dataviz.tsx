@@ -1,0 +1,1610 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronsUpDown,
+  Columns3Icon,
+  EyeOffIcon,
+  Flag,
+  Radical,
+  Rows3Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+
+import { isInertRemoteMedia } from './inert-remote-media';
+import {
+  type BasesCalendarConfig,
+  type BasesChartConfig,
+  type BasesChartType,
+  type BasesEvaluatedRow,
+  type BasesGalleryConfig,
+  type BasesPivotConfig,
+  type BasesTimelineConfig,
+  type CalendarWeekRow,
+  type LedgerSummaryKind,
+  type TimelineZoomScale,
+  addCalendarDays,
+  cascadeTimelineShift,
+  formatIsoDate,
+  parseIsoDate,
+  projectCalendarView,
+  projectChartView,
+  projectGalleryView,
+  projectPivotView,
+  projectTimelineView,
+} from './records-engine';
+import {
+  chartProjectionToTable,
+  formatRecordsAggLabel,
+  listRecordsFields,
+  pivotProjectionToTable,
+  readRecordsFieldLabel,
+  resolveRecordsChartConfig,
+  resolveRecordsPivotConfig,
+} from './records-plugin';
+import { RecordsChartSvg, RecordsDataTable } from './records-static';
+
+type ColumnLabels = Readonly<Record<string, string>>;
+
+const NO_LABELS: ColumnLabels = {};
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+const SERIES_CLASSES = [
+  'bg-sky-500',
+  'bg-violet-500',
+  'bg-emerald-500',
+  'bg-amber-500',
+  'bg-rose-500',
+  'bg-cyan-500',
+] as const;
+const AGG_OPTIONS: ReadonlyArray<readonly [LedgerSummaryKind, string]> = [
+  ['sum', 'Sum'],
+  ['avg', 'Avg'],
+  ['count', 'Count'],
+  ['min', 'Min'],
+  ['max', 'Max'],
+];
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+// The reader's calendar day, not UTC: "today" must match the wall clock they see.
+const readLocalToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+};
+const subscribeNever = () => () => {};
+
+function useLocalToday(): string | null {
+  return React.useSyncExternalStore(subscribeNever, readLocalToday, () => null);
+}
+
+const shortDate = (iso: string) => {
+  const [, m, d] = iso.split('-');
+  return `${MONTHS[Number(m) - 1] ?? m} ${Number(d)}`;
+};
+
+function Segmented<T extends string>({
+  label,
+  onChange,
+  options,
+  value,
+}: {
+  label: string;
+  options: ReadonlyArray<readonly [T, string]>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      aria-label={label}
+      className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+      role="group"
+    >
+      {options.map(([option, text]) => (
+        <button
+          key={option}
+          aria-pressed={option === value}
+          className={cn(
+            'h-6 rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground',
+            option === value && 'bg-background text-foreground shadow-xs'
+          )}
+          data-state={option === value ? 'on' : 'off'}
+          type="button"
+          onClick={() => onChange(option)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ViewToolbar({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+      {children}
+    </div>
+  );
+}
+
+function DatavizEmpty({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      className="flex items-center justify-center px-3 py-8 text-center text-xs text-muted-foreground"
+      data-records-empty="true"
+    >
+      {children}
+    </div>
+  );
+}
+
+function UnscheduledTray({ rows }: { rows: readonly BasesEvaluatedRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div
+      className="flex flex-wrap items-center gap-1.5 border-t border-border bg-muted/30 px-3 py-2 text-xs"
+      data-records-unscheduled="true"
+    >
+      <span className="font-medium text-muted-foreground">
+        Unscheduled ({rows.length})
+      </span>
+      {rows.map((row) => (
+        <span
+          key={row.id}
+          className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground"
+        >
+          {row.file.name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function FieldSelect({
+  label,
+  onChange,
+  options,
+  value,
+}: {
+  label: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      {label}
+      <select
+        className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map(([option, text]) => (
+          <option key={option} value={option}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const ZOOM_OPTIONS: ReadonlyArray<readonly [TimelineZoomScale, string]> = [
+  ['day', 'Day'],
+  ['week', 'Week'],
+  ['month', 'Month'],
+  ['quarter', 'Quarter'],
+];
+const ZOOM_PX: Record<TimelineZoomScale, number> = {
+  day: 32,
+  month: 5,
+  quarter: 2,
+  week: 14,
+};
+const ZOOM_PAD_DAYS: Record<TimelineZoomScale, number> = {
+  day: 2,
+  month: 10,
+  quarter: 24,
+  week: 4,
+};
+const TIMELINE_ROW_H = 36;
+const TIMELINE_HEAD_H = 28;
+
+function timelineTick(day: number, zoom: TimelineZoomScale): string | null {
+  const [y, m, d] = formatIsoDate(day).split('-');
+  const month = Number(m);
+  const isFirst = d === '01';
+  if (zoom === 'day') {
+    return isFirst ? `${MONTHS[month - 1]} 1` : String(Number(d));
+  }
+  // Day 0 (1970-01-01) was a Thursday, so (day + 4) % 7 is the weekday.
+  if (zoom === 'week') {
+    return (((day + 4) % 7) + 7) % 7 === 1 ? shortDate(`${y}-${m}-${d}`) : null;
+  }
+  if (zoom === 'month') return isFirst ? `${MONTHS[month - 1]} ${y}` : null;
+  return isFirst && (month - 1) % 3 === 0
+    ? `Q${(month - 1) / 3 + 1} ${y}`
+    : null;
+}
+
+/**
+ * Gantt-style timeline with dependency arrows, milestones, the critical path,
+ * a Today marker, and a local what-if cascade preview that never edits data.
+ */
+export function RecordsTimelineView({
+  config,
+  readOnly = false,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  config?: BasesTimelineConfig;
+  readOnly?: boolean;
+}) {
+  const today = useLocalToday();
+  const [zoom, setZoom] = React.useState<TimelineZoomScale>(
+    config?.zoom ?? 'week'
+  );
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [shiftDays, setShiftDays] = React.useState(0);
+  const effectiveConfig = React.useMemo(
+    () => ({ ...config, today: config?.today ?? today ?? undefined, zoom }),
+    [config, today, zoom]
+  );
+  const projection = React.useMemo(
+    () => projectTimelineView(rows, effectiveConfig),
+    [effectiveConfig, rows]
+  );
+  const activeId =
+    selectedId && projection.items.some((item) => item.id === selectedId)
+      ? selectedId
+      : (projection.items[0]?.id ?? null);
+  const previewShift = readOnly ? 0 : shiftDays;
+  const cascade = React.useMemo(
+    () =>
+      activeId && previewShift !== 0
+        ? cascadeTimelineShift(rows, activeId, previewShift, effectiveConfig)
+        : null,
+    [activeId, effectiveConfig, previewShift, rows]
+  );
+
+  if (projection.items.length === 0) {
+    return (
+      <div data-records-timeline="true">
+        <DatavizEmpty>
+          {rows.length === 0
+            ? 'No records to schedule yet'
+            : 'No dated records to place on the timeline'}
+        </DatavizEmpty>
+        <UnscheduledTray rows={projection.unscheduled} />
+      </div>
+    );
+  }
+
+  const placed = projection.items.map((item, index) => {
+    const shift = cascade?.shifts[item.id];
+    return {
+      end: (shift && parseIsoDate(shift.endDate)) ?? item.endDay,
+      index,
+      item,
+      shifted: shift !== undefined,
+      start: (shift && parseIsoDate(shift.startDate)) ?? item.startDay,
+    };
+  });
+  const byId = new Map(placed.map((entry) => [entry.item.id, entry]));
+  const pxPerDay = ZOOM_PX[zoom];
+  const padDays = ZOOM_PAD_DAYS[zoom];
+  const rangeStart =
+    Math.min(
+      ...placed.map((entry) => Math.min(entry.start, entry.item.startDay))
+    ) - padDays;
+  const rangeEnd =
+    Math.max(...placed.map((entry) => Math.max(entry.end, entry.item.endDay))) +
+    padDays;
+  const width = (rangeEnd - rangeStart + 1) * pxPerDay;
+  const height = placed.length * TIMELINE_ROW_H;
+  const xOf = (day: number) => (day - rangeStart) * pxPerDay;
+  const ticks: Array<{ day: number; text: string }> = [];
+  for (let day = rangeStart; day <= rangeEnd; day += 1) {
+    const text = timelineTick(day, zoom);
+    if (text) ticks.push({ day, text });
+  }
+  const colorKeys = [
+    ...new Set(projection.items.map((item) => item.colorKey ?? '')),
+  ].filter(Boolean);
+  const violated = new Set(
+    projection.violations.map((v) => `${v.fromId}>${v.toId}`)
+  );
+  const critical = new Set(projection.criticalRowIds);
+  const { todayDay } = projection;
+  const showToday =
+    todayDay !== null && todayDay >= rangeStart && todayDay <= rangeEnd;
+  const activeEntry = activeId ? byId.get(activeId) : undefined;
+  const movedCount = cascade ? Object.keys(cascade.shifts).length : 0;
+
+  const arrows: Array<{
+    bad: boolean;
+    critical: boolean;
+    d: string;
+    head: string;
+    key: string;
+    type: string;
+  }> = [];
+  for (const succ of placed) {
+    for (let depIdx = 0; depIdx < succ.item.dependencies.length; depIdx += 1) {
+      if (arrows.length >= 2000) break;
+      const dep = succ.item.dependencies[depIdx];
+      const pred = byId.get(dep.targetId);
+      if (!pred) continue;
+      const fromX = dep.type.startsWith('F')
+        ? xOf(pred.end + 1)
+        : xOf(pred.start);
+      const toX = dep.type.endsWith('S') ? xOf(succ.start) : xOf(succ.end + 1);
+      const y1 = pred.index * TIMELINE_ROW_H + TIMELINE_ROW_H / 2;
+      const y2 = succ.index * TIMELINE_ROW_H + TIMELINE_ROW_H / 2;
+      const elbowX = fromX + (dep.type.startsWith('F') ? 8 : -8);
+      const dir = toX >= elbowX ? 1 : -1;
+      arrows.push({
+        bad: violated.has(`${dep.targetId}>${succ.item.id}`),
+        critical: critical.has(pred.item.id) && critical.has(succ.item.id),
+        d: `M ${fromX} ${y1} H ${elbowX} V ${y2} H ${toX}`,
+        head: `${toX - 6 * dir},${y2 - 4} ${toX},${y2} ${toX - 6 * dir},${y2 + 4}`,
+        key: `${dep.targetId}>${succ.item.id}:${dep.type}:${depIdx}`,
+        type: dep.type,
+      });
+    }
+    if (arrows.length >= 2000) break;
+  }
+
+  return (
+    <div data-records-timeline="true">
+      <ViewToolbar>
+        <Segmented
+          label="Timeline zoom"
+          options={ZOOM_OPTIONS}
+          value={zoom}
+          onChange={setZoom}
+        />
+        {critical.size > 0 && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+            data-timeline-critical-badge="true"
+          >
+            <Flag className="size-3" />
+            Critical path · {critical.size} tasks
+          </span>
+        )}
+        {(projection.violations.length > 0 || projection.cycles.length > 0) && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive"
+            data-timeline-warning-badge="true"
+            role="status"
+          >
+            <TriangleAlertIcon className="size-3" />
+            {projection.cycles.length > 0
+              ? `Dependency cycle: ${projection.cycles[0]?.map((id) => byId.get(id)?.item.label ?? id).join(' → ')}`
+              : `${projection.violations.length} dependency ${projection.violations.length === 1 ? 'conflict' : 'conflicts'}`}
+          </span>
+        )}
+        {colorKeys.length > 0 && (
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {colorKeys.map((key, idx) => (
+              <span key={key} className="inline-flex items-center gap-1">
+                <span
+                  className={cn(
+                    'size-2 rounded-full',
+                    SERIES_CLASSES[idx % SERIES_CLASSES.length]
+                  )}
+                />
+                {key}
+              </span>
+            ))}
+          </div>
+        )}
+      </ViewToolbar>
+
+      {!readOnly && activeEntry && (
+        <div
+          className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5 text-xs"
+          data-timeline-what-if="true"
+        >
+          <span className="font-medium text-foreground">What-if preview</span>
+          <span className="max-w-48 truncate text-muted-foreground">
+            {activeEntry.item.label}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              aria-label="Preview shifting the selected task one day earlier"
+              className="h-6 px-2 text-xs tabular-nums"
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => setShiftDays((d) => d - 1)}
+            >
+              -1d
+            </Button>
+            <Button
+              aria-label="Preview shifting the selected task one day later"
+              className="h-6 px-2 text-xs tabular-nums"
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => setShiftDays((d) => d + 1)}
+            >
+              +1d
+            </Button>
+            <Button
+              className="h-6 px-2 text-xs"
+              disabled={shiftDays === 0}
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={() => setShiftDays(0)}
+            >
+              Reset
+            </Button>
+          </div>
+          <span className="text-muted-foreground tabular-nums" role="status">
+            {shiftDays === 0
+              ? 'Shift the selected task to preview the cascade. Nothing is saved.'
+              : `${shiftDays > 0 ? '+' : ''}${shiftDays}d moves ${movedCount} ${movedCount === 1 ? 'task' : 'tasks'} (preview only)`}
+          </span>
+        </div>
+      )}
+
+      <div className="overflow-x-auto">
+        <div
+          className="grid"
+          style={{ gridTemplateColumns: `11rem ${width}px`, minWidth: '100%' }}
+        >
+          <div className="sticky left-0 z-20 border-r border-border bg-card">
+            <div
+              className="border-b border-border px-3 text-xs leading-7 font-medium text-muted-foreground"
+              style={{ height: TIMELINE_HEAD_H }}
+            >
+              Task
+            </div>
+            {placed.map(({ item }) => (
+              <div
+                key={item.id}
+                className="flex items-center gap-1.5 truncate px-3 text-xs text-foreground"
+                style={{ height: TIMELINE_ROW_H }}
+                title={item.label}
+              >
+                {critical.has(item.id) && (
+                  <span
+                    aria-hidden
+                    className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                  />
+                )}
+                <span className="truncate">{item.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="relative">
+            <div
+              className="relative border-b border-border text-xs text-muted-foreground"
+              style={{ height: TIMELINE_HEAD_H }}
+            >
+              {ticks.map((tick) => (
+                <span
+                  key={tick.day}
+                  className="absolute top-0 border-l border-border pl-1 leading-7 whitespace-nowrap tabular-nums"
+                  style={{ left: xOf(tick.day) }}
+                >
+                  {tick.text}
+                </span>
+              ))}
+            </div>
+            <div className="relative" style={{ height }}>
+              {ticks.map((tick) => (
+                <span
+                  key={tick.day}
+                  aria-hidden
+                  className="absolute inset-y-0 border-l border-border/50"
+                  style={{ left: xOf(tick.day) }}
+                />
+              ))}
+              {showToday && (
+                <div
+                  className="absolute inset-y-0 z-10 w-px bg-rose-500"
+                  data-timeline-today={formatIsoDate(todayDay)}
+                  style={{ left: xOf(todayDay) + pxPerDay / 2 }}
+                >
+                  <span className="absolute -top-0.5 left-1 rounded bg-rose-500 px-1 text-xs leading-4 font-medium text-white">
+                    Today
+                  </span>
+                </div>
+              )}
+              <svg
+                aria-hidden
+                className="pointer-events-none absolute inset-0 z-[5] overflow-visible"
+                height={height}
+                width={width}
+              >
+                {arrows.map((arrow) => (
+                  <g
+                    key={arrow.key}
+                    className={
+                      arrow.bad
+                        ? 'text-destructive'
+                        : arrow.critical
+                          ? 'text-amber-500'
+                          : 'text-muted-foreground'
+                    }
+                    data-timeline-dependency={arrow.type}
+                  >
+                    <path
+                      d={arrow.d}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeDasharray={arrow.bad ? '4 3' : undefined}
+                      strokeOpacity={arrow.bad || arrow.critical ? 1 : 0.6}
+                      strokeWidth={1.5}
+                    />
+                    <polygon fill="currentColor" points={arrow.head} />
+                  </g>
+                ))}
+              </svg>
+              {placed.map(({ end, index, item, shifted, start }) => {
+                const top = index * TIMELINE_ROW_H;
+                const colorIdx = colorKeys.indexOf(item.colorKey ?? '');
+                const color =
+                  SERIES_CLASSES[Math.max(0, colorIdx) % SERIES_CLASSES.length];
+                const selected = !readOnly && item.id === activeId;
+                const description = `${item.label}, ${item.isMilestone ? `milestone on ${formatIsoDate(start)}` : `${formatIsoDate(start)} to ${formatIsoDate(end)}`}${critical.has(item.id) ? ', critical path' : ''}`;
+                return (
+                  <React.Fragment key={item.id}>
+                    {shifted && (
+                      <div
+                        aria-hidden
+                        className="absolute rounded-md border border-dashed border-muted-foreground/50"
+                        style={{
+                          height: 20,
+                          left: xOf(item.startDay),
+                          top: top + 8,
+                          width: Math.max(
+                            pxPerDay,
+                            item.durationDays * pxPerDay
+                          ),
+                        }}
+                      />
+                    )}
+                    {item.isMilestone ? (
+                      <button
+                        aria-label={description}
+                        aria-pressed={readOnly ? undefined : selected}
+                        className={cn(
+                          'absolute z-10 size-3.5 rotate-45 rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          color,
+                          critical.has(item.id) &&
+                            'outline-2 outline-offset-1 outline-amber-500',
+                          selected &&
+                            'ring-2 ring-foreground ring-offset-1 ring-offset-background'
+                        )}
+                        data-critical={critical.has(item.id) || undefined}
+                        data-milestone="true"
+                        data-timeline-item={item.id}
+                        data-timeline-shifted={shifted || undefined}
+                        style={{
+                          left: xOf(start) + pxPerDay / 2 - 7,
+                          top: top + TIMELINE_ROW_H / 2 - 7,
+                        }}
+                        title={description}
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          setShiftDays(0);
+                        }}
+                      />
+                    ) : (
+                      <button
+                        aria-label={description}
+                        aria-pressed={readOnly ? undefined : selected}
+                        className={cn(
+                          'absolute z-10 flex items-center overflow-hidden rounded-md px-1.5 text-xs font-medium text-white tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          color,
+                          critical.has(item.id) &&
+                            'outline-2 outline-offset-1 outline-amber-500',
+                          selected &&
+                            'ring-2 ring-foreground ring-offset-1 ring-offset-background'
+                        )}
+                        data-critical={critical.has(item.id) || undefined}
+                        data-timeline-item={item.id}
+                        data-timeline-shifted={shifted || undefined}
+                        style={{
+                          height: 20,
+                          left: xOf(start),
+                          top: top + 8,
+                          width: Math.max(
+                            pxPerDay,
+                            (end - start + 1) * pxPerDay
+                          ),
+                        }}
+                        title={description}
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          setShiftDays(0);
+                        }}
+                      >
+                        {(end - start + 1) * pxPerDay > 32 &&
+                          `${end - start + 1}d`}
+                      </button>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+      <UnscheduledTray rows={projection.unscheduled} />
+    </div>
+  );
+}
+
+function shiftMonth(iso: string, delta: number): string {
+  const [y, m] = iso.split('-').map(Number);
+  const index = y * 12 + (m - 1) + delta;
+  return `${String(Math.floor(index / 12)).padStart(4, '0')}-${pad2((index % 12) + 1)}-01`;
+}
+
+function layoutWeekLanes(week: CalendarWeekRow, maxLanes: number) {
+  const laneEnds: number[] = [];
+  const hiddenByCol = Array.from({ length: week.days.length }, () => 0);
+  const placed: Array<{
+    lane: number;
+    span: CalendarWeekRow['spans'][number];
+  }> = [];
+  const sorted = [...week.spans].sort(
+    (a, b) => a.startCol - b.startCol || b.spanDays - a.spanDays
+  );
+  for (const span of sorted) {
+    let lane = laneEnds.findIndex((end) => end < span.startCol);
+    if (lane === -1 && laneEnds.length < maxLanes) lane = laneEnds.length;
+    if (lane === -1) {
+      for (let c = span.startCol; c < span.startCol + span.spanDays; c += 1) {
+        hiddenByCol[c] = (hiddenByCol[c] ?? 0) + 1;
+      }
+      continue;
+    }
+    laneEnds[lane] = span.startCol + span.spanDays - 1;
+    placed.push({ lane, span });
+  }
+  return { hiddenByCol, laneCount: laneEnds.length, placed };
+}
+
+/**
+ * Month or week calendar with multi-day bars, `+N more` day lists, and an
+ * unscheduled tray for records without a date.
+ */
+const CALENDAR_SPAN_TONES = [
+  'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
+  'border-violet-500 bg-violet-500/15 dark:border-violet-400 dark:bg-violet-400/20',
+  'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
+  'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
+] as const;
+
+function calendarSpanTone(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  }
+  return CALENDAR_SPAN_TONES[Math.abs(hash) % CALENDAR_SPAN_TONES.length];
+}
+
+export function RecordsCalendarView({
+  config,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  config?: BasesCalendarConfig;
+}) {
+  const today = useLocalToday();
+  const [mode, setMode] = React.useState<'month' | 'week'>(
+    config?.mode ?? 'month'
+  );
+  const [anchor, setAnchor] = React.useState<string | null>(null);
+  const [expandedDay, setExpandedDay] = React.useState<string | null>(null);
+  const projection = React.useMemo(
+    () =>
+      projectCalendarView(rows, {
+        ...config,
+        mode,
+        ...(anchor ? { anchorDate: anchor } : {}),
+      }),
+    [anchor, config, mode, rows]
+  );
+
+  if (rows.length === 0) {
+    return (
+      <div data-records-calendar="true">
+        <DatavizEmpty>No records to place on the calendar yet</DatavizEmpty>
+      </div>
+    );
+  }
+
+  const weekdays =
+    projection.weekStart === 'sunday'
+      ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+      : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const navigate = (delta: number) => {
+    setExpandedDay(null);
+    setAnchor(
+      mode === 'week'
+        ? (addCalendarDays(projection.anchorDate, delta * 7) ??
+            projection.anchorDate)
+        : shiftMonth(projection.anchorDate, delta)
+    );
+  };
+  const title =
+    mode === 'week'
+      ? `${shortDate(projection.gridStartDate)} – ${shortDate(projection.gridEndDate)}, ${projection.gridEndDate.slice(0, 4)}`
+      : projection.monthLabel;
+
+  return (
+    <div data-calendar-mode={mode} data-records-calendar="true">
+      <ViewToolbar>
+        <Segmented
+          label="Calendar range"
+          options={[
+            ['month', 'Month'],
+            ['week', 'Week'],
+          ]}
+          value={mode}
+          onChange={(next) => {
+            setMode(next);
+            setExpandedDay(null);
+          }}
+        />
+        <div className="flex items-center gap-1">
+          <Button
+            aria-label={mode === 'week' ? 'Previous week' : 'Previous month'}
+            className="size-7 p-0"
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => navigate(-1)}
+          >
+            <ChevronLeftIcon className="size-4" />
+          </Button>
+          <Button
+            className="h-7 px-2 text-xs"
+            disabled={today === null}
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => {
+              if (today) setAnchor(today);
+              setExpandedDay(null);
+            }}
+          >
+            Today
+          </Button>
+          <Button
+            aria-label={mode === 'week' ? 'Next week' : 'Next month'}
+            className="size-7 p-0"
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => navigate(1)}
+          >
+            <ChevronRightIcon className="size-4" />
+          </Button>
+        </div>
+        <h4
+          aria-live="polite"
+          className="text-sm font-semibold text-foreground"
+          data-calendar-title="true"
+        >
+          {title}
+        </h4>
+      </ViewToolbar>
+
+      <div className="overflow-x-auto">
+        <div className="min-w-[36rem]">
+          <div className="grid grid-cols-7 border-b border-border bg-muted/30 text-xs font-medium text-muted-foreground">
+            {weekdays.map((day) => (
+              <div key={day} className="px-2 py-1">
+                {day}
+              </div>
+            ))}
+          </div>
+          {projection.weeks.map((week) => {
+            const lanes = layoutWeekLanes(week, projection.maxChipsPerDay);
+            const hasMore = lanes.hiddenByCol.some((n) => n > 0);
+            const expanded = week.days.find((day) => day.date === expandedDay);
+            return (
+              <React.Fragment key={week.days[0]?.date}>
+                <div
+                  className={cn(
+                    'grid grid-cols-7 border-b border-border',
+                    mode === 'week' ? 'min-h-40' : 'min-h-24'
+                  )}
+                  style={{
+                    gridTemplateRows: `1.5rem repeat(${lanes.laneCount}, 1.375rem) ${hasMore ? '1.25rem' : ''} 1fr`,
+                  }}
+                >
+                  {week.days.map((day, col) => (
+                    <div
+                      key={day.date}
+                      className={cn(
+                        'border-r border-border last:border-r-0',
+                        !day.inCurrentMonth && 'bg-muted/40'
+                      )}
+                      data-calendar-day={day.date}
+                      style={{ gridColumn: col + 1, gridRow: '1 / -1' }}
+                    >
+                      <span
+                        className={cn(
+                          'm-1 inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums',
+                          day.inCurrentMonth
+                            ? 'text-foreground'
+                            : 'text-muted-foreground',
+                          day.date === today &&
+                            'bg-primary font-semibold text-primary-foreground'
+                        )}
+                      >
+                        {day.dayOfMonth}
+                      </span>
+                    </div>
+                  ))}
+                  {lanes.placed.map(({ lane, span }) => (
+                    <div
+                      key={span.id}
+                      className={cn(
+                        'relative z-10 mx-1 my-0.5 truncate rounded border-l-2 px-1.5 text-xs leading-5 font-medium text-foreground',
+                        calendarSpanTone(span.id),
+                        span.continuesBefore &&
+                          'ml-0 rounded-l-none border-l-0',
+                        span.continuesAfter && 'mr-0 rounded-r-none'
+                      )}
+                      data-calendar-event={span.id}
+                      data-continues-after={span.continuesAfter || undefined}
+                      data-continues-before={span.continuesBefore || undefined}
+                      style={{
+                        gridColumn: `${span.startCol + 1} / span ${span.spanDays}`,
+                        gridRow: lane + 2,
+                      }}
+                      title={`${span.label}: ${span.startDate}${span.endDate === span.startDate ? '' : ` → ${span.endDate}`}`}
+                    >
+                      {span.continuesBefore ? '… ' : ''}
+                      {span.label}
+                    </div>
+                  ))}
+                  {lanes.hiddenByCol.map((hidden, col) => {
+                    const day = week.days[col];
+                    if (!day || hidden === 0) return null;
+                    return (
+                      <button
+                        key={day.date}
+                        aria-expanded={expandedDay === day.date}
+                        aria-label={`Show ${hidden} more on ${day.date}`}
+                        className="relative z-10 mx-1 rounded px-1 text-left text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                        data-calendar-more={day.date}
+                        style={{
+                          gridColumn: col + 1,
+                          gridRow: lanes.laneCount + 2,
+                        }}
+                        type="button"
+                        onClick={() =>
+                          setExpandedDay((open) =>
+                            open === day.date ? null : day.date
+                          )
+                        }
+                      >
+                        +{hidden} more
+                      </button>
+                    );
+                  })}
+                </div>
+                {expanded && (
+                  <div
+                    aria-label={`All items on ${expanded.date}`}
+                    className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/30 px-3 py-2 text-xs"
+                    data-calendar-day-list={expanded.date}
+                    role="group"
+                  >
+                    <span className="font-medium text-foreground">
+                      {shortDate(expanded.date)}
+                    </span>
+                    {expanded.events.map((row) => (
+                      <span
+                        key={row.id}
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-foreground"
+                      >
+                        {row.file.name}
+                      </span>
+                    ))}
+                    <button
+                      aria-label="Close day list"
+                      className="ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground"
+                      type="button"
+                      onClick={() => setExpandedDay(null)}
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+      <UnscheduledTray rows={projection.unscheduled} />
+    </div>
+  );
+}
+
+const ASPECT_CLASS = {
+  '1:1': 'aspect-square',
+  '4:3': 'aspect-[4/3]',
+  '16:9': 'aspect-video',
+} as const;
+
+function hueOf(text: string): number {
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = (hash * 31 + text.charCodeAt(i)) % 360;
+  }
+  return hash;
+}
+
+function GalleryCover({
+  fit,
+  title,
+  url,
+}: {
+  fit: 'contain' | 'cover';
+  title: string;
+  url: string | null;
+}) {
+  const editor = useEditor();
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
+
+  if (url && isInertRemoteMedia(editor, url)) {
+    return (
+      <div
+        className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-xs text-muted-foreground"
+        data-records-gallery-cover="inert"
+        role="img"
+        aria-label={`Remote cover not loaded: ${url}`}
+      >
+        <EyeOffIcon aria-hidden className="size-4" />
+        Remote cover not loaded
+      </div>
+    );
+  }
+  if (url && failedUrl !== url) {
+    return (
+      // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Copied UI renders a sanitized record cover URL outside any Next image loader.
+      <img
+        alt=""
+        className={cn(
+          'absolute inset-0 size-full',
+          fit === 'cover' ? 'object-cover' : 'object-contain p-2'
+        )}
+        data-records-gallery-cover="image"
+        loading="lazy"
+        src={url}
+        onError={() => setFailedUrl(url)}
+      />
+    );
+  }
+  const hue = hueOf(title);
+  const initials = title
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase())
+    .join('');
+  return (
+    <div
+      aria-hidden
+      className="absolute inset-0 flex items-end p-3"
+      data-records-gallery-cover="art"
+      style={{
+        backgroundImage: `radial-gradient(circle at 85% 15%, oklch(0.9 0.08 ${hue} / 0.55), transparent 45%), linear-gradient(135deg, oklch(0.68 0.13 ${hue}), oklch(0.5 0.14 ${(hue + 50) % 360}))`,
+      }}
+    >
+      <span className="text-2xl font-semibold tracking-tight text-white/90 drop-shadow-sm">
+        {initials}
+      </span>
+    </div>
+  );
+}
+
+/** Card gallery with aspect-ratio and fit toggles and inert-safe covers. */
+export function RecordsGalleryView({
+  columnLabels = NO_LABELS,
+  config,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  columnLabels?: ColumnLabels;
+  config?: BasesGalleryConfig;
+}) {
+  const [aspectRatio, setAspectRatio] = React.useState(
+    config?.aspectRatio ?? '16:9'
+  );
+  const [fit, setFit] = React.useState(config?.fit ?? 'cover');
+  const projection = React.useMemo(
+    () => projectGalleryView(rows, { ...config, aspectRatio, fit }),
+    [aspectRatio, config, fit, rows]
+  );
+
+  return (
+    <div data-records-gallery="true">
+      <ViewToolbar>
+        <Segmented
+          label="Cover aspect ratio"
+          options={[
+            ['16:9', '16:9'],
+            ['4:3', '4:3'],
+            ['1:1', '1:1'],
+          ]}
+          value={aspectRatio}
+          onChange={setAspectRatio}
+        />
+        <Segmented
+          label="Cover fit"
+          options={[
+            ['cover', 'Cover'],
+            ['contain', 'Contain'],
+          ]}
+          value={fit}
+          onChange={setFit}
+        />
+      </ViewToolbar>
+      {projection.cards.length === 0 ? (
+        <DatavizEmpty>No records to show yet</DatavizEmpty>
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3 p-3">
+          {projection.cards.map((card) => (
+            <article
+              key={card.id}
+              className="min-w-0 overflow-hidden rounded-lg border border-border bg-background shadow-2xs"
+              data-records-gallery-card={card.id}
+            >
+              <div
+                className={cn(
+                  'relative overflow-hidden bg-muted',
+                  ASPECT_CLASS[projection.aspectRatio]
+                )}
+              >
+                <GalleryCover
+                  fit={projection.fit}
+                  title={card.title}
+                  url={card.coverUrl}
+                />
+              </div>
+              <div className="p-3">
+                <h4
+                  className="truncate text-sm font-semibold text-foreground"
+                  title={card.title}
+                >
+                  {card.title}
+                </h4>
+                <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                  {card.fields
+                    .filter((field) => field.value !== card.title)
+                    .slice(0, 4)
+                    .map((field) => (
+                      <React.Fragment key={field.key}>
+                        <dt className="text-muted-foreground">
+                          {readRecordsFieldLabel(columnLabels, field.key)}
+                        </dt>
+                        <dd className="truncate text-right text-foreground tabular-nums">
+                          {field.value}
+                        </dd>
+                      </React.Fragment>
+                    ))}
+                </dl>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type PivotZone = 'available' | 'cols' | 'rows' | 'value';
+type PivotLayout = Readonly<{
+  agg: LedgerSummaryKind;
+  colFields: readonly string[];
+  rowFields: readonly string[];
+  valueField: string | null;
+}>;
+
+function movePivotField(
+  layout: PivotLayout,
+  field: string,
+  zone: PivotZone,
+  numeric: boolean
+): PivotLayout {
+  const rowFields = layout.rowFields.filter((f) => f !== field);
+  const colFields = layout.colFields.filter((f) => f !== field);
+  const valueField = layout.valueField === field ? null : layout.valueField;
+  if (zone === 'rows') {
+    return {
+      ...layout,
+      colFields,
+      rowFields: [...rowFields, field].slice(-4),
+      valueField,
+    };
+  }
+  if (zone === 'cols') {
+    return {
+      ...layout,
+      colFields: [...colFields, field].slice(-2),
+      rowFields,
+      valueField,
+    };
+  }
+  if (zone === 'value') {
+    return {
+      agg: numeric && layout.agg === 'count' ? 'sum' : layout.agg,
+      colFields,
+      rowFields,
+      valueField: field,
+    };
+  }
+  return {
+    agg: valueField ? layout.agg : 'count',
+    colFields,
+    rowFields,
+    valueField,
+  };
+}
+
+function PivotIconButton({
+  icon,
+  onClick,
+  text,
+}: {
+  icon: React.ReactNode;
+  text: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={text}
+      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      title={text}
+      type="button"
+      onClick={onClick}
+    >
+      {icon}
+    </button>
+  );
+}
+
+const PIVOT_ZONES: ReadonlyArray<
+  readonly [Exclude<PivotZone, 'available'>, string]
+> = [
+  ['rows', 'Rows'],
+  ['cols', 'Columns'],
+  ['value', 'Value'],
+];
+
+/**
+ * Pivot matrix with drag-to-group fields (buttons do the same moves from the
+ * keyboard) and Sum, Avg, Count, Min and Max with row, column and grand totals.
+ */
+export function RecordsPivotView({
+  columnLabels = NO_LABELS,
+  config,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  columnLabels?: ColumnLabels;
+  config?: BasesPivotConfig;
+}) {
+  const fields = React.useMemo(() => listRecordsFields(rows), [rows]);
+  const [layoutOverride, setLayoutOverride] =
+    React.useState<PivotLayout | null>(null);
+  const [dropZone, setDropZone] = React.useState<PivotZone | null>(null);
+  const inferred = React.useMemo(
+    () =>
+      config ??
+      resolveRecordsPivotConfig({ name: 'Pivot', type: 'pivot' }, rows),
+    [config, rows]
+  );
+  const layout = React.useMemo<PivotLayout>(
+    () =>
+      layoutOverride ?? {
+        agg: inferred?.agg ?? 'count',
+        colFields: inferred?.colFields ?? [],
+        rowFields: inferred?.rowFields ?? [],
+        valueField: inferred?.valueField ?? null,
+      },
+    [inferred, layoutOverride]
+  );
+  const maxCells = config?.maxCells;
+  const showColTotals = config?.showColTotals;
+  const showGrandTotal = config?.showGrandTotal;
+  const showRowTotals = config?.showRowTotals;
+  const projection = React.useMemo(
+    () =>
+      layout.rowFields.length === 0
+        ? null
+        : projectPivotView(rows, {
+            agg: layout.valueField ? layout.agg : 'count',
+            colFields: layout.colFields,
+            rowFields: layout.rowFields,
+            ...(maxCells !== undefined ? { maxCells } : {}),
+            ...(showColTotals !== undefined ? { showColTotals } : {}),
+            ...(showGrandTotal !== undefined ? { showGrandTotal } : {}),
+            ...(showRowTotals !== undefined ? { showRowTotals } : {}),
+            ...(layout.valueField ? { valueField: layout.valueField } : {}),
+          }),
+    [layout, maxCells, rows, showColTotals, showGrandTotal, showRowTotals]
+  );
+
+  if (rows.length === 0) {
+    return (
+      <div data-records-pivot="true">
+        <DatavizEmpty>No records to pivot yet</DatavizEmpty>
+      </div>
+    );
+  }
+
+  const label = (field: string) => readRecordsFieldLabel(columnLabels, field);
+  const isNumeric = (field: string) => fields.numeric.includes(field);
+  const move = (field: string, zone: PivotZone) => {
+    if (!fields.all.includes(field)) return;
+    setLayoutOverride(movePivotField(layout, field, zone, isNumeric(field)));
+  };
+  const zoneFields: Record<PivotZone, readonly string[]> = {
+    available: fields.all.filter(
+      (f) =>
+        !layout.rowFields.includes(f) &&
+        !layout.colFields.includes(f) &&
+        layout.valueField !== f
+    ),
+    cols: layout.colFields,
+    rows: layout.rowFields,
+    value: layout.valueField ? [layout.valueField] : [],
+  };
+  const dropProps = (zone: PivotZone) => ({
+    'data-drop-active': dropZone === zone || undefined,
+    'data-pivot-zone': zone,
+    onDragLeave: () => setDropZone((z) => (z === zone ? null : z)),
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setDropZone(zone);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDropZone(null);
+      move(e.dataTransfer.getData('text/plain'), zone);
+    },
+  });
+  const chip = (field: string, zone: PivotZone) => (
+    <span
+      key={field}
+      className="inline-flex cursor-grab items-center gap-1 rounded-md border border-border bg-background py-0.5 pr-0.5 pl-2 text-xs text-foreground shadow-2xs active:cursor-grabbing"
+      data-pivot-field={field}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', field);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+    >
+      {label(field)}
+      {zone === 'available' && (
+        <>
+          <PivotIconButton
+            icon={<Rows3Icon className="size-3" />}
+            text={`Add ${label(field)} to rows`}
+            onClick={() => move(field, 'rows')}
+          />
+          <PivotIconButton
+            icon={<Columns3Icon className="size-3" />}
+            text={`Add ${label(field)} to columns`}
+            onClick={() => move(field, 'cols')}
+          />
+          {isNumeric(field) && (
+            <PivotIconButton
+              icon={<Radical className="size-3" />}
+              text={`Use ${label(field)} as value`}
+              onClick={() => move(field, 'value')}
+            />
+          )}
+        </>
+      )}
+      {(zone === 'rows' || zone === 'cols') && (
+        <PivotIconButton
+          icon={<ChevronsUpDown className="size-3" />}
+          text={`Move ${label(field)} to ${zone === 'rows' ? 'columns' : 'rows'}`}
+          onClick={() => move(field, zone === 'rows' ? 'cols' : 'rows')}
+        />
+      )}
+      {zone !== 'available' && (
+        <PivotIconButton
+          icon={<XIcon className="size-3" />}
+          text={`Remove ${label(field)}`}
+          onClick={() => move(field, 'available')}
+        />
+      )}
+    </span>
+  );
+  const table = projection
+    ? pivotProjectionToTable(projection, columnLabels, 'Pivot')
+    : null;
+
+  return (
+    <div data-records-pivot="true">
+      <div className="flex flex-col gap-2 border-b border-border px-3 py-2">
+        <div
+          className="flex min-h-8 flex-wrap items-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1 data-drop-active:border-primary data-drop-active:bg-primary/5"
+          {...dropProps('available')}
+        >
+          <span className="mr-1 text-xs font-medium text-muted-foreground">
+            Fields
+          </span>
+          {zoneFields.available.length === 0 ? (
+            <span className="text-xs text-muted-foreground">
+              All fields in use
+            </span>
+          ) : (
+            zoneFields.available.map((field) => chip(field, 'available'))
+          )}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {PIVOT_ZONES.map(([zone, title]) => (
+            <div
+              key={zone}
+              aria-label={`${title} fields`}
+              className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2 py-1 data-drop-active:border-primary data-drop-active:bg-primary/5"
+              role="group"
+              {...dropProps(zone)}
+            >
+              <span className="mr-1 text-xs font-medium text-muted-foreground">
+                {title}
+              </span>
+              {zoneFields[zone].length === 0 ? (
+                <span className="text-xs text-muted-foreground/70">
+                  {zone === 'value' ? 'Count of rows' : 'Drop a field'}
+                </span>
+              ) : (
+                zoneFields[zone].map((field) => chip(field, zone))
+              )}
+            </div>
+          ))}
+        </div>
+        <Segmented
+          label="Pivot aggregation"
+          options={
+            layout.valueField
+              ? AGG_OPTIONS
+              : AGG_OPTIONS.filter(([agg]) => agg === 'count')
+          }
+          value={layout.valueField ? layout.agg : 'count'}
+          onChange={(agg) => setLayoutOverride({ ...layout, agg })}
+        />
+      </div>
+      {projection?.budgetExceeded ? (
+        <div
+          className="m-3 flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+          data-pivot-budget-exceeded="true"
+          role="status"
+        >
+          <TriangleAlertIcon className="size-3.5 shrink-0" />
+          This pivot would need more cells than its budget allows. Remove a row
+          or column field to narrow it.
+        </div>
+      ) : table ? (
+        <RecordsDataTable className="max-h-[28rem]" table={table} />
+      ) : (
+        <DatavizEmpty>Drag a field into Rows to build the matrix</DatavizEmpty>
+      )}
+    </div>
+  );
+}
+
+const CHART_TYPES: ReadonlyArray<readonly [BasesChartType, string]> = [
+  ['bar', 'Bar'],
+  ['line', 'Line'],
+  ['donut', 'Donut'],
+];
+const COUNT_OPTION = '__count__';
+
+/**
+ * Bar, Line or Donut chart over one grouping field, with focusable marks, a
+ * live callout for the active bucket, and a data table fallback.
+ */
+export function RecordsChartView({
+  columnLabels = NO_LABELS,
+  config,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  columnLabels?: ColumnLabels;
+  config?: BasesChartConfig;
+}) {
+  const fields = React.useMemo(() => listRecordsFields(rows), [rows]);
+  const [overrides, setOverrides] = React.useState<Partial<BasesChartConfig>>(
+    {}
+  );
+  const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
+  const base = React.useMemo(
+    () =>
+      config ??
+      resolveRecordsChartConfig({ name: 'Chart', type: 'chart' }, rows),
+    [config, rows]
+  );
+  const effective = React.useMemo(
+    () => (base ? { ...base, ...overrides } : null),
+    [base, overrides]
+  );
+  const projection = React.useMemo(
+    () => (effective ? projectChartView(rows, effective) : null),
+    [effective, rows]
+  );
+
+  if (rows.length === 0 || !effective || !projection) {
+    return (
+      <div data-records-chart="true">
+        <DatavizEmpty>
+          {rows.length === 0
+            ? 'No records to chart yet'
+            : 'No field to group the chart by'}
+        </DatavizEmpty>
+      </div>
+    );
+  }
+
+  const update = (patch: Partial<BasesChartConfig>) => {
+    setActiveIndex(null);
+    setOverrides((prev) => ({ ...prev, ...patch }));
+  };
+  const active = activeIndex === null ? null : projection.buckets[activeIndex];
+  const groupFields = fields.all.includes(effective.xField)
+    ? fields.all
+    : [effective.xField, ...fields.all];
+  const numericFields =
+    effective.yField && !fields.numeric.includes(effective.yField)
+      ? [effective.yField, ...fields.numeric]
+      : fields.numeric;
+  const valueOptions: ReadonlyArray<readonly [string, string]> = [
+    [COUNT_OPTION, 'Count of rows'],
+    ...numericFields.map(
+      (f) => [f, readRecordsFieldLabel(columnLabels, f)] as const
+    ),
+  ];
+
+  return (
+    <div data-chart-type={projection.chartType} data-records-chart="true">
+      <ViewToolbar>
+        <Segmented
+          label="Chart type"
+          options={CHART_TYPES}
+          value={effective.chartType}
+          onChange={(chartType) => update({ chartType })}
+        />
+        {effective.chartType === 'line' && (
+          <button
+            aria-pressed={effective.cumulative === true}
+            className={cn(
+              'h-7 rounded-md border border-border px-2 text-xs font-medium text-muted-foreground hover:text-foreground',
+              effective.cumulative && 'bg-secondary text-foreground'
+            )}
+            type="button"
+            onClick={() => update({ cumulative: !effective.cumulative })}
+          >
+            Cumulative
+          </button>
+        )}
+        <FieldSelect
+          label="Group by"
+          options={groupFields.map(
+            (f) => [f, readRecordsFieldLabel(columnLabels, f)] as const
+          )}
+          value={effective.xField}
+          onChange={(xField) => update({ xField })}
+        />
+        <FieldSelect
+          label="Value"
+          options={valueOptions}
+          value={effective.yField ?? COUNT_OPTION}
+          onChange={(value) =>
+            update(
+              value === COUNT_OPTION
+                ? { agg: 'count', yField: undefined }
+                : {
+                    agg: effective.agg === 'count' ? 'sum' : effective.agg,
+                    yField: value,
+                  }
+            )
+          }
+        />
+        {effective.yField && (
+          <FieldSelect
+            label="Aggregate"
+            options={AGG_OPTIONS.filter(([agg]) => agg !== 'count')}
+            value={effective.agg}
+            onChange={(agg) => {
+              const next = AGG_OPTIONS.find(([option]) => option === agg)?.[0];
+              if (next) update({ agg: next });
+            }}
+          />
+        )}
+      </ViewToolbar>
+      <div className="relative px-3 pt-3 pb-1">
+        <div
+          aria-live="polite"
+          className={cn(
+            'mb-2 flex min-h-6 flex-wrap items-baseline gap-x-2 text-xs',
+            !active && 'text-muted-foreground'
+          )}
+          data-records-chart-tooltip={active ? active.key : undefined}
+          role="status"
+        >
+          {active ? (
+            <>
+              <span className="font-medium text-foreground">
+                {active.label}
+              </span>
+              <span className="font-mono text-foreground tabular-nums">
+                {active.display}
+              </span>
+              {active.sharePercent !== null && (
+                <span className="text-muted-foreground tabular-nums">
+                  {active.sharePercent}% of total
+                </span>
+              )}
+              <span className="text-muted-foreground">
+                {active.count} {active.count === 1 ? 'record' : 'records'}
+              </span>
+            </>
+          ) : (
+            <span>
+              {effective.yField
+                ? `${formatRecordsAggLabel(effective.agg)} of ${readRecordsFieldLabel(columnLabels, effective.yField)}`
+                : 'Count of rows'}{' '}
+              by {readRecordsFieldLabel(columnLabels, effective.xField)} · hover
+              or focus a mark
+            </span>
+          )}
+        </div>
+        <RecordsChartSvg
+          activeIndex={activeIndex}
+          className="max-h-80"
+          projection={projection}
+          onSelectIndex={setActiveIndex}
+        />
+      </div>
+      <details className="border-t border-border text-xs">
+        <summary className="cursor-pointer px-3 py-1.5 text-muted-foreground hover:text-foreground">
+          Data table
+        </summary>
+        <RecordsDataTable
+          table={chartProjectionToTable(projection, columnLabels, 'Chart data')}
+        />
+      </details>
+    </div>
+  );
+}

@@ -54,7 +54,7 @@ export type CatalogEntitlement = {
   isFoundingPlus: boolean;
 };
 
-export const BUSINESS_CANARY_COUNT = 28;
+export const BUSINESS_CANARY_COUNT = 29;
 
 export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
@@ -195,7 +195,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/records-demo',
     description:
-      'Structured table/board/cards contracts, exact-decimal calculated ledger engine, frontmatter query evaluator, and D1/Postgres handler.',
+      'Structured table/board/timeline/calendar/gallery/pivot/chart contracts, exact-decimal calculated ledger engine, frontmatter query evaluator, CSP-sandboxed SVG chart endpoint, and D1/Postgres handler.',
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/database-block.ts',

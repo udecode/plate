@@ -162,7 +162,12 @@ const contentRows = (table: HTMLTableElement) =>
 const sumWidths = (widths: readonly number[], end: number) =>
   widths.slice(0, end).reduce((total, width) => total + width, 0);
 
-export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
+export function TableElement({
+  afterTable,
+  ...props
+}: EditorElementProps<typeof TablePlugin> & {
+  afterTable?: React.ReactNode;
+}) {
   const { children } = props;
   const editor = useEditor();
   const { api } = editor.plugin(TablePlugin);
@@ -469,6 +474,11 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
           </div>
         )}
       </TableResizeContext>
+      {afterTable && (
+        <div contentEditable={false} data-editor-root-chrome-ignore="true">
+          {afterTable}
+        </div>
+      )}
     </EditorElement>
   );
 

@@ -1374,11 +1374,19 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/records.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/records-dataviz.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/records-static.tsx',
+        type: 'registry:component',
+      },
     ],
     name: 'records',
     type: 'registry:component',
     description:
-      'Calculated ledger tables with exact-decimal formulas, live cross-sheet references (XLOOKUP, INDEX/MATCH, PMT) between tables in one document, a relational workspace view with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.',
+      'Calculated ledger tables with exact-decimal formulas, cross-sheet workbook references (XLOOKUP, INDEX/MATCH, PMT), relational two-way links and rollups, and Obsidian-Bases live query views (table, board, cards, list, timeline, calendar, gallery, pivot, chart) over workspace frontmatter and inline ledgers.',
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],

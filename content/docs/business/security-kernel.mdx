@@ -9,7 +9,7 @@ description: Enforce server-side redaction, propose-only AI agent sandboxes, mut
 
 ## What it enforces
 
-- **Wire-level read redaction and ACLs:** Strips restricted blocks, heading sections, named document tabs, synced components, comments, backlinks, and record fields before bytes leave the server.
+- **Wire-level read redaction, field ACLs, and aggregate oracle guards:** Strips restricted blocks, heading sections, named document tabs, synced components, comments, backlinks, and record fields before bytes leave the server, and enforces contributor-level `k`-anonymity, `(1, k)`/`p%` dominance, and 2D complementary pivot suppression on aggregate-only chart and pivot queries (`evaluateSecureAggregateQuery`).
 - **Propose-only AI agent sandboxes:** Confines agent grants to `access: 'suggest'` and `decide: false`, restricts server tools and media URLs to explicit allowlists, supports token revocation, and scrubs sensitive fields from agent traces.
 - **Mutation budgets and pre-parse frame limits:** Caps ops per commit, change bytes, deleted character ratio, touched blocks, per-actor and room-wide commit rates, and raw WebSocket frame sizes before JSON parsing.
 - **Revision-pinned approvals and signed receipts:** Mints and verifies single-use Ed25519 or HMAC-SHA256 tokens for approvals, change-request comparisons, voting quorums, template signing packets, and Git/MDX sync gates.

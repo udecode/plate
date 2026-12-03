@@ -5436,7 +5436,7 @@
     {
       "name": "records",
       "title": "Records & Ledger",
-      "description": "Calculated ledger tables with exact-decimal formulas, live cross-sheet references (XLOOKUP, INDEX/MATCH, PMT) between tables in one document, a relational workspace view with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.",
+      "description": "Calculated ledger tables with exact-decimal formulas, cross-sheet workbook references (XLOOKUP, INDEX/MATCH, PMT), relational two-way links and rollups, and Obsidian-Bases live query views (table, board, cards, list, timeline, calendar, gallery, pivot, chart) over workspace frontmatter and inline ledgers.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -5447,7 +5447,9 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/inert-remote-media.json",
         "https://platejs.org/r/table.json",
+        "https://platejs.org/r/table-static.json",
         "button",
         "input",
         "textarea"
@@ -5467,6 +5469,16 @@
           "path": "src/registry/components/editor/records.tsx",
           "type": "registry:component",
           "target": "@components/editor/records.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/records-dataviz.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-dataviz.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/records-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-static.tsx"
         }
       ],
       "meta": {
@@ -5486,6 +5498,7 @@
       "title": "Records & Ledger Static",
       "description": "Static server renderers for calculated ledger tables with cross-sheet formulas, relational workspace tables, and workspace frontmatter query blocks.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",

@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
   BaseTableCellPlugin,
@@ -7,6 +8,7 @@ import {
 import * as React from 'react';
 
 import {
+  type ChartProjection,
   type DocumentWorkbookExtraction,
   type FormulaScalar,
   type LedgerEvaluation,
@@ -20,10 +22,20 @@ import {
   extractDocumentWorkbook,
   formatFormulaScalar,
   formatRoundedDecimal,
+  formatScaledDecimal,
   isDecimalValue,
+  isFormulaError,
   parseBasesQuerySpec,
+  projectChartView,
+  scalarToScaled,
 } from './records-engine';
-import { BaseRecordsQueryPlugin } from './records-plugin';
+import {
+  type RecordsExportTable,
+  BaseRecordsQueryPlugin,
+  chartProjectionToTable,
+  projectRecordsExportTable,
+  resolveRecordsChartConfig,
+} from './records-plugin';
 import {
   TableCellElementStatic,
   TableElementStatic,
@@ -155,6 +167,527 @@ export function LedgerTableCellStatic(
   );
 }
 
+// Mid-luminance hues that keep contrast on both light and dark surfaces.
+export const RECORDS_CHART_PALETTE = [
+  '#3b82f6',
+  '#8b5cf6',
+  '#10b981',
+  '#f59e0b',
+  '#f43f5e',
+  '#06b6d4',
+  '#84cc16',
+  '#f97316',
+] as const;
+
+const MICRO = 1_000_000n;
+
+// Exact BigInt ratio so values like 10^25 and 10^25 + 1 never collapse.
+const ratioOf = (numerator: bigint, denominator: bigint) =>
+  denominator === 0n ? 0 : Number((numerator * MICRO) / denominator) / 1e6;
+
+const coord = (n: number) => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+
+/**
+ * Declarative, server-safe SVG for a chart projection. Pass `onSelectIndex`
+ * to make each mark focusable and report hover or focus.
+ */
+export function RecordsChartSvg({
+  activeIndex,
+  className,
+  height = 260,
+  onSelectIndex,
+  projection,
+  title,
+  width = 640,
+}: {
+  projection: ChartProjection;
+  activeIndex?: number | null;
+  className?: string;
+  height?: number;
+  title?: string;
+  width?: number;
+  onSelectIndex?: (index: number | null) => void;
+}) {
+  const label =
+    title ??
+    `${projection.chartType} chart of ${projection.yField ?? projection.agg} by ${projection.xField}`;
+  const entries = projection.buckets
+    .map((bucket, index) => ({
+      bucket,
+      index,
+      scaled: scalarToScaled(bucket.value) ?? 0n,
+    }))
+    .filter((entry) => !isFormulaError(entry.bucket.value));
+  const hasActive = activeIndex !== undefined && activeIndex !== null;
+  const interactive = onSelectIndex !== undefined;
+  const markProps = (index: number, text: string) => ({
+    'aria-label': text,
+    className: cn(
+      'transition-opacity outline-none focus-visible:stroke-foreground focus-visible:stroke-2',
+      interactive && 'cursor-pointer'
+    ),
+    'data-chart-index': index,
+    opacity: hasActive && activeIndex !== index ? 0.45 : 1,
+    ...(interactive
+      ? {
+          onBlur: () => onSelectIndex(null),
+          onFocus: () => onSelectIndex(index),
+          onMouseEnter: () => onSelectIndex(index),
+          onMouseLeave: () => onSelectIndex(null),
+          role: 'button',
+          tabIndex: 0,
+        }
+      : {}),
+  });
+
+  let body: React.ReactNode;
+  if (entries.length === 0) {
+    body = (
+      <text
+        fill="currentColor"
+        fontSize={13}
+        textAnchor="middle"
+        x={width / 2}
+        y={height / 2}
+      >
+        No chart data
+      </text>
+    );
+  } else if (projection.chartType === 'donut') {
+    const positive = entries.filter((entry) => entry.scaled > 0n);
+    const total = positive.reduce((acc, entry) => acc + entry.scaled, 0n);
+    const cx = coord(height / 2);
+    const cy = coord(height / 2);
+    const outer = height / 2 - 12;
+    const inner = outer * 0.6;
+    const ring = outer - inner;
+    let angle = -Math.PI / 2;
+    body = (
+      <>
+        {positive.length === 0 || total === 0n ? (
+          <circle
+            cx={cx}
+            cy={cy}
+            fill="none"
+            r={coord((outer + inner) / 2)}
+            stroke="currentColor"
+            strokeOpacity={0.2}
+            strokeWidth={coord(ring)}
+          />
+        ) : positive.length === 1 ? (
+          <circle
+            cx={cx}
+            cy={cy}
+            fill="none"
+            r={coord((outer + inner) / 2)}
+            stroke={RECORDS_CHART_PALETTE[positive[0].index % 8]}
+            strokeWidth={coord(ring)}
+            {...markProps(
+              positive[0].index,
+              `${positive[0].bucket.label}: ${positive[0].bucket.display}`
+            )}
+          />
+        ) : (
+          positive.map((entry) => {
+            const frac = ratioOf(entry.scaled, total);
+            const sweep = frac * Math.PI * 2;
+            const end = angle + sweep;
+            const x1 = coord(cx + outer * Math.cos(angle));
+            const y1 = coord(cy + outer * Math.sin(angle));
+            const x2 = coord(cx + outer * Math.cos(end));
+            const y2 = coord(cy + outer * Math.sin(end));
+            const collapsedArc =
+              Math.abs(x1 - x2) < 0.02 && Math.abs(y1 - y2) < 0.02;
+            const startAngle = angle;
+            angle = end;
+            if (frac >= 0.9999 || (sweep > Math.PI && collapsedArc)) {
+              return (
+                <circle
+                  key={entry.bucket.key}
+                  cx={cx}
+                  cy={cy}
+                  fill="none"
+                  r={coord((outer + inner) / 2)}
+                  stroke={RECORDS_CHART_PALETTE[entry.index % 8]}
+                  strokeWidth={coord(ring)}
+                  {...markProps(
+                    entry.index,
+                    `${entry.bucket.label}: ${entry.bucket.display}`
+                  )}
+                />
+              );
+            }
+            if (collapsedArc) return null;
+            const large = sweep > Math.PI ? 1 : 0;
+            const p = (r: number, a: number) =>
+              `${coord(cx + r * Math.cos(a))} ${coord(cy + r * Math.sin(a))}`;
+            const d = `M ${p(outer, startAngle)} A ${coord(outer)} ${coord(outer)} 0 ${large} 1 ${p(outer, end)} L ${p(inner, end)} A ${coord(inner)} ${coord(inner)} 0 ${large} 0 ${p(inner, startAngle)} Z`;
+            return (
+              <path
+                key={entry.bucket.key}
+                d={d}
+                fill={RECORDS_CHART_PALETTE[entry.index % 8]}
+                stroke="var(--background, #fff)"
+                strokeWidth={1.5}
+                {...markProps(
+                  entry.index,
+                  `${entry.bucket.label}: ${entry.bucket.display}`
+                )}
+              />
+            );
+          })
+        )}
+        {projection.totalValue && (
+          <text
+            className="tabular-nums"
+            fill="currentColor"
+            fontSize={16}
+            fontWeight={600}
+            textAnchor="middle"
+            x={cx}
+            y={cy + 5}
+          >
+            {formatRoundedDecimal(projection.totalValue.value, 2)}
+          </text>
+        )}
+        <g fill="currentColor" fontSize={12}>
+          {entries.slice(0, 8).map((entry, row) => (
+            <g
+              key={entry.bucket.key}
+              transform={`translate(${coord(height + 16)} ${coord(28 + row * 24)})`}
+            >
+              <rect
+                fill={RECORDS_CHART_PALETTE[entry.index % 8]}
+                height={10}
+                rx={2}
+                width={10}
+                y={-9}
+              />
+              <text className="tabular-nums" x={16}>
+                {entry.bucket.label.slice(0, 24)} · {entry.bucket.display}
+                {entry.bucket.sharePercent === null
+                  ? ''
+                  : ` (${entry.bucket.sharePercent}%)`}
+              </text>
+            </g>
+          ))}
+        </g>
+      </>
+    );
+  } else if (projection.chartType === 'bar' && projection.horizontal) {
+    const padLeft = 104;
+    const padRight = 24;
+    const padTop = 16;
+    const padBottom = 32;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+    let min = 0n;
+    let max = 0n;
+    for (const entry of entries) {
+      if (entry.scaled < min) min = entry.scaled;
+      if (entry.scaled > max) max = entry.scaled;
+    }
+    if (max === min) max = min + 1_000_000_000_000n;
+    const span = max - min;
+    const xOf = (scaled: bigint) =>
+      padLeft + ratioOf(scaled - min, span) * plotW;
+    const zeroX = coord(xOf(0n));
+    const step = plotH / entries.length;
+    const barH = coord(Math.max(8, Math.min(32, step * 0.62)));
+    body = (
+      <>
+        <line
+          stroke="currentColor"
+          strokeOpacity={0.35}
+          x1={zeroX}
+          x2={zeroX}
+          y1={padTop}
+          y2={padTop + plotH}
+        />
+        <line
+          stroke="currentColor"
+          strokeOpacity={0.12}
+          x1={padLeft}
+          x2={padLeft + plotW}
+          y1={padTop + plotH}
+          y2={padTop + plotH}
+        />
+        <g fill="currentColor" fontSize={11} opacity={0.7}>
+          <text
+            className="tabular-nums"
+            textAnchor="start"
+            x={padLeft}
+            y={height - 10}
+          >
+            {formatRoundedDecimal(formatScaledDecimal(min), 2)}
+          </text>
+          <text
+            className="tabular-nums"
+            textAnchor="end"
+            x={padLeft + plotW}
+            y={height - 10}
+          >
+            {formatRoundedDecimal(formatScaledDecimal(max), 2)}
+          </text>
+        </g>
+        {entries.map((entry, i) => {
+          const cy = coord(padTop + step * i + step / 2);
+          const valueX = coord(xOf(entry.scaled));
+          return (
+            <React.Fragment key={entry.bucket.key}>
+              <text
+                fill="currentColor"
+                fontSize={11}
+                opacity={0.75}
+                textAnchor="end"
+                x={padLeft - 8}
+                y={coord(cy + 4)}
+              >
+                {entry.bucket.label.length > 14
+                  ? `${entry.bucket.label.slice(0, 13)}…`
+                  : entry.bucket.label}
+              </text>
+              <rect
+                fill={RECORDS_CHART_PALETTE[0]}
+                height={barH}
+                rx={3}
+                width={Math.max(1, coord(Math.abs(valueX - zeroX)))}
+                x={Math.min(valueX, zeroX)}
+                y={coord(cy - barH / 2)}
+                {...markProps(
+                  entry.index,
+                  `${entry.bucket.label}: ${entry.bucket.display}`
+                )}
+              />
+            </React.Fragment>
+          );
+        })}
+      </>
+    );
+  } else {
+    const padLeft = 64;
+    const padRight = 16;
+    const padTop = 16;
+    const padBottom = 36;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+    let min = 0n;
+    let max = 0n;
+    for (const entry of entries) {
+      if (entry.scaled < min) min = entry.scaled;
+      if (entry.scaled > max) max = entry.scaled;
+    }
+    // All-zero data still gets a 0..1 domain instead of dividing by zero.
+    if (max === min) max = min + 1_000_000_000_000n;
+    const span = max - min;
+    const yOf = (scaled: bigint) =>
+      padTop + ratioOf(max - scaled, span) * plotH;
+    const zeroY = coord(yOf(0n));
+    const step = plotW / entries.length;
+    const xOf = (i: number) => coord(padLeft + step * i + step / 2);
+    const barW = coord(Math.max(6, Math.min(44, step * 0.62)));
+    const axisLabels = [
+      { scaled: max, y: padTop },
+      ...(min < 0n && max > 0n ? [{ scaled: 0n, y: zeroY }] : []),
+      { scaled: min, y: padTop + plotH },
+    ];
+    body = (
+      <>
+        <g fill="currentColor" fontSize={11} textAnchor="end">
+          {axisLabels.map((tick) => (
+            <text
+              key={`${tick.y}`}
+              className="tabular-nums"
+              opacity={0.7}
+              x={padLeft - 8}
+              y={coord(tick.y + 4)}
+            >
+              {formatRoundedDecimal(formatScaledDecimal(tick.scaled), 2)}
+            </text>
+          ))}
+        </g>
+        <line
+          stroke="currentColor"
+          strokeOpacity={0.12}
+          x1={padLeft}
+          x2={padLeft + plotW}
+          y1={padTop}
+          y2={padTop}
+        />
+        <line
+          stroke="currentColor"
+          strokeOpacity={0.35}
+          x1={padLeft}
+          x2={padLeft + plotW}
+          y1={zeroY}
+          y2={zeroY}
+        />
+        {projection.chartType === 'line' ? (
+          <>
+            <polyline
+              fill="none"
+              points={entries
+                .map((entry, i) => `${xOf(i)},${coord(yOf(entry.scaled))}`)
+                .join(' ')}
+              stroke={RECORDS_CHART_PALETTE[0]}
+              strokeLinejoin="round"
+              strokeWidth={2.5}
+            />
+            {entries.map((entry, i) => (
+              <circle
+                key={entry.bucket.key}
+                cx={xOf(i)}
+                cy={coord(yOf(entry.scaled))}
+                fill={RECORDS_CHART_PALETTE[0]}
+                r={activeIndex === entry.index ? 6 : 4}
+                stroke="var(--background, #fff)"
+                strokeWidth={1.5}
+                {...markProps(
+                  entry.index,
+                  `${entry.bucket.label}: ${entry.bucket.display}`
+                )}
+              />
+            ))}
+          </>
+        ) : (
+          entries.map((entry, i) => {
+            const valueY = coord(yOf(entry.scaled));
+            return (
+              <rect
+                key={entry.bucket.key}
+                fill={RECORDS_CHART_PALETTE[0]}
+                height={Math.max(1, coord(Math.abs(valueY - zeroY)))}
+                rx={3}
+                width={barW}
+                x={coord(xOf(i) - barW / 2)}
+                y={Math.min(valueY, zeroY)}
+                {...markProps(
+                  entry.index,
+                  `${entry.bucket.label}: ${entry.bucket.display}`
+                )}
+              />
+            );
+          })
+        )}
+        <g fill="currentColor" fontSize={11} opacity={0.75} textAnchor="middle">
+          {entries.map((entry, i) => (
+            <text key={entry.bucket.key} x={xOf(i)} y={height - 12}>
+              {entry.bucket.label.length > 14
+                ? `${entry.bucket.label.slice(0, 13)}…`
+                : entry.bucket.label}
+            </text>
+          ))}
+        </g>
+      </>
+    );
+  }
+
+  return (
+    <svg
+      aria-label={label}
+      className={cn('h-auto w-full text-foreground', className)}
+      data-records-chart-svg={projection.chartType}
+      fontFamily="ui-sans-serif, system-ui, sans-serif"
+      role={interactive ? 'group' : 'img'}
+      viewBox={`0 0 ${width} ${height}`}
+    >
+      <title>{label}</title>
+      <desc>
+        {projection.buckets.length} buckets aggregated with {projection.agg}
+        {projection.cumulative ? ', cumulative' : ''}
+      </desc>
+      {body}
+    </svg>
+  );
+}
+
+/** Semantic table for a records export grid; numeric columns align end. */
+export function RecordsDataTable({
+  className,
+  table,
+}: {
+  table: RecordsExportTable;
+  className?: string;
+}) {
+  return (
+    <div className={cn('overflow-x-auto', className)}>
+      <table
+        className="w-full border-collapse text-left text-xs"
+        data-records-data-table="true"
+      >
+        <caption className="sr-only">{table.caption}</caption>
+        <thead>
+          <tr className="border-b border-border bg-muted/40">
+            {table.header.map((text, idx) => (
+              <th
+                // oxlint-disable-next-line react-doctor/no-array-index-as-key -- An export grid is rebuilt whole from its projection; a cell has no identity beyond its position.
+                key={idx}
+                className={cn(
+                  'px-3 py-2 font-medium whitespace-nowrap text-muted-foreground',
+                  table.numeric[idx] && 'text-right'
+                )}
+                scope="col"
+              >
+                {text}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIdx) => (
+            <tr key={rowIdx} className="border-b border-border last:border-b-0">
+              {row.map((text, idx) =>
+                idx < table.rowHeaderCount ? (
+                  <th
+                    // oxlint-disable-next-line react-doctor/no-array-index-as-key -- An export grid is rebuilt whole from its projection; a cell has no identity beyond its position.
+                    key={idx}
+                    className="px-3 py-1.5 font-medium text-foreground"
+                    scope="row"
+                  >
+                    {text}
+                  </th>
+                ) : (
+                  <td
+                    // oxlint-disable-next-line react-doctor/no-array-index-as-key -- An export grid is rebuilt whole from its projection; a cell has no identity beyond its position.
+                    key={idx}
+                    className={cn(
+                      'px-3 py-1.5 text-foreground',
+                      table.numeric[idx] && 'text-right font-mono tabular-nums'
+                    )}
+                  >
+                    {text}
+                  </td>
+                )
+              )}
+            </tr>
+          ))}
+        </tbody>
+        {table.footer && (
+          <tfoot>
+            <tr
+              className="border-t border-border bg-muted/40 font-medium"
+              data-records-total-row="true"
+            >
+              {table.footer.map((text, idx) => (
+                <td
+                  // oxlint-disable-next-line react-doctor/no-array-index-as-key -- An export grid is rebuilt whole from its projection; a cell has no identity beyond its position.
+                  key={idx}
+                  className={cn(
+                    'px-3 py-1.5 text-foreground',
+                    table.numeric[idx] && 'text-right font-mono tabular-nums'
+                  )}
+                >
+                  {text}
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        )}
+      </table>
+    </div>
+  );
+}
+
 function formatStaticSummaryLabel(summaryRef: string): string {
   const upper = summaryRef.trim().toUpperCase();
   if (upper === 'AVERAGE' || upper === 'MEAN') return 'AVG';
@@ -183,6 +716,24 @@ export function RecordsQueryStatic(
   const hasVisibleSummary = result.columns.some((col) =>
     Object.hasOwn(result.summaries, col)
   );
+  const viewType = result.view.type;
+  const chartConfig =
+    viewType === 'chart'
+      ? resolveRecordsChartConfig(
+          result.view,
+          result.projectionRows ?? result.rows
+        )
+      : null;
+  const chartProjection = chartConfig
+    ? projectChartView(result.projectionRows ?? result.rows, chartConfig)
+    : null;
+  const viewTable =
+    viewType === 'pivot' ||
+    viewType === 'timeline' ||
+    viewType === 'calendar' ||
+    viewType === 'gallery'
+      ? projectRecordsExportTable(result)
+      : null;
 
   return (
     <EditorElement
@@ -194,71 +745,95 @@ export function RecordsQueryStatic(
       }}
       className="my-4 overflow-x-auto rounded-lg border border-border bg-card"
     >
-      <div className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-medium">
+      <div
+        className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-medium"
+        data-records-query-view={viewType}
+      >
         {result.view.name} ({result.rows.length})
       </div>
-      <table className="w-full border-collapse text-left text-xs">
-        <thead>
-          <tr className="border-b border-border bg-muted/20">
-            {result.columns.map((col) => (
-              <th key={col} className="px-3 py-2 font-medium">
-                {Object.hasOwn(result.columnLabels, col)
-                  ? result.columnLabels[col]
-                  : col}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {result.rows.map((row) => (
-            <tr key={row.id} className="border-b border-border last:border-b-0">
+      {chartProjection ? (
+        <div className="flex flex-col gap-3 p-3">
+          <RecordsChartSvg
+            projection={chartProjection}
+            title={result.view.name}
+          />
+          <RecordsDataTable
+            table={chartProjectionToTable(
+              chartProjection,
+              result.columnLabels,
+              result.view.name
+            )}
+          />
+        </div>
+      ) : viewTable ? (
+        <RecordsDataTable table={viewTable} />
+      ) : (
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-border bg-muted/20">
               {result.columns.map((col) => (
-                <td key={col} className="px-3 py-2 font-mono">
-                  {formatFormulaScalar(
-                    Object.hasOwn(row.values, col)
-                      ? (row.values[col] ?? null)
-                      : null
-                  )}
-                </td>
+                <th key={col} className="px-3 py-2 font-medium">
+                  {Object.hasOwn(result.columnLabels, col)
+                    ? result.columnLabels[col]
+                    : col}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-        {hasVisibleSummary && (
-          <tfoot>
-            <tr
-              className="border-t border-border bg-muted/40 font-mono font-medium"
-              data-records-summary-row="true"
-            >
-              {result.columns.map((col, idx) => {
-                const summaryVal = Object.hasOwn(result.summaries, col)
-                  ? result.summaries[col]
-                  : undefined;
-                const summaryRef =
-                  result.view.summaries &&
-                  Object.hasOwn(result.view.summaries, col)
-                    ? result.view.summaries[col]
-                    : undefined;
-                const formatted =
-                  summaryVal !== undefined
-                    ? (isDecimalValue(summaryVal)
-                        ? formatRoundedDecimal(summaryVal.value, 2)
-                        : formatFormulaScalar(summaryVal)) || '-'
-                    : '';
-                return (
-                  <td key={col} className="px-3 py-1.5">
-                    {summaryVal !== undefined
-                      ? `${summaryRef ? `${formatStaticSummaryLabel(summaryRef)} ` : ''}${formatted}`
-                      : idx === 0
-                        ? 'Summary'
-                        : ''}
+          </thead>
+          <tbody>
+            {result.rows.map((row) => (
+              <tr
+                key={row.id}
+                className="border-b border-border last:border-b-0"
+              >
+                {result.columns.map((col) => (
+                  <td key={col} className="px-3 py-2 font-mono">
+                    {formatFormulaScalar(
+                      Object.hasOwn(row.values, col)
+                        ? (row.values[col] ?? null)
+                        : null
+                    )}
                   </td>
-                );
-              })}
-            </tr>
-          </tfoot>
-        )}
-      </table>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          {hasVisibleSummary && (
+            <tfoot>
+              <tr
+                className="border-t border-border bg-muted/40 font-mono font-medium"
+                data-records-summary-row="true"
+              >
+                {result.columns.map((col, idx) => {
+                  const summaryVal = Object.hasOwn(result.summaries, col)
+                    ? result.summaries[col]
+                    : undefined;
+                  const summaryRef =
+                    result.view.summaries &&
+                    Object.hasOwn(result.view.summaries, col)
+                      ? result.view.summaries[col]
+                      : undefined;
+                  const formatted =
+                    summaryVal !== undefined
+                      ? (isDecimalValue(summaryVal)
+                          ? formatRoundedDecimal(summaryVal.value, 2)
+                          : formatFormulaScalar(summaryVal)) || '-'
+                      : '';
+                  return (
+                    <td key={col} className="px-3 py-1.5">
+                      {summaryVal !== undefined
+                        ? `${summaryRef ? `${formatStaticSummaryLabel(summaryRef)} ` : ''}${formatted}`
+                        : idx === 0
+                          ? 'Summary'
+                          : ''}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      )}
       {props.children}
     </EditorElement>
   );

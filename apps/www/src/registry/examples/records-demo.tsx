@@ -49,6 +49,8 @@ function RecordsWorkbench({
         (note) =>
           parseFrontmatterRecord({
             file: { path: note.path },
+            // Short ids keep timeline links readable: depends_on: "positioning:FS".
+            id: note.path.replace(/^.*\//, '').replace(/\.md$/, ''),
             markdown: note.markdown,
           }).record
       ),
@@ -210,7 +212,7 @@ function RecordsWorkbench({
 export default function RecordsDemo() {
   const [presetId, setPresetId] = useSectorPreset(
     RECORDS_SECTOR_PRESETS,
-    'deal-quote'
+    'product-launch'
   );
   const preset =
     RECORDS_SECTOR_PRESETS.find((item) => item.id === presetId) ??
