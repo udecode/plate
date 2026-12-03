@@ -269,7 +269,11 @@ export const examples: Registry['items'] = [
   {
     description:
       'Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.',
-    files: [{ path: 'examples/records-demo.tsx', type: 'registry:example' }],
+    files: [
+      { path: 'examples/records-demo.tsx', type: 'registry:example' },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+      { path: 'examples/values/records-presets.ts', type: 'registry:example' },
+    ],
     meta: {
       docs: [{ route: '/docs/table' }],
     },
@@ -282,6 +286,7 @@ export const examples: Registry['items'] = [
       'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
     files: [
       { path: 'examples/playbook-demo.tsx', type: 'registry:example' },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
       {
         path: 'examples/values/playbook-value.ts',
         type: 'registry:example',
@@ -615,6 +620,11 @@ export const demoExamples: Registry['items'] = (
       files: [
         {
           path: 'examples/approvals-demo.tsx',
+          type: 'registry:example',
+        },
+        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/approvals-presets.ts',
           type: 'registry:example',
         },
       ],
@@ -1279,7 +1289,14 @@ export const demoExamples: Registry['items'] = (
     {
       description:
         'Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.',
-      files: [{ path: 'examples/template-demo.tsx', type: 'registry:example' }],
+      files: [
+        { path: 'examples/template-demo.tsx', type: 'registry:example' },
+        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/template-presets.ts',
+          type: 'registry:example',
+        },
+      ],
       meta: {
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
@@ -1334,6 +1351,11 @@ export const demoExamples: Registry['items'] = (
         'Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.',
       files: [
         { path: 'examples/citations-demo.tsx', type: 'registry:example' },
+        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/citations-presets.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [{ route: '/docs/footnote', title: 'Footnote' }],

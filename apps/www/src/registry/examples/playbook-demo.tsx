@@ -1,13 +1,11 @@
 'use client';
 
 import { LockIcon, LockOpenIcon } from 'lucide-react';
-import type { Value } from 'platejs';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {
   Editor,
@@ -27,22 +25,13 @@ import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 import {
-  SAAS_COMMERCIAL_PLAYBOOK,
-  playbookCounterpartyValue,
-  playbookStandardValue,
+  SectorPresetPicker,
+  useSectorPreset,
+} from '@/registry/examples/sector-preset-picker';
+import {
+  PLAYBOOK_SECTOR_PRESETS,
+  type PlaybookSectorPreset,
 } from '@/registry/examples/values/playbook-value';
-
-type Preset = 'baseline' | 'counterparty';
-
-const PRESETS: Record<Preset, { label: string; value: Value }> = {
-  baseline: { label: 'Firm Baseline', value: playbookStandardValue },
-  counterparty: {
-    label: 'Counterparty Redline',
-    value: playbookCounterpartyValue,
-  },
-};
-
-const PRESET_ORDER: readonly Preset[] = ['counterparty', 'baseline'];
 
 const demoUsers = {
   reviewer: { id: 'reviewer', name: 'Firm Reviewer' },
@@ -80,12 +69,12 @@ function PlaybookWorkbench({
   onPresetChange,
   preset,
 }: {
-  onPresetChange: (preset: Preset) => void;
-  preset: Preset;
+  onPresetChange: (id: PlaybookSectorPreset['id']) => void;
+  preset: PlaybookSectorPreset;
 }) {
   const [panelOpen, setPanelOpen] = React.useState(true);
   const editor = useCreateEditor({
-    initialValue: structuredClone(PRESETS[preset].value),
+    initialValue: structuredClone(preset.value),
     plugins: [
       ...BasicNodesKit,
       ...TableKit,
@@ -103,23 +92,15 @@ function PlaybookWorkbench({
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 @5xl:flex-row">
           <EditorFrame className="min-w-0 flex-1 rounded-lg border border-border">
             <Toolbar className="flex-wrap gap-1 border-b px-2 py-1">
-              {PRESET_ORDER.map((key) => (
-                <Button
-                  key={key}
-                  aria-pressed={key === preset}
-                  className="h-7 px-2 text-xs"
-                  size="sm"
-                  type="button"
-                  variant={key === preset ? 'secondary' : 'ghost'}
-                  onClick={() => onPresetChange(key)}
-                >
-                  {PRESETS[key].label}
-                </Button>
-              ))}
+              <SectorPresetPicker
+                options={PLAYBOOK_SECTOR_PRESETS}
+                value={preset.id}
+                onValueChange={onPresetChange}
+              />
               <div className="ms-auto flex items-center gap-1">
                 <LockToggle />
                 <PlaybookToolbarButton
-                  playbook={SAAS_COMMERCIAL_PLAYBOOK}
+                  playbook={preset.playbook}
                   pressed={panelOpen}
                   onClick={() => setPanelOpen((open) => !open)}
                 />
@@ -134,7 +115,7 @@ function PlaybookWorkbench({
           {panelOpen && (
             <PlaybookPanel
               className="w-full shrink-0 @5xl:w-72"
-              playbook={SAAS_COMMERCIAL_PLAYBOOK}
+              playbook={preset.playbook}
             />
           )}
         </div>
@@ -144,14 +125,20 @@ function PlaybookWorkbench({
 }
 
 export default function PlaybookDemo() {
-  const [preset, setPreset] = React.useState<Preset>('counterparty');
+  const [presetId, setPresetId] = useSectorPreset(
+    PLAYBOOK_SECTOR_PRESETS,
+    'legal-msa'
+  );
+  const preset =
+    PLAYBOOK_SECTOR_PRESETS.find((item) => item.id === presetId) ??
+    PLAYBOOK_SECTOR_PRESETS[0];
 
   return (
     <UserDirectoryProvider initialUsers={demoUsers}>
       <PlaybookWorkbench
-        key={preset}
+        key={preset.id}
         preset={preset}
-        onPresetChange={setPreset}
+        onPresetChange={setPresetId}
       />
     </UserDirectoryProvider>
   );

@@ -1,7 +1,6 @@
 'use client';
 
 import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
-import type { Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,268 +20,23 @@ import {
 } from '@/registry/components/editor/records';
 import { parseFrontmatterRecord } from '@/registry/components/editor/records-engine';
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
+import {
+  SectorPresetPicker,
+  useSectorPreset,
+} from '@/registry/examples/sector-preset-picker';
+import {
+  RECORDS_SECTOR_PRESETS,
+  type RecordsSectorPreset,
+} from '@/registry/examples/values/records-presets';
 
-type WorkspaceNote = Readonly<{
-  label: string;
-  markdown: string;
-  path: string;
-}>;
-
-const INITIAL_WORKSPACE_NOTES: readonly WorkspaceNote[] = [
-  {
-    label: 'Acme Renewal',
-    markdown: [
-      '---',
-      'title: Acme Enterprise Renewal',
-      'owner: Ada',
-      'status: Won',
-      'seats: 25',
-      'unit_price: 149.00',
-      'tags: [enterprise, q4]',
-      '---',
-      'Annual renewal signed with self-hosted Cloudflare sync.',
-    ].join('\n'),
-    path: 'deals/acme-renewal.md',
-  },
-  {
-    label: 'Northstar CPQ',
-    markdown: [
-      '---',
-      'title: Northstar Legal CPQ',
-      'owner: Grace',
-      'status: Proposal',
-      'seats: 12',
-      'unit_price: 499.00',
-      'tags: [legal, business]',
-      '---',
-      'Requires field-level ACLs and verified contract totals.',
-    ].join('\n'),
-    path: 'deals/northstar-cpq.md',
-  },
-  {
-    label: 'Studio Kite',
-    markdown: [
-      '---',
-      'title: Studio Kite Workspace',
-      'owner: Lin',
-      'status: Discovery',
-      'seats: 6',
-      'unit_price: 149.00',
-      'tags: [pro, design]',
-      '---',
-      'Evaluating frontmatter query views for client workspaces.',
-    ].join('\n'),
-    path: 'deals/studio-kite.md',
-  },
-];
-
-const INITIAL_BASE_QUERY = [
-  'filters:',
-  '  and:',
-  '    - file.inFolder("deals")',
-  '    - seats >= 5',
-  'formulas:',
-  '  arr: "seats * unit_price"',
-  "  formatted_arr: \"if(seats, '$' + (seats * unit_price).toFixed(2), '$0.00')\"",
-  'properties:',
-  '  title:',
-  '    displayName: Deal',
-  '  owner:',
-  '    displayName: Owner',
-  '  status:',
-  '    displayName: Stage',
-  '  seats:',
-  '    displayName: Seats',
-  '  file.name:',
-  '    displayName: Deal Note',
-  '  formula.arr:',
-  '    displayName: Monthly Value ($)',
-  '  formula.formatted_arr:',
-  '    displayName: Monthly Value',
-  'views:',
-  '  - type: table',
-  '    name: Pipeline Table',
-  '    order: [title, owner, status, seats, formula.arr]',
-  '    sort:',
-  '      - property: formula.arr',
-  '        direction: DESC',
-  '    summaries:',
-  '      seats: Sum',
-  '      formula.arr: Sum',
-  '  - type: board',
-  '    name: Stage Board',
-  '    order: [title, owner, seats, formula.formatted_arr]',
-  '    groupBy:',
-  '      property: status',
-  '      direction: ASC',
-  '  - type: cards',
-  '    name: Deal Cards',
-  '    order: [title, owner, status, seats, formula.formatted_arr]',
-].join('\n');
-
-const INITIAL_DOCUMENT: Value = [
-  {
-    children: [{ text: 'Q4 Deal Ledger' }],
-    level: 2,
-    type: 'heading',
-  },
-  {
-    children: [
-      {
-        text: 'Edit any quantity or unit price below to recalculate row subtotals and deal totals live.',
-      },
-    ],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      {
-        children: [
-          {
-            children: [
-              { children: [{ text: 'Line Item' }], type: 'paragraph' },
-            ],
-            header: true,
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: 'Qty' }], type: 'paragraph' }],
-            header: true,
-            type: 'tableCell',
-          },
-          {
-            children: [
-              { children: [{ text: 'Unit Price' }], type: 'paragraph' },
-            ],
-            header: true,
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: 'Subtotal' }], type: 'paragraph' }],
-            header: true,
-            type: 'tableCell',
-          },
-        ],
-        type: 'tableRow',
-      },
-      {
-        children: [
-          {
-            children: [
-              { children: [{ text: 'Plate Pro Seats' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '3' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '149.00' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [
-              { children: [{ text: '=qty * unit_price' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-        ],
-        type: 'tableRow',
-      },
-      {
-        children: [
-          {
-            children: [
-              {
-                children: [{ text: 'Priority Support SLA' }],
-                type: 'paragraph',
-              },
-            ],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '1' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '99.50' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [
-              { children: [{ text: '=qty * unit_price' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-        ],
-        type: 'tableRow',
-      },
-      {
-        children: [
-          {
-            children: [
-              { children: [{ text: 'Launch Discount' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '1' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '-50.00' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [
-              { children: [{ text: '=qty * unit_price' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-        ],
-        type: 'tableRow',
-      },
-      {
-        children: [
-          {
-            children: [
-              { children: [{ text: 'Ledger Total' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [{ children: [{ text: '' }], type: 'paragraph' }],
-            type: 'tableCell',
-          },
-          {
-            children: [
-              { children: [{ text: '=SUM(subtotal)' }], type: 'paragraph' },
-            ],
-            type: 'tableCell',
-          },
-        ],
-        type: 'tableRow',
-      },
-    ],
-    type: 'table',
-  },
-  {
-    children: [{ text: 'Active Pipeline' }],
-    level: 3,
-    type: 'heading',
-  },
-  createRecordsQueryNode(INITIAL_BASE_QUERY),
-];
-
-export default function RecordsDemo() {
-  const [notes, setNotes] = React.useState<readonly WorkspaceNote[]>(
-    INITIAL_WORKSPACE_NOTES
-  );
+function RecordsWorkbench({
+  onPresetChange,
+  preset,
+}: {
+  onPresetChange: (id: RecordsSectorPreset['id']) => void;
+  preset: RecordsSectorPreset;
+}) {
+  const [notes, setNotes] = React.useState(preset.notes);
   const [selectedNoteIdx, setSelectedNoteIdx] = React.useState(0);
   const [showSourceNotes, setShowSourceNotes] = React.useState(false);
 
@@ -299,7 +53,7 @@ export default function RecordsDemo() {
   );
 
   const editor = useCreateEditor({
-    initialValue: INITIAL_DOCUMENT,
+    initialValue: [...preset.document, createRecordsQueryNode(preset.query)],
     plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
@@ -312,8 +66,7 @@ export default function RecordsDemo() {
     editor.plugin(RecordsQueryPlugin).store.set({ records });
   }, [editor, records]);
 
-  const activeNote =
-    notes[selectedNoteIdx] ?? notes[0] ?? INITIAL_WORKSPACE_NOTES[0];
+  const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];
 
   const updateActiveNote = (nextMarkdown: string) => {
     setNotes((prev) =>
@@ -328,11 +81,13 @@ export default function RecordsDemo() {
       <div className="mx-auto w-full max-w-6xl p-4">
         <div className="overflow-hidden rounded-lg border border-border bg-background">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-foreground">
-                Q4 Deal Pipeline
-              </span>
-              <span className="text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2">
+              <SectorPresetPicker
+                options={RECORDS_SECTOR_PRESETS}
+                value={preset.id}
+                onValueChange={onPresetChange}
+              />
+              <span className="hidden text-muted-foreground sm:inline">
                 {notes.length} linked notes
               </span>
             </div>
@@ -386,7 +141,7 @@ export default function RecordsDemo() {
                       size="sm"
                       type="button"
                       variant="ghost"
-                      onClick={() => setNotes(INITIAL_WORKSPACE_NOTES)}
+                      onClick={() => setNotes(preset.notes)}
                     >
                       <RotateCcwIcon className="size-3.5" />
                       Reset
@@ -433,5 +188,23 @@ export default function RecordsDemo() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RecordsDemo() {
+  const [presetId, setPresetId] = useSectorPreset(
+    RECORDS_SECTOR_PRESETS,
+    'finance-expenses'
+  );
+  const preset =
+    RECORDS_SECTOR_PRESETS.find((item) => item.id === presetId) ??
+    RECORDS_SECTOR_PRESETS[0];
+
+  return (
+    <RecordsWorkbench
+      key={preset.id}
+      preset={preset}
+      onPresetChange={setPresetId}
+    />
   );
 }

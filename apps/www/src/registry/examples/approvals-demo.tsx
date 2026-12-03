@@ -2,12 +2,11 @@
 
 import { cn } from 'cn';
 import { SparklesIcon } from 'lucide-react';
-import type { InitialValue, Value } from 'platejs';
+import type { InitialValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
-  type ApprovalActorIdentity,
   ApprovalGovernancePanel,
   type ApprovalGovernanceState,
 } from '@/registry/components/editor/approval-panel';
@@ -21,99 +20,35 @@ import { ListKit } from '@/registry/components/editor/list';
 import { LockKit } from '@/registry/components/editor/lock';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TocKit } from '@/registry/components/editor/toc';
+import {
+  SectorPresetPicker,
+  useSectorPreset,
+} from '@/registry/examples/sector-preset-picker';
+import {
+  APPROVALS_SECTOR_PRESETS,
+  type ApprovalsSectorPreset,
+} from '@/registry/examples/values/approvals-presets';
 
-const DEMO_CODEOWNERS = '#sec-security @security-lead';
-
-const DEMO_ROLES: ReadonlyArray<ApprovalActorIdentity & { role: string }> = [
-  {
-    actor: 'alice',
-    principals: ['@author'],
-    printedName: 'Alice Rivera',
-    role: 'Author',
-  },
-  {
-    actor: 'maya',
-    principals: ['@security-lead'],
-    printedName: 'Maya Chen',
-    role: 'Security Lead',
-  },
-  {
-    actor: 'agent',
-    isAgent: true,
-    principals: ['@agent'],
-    printedName: 'Coding Agent',
-    role: 'Agent',
-  },
-];
-
-const INITIAL_VALUE: Value = [
-  {
-    children: [{ text: 'Payment webhook cutover' }],
-    id: 'sec-title',
-    level: 1,
-    type: 'heading',
-  },
-  {
-    children: [
-      {
-        text: 'Security signs off before the coding agent ships this plan. A signed section locks, and any later edit asks for a fresh sign-off.',
-      },
-    ],
-    id: 'p-intro',
-    type: 'paragraph',
-  },
-  {
-    children: [{ text: 'Security' }],
-    id: 'sec-security',
-    level: 2,
-    type: 'heading',
-  },
-  {
-    children: [
-      {
-        text: 'Verify every webhook signature before processing it, and reject any event older than five minutes.',
-      },
-    ],
-    id: 'p-sec-1',
-    type: 'paragraph',
-  },
-  {
-    children: [{ text: 'Rollout' }],
-    id: 'sec-rollout',
-    level: 2,
-    type: 'heading',
-  },
-  {
-    children: [
-      {
-        text: 'Rotate both signing keys two days before the cutover, then switch traffic region by region.',
-      },
-    ],
-    id: 'p-roll-1',
-    type: 'paragraph',
-  },
-];
-
-const INITIAL_STATE: ApprovalGovernanceState = {
-  approvals: [],
-  dismissedApprovalIds: [],
-  readConfirmations: [],
-  sectionEditors: { 'sec-security': ['alice'] },
-  verifications: [],
-};
-
-export default function ApprovalsDemo() {
-  const [actorId, setActorId] = React.useState('agent');
+function ApprovalsWorkbench({
+  onPresetChange,
+  preset,
+}: {
+  onPresetChange: (id: ApprovalsSectorPreset['id']) => void;
+  preset: ApprovalsSectorPreset;
+}) {
+  const [actorId, setActorId] = React.useState(preset.initialActor);
   const [handoff, setHandoff] = React.useState<'blocked' | 'cleared' | null>(
     null
   );
-  const [state, setState] =
-    React.useState<ApprovalGovernanceState>(INITIAL_STATE);
-  const [startValue, setStartValue] =
-    React.useState<InitialValue>(INITIAL_VALUE);
+  const [state, setState] = React.useState<ApprovalGovernanceState>(
+    preset.initialState
+  );
+  const [startValue, setStartValue] = React.useState<InitialValue>(
+    preset.value
+  );
 
   const activeActor =
-    DEMO_ROLES.find((role) => role.actor === actorId) ?? DEMO_ROLES[0];
+    preset.actors.find((role) => role.actor === actorId) ?? preset.actors[0];
 
   const editor = useCreateEditor({
     initialValue: startValue,
@@ -130,13 +65,13 @@ export default function ApprovalsDemo() {
   return (
     <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
       <div className="flex flex-col gap-3 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div
             aria-label="View as"
             className="flex items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
             role="radiogroup"
           >
-            {DEMO_ROLES.map((role) => {
+            {preset.actors.map((role) => {
               const selected = role.actor === actorId;
 
               return (
@@ -183,10 +118,16 @@ export default function ApprovalsDemo() {
             })}
           </div>
 
+          <SectorPresetPicker
+            options={APPROVALS_SECTOR_PRESETS}
+            value={preset.id}
+            onValueChange={onPresetChange}
+          />
+
           {handoff ? (
             <span
               className={cn(
-                'rounded-full px-2.5 py-1 text-xs font-medium',
+                'ms-auto rounded-full px-2.5 py-1 text-xs font-medium',
                 handoff === 'cleared'
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -195,9 +136,7 @@ export default function ApprovalsDemo() {
               data-state={handoff}
               role="status"
             >
-              {handoff === 'cleared'
-                ? 'Agent is building the signed plan'
-                : 'Agent is waiting for Security sign-off'}
+              {preset.handoff[handoff]}
             </span>
           ) : null}
         </div>
@@ -216,11 +155,29 @@ export default function ApprovalsDemo() {
               setHandoff(report.specGate.ready ? 'cleared' : 'blocked');
             }}
             onStateChange={setState}
-            rules={DEMO_CODEOWNERS}
+            rules={preset.rules}
             state={state}
           />
         </div>
       </div>
     </EditorRoot>
+  );
+}
+
+export default function ApprovalsDemo() {
+  const [presetId, setPresetId] = useSectorPreset(
+    APPROVALS_SECTOR_PRESETS,
+    'eng-rfc'
+  );
+  const preset =
+    APPROVALS_SECTOR_PRESETS.find((item) => item.id === presetId) ??
+    APPROVALS_SECTOR_PRESETS[0];
+
+  return (
+    <ApprovalsWorkbench
+      key={preset.id}
+      preset={preset}
+      onPresetChange={setPresetId}
+    />
   );
 }

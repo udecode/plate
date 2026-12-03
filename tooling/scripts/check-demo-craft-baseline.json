@@ -1,7 +1,6 @@
 {
   "demo-harness-control": {},
   "demo-size": {
-    "apps/www/src/registry/examples/citations-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/collaboration-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/context-chips-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/cursor-chat-demo.tsx": ["loc>300"],
@@ -13,9 +12,7 @@
     "apps/www/src/registry/examples/pagination-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/pengpt-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/procedure-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/records-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"]
+    "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"]
   },
   "demo-synthetic-copy": {},
   "demo-visible-json": {

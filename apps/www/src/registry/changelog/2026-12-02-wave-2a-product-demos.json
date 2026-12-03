@@ -28,7 +28,11 @@
     },
     {
       "name": "approvals-demo",
-      "files": ["apps/www/src/registry/examples/approvals-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/approvals-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/approvals-presets.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

@@ -1,5 +1,5 @@
 {
-  "generation": "ffa79d733b43676950c94c3e5e993852ed4a59e420f88d4a3556c86fb50e3795",
+  "generation": "d71312ec8d396992e9e094ec8f2169496ecbca6c46b9601353d0bc4f1abe3b36",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7188,6 +7188,14 @@
             {
               "path": "examples/records-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/records-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -7201,6 +7209,7 @@
           "title": "Records & Calculated Ledger",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -7222,6 +7231,10 @@
               "type": "registry:example"
             },
             {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
               "path": "examples/values/playbook-value.ts",
               "type": "registry:example"
             }
@@ -7237,6 +7250,7 @@
           "title": "Clause Playbook Review",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -7251,8 +7265,7 @@
             "@plate/suggestion-review-bar",
             "@plate/table",
             "@plate/toolbar",
-            "@plate/user-directory",
-            "button"
+            "@plate/user-directory"
           ]
         },
         {
@@ -7856,6 +7869,14 @@
           "files": [
             {
               "path": "examples/approvals-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/approvals-presets.ts",
               "type": "registry:example"
             }
           ],
@@ -9047,6 +9068,14 @@
             {
               "path": "examples/template-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/template-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -9062,6 +9091,7 @@
           "title": "Locked Templates & Intake",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -9184,6 +9214,14 @@
             {
               "path": "examples/citations-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/citations-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -9199,6 +9237,7 @@
           "title": "Citations & Sidenotes",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -17859,6 +17898,14 @@
             {
               "path": "examples/records-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/records-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -17872,6 +17919,7 @@
           "title": "Records & Calculated Ledger",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -17893,6 +17941,10 @@
               "type": "registry:example"
             },
             {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
               "path": "examples/values/playbook-value.ts",
               "type": "registry:example"
             }
@@ -17908,6 +17960,7 @@
           "title": "Clause Playbook Review",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -17922,8 +17975,7 @@
             "@plate/suggestion-review-bar",
             "@plate/table",
             "@plate/toolbar",
-            "@plate/user-directory",
-            "button"
+            "@plate/user-directory"
           ]
         },
         {
@@ -18527,6 +18579,14 @@
           "files": [
             {
               "path": "examples/approvals-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/approvals-presets.ts",
               "type": "registry:example"
             }
           ],
@@ -19718,6 +19778,14 @@
             {
               "path": "examples/template-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/template-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -19733,6 +19801,7 @@
           "title": "Locked Templates & Intake",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -19855,6 +19924,14 @@
             {
               "path": "examples/citations-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/sector-preset-picker.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/citations-presets.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -19870,6 +19947,7 @@
           "title": "Citations & Sidenotes",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"

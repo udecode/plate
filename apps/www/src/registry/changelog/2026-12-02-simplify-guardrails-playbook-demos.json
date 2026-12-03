@@ -52,6 +52,7 @@
       "name": "playbook-demo",
       "files": [
         "apps/www/src/registry/examples/playbook-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
         "apps/www/src/registry/examples/values/playbook-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],

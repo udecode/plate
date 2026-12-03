@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-multi-sector-demo-presets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-multi-sector-demo-presets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add 1-click multi-sector scenario presets to flagship workflow demos",
+  "targets": [
+    {
+      "name": "playbook-demo",
+      "files": [
+        "apps/www/src/registry/examples/playbook-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/playbook-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": [
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/template-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citations-demo",
+      "files": [
+        "apps/www/src/registry/examples/citations-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/citations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "approvals-demo",
+      "files": [
+        "apps/www/src/registry/examples/approvals-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/approvals-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-playbook-1-click-multi-sector-ba3ae1e8",
+      "kind": "behavior",
+      "summary": "Add a sector preset switcher to each demo's toolbar. Playbook review adds a SaaS DPA, templates add a clinical SOAP note and a residential lease, records add a hiring pipeline, citations add an academic paper, and approvals add an education rubric. Block pages keep the chosen preset in `?preset=`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "playbook-demo",
+        "template-demo",
+        "records-demo",
+        "citations-demo",
+        "approvals-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-multi-sector-demo-presets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -38,6 +38,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-multi-sector-demo-presets",
+      "href": "/registry/changelog/2026-12-03-multi-sector-demo-presets.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add 1-click multi-sector scenario presets to flagship workflow demos",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "playbook-demo",
+        "template-demo",
+        "records-demo",
+        "citations-demo",
+        "approvals-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-mobile-webview-bridge-demo",
       "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
       "status": "draft",

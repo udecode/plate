@@ -30,7 +30,11 @@
     },
     {
       "name": "template-demo",
-      "files": ["apps/www/src/registry/examples/template-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/template-presets.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
@@ -58,7 +62,11 @@
     },
     {
       "name": "records-demo",
-      "files": ["apps/www/src/registry/examples/records-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

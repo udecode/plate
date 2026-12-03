@@ -7095,6 +7095,7 @@
       "title": "Records & Calculated Ledger",
       "description": "Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
@@ -7109,6 +7110,14 @@
       "files": [
         {
           "path": "src/registry/examples/records-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/sector-preset-picker.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/records-presets.ts",
           "type": "registry:example"
         }
       ],
@@ -7126,6 +7135,7 @@
       "title": "Clause Playbook Review",
       "description": "Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
@@ -7139,12 +7149,15 @@
         "https://platejs.org/r/suggestion-review-bar.json",
         "https://platejs.org/r/table.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/user-directory.json",
-        "button"
+        "https://platejs.org/r/user-directory.json"
       ],
       "files": [
         {
           "path": "src/registry/examples/playbook-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/sector-preset-picker.tsx",
           "type": "registry:example"
         },
         {

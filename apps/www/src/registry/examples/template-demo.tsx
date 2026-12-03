@@ -1,6 +1,5 @@
 'use client';
 
-import type { EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -17,252 +16,16 @@ import {
   TemplateMailMergePanel,
   TemplateToolbarButton,
 } from '@/registry/components/editor/template';
-import type {
-  TemplateDocumentInput,
-  TemplateMergeRow,
-} from '@/registry/components/editor/template-compiler';
+import type { TemplateDocumentInput } from '@/registry/components/editor/template-compiler';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-
-const INITIAL_MSA_TEMPLATE: EditorDocumentValue = {
-  children: [
-    {
-      children: [{ text: 'Master Service Agreement: {{company_name}}' }],
-      id: 'msa-title',
-      level: 1,
-      type: 'heading',
-    },
-    {
-      children: [
-        { text: 'Prepared for ' },
-        {
-          children: [{ text: '' }],
-          fieldId: 'f-company',
-          kind: 'text',
-          label: 'Company Name',
-          name: 'company_name',
-          required: true,
-          role: 'app',
-          type: 'field',
-        },
-        { text: ' · Effective Date: {{effective_date}} · Governing Region: ' },
-        { bold: true, text: '{{jurisdiction}}' },
-      ],
-      id: 'msa-header',
-      locked: true,
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          children: [{ text: 'EU Customers: GDPR Data Processing Addendum' }],
-          id: 'msa-gdpr-summary',
-          type: 'summary',
-        },
-        {
-          children: [
-            {
-              text: 'Processor handles personal data exclusively under GDPR Article 28 Standard Contractual Clauses for {{company_name}}.',
-            },
-          ],
-          id: 'msa-gdpr-body',
-          type: 'paragraph',
-        },
-      ],
-      id: 'msa-gdpr-clause',
-      locked: true,
-      templateRule: {
-        if: { op: 'equals', value: 'EU', var: 'jurisdiction' },
-      },
-      type: 'details',
-    },
-    {
-      children: [
-        {
-          children: [
-            {
-              text: 'Standard Terms: This Agreement is governed by the laws of the State of Delaware without regard to conflict-of-laws rules.',
-            },
-          ],
-          id: 'msa-us-body',
-          type: 'paragraph',
-        },
-      ],
-      id: 'msa-us-clause',
-      locked: true,
-      templateRule: {
-        else: true,
-      },
-      type: 'blockquote',
-    },
-    {
-      children: [{ text: 'Order Schedule' }],
-      id: 'msa-pricing-h2',
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        {
-          children: [
-            {
-              children: [
-                { children: [{ text: 'Deliverable' }], type: 'paragraph' },
-              ],
-              header: true,
-              type: 'tableCell',
-            },
-            {
-              children: [
-                { children: [{ text: 'Annual Fee' }], type: 'paragraph' },
-              ],
-              header: true,
-              type: 'tableCell',
-            },
-            {
-              children: [{ children: [{ text: 'Seats' }], type: 'paragraph' }],
-              header: true,
-              type: 'tableCell',
-            },
-          ],
-          id: 'msa-tbl-head',
-          type: 'tableRow',
-        },
-        {
-          children: [
-            {
-              children: [
-                {
-                  children: [{ text: '{{item.description}}' }],
-                  id: 'msa-row-desc',
-                  type: 'paragraph',
-                },
-              ],
-              id: 'msa-td-desc',
-              type: 'tableCell',
-            },
-            {
-              children: [
-                {
-                  children: [{ text: '{{item.price}}' }],
-                  id: 'msa-row-price',
-                  type: 'paragraph',
-                },
-              ],
-              id: 'msa-td-price',
-              type: 'tableCell',
-            },
-            {
-              children: [
-                {
-                  children: [
-                    { text: '' },
-                    {
-                      children: [{ text: '' }],
-                      fieldId: 'f-seats',
-                      kind: 'number',
-                      label: 'Approved Seats',
-                      name: 'seats',
-                      required: true,
-                      role: 'client',
-                      type: 'field',
-                    },
-                    { text: '' },
-                  ],
-                  id: 'msa-row-seats',
-                  type: 'paragraph',
-                },
-              ],
-              id: 'msa-td-seats',
-              type: 'tableCell',
-            },
-          ],
-          id: 'msa-tbl-repeat-row',
-          templateRule: { as: 'item', repeat: 'line_items' },
-          type: 'tableRow',
-        },
-      ],
-      id: 'msa-pricing-table',
-      type: 'table',
-    },
-    {
-      children: [
-        { text: 'Vendor Signer: ' },
-        {
-          children: [{ text: '' }],
-          fieldId: 'f-vendor-sig',
-          kind: 'signature',
-          label: 'Vendor Signer',
-          name: 'vendor_signature',
-          required: true,
-          role: 'vendor',
-          type: 'field',
-        },
-        { text: '   Client Signer: ' },
-        {
-          children: [{ text: '' }],
-          fieldId: 'f-client-sig',
-          kind: 'signature',
-          label: 'Client Signer',
-          name: 'client_signature',
-          required: true,
-          role: 'client',
-          type: 'field',
-        },
-      ],
-      id: 'msa-signatures',
-      locked: true,
-      type: 'paragraph',
-    },
-  ],
-};
-
-const INITIAL_INTAKE_DATA: Readonly<Record<string, unknown>> = {
-  company_name: 'Acme GmbH',
-  effective_date: '2026-12-15',
-  jurisdiction: 'EU',
-  line_items: [
-    { description: 'Plate Business Security Kernel', price: '$4,990/yr' },
-    { description: 'plate verify CI Suite', price: 'Included' },
-  ],
-};
-
-const SAMPLE_MERGE_ROWS: readonly TemplateMergeRow[] = [
-  {
-    data: {
-      company_name: 'Acme GmbH',
-      effective_date: '2026-12-15',
-      jurisdiction: 'EU',
-      line_items: [
-        { description: 'Plate Business Security Kernel', price: '$4,990/yr' },
-      ],
-    },
-    recipientId: 'Acme GmbH',
-  },
-  {
-    data: {
-      company_name: 'Northwind Labs Inc.',
-      effective_date: '2026-12-20',
-      jurisdiction: 'US',
-      line_items: [
-        { description: 'Plate Pro Blueprints', price: '$1,490/yr' },
-        { description: 'Cloudflare Worker Deploy Pack', price: 'Included' },
-      ],
-    },
-    recipientId: 'Northwind Labs',
-  },
-  {
-    data: {
-      company_name: 'Kestrel Systems GmbH',
-      effective_date: '2027-01-05',
-      jurisdiction: 'EU',
-      line_items: [
-        { description: 'Plate Enterprise Suite', price: '$6,400/yr' },
-        { description: 'Dedicated Support SLA', price: '$1,200/yr' },
-      ],
-    },
-    recipientId: 'Kestrel Systems',
-  },
-];
+import {
+  SectorPresetPicker,
+  useSectorPreset,
+} from '@/registry/examples/sector-preset-picker';
+import {
+  TEMPLATE_SECTOR_PRESETS,
+  type TemplateSectorPreset,
+} from '@/registry/examples/values/template-presets';
 
 type DemoTab = 'author' | 'intake' | 'merge';
 
@@ -274,10 +37,14 @@ const DEMO_TABS: ReadonlyArray<{ id: DemoTab; label: string }> = [
 
 function TemplateDemoTabs({
   activeTab,
+  onPresetChange,
   onTabChange,
+  preset,
 }: {
   activeTab: DemoTab;
+  onPresetChange: (id: TemplateSectorPreset['id']) => void;
   onTabChange: (tab: DemoTab) => void;
+  preset: TemplateSectorPreset;
 }) {
   const liveTemplate = useEditorSelector(
     (editor) => editor.read.value() as TemplateDocumentInput,
@@ -311,6 +78,12 @@ function TemplateDemoTabs({
           ))}
         </div>
 
+        <SectorPresetPicker
+          options={TEMPLATE_SECTOR_PRESETS}
+          value={preset.id}
+          onValueChange={onPresetChange}
+        />
+
         {activeTab === 'author' && (
           <div className="ms-auto flex items-center gap-1">
             <TemplateToolbarButton />
@@ -328,7 +101,7 @@ function TemplateDemoTabs({
       {activeTab === 'intake' && (
         <div className="p-4">
           <TemplateIntakeView
-            initialData={INITIAL_INTAKE_DATA}
+            initialData={preset.intakeData}
             template={liveTemplate}
           />
         </div>
@@ -337,7 +110,7 @@ function TemplateDemoTabs({
       {activeTab === 'merge' && (
         <div className="p-4">
           <TemplateMailMergePanel
-            initialRows={SAMPLE_MERGE_ROWS}
+            initialRows={preset.mergeRows}
             template={liveTemplate}
           />
         </div>
@@ -346,18 +119,41 @@ function TemplateDemoTabs({
   );
 }
 
-export default function TemplateDemo() {
-  const [activeTab, setActiveTab] = React.useState<DemoTab>('author');
+function TemplateWorkbench({
+  preset,
+  ...tabs
+}: React.ComponentProps<typeof TemplateDemoTabs>) {
   const editor = useCreateEditor({
-    initialValue: INITIAL_MSA_TEMPLATE,
+    initialValue: preset.template,
     plugins: TemplateKit,
   });
 
   return (
+    <EditorRoot editor={editor}>
+      <TemplateDemoTabs preset={preset} {...tabs} />
+    </EditorRoot>
+  );
+}
+
+export default function TemplateDemo() {
+  const [activeTab, setActiveTab] = React.useState<DemoTab>('author');
+  const [presetId, setPresetId] = useSectorPreset(
+    TEMPLATE_SECTOR_PRESETS,
+    'sales-proposal'
+  );
+  const preset =
+    TEMPLATE_SECTOR_PRESETS.find((item) => item.id === presetId) ??
+    TEMPLATE_SECTOR_PRESETS[0];
+
+  return (
     <div className="mx-auto max-w-6xl p-4">
-      <EditorRoot editor={editor}>
-        <TemplateDemoTabs activeTab={activeTab} onTabChange={setActiveTab} />
-      </EditorRoot>
+      <TemplateWorkbench
+        key={preset.id}
+        activeTab={activeTab}
+        preset={preset}
+        onPresetChange={setPresetId}
+        onTabChange={setActiveTab}
+      />
     </div>
   );
 }

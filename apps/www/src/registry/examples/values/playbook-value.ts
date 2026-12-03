@@ -196,7 +196,8 @@ function clauseContainer(
   clauseId: string,
   occurrenceId: string,
   heading: string,
-  body: string
+  body: string,
+  version = PLAYBOOK_VERSION
 ) {
   return {
     children: [
@@ -205,7 +206,7 @@ function clauseContainer(
     ],
     clauseId,
     clauseOccurrenceId: occurrenceId,
-    clauseVersion: PLAYBOOK_VERSION,
+    clauseVersion: version,
     type: 'clause',
   };
 }
@@ -274,4 +275,238 @@ export const playbookStandardValue: Value = [
     '4. Data Protection',
     DPA_PREFERRED
   ),
+];
+
+const DPA_VERSION = '1.3.0';
+
+const SUBPROCESSOR_BODY_BEFORE = 'Processor shall give Controller at least ';
+const SUBPROCESSOR_BODY_AFTER =
+  ' days’ prior written notice of any new or replacement Sub-processor, during which Controller may object on reasonable data-protection grounds.';
+
+const TRANSFERS_PREFERRED =
+  'Processor shall not transfer Personal Data outside the EEA except under the EU Standard Contractual Clauses (Module 2) supported by a documented transfer impact assessment.';
+
+const BREACH_PREFERRED =
+  'Processor shall notify Controller without undue delay and in any event within seventy-two (72) hours after becoming aware of a Personal Data Breach.';
+
+const DELETION_PREFERRED =
+  'Within thirty (30) days after termination, Processor shall delete or return all Personal Data and certify the deletion in writing, unless Union or Member State law requires retention.';
+
+function noticeDaysField(fieldId: string, value: number) {
+  return {
+    children: [{ text: '' }],
+    fieldId,
+    kind: 'number',
+    label: 'Notice Days',
+    name: 'subprocessorNoticeDays',
+    role: 'counterparty',
+    type: 'field',
+    value,
+  };
+}
+
+export const SAAS_DPA_PLAYBOOK: ClausePlaybook = {
+  clauses: [
+    {
+      aliases: ['Sub-processors', 'Subprocessor Changes'],
+      clauseId: 'subprocessor-notice',
+      escalationRole: 'Privacy Counsel',
+      fallbacks: [
+        {
+          approvalRole: 'Privacy Counsel',
+          id: 'pos-sub-102',
+          label: 'Fifteen-day notice',
+          rationale:
+            'Acceptable when the vendor publishes a subscribable sub-processor list.',
+          text: 'Processor shall give Controller at least fifteen (15) days’ prior written notice of any new or replacement Sub-processor, during which Controller may object on reasonable data-protection grounds.',
+        },
+      ],
+      lockMode: 'locked',
+      preferred: {
+        blocks: [
+          {
+            children: [{ text: '1. Sub-processor Notice' }],
+            level: 3,
+            type: 'heading',
+          },
+          {
+            children: [
+              { text: SUBPROCESSOR_BODY_BEFORE },
+              noticeDaysField('tpl-notice-days', 30),
+              { text: SUBPROCESSOR_BODY_AFTER },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        id: 'pos-sub-101',
+        label: 'Notice with right to object',
+        rationale:
+          'Firm standard. Counterparty may only set the notice period.',
+      },
+      presence: 'required',
+      requiredTerms: ['prior written notice'],
+      title: 'Sub-processor Notice',
+    },
+    {
+      aliases: ['International Transfers', 'Standard Contractual Clauses'],
+      clauseId: 'cross-border-transfers',
+      escalationRole: 'Privacy Counsel',
+      fallbacks: [
+        {
+          approvalRole: 'Privacy Counsel',
+          id: 'pos-xfer-302',
+          label: 'Data Privacy Framework',
+          rationale:
+            'Allowed for U.S. recipients that hold an active certification.',
+          text: 'Processor may transfer Personal Data to the United States only to recipients certified under the EU-U.S. Data Privacy Framework, with the EU Standard Contractual Clauses as a backstop.',
+        },
+      ],
+      lockMode: 'unlocked',
+      preferred: {
+        id: 'pos-xfer-301',
+        label: 'SCCs with transfer assessment',
+        text: TRANSFERS_PREFERRED,
+      },
+      presence: 'required',
+      requiredTerms: ['Standard Contractual Clauses'],
+      title: 'Cross-Border Transfers',
+    },
+    {
+      aliases: ['Personal Data Breach', 'Security Incident Notice'],
+      clauseId: 'breach-notice',
+      escalationRole: 'Security & Privacy',
+      fallbacks: [
+        {
+          approvalRole: 'Chief Privacy Officer',
+          id: 'pos-breach-202',
+          label: 'Initial notice, then report',
+          rationale: 'Last resort for vendors with a staged incident process.',
+          text: 'Processor shall give Controller initial notice within seventy-two (72) hours after becoming aware of a Personal Data Breach and a full incident report within ten (10) days.',
+        },
+      ],
+      lockMode: 'propose-only',
+      preferred: {
+        id: 'pos-breach-201',
+        label: '72-hour notice',
+        text: BREACH_PREFERRED,
+      },
+      presence: 'required',
+      redFlagTerms: ['commercially reasonable time', 'without notice'],
+      requiredTerms: ['seventy-two'],
+      title: 'Security Breach Notice',
+    },
+    {
+      aliases: ['Return or Deletion of Data', 'Deletion on Termination'],
+      clauseId: 'data-deletion',
+      escalationRole: 'Privacy Counsel',
+      fallbacks: [
+        {
+          approvalRole: 'Privacy Counsel',
+          id: 'pos-del-402',
+          label: 'Ninety-day deletion',
+          rationale: 'Acceptable when backups rotate on a 90-day cycle.',
+          text: 'Within ninety (90) days after termination, Processor shall delete or return all Personal Data, including backup copies, and certify the deletion in writing.',
+        },
+      ],
+      lockMode: 'propose-only',
+      preferred: {
+        id: 'pos-del-401',
+        label: 'Thirty-day deletion',
+        text: DELETION_PREFERRED,
+      },
+      presence: 'required',
+      requiredTerms: ['delete'],
+      title: 'Data Deletion',
+    },
+  ],
+  description:
+    'Firm positions for GDPR data processing addenda, with approved fallbacks and red flags.',
+  id: 'saas-gdpr-dpa',
+  name: 'GDPR DPA Playbook',
+  version: DPA_VERSION,
+};
+
+/**
+ * Incoming vendor DPA: a locked sub-processor clause with a fillable notice
+ * period, a red-flag breach notice rewrite, a transfers section whose clause
+ * tags were stripped, and no deletion clause at all.
+ */
+export const playbookDpaValue: Value = [
+  {
+    children: [{ text: 'Data Processing Addendum' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'This Data Processing Addendum supplements the Master Subscription Agreement between Northwind Health LLC ("Controller") and Acme Cloud, Inc. ("Processor").',
+      },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        children: [{ text: '1. Sub-processor Notice' }],
+        level: 3,
+        type: 'heading',
+      },
+      {
+        children: [
+          { text: SUBPROCESSOR_BODY_BEFORE },
+          noticeDaysField('occ-sub-cp-notice-days', 30),
+          { text: SUBPROCESSOR_BODY_AFTER },
+        ],
+        type: 'paragraph',
+      },
+    ],
+    clauseId: 'subprocessor-notice',
+    clauseOccurrenceId: 'occ-sub-cp',
+    clauseVersion: DPA_VERSION,
+    locked: true,
+    type: 'clause',
+  },
+  {
+    children: [{ text: '2. Cross-Border Transfers' }],
+    level: 3,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Processor may transfer Personal Data to any country where it or its Sub-processors operate, relying on the EU Standard Contractual Clauses where required.',
+      },
+    ],
+    type: 'paragraph',
+  },
+  clauseContainer(
+    'breach-notice',
+    'occ-breach-cp',
+    '3. Security Breach Notice',
+    'Processor will notify Controller of a Personal Data Breach within a commercially reasonable time, and may change the Sub-processors handling incident response without notice.',
+    DPA_VERSION
+  ),
+];
+
+export type PlaybookSectorPreset = Readonly<{
+  id: 'legal-msa' | 'saas-dpa';
+  label: string;
+  playbook: ClausePlaybook;
+  value: Value;
+}>;
+
+export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [
+  {
+    id: 'legal-msa',
+    label: 'Legal MSA',
+    playbook: SAAS_COMMERCIAL_PLAYBOOK,
+    value: playbookCounterpartyValue,
+  },
+  {
+    id: 'saas-dpa',
+    label: 'SaaS DPA',
+    playbook: SAAS_DPA_PLAYBOOK,
+    value: playbookDpaValue,
+  },
 ];
