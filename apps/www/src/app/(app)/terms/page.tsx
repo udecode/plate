@@ -236,16 +236,10 @@ const SECTIONS = [
   },
   {
     body: (
-      <ul>
-        <li>
-          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>: legal,
-          support and privacy.
-        </li>
-        <li>
-          <a href="mailto:sales@platejs.org">sales@platejs.org</a>: Enterprise /
-          OEM and invoicing.
-        </li>
-      </ul>
+      <p>
+        For legal, support, privacy, Enterprise / OEM, or invoicing requests,
+        email <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
+      </p>
     ),
     id: 'contact',
     title: 'Contact',

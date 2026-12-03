@@ -189,10 +189,8 @@ const SECTIONS = [
           top.
         </p>
         <p>
-          For privacy requests, email{' '}
-          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>. For a
-          B2B DPA or procurement questions, email{' '}
-          <a href="mailto:sales@platejs.org">sales@platejs.org</a>.
+          For privacy requests, B2B DPAs, or procurement questions, email{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
         </p>
       </>
     ),

@@ -54,7 +54,7 @@ export type PricingFaqItem = {
 };
 
 export const PLATE_API_URL = 'https://api.platejs.org';
-export const PLATE_SALES_EMAIL = 'sales@platejs.org';
+export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
 
 export const PRO_SLICE_COUNT = 24;
 export const BUSINESS_CANARY_COUNT = 27;

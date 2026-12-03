@@ -164,7 +164,7 @@ const SECTIONS = [
         <p>
           Enterprise teams that need a custom Data Processing Agreement (DPA),
           vendor security questionnaire review, or OEM redistribution terms can
-          email <a href="mailto:sales@platejs.org">sales@platejs.org</a>.
+          email <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
         </p>
       </>
     ),

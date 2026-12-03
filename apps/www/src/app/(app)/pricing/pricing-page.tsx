@@ -402,8 +402,11 @@ export function PricingPageClient({
                 : tier.id === 'business'
                   ? 'canaries'
                   : null;
-            const secondaryClassName =
-              'w-full text-muted-foreground shadow-none hover:text-foreground';
+            const secondaryClassName = cn(
+              'w-full text-foreground shadow-none',
+              isHighlighted &&
+                'hover:bg-background/70 dark:hover:bg-background/40'
+            );
 
             return (
               <div
@@ -542,7 +545,7 @@ export function PricingPageClient({
                   {catalogItem && (
                     <button
                       aria-controls={`pricing-catalog-${catalogItem}`}
-                      className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       type="button"
                       onClick={() => {
                         openCatalogItem(catalogItem);
