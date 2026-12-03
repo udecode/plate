@@ -19,6 +19,7 @@ import { ChangeDraft } from './change/builder';
 import type { DocumentIndex } from './change/document-index';
 import type { DocumentPropertyContext, RootChange } from './change/root-change';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
+import { assertRecordMetaSet } from './change/v4/record-steps';
 import { cloneFrozen } from './clone';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import {
@@ -408,7 +409,12 @@ export const compileDocumentFitter = <V extends Value>(
       (record) => assertEditorJsonValue(record, 'Editor schema document')
     ) as EditorDocumentValue<TValue>;
 
-    assertSharedStateRecordSet(getValueRecords(input), (message) => {
+    const inputRecords = getValueRecords(input);
+
+    assertSharedStateRecordSet(inputRecords, (message) => {
+      throw new EditorSchemaValidationError(message);
+    });
+    assertRecordMetaSet(inputRecords, (message) => {
       throw new EditorSchemaValidationError(message);
     });
 

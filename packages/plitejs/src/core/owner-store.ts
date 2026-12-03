@@ -25,6 +25,7 @@ import type {
   SnapshotIndex,
   Value,
 } from '../interfaces/editor';
+import type { EditorJsonValue } from '../interfaces/json';
 import { type Location, LocationApi } from '../interfaces/location';
 import type {
   Descendant,
@@ -60,8 +61,8 @@ import {
   setLazyRoot,
 } from './change/lazy-root';
 import type { JsonEditorValue } from './change/tokens';
-import { applyV4RegisterSteps } from './change/v4/apply';
-import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
+import { applyV4RecordSteps } from './change/v4/apply';
+import { V4_REGISTER_SET, type V4RecordStep } from './change/v4/types';
 import { areLiveValuesEqual } from './clone';
 import type { EditorCommitSettlement } from './commit';
 import type { DraftTrack } from './draft-track';
@@ -73,7 +74,6 @@ import {
 import type { PluginCompartment } from './plugin-compartment';
 import { MAIN_ROOT_KEY } from './public-root';
 import {
-  canonicalRecordJson,
   EMPTY_RECORD_STORE,
   getValueRecords,
   type RecordStore,
@@ -239,8 +239,9 @@ export type StagedSharedField = Readonly<{
   baselineValue: unknown;
   clearRegister?: boolean;
   compare: (left: unknown, right: unknown) => boolean;
+  hasRawValue?: boolean;
   key: string;
-  rawEncoded?: string | null;
+  rawValue?: EditorJsonValue;
   replaceFromAbsent?: boolean;
   serialize?: (value: unknown) => Readonly<{ value: unknown; version: number }>;
   sourceWriteId?: string;
@@ -337,6 +338,12 @@ export type TransactionSnapshot = {
   reason: 'replace' | null;
   /** The records the transaction started from. */
   records: RecordStore;
+  /** The session records staged in this transaction (rolled back on refusal/throw). */
+  sessionRecords: RecordStore;
+  /** The session records the transaction started from. */
+  sessionRecordsBefore: RecordStore;
+  /** True when a session record write mutated sessionRecords in this transaction. */
+  sessionRecordsChanged: boolean;
   reservedRoots: ReadonlySet<string>;
   rootDirectory: StateRootDirectory;
   rootIndexes: Map<string, SnapshotIndex>;
@@ -481,6 +488,7 @@ export interface EditorOwnerStore {
     | undefined;
   readDepth: number;
   records: RecordStore;
+  sessionRecords: RecordStore;
   recordsJson:
     | Readonly<{ json: EditorDocumentRecords; store: RecordStore }>
     | undefined;
@@ -550,6 +558,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   projectionSnapshots: undefined,
   readDepth: 0,
   records: EMPTY_RECORD_STORE,
+  sessionRecords: EMPTY_RECORD_STORE,
   recordsJson: undefined,
   rootDirectory: undefined,
   roots: undefined,
@@ -996,12 +1005,12 @@ export const buildStagedSharedFieldSteps = (
   entries: Iterable<StagedSharedField>,
   resolveWriteId: (entry: StagedSharedField) => string,
   onNoop?: (entry: StagedSharedField) => void
-): V4RegisterStep[] => {
-  const steps: V4RegisterStep[] = [];
+): V4RecordStep[] => {
+  const steps: V4RecordStep[] = [];
 
   for (const entry of entries) {
     if (
-      entry.rawEncoded === undefined &&
+      !entry.hasRawValue &&
       !entry.clearRegister &&
       entry.compare(entry.baselineValue, entry.value)
     ) {
@@ -1009,18 +1018,50 @@ export const buildStagedSharedFieldSteps = (
       continue;
     }
 
-    steps.push({
-      after:
-        entry.rawEncoded !== undefined
-          ? entry.rawEncoded
-          : entry.clearRegister || entry.value === undefined
-            ? null
-            : canonicalRecordJson(getDefined(entry.serialize)(entry.value)),
-      id: entry.key,
-      op: 'set_register',
-      set: V4_REGISTER_SET,
-      writeId: resolveWriteId(entry),
-    });
+    const writeId = resolveWriteId(entry);
+
+    if (entry.hasRawValue) {
+      if (entry.rawValue === undefined) {
+        steps.push({
+          action: 'drop',
+          id: entry.key,
+          op: 'patch_record',
+          recordSet: V4_REGISTER_SET,
+          writeId,
+        });
+      } else {
+        steps.push({
+          action: 'put',
+          id: entry.key,
+          op: 'patch_record',
+          record: { value: entry.rawValue },
+          recordSet: V4_REGISTER_SET,
+          writeId,
+        });
+      }
+      continue;
+    }
+
+    if (entry.clearRegister || entry.value === undefined) {
+      steps.push({
+        action: 'drop',
+        id: entry.key,
+        op: 'patch_record',
+        recordSet: V4_REGISTER_SET,
+        writeId,
+      });
+    } else {
+      steps.push({
+        action: 'put',
+        id: entry.key,
+        op: 'patch_record',
+        record: {
+          value: getDefined(entry.serialize)(entry.value),
+        },
+        recordSet: V4_REGISTER_SET,
+        writeId,
+      });
+    }
   }
 
   return steps;
@@ -1037,7 +1078,22 @@ const projectStagedSharedFields = (
     (entry) => `staged:${entry.key}`
   );
 
-  return steps.length > 0 ? applyV4RegisterSteps(base, steps) : base;
+  return steps.length > 0 ? applyV4RecordSteps(base, steps) : base;
+};
+
+/**
+ * The ephemeral session records of `editor`: its active transaction's staged
+ * session store, or its committed session store.
+ *
+ * @internal
+ */
+export const getEditorSessionRecords = (editor: Editor): RecordStore => {
+  const contexts = peekOwnerStore(editor)?.draft.specContexts;
+  const context = contexts?.at(-1);
+
+  if (context) return context.snapshot.sessionRecords;
+
+  return peekOwnerStore(editor)?.sessionRecords ?? EMPTY_RECORD_STORE;
 };
 
 /**

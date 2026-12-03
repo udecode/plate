@@ -1429,7 +1429,7 @@ const lowerSingleStepSparselyOnIndex = (
       return { change: RootChange.empty(0), root: '' };
     }
 
-    case 'set_register': {
+    case 'patch_record': {
       return { change: RootChange.empty(0), root: '' };
     }
   }
@@ -1575,7 +1575,7 @@ export const lowerV4Steps = (
   };
 
   const { createRoots, deleteRoots } = v4RootLifecycle(steps);
-  const nonRegisterSteps = steps.filter((step) => step.op !== 'set_register');
+  const nonRegisterSteps = steps.filter((step) => step.op !== 'patch_record');
   const roots = new Map<string, RootChange>();
   const classifications = new Map<string, DocumentChangeRootClassification>();
 

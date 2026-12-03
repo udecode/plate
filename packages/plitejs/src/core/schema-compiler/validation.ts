@@ -590,9 +590,32 @@ export const collectSchemaKeyDiagnostics = (
         : object(declaration.records, pluginName, 'records');
 
     for (const [name, value] of Object.entries(recordSets ?? {})) {
+      const rawSet =
+        typeof value === 'object' &&
+        value !== null &&
+        '~recordSet.handle' in value &&
+        (value as { '~recordSet.handle'?: unknown })['~recordSet.handle'] ===
+          true &&
+        'spec' in value
+          ? (value as { spec: unknown }).spec
+          : value;
+
       check(
-        value,
-        ['history', 'namedBy', 'ownerField', 'suggestWritable'],
+        rawSet,
+        [
+          'fields',
+          'history',
+          'mixins',
+          'mutable',
+          'namedBy',
+          'orderField',
+          'ownerField',
+          'scope',
+          'scopeTags',
+          'suggestWritable',
+          'tagField',
+          'unknownFields',
+        ],
         pluginName,
         `records.${name}`
       );

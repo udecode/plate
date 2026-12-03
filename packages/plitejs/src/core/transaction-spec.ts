@@ -33,13 +33,13 @@ import type { ChangeDraft, DocumentChangeStep } from './change/builder';
 import {
   DocumentChange,
   filterDocumentChangeRegisterKeys,
-  getV4RegisterSteps,
+  getV4RecordSteps,
 } from './change/document-change';
 import { DocumentIndex, rootNodesOf } from './change/document-index';
 import { lazyRootOf } from './change/lazy-root';
 import type { ChangeFacts } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
-import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
+import { V4_REGISTER_SET, type V4RecordStep } from './change/v4/types';
 import { areLiveValuesEqual, cloneFrozen, cloneValue } from './clone';
 import {
   FRAMED_SPECS,
@@ -71,6 +71,7 @@ import {
   getDocumentState,
   getEditorChildrenRoot,
   getEditorDocumentRecords,
+  getEditorSessionRecords,
   getMutationVersion,
   getOwnerStore,
   getReadProjection,
@@ -92,9 +93,12 @@ import {
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import {
+  applyRecordOps,
   getRecordSetVersion,
   getValueRecords,
   readRecord,
+  type RecordOps,
+  recordOpsBetween,
   type RecordStore,
 } from './record-store';
 import { changedRootsOf } from './root-ownership';
@@ -207,6 +211,11 @@ export type TransactionSpecHost = Readonly<{
 const TRANSACTION_SPEC_KEY_OVERLAYS = new WeakMap<
   TransactionSpec,
   SpecNodeKeyOverlay
+>();
+
+const TRANSACTION_SPEC_SESSION_RECORDS = new WeakMap<
+  TransactionSpec,
+  RecordOps
 >();
 
 const PLACING = new WeakSet<TransactionSpecContext>();
@@ -530,6 +539,7 @@ export const createTransactionSpecContext = (
     baseRuntimeIndexes.set(currentChildrenRoot, () => baseSnapshot.index);
   }
   const records = getEditorDocumentRecords(editor);
+  const sessionRecords = getEditorSessionRecords(editor);
   const source =
     parentSnapshot?.builder ??
     getTransactionSpecHost().createEditorDocumentChangeBuilder(
@@ -593,6 +603,9 @@ export const createTransactionSpecContext = (
     runtimeIndexRollbacks: new Map(),
     selection,
     selectionRoot: caret.root,
+    sessionRecords,
+    sessionRecordsBefore: sessionRecords,
+    sessionRecordsChanged: false,
     skipCorrections: true,
     stagedSharedFields: new Map(),
     tags: new Set(),
@@ -996,6 +1009,17 @@ const finalizeTransactionSpecContext = (
     for (const id of snapshot.appliedUpdateIds) originUpdateIds.add(id);
   }
 
+  if (snapshot.sessionRecordsChanged) {
+    const sessionOps = recordOpsBetween(
+      snapshot.sessionRecordsBefore,
+      snapshot.sessionRecords
+    );
+
+    if (sessionOps.size > 0) {
+      TRANSACTION_SPEC_SESSION_RECORDS.set(spec, sessionOps);
+    }
+  }
+
   TRANSACTION_SPEC_BASE.set(spec, {
     ...(context.parentId ? { context: context.parentId } : {}),
     draftEpoch: context.baseDraftEpoch,
@@ -1182,13 +1206,15 @@ const applyTransactionSpecContents = <V extends Value>(
       : {}),
   };
 
-  const specRegisterSteps = getV4RegisterSteps(spec.changes);
+  const specRegisterSteps = getV4RecordSteps(spec.changes).filter(
+    (step) => step.recordSet === V4_REGISTER_SET
+  );
   const specRegisterKeys = new Set(specRegisterSteps.map((step) => step.id));
   const installedFields =
     specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
   const preSpecSnapshot = getTransactionSnapshot(editor);
   const specStagedSharedKeys = TRANSACTION_SPEC_STAGED_SHARED_KEYS.get(spec);
-  const absorbedSpecRegisterSteps = new Map<string, V4RegisterStep>();
+  const absorbedSpecRegisterSteps = new Map<string, V4RecordStep>();
 
   if (
     preSpecSnapshot &&
@@ -1200,7 +1226,15 @@ const applyTransactionSpecContents = <V extends Value>(
     const casRegisterKeys = new Set<string>();
 
     for (const step of specRegisterSteps) {
-      if (step.expectedWriteId !== undefined) {
+      if (
+        (step.action === 'put' || step.action === 'drop') &&
+        step.expectedWriteId !== undefined
+      ) {
+        casRegisterKeys.add(step.id);
+      } else if (
+        step.action === 'patch' &&
+        step.expectedWriteIds !== undefined
+      ) {
         casRegisterKeys.add(step.id);
       }
     }
@@ -1263,7 +1297,7 @@ const applyTransactionSpecContents = <V extends Value>(
 
         const hasRaw = readRecord(rawSharedVer, key) !== undefined;
 
-        if (step.after === null) {
+        if (step.action === 'drop') {
           stageSharedFieldWrite(
             editor,
             preSpecSnapshot,
@@ -1271,9 +1305,9 @@ const applyTransactionSpecContents = <V extends Value>(
             resolveStateFieldInitial(field),
             hasRaw ? { clearRegister: true } : undefined
           );
-        } else {
+        } else if (step.action === 'put') {
           const decoded = getStateFieldRuntime(field).deserialize(
-            JSON.parse(step.after)
+            step.record.value
           );
 
           if (decoded === undefined) {
@@ -1344,6 +1378,21 @@ const applyTransactionSpecContents = <V extends Value>(
   }
   if (deletedRoots && snapshot) {
     for (const root of deletedRoots) snapshot.deletedRoots.add(root);
+  }
+  const sessionRecordOps = TRANSACTION_SPEC_SESSION_RECORDS.get(spec);
+
+  if (sessionRecordOps && snapshot) {
+    const nextSession = applyRecordOps(
+      snapshot.sessionRecords,
+      sessionRecordOps
+    );
+
+    if (nextSession !== snapshot.sessionRecords) {
+      snapshot.sessionRecords = nextSession;
+      snapshot.sessionRecordsChanged = true;
+      bumpMutationVersion(editor);
+      markTransactionChanged(editor);
+    }
   }
   if (
     specBase?.groupingIntent !== undefined &&

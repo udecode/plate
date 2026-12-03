@@ -52,6 +52,7 @@ import {
   rebuildOriginOverAbove,
   stepBranchTracks as stepTracks,
 } from './history-origin';
+import { rebindLocalHistoryBranch } from './history-record-rebind';
 import {
   historyReplaySchemaOf,
   keepsUndoThrough,
@@ -95,7 +96,6 @@ import {
 } from './history-step-id';
 import {
   captureHistoryState as captureStore,
-  deleteHistoryStore,
   type DropSink,
   getHistoryRuntime,
   getStore as readHistoryStore,
@@ -2112,7 +2112,8 @@ export const rebaseOnto = <V extends Value>(
   value: HistoryBranch<V> | null,
   current: EditorDocumentValue<V>
 ) => {
-  const head = resolveSurvivingTop(editor, drops, value);
+  const raw = resolveSurvivingTop(editor, drops, value);
+  const head = rebindLocalHistoryBranch(editor, raw, current);
 
   return head && mappedOnto(editor, head, head.base, current);
 };
@@ -2262,9 +2263,7 @@ export const queueHistoryMapping = <V extends Value>(
   });
 };
 
-export const clearHistoryState = (editor: Editor) => {
-  deleteHistoryStore(editor);
-};
+export { deleteHistoryStore as clearHistoryState } from './history-store';
 
 export const replaceHistoryState = <V extends Value>(
   editor: Editor<V>,

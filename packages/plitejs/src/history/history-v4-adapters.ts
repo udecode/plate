@@ -8,7 +8,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   getV4Steps,
   resolveV4HistoryDocumentChange,
   valueRootIndex,
@@ -769,7 +769,7 @@ export const tryExternalCarriedFormat = (
     !attachedStepFast ||
     attachedStepFast.length === 0 ||
     !attachedStepFast.every(isUserFormatStep) ||
-    getV4RegisterSteps(step).length > 0 ||
+    getV4RecordSteps(step).length > 0 ||
     getInternalDocumentChangeRecords(step).size > 0
   ) {
     return null;

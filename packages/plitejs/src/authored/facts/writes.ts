@@ -4,13 +4,16 @@ import {
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   isUnboundV4DocumentChange,
 } from '../../core/change/document-change';
 import type { DocumentIndex } from '../../core/change/document-index';
 import { keptRunsOf, type RootChange } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { canonicalJsonKey } from '../../core/change/transform';
+import { touchedDeltaKeys } from '../../core/change/v4/record-steps';
+import { V4_REGISTER_SET } from '../../core/change/v4/types';
+import { diffRecordJsonFieldKeys } from '../../core/record-policy';
 import {
   getRecordText,
   getValueRecords,
@@ -180,6 +183,7 @@ export type AuthoredWrite =
   | Readonly<{
       after: string | null;
       before: string | null;
+      changedFields?: readonly string[];
       id: string;
       kind: 'external-record';
       op: 'drop' | 'put';
@@ -2009,15 +2013,26 @@ export const authoredWritesOf = ({
     }
   }
 
-  for (const step of getV4RegisterSteps(rawChange)) {
+  const afterStore = getValueRecords(after);
+
+  for (const step of getV4RecordSteps(rawChange)) {
+    const beforeRaw = getRecordText(headStore, step.recordSet, step.id) ?? null;
+    const afterRaw = getRecordText(afterStore, step.recordSet, step.id) ?? null;
+    const isSharedRegister = step.recordSet === V4_REGISTER_SET;
+    const changedFields =
+      step.action === 'patch'
+        ? [...touchedDeltaKeys(step.delta)].sort()
+        : diffRecordJsonFieldKeys(beforeRaw, afterRaw);
+
     externalRecords.push({
-      after: step.after,
-      before: getRecordText(headStore, step.set, step.id) ?? null,
+      after: afterRaw,
+      before: beforeRaw,
+      changedFields,
       id: step.id,
       kind: 'external-record',
-      op: step.after === null ? 'drop' : 'put',
-      set: step.set,
-      source: 'register',
+      op: step.action === 'drop' ? 'drop' : 'put',
+      set: step.recordSet,
+      source: isSharedRegister ? 'register' : 'record',
     });
   }
 

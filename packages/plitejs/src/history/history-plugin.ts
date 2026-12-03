@@ -49,8 +49,8 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
-  hasV4RegisterSteps,
+  getV4RecordSteps,
+  hasV4RecordSteps,
   isInternalDocumentChangeNoop,
   valueRootIndex,
   withoutRetainedRecordSets,
@@ -169,6 +169,7 @@ import {
   shouldMergeCompositionBatch,
   shouldMergeExplicitBatch,
 } from './history-merge-policy';
+import { recordLocalHistoryRecordWriteIds } from './history-record-rebind';
 import {
   checkedCarryProgram,
   historyReplaySchemaOf,
@@ -675,7 +676,7 @@ const runHistoricUpdate = <V extends Value>(
 ) => {
   const stateOnly =
     isRecordOnlyChange(batch.change) &&
-    (batch.effects.length > 0 || hasV4RegisterSteps(batch.change));
+    (batch.effects.length > 0 || hasV4RecordSteps(batch.change));
   const preserveSelection =
     stateOnly || shouldPreserveHistoricDOMSelection(root, batch);
 
@@ -1515,6 +1516,7 @@ const createHistoryPlugin = <
         oppositeCarried
       );
 
+      recordLocalHistoryRecordWriteIds(editor, changes);
       completeHistoryAction(
         editor,
         source,
@@ -1663,7 +1665,7 @@ const createHistoryPlugin = <
     const takesBackCommit =
       preparedBatch.change === inverse &&
       getInternalDocumentChangeRecords(inverse).size === 0 &&
-      getV4RegisterSteps(inverse).length === 0;
+      getV4RecordSteps(inverse).length === 0;
     const withRetainedRecords = (target: typeof after) =>
       getValueRecords(target) === getValueRecords(after)
         ? target

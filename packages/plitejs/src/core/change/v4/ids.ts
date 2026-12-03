@@ -87,7 +87,7 @@ export const touchedIdsOfSteps = (steps: readonly V4Step[]): Set<string> => {
       }
       case 'create_root':
       case 'delete_root':
-      case 'set_register': {
+      case 'patch_record': {
         break;
       }
     }

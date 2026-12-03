@@ -12,6 +12,7 @@ import {
   filterRecordOps,
   getValueRecords,
   hasValueRecords,
+  hasRecord,
   invertRecordOps,
   NO_RECORD_OPS,
   type RecordOps,
@@ -67,10 +68,10 @@ import {
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import type { PropertyModification } from './transform';
-import { applyV4RegisterSteps } from './v4/apply';
+import { applyV4RecordSteps } from './v4/apply';
 import { extractRegisterSteps, extractV4Between } from './v4/extract';
 import type { GridSchemaSpec } from './v4/grid';
-import { invertV4RegisterSteps, invertV4Steps } from './v4/invert';
+import { invertV4RecordSteps, invertV4Steps } from './v4/invert';
 import {
   getValueIdLookup,
   lowerV4Steps,
@@ -84,15 +85,18 @@ import {
   resolveV4Replay,
   type ValidateReplayChildren,
 } from './v4/rebase';
+import { collapseHistoryRecordSteps } from './v4/record-steps';
 import type { V4EscalationReason, V4StepOutcome } from './v4/text-ot';
 import {
   assertV4Steps,
   countV4BuilderFallbackDiff,
   type DocumentChangeJson,
+  isInternalRecordSet,
+  V4_RECORD_META_SET,
   V4_REGISTER_SET,
   type V4Place,
   type V4PropDelta,
-  type V4RegisterStep,
+  type V4RecordStep,
   v4RootLifecycle,
   type V4Step,
 } from './v4/types';
@@ -444,7 +448,7 @@ type DocumentChangeState = {
   readonly primaryClassification: DocumentChangeRootClassification | null;
   readonly projection: PositionProjection | null;
   readonly records: RecordOps;
-  registerSteps: readonly V4RegisterStep[] | null;
+  registerSteps: readonly V4RecordStep[] | null;
   readonly rootClassifications: ReadonlyMap<
     string,
     DocumentChangeRootClassification
@@ -672,26 +676,84 @@ export const attachLazyV4Compute = (
 };
 
 /** @internal */
-export const getV4RegisterSteps = (
+export const getV4RecordSteps = (
   change: DocumentChange
-): readonly V4RegisterStep[] => {
+): readonly V4RecordStep[] => {
   const state = requireDocumentChangeState(change);
 
   if (state.registerSteps !== null) return state.registerSteps;
   if (state.steps === null) return [];
 
   return state.steps.filter(
-    (step): step is V4RegisterStep => step.op === 'set_register'
+    (step): step is V4RecordStep => step.op === 'patch_record'
   );
 };
 
 /** @internal */
-export const hasV4RegisterSteps = (change: DocumentChange): boolean => {
+export const hasV4RecordSteps = (change: DocumentChange): boolean => {
   const state = requireDocumentChangeState(change);
 
   if (state.registerSteps !== null) return state.registerSteps.length > 0;
 
-  return state.steps?.some((step) => step.op === 'set_register') ?? false;
+  return state.steps?.some((step) => step.op === 'patch_record') ?? false;
+};
+
+/** @internal */
+export const mapDocumentChangeRecordSteps = (
+  change: DocumentChange,
+  mapStep: (step: V4RecordStep) => V4RecordStep
+): DocumentChange => {
+  const existingReg = getV4RecordSteps(change);
+
+  if (existingReg.length === 0) return change;
+
+  let changed = false;
+  const mappedReg = existingReg.map((step) => {
+    const next = mapStep(step);
+
+    if (next !== step) changed = true;
+
+    return next;
+  });
+
+  if (!changed) return change;
+
+  const state = requireDocumentChangeState(change);
+  const existingSteps = state.steps;
+  const mappedSteps = existingSteps
+    ? existingSteps.map((step) =>
+        step.op === 'patch_record' ? mapStep(step) : step
+      )
+    : null;
+
+  if (state.projection === null) {
+    return createV4DocumentChange(mappedSteps ?? [], {
+      records: state.records,
+    });
+  }
+
+  const next = createInternalDocumentChange(
+    new Map(getInternalDocumentChangeEntries(change)),
+    {
+      classifications: new Map(
+        getInternalDocumentChangeClassificationEntries(change)
+      ),
+      createRoots: change.createRoots,
+      deleteRoots: change.deleteRoots,
+      records: state.records,
+    }
+  );
+  const nextState = requireDocumentChangeState(next);
+
+  if (mappedSteps) {
+    nextState.steps = Object.freeze(mappedSteps);
+    nextState.authoritative = state.authoritative;
+  } else {
+    copyV4StepsMetadata(change, next);
+  }
+  nextState.registerSteps = Object.freeze(mappedReg);
+
+  return next;
 };
 
 /** @internal */
@@ -699,11 +761,13 @@ export const filterDocumentChangeRegisterKeys = (
   change: DocumentChange,
   keepKey: (id: string) => boolean
 ): DocumentChange => {
-  const existingReg = getV4RegisterSteps(change);
+  const existingReg = getV4RecordSteps(change);
 
   if (existingReg.length === 0) return change;
 
-  const keptReg = existingReg.filter((step) => keepKey(step.id));
+  const keptReg = existingReg.filter(
+    (step) => step.recordSet !== V4_REGISTER_SET || keepKey(step.id)
+  );
 
   if (keptReg.length === existingReg.length) return change;
 
@@ -711,7 +775,10 @@ export const filterDocumentChangeRegisterKeys = (
   const existingSteps = state.steps;
   const filteredSteps = existingSteps
     ? existingSteps.filter(
-        (step) => step.op !== 'set_register' || keepKey(step.id)
+        (step) =>
+          step.op !== 'patch_record' ||
+          step.recordSet !== V4_REGISTER_SET ||
+          keepKey(step.id)
       )
     : null;
 
@@ -749,86 +816,35 @@ export const filterDocumentChangeRegisterKeys = (
 };
 
 /**
- * Collapse repeated `set_register` steps for the same `(set, id)` produced when
- * merging consecutive inverse history batches, keeping the first step's CAS
- * `expectedWriteId` and the last step's target `after` and `writeId`.
+ * Collapse repeated `patch_record` steps for the same `(recordSet, id)`
+ * produced when merging consecutive inverse history batches, composing per
+ * field and preserving the first CAS `expectedWriteId` / `expectedWriteIds`.
  *
  * @internal
  */
 export const collapseHistoryRegisterSteps = (
   change: DocumentChange
 ): DocumentChange => {
-  const existingReg = getV4RegisterSteps(change);
+  const existingReg = getV4RecordSteps(change);
 
   if (existingReg.length < 2) return change;
 
-  const byKey = new Map<string, { firstIndex: number; step: V4RegisterStep }>();
-  let collapsedCount = 0;
+  const collapsedReg = collapseHistoryRecordSteps(
+    existingReg
+  ) as readonly V4RecordStep[];
 
-  for (let i = 0; i < existingReg.length; i += 1) {
-    const step = existingReg[i];
-    const key = `${step.set}\0${step.id}`;
-    const existing = byKey.get(key);
-
-    if (!existing) {
-      byKey.set(key, { firstIndex: i, step });
-      continue;
-    }
-
-    collapsedCount += 1;
-    byKey.set(key, {
-      firstIndex: existing.firstIndex,
-      step: {
-        after: step.after,
-        ...(existing.step.expectedWriteId !== undefined
-          ? { expectedWriteId: existing.step.expectedWriteId }
-          : {}),
-        id: step.id,
-        op: 'set_register',
-        set: step.set,
-        writeId: step.writeId,
-      },
-    });
-  }
-
-  if (collapsedCount === 0) return change;
-
-  const collapsedReg: V4RegisterStep[] = [];
-  const emittedKeys = new Set<string>();
-
-  for (const step of existingReg) {
-    const key = `${step.set}\0${step.id}`;
-
-    if (emittedKeys.has(key)) continue;
-    emittedKeys.add(key);
-    const collapsed = byKey.get(key)?.step;
-
-    if (collapsed) collapsedReg.push(collapsed);
+  if (
+    collapsedReg.length === existingReg.length &&
+    collapsedReg.every((step, index) => step === existingReg[index])
+  ) {
+    return change;
   }
 
   const state = requireDocumentChangeState(change);
   const existingSteps = state.steps;
-  let collapsedSteps: V4Step[] | null = null;
-
-  if (existingSteps) {
-    const emittedStepKeys = new Set<string>();
-    collapsedSteps = [];
-
-    for (const step of existingSteps) {
-      if (step.op !== 'set_register') {
-        collapsedSteps.push(step);
-        continue;
-      }
-
-      const key = `${step.set}\0${step.id}`;
-
-      if (emittedStepKeys.has(key)) continue;
-      emittedStepKeys.add(key);
-      const collapsed = byKey.get(key)?.step;
-
-      if (collapsed) collapsedSteps.push(collapsed);
-    }
-  }
+  const collapsedSteps = existingSteps
+    ? collapseHistoryRecordSteps(existingSteps)
+    : null;
 
   if (state.projection === null) {
     return createV4DocumentChange(collapsedSteps ?? [], {
@@ -920,7 +936,7 @@ export const getV4Steps = (
     if (state.registerSteps === null) return computed;
 
     return [
-      ...computed.filter((step) => step.op !== 'set_register'),
+      ...computed.filter((step) => step.op !== 'patch_record'),
       ...state.registerSteps,
     ];
   };
@@ -984,11 +1000,11 @@ export const createV4DocumentChange = (
 
 /** @internal */
 export const createRegisterDocumentChange = (
-  steps: readonly V4RegisterStep[]
+  steps: readonly V4RecordStep[]
 ): DocumentChange => {
   if (steps.length === 0) return DocumentChange.empty;
 
-  const validated = assertV4Steps(steps) as readonly V4RegisterStep[];
+  const validated = assertV4Steps(steps) as readonly V4RecordStep[];
   const frozen = Object.freeze([...validated]);
   const change = createInternalDocumentChange(new Map());
   const state = requireDocumentChangeState(change);
@@ -1030,7 +1046,7 @@ export const bindV4DocumentChange = (
   boundState.fromLoweredV4 = true;
 
   const registerSteps = resolvedSteps.filter(
-    (step): step is V4RegisterStep => step.op === 'set_register'
+    (step): step is V4RecordStep => step.op === 'patch_record'
   );
 
   if (registerSteps.length > 0) {
@@ -1072,9 +1088,9 @@ export const documentChangeFromV4JSON = (
       ? NO_RECORD_OPS
       : recordOpsFromJson(json.records);
 
-  if (records.has(V4_REGISTER_SET)) {
+  if (records.has(V4_REGISTER_SET) || records.has(V4_RECORD_META_SET)) {
     throw new Error(
-      `Raw record writes for "${V4_REGISTER_SET}" are not allowed; use set_register steps.`
+      'Raw record writes for internal record sets are not allowed; use patch_record steps.'
     );
   }
 
@@ -1099,7 +1115,7 @@ export const documentChangeToV4JSON = (
           op: 'delete_root',
           root,
         })),
-        ...getV4RegisterSteps(change),
+        ...getV4RecordSteps(change),
       ];
 
       steps = lifecycle;
@@ -1302,12 +1318,29 @@ export const isInternalDocumentChangeNoop = (
     return false;
   }
 
-  const registerSteps = getV4RegisterSteps(change);
+  const registerSteps = getV4RecordSteps(change);
 
   if (registerSteps.length > 0) {
     const beforeRecords = getValueRecords(value);
 
-    if (applyV4RegisterSteps(beforeRecords, registerSteps) !== beforeRecords) {
+    if (registerSteps.length === 1 && registerSteps[0]) {
+      const only = registerSteps[0];
+
+      if (only.action === 'put' && only.expectedWriteId === undefined) {
+        return false;
+      }
+      if (only.action === 'drop' && only.expectedWriteId === undefined) {
+        if (hasRecord(beforeRecords, only.recordSet, only.id)) {
+          return false;
+        }
+      } else if (
+        applyV4RecordSteps(beforeRecords, registerSteps) !== beforeRecords
+      ) {
+        return false;
+      }
+    } else if (
+      applyV4RecordSteps(beforeRecords, registerSteps) !== beforeRecords
+    ) {
       return false;
     }
   }
@@ -1320,7 +1353,7 @@ export const isInternalDocumentChangeNoop = (
 /** @internal */
 export const isInternalRecordsOnlyChange = (change: DocumentChange) =>
   (getInternalDocumentChangeRecords(change).size > 0 ||
-    hasV4RegisterSteps(change)) &&
+    hasV4RecordSteps(change)) &&
   change.createRoots.size === 0 &&
   change.deleteRoots.size === 0 &&
   getInternalDocumentChangeEntries(change).next().done === true;
@@ -1505,11 +1538,61 @@ export const withDocumentChangeRecords = (
 export const filterDocumentChangeRecordSets = (
   change: DocumentChange,
   keep: (set: string) => boolean
-) =>
-  withDocumentChangeRecords(
+): DocumentChange => {
+  const filteredRaw = withDocumentChangeRecords(
     change,
     filterRecordOps(getInternalDocumentChangeRecords(change), keep)
   );
+  const existingRecordSteps = getV4RecordSteps(filteredRaw);
+
+  if (existingRecordSteps.length === 0) return filteredRaw;
+
+  const keptRecordSteps = existingRecordSteps.filter((step) =>
+    keep(step.recordSet)
+  );
+
+  if (keptRecordSteps.length === existingRecordSteps.length) return filteredRaw;
+
+  const state = requireDocumentChangeState(filteredRaw);
+  const existingSteps = state.steps;
+  const filteredSteps = existingSteps
+    ? existingSteps.filter(
+        (step) => step.op !== 'patch_record' || keep(step.recordSet)
+      )
+    : null;
+
+  if (state.projection === null) {
+    return createV4DocumentChange(filteredSteps ?? [], {
+      records: state.records,
+    });
+  }
+
+  const next = createInternalDocumentChange(
+    new Map(getInternalDocumentChangeEntries(filteredRaw)),
+    {
+      classifications: new Map(
+        getInternalDocumentChangeClassificationEntries(filteredRaw)
+      ),
+      createRoots: filteredRaw.createRoots,
+      deleteRoots: filteredRaw.deleteRoots,
+      records: state.records,
+    }
+  );
+  const nextState = requireDocumentChangeState(next);
+
+  if (filteredSteps) {
+    nextState.steps = Object.freeze(filteredSteps);
+    nextState.authoritative = state.authoritative;
+    if (keptRecordSteps.length > 0) {
+      nextState.registerSteps = Object.freeze(keptRecordSteps);
+    }
+  } else {
+    copyV4StepsMetadata(filteredRaw, next);
+    nextState.registerSteps = Object.freeze(keptRecordSteps);
+  }
+
+  return next;
+};
 
 /** @internal */
 export const withoutRetainedRecordSets = (
@@ -1852,7 +1935,7 @@ export class DocumentChange {
       state.records.size === 0 &&
       this.createRoots.size === 0 &&
       this.deleteRoots.size === 0 &&
-      !hasV4RegisterSteps(this)
+      !hasV4RecordSteps(this)
     );
   }
 
@@ -2065,8 +2148,8 @@ export class DocumentChange {
       records,
     });
     const combinedRegisters = [
-      ...getV4RegisterSteps(this),
-      ...getV4RegisterSteps(other),
+      ...getV4RecordSteps(this),
+      ...getV4RecordSteps(other),
     ];
 
     if (composed.empty && combinedRegisters.length === 0) {
@@ -2210,7 +2293,7 @@ export class DocumentChange {
     if (this.#state.projection === null) {
       const steps = this.#state.steps ?? [];
       const recordOps = this.#state.records;
-      const hasRegisterSteps = steps.some((step) => step.op === 'set_register');
+      const hasRegisterSteps = steps.some((step) => step.op === 'patch_record');
       const bound = bindV4DocumentChange(this, value);
       const applied = (
         hasRegisterSteps
@@ -2222,10 +2305,7 @@ export class DocumentChange {
 
       const { records: _staleRecords, ...withoutStaleRecords } =
         applied as Record<string, unknown>;
-      const afterRegisters = applyV4RegisterSteps(
-        getValueRecords(value),
-        steps
-      );
+      const afterRegisters = applyV4RecordSteps(getValueRecords(value), steps);
       const nextRecords =
         recordOps.size > 0
           ? applyRecordOps(afterRegisters, recordOps)
@@ -2352,11 +2432,11 @@ export const invertDocumentChangeWithMint = (
       getInternalDocumentChangeRecords(change)
     ),
   });
-  const registerSteps = getV4RegisterSteps(change);
+  const registerSteps = getV4RecordSteps(change);
   const invertedRegisters =
     registerSteps.length > 0
       ? Object.freeze(
-          invertV4RegisterSteps(
+          invertV4RecordSteps(
             getValueRecords(value),
             registerSteps,
             mintWriteId
@@ -2382,7 +2462,7 @@ export const invertDocumentChangeWithMint = (
         if (!resolvedSteps) return null;
 
         const docOnlySteps = resolvedSteps.filter(
-          (step) => step.op !== 'set_register'
+          (step) => step.op !== 'patch_record'
         );
 
         if (docOnlySteps.length === 0) {
@@ -2525,15 +2605,53 @@ export const documentChangeBetween = (
     }
   }
 
-  const allRecords = hasValueRecords(after)
-    ? recordOpsBetween(getValueRecords(before), getValueRecords(after))
-    : NO_RECORD_OPS;
-  const records = allRecords.has(V4_REGISTER_SET)
-    ? filterRecordOps(allRecords, (set) => set !== V4_REGISTER_SET)
-    : allRecords;
-  const registerSteps = allRecords.has(V4_REGISTER_SET)
-    ? extractRegisterSteps(before, after)
-    : [];
+  const allRecords =
+    hasValueRecords(before) || hasValueRecords(after)
+      ? recordOpsBetween(getValueRecords(before), getValueRecords(after))
+      : NO_RECORD_OPS;
+  const registerSteps =
+    allRecords.has(V4_REGISTER_SET) || allRecords.has(V4_RECORD_META_SET)
+      ? extractRegisterSteps(before, after)
+      : [];
+  const stepIdsBySet = new Map<string, Set<string>>();
+
+  for (const step of registerSteps) {
+    let ids = stepIdsBySet.get(step.recordSet);
+
+    if (!ids) {
+      ids = new Set();
+      stepIdsBySet.set(step.recordSet, ids);
+    }
+    ids.add(step.id);
+  }
+
+  let records = allRecords;
+
+  if (
+    stepIdsBySet.size > 0 ||
+    allRecords.has(V4_REGISTER_SET) ||
+    allRecords.has(V4_RECORD_META_SET)
+  ) {
+    const filtered = new Map<string, ReadonlyMap<string, string | null>>();
+
+    for (const [set, entries] of allRecords) {
+      if (isInternalRecordSet(set)) continue;
+      const coveredIds = stepIdsBySet.get(set);
+
+      if (!coveredIds) {
+        filtered.set(set, entries);
+        continue;
+      }
+
+      const remaining = new Map<string, string | null>();
+
+      for (const [id, json] of entries) {
+        if (!coveredIds.has(id)) remaining.set(id, json);
+      }
+      if (remaining.size > 0) filtered.set(set, remaining);
+    }
+    records = filtered;
+  }
 
   const created = createInternalDocumentChange(changes, {
     classifications,
@@ -3050,8 +3168,8 @@ const rebasedPair = (
     records: records.second,
   });
 
-  const aRegisters = getV4RegisterSteps(a);
-  const bRegisters = getV4RegisterSteps(b);
+  const aRegisters = getV4RecordSteps(a);
+  const bRegisters = getV4RecordSteps(b);
 
   if (aRegisters.length > 0 || bRegisters.length > 0) {
     const regRebase = rebaseV4Changes(value, aRegisters, bRegisters, {
@@ -3060,10 +3178,10 @@ const rebasedPair = (
 
     if (regRebase.ok) {
       const nextAReg = regRebase.aPrime.filter(
-        (step): step is V4RegisterStep => step.op === 'set_register'
+        (step): step is V4RecordStep => step.op === 'patch_record'
       );
       const nextBReg = regRebase.bPrime.filter(
-        (step): step is V4RegisterStep => step.op === 'set_register'
+        (step): step is V4RecordStep => step.op === 'patch_record'
       );
 
       if (nextAReg.length > 0) {
@@ -3312,7 +3430,7 @@ const mayRebaseV4ForReplay = (
           roots.add(step.root);
           stepResolved = true;
         }
-        if (step.op === 'set_register') {
+        if (step.op === 'patch_record') {
           stepResolved = true;
         }
         if (!stepResolved) resolvedAllSteps = false;
@@ -3467,13 +3585,13 @@ const tryRebaseV4ForReplay = (
   const rawBSteps = extractedB.steps;
 
   const aRegisters = rawASteps.filter(
-    (step): step is V4RegisterStep => step.op === 'set_register'
+    (step): step is V4RecordStep => step.op === 'patch_record'
   );
   const bRegisters = rawBSteps.filter(
-    (step): step is V4RegisterStep => step.op === 'set_register'
+    (step): step is V4RecordStep => step.op === 'patch_record'
   );
-  let nextARegisters: readonly V4RegisterStep[] = aRegisters;
-  let nextBRegisters: readonly V4RegisterStep[] = bRegisters;
+  let nextARegisters: readonly V4RecordStep[] = aRegisters;
+  let nextBRegisters: readonly V4RecordStep[] = bRegisters;
 
   if (aRegisters.length > 0 || bRegisters.length > 0) {
     const regRebase = rebaseV4Changes(value, aRegisters, bRegisters, {
@@ -3482,20 +3600,20 @@ const tryRebaseV4ForReplay = (
 
     if (!regRebase.ok) return null;
     nextARegisters = regRebase.aPrime.filter(
-      (step): step is V4RegisterStep => step.op === 'set_register'
+      (step): step is V4RecordStep => step.op === 'patch_record'
     );
     nextBRegisters = regRebase.bPrime.filter(
-      (step): step is V4RegisterStep => step.op === 'set_register'
+      (step): step is V4RecordStep => step.op === 'patch_record'
     );
   }
 
   const aDocSteps =
     aRegisters.length > 0
-      ? rawASteps.filter((step) => step.op !== 'set_register')
+      ? rawASteps.filter((step) => step.op !== 'patch_record')
       : rawASteps;
   const bDocSteps =
     bRegisters.length > 0
-      ? rawBSteps.filter((step) => step.op !== 'set_register')
+      ? rawBSteps.filter((step) => step.op !== 'patch_record')
       : rawBSteps;
 
   let allDocIds: ReadonlySet<string> | null = null;
@@ -3834,13 +3952,13 @@ export const resolveV4HistoryDocumentChange = (
     return null;
   }
 
-  const editRegSteps = getV4RegisterSteps(edit);
-  const stepRegSteps = getV4RegisterSteps(step);
+  const editRegSteps = getV4RecordSteps(edit);
+  const stepRegSteps = getV4RecordSteps(step);
   const editDocSteps = editRawSteps.filter(
-    (item) => item.op !== 'set_register'
+    (item) => item.op !== 'patch_record'
   );
   const stepDocSteps = stepRawSteps.filter(
-    (item) => item.op !== 'set_register'
+    (item) => item.op !== 'patch_record'
   );
 
   if (
@@ -4078,7 +4196,7 @@ export const applyDocumentChangeValue = <T extends JsonEditorValue>(
   }
 
   const records = getInternalDocumentChangeRecords(change);
-  const registerSteps = getV4RegisterSteps(change);
+  const registerSteps = getV4RecordSteps(change);
   const nextValue: Record<string, unknown> = {};
 
   // Every field but records, whose read may serialize them: the store beside
@@ -4098,7 +4216,7 @@ export const applyDocumentChangeValue = <T extends JsonEditorValue>(
       const baseRecords = getValueRecords(value);
       const afterRegisters =
         registerSteps.length > 0
-          ? applyV4RegisterSteps(baseRecords, registerSteps)
+          ? applyV4RecordSteps(baseRecords, registerSteps)
           : baseRecords;
 
       nextRecords =

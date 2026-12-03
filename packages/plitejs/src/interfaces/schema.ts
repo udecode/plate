@@ -452,14 +452,310 @@ export type SchemaContentRoot<
 /** A one-owner root may use its grammar directly; ownership defaults to exclusive. */
 export type SchemaContentRootInput = SchemaContent | SchemaContentRoot;
 
+/** Persistence and sync lifetime scope for a declared record set. */
+export type SchemaRecordScope = 'document' | 'session';
+
+/** Per-field access-control and wire-filtering metadata on a record set field. */
+export type SchemaRecordFieldAcl = Readonly<{
+  /**
+   * Optional scope tags for host-enforced wire filtering (`SyncServer` `onAdmit`
+   * and `projectRead`).
+   */
+  scopeTags?: readonly string[];
+  /**
+   * Set to `false` inside a `suggestWritable: true` record set to forbid
+   * `access: 'suggest'` peers from modifying or clearing this field.
+   */
+  suggestWritable?: boolean;
+}>;
+
+/** Field declaration on a typed record set: a property descriptor or `{ property, acl }`. */
+export type SchemaRecordField<
+  TDescriptor extends PropertyValueDescriptor = PropertyValueDescriptor,
+> =
+  | TDescriptor
+  | Readonly<{
+      acl?: SchemaRecordFieldAcl;
+      property: TDescriptor;
+    }>;
+
+/** Extract the underlying `PropertyValueDescriptor` from a `SchemaRecordField`. */
+export type RecordFieldDescriptorOf<TField> =
+  TField extends Readonly<{
+    property: infer TDescriptor extends PropertyValueDescriptor;
+  }>
+    ? TDescriptor
+    : TField extends PropertyValueDescriptor
+      ? TField
+      : never;
+
+type RecordFieldIsRequired<TField> =
+  RecordFieldDescriptorOf<TField> extends Readonly<{ required: true }>
+    ? true
+    : false;
+
+type RecordFieldHasDefaultOrGenerator<TField> =
+  RecordFieldDescriptorOf<TField> extends Readonly<{ default: unknown }>
+    ? true
+    : RecordFieldDescriptorOf<TField> extends Readonly<{
+          generate: () => unknown;
+        }>
+      ? true
+      : false;
+
+type RecordFieldIsSet<TField> =
+  RecordFieldDescriptorOf<TField> extends Readonly<{ kind: 'set' }>
+    ? true
+    : false;
+
+type RecordFieldSetItemOf<TField> =
+  RecordFieldDescriptorOf<TField> extends Readonly<{
+    item: infer TItem extends PropertyValueDescriptor;
+    kind: 'set';
+  }>
+    ? PropertyValueOf<TItem>
+    : never;
+
+type UnionToIntersection<T> = (
+  T extends unknown ? (value: T) => void : never
+) extends (value: infer TResult) => void
+  ? TResult
+  : never;
+
+type HasMixinRecordFields<TSpec extends SchemaRecordSet> =
+  TSpec['mixins'] extends Readonly<
+    Record<string, Readonly<Record<string, SchemaRecordField>>>
+  >
+    ? true
+    : false;
+
+type MixinFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['mixins'] extends Readonly<
+    Record<string, Readonly<Record<string, SchemaRecordField>>>
+  >
+    ? Partial<
+        UnionToIntersection<
+          {
+            [TMixin in keyof TSpec['mixins']]: {
+              [K in keyof TSpec['mixins'][TMixin]]?: PropertyValueOf<
+                RecordFieldDescriptorOf<TSpec['mixins'][TMixin][K]>
+              >;
+            };
+          }[keyof TSpec['mixins']]
+        >
+      >
+    : unknown;
+
+type MixinSetFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['mixins'] extends Readonly<
+    Record<string, Readonly<Record<string, SchemaRecordField>>>
+  >
+    ? Partial<
+        UnionToIntersection<
+          {
+            [TMixin in keyof TSpec['mixins']]: {
+              [
+                K in keyof TSpec['mixins'][TMixin] as RecordFieldIsSet<
+                  TSpec['mixins'][TMixin][K]
+                > extends true
+                  ? K
+                  : never
+              ]?: ReadonlyArray<
+                RecordFieldSetItemOf<TSpec['mixins'][TMixin][K]>
+              >;
+            };
+          }[keyof TSpec['mixins']]
+        >
+      >
+    : unknown;
+
+type BaseRecordValueOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = Readonly<
+  {
+    [
+      K in keyof TFields as RecordFieldIsRequired<TFields[K]> extends true
+        ? K
+        : never
+    ]: PropertyValueOf<RecordFieldDescriptorOf<TFields[K]>>;
+  } & {
+    [
+      K in keyof TFields as RecordFieldIsRequired<TFields[K]> extends true
+        ? never
+        : K
+    ]?: PropertyValueOf<RecordFieldDescriptorOf<TFields[K]>>;
+  }
+>;
+
+type BaseRecordPutInputOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = Readonly<
+  {
+    [
+      K in keyof TFields as RecordFieldIsRequired<TFields[K]> extends true
+        ? RecordFieldHasDefaultOrGenerator<TFields[K]> extends true
+          ? never
+          : K
+        : never
+    ]: PropertyValueOf<RecordFieldDescriptorOf<TFields[K]>>;
+  } & {
+    [
+      K in keyof TFields as RecordFieldIsRequired<TFields[K]> extends true
+        ? RecordFieldHasDefaultOrGenerator<TFields[K]> extends true
+          ? K
+          : never
+        : K
+    ]?: PropertyValueOf<RecordFieldDescriptorOf<TFields[K]>>;
+  }
+>;
+
+type BaseRecordPatchSetOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = Readonly<{
+  [K in keyof TFields]?: PropertyValueOf<RecordFieldDescriptorOf<TFields[K]>>;
+}>;
+
+type BaseRecordPatchUnsetKeyOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = Extract<
+  {
+    [K in keyof TFields]: RecordFieldIsRequired<TFields[K]> extends true
+      ? never
+      : K;
+  }[keyof TFields],
+  string
+>;
+
+type BaseRecordPatchSetFieldMapOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = Readonly<{
+  [
+    K in keyof TFields as RecordFieldIsSet<TFields[K]> extends true ? K : never
+  ]?: ReadonlyArray<RecordFieldSetItemOf<TFields[K]>>;
+}>;
+
+type UnknownPreservedFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['unknownFields'] extends 'preserve'
+    ? Readonly<Record<string, EditorJsonValue | undefined>>
+    : unknown;
+
+/** Inferred readonly record value type for a `SchemaRecordSet` declaration. */
+export type RecordValueOfSpec<TSpec extends SchemaRecordSet> =
+  TSpec['fields'] extends Readonly<Record<string, SchemaRecordField>>
+    ? Readonly<
+        BaseRecordValueOf<TSpec['fields']> &
+          MixinFieldsOf<TSpec> &
+          UnknownPreservedFieldsOf<TSpec>
+      >
+    : HasMixinRecordFields<TSpec> extends true
+      ? Readonly<MixinFieldsOf<TSpec> & UnknownPreservedFieldsOf<TSpec>>
+      : Readonly<Record<string, EditorJsonValue>>;
+
+/** Inferred `put` input type for a `SchemaRecordSet` declaration. */
+export type RecordPutInputOfSpec<TSpec extends SchemaRecordSet> =
+  TSpec['fields'] extends Readonly<Record<string, SchemaRecordField>>
+    ? Readonly<
+        BaseRecordPutInputOf<TSpec['fields']> &
+          MixinFieldsOf<TSpec> &
+          UnknownPreservedFieldsOf<TSpec>
+      >
+    : HasMixinRecordFields<TSpec> extends true
+      ? Readonly<MixinFieldsOf<TSpec> & UnknownPreservedFieldsOf<TSpec>>
+      : Readonly<Record<string, unknown>>;
+
+type UnknownPreservedSetFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['unknownFields'] extends 'preserve'
+    ? Readonly<Record<string, readonly EditorJsonValue[] | undefined>>
+    : unknown;
+
+/** Inferred `patch` delta type for a `SchemaRecordSet` declaration. */
+export type RecordPatchDeltaOfSpec<TSpec extends SchemaRecordSet> =
+  TSpec['fields'] extends Readonly<Record<string, SchemaRecordField>>
+    ? Readonly<{
+        add?: Readonly<
+          BaseRecordPatchSetFieldMapOf<TSpec['fields']> &
+            MixinSetFieldsOf<TSpec> &
+            UnknownPreservedSetFieldsOf<TSpec>
+        >;
+        remove?: Readonly<
+          BaseRecordPatchSetFieldMapOf<TSpec['fields']> &
+            MixinSetFieldsOf<TSpec> &
+            UnknownPreservedSetFieldsOf<TSpec>
+        >;
+        set?: Readonly<
+          BaseRecordPatchSetOf<TSpec['fields']> &
+            MixinFieldsOf<TSpec> &
+            UnknownPreservedFieldsOf<TSpec>
+        >;
+        unset?: ReadonlyArray<
+          TSpec['unknownFields'] extends 'preserve'
+            ? string
+            :
+                | BaseRecordPatchUnsetKeyOf<TSpec['fields']>
+                | Extract<keyof MixinFieldsOf<TSpec>, string>
+        >;
+      }>
+    : HasMixinRecordFields<TSpec> extends true
+      ? Readonly<{
+          add?: Readonly<
+            MixinSetFieldsOf<TSpec> & UnknownPreservedSetFieldsOf<TSpec>
+          >;
+          remove?: Readonly<
+            MixinSetFieldsOf<TSpec> & UnknownPreservedSetFieldsOf<TSpec>
+          >;
+          set?: Readonly<
+            MixinFieldsOf<TSpec> & UnknownPreservedFieldsOf<TSpec>
+          >;
+          unset?: ReadonlyArray<
+            TSpec['unknownFields'] extends 'preserve'
+              ? string
+              : Extract<keyof MixinFieldsOf<TSpec>, string>
+          >;
+        }>
+      : Readonly<{
+          add?: Readonly<Record<string, readonly EditorJsonValue[]>>;
+          remove?: Readonly<Record<string, readonly EditorJsonValue[]>>;
+          set?: Readonly<Record<string, EditorJsonValue>>;
+          unset?: readonly string[];
+        }>;
+
+/** Typed handle returned by `defineRecordSet` for inferred record reads, writes, and selectors. */
+export interface RecordSetHandle<
+  TName extends string = string,
+  TSpec extends SchemaRecordSet = SchemaRecordSet,
+> {
+  readonly '~recordSet.handle': true;
+  readonly name: TName;
+  readonly spec: TSpec;
+}
+
 /** One set of keyed records the document keeps beside its children. */
 export type SchemaRecordSet = Readonly<{
   /**
-   * `retain` leaves this set's puts and drops out of undo and redo, so a
-   * record another change still points at outlives the undo of the commit
-   * that wrote it.
+   * Typed field schemas using `schema.property.*` descriptors (or `{ property, acl }`).
+   * When declared, records validate on `put`, `patch`, document load, and sync admission.
+   */
+  fields?: Readonly<Record<string, SchemaRecordField>>;
+  /**
+   * `retain` leaves this set's writes out of undo and redo, so a record another
+   * change still points at outlives the undo of the commit that wrote it.
    */
   history?: 'retain';
+  /**
+   * Composable mixin field schemas keyed by tag name. Active when a record's
+   * `tagField` contains that tag; dormant mixin fields remain type-checked and
+   * valid under concurrent edits while their `required` constraints apply only
+   * when the tag is active.
+   */
+  mixins?: Readonly<
+    Record<string, Readonly<Record<string, SchemaRecordField>>>
+  >;
+  /**
+   * Enables field-granular mutation (`tx.records.patch`), overwrite `put`, and
+   * per-field CRDT/OT merge via `patch_record`. Defaults to `false` (strict
+   * append-only/immutable sets that throw `EditorRecordConflictError` on overwrite).
+   */
+  mutable?: boolean;
   /**
    * Records of `set` name this set's records by id. `names` gets a plain copy
    * of a record of `set` and returns the ids it names, or null when it cannot
@@ -479,6 +775,11 @@ export type SchemaRecordSet = Readonly<{
     set: string;
   }>;
   /**
+   * Record field holding a base-62 fractional-index ordering key validated by
+   * `isValidFractionalKey` and sorted by `read.records.ordered(set)`.
+   */
+  orderField?: string;
+  /**
    * Record property naming the owning actor for per-author access checks.
    * Requires `suggestWritable: true`. Under `access: 'suggest'`, puts require
    * `after[ownerField] === grant.actor` (and matching `before[ownerField]` when
@@ -486,10 +787,31 @@ export type SchemaRecordSet = Readonly<{
    */
   ownerField?: string;
   /**
+   * Persistence and sync scope: `'document'` (default) persists in `doc.records`
+   * and syncs via `DocumentChange`; `'session'` stays ephemeral per editor
+   * runtime with zero document, history, or sync writes.
+   */
+  scope?: SchemaRecordScope;
+  /**
+   * Optional scope tags for host-enforced wire filtering (`SyncServer` `onAdmit`
+   * and `projectRead`).
+   */
+  scopeTags?: readonly string[];
+  /**
    * Allows a peer with `access: 'suggest'` in an authored sync room to write
    * records in this non-authored set. Defaults to false (requires `access: 'edit'`).
    */
   suggestWritable?: boolean;
+  /**
+   * Record field naming active mixin tags (string or set of strings).
+   * Required when `mixins` is declared.
+   */
+  tagField?: string;
+  /**
+   * Unknown field policy when `fields` is declared. Defaults to `'reject'`;
+   * `'preserve'` permits undeclared JSON fields.
+   */
+  unknownFields?: 'preserve' | 'reject';
 }>;
 
 /** One content-root slot projected onto matching element types. */
@@ -833,7 +1155,7 @@ export type EditorSchemaContribution<
    * Changes, history and collaboration carry them; no read of `children` or
    * `roots` meets them.
    */
-  records?: Readonly<Record<string, SchemaRecordSet>>;
+  records?: Readonly<Record<string, RecordSetHandle | SchemaRecordSet>>;
   /** The complete schema definition exclusively owns the primary root. */
   root?: never;
   /** Named secondary roots only. The reserved key `main` is invalid. */
@@ -855,7 +1177,7 @@ type EditorSchemaDefinitionBase<
   overrides?: never;
   properties?: TProperties;
   /** Keyed record sets beside the document's children. */
-  records?: Readonly<Record<string, SchemaRecordSet>>;
+  records?: Readonly<Record<string, RecordSetHandle | SchemaRecordSet>>;
   /** The implicit primary document root. */
   root: SchemaContent;
   /** Named secondary roots only. The reserved key `main` is invalid. */

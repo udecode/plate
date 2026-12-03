@@ -586,7 +586,7 @@ const rewriteJoinEditOverRemoval = (
         continue;
       }
 
-      case 'set_register':
+      case 'patch_record':
       case 'create_root':
       case 'delete_root': {
         current = applyV4Steps(current, [step]);
@@ -5691,12 +5691,12 @@ export type V4HistoryStepResolveInput = Readonly<{
   canRemoveEmptyParent: boolean;
   editAfter: JsonEditorValue;
   editDocSteps: readonly V4Step[];
-  editRegSteps: ReadonlyArray<import('./types').V4RegisterStep>;
+  editRegSteps: ReadonlyArray<import('./types').V4RecordStep>;
   exact: boolean;
   isSetValued: DocumentSetPropertyResolver;
   stepAfter: JsonEditorValue;
   stepDocSteps: readonly V4Step[];
-  stepRegSteps: ReadonlyArray<import('./types').V4RegisterStep>;
+  stepRegSteps: ReadonlyArray<import('./types').V4RecordStep>;
 }>;
 
 export type V4HistoryStepResolveResult = Readonly<{
@@ -5792,9 +5792,9 @@ export const resolveV4HistoryStepsInternal = (
     }
   }
 
-  let nextStepRegs: ReadonlyArray<import('./types').V4RegisterStep> =
+  let nextStepRegs: ReadonlyArray<import('./types').V4RecordStep> =
     stepRegSteps;
-  let nextEditRegs: ReadonlyArray<import('./types').V4RegisterStep> =
+  let nextEditRegs: ReadonlyArray<import('./types').V4RecordStep> =
     editRegSteps;
 
   if (editRegSteps.length > 0 || stepRegSteps.length > 0) {
@@ -5810,12 +5810,12 @@ export const resolveV4HistoryStepsInternal = (
 
     if (!regRebase.ok) return null;
     nextEditRegs = regRebase.aPrime.filter(
-      (item): item is import('./types').V4RegisterStep =>
-        item.op === 'set_register'
+      (item): item is import('./types').V4RecordStep =>
+        item.op === 'patch_record'
     );
     nextStepRegs = regRebase.bPrime.filter(
-      (item): item is import('./types').V4RegisterStep =>
-        item.op === 'set_register'
+      (item): item is import('./types').V4RecordStep =>
+        item.op === 'patch_record'
     );
   }
 

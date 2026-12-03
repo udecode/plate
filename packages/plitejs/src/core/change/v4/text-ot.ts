@@ -60,7 +60,11 @@ const propDeltaOf = (step: V4PropDelta): V4PropDelta => ({
  */
 export const stripOverriddenPropDelta = (
   a: V4PropDelta,
-  b: V4PropDelta
+  b: V4PropDelta,
+  options: Readonly<{
+    allowReservedNodeKeys?: boolean;
+    keepEmptySet?: boolean;
+  }> = {}
 ): V4PropDelta => {
   const bScalarKeys = new Set<string>([
     ...Object.keys(b.set ?? {}),
@@ -84,7 +88,11 @@ export const stripOverriddenPropDelta = (
           ...(b.add?.[key] ? { add: { [key]: b.add[key] } } : {}),
           ...(b.remove?.[key] ? { remove: { [key]: b.remove[key] } } : {}),
         };
-        const merged = applyPropDeltaToRecord({ [key]: value }, bKeyDelta);
+        const merged = applyPropDeltaToRecord(
+          { [key]: value },
+          bKeyDelta,
+          options
+        );
 
         if (Object.hasOwn(merged, key)) {
           set[key] = cloneJson(merged[key]);
@@ -107,7 +115,10 @@ export const stripOverriddenPropDelta = (
           subtractV4SetValues(added, removed)
         );
 
-        if (remaining.length > 0) {
+        if (
+          remaining.length > 0 ||
+          (options.keepEmptySet && added.length > 0)
+        ) {
           set[key] = remaining;
         } else {
           unset.push(key);

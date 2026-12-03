@@ -18,8 +18,13 @@ import {
 } from '../../core/change/tokens';
 import { extractV4Between } from '../../core/change/v4/extract';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
-import { V4_REGISTER_SET, type V4Step } from '../../core/change/v4/types';
+import {
+  V4_RECORD_META_SET,
+  V4_REGISTER_SET,
+  type V4Step,
+} from '../../core/change/v4/types';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
+import { canonicalCompiledRecordSet } from '../../core/record-schema';
 import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
 import type { AnyEditor } from '../../interfaces/editor';
@@ -47,7 +52,7 @@ export const SYNC_CLOSE = {
 } as const;
 
 /** Raised whenever either end changes how it rebases or judges a batch. */
-export const SYNC_RULES = 11;
+export const SYNC_RULES = 12;
 
 /** Both ends rebase with these settings, the accepted change first. */
 export const SYNC_REBASE = {
@@ -291,19 +296,28 @@ export const digestOf = ({
     })
   );
 
-export const schemaFingerprintOf = async (editor: AnyEditor) =>
-  sha256(
+export const schemaFingerprintOf = async (editor: AnyEditor) => {
+  const compiled = getCompiledEditorSchema(editor);
+  const documentRecordSets = [...compiled.recordSets.entries()]
+    .filter(([, spec]) => spec.scope !== 'session')
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([name, spec]) => [name, canonicalCompiledRecordSet(spec)] as const);
+
+  return sha256(
     JSON.stringify({
       identity: editor.read.schema.identity(),
+      recordContracts: Object.fromEntries(documentRecordSets),
       records: [
         ...new Set([
-          ...getCompiledEditorSchema(editor).recordSets.keys(),
+          ...documentRecordSets.map(([name]) => name),
+          V4_RECORD_META_SET,
           V4_REGISTER_SET,
         ]),
       ].sort(),
       rules: SYNC_RULES,
     })
   );
+};
 
 export const documentOf = (value: JsonEditorValue): JsonEditorValue => {
   const records = recordStoreToJson(getValueRecords(value));
@@ -436,8 +450,11 @@ const writtenIdsOfSteps = (
         break;
       }
       case 'create_root':
-      case 'delete_root':
-      case 'set_register': {
+      case 'delete_root': {
+        break;
+      }
+      case 'patch_record': {
+        ids.add(`record:${step.recordSet}\u0000${step.id}`);
         break;
       }
     }

@@ -1,6 +1,7 @@
 import {
   type DocumentChange,
   getInternalDocumentChangeRecords,
+  getV4RecordSteps,
   getV4Steps,
   withoutRetainedRecordSets,
 } from '../../core/change/document-change';
@@ -353,7 +354,8 @@ const scopeOfSteps = (
         lists.add(`${ROOT_LIST_PREFIX}${step.root}`);
         break;
       }
-      case 'set_register': {
+      case 'patch_record': {
+        direct.add(`record:${step.recordSet}\u0000${step.id}`);
         break;
       }
     }
@@ -396,16 +398,25 @@ const scopesCollide = (left: TakeBackScope, right: TakeBackScope): boolean => {
 
 const keepsItsRecords = (entry: PutEntry, head: JsonEditorValue) => {
   const written = getValueRecords(entry.after);
+  const rawRecords = getInternalDocumentChangeRecords(entry.change);
+  const recordSteps = getV4RecordSteps(entry.change);
 
   return [...entry.later.map(({ after }) => after), head].every((value) => {
     const store = getValueRecords(value);
 
-    return [...getInternalDocumentChangeRecords(entry.change)].every(
-      ([set, ids]) =>
-        [...ids.keys()].every(
-          (id) =>
-            getRecordText(store, set, id) === getRecordText(written, set, id)
-        )
+    const rawMatches = [...rawRecords].every(([set, ids]) =>
+      [...ids.keys()].every(
+        (id) =>
+          getRecordText(store, set, id) === getRecordText(written, set, id)
+      )
+    );
+
+    if (!rawMatches) return false;
+
+    return recordSteps.every(
+      (step) =>
+        getRecordText(store, step.recordSet, step.id) ===
+        getRecordText(written, step.recordSet, step.id)
     );
   });
 };

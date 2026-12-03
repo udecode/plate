@@ -118,7 +118,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   isInternalRecordsOnlyChange,
   isUnboundV4DocumentChange,
   transformInternalDocumentChange,
@@ -153,6 +153,12 @@ import {
   type OpenToken,
   PROPERTY_SECTION_LENGTH,
 } from './change/tokens';
+import {
+  assertRecordMetaSet,
+  parseRecordMetaKey,
+  readRecordMeta,
+  recordMetaKey,
+} from './change/v4/record-steps';
 import { V4_REGISTER_SET } from './change/v4/types';
 import { cloneFrozen, cloneValue } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
@@ -244,6 +250,7 @@ import {
   getDocumentState,
   getEditorChildrenRoot,
   getEditorDocumentRecords,
+  getEditorSessionRecords,
   getEditorTransactionDepth,
   getMutationVersion,
   getOwnerStore,
@@ -290,18 +297,15 @@ import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { assertProposeOnlyRecordChanges } from './record-policy';
 import {
-  canonicalRecordJson,
   collectValueRecords,
   deriveValue,
   EMPTY_RECORD_STORE,
-  filterRecordOps,
   getRecordSetVersion,
   getValueRecords,
   hasValueRecords,
   NO_RECORD_OPS,
   readRecord,
   recordOpsBetween,
-  recordPutsOf,
   recordSetIds,
   type RecordStore,
   withValueRecords,
@@ -2124,6 +2128,14 @@ const hasTransactionNetChanges = (
 
   if (snapshot.dirtyStateKeys.size > 0) return true;
 
+  if (
+    snapshot.sessionRecordsChanged &&
+    recordOpsBetween(snapshot.sessionRecordsBefore, snapshot.sessionRecords)
+      .size > 0
+  ) {
+    return true;
+  }
+
   return (
     !areEditorJsonValuesEqual(
       getCurrentSelection(editor),
@@ -3799,10 +3811,12 @@ export const createEditorDocumentChangeBuilder = (
               before: before as EditorDocumentValue,
             });
           },
-          validateRecordsOnlyChange: (change) => {
+          validateRecordsOnlyChange: (change, before, after) => {
             assertRevision();
-            schema.assertRecordSetsDeclared(
-              getInternalDocumentChangeRecords(change).keys()
+            schema.assertRecordChangeValid(
+              before as EditorDocumentValue,
+              after as EditorDocumentValue,
+              change
             );
           },
         }
@@ -4776,7 +4790,7 @@ export const applyTransactionSpecDocumentChangeStep = (
     !options.reconcilingSharedFields &&
     snapshot.stagedSharedFields.size > 0
   ) {
-    for (const regStep of getV4RegisterSteps(step.change)) {
+    for (const regStep of getV4RecordSteps(step.change)) {
       snapshot.stagedSharedFields.delete(regStep.id);
     }
   }
@@ -5211,6 +5225,7 @@ const createEditorUpdateDraftContext = (
   );
   const ownerStore = getOwnerStore(editor);
   const { records } = ownerStore;
+  const sessionRecords = getEditorSessionRecords(editor);
   const builder = createEditorDocumentChangeBuilder(
     editor,
     getChangeValue(transactionRoots, records)
@@ -5269,6 +5284,9 @@ const createEditorUpdateDraftContext = (
     runtimeIndexRollbacks: new Map(),
     selection,
     selectionRoot,
+    sessionRecords,
+    sessionRecordsBefore: sessionRecords,
+    sessionRecordsChanged: false,
     skipCorrections: false,
     stagedSharedFields: new Map(),
     tags: new Set(getCurrentUpdateTags(editor)),
@@ -5342,6 +5360,9 @@ const publishTransactionDraft = (
 
   store.roots = roots;
   store.records = getValueRecords(context.snapshot.builder.value);
+  if (context.snapshot.sessionRecordsChanged) {
+    store.sessionRecords = context.snapshot.sessionRecords;
+  }
   store.currentChildrenRoot = currentRoot;
   store.children = rootSourceOf(roots, currentRoot);
   setSelectionStateCaret(
@@ -5913,6 +5934,8 @@ export const runEditorTransaction = <R>(
                   selectionChanged:
                     !selectionPositionEquals(selectionBefore, selectionAfter) ||
                     snapshot.selectionRoot !== draftContext.caret.root,
+                  sessionRecordsAfter: snapshot.sessionRecords,
+                  sessionRecordsBefore: snapshot.sessionRecordsBefore,
                   tags: [...snapshot.tags],
                 },
                 {
@@ -6616,6 +6639,8 @@ const buildDryRunCommit = (
       selectionChanged:
         !selectionPositionEquals(selectionBefore, selectionAfter) ||
         snapshot.selectionRoot !== draftContext.caret.root,
+      sessionRecordsAfter: snapshot.sessionRecords,
+      sessionRecordsBefore: snapshot.sessionRecordsBefore,
       tags: [...snapshot.tags],
     },
     {
@@ -7373,21 +7398,125 @@ export const replaceTransformedSnapshot = (
           ? getValueRecords(snapshotInput)
           : EMPTY_RECORD_STORE;
 
+        assertRecordMetaSet(inputRecords);
+
         if (hasValueRecords(snapshotInput)) {
+          const compiledRecordSets = getCompiledEditorSchema(editor).recordSets;
+
+          for (const set of Object.keys(inputRecords)) {
+            if (compiledRecordSets.get(set)?.scope === 'session') {
+              throw new Error(
+                `Session record set "${set}" cannot be loaded through value.replace.`
+              );
+            }
+          }
+
           const allOps = recordOpsBetween(
             getEditorDocumentRecords(editor),
             inputRecords
           );
-          const records = recordPutsOf(
-            allOps.has(V4_REGISTER_SET)
-              ? filterRecordOps(allOps, (set) => set !== V4_REGISTER_SET)
-              : allOps
-          );
+          const mutableRecordSteps: Array<
+            import('./change/v4/types').V4RecordStep
+          > = [];
+          const emittedMutableKeys = new Set<string>();
+          const immutableOps = new Map<string, Map<string, string | null>>();
+          const preserveIncomingMeta = !isBoundToSharedRoom(editor);
 
-          if (records.size > 0) {
+          for (const [set, entries] of allOps) {
+            if (set === V4_REGISTER_SET || set === 'record-meta') continue;
+
+            const spec = compiledRecordSets.get(set);
+
+            if (spec?.mutable) {
+              const inputSetVer = getRecordSetVersion(inputRecords, set);
+
+              for (const [id, json] of entries) {
+                if (json === null) continue;
+                const rec = readRecord(inputSetVer, id);
+
+                if (!rec) continue;
+                const incomingMeta = preserveIncomingMeta
+                  ? readRecordMeta(inputRecords, set, id)
+                  : null;
+
+                emittedMutableKeys.add(recordMetaKey(set, id));
+                mutableRecordSteps.push({
+                  action: 'put',
+                  ...(incomingMeta?.fields &&
+                  Object.keys(incomingMeta.fields).length > 0
+                    ? { fieldWriteIds: incomingMeta.fields }
+                    : {}),
+                  id,
+                  op: 'patch_record',
+                  record: rec,
+                  recordSet: set,
+                  writeId:
+                    incomingMeta?.baseWriteId ??
+                    getCompiledEditorSchema(editor).elementIdMint.next(),
+                });
+              }
+            } else {
+              const puts = new Map<string, string | null>();
+
+              for (const [id, json] of entries) {
+                if (json !== null) puts.set(id, json);
+              }
+              if (puts.size > 0) immutableOps.set(set, puts);
+            }
+          }
+
+          if (preserveIncomingMeta) {
+            const metaEntries = allOps.get('record-meta');
+
+            if (metaEntries) {
+              for (const [metaKey, json] of metaEntries) {
+                if (json === null || emittedMutableKeys.has(metaKey)) continue;
+                const parsed = parseRecordMetaKey(metaKey);
+
+                if (!parsed) continue;
+                const { id, recordSet } = parsed;
+
+                if (!compiledRecordSets.get(recordSet)?.mutable) continue;
+                const rec = readRecord(
+                  getRecordSetVersion(inputRecords, recordSet),
+                  id
+                );
+
+                if (!rec) continue;
+                const incomingMeta = readRecordMeta(
+                  inputRecords,
+                  recordSet,
+                  id
+                );
+
+                if (!incomingMeta) continue;
+                emittedMutableKeys.add(metaKey);
+                mutableRecordSteps.push({
+                  action: 'put',
+                  ...(incomingMeta.fields &&
+                  Object.keys(incomingMeta.fields).length > 0
+                    ? { fieldWriteIds: incomingMeta.fields }
+                    : {}),
+                  id,
+                  op: 'patch_record',
+                  record: rec,
+                  recordSet,
+                  writeId: incomingMeta.baseWriteId,
+                });
+              }
+            }
+          }
+
+          if (immutableOps.size > 0) {
             applyDocumentChange(
               editor,
-              createInternalDocumentChange(new Map(), { records })
+              createInternalDocumentChange(new Map(), { records: immutableOps })
+            );
+          }
+          if (mutableRecordSteps.length > 0) {
+            applyDocumentChange(
+              editor,
+              createRegisterDocumentChange(mutableRecordSteps)
             );
           }
         }
@@ -7526,7 +7655,7 @@ export const replaceTransformedSnapshot = (
 
           const stageRawRegister = (
             key: string,
-            rawEncoded: string | null,
+            rawValue: import('../interfaces/json').EditorJsonValue | undefined,
             replaceFromAbsent: boolean,
             sourceWriteId?: string
           ) => {
@@ -7534,8 +7663,9 @@ export const replaceTransformedSnapshot = (
               activeSnapshot.stagedSharedFields.set(key, {
                 baselineValue: undefined,
                 compare: Object.is,
+                hasRawValue: true,
                 key,
-                rawEncoded,
+                rawValue,
                 ...(replaceFromAbsent ? { replaceFromAbsent: true } : {}),
                 ...(sourceWriteId !== undefined ? { sourceWriteId } : {}),
                 value: undefined,
@@ -7543,21 +7673,32 @@ export const replaceTransformedSnapshot = (
               bumpMutationVersion(editor);
               markTransactionChanged(editor);
             } else {
+              const writeId =
+                sourceWriteId !== undefined &&
+                !isBoundToSharedRoom(editor) &&
+                replaceFromAbsent
+                  ? sourceWriteId
+                  : getCompiledEditorSchema(editor).elementIdMint.next();
+
               applyRecordChange(
                 editor,
                 createRegisterDocumentChange([
-                  {
-                    after: rawEncoded,
-                    id: key,
-                    op: 'set_register',
-                    set: V4_REGISTER_SET,
-                    writeId:
-                      sourceWriteId !== undefined &&
-                      !isBoundToSharedRoom(editor) &&
-                      replaceFromAbsent
-                        ? sourceWriteId
-                        : getCompiledEditorSchema(editor).elementIdMint.next(),
-                  },
+                  rawValue === undefined
+                    ? {
+                        action: 'drop',
+                        id: key,
+                        op: 'patch_record',
+                        recordSet: V4_REGISTER_SET,
+                        writeId,
+                      }
+                    : {
+                        action: 'put',
+                        id: key,
+                        op: 'patch_record',
+                        record: { value: rawValue },
+                        recordSet: V4_REGISTER_SET,
+                        writeId,
+                      },
                 ])
               );
             }
@@ -7576,7 +7717,7 @@ export const replaceTransformedSnapshot = (
               if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
               stageRawRegister(
                 key,
-                parsed.encoded,
+                parsed.value,
                 beforeEntry === undefined,
                 parsed.writeId
               );
@@ -7595,15 +7736,17 @@ export const replaceTransformedSnapshot = (
                   legacyValue !== undefined &&
                   !stateFieldValuesEqual(field, legacyValue, initialValue)
                 ) {
-                  const encoded = canonicalRecordJson(
-                    runtime.serialize(legacyValue)
-                  );
+                  const serialized = runtime.serialize(legacyValue);
 
                   if (
                     !isRecord(beforeEntry) ||
-                    beforeEntry.encoded !== encoded
+                    !areEditorJsonValuesEqual(beforeEntry.value, serialized)
                   ) {
-                    stageRawRegister(key, encoded, beforeEntry === undefined);
+                    stageRawRegister(
+                      key,
+                      serialized,
+                      beforeEntry === undefined
+                    );
                   }
                   continue;
                 }
@@ -7615,7 +7758,7 @@ export const replaceTransformedSnapshot = (
                 Object.hasOwn(legacySharedMeta, key)) &&
               beforeEntry !== undefined
             ) {
-              stageRawRegister(key, null, false);
+              stageRawRegister(key, undefined, false);
             }
           }
         }

@@ -4,11 +4,11 @@ import type {
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { isRecord } from './change/json';
-import { applyV4RegisterSteps } from './change/v4/apply';
+import { applyV4RecordSteps } from './change/v4/apply';
+import { assertRecordMetaSet } from './change/v4/record-steps';
 import { V4_REGISTER_SET } from './change/v4/types';
 import { stateFieldValuesEqual } from './owner-store';
 import {
-  canonicalRecordJson,
   getRecordIds,
   getRecordSetVersion,
   getValueRecords,
@@ -25,19 +25,18 @@ import {
 } from './value-codec';
 
 export type SharedStateRegisterEntry = Readonly<{
-  encoded: string;
   value: EditorJsonValue;
   writeId: string;
 }>;
 
-/** Parse and validate one `records['shared-state']` register entry. @internal */
+/** Parse and validate one `records['shared-state']` entry. @internal */
 export const parseSharedStateRegisterEntry = (
   entry: unknown,
   key: string
 ): SharedStateRegisterEntry => {
   if (!isRecord(entry)) {
     throw new Error(
-      `Invalid shared-state register "${key}": expected an object with "encoded" and "writeId".`
+      `Invalid shared-state register "${key}": expected an object with "value" and "writeId".`
     );
   }
 
@@ -45,16 +44,16 @@ export const parseSharedStateRegisterEntry = (
 
   if (
     keys.length !== 2 ||
-    !Object.hasOwn(entry, 'encoded') ||
+    !Object.hasOwn(entry, 'value') ||
     !Object.hasOwn(entry, 'writeId')
   ) {
     throw new Error(
-      `Invalid shared-state register "${key}": expected exact keys "encoded" and "writeId".`
+      `Invalid shared-state register "${key}": expected exact keys "value" and "writeId".`
     );
   }
-  if (typeof entry.encoded !== 'string') {
+  if (!isEditorJsonValue(entry.value)) {
     throw new Error(
-      `Invalid shared-state register "${key}": "encoded" must be a JSON string.`
+      `Invalid shared-state register "${key}": "value" must be JSON-compatible.`
     );
   }
   if (typeof entry.writeId !== 'string' || entry.writeId.length === 0) {
@@ -63,24 +62,8 @@ export const parseSharedStateRegisterEntry = (
     );
   }
 
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(entry.encoded);
-  } catch {
-    throw new Error(
-      `Invalid shared-state register "${key}": "encoded" is not valid JSON.`
-    );
-  }
-  if (!isEditorJsonValue(parsed)) {
-    throw new Error(
-      `Invalid shared-state register "${key}": "encoded" must parse to a JSON value.`
-    );
-  }
-
   return {
-    encoded: entry.encoded,
-    value: parsed as EditorJsonValue,
+    value: entry.value as EditorJsonValue,
     writeId: entry.writeId,
   };
 };
@@ -120,14 +103,15 @@ export const liftLegacySharedMetaRecord = <TValue>(
   if (stateFieldValuesEqual(field, legacyValue, initial)) return records;
   const runtime = getStateFieldRuntime(field);
 
-  return applyV4RegisterSteps(records, [
+  return applyV4RecordSteps(records, [
     {
-      after: canonicalRecordJson(
-        runtime.serialize(legacyValue as Exclude<TValue, undefined>)
-      ),
+      action: 'put',
       id: field.key,
-      op: 'set_register',
-      set: V4_REGISTER_SET,
+      op: 'patch_record',
+      record: {
+        value: runtime.serialize(legacyValue as Exclude<TValue, undefined>),
+      },
+      recordSet: V4_REGISTER_SET,
       writeId: `init:${field.key}`,
     },
   ]);
@@ -193,6 +177,7 @@ export const completePersistedDocumentFields = (
   let records = getValueRecords(document);
 
   assertSharedStateRecordSet(records);
+  assertRecordMetaSet(records);
 
   const initialRecords = records;
 
@@ -215,27 +200,28 @@ export const completePersistedDocumentFields = (
         const currentValue = runtime.deserialize(parsed.value);
 
         if (currentValue === undefined) {
-          records = applyV4RegisterSteps(records, [
+          records = applyV4RecordSteps(records, [
             {
-              after: null,
+              action: 'drop',
               id: field.key,
-              op: 'set_register',
-              set: V4_REGISTER_SET,
+              op: 'patch_record',
+              recordSet: V4_REGISTER_SET,
               writeId: parsed.writeId,
             },
           ]);
           continue;
         }
 
-        const reencoded = canonicalRecordJson(runtime.serialize(currentValue));
+        const reencoded = runtime.serialize(currentValue);
 
-        if (reencoded !== parsed.encoded) {
-          records = applyV4RegisterSteps(records, [
+        if (!areEditorJsonValuesEqual(reencoded, parsed.value)) {
+          records = applyV4RecordSteps(records, [
             {
-              after: reencoded,
+              action: 'put',
               id: field.key,
-              op: 'set_register',
-              set: V4_REGISTER_SET,
+              op: 'patch_record',
+              record: { value: reencoded },
+              recordSet: V4_REGISTER_SET,
               writeId: parsed.writeId,
             },
           ]);

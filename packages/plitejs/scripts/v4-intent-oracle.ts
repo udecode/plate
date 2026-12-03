@@ -478,53 +478,57 @@ const checkPinnedInvariants = () => {
     );
   }
 
-  // 9. set_register ABA undo protection (CE13)
+  // 9. patch_record ABA undo protection (CE13)
   {
     const base0: JsonEditorValue = { children: [p('p1', 'doc')] };
     const base = applyV4Steps(base0, [
       {
-        after: '"Spec"',
+        action: 'put',
         id: 'status',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'Spec' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'w1',
       },
     ]);
     const bobABA: V4Step[] = [
       {
-        after: '"Review"',
+        action: 'put',
         id: 'status',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'Review' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'w2',
       },
       {
-        after: '"Spec"',
+        action: 'put',
         id: 'status',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'Spec' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'w3',
       },
     ];
     const aliceUndo: V4Step[] = [
       {
-        after: '"Draft"',
+        action: 'put',
         expectedWriteId: 'w1',
         id: 'status',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'Draft' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'w4',
       },
     ];
     const res = assertDiamondConverges(
-      'CE13 set_register ABA undo',
+      'CE13 patch_record ABA undo',
       base,
       bobABA,
       aliceUndo
     );
 
     assert.deepEqual(res.after.records?.[V4_REGISTER_SET]?.status, {
-      encoded: '"Spec"',
+      value: 'Spec',
       writeId: 'w3',
     });
     assert.deepEqual(res.bOutcomes, ['satisfied']);
@@ -563,7 +567,7 @@ const ALL_14_OPS = [
   'unwrap_inline',
   'create_root',
   'delete_root',
-  'set_register',
+  'patch_record',
 ] as const;
 
 type OpKind = (typeof ALL_14_OPS)[number];
@@ -586,10 +590,11 @@ const makeMatrixBase = (): JsonEditorValue =>
     },
     [
       {
-        after: '"v0"',
+        action: 'put',
         id: 'k1',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'v0' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'w0',
       },
     ]
@@ -780,21 +785,23 @@ const sampleStepsForOp = (op: OpKind, side: 'a' | 'b'): V4Step[] => {
     case 'delete_root': {
       return [{ op: 'delete_root', root: 'aside' }];
     }
-    case 'set_register': {
+    case 'patch_record': {
       return [
         {
-          after: `"${s}"`,
+          action: 'put',
           id: 'k1',
-          op: 'set_register',
-          set: V4_REGISTER_SET,
+          op: 'patch_record',
+          record: { value: s },
+          recordSet: V4_REGISTER_SET,
           writeId: `w-${s}`,
         },
         {
-          after: `"cas-${s}"`,
+          action: 'put',
           expectedWriteId: 'w0',
           id: 'k1',
-          op: 'set_register',
-          set: V4_REGISTER_SET,
+          op: 'patch_record',
+          record: { value: `cas-${s}` },
+          recordSet: V4_REGISTER_SET,
           writeId: `wc-${s}`,
         },
       ];
@@ -1156,16 +1163,28 @@ const generateRandomStep = (
     }
     case 13: {
       const wId = mint();
+      const id = pick(rng, ['k1', 'k2']);
+      const expected =
+        rng() < 0.35 ? { expectedWriteId: pick(rng, ['w0', null]) } : {};
+
+      if (rng() < 0.15) {
+        return {
+          action: 'drop',
+          ...expected,
+          id,
+          op: 'patch_record',
+          recordSet: V4_REGISTER_SET,
+          writeId: wId,
+        };
+      }
 
       return {
-        after:
-          rng() < 0.15
-            ? null
-            : JSON.stringify(pick(rng, ['draft', 'review', 'done'])),
-        ...(rng() < 0.35 ? { expectedWriteId: pick(rng, ['w0', null]) } : {}),
-        id: pick(rng, ['k1', 'k2']),
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        action: 'put',
+        ...expected,
+        id,
+        op: 'patch_record',
+        record: { value: pick(rng, ['draft', 'review', 'done']) },
+        recordSet: V4_REGISTER_SET,
         writeId: wId,
       };
     }
@@ -2217,61 +2236,67 @@ const checkRelapseInvariants = () => {
     );
   }
 
-  // 3. Multi-step set_register rebase verifying dynamic colState.records view.
+  // 3. Multi-step patch_record rebase verifying dynamic colState.records view.
   const regSeed: JsonEditorValue = {
     children: [{ children: [{ text: 'doc' }], id: 'p1', type: 'paragraph' }],
   };
   const regBase = applyV4Steps(regSeed, [
     {
-      after: '"init"',
+      action: 'put',
       id: 'r1',
-      op: 'set_register',
-      set: V4_REGISTER_SET,
+      op: 'patch_record',
+      record: { value: 'init' },
+      recordSet: V4_REGISTER_SET,
       writeId: 'w0',
     },
     {
-      after: '"keep"',
+      action: 'put',
       id: 'r2',
-      op: 'set_register',
-      set: V4_REGISTER_SET,
+      op: 'patch_record',
+      record: { value: 'keep' },
+      recordSet: V4_REGISTER_SET,
       writeId: 'w0',
     },
   ]);
 
   assertDiamondConverges(
-    'multi-step set_register colState.records visibility',
+    'multi-step patch_record colState.records visibility',
     regBase,
     [
       {
-        after: '"a1"',
+        action: 'put',
         id: 'r1',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'a1' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'wa1',
       },
       {
-        after: '"a2"',
+        action: 'put',
         expectedWriteId: 'w0',
         id: 'r2',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'a2' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'wa2',
       },
     ],
     [
       {
-        after: '"b1"',
+        action: 'put',
         id: 'r1',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'b1' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'wb1',
       },
       {
-        after: '"b2"',
+        action: 'put',
         expectedWriteId: 'wb1',
         id: 'r1',
-        op: 'set_register',
-        set: V4_REGISTER_SET,
+        op: 'patch_record',
+        record: { value: 'b2' },
+        recordSet: V4_REGISTER_SET,
         writeId: 'wb2',
       },
     ]

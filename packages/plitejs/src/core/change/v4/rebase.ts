@@ -2,16 +2,14 @@ import { getDefined } from '../../../internal/get-defined';
 import { readNamedRootChildren } from '../../../internal/root-location';
 import {
   deriveValue,
-  getRecordSetVersion,
   getValueRecords,
-  readRecord,
   type RecordStore,
   showValueRecords,
   withValueRecords,
 } from '../../record-store';
 import { countCoreWork } from '../../work';
 import { rootIndexOf } from '../document-index';
-import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
+import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { visitRootNames } from '../lazy-root';
 import {
   isElementNode,
@@ -34,6 +32,7 @@ import {
 } from './apply';
 import { canonicalizeRebasedGrids } from './grid';
 import { getValueIdLookup } from './lower';
+import { transformV4RecordStepPair } from './record-steps';
 import {
   isTextStep,
   stripFixedPropsFromDelta,
@@ -210,7 +209,7 @@ const referencedElementIds = (step: V4Step): string[] => {
     }
     case 'create_root':
     case 'delete_root':
-    case 'set_register': {
+    case 'patch_record': {
       return [];
     }
   }
@@ -1351,70 +1350,13 @@ export const transformV4StepPair = (
     return { ok: false, reason: 'move-conflict' };
   }
 
-  // 1. Register ops (set_register)
-  if (a.op === 'set_register' || b.op === 'set_register') {
-    if (a.op !== 'set_register' || b.op !== 'set_register') {
-      return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
-    }
-    if (a.set !== b.set || a.id !== b.id) {
+  // 1. Mutable record ops (patch_record)
+  if (a.op === 'patch_record' || b.op === 'patch_record') {
+    if (a.op !== 'patch_record' || b.op !== 'patch_record') {
       return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
     }
 
-    const current = readRecord(getRecordSetVersion(doc.records, a.set), a.id);
-    const currentWriteId =
-      isRecord(current) && typeof current.writeId === 'string'
-        ? current.writeId
-        : null;
-
-    const aActive =
-      a.expectedWriteId === undefined || a.expectedWriteId === currentWriteId;
-    const bActive =
-      b.expectedWriteId === undefined || b.expectedWriteId === currentWriteId;
-
-    if (!aActive && !bActive) {
-      return { aPrime: [], bOutcome: 'satisfied', bPrime: [], ok: true };
-    }
-    if (!aActive) {
-      return { aPrime: [], bOutcome: 'applied', bPrime: [b], ok: true };
-    }
-    if (!bActive) {
-      return { aPrime: [a], bOutcome: 'satisfied', bPrime: [], ok: true };
-    }
-
-    // Both active: if b is a CAS undo guarded on old writeId and a changed writeId,
-    // b's CAS guard fails after a, so a wins and b becomes a no-op!
-    if (b.expectedWriteId !== undefined && a.writeId !== b.expectedWriteId) {
-      const unconditionalA: V4Step = {
-        after: a.after,
-        id: a.id,
-        op: 'set_register',
-        set: a.set,
-        writeId: a.writeId,
-      };
-
-      return {
-        aPrime: [unconditionalA],
-        bOutcome: 'satisfied',
-        bPrime: [],
-        ok: true,
-      };
-    }
-
-    // Forward LWW (or b's CAS still matches a.writeId): b wins in room order.
-    const unconditionalB: V4Step = {
-      after: b.after,
-      id: b.id,
-      op: 'set_register',
-      set: b.set,
-      writeId: b.writeId,
-    };
-
-    return {
-      aPrime: [],
-      bOutcome: 'applied',
-      bPrime: [unconditionalB],
-      ok: true,
-    };
+    return transformV4RecordStepPair(doc.records, a, b);
   }
 
   // 2. Root lifecycle (create_root, delete_root)

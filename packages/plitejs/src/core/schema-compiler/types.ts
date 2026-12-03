@@ -15,6 +15,8 @@ import type {
   SchemaProperty,
   SchemaPropertyKey,
   SchemaPropertyLandingPolicy,
+  SchemaRecordFieldAcl,
+  SchemaRecordScope,
   SchemaRecordSet,
   SchemaTarget,
 } from '../../interfaces/schema';
@@ -154,18 +156,47 @@ export type CompiledSchemaRoot = Readonly<{
   name: string | null;
 }>;
 
+export type CompiledSchemaRecordField = Readonly<{
+  acl?: SchemaRecordFieldAcl;
+  descriptor: PropertyValueDescriptor;
+}>;
+
+export type StructuralCompiledSchemaRecordField = Readonly<{
+  acl?: SchemaRecordFieldAcl;
+  descriptor: StructuralPropertyValueDescriptor;
+}>;
+
 export type CompiledSchemaRecordSet = Readonly<{
+  fields?: ReadonlyMap<string, CompiledSchemaRecordField>;
   history: 'retain' | 'undo';
+  mixins?: ReadonlyMap<string, ReadonlyMap<string, CompiledSchemaRecordField>>;
+  mutable: boolean;
   namedBy?: SchemaRecordSet['namedBy'];
+  orderField?: string;
   ownerField?: string;
+  scope: SchemaRecordScope;
+  scopeTags?: readonly string[];
   suggestWritable?: boolean;
+  tagField?: string;
+  unknownFields: 'preserve' | 'reject';
 }>;
 
 export type StructuralCompiledSchemaRecordSet = Readonly<{
+  fields?: ReadonlyMap<string, StructuralCompiledSchemaRecordField>;
   history: 'retain' | 'undo';
+  mixins?: ReadonlyMap<
+    string,
+    ReadonlyMap<string, StructuralCompiledSchemaRecordField>
+  >;
+  mutable: boolean;
   namedBy?: Readonly<{ set: string }>;
+  orderField?: string;
   ownerField?: string;
+  scope: SchemaRecordScope;
+  scopeTags?: readonly string[];
   suggestWritable?: boolean;
+  tagField?: string;
+  unknownFields: 'preserve' | 'reject';
 }>;
 
 export type CompiledSchemaPropertyMergeStrategy = 'replace' | 'set';

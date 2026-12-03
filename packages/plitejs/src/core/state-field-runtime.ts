@@ -8,7 +8,7 @@ import type {
 } from '../interfaces/editor';
 import type { DocumentChangeStep } from './change/builder';
 import { createRegisterDocumentChange } from './change/document-change';
-import { applyV4RegisterSteps } from './change/v4/apply';
+import { applyV4RecordSteps } from './change/v4/apply';
 import { V4_REGISTER_SET } from './change/v4/types';
 import { cloneFrozen, containsMutableBuiltin, isolateReadValue } from './clone';
 import {
@@ -218,7 +218,7 @@ const readVisibleSharedFieldValue = <TValue>(
     for (let i = contexts.length - 1; i >= 0; i -= 1) {
       const staged = contexts[i]?.snapshot.stagedSharedFields.get(field.key);
 
-      if (staged !== undefined && staged.rawEncoded === undefined) {
+      if (staged !== undefined && !staged.hasRawValue) {
         return isolateReadValue(staged.value) as TValue;
       }
     }
@@ -383,14 +383,14 @@ export const activateStateField = <TValue>(
               { clearRegister: true }
             );
           } else {
-            getOwnerStore(editor).records = applyV4RegisterSteps(
+            getOwnerStore(editor).records = applyV4RecordSteps(
               getEditorDocumentRecords(editor),
               [
                 {
-                  after: null,
+                  action: 'drop',
                   id: field.key,
-                  op: 'set_register',
-                  set: V4_REGISTER_SET,
+                  op: 'patch_record',
+                  recordSet: V4_REGISTER_SET,
                   writeId: `init:${field.key}`,
                 },
               ]

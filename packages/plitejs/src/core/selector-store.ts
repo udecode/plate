@@ -41,6 +41,9 @@ type EditorSelectorCommitDispatcher = {
   nodeBuckets: KeyedBucket<NodeKey>;
   pathBuckets: KeyedBucket<NodeKey>;
   presenceBuckets: KeyedBucket<NodeKey>;
+  recordFieldBuckets: KeyedBucket<string>;
+  recordIdBuckets: KeyedBucket<string>;
+  recordSetBuckets: KeyedBucket<string>;
   selectionBuckets: KeyedBucket<NodeKey>;
   stateFieldBuckets: KeyedBucket<string>;
   textBuckets: KeyedBucket<NodeKey>;
@@ -103,6 +106,19 @@ const registerCommitEntry = (
   for (const fieldKey of deps.stateFieldKeys) {
     addToBucket(dispatcher.stateFieldBuckets, fieldKey, entry);
   }
+  for (const { field, id, recordSet } of deps.recordEntries) {
+    if (field !== null) {
+      addToBucket(
+        dispatcher.recordFieldBuckets,
+        `${recordSet}\u0000${id ?? ''}\u0000${field}`,
+        entry
+      );
+    } else if (id !== null) {
+      addToBucket(dispatcher.recordIdBuckets, `${recordSet}\u0000${id}`, entry);
+    } else {
+      addToBucket(dispatcher.recordSetBuckets, recordSet, entry);
+    }
+  }
   for (const { kind, nodeKey } of deps.nodeEntries) {
     switch (kind) {
       case null: {
@@ -157,6 +173,23 @@ const unregisterCommitEntry = (
   for (const fieldKey of deps.stateFieldKeys) {
     removeFromBucket(dispatcher.stateFieldBuckets, fieldKey, entry);
   }
+  for (const { field, id, recordSet } of deps.recordEntries) {
+    if (field !== null) {
+      removeFromBucket(
+        dispatcher.recordFieldBuckets,
+        `${recordSet}\u0000${id ?? ''}\u0000${field}`,
+        entry
+      );
+    } else if (id !== null) {
+      removeFromBucket(
+        dispatcher.recordIdBuckets,
+        `${recordSet}\u0000${id}`,
+        entry
+      );
+    } else {
+      removeFromBucket(dispatcher.recordSetBuckets, recordSet, entry);
+    }
+  }
   for (const { kind, nodeKey } of deps.nodeEntries) {
     switch (kind) {
       case null: {
@@ -209,6 +242,9 @@ const getOrCreateDispatcher = (
     nodeBuckets: new Map(),
     pathBuckets: new Map(),
     presenceBuckets: new Map(),
+    recordFieldBuckets: new Map(),
+    recordIdBuckets: new Map(),
+    recordSetBuckets: new Map(),
     selectionBuckets: new Map(),
     stateFieldBuckets: new Map(),
     textBuckets: new Map(),
@@ -273,6 +309,45 @@ const getOrCreateDispatcher = (
 
           if (!set) continue;
           fireSet(set);
+        }
+      }
+    }
+
+    if (
+      created.recordSetBuckets.size > 0 ||
+      created.recordIdBuckets.size > 0 ||
+      created.recordFieldBuckets.size > 0
+    ) {
+      if (isConfigDirty() || commit.changed.hasAny('replace')) {
+        for (const set of [...created.recordSetBuckets.values()]) fireSet(set);
+        for (const set of [...created.recordIdBuckets.values()]) fireSet(set);
+        for (const set of [...created.recordFieldBuckets.values()]) {
+          fireSet(set);
+        }
+      } else if (commit.changed.hasAny('records')) {
+        for (const delta of commit.changed.records()) {
+          const setEntries = created.recordSetBuckets.get(delta.recordSet);
+
+          if (setEntries) fireSet(setEntries);
+          const idEntries = created.recordIdBuckets.get(
+            `${delta.recordSet}\u0000${delta.id}`
+          );
+
+          if (idEntries) fireSet(idEntries);
+          if (created.recordFieldBuckets.size > 0) {
+            for (const field of delta.changedFields) {
+              const setFieldEntries = created.recordFieldBuckets.get(
+                `${delta.recordSet}\u0000\u0000${field}`
+              );
+
+              if (setFieldEntries) fireSet(setFieldEntries);
+              const idFieldEntries = created.recordFieldBuckets.get(
+                `${delta.recordSet}\u0000${delta.id}\u0000${field}`
+              );
+
+              if (idFieldEntries) fireSet(idFieldEntries);
+            }
+          }
         }
       }
     }
@@ -443,6 +518,7 @@ const buildSyncDeps = (
     allViewKinds,
     changeKinds: wantsCommits && !wantsShownPreview ? ['state'] : [],
     nodeEntries: [],
+    recordEntries: [],
     stateFieldKeys: [],
     viewKinds: activeViewKinds,
   };

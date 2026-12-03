@@ -70,6 +70,7 @@ import {
   toPublicRoot,
 } from './core/public-root';
 import {
+  createEditorRecordsReadApi,
   doesSelectionContain,
   ensureCoreStateHostsRegistered,
   createEditorViewReadState,
@@ -108,6 +109,7 @@ import {
   withEditorUpdateRootChildren,
 } from './core/public-state';
 import {
+  EMPTY_RECORD_STORE,
   getValueRecords,
   preserveValueRecords,
   type RecordStore,
@@ -1276,6 +1278,33 @@ const withViewReadState = <V extends Value>(
       : 'passthrough',
     points: createPointsReadTable(),
     ranges: createRangesReadTable(),
+    records: viewDocument
+      ? (() => {
+          const frozenRecords = createEditorRecordsReadApi(
+            (scope) =>
+              scope === 'session'
+                ? EMPTY_RECORD_STORE
+                : getValueRecords(viewDocument),
+            () => getCompiledEditorSchema(editor)
+          );
+
+          return {
+            count: valuePolicy(frozenRecords.count),
+            entries: valuePolicy(frozenRecords.entries),
+            get: valuePolicy(frozenRecords.get),
+            has: valuePolicy(frozenRecords.has),
+            ids: valuePolicy(frozenRecords.ids),
+            ordered: valuePolicy(frozenRecords.ordered),
+          };
+        })()
+      : {
+          count: 'passthrough',
+          entries: 'passthrough',
+          get: 'passthrough',
+          has: 'passthrough',
+          ids: 'passthrough',
+          ordered: 'passthrough',
+        },
     revision: valuePolicy(() =>
       readStoredDocumentRevision(editor, viewState.document)
     ),
@@ -1660,7 +1689,14 @@ const withViewTransaction = <V extends Value>(
     points: createPointsReadTable(),
     ranges: createRangesReadTable(),
     records: {
+      count: 'passthrough',
       drop: 'passthrough',
+      entries: 'passthrough',
+      get: 'passthrough',
+      has: 'passthrough',
+      ids: 'passthrough',
+      ordered: 'passthrough',
+      patch: 'passthrough',
       put: 'passthrough',
     },
     revision: 'passthrough',

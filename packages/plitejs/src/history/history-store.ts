@@ -48,6 +48,7 @@ export type HistoryRuntime = {
   droppedCauses: unknown[];
   keptRedoAttempts: Map<number, KeptRedoAttempt>;
   lastAutomaticGroupTime: number | undefined;
+  localHistoryWriteIds: Set<string>;
   pendingReplayClaims: Map<number, unknown>;
   pendingSchemaActivation: object | undefined;
   preparedReplays: Map<number, EditorHistoryReplayReceipt>;
@@ -72,6 +73,7 @@ export const getHistoryRuntime = (editor: AnyEditor): HistoryRuntime => {
       droppedCauses: [],
       keptRedoAttempts: new Map(),
       lastAutomaticGroupTime: undefined,
+      localHistoryWriteIds: new Set(),
       pendingReplayClaims: new Map(),
       pendingSchemaActivation: undefined,
       preparedReplays: new Map(),

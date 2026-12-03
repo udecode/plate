@@ -21,6 +21,7 @@ import type {
   EditorStateFragmentApi,
   EditorStateMarksApi,
   EditorStateNodesApi,
+  EditorStateRecordsApi,
   EditorStateSelectionApi,
   EditorStateSliceApi,
   EditorStateView,
@@ -51,6 +52,7 @@ import {
 import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
+import type { RecordSetHandle, SchemaRecordScope } from '../interfaces/schema';
 import {
   type EditorSelection,
   type NodeSelection,
@@ -89,6 +91,7 @@ import { coversContent } from './change/range-content';
 import { PROPERTY_SECTION_LENGTH } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { registerValueIdLookup } from './change/v4/lower';
+import { isInternalRecordSet } from './change/v4/types';
 import {
   cloneFrozen,
   freezeOwnedJsonValue,
@@ -118,6 +121,7 @@ import {
   hasEditorRuntime,
   type InternalEditorRuntime,
 } from './editor-runtime';
+import { compareFractionalKeys } from './fractional-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
 import { topologyHolding } from './identity-owner';
@@ -131,7 +135,9 @@ import {
   getActiveUpdateRoot,
   getCurrentChildrenRoot,
   getEditorChildrenRoot,
+  getEditorDocumentRecords,
   getEditorRecordsJson,
+  getEditorSessionRecords,
   getEditorUpdateRoot,
   getNodeSelectionRoot,
   getOwnerStore,
@@ -169,11 +175,17 @@ import {
   MAIN_ROOT_KEY,
   usesImplicitSelectionLocation,
 } from './public-root';
+import { resolveRecordSetName } from './record-schema';
 import {
   collectLiveStore,
   collectRecordStore,
   EMPTY_RECORD_STORE,
+  getRecordCount,
+  getRecordIds,
+  getRecordSetVersion,
   getValueRecords,
+  hasRecord,
+  readRecord,
   type RecordStore,
   showValueRecords,
   withValueRecords,
@@ -3498,6 +3510,13 @@ export const getStateView = <
         unhang: (range, options = {}) =>
           getEditorRuntime(editor).unhangRange(range, options),
       }),
+      records: createEditorRecordsReadApi(
+        (scope) =>
+          scope === 'session'
+            ? getEditorSessionRecords(editor)
+            : getEditorDocumentRecords(editor),
+        () => getCompiledEditorSchema(editor)
+      ),
       revision: () => readStoredDocumentRevision(editor),
       root: (root: RootKey) => {
         if (root === MAIN_ROOT_KEY) {
@@ -3664,6 +3683,101 @@ export const getEditorStateView = <
 >(
   editor: Editor<V, TPlugins>
 ): EditorStateView<V, TPlugins> => getStateView(editor);
+
+/** @internal */
+export const createEditorRecordsReadApi = (
+  getStore: (scope: SchemaRecordScope) => RecordStore,
+  getSchema: () => CompiledEditorSchema | null | undefined
+): EditorStateRecordsApi => {
+  const resolveReadable = (set: string | RecordSetHandle) => {
+    const setName = resolveRecordSetName(set);
+
+    if (isInternalRecordSet(setName)) {
+      throw new Error(
+        `Record set "${setName}" is reserved for internal engine state.`
+      );
+    }
+
+    const spec = getSchema()?.recordSets.get(setName);
+    const store = getStore(spec?.scope === 'session' ? 'session' : 'document');
+
+    return { setName, spec, store };
+  };
+
+  const readEntries = (set: string | RecordSetHandle) => {
+    const { setName, store } = resolveReadable(set);
+    const version = getRecordSetVersion(store, setName);
+    const result: Array<readonly [string, Readonly<Record<string, unknown>>]> =
+      [];
+
+    for (const id of getRecordIds(store, setName)) {
+      const record = readRecord(version, id);
+
+      if (record !== undefined) {
+        result.push(Object.freeze([id, record] as const));
+      }
+    }
+
+    return Object.freeze(result);
+  };
+
+  const api: EditorStateRecordsApi = {
+    count: (set) => {
+      const { setName, store } = resolveReadable(set);
+
+      return getRecordCount(store, setName);
+    },
+    entries: readEntries,
+    get: (set: string | RecordSetHandle, id: string) => {
+      const { setName, store } = resolveReadable(set);
+
+      return readRecord(getRecordSetVersion(store, setName), id);
+    },
+    has: (set, id) => {
+      const { setName, store } = resolveReadable(set);
+
+      return hasRecord(store, setName, id);
+    },
+    ids: (set) => {
+      const { setName, store } = resolveReadable(set);
+
+      return Object.freeze([...getRecordIds(store, setName)]);
+    },
+    ordered: (set: string | RecordSetHandle) => {
+      const { setName, spec } = resolveReadable(set);
+      const orderField = spec?.orderField;
+
+      if (!orderField) {
+        throw new Error(
+          `Record set "${setName}" does not declare an orderField.`
+        );
+      }
+
+      const entries = [...readEntries(set)];
+
+      entries.sort(([aId, aRec], [bId, bRec]) => {
+        const aKey =
+          typeof aRec[orderField] === 'string' ? aRec[orderField] : undefined;
+        const bKey =
+          typeof bRec[orderField] === 'string' ? bRec[orderField] : undefined;
+
+        if (aKey === undefined && bKey === undefined) {
+          return aId < bId ? -1 : aId > bId ? 1 : 0;
+        }
+        if (aKey === undefined) return 1;
+        if (bKey === undefined) return -1;
+
+        const cmp = compareFractionalKeys(aKey, bKey);
+
+        return cmp !== 0 ? cmp : aId < bId ? -1 : aId > bId ? 1 : 0;
+      });
+
+      return Object.freeze(entries);
+    },
+  };
+
+  return Object.freeze(api);
+};
 
 export const createEditorViewReadState = <T extends object>(
   editor: Editor,
@@ -4112,6 +4226,7 @@ export const toEditorCoreStateView = <V extends Value>(
     persisted: state.persisted,
     points: state.points,
     ranges: state.ranges,
+    records: state.records,
     revision: state.revision,
     root: state.root,
     roots: state.roots,

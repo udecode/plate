@@ -722,7 +722,7 @@ export const renewInsertedIds = (
         }
         case 'create_root':
         case 'delete_root':
-        case 'set_register': {
+        case 'patch_record': {
           nextSteps.push(step);
           break;
         }

@@ -80,16 +80,16 @@ const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
   if (
     typeof sharedEntry === 'object' &&
     sharedEntry !== null &&
-    typeof (sharedEntry as { encoded?: unknown }).encoded === 'string'
+    'value' in sharedEntry
   ) {
     try {
-      const parsed: unknown = JSON.parse(
-        (sharedEntry as { encoded: string }).encoded
-      );
+      const persisted = sharedEntry.value;
       const raw =
-        typeof parsed === 'object' && parsed !== null && 'value' in parsed
-          ? parsed.value
-          : parsed;
+        typeof persisted === 'object' &&
+        persisted !== null &&
+        'value' in persisted
+          ? persisted.value
+          : persisted;
 
       if (raw != null) return pageSettingsCodec.decode(raw);
     } catch {

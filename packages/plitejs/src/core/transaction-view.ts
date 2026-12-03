@@ -24,6 +24,7 @@ import type {
   EditorTransactionBreakApi,
   EditorTransactionMarksApi,
   EditorTransactionNodesApi,
+  EditorTransactionRecordsApi,
   EditorTransactionSelectionApi,
   EditorTransactionSliceApi,
   EditorTransactionTextApi,
@@ -61,7 +62,10 @@ import {
 } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
-import type { SchemaPropertyHandle } from '../interfaces/schema';
+import type {
+  RecordSetHandle,
+  SchemaPropertyHandle,
+} from '../interfaces/schema';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import type {
   BlockDuplicateOptions,
@@ -100,12 +104,20 @@ import { createAnchor } from './anchor';
 import {
   bindV4DocumentChange,
   createInternalDocumentChange,
+  createRegisterDocumentChange,
   type DocumentChange,
   getInternalDocumentChangeRecords,
-  hasV4RegisterSteps,
+  hasV4RecordSteps,
   isUnboundV4DocumentChange,
 } from './change/document-change';
-import { V4_REGISTER_SET } from './change/v4/types';
+import { cloneJson } from './change/json';
+import { touchedDeltaKeys } from './change/v4/record-steps';
+import {
+  applyPropDeltaToRecord,
+  isEmptyPropDelta,
+  isInternalRecordSet,
+  type V4PropDelta,
+} from './change/v4/types';
 import { cloneValue } from './clone';
 import { ContentSlice } from './content-slice';
 import { namesContentRoot } from './content-slice-roots';
@@ -136,10 +148,12 @@ import { normalizeNodeUnsetInput } from './node-property-mutation';
 import { hasReadOnlyAncestorOrOwner } from './non-writable';
 import {
   assertSynchronousTransactionAuthorResult,
+  bumpMutationVersion,
   getActiveDocumentChangeBuilder,
   getActiveUpdateRoot,
   getCurrentChildrenRoot,
   getEditorDocumentRecords,
+  getEditorSessionRecords,
   getNodeSelectionRoot,
   getTransactionSnapshot,
   getTransactionSpecContext,
@@ -167,8 +181,26 @@ import {
   toInternalRoot,
   toPublicRoot,
 } from './public-root';
-import { readRecordOwner } from './record-policy';
-import { getRecordText, recordDrop, recordPut } from './record-store';
+import { diffRecordJsonFieldKeys, readRecordOwner } from './record-policy';
+import {
+  assertNoOverlappingPropDeltaKeys,
+  isRecordFieldSuggestWritable,
+  materializeRecordForPut,
+  resolveRecordSetName,
+  validateRecordAgainstSet,
+  validateRecordPatchDelta,
+} from './record-schema';
+import {
+  applyRecordOps,
+  canonicalRecordJson,
+  copyPlainRecordObject,
+  getRecordSetVersion,
+  getRecordText,
+  hasRecord,
+  readRecord,
+  recordDrop,
+  recordPut,
+} from './record-store';
 import { readRootEntries } from './root-entries';
 import { hasSlotCarryHosts, querySlotCarryHosts } from './root-target';
 import { assertSelectionSupported } from './selection-protocol';
@@ -190,6 +222,7 @@ import {
 } from './state-handles';
 import { getTransactionViewRuntimeHost } from './state-hosts';
 import {
+  createEditorRecordsReadApi,
   createEditorViewReadState,
   getActiveMutationRoot,
   getChildren,
@@ -238,6 +271,7 @@ import {
 } from './transaction-spec';
 import { copyTxMethodMarkers, isTxOnlyMethod } from './tx-only';
 import { applyEditorUpdateTag } from './update-policy';
+import { assertEditorJsonValue } from './value-codec';
 import {
   HISTORY_PROPOSE_ONLY_TAGS,
   PRIVILEGED_PROPOSE_ONLY_TAGS,
@@ -1819,7 +1853,7 @@ export const getUpdateView = <
           if (activeProposeOnly(editor)) {
             if (
               getInternalDocumentChangeRecords(bound).size > 0 ||
-              hasV4RegisterSteps(bound) ||
+              hasV4RecordSteps(bound) ||
               bound.createRoots.size > 0 ||
               bound.deleteRoots.size > 0
             ) {
@@ -2063,101 +2097,407 @@ export const getUpdateView = <
           return getActiveDocumentChangeBuilder(editor).change !== before;
         }) ?? false,
     }),
-    records: Object.freeze({
-      drop: (set: string, id: string) => {
-        runActive(() => {
-          const confined = activeProposeOnly(editor);
+    records: (() => {
+      const readApi = createEditorRecordsReadApi(
+        (scope) =>
+          scope === 'session'
+            ? getEditorSessionRecords(editor)
+            : getEditorDocumentRecords(editor),
+        () => getCompiledEditorSchemaFromApi(getEditorSchema(editor))
+      );
 
-          if (confined) {
-            const spec = getCompiledEditorSchemaFromApi(
+      const recordsApi: EditorTransactionRecordsApi = {
+        count: (set) => runActive(() => readApi.count(set)),
+        drop: (set: string | RecordSetHandle, id: string) => {
+          runActive(() => {
+            const setName = resolveRecordSetName(set);
+
+            if (isInternalRecordSet(setName)) {
+              throw new Error(
+                `Record set "${setName}" is reserved for internal engine state.`
+              );
+            }
+
+            const compiled = getCompiledEditorSchemaFromApi(
               getEditorSchema(editor)
-            )?.recordSets.get(set);
+            );
+            const spec = compiled?.recordSets.get(setName);
 
-            if (!spec || spec.suggestWritable !== true) {
-              refuseWritePolicy('records.drop');
+            if (spec?.scope === 'session') {
+              const snapshot = getTransactionSnapshot(editor);
+
+              if (!snapshot) {
+                throw new Error(
+                  'Session record writes require an active draft.'
+                );
+              }
+              const nextSession = applyRecordOps(
+                snapshot.sessionRecords,
+                recordDrop(setName, id)
+              );
+
+              if (nextSession !== snapshot.sessionRecords) {
+                snapshot.sessionRecords = nextSession;
+                snapshot.sessionRecordsChanged = true;
+                bumpMutationVersion(editor);
+                markTransactionChanged(editor);
+              }
               return;
             }
-            if (spec.ownerField !== undefined) {
+
+            const confined = activeProposeOnly(editor);
+
+            if (confined) {
+              if (!spec || spec.suggestWritable !== true) {
+                refuseWritePolicy('records.drop');
+                return;
+              }
               const before =
-                getRecordText(getEditorDocumentRecords(editor), set, id) ??
+                getRecordText(getEditorDocumentRecords(editor), setName, id) ??
                 null;
 
               if (
+                spec.ownerField !== undefined &&
                 readRecordOwner(before, spec.ownerField) !== confined.authorId
               ) {
                 refuseWritePolicy('records.drop');
               }
+              if (before !== null) {
+                for (const key of diffRecordJsonFieldKeys(before, '{}')) {
+                  if (key === spec.ownerField) continue;
+                  if (!isRecordFieldSuggestWritable(spec, key)) {
+                    refuseWritePolicy('records.drop');
+                  }
+                }
+              }
             }
-          }
-          if (set === V4_REGISTER_SET) {
-            throw new Error(
-              `Record set "${V4_REGISTER_SET}" is reserved for shared state fields.`
-            );
-          }
-          applyRecordChange(
-            editor,
-            createInternalDocumentChange(new Map(), {
-              records: recordDrop(set, id),
-            })
-          );
-        });
-      },
-      put: (
-        set: string,
-        id: string,
-        record: Readonly<Record<string, unknown>>
-      ) => {
-        runActive(() => {
-          const confined = activeProposeOnly(editor);
-          const recordsStore = getEditorDocumentRecords(editor);
 
-          if (set === V4_REGISTER_SET) {
-            throw new Error(
-              `Record set "${V4_REGISTER_SET}" is reserved for shared state fields.`
-            );
-          }
+            if (spec?.mutable && compiled) {
+              if (!hasRecord(getEditorDocumentRecords(editor), setName, id)) {
+                return;
+              }
+              const writeId = compiled.elementIdMint.next();
 
-          const ops = recordPut(recordsStore, set, id, record);
-
-          if (confined) {
-            const spec = getCompiledEditorSchemaFromApi(
-              getEditorSchema(editor)
-            )?.recordSets.get(set);
-
-            if (!spec || spec.suggestWritable !== true) {
-              refuseWritePolicy('records.put');
+              applyRecordChange(
+                editor,
+                createRegisterDocumentChange([
+                  {
+                    action: 'drop',
+                    id,
+                    op: 'patch_record',
+                    recordSet: setName,
+                    writeId,
+                  },
+                ])
+              );
               return;
             }
 
-            const before = getRecordText(recordsStore, set, id) ?? null;
-            const after = ops.get(set)?.get(id) ?? null;
+            applyRecordChange(
+              editor,
+              createInternalDocumentChange(new Map(), {
+                records: recordDrop(setName, id),
+              })
+            );
+          });
+        },
+        entries: (set: string | RecordSetHandle) =>
+          runActive(() => readApi.entries(set as string)),
+        get: (set: string | RecordSetHandle, id: string) =>
+          runActive(() => readApi.get(set as string, id)),
+        has: (set, id) => runActive(() => readApi.has(set, id)),
+        ids: (set) => runActive(() => readApi.ids(set)),
+        ordered: (set: string | RecordSetHandle) =>
+          runActive(() => readApi.ordered(set as string)),
+        patch: (
+          set: string | RecordSetHandle,
+          id: string,
+          delta: Readonly<Record<string, unknown>>
+        ) => {
+          runActive(() => {
+            const setName = resolveRecordSetName(set);
 
-            if (
-              spec.ownerField !== undefined &&
-              (readRecordOwner(after, spec.ownerField) !== confined.authorId ||
-                (before !== null &&
-                  readRecordOwner(before, spec.ownerField) !==
-                    confined.authorId))
-            ) {
-              refuseWritePolicy('records.put');
+            if (isInternalRecordSet(setName)) {
+              throw new Error(
+                `Record set "${setName}" is reserved for internal engine state.`
+              );
             }
-            if (
-              spec.namedBy !== undefined &&
-              before !== null &&
-              before !== after
-            ) {
-              refuseWritePolicy('records.put');
+
+            const compiled = getCompiledEditorSchemaFromApi(
+              getEditorSchema(editor)
+            );
+            const spec = compiled?.recordSets.get(setName);
+
+            if (!compiled || !spec || !spec.mutable) {
+              throw new TypeError(
+                `Record set "${setName}" is not mutable; declare mutable: true to use records.patch.`
+              );
             }
-          }
-          applyRecordChange(
-            editor,
-            createInternalDocumentChange(new Map(), {
-              records: ops,
-            })
-          );
-        });
-      },
-    }),
+
+            const v4Delta = delta as V4PropDelta;
+
+            assertNoOverlappingPropDeltaKeys(v4Delta);
+            validateRecordPatchDelta(spec, setName, id, v4Delta);
+
+            const isSession = spec.scope === 'session';
+            const store = isSession
+              ? getEditorSessionRecords(editor)
+              : getEditorDocumentRecords(editor);
+            const current = readRecord(getRecordSetVersion(store, setName), id);
+
+            if (!current) {
+              throw new Error(
+                `Record "${id}" does not exist in record set "${setName}".`
+              );
+            }
+
+            const nextRecord = applyPropDeltaToRecord(current, v4Delta, {
+              allowReservedNodeKeys: true,
+              keepEmptySet: true,
+            });
+
+            validateRecordAgainstSet(spec, setName, id, nextRecord);
+
+            const beforeText = getRecordText(store, setName, id) ?? null;
+            const afterText = canonicalRecordJson(nextRecord);
+
+            if (isSession) {
+              if (beforeText === afterText) return;
+              const snapshot = getTransactionSnapshot(editor);
+
+              if (!snapshot) {
+                throw new Error(
+                  'Session record writes require an active draft.'
+                );
+              }
+              snapshot.sessionRecords = applyRecordOps(
+                snapshot.sessionRecords,
+                new Map([[setName, new Map([[id, afterText]])]])
+              );
+              snapshot.sessionRecordsChanged = true;
+              bumpMutationVersion(editor);
+              markTransactionChanged(editor);
+              return;
+            }
+
+            const confined = activeProposeOnly(editor);
+
+            if (confined) {
+              if (spec.suggestWritable !== true) {
+                refuseWritePolicy('records.patch');
+                return;
+              }
+              if (
+                spec.ownerField !== undefined &&
+                (readRecordOwner(beforeText, spec.ownerField) !==
+                  confined.authorId ||
+                  readRecordOwner(afterText, spec.ownerField) !==
+                    confined.authorId)
+              ) {
+                refuseWritePolicy('records.patch');
+              }
+              for (const key of touchedDeltaKeys(v4Delta)) {
+                if (!isRecordFieldSuggestWritable(spec, key)) {
+                  refuseWritePolicy('records.patch');
+                }
+              }
+            }
+
+            if (isEmptyPropDelta(v4Delta) || beforeText === afterText) return;
+
+            const writeId = compiled.elementIdMint.next();
+
+            applyRecordChange(
+              editor,
+              createRegisterDocumentChange([
+                {
+                  action: 'patch',
+                  delta: cloneJson(v4Delta),
+                  id,
+                  op: 'patch_record',
+                  recordSet: setName,
+                  writeId,
+                },
+              ])
+            );
+          });
+        },
+        put: (
+          set: string | RecordSetHandle,
+          id: string,
+          record: Readonly<Record<string, unknown>>
+        ) => {
+          runActive(() => {
+            const setName = resolveRecordSetName(set);
+
+            if (isInternalRecordSet(setName)) {
+              throw new Error(
+                `Record set "${setName}" is reserved for internal engine state.`
+              );
+            }
+
+            const compiled = getCompiledEditorSchemaFromApi(
+              getEditorSchema(editor)
+            );
+            const spec = compiled?.recordSets.get(setName);
+            const label = `Record ${id} in record set ${setName}`;
+            const plainRecord = copyPlainRecordObject(record, label);
+            const hasRecordContract =
+              spec !== undefined &&
+              (spec.mutable ||
+                spec.fields !== undefined ||
+                spec.mixins !== undefined ||
+                spec.orderField !== undefined);
+            const materialized = hasRecordContract
+              ? materializeRecordForPut(spec, setName, id, plainRecord)
+              : plainRecord;
+
+            if (hasRecordContract) {
+              assertEditorJsonValue(materialized, label);
+            }
+
+            if (spec?.scope === 'session') {
+              const snapshot = getTransactionSnapshot(editor);
+
+              if (!snapshot) {
+                throw new Error(
+                  'Session record writes require an active draft.'
+                );
+              }
+              const ops = spec.mutable
+                ? new Map([
+                    [
+                      setName,
+                      new Map([[id, canonicalRecordJson(materialized)]]),
+                    ],
+                  ])
+                : recordPut(snapshot.sessionRecords, setName, id, materialized);
+              const nextSession = applyRecordOps(snapshot.sessionRecords, ops);
+
+              if (nextSession !== snapshot.sessionRecords) {
+                snapshot.sessionRecords = nextSession;
+                snapshot.sessionRecordsChanged = true;
+                bumpMutationVersion(editor);
+                markTransactionChanged(editor);
+              }
+              return;
+            }
+
+            const confined = activeProposeOnly(editor);
+            const recordsStore = getEditorDocumentRecords(editor);
+
+            if (spec?.mutable && compiled) {
+              const before = getRecordText(recordsStore, setName, id) ?? null;
+              const after = canonicalRecordJson(materialized);
+
+              if (confined) {
+                if (spec.suggestWritable !== true) {
+                  refuseWritePolicy('records.put');
+                  return;
+                }
+                if (
+                  spec.ownerField !== undefined &&
+                  (readRecordOwner(after, spec.ownerField) !==
+                    confined.authorId ||
+                    (before !== null &&
+                      readRecordOwner(before, spec.ownerField) !==
+                        confined.authorId))
+                ) {
+                  refuseWritePolicy('records.put');
+                }
+                const changedKeys =
+                  before !== null
+                    ? diffRecordJsonFieldKeys(before, after)
+                    : Object.keys(materialized);
+
+                for (const key of changedKeys) {
+                  if (before === null && key === spec.ownerField) continue;
+                  if (!isRecordFieldSuggestWritable(spec, key)) {
+                    refuseWritePolicy('records.put');
+                  }
+                }
+                if (
+                  spec.namedBy !== undefined &&
+                  before !== null &&
+                  before !== after
+                ) {
+                  refuseWritePolicy('records.put');
+                }
+              }
+
+              if (before === after) return;
+
+              const writeId = compiled.elementIdMint.next();
+
+              applyRecordChange(
+                editor,
+                createRegisterDocumentChange([
+                  {
+                    action: 'put',
+                    id,
+                    op: 'patch_record',
+                    record: cloneJson(materialized),
+                    recordSet: setName,
+                    writeId,
+                  },
+                ])
+              );
+              return;
+            }
+
+            const ops = recordPut(recordsStore, setName, id, materialized);
+
+            if (confined) {
+              if (!spec || spec.suggestWritable !== true) {
+                refuseWritePolicy('records.put');
+                return;
+              }
+
+              const before = getRecordText(recordsStore, setName, id) ?? null;
+              const after = ops.get(setName)?.get(id) ?? null;
+
+              if (
+                spec.ownerField !== undefined &&
+                (readRecordOwner(after, spec.ownerField) !==
+                  confined.authorId ||
+                  (before !== null &&
+                    readRecordOwner(before, spec.ownerField) !==
+                      confined.authorId))
+              ) {
+                refuseWritePolicy('records.put');
+              }
+              const changedKeys =
+                before !== null && after !== null
+                  ? diffRecordJsonFieldKeys(before, after)
+                  : Object.keys(materialized);
+
+              for (const key of changedKeys) {
+                if (before === null && key === spec.ownerField) continue;
+                if (!isRecordFieldSuggestWritable(spec, key)) {
+                  refuseWritePolicy('records.put');
+                }
+              }
+              if (
+                spec.namedBy !== undefined &&
+                before !== null &&
+                before !== after
+              ) {
+                refuseWritePolicy('records.put');
+              }
+            }
+
+            applyRecordChange(
+              editor,
+              createInternalDocumentChange(new Map(), {
+                records: ops,
+              })
+            );
+          });
+        },
+      };
+
+      return Object.freeze(recordsApi);
+    })(),
     roots: Object.freeze(
       Object.assign(() => runActive(() => readRootEntries(editor)), {
         create: <TRoot extends RootKey>(

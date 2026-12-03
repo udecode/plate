@@ -180,6 +180,32 @@ const recordTextOf = (
 };
 
 /**
+ * Validate and copy a caller-supplied record object as plain own enumerable
+ * JSON data (rejecting `Date`, `Map`, getters, cycles, symbol keys,
+ * non-enumerable properties, `undefined`, `NaN`, `Infinity`, and `-0`).
+ */
+export const copyPlainRecordObject = (
+  record: unknown,
+  label: string
+): Readonly<Record<string, unknown>> => {
+  if (!isRecord(record)) {
+    assertEditorJsonValue(record, label);
+    throw new TypeError(`${label} must be an object.`);
+  }
+
+  let plain: RecordJson | undefined;
+  const text = recordTextOf(record, (copied) => {
+    plain = copied;
+  });
+
+  if (text === undefined || plain === undefined) {
+    throw new Error(`${label} must encode to JSON-compatible data.`);
+  }
+
+  return plain;
+};
+
+/**
  * One put, checked as a JSON object and stored as its canonical text. An id
  * names its record's content, so a put of other content under an id `store`
  * already holds is refused.
@@ -329,7 +355,9 @@ export const applyRecordOps = (
     const before = treeOf(store, set);
     let tree = before;
 
-    countCoreWork('recordWrites', writes.size);
+    if (set !== 'record-meta') {
+      countCoreWork('recordWrites', writes.size);
+    }
     if (before) {
       for (const [id, json] of writes) {
         if (json === null) {

@@ -11,7 +11,7 @@ import {
   bindV4DocumentChange,
   DocumentChange,
   getInternalDocumentChangeRecords,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   getV4Steps,
   isLoweredV4DocumentChange,
   isUnboundV4DocumentChange,
@@ -950,7 +950,7 @@ const compoundResidualChangeOf = (
 
   if (
     !isLoweredV4DocumentChange(step.change) ||
-    getV4RegisterSteps(composed).length > 0
+    getV4RecordSteps(composed).length > 0
   ) {
     return composed;
   }

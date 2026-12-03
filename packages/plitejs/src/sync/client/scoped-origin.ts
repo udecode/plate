@@ -134,8 +134,8 @@ const summarizeChange = (json: DocumentChangeJson): StepTouchSummary => {
         rootLifecycle.add(step.root);
         break;
       }
-      case 'set_register': {
-        records.add(`${step.set}\u0000${step.id}`);
+      case 'patch_record': {
+        records.add(`${step.recordSet}\u0000${step.id}`);
         break;
       }
     }
@@ -791,7 +791,7 @@ export const remintIntroducedIds = (
       }
       case 'create_root':
       case 'delete_root':
-      case 'set_register': {
+      case 'patch_record': {
         return step;
       }
       default: {

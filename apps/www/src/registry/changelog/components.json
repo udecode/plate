@@ -45,6 +45,7 @@
     ],
     "export-toolbar-button": [
       "2026-12-03-docx-author-names-and-summary-wrap",
+      "2026-12-03-export-toolbar-shared-state-value",
       "2026-12-02-export-shell-and-popover-craft",
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-export-button-disabled",

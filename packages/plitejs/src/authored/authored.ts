@@ -23,7 +23,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   getV4Steps,
   valueRoot,
   valueRootIndex,
@@ -3467,7 +3467,7 @@ export const createAuthoredPlugin = (
           });
           const contentSteps = steps.filter((step) => step.origin !== 'root');
           const ownRecords = getInternalDocumentChangeRecords(input.change);
-          const ownRegisterSteps = getV4RegisterSteps(input.change);
+          const ownRegisterSteps = getV4RecordSteps(input.change);
 
           if (updateView.preview !== undefined) {
             throw new EditorReadOnlyError(
@@ -4304,7 +4304,7 @@ export const createAuthoredPlugin = (
                   step.op === 'insert_text' ||
                   step.op === 'format_text' ||
                   step.op === 'set_props' ||
-                  step.op === 'set_register'
+                  step.op === 'patch_record'
               );
 
             if (
@@ -4337,7 +4337,7 @@ export const createAuthoredPlugin = (
                 ...ownRegisterSteps,
               ];
               const contentStepsV4 = inputSteps.filter(
-                (step) => step.op !== 'set_register'
+                (step) => step.op !== 'patch_record'
               );
 
               attachV4Steps(finalChange, [...contentStepsV4, ...registerSteps]);

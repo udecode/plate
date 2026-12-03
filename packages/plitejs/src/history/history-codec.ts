@@ -19,8 +19,9 @@ import {
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   getV4Steps,
+  mapDocumentChangeRecordSteps,
   valueRootIndex,
   withoutRetainedRecordSets,
 } from '../core/change/document-change';
@@ -35,6 +36,13 @@ import {
 } from '../core/change/record';
 import { RootChange, type RootChangeJson } from '../core/change/root-change';
 import { extractV4Between } from '../core/change/v4/extract';
+import {
+  parseRecordSetMemberKey,
+  parseRecordWriteIdToMeta,
+  readRecordExpectedKeyWriteId,
+  readRecordMeta,
+  readRecordWriteId,
+} from '../core/change/v4/record-steps';
 import {
   getCompiledEditorSchema,
   getPluginRegistry as getInternalPluginRegistry,
@@ -164,7 +172,7 @@ const ensureV4ChangeJson = (
     const isSetValued = compiled
       ? schemaSetValuedResolver(compiled)
       : undefined;
-    const explicitRegisters = getV4RegisterSteps(change);
+    const explicitRegisters = getV4RecordSteps(change);
     const extracted = extractV4Between(base, change.apply(base), {
       isSetValued,
     });
@@ -173,7 +181,7 @@ const ensureV4ChangeJson = (
       change,
       explicitRegisters.length > 0
         ? [
-            ...extracted.filter((step) => step.op !== 'set_register'),
+            ...extracted.filter((step) => step.op !== 'patch_record'),
             ...explicitRegisters,
           ]
         : extracted
@@ -831,18 +839,153 @@ const validateBatches = <V extends Value>(
     breaksNames(sets, batch.change, getValueRecords(from), getValueRecords(to));
 
   const rebound = new Array<Batch<V>>(batches.length);
+  const replayedRecordWriteIds = new Set<string>();
+
+  const rebindExpectedForStackReplay = (
+    change: DocumentChange,
+    doc: EditorDocumentValue
+  ): DocumentChange => {
+    if (replayedRecordWriteIds.size === 0) return change;
+
+    const docRecords = getValueRecords(doc);
+
+    return mapDocumentChangeRecordSteps(change, (step) => {
+      if (step.action === 'drop' || step.action === 'put') {
+        if (
+          step.expectedWriteId === undefined ||
+          step.expectedWriteId === null
+        ) {
+          return step;
+        }
+        const curWriteId = readRecordWriteId(
+          docRecords,
+          step.recordSet,
+          step.id
+        );
+
+        if (curWriteId === null || curWriteId === step.expectedWriteId) {
+          return step;
+        }
+
+        const expectedMeta = parseRecordWriteIdToMeta(step.expectedWriteId);
+        const curMeta = readRecordMeta(docRecords, step.recordSet, step.id);
+
+        if (!curMeta) return step;
+        if (
+          curMeta.baseWriteId !== expectedMeta.baseWriteId &&
+          !replayedRecordWriteIds.has(curMeta.baseWriteId)
+        ) {
+          return step;
+        }
+
+        const curFields = curMeta.fields ?? {};
+        const expFields = expectedMeta.fields ?? {};
+
+        for (const [k, v] of Object.entries(curFields)) {
+          if (expFields[k] !== v && !replayedRecordWriteIds.has(v)) {
+            return step;
+          }
+        }
+
+        return { ...step, expectedWriteId: curWriteId };
+      }
+
+      if (!step.expectedWriteIds) return step;
+
+      const curMeta = readRecordMeta(docRecords, step.recordSet, step.id);
+
+      if (!curMeta) return step;
+
+      let changed = false;
+      const nextExpected: Record<string, string | null> = {
+        ...step.expectedWriteIds,
+      };
+
+      for (const [k, expected] of Object.entries(step.expectedWriteIds)) {
+        if (expected === null) continue;
+        const curId = readRecordExpectedKeyWriteId(
+          docRecords,
+          step.recordSet,
+          step.id,
+          k
+        );
+
+        if (curId === null || curId === expected) continue;
+
+        const parsedMember = parseRecordSetMemberKey(k);
+        const curRawWriteId =
+          curMeta.fields && Object.hasOwn(curMeta.fields, k)
+            ? curMeta.fields[k]
+            : parsedMember &&
+                curMeta.fields &&
+                Object.hasOwn(curMeta.fields, parsedMember.field)
+              ? curMeta.fields[parsedMember.field]
+              : curMeta.baseWriteId;
+
+        if (!curRawWriteId) continue;
+
+        let canRebindField = replayedRecordWriteIds.has(curRawWriteId);
+
+        if (!canRebindField && !parsedMember) {
+          const parsedExp = parseRecordWriteIdToMeta(expected);
+
+          if (curRawWriteId === parsedExp.baseWriteId) {
+            const prefix = `${k}\u0001`;
+            const curFieldsMap = curMeta.fields ?? {};
+            const expFieldsMap = parsedExp.fields ?? {};
+            let hasReplayedMember = false;
+            let allMembersReplayed = true;
+
+            for (const [mk, mv] of Object.entries(curFieldsMap)) {
+              if (!mk.startsWith(prefix)) continue;
+              if (expFieldsMap[mk] === mv) continue;
+              if (replayedRecordWriteIds.has(mv)) {
+                hasReplayedMember = true;
+              } else {
+                allMembersReplayed = false;
+                break;
+              }
+            }
+            canRebindField = hasReplayedMember && allMembersReplayed;
+          }
+        }
+
+        if (canRebindField) {
+          nextExpected[k] = curId;
+          changed = true;
+        }
+      }
+
+      return changed ? { ...step, expectedWriteIds: nextExpected } : step;
+    });
+  };
 
   for (const [at, batch] of batches.toReversed().entries()) {
     const index = batches.length - 1 - at;
     const fallback = direction === 'redo' ? historyFallbackOf(batch) : null;
+    const reboundChange =
+      replayedRecordWriteIds.size > 0
+        ? rebindExpectedForStackReplay(batch.change, value)
+        : batch.change;
+    const stackBatch =
+      reboundChange === batch.change
+        ? batch
+        : copyBatchMeta(batch, {
+            ...batch,
+            change: reboundChange,
+          });
     const checked = checkBatch(
       editor,
-      batch,
+      stackBatch,
       direction,
       value,
       recordPrograms,
       rebind
     );
+
+    for (const step of getV4RecordSteps(checked.batch.change)) {
+      replayedRecordWriteIds.add(step.writeId);
+    }
 
     bases?.set(batch, value);
     bases?.set(checked.batch, value);

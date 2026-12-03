@@ -1,16 +1,11 @@
 import { readNamedRootChildren } from '../../../internal/root-location';
 import {
-  applyRecordOps,
-  canonicalRecordJson,
-  getRecordSetVersion,
   getValueRecords,
-  readRecord,
-  recordDrop,
   type RecordStore,
   showValueRecords,
   withValueRecords,
 } from '../../record-store';
-import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
+import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { visitRootNames } from '../lazy-root';
 import {
   isElementNode,
@@ -20,11 +15,11 @@ import {
   type JsonNode,
   nodeProps,
 } from '../tokens';
+import { applyV4RecordStep, applyV4RecordSteps } from './record-steps';
 import {
   applyPropDeltaToRecord,
   assertV4Step,
   type V4Place,
-  type V4RegisterStep,
   type V4Step,
 } from './types';
 
@@ -1348,64 +1343,13 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
       return;
     }
 
-    case 'set_register': {
-      state.records = applyV4RegisterStep(state.records, step);
+    case 'patch_record': {
+      state.records = applyV4RecordStep(state.records, step);
     }
   }
 };
 
-const applyV4RegisterStep = (
-  records: RecordStore,
-  step: V4RegisterStep
-): RecordStore => {
-  const current = readRecord(getRecordSetVersion(records, step.set), step.id);
-  const currentWriteId =
-    isRecord(current) && typeof current.writeId === 'string'
-      ? current.writeId
-      : null;
-
-  if (
-    step.expectedWriteId !== undefined &&
-    currentWriteId !== step.expectedWriteId
-  ) {
-    return records;
-  }
-
-  return step.after === null
-    ? applyRecordOps(records, recordDrop(step.set, step.id))
-    : applyRecordOps(
-        applyRecordOps(records, recordDrop(step.set, step.id)),
-        new Map([
-          [
-            step.set,
-            new Map([
-              [
-                step.id,
-                canonicalRecordJson({
-                  encoded: step.after,
-                  writeId: step.writeId,
-                }),
-              ],
-            ]),
-          ],
-        ])
-      );
-};
-
-export const applyV4RegisterSteps = (
-  records: RecordStore,
-  steps: readonly V4Step[]
-): RecordStore => {
-  let next = records;
-
-  for (const step of steps) {
-    if (step.op !== 'set_register') continue;
-    assertV4Step(step);
-    next = applyV4RegisterStep(next, step);
-  }
-
-  return next;
-};
+export { applyV4RecordSteps };
 
 export const applyV4Steps = <T extends JsonEditorValue>(
   value: T,

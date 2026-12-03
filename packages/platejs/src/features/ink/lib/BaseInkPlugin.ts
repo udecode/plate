@@ -14,6 +14,7 @@ import {
   type Node,
   type NodeKey,
   PathApi,
+  property,
   type RecordSetVersion,
   readAuthoredChangeBridge,
   readEditorSyncAccess,
@@ -362,7 +363,17 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
         namedBy: { names: copiesOf, set: MARKS },
         suggestWritable: true,
       },
-      [DIGITIZED]: { suggestWritable: true },
+      [DIGITIZED]: {
+        fields: {
+          at: property.number(),
+          by: property.string(),
+          changeIds: property.set(property.string()),
+          roundId: property.string(),
+          threadIds: property.set(property.string()),
+        },
+        mutable: true,
+        suggestWritable: true,
+      },
       [MARKS]: { ownerField: 'author', suggestWritable: true },
       [ROUNDS]: {
         history: 'retain',
@@ -2148,15 +2159,12 @@ export const BaseInkPlugin = definePlugin('ink', {
           const has = readRecord(digitized, id) !== undefined;
 
           if (metaPayload !== null) {
-            if (has) tx.records.drop(DIGITIZED, id);
             tx.records.put(DIGITIZED, id, metaPayload);
           } else if (value === true) {
-            if (!has) {
-              tx.records.put(DIGITIZED, id, {});
-            } else if (
+            if (
+              !has ||
               readEffectiveDigitized(editor, digitized, id) === undefined
             ) {
-              tx.records.drop(DIGITIZED, id);
               tx.records.put(DIGITIZED, id, {});
             }
           } else if (value === false && has) {

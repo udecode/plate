@@ -58,15 +58,34 @@ export type V4Step =
   | Readonly<{ op: 'create_root'; root: string }>
   | Readonly<{ op: 'delete_root'; root: string }>
   | Readonly<{
-      after: string | null;
+      action: 'put';
+      expectedWriteId?: string | null;
+      fieldWriteIds?: Readonly<Record<string, string>>;
+      id: string;
+      op: 'patch_record';
+      record: JsonRecord;
+      recordSet: string;
+      writeId: string;
+    }>
+  | Readonly<{
+      action: 'patch';
+      delta: V4PropDelta;
+      expectedWriteIds?: Readonly<Record<string, string | null>>;
+      id: string;
+      op: 'patch_record';
+      recordSet: string;
+      writeId: string;
+    }>
+  | Readonly<{
+      action: 'drop';
       expectedWriteId?: string | null;
       id: string;
-      op: 'set_register';
-      set: string;
+      op: 'patch_record';
+      recordSet: string;
       writeId: string;
     }>;
 
-export type V4RegisterStep = Extract<V4Step, { op: 'set_register' }>;
+export type V4RecordStep = Extract<V4Step, { op: 'patch_record' }>;
 
 /**
  * Serialized v4 JSON representation of a `DocumentChange`, used for sync wire
@@ -79,6 +98,10 @@ export type DocumentChangeJson = Readonly<{
 }>;
 
 export const V4_REGISTER_SET = 'shared-state';
+export const V4_RECORD_META_SET = 'record-meta';
+
+export const isInternalRecordSet = (set: string): boolean =>
+  set === V4_REGISTER_SET || set === V4_RECORD_META_SET;
 
 const UNSAFE_KEYS: ReadonlySet<string> = new Set([
   '__defineGetter__',
@@ -193,13 +216,20 @@ export const isEmptyPropDelta = (delta: V4PropDelta): boolean =>
 export const applyPropDeltaToRecord = (
   base: Readonly<JsonRecord>,
   delta: V4PropDelta,
-  options: Readonly<{ forbidIdMutation?: boolean }> = {}
+  options: Readonly<{
+    allowReservedNodeKeys?: boolean;
+    forbidIdMutation?: boolean;
+    keepEmptySet?: boolean;
+  }> = {}
 ): JsonRecord => {
+  const assertKey = options.allowReservedNodeKeys
+    ? assertSafeV4Key
+    : assertSafePropKey;
   const next: JsonRecord = { ...cloneJson(base) };
 
   if (delta.unset) {
     for (const key of delta.unset) {
-      assertSafePropKey(key, 'property key');
+      assertKey(key, 'property key');
       if (
         options.forbidIdMutation &&
         key === 'id' &&
@@ -213,7 +243,7 @@ export const applyPropDeltaToRecord = (
 
   if (delta.set) {
     for (const [key, value] of Object.entries(delta.set)) {
-      assertSafePropKey(key, 'property key');
+      assertKey(key, 'property key');
       if (
         options.forbidIdMutation &&
         key === 'id' &&
@@ -228,7 +258,7 @@ export const applyPropDeltaToRecord = (
 
   if (delta.add) {
     for (const [key, values] of Object.entries(delta.add)) {
-      assertSafePropKey(key, 'set-valued property key');
+      assertKey(key, 'set-valued property key');
       if (options.forbidIdMutation && key === 'id') {
         throw new Error('Element property "id" cannot be changed.');
       }
@@ -245,14 +275,14 @@ export const applyPropDeltaToRecord = (
         ...values,
       ]);
 
-      if (merged.length > 0) next[key] = merged;
+      if (merged.length > 0 || options.keepEmptySet) next[key] = merged;
       else delete next[key];
     }
   }
 
   if (delta.remove) {
     for (const [key, values] of Object.entries(delta.remove)) {
-      assertSafePropKey(key, 'set-valued property key');
+      assertKey(key, 'set-valued property key');
       if (options.forbidIdMutation && key === 'id') {
         throw new Error('Element property "id" cannot be changed.');
       }
@@ -267,7 +297,7 @@ export const applyPropDeltaToRecord = (
 
       const remaining = subtractV4SetValues(existing, values);
 
-      if (remaining.length > 0) next[key] = remaining;
+      if (remaining.length > 0 || options.keepEmptySet) next[key] = remaining;
       else delete next[key];
     }
   }
@@ -369,13 +399,20 @@ export const assertV4Place = (place: unknown): V4Place => {
   throw new Error('Invalid v4 place shape.');
 };
 
-const assertV4PropDeltaFields = (record: Record<string, unknown>) => {
+const assertV4PropDeltaFields = (
+  record: Record<string, unknown>,
+  options: Readonly<{ allowReservedNodeKeys?: boolean }> = {}
+) => {
+  const assertKey = options.allowReservedNodeKeys
+    ? assertSafeV4Key
+    : assertSafePropKey;
+
   if (record.set !== undefined) {
     if (!isRecord(record.set)) {
       throw new Error('Invalid v4 prop delta "set": expected object.');
     }
     for (const key of Object.keys(record.set)) {
-      assertSafePropKey(key, 'property key');
+      assertKey(key, 'property key');
     }
   }
   if (record.unset !== undefined) {
@@ -383,7 +420,7 @@ const assertV4PropDeltaFields = (record: Record<string, unknown>) => {
       throw new Error('Invalid v4 prop delta "unset": expected array.');
     }
     for (const key of record.unset) {
-      assertSafePropKey(key, 'property key');
+      assertKey(key, 'property key');
     }
   }
   if (record.add !== undefined) {
@@ -391,7 +428,7 @@ const assertV4PropDeltaFields = (record: Record<string, unknown>) => {
       throw new Error('Invalid v4 prop delta "add": expected object.');
     }
     for (const [key, values] of Object.entries(record.add)) {
-      assertSafePropKey(key, 'set-valued property key');
+      assertKey(key, 'set-valued property key');
       if (!Array.isArray(values)) {
         throw new Error(`Invalid v4 prop delta "add.${key}": expected array.`);
       }
@@ -402,7 +439,7 @@ const assertV4PropDeltaFields = (record: Record<string, unknown>) => {
       throw new Error('Invalid v4 prop delta "remove": expected object.');
     }
     for (const [key, values] of Object.entries(record.remove)) {
-      assertSafePropKey(key, 'set-valued property key');
+      assertKey(key, 'set-valued property key');
       if (!Array.isArray(values)) {
         throw new Error(
           `Invalid v4 prop delta "remove.${key}": expected array.`
@@ -597,35 +634,196 @@ export const assertV4Step = (step: unknown): V4Step => {
       }
       return step as V4Step;
     }
-    case 'set_register': {
-      assertNoExtraKeys(
-        step,
-        new Set(['after', 'expectedWriteId', 'id', 'op', 'set', 'writeId']),
-        step.op
-      );
-      assertSafeV4Key(step.set, 'register set');
-      if (step.set !== V4_REGISTER_SET) {
-        throw new Error(
-          `Invalid v4 set_register: set must be "${V4_REGISTER_SET}".`
-        );
-      }
-      assertSafeV4Key(step.id, 'register id');
-      if (step.after !== null && typeof step.after !== 'string') {
-        throw new Error(
-          'Invalid v4 set_register: after must be a string or null.'
-        );
-      }
-      assertNonEmptyId(step.writeId, 'writeId');
+    case 'patch_record': {
+      const recordSet = assertSafeV4Key(step.recordSet, 'record set');
+
       if (
-        step.expectedWriteId !== undefined &&
-        step.expectedWriteId !== null &&
-        typeof step.expectedWriteId !== 'string'
+        recordSet === V4_RECORD_META_SET ||
+        recordSet.startsWith('authored-')
       ) {
         throw new Error(
-          'Invalid v4 set_register: expectedWriteId must be string, null, or undefined.'
+          `Invalid v4 patch_record: recordSet "${recordSet}" is reserved.`
         );
       }
-      return step as V4Step;
+      assertNonEmptyId(step.id, 'record id');
+      const writeId = assertNonEmptyId(step.writeId, 'writeId');
+
+      if (writeId.includes('\u0000')) {
+        throw new Error(
+          'Invalid v4 patch_record: writeId cannot contain NUL characters.'
+        );
+      }
+
+      if (step.action === 'put') {
+        assertNoExtraKeys(
+          step,
+          new Set([
+            'action',
+            'expectedWriteId',
+            'fieldWriteIds',
+            'id',
+            'op',
+            'record',
+            'recordSet',
+            'writeId',
+          ]),
+          step.op
+        );
+        if (!isRecord(step.record)) {
+          throw new Error(
+            'Invalid v4 patch_record put: record must be an object.'
+          );
+        }
+        for (const key of Object.keys(step.record)) {
+          assertSafeV4Key(key, 'record field key');
+        }
+        if (recordSet === V4_REGISTER_SET) {
+          const keys = Object.keys(step.record);
+
+          if (
+            keys.length !== 1 ||
+            keys[0] !== 'value' ||
+            step.record.value === undefined
+          ) {
+            throw new Error(
+              'Invalid v4 patch_record put on shared-state: record must contain only { value }.'
+            );
+          }
+        }
+        if (
+          step.expectedWriteId !== undefined &&
+          step.expectedWriteId !== null &&
+          typeof step.expectedWriteId !== 'string'
+        ) {
+          throw new Error(
+            'Invalid v4 patch_record put: expectedWriteId must be string, null, or undefined.'
+          );
+        }
+        if (step.fieldWriteIds !== undefined) {
+          if (!isRecord(step.fieldWriteIds)) {
+            throw new Error(
+              'Invalid v4 patch_record put: fieldWriteIds must be an object.'
+            );
+          }
+          for (const [key, value] of Object.entries(step.fieldWriteIds)) {
+            assertSafeV4Key(key, 'fieldWriteIds key');
+            const fieldWriteId = assertNonEmptyId(
+              value,
+              `fieldWriteIds.${key}`
+            );
+
+            if (fieldWriteId.includes('\u0000')) {
+              throw new Error(
+                `Invalid v4 patch_record put: fieldWriteIds.${key} cannot contain NUL characters.`
+              );
+            }
+          }
+        }
+        return step as V4Step;
+      }
+
+      if (step.action === 'patch') {
+        if (recordSet === V4_REGISTER_SET) {
+          throw new Error(
+            'Invalid v4 patch_record: shared-state does not allow action "patch"; use "put" or "drop".'
+          );
+        }
+        assertNoExtraKeys(
+          step,
+          new Set([
+            'action',
+            'delta',
+            'expectedWriteIds',
+            'id',
+            'op',
+            'recordSet',
+            'writeId',
+          ]),
+          step.op
+        );
+        if (!isRecord(step.delta)) {
+          throw new Error(
+            'Invalid v4 patch_record patch: delta must be an object.'
+          );
+        }
+        assertNoExtraKeys(
+          step.delta,
+          new Set(['add', 'remove', 'set', 'unset']),
+          'patch_record.delta'
+        );
+        assertV4PropDeltaFields(step.delta, { allowReservedNodeKeys: true });
+        const delta = step.delta as V4PropDelta;
+        const seen = new Set<string>();
+
+        for (const key of Object.keys(delta.set ?? {})) seen.add(key);
+        for (const key of delta.unset ?? []) {
+          if (seen.has(key)) {
+            throw new Error(
+              `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses.`
+            );
+          }
+          seen.add(key);
+        }
+        for (const key of Object.keys(delta.add ?? {})) {
+          if (seen.has(key)) {
+            throw new Error(
+              `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses.`
+            );
+          }
+        }
+        for (const key of Object.keys(delta.remove ?? {})) {
+          if (seen.has(key)) {
+            throw new Error(
+              `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses.`
+            );
+          }
+        }
+        if (step.expectedWriteIds !== undefined) {
+          if (!isRecord(step.expectedWriteIds)) {
+            throw new Error(
+              'Invalid v4 patch_record patch: expectedWriteIds must be an object.'
+            );
+          }
+          for (const [key, value] of Object.entries(step.expectedWriteIds)) {
+            assertSafeV4Key(key, 'expectedWriteIds key');
+            if (value !== null && typeof value !== 'string') {
+              throw new Error(
+                `Invalid v4 patch_record patch: expectedWriteIds.${key} must be string or null.`
+              );
+            }
+          }
+        }
+        return step as V4Step;
+      }
+
+      if (step.action === 'drop') {
+        assertNoExtraKeys(
+          step,
+          new Set([
+            'action',
+            'expectedWriteId',
+            'id',
+            'op',
+            'recordSet',
+            'writeId',
+          ]),
+          step.op
+        );
+        if (
+          step.expectedWriteId !== undefined &&
+          step.expectedWriteId !== null &&
+          typeof step.expectedWriteId !== 'string'
+        ) {
+          throw new Error(
+            'Invalid v4 patch_record drop: expectedWriteId must be string, null, or undefined.'
+          );
+        }
+        return step as V4Step;
+      }
+
+      throw new Error(
+        `Invalid v4 patch_record action "${String((step as { action?: unknown }).action)}".`
+      );
     }
     default: {
       throw new Error(`Unknown v4 step op "${step.op}".`);

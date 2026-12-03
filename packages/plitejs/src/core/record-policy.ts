@@ -1,8 +1,11 @@
 import {
   type DocumentChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
 } from './change/document-change';
-import { V4_REGISTER_SET } from './change/v4/types';
+import { isRecord, jsonEqual } from './change/json';
+import { touchedDeltaKeys } from './change/v4/record-steps';
+import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
+import { isRecordFieldSuggestWritable } from './record-schema';
 import {
   getRecordText,
   getRecordSetVersion,
@@ -20,11 +23,57 @@ import { refuseWritePolicy } from './view-presentation';
 export type ExternalRecordPolicyWrite = Readonly<{
   after: string | null;
   before: string | null;
+  changedFields?: readonly string[];
   id: string;
   op: 'drop' | 'put';
   set: string;
   source: 'record' | 'register';
 }>;
+
+const parseJsonObject = (
+  raw: string | null
+): Readonly<Record<string, unknown>> | null => {
+  if (raw === null) return null;
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  return isRecord(parsed) ? parsed : null;
+};
+
+export const diffRecordJsonFieldKeys = (
+  beforeRaw: string | null,
+  afterRaw: string | null
+): readonly string[] => {
+  const beforeObj = parseJsonObject(beforeRaw);
+  const afterObj = parseJsonObject(afterRaw);
+
+  if (!beforeObj && !afterObj) return [];
+  if (!beforeObj) return afterObj ? Object.keys(afterObj).sort() : [];
+  if (!afterObj) return Object.keys(beforeObj).sort();
+
+  const changed: string[] = [];
+  const keys = new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)]);
+
+  for (const key of keys) {
+    const hadBefore = Object.hasOwn(beforeObj, key);
+    const hasAfter = Object.hasOwn(afterObj, key);
+
+    if (
+      hadBefore !== hasAfter ||
+      (hadBefore && !jsonEqual(beforeObj[key], afterObj[key]))
+    ) {
+      changed.push(key);
+    }
+  }
+
+  return changed.sort();
+};
 
 export const readRecordOwner = (
   raw: string | null,
@@ -88,7 +137,9 @@ export const isEditExternalRecordWriteAllowed = (
   write: ExternalRecordPolicyWrite,
   authoredSets: ReadonlySet<string>
 ): boolean => {
-  if (authoredSets.has(write.set)) return false;
+  if (authoredSets.has(write.set) || write.set === V4_RECORD_META_SET) {
+    return false;
+  }
   if (write.source === 'register' && write.set !== V4_REGISTER_SET) {
     return false;
   }
@@ -102,13 +153,16 @@ export const isSuggestExternalRecordWriteAllowed = (
   schema: CompiledEditorSchema,
   namedIdsInAfter: (set: string) => ReadonlySet<string> | null
 ): boolean => {
+  if (write.set === V4_RECORD_META_SET) return false;
   if (write.source === 'register' && write.set !== V4_REGISTER_SET) {
     return false;
   }
 
   const spec = schema.recordSets.get(write.set);
 
-  if (spec?.suggestWritable !== true) return false;
+  if (!spec || spec.scope === 'session' || spec.suggestWritable !== true) {
+    return false;
+  }
   if (
     write.source === 'register' &&
     (spec.ownerField !== undefined || spec.namedBy !== undefined)
@@ -132,6 +186,23 @@ export const isSuggestExternalRecordWriteAllowed = (
       }
     }
   }
+
+  const effectiveFields =
+    write.changedFields ?? diffRecordJsonFieldKeys(write.before, write.after);
+
+  for (const fieldKey of effectiveFields) {
+    if (fieldKey === spec.ownerField) {
+      // Initial creation (before === null) may set ownerField to actor (checked above);
+      // drop by owner (after === null) removes the whole record (checked above);
+      // changing or unsetting ownerField on an existing record is forbidden.
+      if (write.before !== null && write.after !== null) return false;
+      continue;
+    }
+    if (!isRecordFieldSuggestWritable(spec, fieldKey)) {
+      return false;
+    }
+  }
+
   if (spec.namedBy !== undefined) {
     const keep = spec.namedBy.keep?.(write.id) === true;
 
@@ -173,7 +244,7 @@ export const assertProposeOnlyRecordChanges = (
   schema: CompiledEditorSchema | undefined
 ): void => {
   const records = recordOpsBetween(beforeStore, afterStore);
-  const registerSteps = getV4RegisterSteps(change);
+  const registerSteps = getV4RecordSteps(change);
 
   if (records.size === 0 && registerSteps.length === 0) return;
   if (!schema) {
@@ -194,11 +265,15 @@ export const assertProposeOnlyRecordChanges = (
   };
 
   for (const [set, entries] of records) {
-    if (AUTHORED_INTERNAL_RECORD_SETS.has(set)) continue;
+    if (AUTHORED_INTERNAL_RECORD_SETS.has(set) || set === V4_RECORD_META_SET) {
+      continue;
+    }
     for (const [id, json] of entries) {
+      const beforeRaw = getRecordText(beforeStore, set, id) ?? null;
       const write: ExternalRecordPolicyWrite = {
         after: json,
-        before: getRecordText(beforeStore, set, id) ?? null,
+        before: beforeRaw,
+        changedFields: diffRecordJsonFieldKeys(beforeRaw, json),
         id,
         op: json === null ? 'drop' : 'put',
         set,
@@ -222,13 +297,22 @@ export const assertProposeOnlyRecordChanges = (
   }
 
   for (const step of registerSteps) {
+    const beforeRaw =
+      getRecordText(beforeStore, step.recordSet, step.id) ?? null;
+    const afterRaw = getRecordText(afterStore, step.recordSet, step.id) ?? null;
+    const isSharedRegister = step.recordSet === V4_REGISTER_SET;
+    const changedFields =
+      step.action === 'patch'
+        ? [...touchedDeltaKeys(step.delta)].sort()
+        : diffRecordJsonFieldKeys(beforeRaw, afterRaw);
     const write: ExternalRecordPolicyWrite = {
-      after: step.after,
-      before: getRecordText(beforeStore, step.set, step.id) ?? null,
+      after: afterRaw,
+      before: beforeRaw,
+      changedFields,
       id: step.id,
-      op: step.after === null ? 'drop' : 'put',
-      set: step.set,
-      source: 'register',
+      op: step.action === 'drop' ? 'drop' : 'put',
+      set: step.recordSet,
+      source: isSharedRegister ? 'register' : 'record',
     };
 
     if (
@@ -240,8 +324,8 @@ export const assertProposeOnlyRecordChanges = (
       )
     ) {
       refuseWritePolicy(
-        'set_register',
-        `A propose-only view cannot write register "${step.id}" in "${step.set}".`
+        'patch_record',
+        `A propose-only view cannot write record "${step.id}" in "${step.recordSet}".`
       );
     }
   }

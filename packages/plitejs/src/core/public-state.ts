@@ -204,6 +204,7 @@ export {
 
 export {
   UNPLACED_TARGET,
+  createEditorRecordsReadApi,
   createEditorViewReadState,
   doesSelectionContain,
   doesSelectionIntersect,

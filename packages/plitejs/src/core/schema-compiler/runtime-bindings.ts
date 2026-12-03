@@ -1,20 +1,25 @@
 import type {
   PropertyValueDescriptor,
   SchemaProperty,
+  SchemaRecordField,
+  SchemaRecordFieldAcl,
+  SchemaRecordSet,
 } from '../../interfaces/schema';
 import { freezeMap } from '../freeze-collections';
+import { isRecordSetHandle } from '../record-schema';
 import {
   createElementIdMint,
   createReservedElementIdProperty,
   type ElementIdMint,
 } from '../reserved-element-id';
-import { clonePropertyDescriptor } from './properties';
+import { canonicalDescriptor, clonePropertyDescriptor } from './properties';
 import { getCompiledSchemaPropertyId } from './targets';
 import {
   assertName,
   type CompiledEditorSchema,
   type CompiledPropertyReferences,
   type CompiledSchemaProperty,
+  type CompiledSchemaRecordField,
   type CompiledSchemaRecordSet,
   compileFailure,
   type EditorSchemaContributionRecord,
@@ -23,6 +28,7 @@ import {
   type Source,
   type StructuralCompiledEditorSchema,
   type StructuralCompiledSchemaProperty,
+  type StructuralCompiledSchemaRecordField,
   type StructuralCompiledSchemaRecordSet,
   type StructuralPropertyValueDescriptor,
 } from './types';
@@ -154,6 +160,168 @@ const UNSAFE_OWNER_FIELDS = new Set([
   'valueOf',
 ]);
 
+const compileScopeTags = (
+  tags: unknown,
+  source: Source<unknown>,
+  path: string
+): readonly string[] | undefined => {
+  if (tags === undefined) return undefined;
+  if (
+    !Array.isArray(tags) ||
+    tags.some((tag) => typeof tag !== 'string' || tag.length === 0)
+  ) {
+    compileFailure(
+      'invalid-record-set-acl',
+      `Schema record set scopeTags at ${path} must be an array of non-empty strings.`,
+      [source],
+      path
+    );
+  }
+
+  return Object.freeze([...new Set(tags as readonly string[])].sort());
+};
+
+const compileRecordFieldMap = (
+  rawFields: unknown,
+  setName: string,
+  setSuggestWritable: boolean,
+  source: Source<unknown>,
+  basePath: string
+): ReadonlyMap<string, CompiledSchemaRecordField> => {
+  if (
+    typeof rawFields !== 'object' ||
+    rawFields === null ||
+    Array.isArray(rawFields)
+  ) {
+    compileFailure(
+      'invalid-record-set-fields',
+      `Schema record set "${setName}" fields at ${basePath} must be an object.`,
+      [source],
+      basePath
+    );
+  }
+
+  const compiled = new Map<string, CompiledSchemaRecordField>();
+
+  for (const [key, entry] of Object.entries(
+    rawFields as Record<string, SchemaRecordField>
+  ).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) {
+    const fieldPath = `${basePath}.${key}`;
+    const fieldSource = { ...source, path: fieldPath, value: entry };
+
+    assertName(key, 'Schema record field name', fieldSource);
+    if (UNSAFE_OWNER_FIELDS.has(key)) {
+      compileFailure(
+        'invalid-record-set-fields',
+        `Schema record field "${key}" at ${fieldPath} uses a reserved name.`,
+        [fieldSource],
+        fieldPath
+      );
+    }
+
+    let rawDescriptor: PropertyValueDescriptor;
+    let acl: SchemaRecordFieldAcl | undefined;
+
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      'property' in entry &&
+      typeof entry.property === 'object' &&
+      entry.property !== null
+    ) {
+      for (const extraKey of Object.keys(entry)) {
+        if (extraKey !== 'acl' && extraKey !== 'property') {
+          compileFailure(
+            'invalid-record-set-fields',
+            `Unknown option "${extraKey}" on record field at ${fieldPath}.`,
+            [fieldSource],
+            fieldPath
+          );
+        }
+      }
+      rawDescriptor = entry.property;
+
+      if (entry.acl !== undefined) {
+        if (
+          typeof entry.acl !== 'object' ||
+          entry.acl === null ||
+          Array.isArray(entry.acl)
+        ) {
+          compileFailure(
+            'invalid-record-set-acl',
+            `Record field acl at ${fieldPath}.acl must be an object.`,
+            [fieldSource],
+            `${fieldPath}.acl`
+          );
+        }
+        for (const aclKey of Object.keys(entry.acl)) {
+          if (aclKey !== 'scopeTags' && aclKey !== 'suggestWritable') {
+            compileFailure(
+              'invalid-record-set-acl',
+              `Unknown option "${aclKey}" on record field acl at ${fieldPath}.acl.`,
+              [fieldSource],
+              `${fieldPath}.acl`
+            );
+          }
+        }
+        if (
+          entry.acl.suggestWritable !== undefined &&
+          typeof entry.acl.suggestWritable !== 'boolean'
+        ) {
+          compileFailure(
+            'invalid-record-set-acl',
+            `Record field acl.suggestWritable at ${fieldPath}.acl must be a boolean.`,
+            [fieldSource],
+            `${fieldPath}.acl`
+          );
+        }
+        if (entry.acl.suggestWritable !== undefined && !setSuggestWritable) {
+          compileFailure(
+            'invalid-record-set-acl',
+            `Record field acl.suggestWritable at ${fieldPath}.acl requires suggestWritable: true on record set "${setName}".`,
+            [fieldSource],
+            `${fieldPath}.acl`
+          );
+        }
+        const scopeTags = compileScopeTags(
+          entry.acl.scopeTags,
+          fieldSource,
+          `${fieldPath}.acl.scopeTags`
+        );
+
+        acl = Object.freeze({
+          ...(scopeTags ? { scopeTags } : {}),
+          ...(entry.acl.suggestWritable !== undefined
+            ? { suggestWritable: entry.acl.suggestWritable }
+            : {}),
+        });
+      }
+    } else if (typeof entry === 'object' && entry !== null && 'kind' in entry) {
+      rawDescriptor = entry;
+    } else {
+      compileFailure(
+        'invalid-record-set-fields',
+        `Schema record field "${key}" at ${fieldPath} must be a property descriptor or { property, acl }.`,
+        [fieldSource],
+        fieldPath
+      );
+      continue;
+    }
+
+    const descriptor = clonePropertyDescriptor(rawDescriptor, fieldSource);
+
+    compiled.set(
+      key,
+      Object.freeze({
+        ...(acl ? { acl } : {}),
+        descriptor,
+      })
+    );
+  }
+
+  return freezeMap(compiled);
+};
+
 export const compileSchemaRecordSets = (
   records: readonly EditorSchemaContributionRecord[]
 ): ReadonlyMap<string, CompiledSchemaRecordSet> => {
@@ -166,9 +334,12 @@ export const compileSchemaRecordSets = (
   >();
 
   for (const record of records) {
-    for (const [name, set] of Object.entries(
+    for (const [name, rawEntry] of Object.entries(
       record.contribution.records ?? {}
     ).sort(([left], [right]) => left.localeCompare(right))) {
+      const set: SchemaRecordSet = isRecordSetHandle(rawEntry)
+        ? rawEntry.spec
+        : rawEntry;
       const source = {
         pluginName: record.pluginName,
         path: `records.${name}`,
@@ -176,6 +347,37 @@ export const compileSchemaRecordSets = (
       };
 
       assertName(name, 'Schema record set name', source);
+      if (name === 'shared-state' || name === 'record-meta') {
+        compileFailure(
+          'reserved-record-set',
+          `Schema record set "${name}" is reserved by the editor schema.`,
+          [source],
+          `records.${name}`
+        );
+      }
+
+      const scope = set.scope ?? 'document';
+
+      if (scope !== 'document' && scope !== 'session') {
+        compileFailure(
+          'invalid-record-set-scope',
+          `Schema record set "${name}" scope must be "document" or "session".`,
+          [source],
+          `records.${name}.scope`
+        );
+      }
+
+      if (set.mutable !== undefined && typeof set.mutable !== 'boolean') {
+        compileFailure(
+          'invalid-record-set-mutable',
+          `Schema record set "${name}" mutable must be a boolean when set.`,
+          [source],
+          `records.${name}.mutable`
+        );
+      }
+
+      const mutable = set.mutable === true;
+
       if (set.history !== undefined && set.history !== 'retain') {
         compileFailure(
           'invalid-record-set-history',
@@ -184,6 +386,15 @@ export const compileSchemaRecordSets = (
           `records.${name}.history`
         );
       }
+      if (scope === 'session' && set.history !== undefined) {
+        compileFailure(
+          'invalid-record-set-scope',
+          `Session record set "${name}" cannot set history.`,
+          [source],
+          `records.${name}.history`
+        );
+      }
+
       if (
         set.suggestWritable !== undefined &&
         typeof set.suggestWritable !== 'boolean'
@@ -195,7 +406,23 @@ export const compileSchemaRecordSets = (
           `records.${name}.suggestWritable`
         );
       }
+      if (scope === 'session' && set.suggestWritable !== undefined) {
+        compileFailure(
+          'invalid-record-set-scope',
+          `Session record set "${name}" cannot set suggestWritable.`,
+          [source],
+          `records.${name}.suggestWritable`
+        );
+      }
       if (set.ownerField !== undefined) {
+        if (scope === 'session') {
+          compileFailure(
+            'invalid-record-set-scope',
+            `Session record set "${name}" cannot set ownerField.`,
+            [source],
+            `records.${name}.ownerField`
+          );
+        }
         if (
           typeof set.ownerField !== 'string' ||
           set.ownerField.length === 0 ||
@@ -219,24 +446,210 @@ export const compileSchemaRecordSets = (
       }
       const { namedBy } = set;
 
-      if (
-        namedBy !== undefined &&
-        (typeof namedBy !== 'object' ||
+      if (namedBy !== undefined) {
+        if (scope === 'session') {
+          compileFailure(
+            'invalid-record-set-scope',
+            `Session record set "${name}" cannot declare namedBy.`,
+            [source],
+            `records.${name}.namedBy`
+          );
+        }
+        if (
+          typeof namedBy !== 'object' ||
           namedBy === null ||
           Reflect.ownKeys(namedBy).some(
             (key) => key !== 'keep' && key !== 'names' && key !== 'set'
           ) ||
           typeof namedBy.names !== 'function' ||
           (namedBy.keep !== undefined && typeof namedBy.keep !== 'function') ||
-          typeof namedBy.set !== 'string')
+          typeof namedBy.set !== 'string'
+        ) {
+          compileFailure(
+            'invalid-record-set-names',
+            `Schema record set "${name}" namedBy takes a set name, a names function and an optional keep function.`,
+            [source],
+            `records.${name}.namedBy`
+          );
+        }
+      }
+
+      if (
+        set.orderField !== undefined &&
+        (typeof set.orderField !== 'string' ||
+          set.orderField.length === 0 ||
+          UNSAFE_OWNER_FIELDS.has(set.orderField))
       ) {
         compileFailure(
-          'invalid-record-set-names',
-          `Schema record set "${name}" namedBy takes a set name, a names function and an optional keep function.`,
+          'invalid-record-set-order-field',
+          `Schema record set "${name}" orderField must be a safe non-empty string when set.`,
           [source],
-          `records.${name}.namedBy`
+          `records.${name}.orderField`
         );
       }
+
+      if (
+        set.tagField !== undefined &&
+        (typeof set.tagField !== 'string' ||
+          set.tagField.length === 0 ||
+          UNSAFE_OWNER_FIELDS.has(set.tagField))
+      ) {
+        compileFailure(
+          'invalid-record-set-tag-field',
+          `Schema record set "${name}" tagField must be a safe non-empty string when set.`,
+          [source],
+          `records.${name}.tagField`
+        );
+      }
+
+      if (
+        set.unknownFields !== undefined &&
+        set.unknownFields !== 'preserve' &&
+        set.unknownFields !== 'reject'
+      ) {
+        compileFailure(
+          'invalid-record-set-fields',
+          `Schema record set "${name}" unknownFields must be "reject" or "preserve".`,
+          [source],
+          `records.${name}.unknownFields`
+        );
+      }
+
+      const scopeTags = compileScopeTags(
+        set.scopeTags,
+        source,
+        `records.${name}.scopeTags`
+      );
+      const fields =
+        set.fields !== undefined
+          ? compileRecordFieldMap(
+              set.fields,
+              name,
+              set.suggestWritable === true,
+              source,
+              `records.${name}.fields`
+            )
+          : undefined;
+
+      if (set.orderField !== undefined && fields !== undefined) {
+        const orderDesc = fields.get(set.orderField)?.descriptor;
+
+        if (orderDesc && orderDesc.kind !== 'string') {
+          compileFailure(
+            'invalid-record-set-order-field',
+            `Schema record set "${name}" orderField "${set.orderField}" must have kind "string".`,
+            [source],
+            `records.${name}.orderField`
+          );
+        }
+      }
+
+      if (set.tagField !== undefined && fields !== undefined) {
+        const tagDesc = fields.get(set.tagField)?.descriptor;
+
+        if (tagDesc) {
+          const validTagKind =
+            tagDesc.kind === 'string' ||
+            tagDesc.kind === 'enum' ||
+            (tagDesc.kind === 'set' &&
+              ((
+                tagDesc as PropertyValueDescriptor & {
+                  item?: PropertyValueDescriptor;
+                }
+              ).item?.kind === 'string' ||
+                (
+                  tagDesc as PropertyValueDescriptor & {
+                    item?: PropertyValueDescriptor;
+                  }
+                ).item?.kind === 'enum'));
+
+          if (!validTagKind) {
+            compileFailure(
+              'invalid-record-set-tag-field',
+              `Schema record set "${name}" tagField "${set.tagField}" must be string, enum, or set of string/enum.`,
+              [source],
+              `records.${name}.tagField`
+            );
+          }
+        }
+      }
+
+      let mixins:
+        | ReadonlyMap<string, ReadonlyMap<string, CompiledSchemaRecordField>>
+        | undefined;
+
+      if (set.mixins !== undefined) {
+        if (!set.tagField) {
+          compileFailure(
+            'invalid-record-set-mixins',
+            `Schema record set "${name}" mixins require tagField to be declared.`,
+            [source],
+            `records.${name}.mixins`
+          );
+        }
+        if (
+          typeof set.mixins !== 'object' ||
+          set.mixins === null ||
+          Array.isArray(set.mixins)
+        ) {
+          compileFailure(
+            'invalid-record-set-mixins',
+            `Schema record set "${name}" mixins must be an object.`,
+            [source],
+            `records.${name}.mixins`
+          );
+        }
+
+        const mixinMap = new Map<
+          string,
+          ReadonlyMap<string, CompiledSchemaRecordField>
+        >();
+        const seenCanonical = new Map<string, string>();
+
+        if (fields) {
+          for (const [fieldKey, field] of fields) {
+            seenCanonical.set(
+              fieldKey,
+              JSON.stringify(canonicalDescriptor(field.descriptor))
+            );
+          }
+        }
+
+        for (const [tag, rawMixinFields] of Object.entries(set.mixins).sort(
+          ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)
+        )) {
+          assertName(tag, 'Schema record mixin tag', {
+            ...source,
+            path: `records.${name}.mixins.${tag}`,
+            value: rawMixinFields,
+          });
+          const compiledMixin = compileRecordFieldMap(
+            rawMixinFields,
+            name,
+            set.suggestWritable === true,
+            source,
+            `records.${name}.mixins.${tag}`
+          );
+
+          for (const [fieldKey, field] of compiledMixin) {
+            const sig = JSON.stringify(canonicalDescriptor(field.descriptor));
+            const prior = seenCanonical.get(fieldKey);
+
+            if (prior !== undefined && prior !== sig) {
+              compileFailure(
+                'invalid-record-set-mixins',
+                `Schema record set "${name}" mixin "${tag}" field "${fieldKey}" conflicts with an existing field descriptor.`,
+                [source],
+                `records.${name}.mixins.${tag}.${fieldKey}`
+              );
+            }
+            seenCanonical.set(fieldKey, sig);
+          }
+          mixinMap.set(tag, compiledMixin);
+        }
+        mixins = freezeMap(mixinMap);
+      }
+
       const known = recordSets.get(name);
 
       if (known) {
@@ -247,8 +660,12 @@ export const compileSchemaRecordSets = (
           source.path
         );
       }
+
       recordSets.set(name, {
+        ...(fields ? { fields } : {}),
         history: set.history ?? 'undo',
+        ...(mixins ? { mixins } : {}),
+        mutable,
         ...(namedBy
           ? {
               namedBy: Object.freeze({
@@ -258,9 +675,14 @@ export const compileSchemaRecordSets = (
               }),
             }
           : {}),
+        ...(set.orderField ? { orderField: set.orderField } : {}),
         ...(set.ownerField ? { ownerField: set.ownerField } : {}),
-        ...(set.suggestWritable ? { suggestWritable: true } : {}),
         pluginName: record.pluginName,
+        scope,
+        ...(scopeTags ? { scopeTags } : {}),
+        ...(set.suggestWritable ? { suggestWritable: true } : {}),
+        ...(set.tagField ? { tagField: set.tagField } : {}),
+        unknownFields: set.unknownFields ?? 'reject',
       });
     }
   }
@@ -268,10 +690,10 @@ export const compileSchemaRecordSets = (
     if (!namedBy) continue;
     const naming = recordSets.get(namedBy.set);
 
-    if (!naming || naming.namedBy) {
+    if (!naming || naming.namedBy || naming.scope === 'session') {
       compileFailure(
         'invalid-record-set-names',
-        `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared record set that no set names.`,
+        `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared document record set that no set names.`,
         [pluginName],
         `records.${name}.namedBy.set`
       );
@@ -290,6 +712,58 @@ export const compileSchemaRecordSets = (
   );
 };
 
+const toStructuralRecordFieldMap = (
+  fields: ReadonlyMap<string, CompiledSchemaRecordField>
+): ReadonlyMap<string, StructuralCompiledSchemaRecordField> =>
+  freezeMap(
+    new Map(
+      [...fields].map(([key, field]) => [
+        key,
+        Object.freeze({
+          ...(field.acl ? { acl: field.acl } : {}),
+          descriptor: toStructuralPropertyDescriptor(field.descriptor),
+        }),
+      ])
+    )
+  );
+
+const haveEquivalentFieldMaps = (
+  existing:
+    | ReadonlyMap<
+        string,
+        CompiledSchemaRecordField | StructuralCompiledSchemaRecordField
+      >
+    | undefined,
+  current: ReadonlyMap<string, CompiledSchemaRecordField> | undefined
+): boolean => {
+  if (existing === undefined && current === undefined) return true;
+  if (!existing || !current || existing.size !== current.size) return false;
+
+  for (const [key, currentField] of current) {
+    const existingField = existing.get(key);
+
+    if (!existingField) return false;
+    if (
+      Boolean(existingField.acl?.suggestWritable) !==
+        Boolean(currentField.acl?.suggestWritable) ||
+      (existingField.acl?.suggestWritable === false) !==
+        (currentField.acl?.suggestWritable === false) ||
+      JSON.stringify(existingField.acl?.scopeTags ?? null) !==
+        JSON.stringify(currentField.acl?.scopeTags ?? null) ||
+      JSON.stringify(canonicalDescriptor(existingField.descriptor)) !==
+        JSON.stringify(canonicalDescriptor(currentField.descriptor)) ||
+      !haveEquivalentRuntimeValidationBindings(
+        existingField.descriptor,
+        currentField.descriptor
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 export const toStructuralRecordSets = (
   recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>
 ): ReadonlyMap<string, StructuralCompiledSchemaRecordSet> =>
@@ -298,12 +772,33 @@ export const toStructuralRecordSets = (
       [...recordSets].map(([name, set]) => [
         name,
         Object.freeze({
+          ...(set.fields
+            ? { fields: toStructuralRecordFieldMap(set.fields) }
+            : {}),
           history: set.history,
+          ...(set.mixins
+            ? {
+                mixins: freezeMap(
+                  new Map(
+                    [...set.mixins].map(([tag, fields]) => [
+                      tag,
+                      toStructuralRecordFieldMap(fields),
+                    ])
+                  )
+                ),
+              }
+            : {}),
+          mutable: set.mutable,
           ...(set.namedBy
             ? { namedBy: Object.freeze({ set: set.namedBy.set }) }
             : {}),
+          ...(set.orderField ? { orderField: set.orderField } : {}),
           ...(set.ownerField ? { ownerField: set.ownerField } : {}),
+          scope: set.scope,
+          ...(set.scopeTags ? { scopeTags: set.scopeTags } : {}),
           ...(set.suggestWritable ? { suggestWritable: true } : {}),
+          ...(set.tagField ? { tagField: set.tagField } : {}),
+          unknownFields: set.unknownFields,
         }),
       ])
     )
@@ -324,11 +819,36 @@ export const haveEquivalentRecordSetBindings = (
     if (
       !existingSet ||
       existingSet.history !== currentSet.history ||
+      existingSet.mutable !== currentSet.mutable ||
+      existingSet.scope !== currentSet.scope ||
+      existingSet.orderField !== currentSet.orderField ||
       existingSet.ownerField !== currentSet.ownerField ||
+      existingSet.tagField !== currentSet.tagField ||
+      existingSet.unknownFields !== currentSet.unknownFields ||
       Boolean(existingSet.suggestWritable) !==
-        Boolean(currentSet.suggestWritable)
+        Boolean(currentSet.suggestWritable) ||
+      JSON.stringify(existingSet.scopeTags ?? null) !==
+        JSON.stringify(currentSet.scopeTags ?? null) ||
+      !haveEquivalentFieldMaps(existingSet.fields, currentSet.fields)
     ) {
       return false;
+    }
+    if (currentSet.mixins === undefined) {
+      if (existingSet.mixins !== undefined) return false;
+    } else {
+      if (
+        !existingSet.mixins ||
+        existingSet.mixins.size !== currentSet.mixins.size
+      ) {
+        return false;
+      }
+      for (const [tag, currentMixin] of currentSet.mixins) {
+        if (
+          !haveEquivalentFieldMaps(existingSet.mixins.get(tag), currentMixin)
+        ) {
+          return false;
+        }
+      }
     }
     if (currentSet.namedBy === undefined) {
       if (existingSet.namedBy !== undefined) return false;

@@ -80,6 +80,30 @@ export {
   setEditorViewing,
 } from './core/public-state';
 export { defineStateField } from './core/state-field';
+export { defineRecordSet } from './core/record-schema';
+export {
+  compareFractionalKeys,
+  fractionalKeyBetween,
+  fractionalKeysBetween,
+  isValidFractionalKey,
+} from './core/fractional-index';
+export {
+  applyRecordCrdtOp,
+  compareRecordStamp,
+  createRecordCrdtState,
+  createRecordStamp,
+  materializeRecordCrdtState,
+  mergeRecordCrdtState,
+} from './core/record-crdt';
+export type {
+  RecordCrdtEntry,
+  RecordCrdtFieldCell,
+  RecordCrdtOp,
+  RecordCrdtScalarCell,
+  RecordCrdtSetMember,
+  RecordCrdtState,
+  RecordStamp,
+} from './core/record-crdt';
 export { screenReaderAnnouncementEffect } from './core/screen-reader-announcement';
 export {
   defineEffect,
@@ -120,6 +144,7 @@ export type {
   EditorCommitContext,
   EditorCommitHandler,
   EditorCommitListener,
+  EditorCommitRecordDelta,
   EditorCommitRuntimeChangeKind,
   EditorSliceReadOptions,
   EditorCoreStateView,
@@ -212,6 +237,7 @@ export type {
   EditorStateNodesApi,
   EditorStatePointsApi,
   EditorStateRangesApi,
+  EditorStateRecordsApi,
   EditorStateRuntimeApi,
   EditorStateSchemaApi,
   EditorStateSelectionApi,
@@ -252,6 +278,7 @@ export type {
   EditorUpdateMethods,
   EditorUpdatePolicy,
   EditorUpdatePolicyFor,
+  EditorUpdateRecordsApi,
   EditorUpdateResult,
   EditorUpdateTag,
   EditorUpdateTagInput,
@@ -274,6 +301,7 @@ export type {
   EditorView,
   EditorViewOptions,
   PluginsOf,
+  RecordPatchDelta,
   InitialValue,
   NamedRootKey,
   NodeTarget,

@@ -99,11 +99,17 @@ import type {
   EditorSchemaProperty,
   EditorSchemaPropertyQuery,
   EditorSchemaSource,
+  RecordPatchDeltaOfSpec,
+  RecordPutInputOfSpec,
+  RecordSetHandle,
+  RecordValueOfSpec,
   SchemaElementConstructionPropertiesFor,
   SchemaElementFor,
   SchemaElementHandle,
   SchemaElementTypes,
   SchemaPropertyHandle,
+  SchemaRecordScope,
+  SchemaRecordSet,
   SchemaValueFromPlugins,
 } from './schema';
 import type {
@@ -1144,20 +1150,89 @@ export type EditorTransactionRootsApi<V extends Value = Value> =
     ) => void;
   };
 
-/** Write keyed records into a record set a plugin declares. */
-export type EditorTransactionRecordsApi = {
-  /** Drop `id` from `set`; a set without `id` stays as it is. */
-  drop: (set: string, id: string) => void;
+/** Field-level delta applied to a mutable record via `tx.records.patch`. */
+export type RecordPatchDelta = Readonly<{
+  add?: Readonly<Record<string, readonly unknown[]>>;
+  remove?: Readonly<Record<string, readonly unknown[]>>;
+  set?: Readonly<Record<string, unknown>>;
+  unset?: readonly string[];
+}>;
+
+/** Read keyed records from a document or session record set. */
+export type EditorStateRecordsApi = {
+  /** Number of records currently stored in `set`. */
+  count: (set: string | RecordSetHandle) => number;
+  /** Every `[id, record]` pair in `set`, in id order. */
+  entries: {
+    <TSpec extends SchemaRecordSet>(
+      set: RecordSetHandle<string, TSpec>
+    ): ReadonlyArray<readonly [string, RecordValueOfSpec<TSpec>]>;
+    (
+      set: string
+    ): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]>;
+  };
+  /** Read one record by `id`, or `undefined` when absent. */
+  get: {
+    <TSpec extends SchemaRecordSet>(
+      set: RecordSetHandle<string, TSpec>,
+      id: string
+    ): RecordValueOfSpec<TSpec> | undefined;
+    (set: string, id: string): Readonly<Record<string, unknown>> | undefined;
+  };
+  /** Whether `id` currently exists in `set`. */
+  has: (set: string | RecordSetHandle, id: string) => boolean;
+  /** Every record id in `set`, in id order. */
+  ids: (set: string | RecordSetHandle) => readonly string[];
   /**
-   * Put `record` under `id` in `set`. Putting equal content again changes
-   * nothing, and an id that holds other content refuses the put.
+   * Every `[id, record]` pair in `set`, ordered by its declared `orderField`
+   * using UTF-16 code-unit order and tie-broken by `id` (records missing the
+   * order key sort last).
    */
-  put: (
-    set: string,
-    id: string,
-    record: Readonly<Record<string, unknown>>
-  ) => void;
+  ordered: {
+    <TSpec extends SchemaRecordSet>(
+      set: RecordSetHandle<string, TSpec>
+    ): ReadonlyArray<readonly [string, RecordValueOfSpec<TSpec>]>;
+    (
+      set: string
+    ): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]>;
+  };
 };
+
+/** Write keyed records into a record set a plugin declares. */
+export type EditorUpdateRecordsApi = {
+  /** Drop `id` from `set`; a set without `id` stays as it is. */
+  drop: (set: string | RecordSetHandle, id: string) => void;
+  /**
+   * Apply a field-level delta (`set`, `unset`, `add`, `remove`) to an existing
+   * record in a `mutable: true` record set. Throws if `set` is not mutable or
+   * `id` does not exist.
+   */
+  patch: {
+    <TSpec extends SchemaRecordSet>(
+      set: RecordSetHandle<string, TSpec>,
+      id: string,
+      delta: RecordPatchDeltaOfSpec<TSpec>
+    ): void;
+    (set: string, id: string, delta: RecordPatchDelta): void;
+  };
+  /**
+   * Put `record` under `id` in `set`. Immutable sets refuse overwriting an id
+   * that holds other content; mutable sets replace the record and materialize
+   * declared field defaults and generators.
+   */
+  put: {
+    <TSpec extends SchemaRecordSet>(
+      set: RecordSetHandle<string, TSpec>,
+      id: string,
+      record: RecordPutInputOfSpec<TSpec>
+    ): void;
+    (set: string, id: string, record: Readonly<Record<string, unknown>>): void;
+  };
+};
+
+/** Read and write keyed records inside an active transaction. */
+export type EditorTransactionRecordsApi = EditorStateRecordsApi &
+  EditorUpdateRecordsApi;
 
 /** Inspect and extend the final tag set of the active update. */
 export type EditorTransactionTagsApi = {
@@ -1979,6 +2054,8 @@ export type EditorCoreStateView<
   ) => PersistedDocument<ReadValue<V>>;
   points: EditorStatePointsApi;
   ranges: EditorStateRangesApi;
+  /** Read keyed records from document or session record sets. */
+  records: EditorStateRecordsApi;
   /**
    * Deterministic fingerprint of the stored document (`children`, persisted
    * `meta`, `records`, and named `roots`). Reload-stable and unaffected by
@@ -2041,6 +2118,7 @@ export type EditorCoreUpdateTransaction<
   | 'marks'
   | 'nodes'
   | 'persisted'
+  | 'records'
   | 'roots'
   | 'selection'
   | 'slice'
@@ -2349,7 +2427,7 @@ export type EditorCoreUpdateMethods<
     >
   > &
     Pick<EditorTransactionNodesApi<V>, 'set' | 'unset'>;
-  records: EditorDirectMethods<EditorTransactionRecordsApi>;
+  records: EditorUpdateRecordsApi;
   roots: EditorDirectMethods<
     Pick<EditorTransactionRootsApi<V>, 'create' | 'delete' | 'fork' | 'replace'>
   >;
@@ -4254,6 +4332,7 @@ export type EditorCommitChangeKind =
   | 'document'
   | 'marks'
   | 'properties'
+  | 'records'
   | 'replace'
   | 'root-order'
   | 'selection'
@@ -4261,6 +4340,15 @@ export type EditorCommitChangeKind =
   | 'state'
   | 'structure'
   | 'text';
+
+/** One record created, updated, or dropped in a commit. */
+export type EditorCommitRecordDelta = Readonly<{
+  action: 'drop' | 'patch' | 'put';
+  changedFields: readonly string[];
+  id: string;
+  recordSet: string;
+  scope: SchemaRecordScope;
+}>;
 
 export type EditorCommitRuntimeChangeKind =
   | 'decoration'
@@ -4304,6 +4392,14 @@ export type EditorCommitChanged = {
   ) => boolean;
   /** Final-coordinate paths touching changed ranges in one document root. */
   paths: <TRoot extends RootKey>(root?: NamedRootKey<TRoot>) => readonly Path[];
+  /**
+   * Record mutations published by this commit, optionally narrowed to one
+   * record set. Includes both document-scoped and session-scoped record sets,
+   * excluding internal engine sets.
+   */
+  records: (
+    set?: string | RecordSetHandle
+  ) => readonly EditorCommitRecordDelta[];
   nodeKeys: <TRoot extends RootKey>(
     kind: EditorCommitRuntimeChangeKind,
     root?: NamedRootKey<TRoot>

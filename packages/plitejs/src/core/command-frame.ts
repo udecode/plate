@@ -1726,6 +1726,11 @@ export const runInEditorCommandFrame = (
         }
         outer.changed = true;
       }
+      if (snapshot.sessionRecordsChanged) {
+        outer.snapshot.sessionRecords = snapshot.sessionRecords;
+        outer.snapshot.sessionRecordsChanged = true;
+        outer.changed = true;
+      }
       if (snapshot.stagedSharedFields.size > 0) {
         for (const [key, entry] of snapshot.stagedSharedFields) {
           const outerEntry = outer.snapshot.stagedSharedFields.get(key);

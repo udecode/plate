@@ -33,7 +33,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
-  getV4RegisterSteps,
+  getV4RecordSteps,
   isInternalRecordsOnlyChange,
   isLoweredV4DocumentChange,
   rootsComposeRebuilds,
@@ -572,7 +572,11 @@ export class ChangeDraft {
   private readonly checkConstructed?: (
     input: Parameters<DocumentChangeConstructionPolicy>[0]
   ) => void;
-  private readonly validateRecordsOnlyChange?: (change: DocumentChange) => void;
+  private readonly validateRecordsOnlyChange?: (
+    change: DocumentChange,
+    before: JsonEditorValue,
+    after: JsonEditorValue
+  ) => void;
   private readonly v4Recorder = new V4BuilderRecorder();
 
   constructor(
@@ -613,7 +617,11 @@ export class ChangeDraft {
       checkConstructed?: (
         input: Parameters<DocumentChangeConstructionPolicy>[0]
       ) => void;
-      validateRecordsOnlyChange?: (change: DocumentChange) => void;
+      validateRecordsOnlyChange?: (
+        change: DocumentChange,
+        before: JsonEditorValue,
+        after: JsonEditorValue
+      ) => void;
     }> = {}
   ) {
     this.source = value;
@@ -1556,8 +1564,6 @@ export class ChangeDraft {
       !this.cursor.validationCursor.validationPending &&
       isInternalRecordsOnlyChange(change)
     ) {
-      this.validateRecordsOnlyChange(change);
-
       return this.applyRecords(change, facts);
     }
     if (!this.validate && !this.validateConstructed && !this.assertCanonical) {
@@ -1626,8 +1632,6 @@ export class ChangeDraft {
       (this.validateRecordsOnlyChange ||
         !this.cursor.validationCursor.canonical)
     ) {
-      this.validateRecordsOnlyChange?.(bound);
-
       return this.applyRecords(bound, facts);
     }
 
@@ -1669,7 +1673,9 @@ export class ChangeDraft {
   ): DocumentChangeStep {
     const before = this.current;
     const current = applyDocumentChangeWithIndexes(change, before, NO_INDEXES);
-    const registerSteps = getV4RegisterSteps(change);
+
+    this.validateRecordsOnlyChange?.(change, before, current);
+    const registerSteps = getV4RecordSteps(change);
 
     if (registerSteps.length > 0) {
       this.v4Recorder.appendRaw(registerSteps);
@@ -2074,7 +2080,7 @@ export class ChangeDraft {
 
           if (!recordedRepair) {
             const total = this.getAccumulated();
-            const preservedRegisters = getV4RegisterSteps(total);
+            const preservedRegisters = getV4RecordSteps(total);
 
             if (
               this.recordV4 &&

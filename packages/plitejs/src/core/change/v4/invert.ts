@@ -1,13 +1,8 @@
 import { getDefined } from '../../../internal/get-defined';
 import { readNamedRootChildren } from '../../../internal/root-location';
-import {
-  getRecordSetVersion,
-  getValueRecords,
-  readRecord,
-  type RecordStore,
-} from '../../record-store';
+import { getValueRecords } from '../../record-store';
 import { DocumentIndex, rootIndexOf } from '../document-index';
-import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
+import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { lazyRootOf } from '../lazy-root';
 import {
   isElementNode,
@@ -16,7 +11,6 @@ import {
   nodeProps,
 } from '../tokens';
 import {
-  applyV4RegisterSteps,
   applyV4StepToState,
   createMutableV4State,
   elementStreamLength,
@@ -26,11 +20,12 @@ import {
   toV4TextStream,
 } from './apply';
 import { getValueIdLookup, type ValueIdLookup } from './lower';
+import { invertV4RecordSteps } from './record-steps';
 import {
   invertPropDelta,
   isEmptyPropDelta,
   type V4Place,
-  type V4RegisterStep,
+  type V4RecordStep,
   type V4Step,
 } from './types';
 
@@ -421,7 +416,7 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
       return steps;
     }
 
-    case 'set_register': {
+    case 'patch_record': {
       return [];
     }
   }
@@ -514,7 +509,7 @@ const referencedIdsOfStep = (step: V4Step): readonly string[] => {
     }
     case 'create_root':
     case 'delete_root':
-    case 'set_register': {
+    case 'patch_record': {
       return [];
     }
   }
@@ -875,83 +870,7 @@ const flattenInverses = (
   return result;
 };
 
-const readRegisterEntry = (
-  records: RecordStore,
-  set: string,
-  id: string
-): Readonly<{ encoded: string | null; writeId: string | null }> => {
-  const current = readRecord(getRecordSetVersion(records, set), id);
-
-  if (
-    isRecord(current) &&
-    typeof current.encoded === 'string' &&
-    typeof current.writeId === 'string'
-  ) {
-    return { encoded: current.encoded, writeId: current.writeId };
-  }
-
-  return { encoded: null, writeId: null };
-};
-
-const fallbackInverseWriteId = (
-  afterWriteId: string | null,
-  beforeWriteId: string | null,
-  stepWriteId: string
-): string => {
-  const base = `${afterWriteId ?? stepWriteId}:inv`;
-
-  if (base !== afterWriteId && base !== beforeWriteId) return base;
-
-  return `${base}:1`;
-};
-
-export const invertV4RegisterSteps = (
-  beforeRecords: RecordStore,
-  registerSteps: readonly V4RegisterStep[],
-  mintWriteId?: () => string
-): readonly V4RegisterStep[] => {
-  if (registerSteps.length === 0) return [];
-
-  const afterRecords = applyV4RegisterSteps(beforeRecords, registerSteps);
-  const seen = new Map<string, V4RegisterStep>();
-
-  for (const step of registerSteps) {
-    seen.set(`${step.set}\u0000${step.id}`, step);
-  }
-
-  const result: V4RegisterStep[] = [];
-
-  for (const step of seen.values()) {
-    const beforeEntry = readRegisterEntry(beforeRecords, step.set, step.id);
-    const afterEntry = readRegisterEntry(afterRecords, step.set, step.id);
-
-    if (
-      beforeEntry.encoded === afterEntry.encoded &&
-      beforeEntry.writeId === afterEntry.writeId
-    ) {
-      continue;
-    }
-
-    const writeId = mintWriteId
-      ? mintWriteId()
-      : fallbackInverseWriteId(
-          afterEntry.writeId,
-          beforeEntry.writeId,
-          step.writeId
-        );
-
-    result.push({
-      after: beforeEntry.encoded,
-      expectedWriteId: afterEntry.writeId,
-      id: step.id,
-      op: 'set_register',
-      set: step.set,
-      writeId,
-    });
-  }
-
-  return result;
-};
+export { invertV4RecordSteps };
 
 export const invertV4Steps = (
   before: JsonEditorValue,
@@ -963,17 +882,17 @@ export const invertV4Steps = (
 ): readonly V4Step[] => {
   if (steps.length === 0) return [];
 
-  const registerSteps: V4RegisterStep[] = [];
+  const recordSteps: V4RecordStep[] = [];
   const docSteps: V4Step[] = [];
 
   for (const step of steps) {
-    if (step.op === 'set_register') registerSteps.push(step);
+    if (step.op === 'patch_record') recordSteps.push(step);
     else docSteps.push(step);
   }
 
-  const invertedRegisters = invertV4RegisterSteps(
+  const invertedRegisters = invertV4RecordSteps(
     getValueRecords(before),
-    registerSteps,
+    recordSteps,
     options?.mintWriteId
   );
 

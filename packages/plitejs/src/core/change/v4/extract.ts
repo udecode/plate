@@ -34,14 +34,16 @@ import {
   toV4TextStream,
   type V4TextUnit,
 } from './apply';
+import { parseRecordMetaKey, readRecordMeta } from './record-steps';
 import {
   isEmptyPropDelta,
   normalizeV4SetValues,
   subtractV4SetValues,
+  V4_RECORD_META_SET,
   V4_REGISTER_SET,
   type V4Place,
   type V4PropDelta,
-  type V4RegisterStep,
+  type V4RecordStep,
   type V4Step,
 } from './types';
 
@@ -1170,52 +1172,98 @@ const shiftTopLevelSteps = (
 export const extractRegisterSteps = (
   before: JsonEditorValue,
   after: JsonEditorValue
-): readonly V4RegisterStep[] => {
-  if (!hasValueRecords(after)) return [];
+): readonly V4RecordStep[] => {
+  if (!hasValueRecords(before) && !hasValueRecords(after)) return [];
 
   const beforeStore = getValueRecords(before);
   const afterStore = getValueRecords(after);
+  const steps: V4RecordStep[] = [];
+
   const beforeVer = getRecordSetVersion(beforeStore, V4_REGISTER_SET);
   const afterVer = getRecordSetVersion(afterStore, V4_REGISTER_SET);
 
-  if (beforeVer === afterVer) return [];
+  if (beforeVer !== afterVer) {
+    const regKeys = new Set([
+      ...recordSetIds(beforeVer),
+      ...recordSetIds(afterVer),
+    ]);
 
-  const steps: V4RegisterStep[] = [];
-  const regKeys = new Set([
-    ...recordSetIds(beforeVer),
-    ...recordSetIds(afterVer),
-  ]);
+    for (const key of [...regKeys].sort()) {
+      const bEntry = readRecord(beforeVer, key);
+      const aEntry = readRecord(afterVer, key);
 
-  for (const key of [...regKeys].sort()) {
-    const bEntry = readRecord(beforeVer, key);
-    const aEntry = readRecord(afterVer, key);
+      if (jsonEqual(bEntry, aEntry)) continue;
+      if (aEntry === undefined) {
+        const bWriteId =
+          isRecord(bEntry) && typeof bEntry.writeId === 'string'
+            ? bEntry.writeId
+            : 'extract';
 
-    if (jsonEqual(bEntry, aEntry)) continue;
-    if (aEntry === undefined) {
-      const bWriteId =
-        isRecord(bEntry) && typeof bEntry.writeId === 'string'
-          ? bEntry.writeId
-          : 'extract';
+        steps.push({
+          action: 'drop',
+          id: key,
+          op: 'patch_record',
+          recordSet: V4_REGISTER_SET,
+          writeId: `${bWriteId}:drop`,
+        });
+      } else if (
+        isRecord(aEntry) &&
+        Object.hasOwn(aEntry, 'value') &&
+        typeof aEntry.writeId === 'string'
+      ) {
+        steps.push({
+          action: 'put',
+          id: key,
+          op: 'patch_record',
+          record: { value: cloneJson(aEntry.value) },
+          recordSet: V4_REGISTER_SET,
+          writeId: aEntry.writeId,
+        });
+      }
+    }
+  }
 
-      steps.push({
-        after: null,
-        id: key,
-        op: 'set_register',
-        set: V4_REGISTER_SET,
-        writeId: `${bWriteId}:drop`,
-      });
-    } else if (
-      isRecord(aEntry) &&
-      typeof aEntry.encoded === 'string' &&
-      typeof aEntry.writeId === 'string'
-    ) {
-      steps.push({
-        after: aEntry.encoded,
-        id: key,
-        op: 'set_register',
-        set: V4_REGISTER_SET,
-        writeId: aEntry.writeId,
-      });
+  const beforeMetaVer = getRecordSetVersion(beforeStore, V4_RECORD_META_SET);
+  const afterMetaVer = getRecordSetVersion(afterStore, V4_RECORD_META_SET);
+
+  if (beforeMetaVer !== afterMetaVer) {
+    const metaKeys = new Set([
+      ...recordSetIds(beforeMetaVer),
+      ...recordSetIds(afterMetaVer),
+    ]);
+
+    for (const metaKey of [...metaKeys].sort()) {
+      const parsed = parseRecordMetaKey(metaKey);
+
+      if (!parsed) continue;
+      const { id, recordSet } = parsed;
+      const bRec = readRecord(getRecordSetVersion(beforeStore, recordSet), id);
+      const aRec = readRecord(getRecordSetVersion(afterStore, recordSet), id);
+      const bMeta = readRecordMeta(beforeStore, recordSet, id);
+      const aMeta = readRecordMeta(afterStore, recordSet, id);
+
+      if (jsonEqual(bRec, aRec) && jsonEqual(bMeta, aMeta)) continue;
+      if (aRec === undefined) {
+        steps.push({
+          action: 'drop',
+          id,
+          op: 'patch_record',
+          recordSet,
+          writeId: `${bMeta?.baseWriteId ?? 'extract'}:drop`,
+        });
+      } else {
+        steps.push({
+          action: 'put',
+          ...(aMeta?.fields && Object.keys(aMeta.fields).length > 0
+            ? { fieldWriteIds: aMeta.fields }
+            : {}),
+          id,
+          op: 'patch_record',
+          record: cloneJson(aRec),
+          recordSet,
+          writeId: aMeta?.baseWriteId ?? 'init',
+        });
+      }
     }
   }
 

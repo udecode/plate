@@ -78,6 +78,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-export-toolbar-shared-state-value",
+      "href": "/registry/changelog/2026-12-03-export-toolbar-shared-state-value.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Read direct JSON values from shared-state page settings",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-import-popover-and-dropzone",
       "href": "/registry/changelog/2026-12-03-import-popover-and-dropzone.json",
       "status": "draft",

@@ -13,6 +13,7 @@ import type {
   EditorUpdatePolicy,
   EditorUpdateResult,
   EditorUpdateTransaction,
+  RecordSetHandle,
   Value,
 } from '../interfaces';
 import { getCommandRuntime } from './command-definition';
@@ -228,6 +229,7 @@ export const createEditorReadApi = <
     persisted: (...args) => read((state) => state.persisted(...args)),
     points: createGroup('points'),
     ranges: createGroup('ranges'),
+    records: createGroup('records'),
     revision: (...args) =>
       options?.readRevision
         ? options.readRevision()
@@ -498,9 +500,22 @@ export const createEditorUpdateApi = <
                 tx.records.drop(namespace, key);
               });
             },
-            put: (namespace, key, recordValue) => {
+            patch: (
+              namespace: string | RecordSetHandle,
+              key: string,
+              delta: Readonly<Record<string, unknown>>
+            ) => {
               invoke((tx) => {
-                tx.records.put(namespace, key, recordValue);
+                tx.records.patch(namespace as string, key, delta);
+              });
+            },
+            put: (
+              namespace: string | RecordSetHandle,
+              key: string,
+              recordValue: Readonly<Record<string, unknown>>
+            ) => {
+              invoke((tx) => {
+                tx.records.put(namespace as string, key, recordValue);
               });
             },
           };

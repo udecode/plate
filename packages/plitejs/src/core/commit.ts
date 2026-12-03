@@ -2,6 +2,7 @@ import type {
   EditorCommit,
   EditorCommitChangeKind,
   EditorCommitChanged,
+  EditorCommitRecordDelta,
   EditorCommitRuntimeChangeKind,
   EditorDocumentValue,
   AnyEditor as Editor,
@@ -17,6 +18,7 @@ import type {
 import { NodeApi, type Descendant, type NodeEntry } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
+import type { RecordSetHandle } from '../interfaces/schema';
 import { SelectionApi } from '../interfaces/selection';
 import { failInvariant } from '../internal/fail-invariant';
 import {
@@ -37,6 +39,7 @@ import {
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  getV4RecordSteps,
   hasV4StepsSource,
   invertDocumentChangeWithMint,
   getInternalDocumentRootChange,
@@ -47,10 +50,20 @@ import type { DocumentIndex, NodeList } from './change/document-index';
 import { lazyRootOf, setLazyRoot } from './change/lazy-root';
 import { type ChangeFacts, NO_FACTS, UNKNOWN_FACTS } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
+import { isInternalRecordSet } from './change/v4/types';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import type { HistoryGroupingIntent } from './native-grouping-input';
 import { getCompiledEditorSchema } from './plugin-registry';
 import { toInternalRoot, toPublicRoot } from './public-root';
+import { diffRecordJsonFieldKeys } from './record-policy';
+import { resolveRecordSetName } from './record-schema';
+import {
+  getRecordText,
+  getValueRecords,
+  NO_RECORD_OPS,
+  recordOpsBetween,
+  type RecordStore,
+} from './record-store';
 import {
   readRootPlacementChanges,
   type RootPlacementSide,
@@ -96,6 +109,8 @@ type CommitChangedInput = {
   selectionBefore: Selection;
   selectionBeforeRoot: RootKey;
   selectionChanged: boolean;
+  sessionRecordsAfter?: RecordStore;
+  sessionRecordsBefore?: RecordStore;
   stateChanged: boolean;
   storedAnchors?: EditorCommitChanged['anchors'];
   editor: Editor;
@@ -130,6 +145,8 @@ type CommitInput<V extends Value> = Omit<
   split?: EditorCommitSplit | null;
   selectionAfterRoot: RootKey;
   selectionBeforeRoot: RootKey;
+  sessionRecordsAfter?: RecordStore;
+  sessionRecordsBefore?: RecordStore;
   storedAnchors?: EditorCommitChanged['anchors'];
 };
 
@@ -644,6 +661,8 @@ const createCommitChanged = ({
   selectionBefore,
   selectionBeforeRoot,
   selectionChanged,
+  sessionRecordsAfter,
+  sessionRecordsBefore,
   stateChanged,
   storedAnchors,
   editor,
@@ -653,7 +672,139 @@ const createCommitChanged = ({
     getPendingSelectionMarks(selectionBefore),
     getPendingSelectionMarks(selectionAfter)
   );
-  const recordsChanged = getInternalDocumentChangeRecords(changes).size > 0;
+  const rawRecordOps = getInternalDocumentChangeRecords(changes);
+  const v4RecordSteps = getV4RecordSteps(changes);
+  const hasUserRecordSteps = v4RecordSteps.some(
+    (step) => !isInternalRecordSet(step.recordSet)
+  );
+  const sessionRecordDiff =
+    sessionRecordsBefore !== undefined &&
+    sessionRecordsAfter !== undefined &&
+    sessionRecordsBefore !== sessionRecordsAfter
+      ? recordOpsBetween(sessionRecordsBefore, sessionRecordsAfter)
+      : NO_RECORD_OPS;
+  const sessionRecordsChanged = sessionRecordDiff.size > 0;
+  let recordDeltas: readonly EditorCommitRecordDelta[] | undefined;
+
+  const getRecordDeltas = (): readonly EditorCommitRecordDelta[] => {
+    if (recordDeltas) return recordDeltas;
+
+    const deltas: EditorCommitRecordDelta[] = [];
+    const beforeDocRecords = getValueRecords(before);
+    const afterDocRecords = getValueRecords(after);
+    const docTouched = new Map<string, Map<string, 'drop' | 'patch' | 'put'>>();
+    const markDocTouched = (
+      setName: string,
+      id: string,
+      action: 'drop' | 'patch' | 'put'
+    ) => {
+      if (isInternalRecordSet(setName)) return;
+      let ids = docTouched.get(setName);
+
+      if (!ids) {
+        ids = new Map();
+        docTouched.set(setName, ids);
+      }
+      ids.set(id, action);
+    };
+
+    for (const [setName, writes] of rawRecordOps) {
+      for (const [id, json] of writes) {
+        markDocTouched(setName, id, json === null ? 'drop' : 'put');
+      }
+    }
+    for (const step of v4RecordSteps) {
+      markDocTouched(step.recordSet, step.id, step.action);
+    }
+    if (replace) {
+      for (const [setName, writes] of recordOpsBetween(
+        beforeDocRecords,
+        afterDocRecords
+      )) {
+        for (const [id, json] of writes) {
+          if (!docTouched.get(setName)?.has(id)) {
+            markDocTouched(setName, id, json === null ? 'drop' : 'put');
+          }
+        }
+      }
+    }
+
+    for (const [setName, ids] of docTouched) {
+      for (const [id, hintedAction] of ids) {
+        const beforeText = getRecordText(beforeDocRecords, setName, id) ?? null;
+        const afterText = getRecordText(afterDocRecords, setName, id) ?? null;
+
+        if (beforeText === afterText) continue;
+
+        const action: 'drop' | 'patch' | 'put' =
+          afterText === null
+            ? 'drop'
+            : beforeText === null
+              ? 'put'
+              : hintedAction === 'patch'
+                ? 'patch'
+                : 'put';
+        const changedFields = Object.freeze(
+          diffRecordJsonFieldKeys(beforeText, afterText)
+        );
+
+        deltas.push(
+          Object.freeze({
+            action,
+            changedFields,
+            id,
+            recordSet: setName,
+            scope: 'document' as const,
+          })
+        );
+      }
+    }
+
+    if (sessionRecordsChanged && sessionRecordsBefore && sessionRecordsAfter) {
+      for (const [setName, writes] of sessionRecordDiff) {
+        if (isInternalRecordSet(setName)) continue;
+        for (const [id, afterText] of writes) {
+          const beforeText =
+            getRecordText(sessionRecordsBefore, setName, id) ?? null;
+
+          if (beforeText === afterText) continue;
+
+          const action: 'drop' | 'patch' | 'put' =
+            afterText === null ? 'drop' : beforeText === null ? 'put' : 'patch';
+          const changedFields = Object.freeze(
+            diffRecordJsonFieldKeys(beforeText, afterText)
+          );
+
+          deltas.push(
+            Object.freeze({
+              action,
+              changedFields,
+              id,
+              recordSet: setName,
+              scope: 'session' as const,
+            })
+          );
+        }
+      }
+    }
+
+    deltas.sort((a, b) => {
+      if (a.scope !== b.scope) return a.scope < b.scope ? -1 : 1;
+      if (a.recordSet !== b.recordSet) {
+        return a.recordSet < b.recordSet ? -1 : 1;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+
+    recordDeltas = Object.freeze(deltas);
+    return recordDeltas;
+  };
+
+  const documentRecordsChanged =
+    rawRecordOps.size > 0 ||
+    hasUserRecordSteps ||
+    (replace && getRecordDeltas().some((delta) => delta.scope === 'document'));
+  const recordsChanged = documentRecordsChanged || sessionRecordsChanged;
   const beforeIndexes = new Map<RootKey, SnapshotIndex>();
   const afterIndexes = new Map<RootKey, SnapshotIndex>();
   const rootDetails = new Map<RootKey, RootChangeDetails>();
@@ -1140,6 +1291,9 @@ const createCommitChanged = ({
             : getRootDetails(root).propertiesChanged)
         );
       }
+      case 'records': {
+        return recordsChanged;
+      }
       case 'replace': {
         return replace && hasInRoot('document', root);
       }
@@ -1439,7 +1593,9 @@ const createCommitChanged = ({
     anchors: storedAnchors ?? (() => readCommitAnchors(changed)),
     has: (kind, root) => hasInRoot(kind, toInternalRoot(root)),
     hasAny: (kind) =>
-      (recordsChanged && (kind === 'document' || kind === 'snapshot')) ||
+      (documentRecordsChanged &&
+        (kind === 'document' || kind === 'snapshot')) ||
+      (recordsChanged && kind === 'records') ||
       knownRoots.some((root) => hasInRoot(kind, root)),
     hasNodeKey: (nodeKey, kind, root) => {
       const innerRoot = toInternalRoot(root);
@@ -1449,6 +1605,15 @@ const createCommitChanged = ({
         : getMembership(kind, innerRoot).has(nodeKey);
     },
     paths: (root) => getRootDetails(toInternalRoot(root)).paths,
+    records: (set?: string | RecordSetHandle) => {
+      const all = getRecordDeltas();
+
+      if (set === undefined) return all;
+
+      const setName = resolveRecordSetName(set);
+
+      return Object.freeze(all.filter((delta) => delta.recordSet === setName));
+    },
     rootPlacements: () =>
       (rootPlacements ??= readRootPlacementChanges(
         getEditorRuntimeOwner(editor),
@@ -1506,6 +1671,8 @@ export const createEditorCommit = <V extends Value>(
     rekeyedRoots = NO_RECREATED_ROOTS,
     replace = false,
     schemas,
+    sessionRecordsAfter,
+    sessionRecordsBefore,
     settlement,
     split,
     storedAnchors,
@@ -1560,6 +1727,8 @@ export const createEditorCommit = <V extends Value>(
       selectionBefore: body.selectionBefore,
       selectionBeforeRoot: body.selectionBeforeRoot,
       selectionChanged: body.selectionChanged,
+      sessionRecordsAfter,
+      sessionRecordsBefore,
       stateChanged: body.dirtyStateKeys.length > 0,
       storedAnchors,
       editor,

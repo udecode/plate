@@ -39,6 +39,7 @@ import {
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
+  getV4RecordSteps,
   type DocumentChange,
   valueRootIndex,
   valueRootNodes,
@@ -53,7 +54,8 @@ import { isFrozenWithRoots, visitRootNames } from './change/lazy-root';
 import type { DocumentPropertyContext, RootChange } from './change/root-change';
 import type { JsonNode } from './change/tokens';
 import { normalizeSetValues } from './change/transform';
-import { V4_REGISTER_SET } from './change/v4/types';
+import { assertRecordMetaSet } from './change/v4/record-steps';
+import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
 import {
   cloneFrozen,
   isOwnedJsonValue,
@@ -112,7 +114,17 @@ import {
   getEditorDocumentValue,
   withActiveSchemaReadScope,
 } from './public-state';
-import { getValueRecords } from './record-store';
+import {
+  validateRecordAgainstSet,
+  validateRecordPatchDelta,
+} from './record-schema';
+import {
+  getRecordSetVersion,
+  getRecordText,
+  getValueRecords,
+  readRecord,
+  recordSetIds,
+} from './record-store';
 import { assertValidElementId, isValidElementId } from './reserved-element-id';
 import {
   emptyIndexedDocument,
@@ -688,6 +700,11 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     /** Validate one canonical change whose immutable baseline already has authority. */
     validateDocumentChange: (input: DocumentChangeValidationInput) => void;
     checkDocumentChange: (input: DocumentChangeValidationInput) => void;
+    assertRecordChangeValid: (
+      before: EditorDocumentValue,
+      after: EditorDocumentValue,
+      change: DocumentChange
+    ) => void;
     assertRecordSetsDeclared: (sets: Iterable<string>) => void;
   };
 
@@ -1375,10 +1392,123 @@ export const createEditorSchema = <V extends Value = Value>(
     schema: CompiledEditorSchema
   ) => {
     for (const set of sets) {
-      if (set !== V4_REGISTER_SET && !schema.recordSets.has(set)) {
+      if (set === V4_REGISTER_SET || set === V4_RECORD_META_SET) continue;
+      const spec = schema.recordSets.get(set);
+
+      if (!spec) {
         throw createEditorSchemaValidationError(
           'invalid-document',
           `Undeclared record set "${set}" in editor schema.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+      if (spec.scope === 'session') {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          `Session record set "${set}" cannot appear in persisted document records.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+    }
+  };
+  const assertRecordChangeValid = (
+    before: EditorDocumentValue,
+    after: EditorDocumentValue,
+    change: DocumentChange,
+    schema: CompiledEditorSchema
+  ) => {
+    const rawRecords = getInternalDocumentChangeRecords(change);
+    const recordSteps = getV4RecordSteps(change);
+    const beforeStore = getValueRecords(before);
+    const afterStore = getValueRecords(after);
+
+    assertDeclaredRecordSets(rawRecords.keys(), schema);
+    for (const [setName, entries] of rawRecords) {
+      const spec = schema.recordSets.get(setName);
+
+      if (!spec) continue;
+      if (spec.mutable) {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          `Mutable record set "${setName}" requires patch_record steps, not raw record ops.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+      const afterVer = getRecordSetVersion(afterStore, setName);
+
+      for (const [id, json] of entries) {
+        if (json === null) continue;
+        const prevText = getRecordText(beforeStore, setName, id);
+
+        // `authored-meta` updates live own-incarnation metadata in place via putMeta.
+        if (
+          setName !== 'authored-meta' &&
+          prevText !== undefined &&
+          prevText !== json
+        ) {
+          throw createEditorSchemaValidationError(
+            'invalid-document',
+            `Immutable record "${id}" in "${setName}" cannot be overwritten.`,
+            toSchemaValidationLocation('main', [])
+          );
+        }
+        const rec = readRecord(afterVer, id);
+
+        if (rec) {
+          try {
+            validateRecordAgainstSet(spec, setName, id, rec);
+          } catch (error) {
+            throw createEditorSchemaValidationError(
+              'invalid-document',
+              error instanceof Error ? error.message : String(error),
+              toSchemaValidationLocation('main', [])
+            );
+          }
+        }
+      }
+    }
+
+    for (const step of recordSteps) {
+      if (step.recordSet === V4_REGISTER_SET) continue;
+      const spec = schema.recordSets.get(step.recordSet);
+
+      if (!spec) {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          `Undeclared record set "${step.recordSet}" in editor schema.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+      if (spec.scope === 'session') {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          `Session record set "${step.recordSet}" cannot appear in DocumentChange.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+      if (!spec.mutable) {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          `Immutable record set "${step.recordSet}" does not admit patch_record steps.`,
+          toSchemaValidationLocation('main', [])
+        );
+      }
+      try {
+        if (step.action === 'patch') {
+          validateRecordPatchDelta(spec, step.recordSet, step.id, step.delta);
+        }
+        const rec = readRecord(
+          getRecordSetVersion(afterStore, step.recordSet),
+          step.id
+        );
+
+        if (rec) {
+          validateRecordAgainstSet(spec, step.recordSet, step.id, rec);
+        }
+      } catch (error) {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          error instanceof Error ? error.message : String(error),
           toSchemaValidationLocation('main', [])
         );
       }
@@ -5891,14 +6021,47 @@ export const createEditorSchema = <V extends Value = Value>(
           location
         );
       });
+      assertRecordMetaSet(getValueRecords(value), (message) => {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          message,
+          location
+        );
+      });
 
       const declarative = getDeclarativeSchema();
 
       if (declarative) {
-        assertDeclaredRecordSets(
-          Object.keys(getValueRecords(value)),
-          declarative
-        );
+        const valueRecords = getValueRecords(value);
+
+        assertDeclaredRecordSets(Object.keys(valueRecords), declarative);
+        for (const [setName, spec] of declarative.recordSets) {
+          if (spec.scope === 'session') continue;
+          if (
+            spec.fields === undefined &&
+            spec.mixins === undefined &&
+            spec.orderField === undefined
+          ) {
+            continue;
+          }
+          const ver = getRecordSetVersion(valueRecords, setName);
+
+          if (!ver) continue;
+          for (const id of recordSetIds(ver)) {
+            const rec = readRecord(ver, id);
+
+            if (!rec) continue;
+            try {
+              validateRecordAgainstSet(spec, setName, id, rec);
+            } catch (error) {
+              throw createEditorSchemaValidationError(
+                'invalid-document',
+                error instanceof Error ? error.message : String(error),
+                location
+              );
+            }
+          }
+        }
         validateDeclarativeDocument(value, declarative);
         if (!hasContentRoots()) {
           let validated = VALIDATED_ROOT_NODES.get(declarative);
@@ -5958,10 +6121,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const schema = getDeclarativeSchema();
     profileCoreDuration('schema-validation-incremental-hit', () => undefined);
     if (schema) {
-      assertDeclaredRecordSets(
-        getInternalDocumentChangeRecords(change).keys(),
-        schema
-      );
+      assertRecordChangeValid(before, after, change, schema);
     }
 
     const afterRoots = documentRoots(after);
@@ -6673,6 +6833,11 @@ export const createEditorSchema = <V extends Value = Value>(
     validateDocumentChange,
     checkDocumentChange: (input) =>
       checkDocumentChange(input, documentRoots(input.before)),
+    assertRecordChangeValid: (before, after, change) => {
+      const schema = getDeclarativeSchema();
+
+      if (schema) assertRecordChangeValid(before, after, change, schema);
+    },
     assertRecordSetsDeclared: (sets) => {
       const schema = getDeclarativeSchema();
 
