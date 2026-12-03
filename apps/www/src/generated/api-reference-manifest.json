@@ -15494,7 +15494,7 @@
         },
         "platejs/ink/react:InkPlugin": {
           "aliases": [],
-          "documentation": "Pen markup on a document's text, with each view's Draw tool. A view keeps\nits own tool, whether it hides ink, whether digitized marks show faded, and\nwhich marks are picked.\nWhile the lasso is on, Backspace or Delete removes the picked marks that\nare still shown (not digitized) in one undo step, and Escape clears the\npick, before the editor handles the key. A key with Alt, Control or Meta, an\ninput method's key, a key another handler took and the repeats of a key held\nafter the press that acted stay out of the pick.",
+          "documentation": "Pen markup on a document's text, with each view's Draw tool. A view keeps\nits own tool, whether it hides ink, whether digitized marks show faded, and\nwhich marks are picked.\nWhile the lasso is on, Backspace or Delete removes the picked marks that\nare still shown (not digitized) in one undo step, and Escape clears the\npick, before the editor handles the key. When Draw is active with no lasso\npick, Escape exits Draw (`setTool(null)`). A key with Alt, Control or Meta,\nan input method's key, a key another handler took and the repeats of a key\nheld after the press that acted stay out of the handler.",
           "entrypoint": "platejs/ink/react",
           "kind": "const",
           "name": "InkPlugin",
