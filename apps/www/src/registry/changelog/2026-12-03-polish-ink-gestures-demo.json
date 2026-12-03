@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-ink-gestures-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-ink-gestures-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign ink-gestures-demo into a launch-post copyedit workspace with guided pen gestures",
+  "targets": [
+    {
+      "name": "ink-gestures-demo",
+      "files": ["apps/www/src/registry/examples/ink-gestures-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-ink-gestures-redesign-demo-into-launch-9c523cf4",
+      "kind": "behavior",
+      "summary": "Redesign ink-gestures-demo into a launch-post copyedit workspace with guided pen gestures",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-gestures-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-ink-gestures-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

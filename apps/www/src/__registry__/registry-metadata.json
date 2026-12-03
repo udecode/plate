@@ -1,5 +1,5 @@
 {
-  "generation": "8d5733eb40b4e164ddf2eff47bf268d682f5e57a5539e79c21346314e12b0e9f",
+  "generation": "13d2949b12d07698c55e165b1972eeed28d583241a0c7f2115d84c973c5fe522",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7869,7 +7869,7 @@
           ]
         },
         {
-          "description": "Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.",
+          "description": "Copyedit a launch post with a pen: scratch out words into tracked deletions, slice between sentences to split a paragraph, and circle a phrase for one-tap rewrites.",
           "files": [
             {
               "path": "examples/ink-gestures-demo.tsx",
@@ -7913,7 +7913,9 @@
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button",
+            "popover"
           ]
         },
         {
@@ -18707,7 +18709,7 @@
           ]
         },
         {
-          "description": "Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.",
+          "description": "Copyedit a launch post with a pen: scratch out words into tracked deletions, slice between sentences to split a paragraph, and circle a phrase for one-tap rewrites.",
           "files": [
             {
               "path": "examples/ink-gestures-demo.tsx",
@@ -18751,7 +18753,9 @@
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button",
+            "popover"
           ]
         },
         {

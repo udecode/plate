@@ -123,6 +123,11 @@
       "2026-12-03-polish-cursor-chat-demo",
       "2026-12-02-cursor-chat-demo"
     ],
+    "ink-gestures-demo": [
+      "2026-12-03-polish-ink-gestures-demo",
+      "2026-12-02-ink-gestures-demo",
+      "2026-12-02-simplify-wave-3b-demos"
+    ],
     "mobile-webview-bridge-demo": [
       "2026-12-03-polish-mobile-webview-bridge-demo",
       "2026-12-02-mobile-webview-bridge",
@@ -593,10 +598,6 @@
       "2026-11-21-add-field"
     ],
     "ink-gestures": ["2026-12-02-ink-gestures-demo"],
-    "ink-gestures-demo": [
-      "2026-12-02-ink-gestures-demo",
-      "2026-12-02-simplify-wave-3b-demos"
-    ],
     "mobile-diff": ["2026-12-02-mobile-diff-demo"],
     "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],

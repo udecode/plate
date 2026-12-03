@@ -5,7 +5,6 @@
     "apps/www/src/registry/examples/field-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/field-submit-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/ink-gestures-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/markdown-streaming-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/pagination-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/pengpt-demo.tsx": ["loc>300"],

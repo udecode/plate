@@ -1,18 +1,18 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  BadgeHelpIcon,
-  RotateCcwIcon,
-  SparklesIcon,
-  XIcon,
-} from 'lucide-react';
+import { BadgeHelpIcon, SparklesIcon } from 'lucide-react';
 import type { Value } from 'platejs';
-import { BaseInkPlugin } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
@@ -32,7 +32,6 @@ import {
   type InkGestureEvent,
   InkGesturesController,
 } from '@/registry/components/editor/ink-gestures';
-import type { InkGestureKind } from '@/registry/components/editor/ink-gestures-engine';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
@@ -40,131 +39,131 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import {
-  UserDirectoryProvider,
-  type UserProfile,
-} from '@/registry/components/editor/user-directory';
-
-const DEMO_USERS: Readonly<Record<string, UserProfile>> = {
-  alice: { id: 'alice', name: 'Alice' },
-};
+import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 const EDITORIAL_PEN = {
-  brush: {
-    color: '#d55e00',
-    opacity: 1,
-    size: 2.5,
-  },
+  brush: { color: '#d55e00', opacity: 1, size: 2.5 },
   type: 'draw',
 } as const;
 
-const createInitialValue = (): Value =>
-  [
-    {
-      children: [{ text: 'Mobile Onboarding Review' }],
-      id: 'ink-gestures-h1',
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        {
-          text: 'First-time users currently face a completely unnecessary five-step account setup before seeing their workspace. Cutting that flow to two screens lifts day-one activation across iOS and web.',
-        },
-      ],
-      id: 'ink-gestures-p1',
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          text: 'Support tickets spike whenever people switch devices mid-setup and lose their invite link. Carrying the session token across email and mobile handoffs removes that drop-off without extra prompts.',
-        },
-      ],
-      id: 'ink-gestures-p2',
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          text: "Before Friday's launch, let's tighten the welcome copy, verify offline sync on iPad, and share the final draft with the design leads.",
-        },
-      ],
-      id: 'ink-gestures-p3',
-      type: 'paragraph',
-    },
-  ] as Value;
-
-const GESTURE_GUIDE: ReadonlyArray<
-  Readonly<{
-    action: string;
-    icon: React.ReactNode;
-    kind: InkGestureKind;
-    name: string;
-  }>
-> = [
+const createInitialValue = (): Value => [
   {
-    action: 'Delete',
-    icon: (
-      <svg aria-hidden className="size-3.5" fill="none" viewBox="0 0 18 14">
-        <path
-          d="M2 9.5 6 3.5l3 7 3.5-7 3.5 6"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth={1.6}
-        />
-      </svg>
-    ),
-    kind: 'scratch-out',
-    name: 'Scratch out',
+    children: [{ text: 'Offline sync, one year later' }],
+    id: 'essay-title',
+    level: 2,
+    type: 'heading',
   },
-  {
-    action: 'Split',
-    icon: (
-      <svg aria-hidden className="size-3.5" fill="none" viewBox="0 0 14 14">
-        <path
-          d="M7 1.5v11"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeWidth={1.7}
-        />
-      </svg>
-    ),
-    kind: 'split',
-    name: 'Split',
-  },
-  {
-    action: 'Edit',
-    icon: (
-      <svg aria-hidden className="size-3.5" fill="none" viewBox="0 0 18 14">
-        <ellipse
-          cx={9}
-          cy={7}
-          rx={7}
-          ry={4.5}
-          stroke="currentColor"
-          strokeWidth={1.6}
-        />
-      </svg>
-    ),
-    kind: 'circle',
-    name: 'Circle',
-  },
+  ...[
+    'Launch post · Priya Raman · Draft 4 for copyedit',
+    'Last spring we shipped a completely unnecessary setup screen that asked people to pick a sync mode before they had written a single note. Most of them closed the app instead.',
+    'We deleted that screen in April. Activation climbed 23% within two weeks, and tickets about lost notes nearly disappeared.',
+    'We also rewrote the awkward lines in our error messages, so a failed upload now says what happened and what to do next.',
+    'Copy lock is Thursday at 5 PM. Mark anything that slows a reader down, and Dana takes the final read before it ships.',
+  ].map((text, i) => ({
+    children: [{ text }],
+    id: `essay-p${i}`,
+    type: 'paragraph',
+  })),
 ];
+
+// Strokes shaped to pass classifyInkGesture's scribble, slice and loop checks.
+const TOUR = [
+  {
+    anchor: 'completely unnecessary',
+    hint: 'Scratch out words to suggest a cut',
+    label: 'Try scratch-out',
+    stroke: (r: DOMRect, t: number): [number, number] => [
+      r.left + 3 + (r.width - 6) * (1 - Math.abs(((t * 4) % 2) - 1)),
+      r.top + r.height / 2 - 4 + t * 8,
+    ],
+  },
+  {
+    anchor: 'Activation',
+    hint: 'Slice down between sentences to split',
+    label: 'Try split',
+    stroke: (r: DOMRect, t: number): [number, number] => [
+      r.left - 2.5 + Math.sin(t * 3),
+      r.top - 6 + (r.height + 12) * t,
+    ],
+  },
+  {
+    anchor: 'awkward lines',
+    hint: 'Circle a phrase to rewrite or bold it',
+    label: 'Try circle',
+    stroke: (r: DOMRect, t: number): [number, number] => [
+      (r.left + r.right) / 2 + (r.width / 2 + 7) * Math.cos(t * 7.5 - 1.9),
+      (r.top + r.bottom) / 2 + (r.height / 2 + 6) * Math.sin(t * 7.5 - 1.9),
+    ],
+  },
+] as const;
+
+const nextFrame = () => new Promise(requestAnimationFrame);
+
+const phraseRect = (root: Element, phrase: string) => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.textContent?.indexOf(phrase) ?? -1;
+
+    if (at === -1) continue;
+
+    const range = document.createRange();
+
+    range.setStart(node, at);
+    range.setEnd(node, at + phrase.length);
+    node.parentElement?.scrollIntoView({ block: 'nearest' });
+
+    return range.getClientRects()[0] ?? null;
+  }
+
+  return null;
+};
+
+const PEN_POINTER = {
+  bubbles: true,
+  buttons: 1,
+  isPrimary: true,
+  pointerId: 41,
+  pointerType: 'pen',
+  pressure: 0.6,
+} as const;
+
+// Skips targets the reader already edited by hand; returns the next step.
+const playTourStep = async (canvas: HTMLElement | null, from: number) => {
+  const editable = canvas?.querySelector('[contenteditable]');
+  const layer = canvas?.querySelector('[data-ink-layer]');
+
+  if (!editable || !layer) return from;
+
+  for (let at = from; at < TOUR.length; at += 1) {
+    const rect = phraseRect(editable, TOUR[at].anchor);
+
+    if (!rect) continue;
+
+    for (let i = 0; i <= 48; i += 1) {
+      const [clientX, clientY] = TOUR[at].stroke(rect, i / 48);
+      const type = i === 0 ? 'pointerdown' : 'pointermove';
+
+      if (i > 0) await nextFrame();
+      layer.dispatchEvent(
+        new PointerEvent(type, { ...PEN_POINTER, clientX, clientY })
+      );
+    }
+    layer.dispatchEvent(new PointerEvent('pointerup', PEN_POINTER));
+
+    return at + 1;
+  }
+
+  return TOUR.length;
+};
 
 export default function InkGesturesDemo() {
   const [resetKey, setResetKey] = React.useState(0);
 
-  return (
-    <InkGesturesDemoEditor
-      key={resetKey}
-      onReset={() => setResetKey((current) => current + 1)}
-    />
-  );
+  return <InkDraft key={resetKey} onReset={() => setResetKey(resetKey + 1)} />;
 }
 
-function InkGesturesDemoEditor({ onReset }: { onReset: () => void }) {
+function InkDraft({ onReset }: { onReset: () => void }) {
   const editor = useCreateEditor({
     initialValue: createInitialValue(),
     plugins: [
@@ -182,60 +181,38 @@ function InkGesturesDemoEditor({ onReset }: { onReset: () => void }) {
       className="flex h-full flex-col bg-background"
       data-slot="ink-gestures-demo"
     >
-      <UserDirectoryProvider initialUsers={DEMO_USERS}>
+      <UserDirectoryProvider
+        initialUsers={{ alice: { id: 'alice', name: 'Alice' } }}
+      >
         <EditorRoot authored={{ intent: 'propose' }} editor={editor}>
-          <InkGesturesDemoWorkspace onReset={onReset} />
+          <InkWorkspace onReset={onReset} />
         </EditorRoot>
       </UserDirectoryProvider>
     </div>
   );
 }
 
-function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
+function InkWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
+  const canvasRef = React.useRef<HTMLDivElement>(null);
   const [gesturesEnabled, setGesturesEnabled] = React.useState(true);
-  const [guideOpen, setGuideOpen] = React.useState(true);
-  const [lastGesture, setLastGesture] = React.useState<InkGestureEvent | null>(
-    null
-  );
-  const clearTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+  const [lastGesture, setLastGesture] = React.useState<InkGestureEvent>();
+  const [step, setStep] = React.useState(0);
+  const [playing, setPlaying] = React.useState(false);
 
-  // Start with the editorial pen active on the mounted view so Apple Pencil,
-  // trackpad, or mouse strokes work on the first contact with zero mode switch.
+  // Arm the pen on first paint so any pointer, finger included, draws at once.
   React.useEffect(() => {
     editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+    editor.plugin(InkPlugin).api.setFingerDraws(true);
   }, [editor]);
 
-  React.useEffect(
-    () => () => {
-      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
-    },
-    []
-  );
-
-  const handleGesture = React.useCallback((event: InkGestureEvent) => {
-    setLastGesture(event);
-    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
-    clearTimerRef.current = setTimeout(() => {
-      clearTimerRef.current = null;
-      setLastGesture(null);
-    }, 2400);
-  }, []);
-
-  const handleReset = () => {
-    const markIds = editor
-      .plugin(BaseInkPlugin)
-      .read.marks()
-      .map((mark) => mark.id);
-
-    if (markIds.length > 0) {
-      editor.update((tx) => {
-        tx.plugin(BaseInkPlugin).remove(markIds);
-      });
-    }
-    onReset();
+  const playNextGesture = async () => {
+    setPlaying(true);
+    setGesturesEnabled(true);
+    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+    await nextFrame();
+    setStep(await playTourStep(canvasRef.current, step));
+    setPlaying(false);
   };
 
   return (
@@ -244,122 +221,73 @@ function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
         <ToolbarGroup>
           <DrawToolbarButton />
           <ToolbarButton
-            aria-label="Ink gestures"
             className="gap-1.5 px-2 text-xs font-medium"
             onClick={() => setGesturesEnabled((current) => !current)}
             pressed={gesturesEnabled}
-            tooltip={
-              gesturesEnabled ? 'Switch to freehand ink' : 'Turn on gestures'
-            }
+            tooltip="Turn strokes into edits"
           >
             <SparklesIcon className="size-3.5" />
-            <span>Gestures</span>
+            <span className="hidden sm:inline">Gestures</span>
           </ToolbarButton>
-        </ToolbarGroup>
-
-        <ToolbarGroup>
           <UndoToolbarButton aria-label="Undo" />
           <RedoToolbarButton aria-label="Redo" />
         </ToolbarGroup>
 
         <div className="ms-auto flex items-center gap-1">
-          <ToolbarButton
-            aria-label="Gesture guide"
-            onClick={() => setGuideOpen((current) => !current)}
-            pressed={guideOpen}
-            tooltip="Gesture guide"
+          <Button
+            className="h-7 rounded-full px-3 text-xs"
+            disabled={playing}
+            onClick={step < TOUR.length ? playNextGesture : onReset}
+            size="sm"
           >
-            <BadgeHelpIcon />
-          </ToolbarButton>
+            {step < TOUR.length ? TOUR[step].label : 'Reset draft'}
+          </Button>
           <ModeToolbarButton />
-          <ToolbarButton
-            aria-label="Reset draft"
-            onClick={handleReset}
-            tooltip="Reset draft"
-          >
-            <RotateCcwIcon />
-          </ToolbarButton>
+          <Popover>
+            <PopoverTrigger asChild>
+              <ToolbarButton aria-label="Gesture guide">
+                <BadgeHelpIcon />
+              </ToolbarButton>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 space-y-1 text-sm">
+              {TOUR.map((item) => (
+                <p key={item.anchor}>{item.hint}</p>
+              ))}
+            </PopoverContent>
+          </Popover>
         </div>
       </FixedToolbar>
 
-      <div className="relative min-h-0 min-w-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1" ref={canvasRef}>
         <EditorFrame className="h-full">
           <EditorContainer className="bg-background">
             <Editor
-              aria-label="Ink gestures tablet document"
-              className="mx-auto max-w-2xl px-6 pt-14 pb-28 text-[17px] leading-[1.85] sm:px-12 sm:pt-10 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-4"
+              aria-label="Launch post draft"
+              className="mx-auto max-w-2xl px-6 pt-14 pb-32 text-[17px] leading-[1.85] sm:px-12 [&_.editor-paragraph]:mb-3 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground"
               variant="none"
             />
             <InkGesturesController
               enabled={gesturesEnabled}
-              onGesture={handleGesture}
+              onGesture={setLastGesture}
             />
           </EditorContainer>
         </EditorFrame>
 
         <SuggestionReviewBar className="absolute bottom-20 left-1/2 z-40 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-background/95 px-3 py-1.5 shadow-lg backdrop-blur-md" />
 
-        {guideOpen || lastGesture ? (
-          <div
-            className="pointer-events-auto absolute top-3 right-4 z-30 flex flex-col items-end gap-2"
-            data-slot="ink-gesture-guide"
-          >
-            {lastGesture ? (
-              <span
-                aria-live="polite"
-                className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background shadow-lg"
-                data-slot="ink-gesture-status"
-              >
-                {lastGesture.label}
-              </span>
-            ) : null}
-            {guideOpen ? (
-              <div className="flex items-center gap-1 rounded-full border bg-background/95 p-1 text-xs shadow-lg backdrop-blur-md">
-                {GESTURE_GUIDE.map((item) => {
-                  const active = lastGesture?.kind === item.kind;
-
-                  return (
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition-colors',
-                        active
-                          ? 'bg-foreground text-background'
-                          : 'text-muted-foreground'
-                      )}
-                      data-active={active ? 'true' : undefined}
-                      data-gesture={item.kind}
-                      key={item.kind}
-                      title={`${item.name} to ${item.action.toLowerCase()}`}
-                    >
-                      <span
-                        className={cn(
-                          active
-                            ? 'text-background'
-                            : item.kind === 'scratch-out'
-                              ? 'text-[#d55e00]'
-                              : item.kind === 'split'
-                                ? 'text-[#0072b2]'
-                                : 'text-violet-600 dark:text-violet-400'
-                        )}
-                      >
-                        {item.icon}
-                      </span>
-                      {item.name}
-                    </span>
-                  );
-                })}
-                <button
-                  aria-label="Hide gesture guide"
-                  className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={() => setGuideOpen(false)}
-                  type="button"
-                >
-                  <XIcon className="size-3.5" />
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <span
+          aria-live="polite"
+          className={cn(
+            'pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap',
+            lastGesture
+              ? 'animate-out fade-out-0 fill-mode-forwards bg-foreground text-background shadow-md [animation-delay:2400ms] [animation-duration:500ms]'
+              : 'border bg-background/90 text-muted-foreground shadow-xs backdrop-blur-sm'
+          )}
+          data-slot="ink-gesture-status"
+          key={lastGesture?.id ?? 'hint'}
+        >
+          {lastGesture?.label ?? 'Scratch out, slice, or circle any phrase'}
+        </span>
       </div>
     </>
   );

@@ -568,7 +568,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.',
+        'Copyedit a launch post with a pen: scratch out words into tracked deletions, slice between sentences to split a paragraph, and circle a phrase for one-tap rewrites.',
       files: [
         {
           path: 'examples/ink-gestures-demo.tsx',

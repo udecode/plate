@@ -116,6 +116,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-ink-gestures-demo",
+      "href": "/registry/changelog/2026-12-03-polish-ink-gestures-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign ink-gestures-demo into a launch-post copyedit workspace with guided pen gestures",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink-gestures-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-mobile-webview-bridge-demo",
       "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
       "status": "draft",
