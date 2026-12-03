@@ -170,6 +170,11 @@
       "2026-12-02-mobile-webview-bridge",
       "2026-12-02-wave-2a-product-demos"
     ],
+    "pengpt-demo": [
+      "2026-12-03-polish-pengpt-demo",
+      "2026-12-02-pengpt-demo",
+      "2026-12-02-wave-2a-product-demos"
+    ],
     "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
     "records": [
       "2026-12-03-records-dataviz",
@@ -608,10 +613,6 @@
     "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],
     "pengpt": ["2026-12-02-pengpt-demo"],
-    "pengpt-demo": [
-      "2026-12-02-pengpt-demo",
-      "2026-12-02-wave-2a-product-demos"
-    ],
     "emailpress": ["2026-12-02-polish-emailpress-demo"],
     "emailpress-demo": ["2026-12-02-polish-emailpress-demo"],
     "synced-block-demo": ["2026-12-02-polish-synced-block-demo"],

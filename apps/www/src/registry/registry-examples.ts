@@ -546,7 +546,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Ask the page anything and the answer is handwritten back onto a Plate Ink sheet, in your own hand once you clone it from two words.',
+        'Ask a field journal page a question and watch the answer handwrite onto a ruled Plate Ink sheet, in your own hand once you clone it from two words.',
       files: [
         {
           path: 'examples/pengpt-demo.tsx',

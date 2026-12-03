@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-pengpt-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-pengpt-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the PenGPT demo into a field journal with one-click handwritten replies and a compact hand-cloning popover",
+  "targets": [
+    {
+      "name": "pengpt-demo",
+      "files": ["apps/www/src/registry/examples/pengpt-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-pengpt-redesign-demo-into-field-8604c426",
+      "kind": "behavior",
+      "summary": "Redesign the PenGPT demo into a field journal with one-click handwritten replies and a compact hand-cloning popover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pengpt-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-pengpt-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
