@@ -450,6 +450,32 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.',
+    files: [
+      {
+        path: 'components/editor/agent-starter-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-starter-questionnaire.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-starter.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/prompt-editor' }],
+      examples: ['agent-starter-demo'],
+      label: 'New',
+    },
+    name: 'agent-starter',
+    title: 'Agent Starter',
+    type: 'registry:component',
+  },
+  {
     dependencies: [],
     description: 'A menu for inserting different types of blocks.',
     files: [

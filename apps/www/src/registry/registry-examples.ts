@@ -293,6 +293,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'An agent workspace that opens on a Q3 launch thread: chat with traces and a pending two-question ask_user card beside a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.',
+    files: [
+      { path: 'examples/agent-starter-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/agent-starter-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/prompt-editor' }],
+    },
+    name: 'agent-starter-demo',
+    title: 'Agent Starter',
+    type: 'registry:example',
+  },
+  {
+    description:
       'A two-sheet quote workbook where a rate card reprices the deal quote live through XLOOKUP, INDEX/MATCH and PMT, an Accounts and Deals workspace with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.',
     files: [
       { path: 'examples/records-demo.tsx', type: 'registry:example' },

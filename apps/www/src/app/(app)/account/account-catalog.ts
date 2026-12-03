@@ -122,6 +122,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Agent workspace trust kernel & managed policy',
       },
       {
+        id: 'agent-starter-trust-boundary',
+        title: 'Agent starter tenant, HITL & handoff boundary',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
@@ -208,6 +212,27 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
 ];
 
 export const PRO_SLICES: readonly ProSliceItem[] = [
+  {
+    category: 'workspace',
+    demoHref: '/blocks/agent-starter-demo',
+    description:
+      'Turnkey Next.js 16 + AI SDK v7 + @shadcn/react Agent Workspace blueprint: atomic D1/Postgres persistence, Upstash EVAL rate limits, fail-closed auth, collab-do sync tokens, multi-question HITL, and starter/upgrade generator.',
+    docHref: '/docs/pro/slices/agent-starter',
+    files: [
+      '@lib/agent-starter/agent-starter-engine.ts',
+      '@lib/agent-starter/starter-topology.ts',
+      '@lib/agent-starter/starter-store.ts',
+      '@lib/agent-starter/starter-api.ts',
+      '@lib/agent-starter/starter-blueprint.ts',
+      '@lib/agent-starter/README.md',
+    ],
+    infra:
+      'Next.js 16 (Cloudflare Workers + D1/DO or Vercel Hybrid + Postgres)',
+    name: 'agent-starter',
+    registryDependencies: ['@plate/agent-starter'],
+    relatedPluginHref: '/docs/pro/templates',
+    title: 'Plate Agent Starter Blueprint',
+  },
   {
     category: 'governance',
     demoHref: '/blocks/approvals-demo',

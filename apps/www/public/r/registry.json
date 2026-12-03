@@ -892,6 +892,62 @@
       "type": "registry:component"
     },
     {
+      "name": "agent-starter",
+      "title": "Agent Starter",
+      "description": "A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/agent-composer.json",
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/bubble.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/marker.json",
+        "https://platejs.org/r/message-scroller.json",
+        "https://platejs.org/r/prompt-editor.json",
+        "badge",
+        "button",
+        "input-group",
+        "native-select",
+        "popover",
+        "switch",
+        "tabs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/agent-starter-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/agent-starter-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/agent-starter-questionnaire.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-starter-questionnaire.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/agent-starter.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-starter.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/prompt-editor"
+          }
+        ],
+        "examples": [
+          "agent-starter-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "insert-toolbar-button",
       "title": "Insert Toolbar Button",
       "description": "A menu for inserting different types of blocks.",
@@ -7897,6 +7953,33 @@
         },
         {
           "path": "src/registry/examples/values/agent-composer-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/prompt-editor"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "agent-starter-demo",
+      "title": "Agent Starter",
+      "description": "An agent workspace that opens on a Q3 launch thread: chat with traces and a pending two-question ask_user card beside a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+      "registryDependencies": [
+        "https://platejs.org/r/agent-starter.json",
+        "https://platejs.org/r/prompt-editor.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/agent-starter-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/agent-starter-presets.ts",
           "type": "registry:example"
         }
       ],

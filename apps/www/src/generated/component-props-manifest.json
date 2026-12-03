@@ -752,6 +752,159 @@
         "description": "Dictation with local dictionary cleanup. Each press plays the next spoken sample, so the cleanup works without a microphone."
       }
     ],
+    "agent-starter": [
+      {
+        "name": "AgentStarterQuestionnaireCard",
+        "props": [
+          {
+            "name": "onSubmit",
+            "required": true,
+            "type": "(submission: StarterQuestionnaireSubmission) => void"
+          },
+          {
+            "name": "spec",
+            "required": true,
+            "type": "StarterQuestionnaireSpec"
+          },
+          {
+            "name": "toolCallId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "submitted",
+            "required": false,
+            "type": "StarterQuestionnaireSubmission"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-starter-questionnaire"
+            ]
+          },
+          {
+            "name": "data-state",
+            "values": [
+              "resolved"
+            ]
+          }
+        ],
+        "description": "Renders an `ask_user` tool call as a one-question-at-a-time questionnaire with letter shortcuts, then collapses into a compact answer summary."
+      },
+      {
+        "name": "AgentStarterWorkspace",
+        "props": [
+          {
+            "name": "initialState",
+            "required": true,
+            "type": "AgentStarterWorkspaceState"
+          },
+          {
+            "name": "models",
+            "required": true,
+            "type": "readonly AgentStarterModelSpec[]"
+          },
+          {
+            "name": "apiEndpoint",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultAccess",
+            "required": false,
+            "type": "AgentStarterAccessMode",
+            "default": "'propose'"
+          },
+          {
+            "name": "headers",
+            "required": false,
+            "type": "Readonly<Record<string, string>>"
+          },
+          {
+            "name": "initialPrompt",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "offlineReply",
+            "required": false,
+            "type": "(input: OfflineReplyInput) => AgentReply",
+            "default": "defaultOfflineReply"
+          },
+          {
+            "name": "onPersistState",
+            "required": false,
+            "type": "(state: AgentStarterWorkspaceState) => void"
+          },
+          {
+            "name": "refSources",
+            "required": false,
+            "type": "readonly PromptContextSource[]"
+          },
+          {
+            "name": "skills",
+            "required": false,
+            "type": "readonly PromptSkill[]"
+          },
+          {
+            "name": "slots",
+            "required": false,
+            "type": "readonly PromptSlotSpec[]",
+            "default": "EMPTY_SLOTS"
+          },
+          {
+            "name": "sources",
+            "required": false,
+            "type": "readonly PromptContextSource[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-starter.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-revision"
+          },
+          {
+            "name": "data-role"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-starter",
+              "agent-starter-chat",
+              "agent-starter-checkpoints",
+              "agent-starter-message",
+              "agent-starter-revision",
+              "agent-starter-running",
+              "agent-starter-sidebar",
+              "agent-starter-thread",
+              "agent-starter-workbench"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "A two-pane agent workspace: threads and chat on the left, a live artifact workbench (doc, board, ink, table) with revisions and checkpoint rewind on the right. Replies come from `apiEndpoint` when set, or offline otherwise."
+      }
+    ],
     "agent-trace-drawer": [
       {
         "name": "AgentTraceDrawer",

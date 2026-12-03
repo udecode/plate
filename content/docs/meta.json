@@ -247,7 +247,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Potion, Paper, 24 copy-owned @plate-pro/* slices, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 25 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -272,7 +272,7 @@
       "/docs/pro/templates": {
         "title": "Templates",
         "titleCn": "模板",
-        "description": "Clone and deploy the Potion, Paper, and Potion Mobile production editor blueprints.",
+        "description": "Clone and deploy the Potion, Paper, Potion Mobile, and Plate Agent production editor blueprints.",
         "keywords": [
           "potion",
           "paper",
@@ -285,7 +285,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 35 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 36 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

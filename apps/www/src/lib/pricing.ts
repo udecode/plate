@@ -200,7 +200,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (agent-starter, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
       },
       {
         availability: 'early-access',
@@ -280,7 +280,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, relational rollups, workbook attestation, aggregate oracle small-bucket suppression, role-scoped database portals and Row Owners, quarantined CSV/XLSX imports and redacted multi-sheet XLSX exports, row automation SoD locks and SSRF signed webhooks, sources/backlinks, citation corpus-grounding & ethical walls, context chips, agent composer skill/DLP/steer guards, agent workspace managed policy & trust kernel, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, relational rollups, workbook attestation, aggregate oracle small-bucket suppression, role-scoped database portals and Row Owners, quarantined CSV/XLSX imports and redacted multi-sheet XLSX exports, row automation SoD locks and SSRF signed webhooks, sources/backlinks, citation corpus-grounding & ethical walls, context chips, agent composer skill/DLP/steer guards, agent workspace managed policy & trust kernel, agent starter trust boundaries, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
       },
     ],
     description:

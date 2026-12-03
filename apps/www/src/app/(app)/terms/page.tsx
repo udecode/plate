@@ -67,10 +67,11 @@ const SECTIONS = [
           <strong>
             Pro ($1,490/yr annual, $124/mo equiv, Beta rate, 1 org):
           </strong>{' '}
-          Potion, Paper, Potion Mobile, 24 copy-owned <code>@plate-pro/*</code>{' '}
-          slices and 4 Pro skills (<code>plate-deploy-cloudflare</code>,{' '}
-          <code>plate-deploy-expo</code>, <code>plate-deploy-vercel</code>,{' '}
-          <code>plate-upgrade</code>). Annual only (no monthly plan).
+          Potion, Paper, Potion Mobile, Plate Agent, 25 copy-owned{' '}
+          <code>@plate-pro/*</code> slices and 4 Pro skills (
+          <code>plate-deploy-cloudflare</code>, <code>plate-deploy-expo</code>,{' '}
+          <code>plate-deploy-vercel</code>, <code>plate-upgrade</code>). Annual
+          only (no monthly plan).
         </li>
         <li>
           <strong>
@@ -78,7 +79,7 @@ const SECTIONS = [
           </strong>{' '}
           everything in Pro, plus <code>@plate-business/security-kernel</code>,{' '}
           <code>@plate-business/compliance-pdf</code>,{' '}
-          <code>@plate-business/security-proof</code> (35 must-fail security
+          <code>@plate-business/security-proof</code> (36 must-fail security
           canaries), the <code>plate-security-hardening</code> skill and{' '}
           <code>plate verify</code> CI. Annual only (no monthly plan).
         </li>

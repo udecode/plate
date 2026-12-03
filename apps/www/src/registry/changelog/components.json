@@ -3,6 +3,8 @@
   "components": {
     "agent-canvas": ["2026-12-03-add-agent-canvas"],
     "agent-canvas-static": ["2026-12-03-add-agent-canvas"],
+    "agent-starter": ["2026-12-03-add-agent-starter"],
+    "agent-starter-demo": ["2026-12-03-add-agent-starter"],
     "prompt-editor": [
       "2026-12-03-agent-composer",
       "2026-12-03-prompt-editor-paste-and-preview-focus",

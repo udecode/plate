@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-add-agent-starter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-add-agent-starter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Agent Starter workspace component and demo",
+  "targets": [
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-starter-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-agent-starter-workspace-demo-b5463d0c",
+      "kind": "new",
+      "summary": "Add Agent Starter workspace component and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-starter", "agent-starter-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-add-agent-starter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "c62ec43414b82f1bafeaebcfddc8dfdbbc5e4482b83bb91197e47f1769993584",
-  "itemCount": 278,
+  "generation": "9e550bbe1f605f2a42f71e6a29b23a768939473efec18e39a954226f7dee07b4",
+  "itemCount": 280,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "5f9a51d2b9221b2c31684b500bea4e25fbcb37e6dc684831f3c03bccebe6931d",
@@ -263,6 +263,8 @@
     "r/agent-composer-demo.json": "0afb2708227e5cce6fe26fb424af113138e91b5e1b57f49e8c5363ae48c62f2f",
     "r/agent-composer.json": "4ff5152de2832ad9425cc35385fd178cc6dba7f5343fce5b3b9844e7964cd68d",
     "r/agent-policy.json": "0f7ee53973d388705e077b9101b2024e9ef2e95ec09bae7409e3ad88bade37b0",
+    "r/agent-starter-demo.json": "c54a9bdcc59144b1e72d4c11c7654a3f62ab2bb0076e49893f22e9e098d831d7",
+    "r/agent-starter.json": "f4555efde9a2a46a11165aaa1d4ffc2a6c180d7e8469bf8598ac5167b76ea594",
     "r/agent-trace-drawer.json": "27257da51103aefd224db04598d7bbe749f3a46c779bb32b5bde2d59f6f97aea",
     "r/ai-api.json": "41a4a83b6387201b7b588c974cee461fa6713aea1173be962fe33e27f0da4bfd",
     "r/ai-caret.json": "da83757574517bb3ba1ddeb1c611e1c223f6d2693a2f097526efeb5f3e946922",
@@ -477,7 +479,7 @@
     "r/records.json": "67178a26a763bf860b7be36d168beeb13fedea2b1eac283e0a9b67a5df088dae",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "1bd3114e00a45890ae201c1066c532dbb0ec59ad23bb028ad97100747d44511b",
+    "r/registry.json": "567ed1fd3939249b315e92ff6c053d421a925e07c6ace396036866d18bafaf08",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

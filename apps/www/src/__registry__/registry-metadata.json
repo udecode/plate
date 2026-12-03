@@ -1,5 +1,5 @@
 {
-  "generation": "c62ec43414b82f1bafeaebcfddc8dfdbbc5e4482b83bb91197e47f1769993584",
+  "generation": "9e550bbe1f605f2a42f71e6a29b23a768939473efec18e39a954226f7dee07b4",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -908,6 +908,63 @@
             "button",
             "native-select",
             "popover"
+          ]
+        },
+        {
+          "description": "A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+          "files": [
+            {
+              "path": "components/editor/agent-starter-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-starter-questionnaire.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter-questionnaire.tsx"
+            },
+            {
+              "path": "components/editor/agent-starter.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ],
+            "examples": [
+              "agent-starter-demo"
+            ],
+            "label": "New"
+          },
+          "name": "agent-starter",
+          "title": "Agent Starter",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-composer",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/marker",
+            "@plate/message-scroller",
+            "@plate/prompt-editor",
+            "badge",
+            "button",
+            "input-group",
+            "native-select",
+            "popover",
+            "switch",
+            "tabs"
           ]
         },
         {
@@ -8026,6 +8083,33 @@
           ]
         },
         {
+          "description": "An agent workspace that opens on a Q3 launch thread: chat with traces and a pending two-question ask_user card beside a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+          "files": [
+            {
+              "path": "examples/agent-starter-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-starter-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ]
+          },
+          "name": "agent-starter-demo",
+          "title": "Agent Starter",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/agent-starter",
+            "@plate/prompt-editor"
+          ]
+        },
+        {
           "description": "A two-sheet quote workbook where a rate card reprices the deal quote live through XLOOKUP, INDEX/MATCH and PMT, an Accounts and Deals workspace with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.",
           "files": [
             {
@@ -12878,6 +12962,63 @@
             "button",
             "native-select",
             "popover"
+          ]
+        },
+        {
+          "description": "A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+          "files": [
+            {
+              "path": "components/editor/agent-starter-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter-engine.ts"
+            },
+            {
+              "path": "components/editor/agent-starter-questionnaire.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter-questionnaire.tsx"
+            },
+            {
+              "path": "components/editor/agent-starter.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-starter.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ],
+            "examples": [
+              "agent-starter-demo"
+            ],
+            "label": "New"
+          },
+          "name": "agent-starter",
+          "title": "Agent Starter",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-composer",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/bubble",
+            "@plate/editor",
+            "@plate/marker",
+            "@plate/message-scroller",
+            "@plate/prompt-editor",
+            "badge",
+            "button",
+            "input-group",
+            "native-select",
+            "popover",
+            "switch",
+            "tabs"
           ]
         },
         {
@@ -19991,6 +20132,33 @@
             "@plate/prompt-editor",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "description": "An agent workspace that opens on a Q3 launch thread: chat with traces and a pending two-question ask_user card beside a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.",
+          "files": [
+            {
+              "path": "examples/agent-starter-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-starter-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ]
+          },
+          "name": "agent-starter-demo",
+          "title": "Agent Starter",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/agent-starter",
+            "@plate/prompt-editor"
           ]
         },
         {

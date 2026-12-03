@@ -145,6 +145,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
         'Share one launch gate, vote and tracker between two documents.',
       title: 'Synced blocks',
     },
+    'agent-starter-demo': {
+      description:
+        'Turnkey Cursor and Canvas-class Agent Workspace with rich PromptEditor, Questionnaire HITL, and live Docs, Board, Ink, and Table artifacts.',
+      title: 'Plate Agent starter workspace',
+    },
     'template-demo': {
       description:
         'Typed variables, conditional clauses, intake forms and mail-merge.',

@@ -1,0 +1,52 @@
+---
+title: Plate Agent Starter
+description: Ship a turnkey Next.js 16, AI SDK v7, and @shadcn/react Agent Workspace with rich PromptEditor, live Docs, Board, Ink, and Table artifacts, persistence, auth, and deploy skills.
+---
+
+<ProSliceInfo name="agent-starter" />
+
+## What it solves
+
+- Upgrades plain `<textarea>` and static Markdown chatbot templates (`shadcn-ui/chatbot-template`) to a two-pane Cursor and Canvas-class Agent Workspace built on `@plate/agent-starter`.
+- Persists multi-tenant, owner-scoped threads, server-owned transcripts, single-owner Docs, Board, Ink, and Table artifacts (`owner: 'snapshot' | 'room'`) with monotonic revision checkpoints, and multi-question `ask_user` HITL decisions in D1 or Postgres.
+- Runs one fail-closed authenticated and rate-limited Web-Standard API handler across both Next.js 16 App Router (`/api/agent/[...route]`) and Cloudflare Workers, with `@plate-pro/collab-do`-compatible tenant-scoped room tokens.
+- Generates deterministic Next.js 16 starter and guarded in-place upgrade files (replacing unauthenticated `/api/chat`), paired with executable deploy and upgrade scripts in `plate-deploy-cloudflare`, `plate-deploy-vercel`, and `plate-upgrade`.
+
+## Quickstart
+
+```ts
+import { createAgentStarterHandler } from '@/lib/agent-starter/starter-api';
+import {
+  MemoryAgentStarterStore,
+  MemoryRateLimiter,
+} from '@/lib/agent-starter/starter-store';
+
+export const handler = createAgentStarterHandler({
+  allowedModels: [
+    {
+      id: 'anthropic/claude-sonnet-5',
+      label: 'Claude Sonnet 5',
+      maxOutputTokens: 8192,
+      provider: 'anthropic',
+    },
+  ],
+  authenticate: (request) => getAuthenticatedPrincipal(request),
+  basePath: '/api/agent',
+  rateLimiter: new MemoryRateLimiter(),
+  roomSigningSecret: process.env.ROOM_SIGNING_SECRET,
+  runChatTurn,
+  store: new MemoryAgentStarterStore(),
+});
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/agent-starter` or updating with `npx @platejs/cli sync @plate-pro/agent-starter` also copies `README.md` into your repository. That private reference documents the D1 and Postgres schemas, Upstash atomic rate limiting, Next.js 16 catch-all route wiring, Cloudflare and Vercel hybrid deploy commands, and Business Trust Kernel integration.
+
+## Related
+
+- [Pro Templates](/docs/pro/templates)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)
