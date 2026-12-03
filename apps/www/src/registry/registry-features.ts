@@ -1300,6 +1300,7 @@ export const registryFeatures: Registry['items'] = [
         'voice-suggestions-demo',
         'mobile-diff-demo',
         'tone-morph-demo',
+        'voice-ledger-demo',
       ],
     },
   },
@@ -1357,7 +1358,12 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-demo', 'records-demo', 'screenshot-to-table-demo'],
+      examples: [
+        'table-demo',
+        'records-demo',
+        'screenshot-to-table-demo',
+        'voice-ledger-demo',
+      ],
     },
   },
   {
@@ -1390,7 +1396,11 @@ export const registryFeatures: Registry['items'] = [
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['records-demo', 'screenshot-to-table-demo'],
+      examples: [
+        'records-demo',
+        'screenshot-to-table-demo',
+        'voice-ledger-demo',
+      ],
     },
   },
   {

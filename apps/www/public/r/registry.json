@@ -1370,6 +1370,49 @@
       "type": "registry:component"
     },
     {
+      "name": "voice-ledger",
+      "title": "Voice-to-Ledger",
+      "description": "Voice-to-ledger fill: hold Space or tap a spoken take to parse messy spoken expenses and inventory into calculated LedgerTableKit rows, streamed cell by cell as tracked suggestions with inline row review.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/records.json",
+        "https://platejs.org/r/table.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/voice-ledger-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/voice-ledger-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/voice-ledger.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/voice-ledger.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table",
+            "title": "Table"
+          },
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          }
+        ],
+        "examples": [
+          "voice-ledger-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "voice-suggestions",
       "title": "Voice Suggestions",
       "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
@@ -5372,7 +5415,8 @@
           "suggestion-demo",
           "voice-suggestions-demo",
           "mobile-diff-demo",
-          "tone-morph-demo"
+          "tone-morph-demo",
+          "voice-ledger-demo"
         ]
       },
       "type": "registry:component"
@@ -5473,7 +5517,8 @@
         "examples": [
           "table-demo",
           "records-demo",
-          "screenshot-to-table-demo"
+          "screenshot-to-table-demo",
+          "voice-ledger-demo"
         ]
       },
       "type": "registry:component"
@@ -5534,7 +5579,8 @@
         ],
         "examples": [
           "records-demo",
-          "screenshot-to-table-demo"
+          "screenshot-to-table-demo",
+          "voice-ledger-demo"
         ]
       },
       "type": "registry:component"

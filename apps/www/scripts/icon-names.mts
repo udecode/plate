@@ -647,6 +647,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiQuestionAnswerLine',
     tabler: 'IconMessages',
   },
+  Mic: {
+    hugeicons: 'Mic01Icon',
+    lucide: 'MicIcon',
+    phosphor: 'MicrophoneIcon',
+    remixicon: 'RiMicLine',
+    tabler: 'IconMicrophone',
+  },
   Minus: {
     hugeicons: 'MinusSignIcon',
     lucide: 'Minus',

@@ -660,6 +660,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Hold Space or tap a spoken take to fill a calculated Plate ledger cell by cell, with every row proposed as a tracked suggestion you accept or reject inline.',
+      files: [
+        {
+          path: 'examples/voice-ledger-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/table',
+            title: 'Table',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestion',
+          },
+        ],
+      },
+      name: 'voice-ledger-demo',
+      title: 'Voice-to-ledger fill',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {

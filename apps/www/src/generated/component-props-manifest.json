@@ -4488,6 +4488,53 @@
         "source": "apps/www/src/registry/components/editor/user-directory.tsx"
       }
     ],
+    "voice-ledger": [
+      {
+        "name": "VoiceLedgerDock",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/voice-ledger.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "voice-ledger-dock",
+              "voice-take",
+              "voice-talk"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Floating push-to-talk dock with live capsule, spoken takes and typed dictation."
+      },
+      {
+        "name": "VoiceLedgerSurface",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/voice-ledger.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "voice-ledger-surface"
+            ]
+          }
+        ],
+        "description": "Positions the editor frame and the floating voice dock."
+      }
+    ],
     "voice-suggestions": [
       {
         "name": "VoiceSuggestionsWorkspace",

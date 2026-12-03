@@ -372,6 +372,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-voice-ledger-demo",
+      "href": "/registry/changelog/2026-12-03-voice-ledger-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Voice-to-Ledger Fill demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["voice-ledger", "voice-ledger-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-clause-playbook",
       "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
       "status": "draft",

@@ -34,7 +34,8 @@
     "examples": [
       "table-demo",
       "records-demo",
-      "screenshot-to-table-demo"
+      "screenshot-to-table-demo",
+      "voice-ledger-demo"
     ]
   },
   "type": "registry:component"

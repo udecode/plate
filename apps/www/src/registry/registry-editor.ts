@@ -689,6 +689,31 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Voice-to-ledger fill: hold Space or tap a spoken take to parse messy spoken expenses and inventory into calculated LedgerTableKit rows, streamed cell by cell as tracked suggestions with inline row review.',
+    files: [
+      {
+        path: 'components/editor/voice-ledger-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/voice-ledger.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/table', title: 'Table' },
+        { route: '/docs/suggestion', title: 'Suggestions' },
+      ],
+      examples: ['voice-ledger-demo'],
+      label: 'New',
+    },
+    name: 'voice-ledger',
+    title: 'Voice-to-Ledger',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

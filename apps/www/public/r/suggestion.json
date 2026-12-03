@@ -30,7 +30,8 @@
       "suggestion-demo",
       "voice-suggestions-demo",
       "mobile-diff-demo",
-      "tone-morph-demo"
+      "tone-morph-demo",
+      "voice-ledger-demo"
     ]
   },
   "type": "registry:component"

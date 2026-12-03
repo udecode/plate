@@ -259,6 +259,8 @@
     ],
     "tone-morph": ["2026-12-03-tone-morph-demo"],
     "tone-morph-demo": ["2026-12-03-tone-morph-demo"],
+    "voice-ledger": ["2026-12-03-voice-ledger-demo"],
+    "voice-ledger-demo": ["2026-12-03-voice-ledger-demo"],
     "playbook": [
       "2026-12-02-add-clause-playbook",
       "2026-12-02-simplify-guardrails-playbook-demos"
