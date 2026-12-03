@@ -17,6 +17,28 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
 const V2_CODENAME_RE = /\b(?:plate|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
+const MAX_COMMERCIAL_BULLET_WORDS = 55;
+const MAX_COMMERCIAL_BULLET_COMMAS = 8;
+const CODE_SPAN_RE = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gu;
+
+const WRITING_SLOP_RULES = [
+  ['long dash', /[‒-―⸺⸻﹘]/u],
+  ['hyphen as dash', /(?<=\S) --? (?=\S)/u],
+  ['curly quote', /[‘’“”]/u],
+  ['the word "seam"', /\bseams?\b/iu],
+  [
+    'filler phrase',
+    /\b(?:in order to|due to the fact that|it is important to note)\b/iu,
+  ],
+  [
+    'AI vocabulary',
+    /\b(?:additionally|crucial(?:ly)?|delv(?:e|es|ed|ing)|enduring|foster(?:s|ed|ing)?|garner(?:s|ed|ing)?|interplays?|intricate|pivotal|showcas(?:e|es|ed|ing)|tapestr(?:y|ies)|testaments?|vibrant)\b/iu,
+  ],
+  [
+    '"is" in costume',
+    /\b(?:serv(?:e|es|ing) as|st(?:ands|ood) as|boast(?:s|ed|ing)?)\b/iu,
+  ],
+];
 
 const COMMERCIAL_DOC_RULES = [
   {
@@ -43,12 +65,21 @@ const COMMERCIAL_DOC_RULES = [
     re: /\b(?:D1\s+CAS|single-row\s+(?:atomic\s+)?(?:D1\s+)?CAS|sanitize-before-redact|byte-identical\s+404|token_hash|WORM-first)\b/iu,
     rule: 'no-commercial-internal-recipe',
   },
+  {
+    re: /\b(?:living|production|editor|workspace)\s+blueprints?\b|\bcomposable\s+(?:`[^`]+`\s+)?slices?\b/iu,
+    rule: 'no-commercial-jargon',
+  },
 ];
 
 const isCommercialDoc = (file) =>
   file.startsWith('content/docs/pro/') ||
   file.startsWith('content/docs/business/') ||
   file.startsWith('skills/plate/');
+
+const isCommercialBuyerCopy = (file) =>
+  file.startsWith('content/docs/pro/') ||
+  file.startsWith('content/docs/business/') ||
+  file === 'skills/plate/references/pricing.md';
 
 const PLITE_ALLOWLISTED_FILES = new Set([
   'content/docs/(guides)/comparison.cn.mdx',
@@ -130,6 +161,7 @@ export const scanPlateBrandText = (file, source) => {
   const checkPlite =
     !PLITE_ALLOWLISTED_FILES.has(file) && !V2_ONLY_FILES.has(file);
   const checkCommercial = isCommercialDoc(file);
+  const checkBuyerCopy = isCommercialBuyerCopy(file);
   const findings = [];
   const lines = source.split(/\r?\n/u);
   let inCodeFence = false;
@@ -169,6 +201,37 @@ export const scanPlateBrandText = (file, source) => {
         }
       }
     }
+    if (checkBuyerCopy && !inCodeFence) {
+      const prose = lineText.replace(CODE_SPAN_RE, (match, run) =>
+        run ? '' : match
+      );
+      for (const [ruleName, pattern] of WRITING_SLOP_RULES) {
+        const match = pattern.exec(prose);
+        if (match) {
+          findings.push({
+            file,
+            line: index + 1,
+            rule: `no-commercial-writing-slop(${ruleName})`,
+            text: `"${match[0].trim()}": ${trimmed.slice(0, 120)}`,
+          });
+        }
+      }
+      if (/^\s*[-*]\s+/u.test(lineText)) {
+        const words = trimmed.split(/\s+/u).length;
+        const commas = (trimmed.match(/,/gu) ?? []).length;
+        if (
+          words > MAX_COMMERCIAL_BULLET_WORDS ||
+          commas > MAX_COMMERCIAL_BULLET_COMMAS
+        ) {
+          findings.push({
+            file,
+            line: index + 1,
+            rule: 'no-commercial-bullet-bloat',
+            text: `${words} words, ${commas} commas (max ${MAX_COMMERCIAL_BULLET_WORDS} words, ${MAX_COMMERCIAL_BULLET_COMMAS} commas): ${trimmed.slice(0, 120)}`,
+          });
+        }
+      }
+    }
   }
   return findings;
 };
@@ -199,7 +262,7 @@ const main = () => {
       );
     }
     console.error(
-      `Found ${findings.length} brand or commercial-blueprint leak(s) across public Plate surfaces. Keep Plate / Potion / Paper brand clean (no Plite/plitejs or internal "v2" codenames) and keep internal SQL tables, receipt prefixes, probe IDs, sub-policy internals, Worker routes/filenames, and low-level recipes inside paid private README.md files under api/pro/registry/ or business/src/registry/.`
+      `Found ${findings.length} brand or commercial-copy finding(s) across public Plate surfaces. Keep Plate / Potion / Paper brand clean, keep internal blueprints inside paid private README.md files, avoid corporate jargon ("production blueprint", "composable slice"), keep commercial bullets concise (<= ${MAX_COMMERCIAL_BULLET_WORDS} words, <= ${MAX_COMMERCIAL_BULLET_COMMAS} commas), and pass writing-check.mjs.`
     );
     return 1;
   }

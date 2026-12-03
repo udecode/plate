@@ -1,9 +1,9 @@
 ---
 title: Pro Templates
-description: Clone and deploy the Potion, Paper, Potion Mobile, and Plate Agent production blueprints.
+description: Clone and deploy the Potion, Paper, Potion Mobile, and Plate Agent full-stack templates.
 ---
 
-Plate Pro provides four full-stack editor blueprints built on public MIT `platejs` APIs and self-hosted infrastructure (see [Pricing](/pricing) for plan availability). Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
+Plate Pro includes four full-stack editor templates built on public MIT `platejs` APIs and self-hosted infrastructure (see [Pricing](/pricing) for plan availability). Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
 
 ## Potion
 
@@ -59,9 +59,10 @@ Use `plate-deploy-expo` to build, validate, and submit iOS and Android binaries 
 
 **Availability:** Early access ([Live demo](https://agent.ziad-beyens.workers.dev) · [Interactive preview](/blocks/agent-starter-demo))
 
-Plate Agent is a turnkey Next.js 16, AI SDK v7, and `@shadcn/react` Agent Workspace blueprint available both as a standalone repository (`plate-plus/agent`) and as the composable `@plate-pro/agent-starter` slice layered on MIT `@plate/agent-starter`.
+Plate Agent is a turnkey Next.js 16 + AI SDK v7 agent workspace starter, available as a standalone repository (`plate-plus/agent`) or via `@plate-pro/agent-starter` layered on MIT `@plate/agent-starter`.
 
-- **Stack:** Next.js 16 App Router, AI SDK v7, `@shadcn/react`, copied `@plate/agent-starter` (`PromptEditor`, multi-question `ask_user` Questionnaire, live Docs, Board, Ink, and Table artifacts), Better Auth, Cloudflare D1 or Postgres persistence, atomic Upstash rate limiting, and `@plate-pro/collab-do` Durable Object rooms.
+- **Stack:** Next.js 16 App Router, AI SDK v7, Better Auth, D1 or Postgres persistence, Upstash rate limiting, and `@plate-pro/collab-do` Durable Object rooms.
+- **Workspace UI:** Rich `PromptEditor`, multi-question `ask_user` workflows, and live Docs, Board, Ink, and Table artifacts.
 - **Clone and deploy:**
 
 ```bash
@@ -69,7 +70,7 @@ git clone https://github.com/plate-plus/agent.git
 cd agent
 ```
 
-Or add the slices into an existing Next.js 16 app:
+Or add the modules into an existing Next.js 16 app:
 
 ```bash
 npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
@@ -80,4 +81,4 @@ Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a com
 
 ## Keeping templates up to date
 
-All four blueprints copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you retain perpetual rights to run and ship every blueprint already installed in your repository per [License](/docs/license).
+All four templates copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).

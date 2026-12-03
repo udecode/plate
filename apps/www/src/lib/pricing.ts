@@ -174,12 +174,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     badge: 'Beta rate',
     cardAvailabilityNote: 'Potion live · Slices early access',
     cardDescription:
-      'Living app blueprints plus self-host deploy and upgrade skills.',
+      'Full-stack app templates plus self-host deploy and upgrade skills.',
     cardHighlights: [
       'Potion & Paper flagship apps',
       'Potion Mobile (Expo) app',
-      `${PRO_SLICE_COUNT} @plate-pro/* slices`,
-      'Bundled private slice READMEs',
+      `${PRO_SLICE_COUNT} @plate-pro/* modules`,
+      'Bundled private module READMEs',
       '4 deploy & upgrade skills',
       'Playwright UI & IME suites',
     ],
@@ -196,11 +196,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Potion living app blueprint (Plate beta + Cloudflare SSR/DO sync)',
+          'Potion full-stack template (Plate beta + Cloudflare SSR/DO sync)',
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (agent-starter, agent-workspace, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, mcp-apps, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-starter, agent-workspace, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, mcp-apps, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
       },
       {
         availability: 'early-access',
@@ -222,7 +222,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
     ],
     description:
-      'Living production blueprints, 1-command self-host deploy skills, and continuous upgrade skills for teams shipping fast.',
+      'Full-stack templates, 1-command self-host deploy skills, and continuous upgrade skills for teams shipping fast.',
     id: 'pro',
     name: 'Pro',
     priceLabel: '$1,490/yr',
@@ -502,7 +502,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         id: 'blueprints',
         label: {
           cn: `活体蓝图（Potion、Paper、${PRO_SLICE_COUNT} 个切片）`,
-          en: `Living blueprints (Potion, Paper, ${PRO_SLICE_COUNT} slices)`,
+          en: `Full-stack templates (Potion, Paper, ${PRO_SLICE_COUNT} modules)`,
         },
       },
       {
@@ -741,7 +741,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion and Paper flagship apps, ${PRO_SLICE_COUNT} composable \`@plate-pro/*\` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion and Paper flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
     `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );

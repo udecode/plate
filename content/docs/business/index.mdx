@@ -33,9 +33,17 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 
 `SyncServerOptions.projectRead` isolates `access: 'read'` WebSocket peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports. Live `access: 'suggest'` peers sharing one canonical room receive canonical room state; use `kernel.createSubRoomConfig(...)` whenever counterparties require isolated live co-editing.
 
-## 38 must-fail security canaries
+## Five security boundaries proved by 38 must-fail canaries
 
-`@plate-business/security-proof` ships 38 deterministic canaries. Every canary asserts both that your configured policy blocks the attack and that its negative control trips when the guard is removed.
+`@plate-business/security-proof` ships 38 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
+
+- **Data redaction & ACLs:** Wire-level block, heading section, document tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
+- **AI agent sandboxing:** Deterministic propose-only grants, mutation budgets, skill/tool allowlists, MCP Apps CSP sandboxes, context-chip ACLs, zero-echo DLP, and child-agent non-escalation.
+- **Approvals & immutable audit:** Revision-pinned approvals, separation of duties, voting quorums, signed comparisons, ink review gates, and WORM SHA-256 audit chains.
+- **Safe imports, webhooks & Compliance PDF:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, and zero-network PDF/A exports.
+- **PR-blocking verification (`plate verify`):** Deterministic CI suites with positive/negative controls, shrunk counterexamples, and SARIF output for GitHub Code Scanning.
+
+### Complete 38-canary coverage table
 
 | # | Canary ID | Security boundary proved |
 | --- | --- | --- |
