@@ -6,8 +6,21 @@ import type {
   EditorStateField,
   NodeKey,
 } from '../interfaces/editor';
+import type {
+  EditorIndex,
+  EditorMixedKeyIndexHandle,
+  EditorNumberKeyIndexHandle,
+  EditorStringKeyIndexHandle,
+} from '../interfaces/index-engine';
 import type { RecordSetHandle } from '../interfaces/schema';
 import { hasCommitNodeKeyAny } from './commit';
+import {
+  type InternalAnyIndexHandle,
+  getIndexDefinition,
+  indexKeyTag,
+  isEditorIndex,
+  isValidIndexKey,
+} from './index-definition';
 import { isDefinedStateField } from './plugin-registry';
 import { isRecordSetHandle, resolveRecordSetName } from './record-schema';
 
@@ -28,8 +41,21 @@ export type EditorViewStateBucket =
 /** Dependency declared by a public selector hook to scope commit and view-state invalidation. */
 export type EditorSelectorDependency =
   | EditorCommitChangeKind
+  | EditorIndex
   | EditorStateField<any>
   | EditorViewStateDependency
+  | Readonly<{
+      index: EditorStringKeyIndexHandle;
+      key: string;
+    }>
+  | Readonly<{
+      index: EditorNumberKeyIndexHandle;
+      key: number;
+    }>
+  | Readonly<{
+      index: EditorMixedKeyIndexHandle;
+      key: string | number;
+    }>
   | Readonly<{
       kind?: EditorCommitRuntimeChangeKind;
       nodeKey: NodeKey | null | undefined;
@@ -56,6 +82,12 @@ type NormalizedNodeDependency = Readonly<{
   nodeKey: NodeKey;
 }>;
 
+export type NormalizedIndexDependency = Readonly<{
+  index: InternalAnyIndexHandle;
+  key: string | number | undefined;
+  keyTag: string;
+}>;
+
 export type NormalizedRecordDependency = Readonly<{
   field: string | null;
   id: string | null;
@@ -67,6 +99,7 @@ export type NormalizedSelectorDependencies = Readonly<{
   allCommits: boolean;
   allViewKinds: boolean;
   changeKinds: readonly EditorCommitChangeKind[];
+  indexEntries: readonly NormalizedIndexDependency[];
   nodeEntries: readonly NormalizedNodeDependency[];
   recordEntries: readonly NormalizedRecordDependency[];
   stateFieldKeys: readonly string[];
@@ -78,6 +111,7 @@ const ALL_DEPENDENCIES: NormalizedSelectorDependencies = Object.freeze({
   allCommits: true,
   allViewKinds: true,
   changeKinds: Object.freeze([]),
+  indexEntries: Object.freeze([]),
   nodeEntries: Object.freeze([]),
   recordEntries: Object.freeze([]),
   stateFieldKeys: Object.freeze([]),
@@ -92,6 +126,7 @@ export const EMPTY_SELECTOR_DEPENDENCIES: NormalizedSelectorDependencies =
     allCommits: false,
     allViewKinds: false,
     changeKinds: EMPTY_FROZEN_ARRAY,
+    indexEntries: EMPTY_FROZEN_ARRAY,
     nodeEntries: EMPTY_FROZEN_ARRAY,
     recordEntries: EMPTY_FROZEN_ARRAY,
     stateFieldKeys: EMPTY_FROZEN_ARRAY,
@@ -134,6 +169,7 @@ for (const kind of VALID_COMMIT_CHANGE_KINDS) {
       allCommits: false,
       allViewKinds: false,
       changeKinds: Object.freeze([kind]),
+      indexEntries: EMPTY_FROZEN_ARRAY,
       nodeEntries: EMPTY_FROZEN_ARRAY,
       recordEntries: EMPTY_FROZEN_ARRAY,
       stateFieldKeys: EMPTY_FROZEN_ARRAY,
@@ -150,6 +186,7 @@ for (const kind of VALID_VIEW_STATE_KINDS) {
       allCommits: false,
       allViewKinds: kind === 'view',
       changeKinds: EMPTY_FROZEN_ARRAY,
+      indexEntries: EMPTY_FROZEN_ARRAY,
       nodeEntries: EMPTY_FROZEN_ARRAY,
       recordEntries: EMPTY_FROZEN_ARRAY,
       stateFieldKeys: EMPTY_FROZEN_ARRAY,
@@ -157,6 +194,11 @@ for (const kind of VALID_VIEW_STATE_KINDS) {
     })
   );
 }
+
+const INDEX_DEPENDENCIES = new WeakMap<
+  object,
+  NormalizedSelectorDependencies
+>();
 
 const STATE_FIELD_DEPENDENCIES = new WeakMap<
   object,
@@ -231,6 +273,7 @@ export const normalizeSelectorDependencies = (
       allCommits: false,
       allViewKinds: false,
       changeKinds: EMPTY_FROZEN_ARRAY,
+      indexEntries: EMPTY_FROZEN_ARRAY,
       nodeEntries: EMPTY_FROZEN_ARRAY,
       recordEntries: EMPTY_FROZEN_ARRAY,
       stateFieldKeys: Object.freeze([dependsOn.key]),
@@ -238,6 +281,42 @@ export const normalizeSelectorDependencies = (
     });
 
     STATE_FIELD_DEPENDENCIES.set(dependsOn, normalized);
+
+    return normalized;
+  }
+
+  if (!Array.isArray(dependsOn) && isEditorIndex(dependsOn)) {
+    const def = getIndexDefinition(dependsOn);
+
+    if (def.kind !== 'singleton') {
+      throw new TypeError(
+        `Selector dependency for ${def.kind} index "${def.name}" requires { index, key }.`
+      );
+    }
+
+    const cached = INDEX_DEPENDENCIES.get(dependsOn);
+
+    if (cached) return cached;
+
+    const normalized: NormalizedSelectorDependencies = Object.freeze({
+      all: false,
+      allCommits: false,
+      allViewKinds: false,
+      changeKinds: EMPTY_FROZEN_ARRAY,
+      indexEntries: Object.freeze([
+        Object.freeze({
+          index: dependsOn,
+          key: undefined,
+          keyTag: '',
+        }),
+      ]),
+      nodeEntries: EMPTY_FROZEN_ARRAY,
+      recordEntries: EMPTY_FROZEN_ARRAY,
+      stateFieldKeys: EMPTY_FROZEN_ARRAY,
+      viewKinds: EMPTY_FROZEN_ARRAY,
+    });
+
+    INDEX_DEPENDENCIES.set(dependsOn, normalized);
 
     return normalized;
   }
@@ -260,9 +339,30 @@ export const normalizeSelectorDependencies = (
   let allViewKinds = false;
   const changeKinds = new Set<EditorCommitChangeKind>();
   const stateFieldKeys = new Set<string>();
+  const indexEntriesList: NormalizedIndexDependency[] = [];
+  const indexDedup = new Map<object, Set<string>>();
   const nodeEntryMap = new Map<string, NormalizedNodeDependency>();
   const recordEntryMap = new Map<string, NormalizedRecordDependency>();
   const viewKinds = new Set<EditorViewStateBucket>();
+
+  const addIndexEntry = (
+    indexHandle: InternalAnyIndexHandle,
+    key: string | number | undefined
+  ) => {
+    const tag = key === undefined ? '' : indexKeyTag(key);
+    let seen = indexDedup.get(indexHandle);
+
+    if (!seen) {
+      seen = new Set();
+      indexDedup.set(indexHandle, seen);
+    }
+    if (!seen.has(tag)) {
+      seen.add(tag);
+      indexEntriesList.push(
+        Object.freeze({ index: indexHandle, key, keyTag: tag })
+      );
+    }
+  };
 
   for (const entry of entries) {
     if (typeof entry === 'string') {
@@ -288,13 +388,54 @@ export const normalizeSelectorDependencies = (
       continue;
     }
 
+    if (isEditorIndex(entry)) {
+      const def = getIndexDefinition(entry);
+
+      if (def.kind !== 'singleton') {
+        throw new TypeError(
+          `Selector dependency for ${def.kind} index "${def.name}" requires { index, key }.`
+        );
+      }
+      addIndexEntry(entry, undefined);
+      continue;
+    }
+
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
       throw new TypeError(
-        'Selector dependsOn entries must be a commit or view-state kind, a defineStateField descriptor, or a { nodeKey } / { nodeKeys } object.'
+        'Selector dependsOn entries must be a commit or view-state kind, a defineStateField descriptor, a defineIndex handle, or a { index, key } / { nodeKey } / { nodeKeys } / { recordSet } object.'
       );
     }
 
     const record = entry as Record<string, unknown>;
+
+    if (Object.hasOwn(record, 'index')) {
+      for (const key of Object.keys(record)) {
+        if (key !== 'index' && key !== 'key') {
+          throw new TypeError(
+            `Unknown selector dependency option "${key}". Expected only "index" and "key".`
+          );
+        }
+      }
+      if (!isEditorIndex(record.index)) {
+        throw new TypeError(
+          'Selector dependency "index" must be a handle created with defineIndex.'
+        );
+      }
+      const def = getIndexDefinition(record.index);
+
+      if (def.kind === 'singleton') {
+        throw new TypeError(
+          `Selector dependency for singleton index "${def.name}" should pass the index handle directly without "key".`
+        );
+      }
+      if (!isValidIndexKey(record.key)) {
+        throw new TypeError(
+          `Selector dependency for ${def.kind} index "${def.name}" requires a string or finite number "key".`
+        );
+      }
+      addIndexEntry(record.index, record.key);
+      continue;
+    }
 
     if (Object.hasOwn(record, 'recordSet')) {
       for (const key of Object.keys(record)) {
@@ -427,6 +568,9 @@ export const normalizeSelectorDependencies = (
   const sortedStateFieldKeys = allCommits
     ? Object.freeze([])
     : Object.freeze([...stateFieldKeys].sort());
+  const sortedIndexEntries = allCommits
+    ? EMPTY_FROZEN_ARRAY
+    : Object.freeze(indexEntriesList);
   const sortedNodeEntries = allCommits
     ? Object.freeze([])
     : Object.freeze(
@@ -450,6 +594,7 @@ export const normalizeSelectorDependencies = (
     allCommits,
     allViewKinds,
     changeKinds: sortedChangeKinds,
+    indexEntries: sortedIndexEntries,
     nodeEntries: sortedNodeEntries,
     recordEntries: sortedRecordEntries,
     stateFieldKeys: sortedStateFieldKeys,
@@ -459,7 +604,10 @@ export const normalizeSelectorDependencies = (
   if (
     isFrozenArray &&
     entries.every(
-      (entry) => typeof entry === 'string' || isDefinedStateField(entry)
+      (entry) =>
+        typeof entry === 'string' ||
+        isDefinedStateField(entry) ||
+        isEditorIndex(entry)
     )
   ) {
     FROZEN_ARRAY_DEPENDENCIES.set(dependsOn, normalized);
@@ -483,6 +631,7 @@ export const sameSelectorDependencies = (
   if (left.all) return true;
   if (
     left.changeKinds.length !== right.changeKinds.length ||
+    left.indexEntries.length !== right.indexEntries.length ||
     left.stateFieldKeys.length !== right.stateFieldKeys.length ||
     left.nodeEntries.length !== right.nodeEntries.length ||
     left.recordEntries.length !== right.recordEntries.length ||
@@ -492,6 +641,11 @@ export const sameSelectorDependencies = (
   }
   for (let index = 0; index < left.changeKinds.length; index += 1) {
     if (left.changeKinds[index] !== right.changeKinds[index]) return false;
+  }
+  for (let index = 0; index < left.indexEntries.length; index += 1) {
+    const a = left.indexEntries[index];
+    const b = right.indexEntries[index];
+    if (a.index !== b.index || a.keyTag !== b.keyTag) return false;
   }
   for (let index = 0; index < left.stateFieldKeys.length; index += 1) {
     if (left.stateFieldKeys[index] !== right.stateFieldKeys[index]) {
@@ -521,6 +675,7 @@ export const selectorDependenciesWantCommits = (
 ): boolean =>
   deps.allCommits ||
   deps.changeKinds.length > 0 ||
+  deps.indexEntries.length > 0 ||
   deps.stateFieldKeys.length > 0 ||
   deps.nodeEntries.length > 0 ||
   deps.recordEntries.length > 0;
@@ -534,6 +689,7 @@ export const selectorDependenciesWantShownPreview = (
   deps: NormalizedSelectorDependencies
 ): boolean =>
   deps.allCommits ||
+  deps.indexEntries.length > 0 ||
   deps.nodeEntries.length > 0 ||
   deps.changeKinds.some(
     (kind) => kind !== 'state' && kind !== 'configuration' && kind !== 'records'
@@ -651,6 +807,10 @@ export const commitMatchesSelectorDependencies = (
         }
       }
     }
+  }
+
+  if (deps.indexEntries.length > 0) {
+    return true;
   }
 
   if (deps.nodeEntries.length > 0) {

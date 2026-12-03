@@ -304,6 +304,7 @@ const editor = useCreateEditor({
 | Plite | Plate | 说明 |
 | --- | --- | --- |
 | `useEditorSelector(selector, options)` / `useEditorSelector(editor, selector, options)` | 同名重载 | 两个包都接受 `dependsOn` 和 `equalityFn`。上下文模式跟随光标所在根的编辑器。 |
+| `useEditorIndex(index)` / `useEditorIndex(index, key)` | 同名重载 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标和 Salsa 提前截断。 |
 | `useModelEditor()` | `useModelEditor()` | 返回最近 `EditorRoot` 拥有的完整文档 Plate React `Editor`。 |
 | `useEditorFocused`、`useEditorComposing`、`useEditorReadOnly` | 同名 | 调用方式相同。Plate 读取当前选中的编辑区域。 |
 | `useStateFieldValue(field, options)`、`useSetStateField(field)` | 同名 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标。 |

@@ -163,6 +163,7 @@ const builtInTransactionMembers: Record<
   effects: true,
   fragment: true,
   getField: true,
+  index: true,
   key: true,
   lastCommit: true,
   marks: true,

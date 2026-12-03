@@ -31,6 +31,19 @@ const headingItemVariants = cva(
   }
 );
 
+const sameHeadingList = (
+  previous: ReadonlyArray<{ key: string; level: number; title: string }>,
+  next: ReadonlyArray<{ key: string; level: number; title: string }>
+) =>
+  previous === next ||
+  (previous.length === next.length &&
+    previous.every(
+      (item, index) =>
+        item.key === next[index]?.key &&
+        item.level === next[index]?.level &&
+        item.title === next[index]?.title
+    ));
+
 const indentLevels = [1, 2, 3, 4, 5, 6] as const;
 
 export function TocElement({
@@ -47,20 +60,7 @@ export function TocElement({
   const selected = useElementSelected({ mode: 'text' });
   const headingList = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
-    {
-      equalityFn: (previous, next) =>
-        previous.length === next.length &&
-        previous.every((heading, index) => {
-          const nextHeading = next[index];
-
-          return (
-            heading.key === nextHeading?.key &&
-            heading.level === nextHeading.level &&
-            heading.title === nextHeading.title
-          );
-        }),
-      dependsOn: 'document',
-    }
+    { dependsOn: 'document', equalityFn: sameHeadingList }
   );
 
   const minLevel =

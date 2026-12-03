@@ -223,6 +223,10 @@ export const createEditorReadApi = <
     children: (...args) => read((state) => state.children(...args)),
     fragment: createCallableGroup('fragment'),
     getField: (...args) => read((state) => state.getField(...args)),
+    index: ((...args: unknown[]) =>
+      read((state) =>
+        (state.index as (...inner: unknown[]) => unknown)(...args)
+      )) as RuntimeReadMethods['index'],
     lastCommit: (...args) => read((state) => state.lastCommit(...args)),
     marks: createCallableGroup('marks'),
     nodes: createGroup('nodes'),

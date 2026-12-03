@@ -89,6 +89,7 @@ import type {
   TextUnit,
   TextUnitAdjustment,
 } from '../types/types';
+import type { EditorIndexReader } from './index-engine';
 import type { EditorJsonValue } from './json';
 import type { NodeMatch, NodeTypeSelector } from './node';
 import type {
@@ -2043,6 +2044,8 @@ export type EditorCoreStateView<
   children: () => ReadValue<V>;
   fragment: EditorStateFragmentApi<V>;
   getField: <TValue>(field: EditorStateField<TValue>) => TValue;
+  /** Read a demand-driven incremental reactive index defined with `defineIndex`. */
+  index: EditorIndexReader;
   lastCommit: () => EditorCommit<V> | null;
   /** Return the stable runtime key for a live node or location. */
   key: EditorKeyApi;

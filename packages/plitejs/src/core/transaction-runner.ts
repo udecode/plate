@@ -6213,6 +6213,13 @@ export const runEditorTransaction = <R>(
                 });
               });
             }
+            if (store.indexRuntime) {
+              recordSynchronousStep(() => {
+                withoutUpdateTagContext(editor, () => {
+                  store.indexRuntime?.onCommit(change);
+                });
+              });
+            }
 
             store.commits.publishingCommits += 1;
             try {

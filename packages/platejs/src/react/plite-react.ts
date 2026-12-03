@@ -59,6 +59,7 @@ export {
   useEditorComposing,
   useEditorEditableElement,
   useEditorFocused,
+  useEditorIndex,
   EditorReadOnlyProvider,
   useEditorReadOnly,
   useEditorRootAreas,

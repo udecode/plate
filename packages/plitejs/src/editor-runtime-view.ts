@@ -1262,6 +1262,7 @@ const withViewReadState = <V extends Value>(
           readStateFieldFromDocumentValue(editor, field, viewDocument)
         )
       : 'passthrough',
+    index: 'root-read',
     key: 'root-read',
     lastCommit: createLastCommitPolicy<V>(editor, viewState),
     marks: createMarksReadCall<V>(editor, viewState),
@@ -1567,6 +1568,7 @@ const withViewTransaction = <V extends Value>(
     },
     fragment: 'root-read',
     getField: 'passthrough',
+    index: 'root-read',
     key: 'root-read',
     lastCommit: createLastCommitPolicy<V>(editor, viewState),
     marks: {
@@ -3110,6 +3112,17 @@ export const buildPluginRootTransaction = (
   );
 };
 
+const runInEditorViewReadFrame = <T>(editor: Editor, fn: () => T): T => {
+  const runtime = viewRuntimeOf(editor);
+  const viewState = runtime ? VIEW_STATES.get(runtime) : undefined;
+
+  if (viewState) {
+    return runViewReadStep(getEditorRuntimeOwner(editor), viewState, fn);
+  }
+
+  return editor.read(fn);
+};
+
 let transactionViewRuntimeHostRegistered = false;
 
 /** @internal */
@@ -3120,5 +3133,6 @@ export const ensureTransactionViewRuntimeHostRegistered = (): void => {
   registerTransactionViewRuntimeHost({
     createEditorViewRuntime,
     getViewPresentation,
+    runInEditorViewReadFrame,
   });
 };

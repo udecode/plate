@@ -58,6 +58,7 @@
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/native-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
     "check:editing-ranges-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/editing-ranges-invariants.ts",
+    "check:index-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/index-invariants.ts",
     "check:sync-simulation": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/sync-simulation.ts",
     "check:core": "node tooling/scripts/check-core.mjs",
     "check:plate-feature": "node tooling/scripts/check-plate-feature.mjs",

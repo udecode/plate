@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   BaseCodeBlockPlugin,
+  defineIndex,
   definePlugin,
   type Editor,
   type Value,
@@ -13,6 +14,7 @@ import {
   type EditableSiblingProps,
   toReactPlugin,
   useEditor,
+  useEditorIndex,
   useEditorSelector,
   usePluginStore,
 } from 'platejs/react';
@@ -417,21 +419,24 @@ export function createGuardrailLintRules(
   });
 }
 
-function readSatisfiedDisclosuresForEditor(
-  editor: Editor,
-  compiled: CompiledGuardrailRulepack
-): Set<string> {
-  if (compiled.documentDisclosureRuleIds.length === 0) return new Set();
-  const report = evaluateGuardrailDocument(compiled, editor.read.value(), {
-    scanRecords: false,
-  });
-  return new Set(report.satisfiedDocumentDisclosures);
-}
+const EMPTY_DISCLOSURES: ReadonlySet<string> = new Set();
 
-type EditorDisclosureCacheEntry = Readonly<{
-  disclosures: ReadonlySet<string>;
-  signature: string;
-}>;
+const sameStringSet = (
+  previous: ReadonlySet<string>,
+  next: ReadonlySet<string>
+): boolean => {
+  if (previous === next) return true;
+  if (previous.size !== next.size) return false;
+  for (const item of previous) {
+    if (!next.has(item)) return false;
+  }
+
+  return true;
+};
+
+const guardrailsDocValueIndex = defineIndex('guardrails.docValue', {
+  compute: (ctx) => ctx.value(),
+});
 
 /**
  * Create a copied Plate plugin kit wiring `BaseLintPlugin` with live guardrail
@@ -443,10 +448,36 @@ export function createGuardrailsKit(
   pack: CompiledGuardrailRulepack | GuardrailRulepack
 ) {
   const compiled = ensureCompiled(pack);
-  const disclosureCache = new WeakMap<Editor, EditorDisclosureCacheEntry>();
+  let activeCompiledPack = compiled;
+  let activePackVersion = 0;
+
+  const satisfiedDisclosuresIndex = defineIndex(
+    'guardrails.satisfiedDisclosures',
+    {
+      compute: (ctx, _packVersion: number): ReadonlySet<string> => {
+        if (activeCompiledPack.documentDisclosureRuleIds.length === 0) {
+          return EMPTY_DISCLOSURES;
+        }
+
+        const report = evaluateGuardrailDocument(
+          activeCompiledPack,
+          ctx.value(),
+          {
+            scanRecords: false,
+          }
+        );
+
+        return new Set(report.satisfiedDocumentDisclosures);
+      },
+      equals: sameStringSet,
+      keyed: true,
+      maxEntries: 2,
+    }
+  );
 
   const disclosureSyncPlugin = definePlugin('guardrailsDisclosureSync', {
     initialState: {
+      lastDisclosures: null as ReadonlySet<string> | null,
       rulepack: compiled,
     },
   }).extend(({ editor, store }) => ({
@@ -455,19 +486,21 @@ export function createGuardrailsKit(
         nextPack: CompiledGuardrailRulepack | GuardrailRulepack
       ) => {
         const nextCompiled = ensureCompiled(nextPack);
-        const nextDisclosures = readSatisfiedDisclosuresForEditor(
-          editor,
-          nextCompiled
+
+        activeCompiledPack = nextCompiled;
+        activePackVersion += 1;
+        const nextDisclosures = editor.read.index(
+          satisfiedDisclosuresIndex,
+          activePackVersion
         );
-        disclosureCache.set(editor, {
-          disclosures: nextDisclosures,
-          signature: [...nextDisclosures].sort().join(','),
+        store.set({
+          lastDisclosures: nextDisclosures,
+          rulepack: nextCompiled,
         });
-        store.set({ rulepack: nextCompiled });
         editor.plugin(BaseLintPlugin).api.run(
           createGuardrailLintRules(nextCompiled, {
             getSatisfiedDocumentDisclosures: (currentEditor) =>
-              getOrInitDisclosures(currentEditor),
+              readActiveDisclosures(currentEditor),
           })
         );
       },
@@ -478,34 +511,36 @@ export function createGuardrailsKit(
         const activePack = store.get('rulepack');
         if (activePack.documentDisclosureRuleIds.length === 0) return;
 
-        const nextSet = readSatisfiedDisclosuresForEditor(editor, activePack);
-        const nextSignature = [...nextSet].sort().join(',');
-        const prev = disclosureCache.get(editor);
-        if (!prev || nextSignature !== prev.signature) {
-          disclosureCache.set(editor, {
-            disclosures: nextSet,
-            signature: nextSignature,
-          });
+        const nextDisclosures = editor.read.index(
+          satisfiedDisclosuresIndex,
+          activePackVersion
+        );
+        if (nextDisclosures !== store.get('lastDisclosures')) {
+          store.set({ lastDisclosures: nextDisclosures });
           editor.plugin(BaseLintPlugin).api.run();
         }
       },
     },
   }));
 
-  const getOrInitDisclosures = (currentEditor: Editor): ReadonlySet<string> => {
-    const cached = disclosureCache.get(currentEditor);
-    if (cached) return cached.disclosures;
+  const readActiveDisclosures = (
+    currentEditor: Editor
+  ): ReadonlySet<string> => {
     const sync = currentEditor.plugin(disclosureSyncPlugin);
-    const activePack = sync.installed ? sync.store.get('rulepack') : compiled;
-    const initialSet = readSatisfiedDisclosuresForEditor(
-      currentEditor,
-      activePack
+
+    if (sync.installed) {
+      const syncedPack = sync.store.get('rulepack');
+
+      if (syncedPack !== activeCompiledPack) {
+        activeCompiledPack = syncedPack;
+        activePackVersion += 1;
+      }
+    }
+
+    return currentEditor.read.index(
+      satisfiedDisclosuresIndex,
+      activePackVersion
     );
-    disclosureCache.set(currentEditor, {
-      disclosures: initialSet,
-      signature: [...initialSet].sort().join(','),
-    });
-    return initialSet;
   };
 
   const GuardrailsPopover = (props: EditableSiblingProps) => {
@@ -520,7 +555,7 @@ export function createGuardrailsKit(
 
   const initialRules = createGuardrailLintRules(compiled, {
     getSatisfiedDocumentDisclosures: (currentEditor) =>
-      getOrInitDisclosures(currentEditor),
+      readActiveDisclosures(currentEditor),
   });
 
   return [
@@ -903,9 +938,7 @@ export function GuardrailsPanel({
     [compiled]
   );
 
-  const docValue = useEditorSelector((current) => current.read.value(), {
-    equalityFn: Object.is,
-  });
+  const docValue = useEditorIndex(guardrailsDocValueIndex);
 
   const report = React.useMemo(
     () => evaluateDocumentValueGuardrails(docValue, compiled, editor),

@@ -6,6 +6,7 @@ import type {
   NodeKey,
 } from '../interfaces/editor';
 import { hasCommitNodeKeyAny } from './commit';
+import { pinIndexTarget, verifyIndexChangeToken } from './index-engine';
 import {
   type EditorViewStateFacts,
   readEditorViewStateFacts,
@@ -25,8 +26,16 @@ import { countCoreWork } from './work';
 
 type EqualityFn<T> = (a: T, b: T) => boolean;
 
+type IndexToken = Readonly<{
+  changedAt: number;
+  errorToken: number;
+  scopeKey: string;
+}>;
+
 type CommitSubscriptionEntry = {
   deps: NormalizedSelectorDependencies;
+  indexPins: Array<() => void>;
+  indexTokens: IndexToken[];
   notify: (commit: EditorCommit<any>) => void;
 };
 
@@ -37,6 +46,8 @@ type EditorSelectorCommitDispatcher = {
   allCommitEntries: Set<CommitSubscriptionEntry>;
   changeKindBuckets: KeyedBucket<EditorCommitChangeKind>;
   decorationBuckets: KeyedBucket<NodeKey>;
+  dirtyIndexEntries: Set<CommitSubscriptionEntry>;
+  indexEntries: Set<CommitSubscriptionEntry>;
   lastDispatchedVersion: number | undefined;
   nodeBuckets: KeyedBucket<NodeKey>;
   pathBuckets: KeyedBucket<NodeKey>;
@@ -53,6 +64,7 @@ type EditorSelectorCommitDispatcher = {
 type CommitSubscriptionHandle = {
   editor: AnyEditor;
   getLastDispatchedVersion: () => number | undefined;
+  repinIndexes: () => void;
   unsubscribe: () => void;
   updateDeps: (nextDeps: NormalizedSelectorDependencies) => void;
 };
@@ -89,6 +101,7 @@ const removeFromBucket = <K>(
 };
 
 const registerCommitEntry = (
+  editor: AnyEditor,
   dispatcher: EditorSelectorCommitDispatcher,
   entry: CommitSubscriptionEntry
 ) => {
@@ -98,6 +111,18 @@ const registerCommitEntry = (
   if (deps.allCommits) {
     dispatcher.allCommitEntries.add(entry);
     return;
+  }
+
+  if (deps.indexEntries.length > 0) {
+    dispatcher.indexEntries.add(entry);
+    entry.indexTokens = deps.indexEntries.map((dep) =>
+      verifyIndexChangeToken(editor, dep.index, dep.key)
+    );
+    entry.indexPins = deps.indexEntries.map((dep) =>
+      pinIndexTarget(editor, dep.index, dep.key, () => {
+        dispatcher.dirtyIndexEntries.add(entry);
+      })
+    );
   }
 
   for (const kind of deps.changeKinds) {
@@ -160,6 +185,14 @@ const unregisterCommitEntry = (
   entry: CommitSubscriptionEntry
 ) => {
   const { deps } = entry;
+
+  if (entry.indexPins.length > 0) {
+    for (const unpin of entry.indexPins) unpin();
+    entry.indexPins = [];
+    entry.indexTokens = [];
+    dispatcher.indexEntries.delete(entry);
+    dispatcher.dirtyIndexEntries.delete(entry);
+  }
 
   if (!selectorDependenciesWantCommits(deps)) return;
   if (deps.allCommits) {
@@ -238,6 +271,8 @@ const getOrCreateDispatcher = (
     allCommitEntries: new Set(),
     changeKindBuckets: new Map(),
     decorationBuckets: new Map(),
+    dirtyIndexEntries: new Set(),
+    indexEntries: new Set(),
     lastDispatchedVersion: editor.read.lastCommit()?.version,
     nodeBuckets: new Map(),
     pathBuckets: new Map(),
@@ -275,6 +310,48 @@ const getOrCreateDispatcher = (
 
     if (created.allCommitEntries.size > 0) {
       fireSet(created.allCommitEntries);
+    }
+
+    if (created.dirtyIndexEntries.size > 0) {
+      const pending = [...created.dirtyIndexEntries];
+
+      created.dirtyIndexEntries.clear();
+      for (const entry of pending) {
+        if (!created.indexEntries.has(entry)) continue;
+        let indexChanged = false;
+        const { indexEntries } = entry.deps;
+
+        for (let i = 0; i < indexEntries.length; i += 1) {
+          const dep = indexEntries[i];
+          const prev = entry.indexTokens[i];
+
+          try {
+            const next = verifyIndexChangeToken(editor, dep.index, dep.key);
+
+            entry.indexTokens[i] = next;
+            if (
+              !prev ||
+              prev.changedAt !== next.changedAt ||
+              prev.errorToken !== next.errorToken ||
+              prev.scopeKey !== next.scopeKey
+            ) {
+              indexChanged = true;
+            }
+          } catch {
+            // Isolate verification errors per entry so one failing index/bucket
+            // never drops notifications for unrelated subscribers.
+            entry.indexTokens[i] = {
+              changedAt: -1,
+              errorToken: -1,
+              scopeKey: '',
+            };
+            indexChanged = true;
+          }
+        }
+        if (indexChanged) {
+          fire(entry);
+        }
+      }
     }
 
     let hasConfigDirty: boolean | undefined;
@@ -441,15 +518,33 @@ const subscribeEditorSelectorCommit = (
   notify: (commit: EditorCommit<any>) => void
 ): CommitSubscriptionHandle => {
   const dispatcher = getOrCreateDispatcher(editor);
-  const entry: CommitSubscriptionEntry = { deps: initialDeps, notify };
+  const entry: CommitSubscriptionEntry = {
+    deps: initialDeps,
+    indexPins: [],
+    indexTokens: [],
+    notify,
+  };
   let active = true;
 
   dispatcher.activeEntries.add(entry);
-  registerCommitEntry(dispatcher, entry);
+  registerCommitEntry(editor, dispatcher, entry);
 
   return {
     editor,
     getLastDispatchedVersion: () => dispatcher.lastDispatchedVersion,
+    repinIndexes: () => {
+      if (!active || entry.deps.indexEntries.length === 0) return;
+      for (const unpin of entry.indexPins) unpin();
+      dispatcher.dirtyIndexEntries.delete(entry);
+      entry.indexTokens = entry.deps.indexEntries.map((dep) =>
+        verifyIndexChangeToken(editor, dep.index, dep.key)
+      );
+      entry.indexPins = entry.deps.indexEntries.map((dep) =>
+        pinIndexTarget(editor, dep.index, dep.key, () => {
+          dispatcher.dirtyIndexEntries.add(entry);
+        })
+      );
+    },
     unsubscribe: () => {
       if (!active) return;
       active = false;
@@ -467,7 +562,7 @@ const subscribeEditorSelectorCommit = (
       if (!active || sameSelectorDependencies(entry.deps, nextDeps)) return;
       unregisterCommitEntry(dispatcher, entry);
       entry.deps = nextDeps;
-      registerCommitEntry(dispatcher, entry);
+      registerCommitEntry(editor, dispatcher, entry);
     },
   };
 };
@@ -517,6 +612,7 @@ const buildSyncDeps = (
     allCommits: wantsShownPreview,
     allViewKinds,
     changeKinds: wantsCommits && !wantsShownPreview ? ['state'] : [],
+    indexEntries: [],
     nodeEntries: [],
     recordEntries: [],
     stateFieldKeys: [],
@@ -871,6 +967,7 @@ export const createEditorSelectorStore = <T>(
               return;
             }
             if (factsChanged(next)) {
+              activeCommitSub?.repinIndexes();
               revision += 1;
               notifyListener(listener);
             }

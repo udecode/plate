@@ -917,6 +917,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'index-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:index-invariants',
+    light: 'pnpm check:index-invariants --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/index-invariants.ts',
+      'packages/plitejs/src/core/index-definition.ts',
+      'packages/plitejs/src/core/index-engine.ts',
+      'packages/plitejs/src/interfaces/index-engine.ts',
+      'packages/plitejs/src/core/selector-dependencies.ts',
+      'packages/plitejs/src/core/selector-store.ts',
+      'packages/plitejs/src/core/transaction-runner.ts',
+      'packages/plitejs/src/core/owner-store.ts',
+      'packages/plitejs/src/core/state-view.ts',
+      'packages/plitejs/src/core/change/document-change.ts',
+      'packages/plitejs/src/core/commit.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'sync-simulation',
     cores: 4,
     private: true,

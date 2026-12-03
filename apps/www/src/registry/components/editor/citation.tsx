@@ -9,6 +9,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from 'lucide-react';
+import { defineIndex } from 'platejs';
 import { FootnotePlugin } from 'platejs/footnote/react';
 import {
   type EditableSiblingProps,
@@ -16,6 +17,7 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
+  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   useElementSelected,
@@ -60,6 +62,10 @@ import {
   isValidCitationKeys,
   parseBibTeX,
 } from './citations-engine';
+
+const citationDocumentIndex = defineIndex('citation.document', {
+  compute: (ctx) => ctx.value() as CitationDocumentLike,
+});
 
 export const CitationTargetPlugin = toReactPlugin(
   BaseCitationTargetPlugin
@@ -196,9 +202,7 @@ export function CitationWorkspaceProvider({
     [controlledStyle, onStyleChange]
   );
 
-  const doc = useEditorSelector(
-    (current) => current.read.value() as CitationDocumentLike
-  );
+  const doc = useEditorIndex(citationDocumentIndex);
 
   const index = React.useMemo(
     () => indexDocumentCitations(doc, bibliography),

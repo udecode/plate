@@ -2,6 +2,9 @@ import React from 'react';
 
 import {
   createEditorView,
+  type EditorBucketIndex,
+  type EditorIndex,
+  type EditorKeyedIndex,
   type EditorStateField,
   getCarriedRootEditor,
   getStateFieldEqualityFn,
@@ -23,6 +26,7 @@ import {
   useTargetViewState,
 } from '../../internal/plate-context';
 import {
+  type EditorSelectorDependency,
   ReactUpdatePolicy,
   type StateFieldSetter,
   type UseRootEditorOptions,
@@ -173,6 +177,49 @@ export function useEditableRef(): React.RefObject<HTMLElement | null> {
   const target = usePlateTarget();
   const emptyRef = React.useRef<HTMLElement>(null);
   return target?.editableRef ?? emptyRef;
+}
+
+/** Subscribe to one demand-driven `defineIndex` value on the selected Plate editor. */
+export function useEditorIndex<TValue>(index: EditorIndex<TValue>): TValue;
+export function useEditorIndex<TKey extends string | number, TValue>(
+  index: EditorKeyedIndex<TKey, TValue>,
+  key: NoInfer<TKey>
+): TValue;
+export function useEditorIndex<TKey extends string | number>(
+  index: EditorBucketIndex<TKey>,
+  key: NoInfer<TKey>
+): readonly string[];
+export function useEditorIndex(
+  index:
+    | EditorBucketIndex<string | number>
+    | EditorIndex
+    | EditorKeyedIndex<string | number>,
+  key?: string | number
+): unknown {
+  const dependsOn = (
+    index.kind === 'singleton' ? index : { index, key }
+  ) as EditorSelectorDependency;
+
+  return useEditorSelector(
+    (editor) => {
+      if (index.kind === 'singleton') {
+        return editor.read.index(index);
+      }
+      if (key === undefined) {
+        throw new TypeError(
+          `Reading ${index.kind} index "${index.name}" requires a key.`
+        );
+      }
+
+      return index.kind === 'keyed'
+        ? editor.read.index(index, key)
+        : editor.read.index(index, key);
+    },
+    {
+      dependsOn,
+      equalityFn: Object.is,
+    }
+  );
 }
 
 /** Subscribe to one `defineStateField` value on the selected Plate editor. */

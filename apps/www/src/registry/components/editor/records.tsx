@@ -23,6 +23,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
+import { defineIndex } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type EditorElementProps,
@@ -104,51 +105,100 @@ const LedgerTableContext = React.createContext<LedgerEvaluation | null>(null);
 const LEDGER_DATA_TOOLS = { csv: false, sort: false };
 const EMPTY_RECORDS: readonly WorkspaceRecord[] = [];
 
-type DocumentWorkbook = Readonly<{
+type DocumentWorkbookInput = Readonly<{
   authoredMode: 'accepted' | 'original';
-  evaluation: WorkbookEvaluation;
   extraction: DocumentWorkbookExtraction;
   fingerprint: readonly unknown[];
 }>;
 
-// One evaluation per editor, reused while every table node and sheet name is
-// unchanged, so prose edits never recompute ledger tables.
-const DOCUMENT_WORKBOOK_CACHE = new WeakMap<object, DocumentWorkbook>();
+type DocumentWorkbook = Readonly<{
+  authoredMode: 'accepted' | 'original';
+  evaluation: WorkbookEvaluation;
+  extraction: DocumentWorkbookExtraction;
+}>;
 
-function readDocumentWorkbook(
-  editor: object,
-  children: readonly unknown[],
-  authoredMode: 'accepted' | 'original'
-): DocumentWorkbook | null {
-  const extraction = extractDocumentWorkbook(children, {
-    authoredMode,
-  });
-  if (extraction.sheets.length < 2) return null;
-  const fingerprint = extraction.sheets.flatMap((sheet) => [
-    sheet.table,
-    sheet.name,
-    sheet.aliases?.join('\n') ?? '',
-  ]);
-  const cached = DOCUMENT_WORKBOOK_CACHE.get(editor);
-  if (
-    cached?.authoredMode === authoredMode &&
-    cached.fingerprint.length === fingerprint.length &&
-    cached.fingerprint.every((part, idx) => part === fingerprint[idx])
-  ) {
-    return cached;
+const WORKBOOK_BLOCK_TYPES = [
+  'table',
+  'heading',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+] as const;
+
+const documentWorkbookInputIndex = defineIndex(
+  'records.documentWorkbookInput',
+  {
+    compute: (
+      ctx,
+      authoredMode: 'accepted' | 'original'
+    ): DocumentWorkbookInput | null => {
+      const topLevelNodes: unknown[] = [];
+
+      for (const entry of ctx.nodes.byType(WORKBOOK_BLOCK_TYPES, {
+        paths: true,
+      })) {
+        if (entry.path.length === 1) {
+          topLevelNodes.push(entry.node);
+        }
+      }
+
+      const extraction = extractDocumentWorkbook(topLevelNodes, {
+        authoredMode,
+      });
+
+      if (extraction.sheets.length < 2) return null;
+
+      const fingerprint = extraction.sheets.flatMap((sheet) => [
+        sheet.table,
+        sheet.name,
+        sheet.aliases?.join('\n') ?? '',
+      ]);
+
+      return {
+        authoredMode,
+        extraction,
+        fingerprint,
+      };
+    },
+    equals: (previous, next) => {
+      if (previous === next) return true;
+      if (!previous || !next) return false;
+
+      return (
+        previous.authoredMode === next.authoredMode &&
+        previous.fingerprint.length === next.fingerprint.length &&
+        previous.fingerprint.every(
+          (part, index) => part === next.fingerprint[index]
+        )
+      );
+    },
+    keyed: true,
   }
-  const workbook = {
-    authoredMode,
-    evaluation: evaluateWorkbook(
-      { sheets: extraction.sheets },
-      { authoredMode }
-    ),
-    extraction,
-    fingerprint,
-  };
-  DOCUMENT_WORKBOOK_CACHE.set(editor, workbook);
-  return workbook;
-}
+);
+
+const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
+  compute: (
+    ctx,
+    authoredMode: 'accepted' | 'original'
+  ): DocumentWorkbook | null => {
+    const input = ctx.index(documentWorkbookInputIndex, authoredMode);
+
+    if (!input) return null;
+
+    return {
+      authoredMode,
+      evaluation: evaluateWorkbook(
+        { sheets: input.extraction.sheets },
+        { authoredMode }
+      ),
+      extraction: input.extraction,
+    };
+  },
+  keyed: true,
+});
 
 const LEDGER_VIEWS = [
   ['table', 'Table only'],
@@ -237,7 +287,9 @@ function LedgerViewsPanel({
 export function LedgerTableElement(
   props: EditorElementProps<typeof TablePlugin>
 ) {
+  const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const tableKey = editor.key(props.element);
   const authoredView = useEditorSelector(
     (innerEditor) => {
       const authored = innerEditor.plugin(AuthoredPlugin);
@@ -262,11 +314,7 @@ export function LedgerTableElement(
         (id
           ? (ed.read.nodes.byId(id)?.node as LedgerTableNodeLike | undefined)
           : undefined) ?? props.element;
-      const workbook = readDocumentWorkbook(
-        ed,
-        ed.read.children(),
-        authoredMode
-      );
+      const workbook = ed.read.index(documentWorkbookIndex, authoredMode);
       const sheetId = workbook?.extraction.sheetIdByTableNode.get(liveTable);
       const sheetEvaluation = sheetId
         ? workbook?.evaluation.sheets[sheetId]
@@ -286,7 +334,13 @@ export function LedgerTableElement(
       };
     },
     {
-      dependsOn: ['text', 'structure', 'properties', 'authored'],
+      dependsOn: tableKey
+        ? [
+            { index: documentWorkbookIndex, key: authoredMode },
+            { nodeKey: tableKey },
+            'authored',
+          ]
+        : [{ index: documentWorkbookIndex, key: authoredMode }, 'authored'],
       equalityFn: (next, previous) =>
         next.evaluation === previous.evaluation &&
         next.sheetName === previous.sheetName,

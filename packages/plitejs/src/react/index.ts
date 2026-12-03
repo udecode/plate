@@ -80,6 +80,7 @@ export {
   type UseEditorSelectorOptions,
   useEditorSelector,
 } from './hooks/use-editor-selector';
+export { useEditorIndex } from './hooks/use-editor-index';
 export {
   type EditorRootAreas,
   useEditorRootAreas,

@@ -136,6 +136,7 @@ export {
   useEditor,
   useEditorComposing,
   useEditorFocused,
+  useEditorIndex,
   useModelEditor,
   useEditorReadOnly,
   useEditableRef,

@@ -610,6 +610,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-reactive-index-components",
+      "href": "/registry/changelog/2026-12-03-reactive-index-components.json",
+      "status": "draft",
+      "kind": "wiring",
+      "summary": "Subscribe TOC, records, citation, and guardrails components to incremental reactive indexes",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["toc", "records", "citation", "guardrails"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-dataviz",
       "href": "/registry/changelog/2026-12-03-records-dataviz.json",
       "status": "draft",

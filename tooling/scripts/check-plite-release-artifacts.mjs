@@ -1009,6 +1009,7 @@ export const PLATE_FACADE_DIFFS = {
       'useEditorComposing',
       'useEditorFocused',
       'useEditorHistory',
+      'useEditorIndex',
       'useEditorReadOnly',
       'useEditorSelector',
       'useElement',

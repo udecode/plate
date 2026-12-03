@@ -38,6 +38,7 @@ import type {
   Value,
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
+import type { EditorIndexReader } from '../interfaces/index-engine';
 import { type Location, LocationApi, type Span } from '../interfaces/location';
 import {
   type Ancestor,
@@ -125,6 +126,7 @@ import { compareFractionalKeys } from './fractional-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
 import { topologyHolding } from './identity-owner';
+import { readEditorIndex } from './index-engine';
 import { normalizeEditorValue } from './initial-value';
 import { canWrapAtTarget } from './inline-wrap';
 import { initializeListenerState } from './listener-state';
@@ -3182,6 +3184,8 @@ export const getStateView = <
       fragment: fragmentApi,
       getField: <TValue>(field: EditorStateField<TValue>) =>
         getStateFieldValue(editor, field),
+      index: ((handle: unknown, key?: string | number) =>
+        readEditorIndex(editor, handle, key)) as EditorIndexReader,
       key: getStateNodeKey,
       lastCommit: () => getLastCommit(editor) as EditorCommit<V> | null,
       marks: marksApi,
@@ -4219,6 +4223,7 @@ export const toEditorCoreStateView = <V extends Value>(
     children: state.children,
     fragment: state.fragment,
     getField: state.getField,
+    index: state.index,
     key: state.key,
     lastCommit: state.lastCommit,
     marks: state.marks,

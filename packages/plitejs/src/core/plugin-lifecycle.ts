@@ -221,6 +221,8 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
 
       if (ownerStore) {
         ownerStore.commits.observerQueue.length = 0;
+        ownerStore.indexRuntime?.destroy();
+        ownerStore.indexRuntime = undefined;
       }
     }
   } finally {

@@ -6,6 +6,7 @@ import {
   PathApi,
   PointApi,
   RangeApi,
+  defineIndex,
   definePlugin,
   editorReads,
   property,
@@ -25,8 +26,6 @@ import {
   MAIN_ROOT_KEY,
   findEndMatterLandingIndex,
   getUpdateStartValue,
-  getValueRecords,
-  readAuthoredViewKey,
   readDocumentRootChildren,
   withStoredAuthoredRead,
 } from '../../../facade';
@@ -63,10 +62,6 @@ const unfilteredIndexes = new WeakMap<
   readonly Descendant[],
   Map<string, FootnoteIndex>
 >();
-const contentIndexes = new WeakMap<
-  readonly Descendant[],
-  WeakMap<object, Map<string, FootnoteIndex>>
->();
 
 const encodeRef = (ref: string) => {
   let encoded = '';
@@ -89,49 +84,11 @@ const encodeRef = (ref: string) => {
   return encoded;
 };
 
-const buildFootnoteIndex = (
-  children: readonly Descendant[],
-  referenceType: string | undefined,
+const finalizeFootnoteIndex = (
+  index: FootnoteIndex,
   definitionType: string | undefined,
-  root: string,
-  isContent?: (node: Element) => boolean
+  root: string
 ): FootnoteIndex => {
-  const index: FootnoteIndex = {
-    anchors: new Map(),
-    definitions: [],
-    definitionsByRef: new Map(),
-    footnotes: [],
-    referencesByRef: new Map(),
-  };
-  const walk = (nodes: readonly Descendant[], parent: Path) => {
-    nodes.forEach((node, offset) => {
-      if (!ElementApi.isElement(node)) return;
-      const path = [...parent, offset];
-
-      if (
-        (node.type === referenceType || node.type === definitionType) &&
-        (!isContent || isContent(node))
-      ) {
-        const footnote = node as FootnoteNode;
-        const entry: NodeEntry<FootnoteNode> = [footnote, path];
-        const isDefinition = node.type === definitionType;
-
-        index.footnotes.push(entry);
-        if (isDefinition) index.definitions.push(entry);
-        if (footnote.ref) {
-          const byRef = isDefinition
-            ? index.definitionsByRef
-            : index.referencesByRef;
-          const entries = byRef.get(footnote.ref) ?? [];
-          entries.push(entry);
-          byRef.set(footnote.ref, entries);
-        }
-      }
-      walk(node.children, path);
-    });
-  };
-  walk(children, []);
-
   const encodedRoot = root === MAIN_ROOT_KEY ? undefined : encodeRef(root);
   const definitionCounts = new Map<string, number>();
   const referenceCounts = new Map<string, number>();
@@ -165,6 +122,93 @@ const buildFootnoteIndex = (
   return index;
 };
 
+const buildFootnoteIndex = (
+  children: readonly Descendant[],
+  referenceType: string | undefined,
+  definitionType: string | undefined,
+  root: string
+): FootnoteIndex => {
+  const index: FootnoteIndex = {
+    anchors: new Map(),
+    definitions: [],
+    definitionsByRef: new Map(),
+    footnotes: [],
+    referencesByRef: new Map(),
+  };
+  const walk = (nodes: readonly Descendant[], parent: Path) => {
+    nodes.forEach((node, offset) => {
+      if (!ElementApi.isElement(node)) return;
+      const path = [...parent, offset];
+
+      if (node.type === referenceType || node.type === definitionType) {
+        const footnote = node as FootnoteNode;
+        const entry: NodeEntry<FootnoteNode> = [footnote, path];
+        const isDefinition = node.type === definitionType;
+
+        index.footnotes.push(entry);
+        if (isDefinition) index.definitions.push(entry);
+        if (footnote.ref) {
+          const byRef = isDefinition
+            ? index.definitionsByRef
+            : index.referencesByRef;
+          const entries = byRef.get(footnote.ref) ?? [];
+          entries.push(entry);
+          byRef.set(footnote.ref, entries);
+        }
+      }
+      walk(node.children, path);
+    });
+  };
+  walk(children, []);
+
+  return finalizeFootnoteIndex(index, definitionType, root);
+};
+
+const footnoteContentIndex = defineIndex('footnote.content', {
+  compute: (ctx): FootnoteIndex => {
+    const referenceType = ctx.schema.elementType(PLUGINS.footnote);
+    const definitionType = ctx.schema.elementType(PLUGINS.footnoteDefinition);
+    const index: FootnoteIndex = {
+      anchors: new Map(),
+      definitions: [],
+      definitionsByRef: new Map(),
+      footnotes: [],
+      referencesByRef: new Map(),
+    };
+    const types: string[] = [];
+
+    if (referenceType) types.push(referenceType);
+    if (definitionType && definitionType !== referenceType) {
+      types.push(definitionType);
+    }
+    if (types.length === 0) return index;
+
+    for (const nodeEntry of ctx.nodes.byType(types, { paths: true })) {
+      if (!ctx.nodes.isContent(nodeEntry.node)) continue;
+      const footnote = nodeEntry.node as FootnoteNode;
+      const entry: NodeEntry<FootnoteNode> = [footnote, nodeEntry.path];
+      const isDefinition = footnote.type === definitionType;
+
+      index.footnotes.push(entry);
+      if (isDefinition) index.definitions.push(entry);
+      if (footnote.ref) {
+        const byRef = isDefinition
+          ? index.definitionsByRef
+          : index.referencesByRef;
+        const entries = byRef.get(footnote.ref) ?? [];
+        entries.push(entry);
+        byRef.set(footnote.ref, entries);
+      }
+    }
+
+    return finalizeFootnoteIndex(
+      index,
+      definitionType,
+      ctx.root ?? MAIN_ROOT_KEY
+    );
+  },
+});
+
 const getFootnoteIndex = (
   children: readonly Descendant[],
   referenceType: string | undefined,
@@ -189,46 +233,6 @@ const getFootnoteIndex = (
     referenceType,
     definitionType,
     root
-  );
-  byKey.set(key, index);
-
-  return index;
-};
-
-const getContentFootnoteIndex = (
-  children: readonly Descendant[],
-  records: object,
-  authoredKey: string | undefined,
-  referenceType: string | undefined,
-  definitionType: string | undefined,
-  root: string,
-  isContent: (node: Element) => boolean
-): FootnoteIndex => {
-  let byRecords = contentIndexes.get(children);
-  if (!byRecords) {
-    byRecords = new WeakMap();
-    contentIndexes.set(children, byRecords);
-  }
-  let byKey = byRecords.get(records);
-  if (!byKey) {
-    byKey = new Map();
-    byRecords.set(records, byKey);
-  }
-  const key = JSON.stringify([
-    authoredKey ?? null,
-    root,
-    referenceType ?? null,
-    definitionType ?? null,
-  ]);
-  const cached = byKey.get(key);
-  if (cached) return cached;
-
-  const index = buildFootnoteIndex(
-    children,
-    referenceType,
-    definitionType,
-    root,
-    isContent
   );
   byKey.set(key, index);
 
@@ -800,16 +804,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
       const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin).schema
         .type;
       const referenceType = schema.type;
-      const getRegistry = () =>
-        getContentFootnoteIndex(
-          state.children(),
-          getValueRecords(state.value()),
-          readAuthoredViewKey(editor),
-          referenceType,
-          definitionType,
-          state.view.root() ?? MAIN_ROOT_KEY,
-          state.nodes.isContent
-        );
+      const getRegistry = () => state.index(footnoteContentIndex);
       const getUnfilteredRegistries = () => {
         const root = state.view.root() ?? MAIN_ROOT_KEY;
         const currentChildren = state.children();

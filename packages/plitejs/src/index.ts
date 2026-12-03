@@ -81,6 +81,22 @@ export {
 } from './core/public-state';
 export { defineStateField } from './core/state-field';
 export { defineRecordSet } from './core/record-schema';
+export { defineIndex, EditorIndexCycleError } from './core/index-definition';
+export type {
+  BucketIndexSpec,
+  EditorBucketIndex,
+  EditorIndex,
+  EditorIndexReader,
+  EditorKeyedIndex,
+  IndexElementEntry,
+  IndexElementPathEntry,
+  IndexReadContext,
+  IndexReadNodesApi,
+  IndexReadRecordsApi,
+  IndexSchemaView,
+  KeyedIndexSpec,
+  SingletonIndexSpec,
+} from './interfaces/index-engine';
 export {
   compareFractionalKeys,
   fractionalKeyBetween,

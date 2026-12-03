@@ -318,6 +318,7 @@ them. Every other value keeps its binding, as
 | Plite | Plate | Notes |
 | --- | --- | --- |
 | `useEditorSelector(selector, options)` / `useEditorSelector(editor, selector, options)` | The same overloads | Both packages take `dependsOn` and `equalityFn`. Context mode follows the editor of the root that holds the caret. |
+| `useEditorIndex(index)` / `useEditorIndex(index, key)` | The same overloads | Rebound to Plate's `useEditor()`, including passive `EditorProvider` targets, with Salsa early cutoff. |
 | `useModelEditor()` | `useModelEditor()` | Returns Plate's React `Editor` for the complete document owned by the nearest `EditorRoot`. |
 | `useEditorFocused`, `useEditorComposing`, `useEditorReadOnly` | The same names | The calls are the same. Plate reads the selected editing area. |
 | `useStateFieldValue(field, options)`, `useSetStateField(field)` | The same names | Rebound to Plate's `useEditor()`, including passive `EditorProvider` targets. |

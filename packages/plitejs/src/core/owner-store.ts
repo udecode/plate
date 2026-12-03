@@ -449,6 +449,11 @@ export interface CommitCoordinator {
   publishingCommits: number;
 }
 
+export type EditorIndexRuntimeHooks = {
+  destroy: () => void;
+  onCommit: (commit: EditorCommit) => void;
+};
+
 export interface EditorOwnerStore {
   activeCaretRootWatch: ActiveCaretRootWatch | undefined;
   admissionChecks: Set<EditorAdmissionCheck> | undefined;
@@ -470,6 +475,7 @@ export interface EditorOwnerStore {
   hasUnloadedRecords: boolean;
   historyRuntime: EditorHistoryRuntime | undefined;
   hydratedStateFields: Set<string>;
+  indexRuntime: EditorIndexRuntimeHooks | undefined;
   lastCommit: EditorCommit | null;
   lastFrameIndexes: Map<string, FrameIndexEntry> | undefined;
   lastTargetRoot: string | undefined;
@@ -546,6 +552,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   hasUnloadedRecords: false,
   historyRuntime: undefined,
   hydratedStateFields: new Set(),
+  indexRuntime: undefined,
   lastCommit: null,
   lastFrameIndexes: undefined,
   lastTargetRoot: undefined,
@@ -1227,4 +1234,5 @@ export type TransactionViewRuntimeHost = Readonly<{
     presentation?: ViewPresentation
   ) => Editor<V, TPlugins>;
   getViewPresentation: (editor: Editor) => ViewPresentation;
+  runInEditorViewReadFrame: <T>(editor: Editor, fn: () => T) => T;
 }>;

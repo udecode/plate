@@ -7,6 +7,7 @@ export * from 'plitejs';
 export {
   ContentSlice,
   DocumentChange,
+  EditorIndexCycleError,
   EditorSchemaValidationError,
   ElementApi,
   LocationApi,
@@ -27,6 +28,7 @@ export {
   defineCommand,
   defineEditorSchema,
   defineEffect,
+  defineIndex,
   definePluginCompartment,
   definePluginPoint,
   defineRecordSet,
