@@ -124,6 +124,26 @@ identity stay together.
 />
 ```
 
+To extract plain text inside `onValueChange`, pass the live `editor` to
+`serializePlainText` and read `.data`:
+
+```tsx title="components/editor.tsx"
+import { EditorRoot, serializePlainText } from 'platejs/react';
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    onPlainTextChange(serializePlainText(editor).data);
+  }}
+/>
+```
+
+Import `serializePlainText` from `platejs` or `platejs/react`. It returns
+`{ data, diagnostics }`, not a bare string. Use `serializePlainText(editor).data`
+for a live editor, or `serializePlainText(document, { plugins }).data` for a
+detached document outside a mounted editor. Do not pass `value` alone. See
+[Import & Export](/docs/serializing#serialize-plain-text).
+
 ### Replace or reset content
 
 Use a transaction group for external changes. `tx.value.replace(...)` replaces

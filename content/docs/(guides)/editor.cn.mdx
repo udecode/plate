@@ -54,6 +54,30 @@ const editor = createEditor({
 
 自定义 element 与 mark 转换参见 [HTML mapping](/docs/html#define-html-mappings)。
 
+### 监听值变化
+
+在 `<EditorRoot>` 上挂载 `onValueChange` 以监听改变文档值的提交。在
+`onValueChange` 中读取纯文本时，传入实时 `editor` 给 `serializePlainText` 并读取
+`.data`：
+
+```tsx
+import { EditorRoot, serializePlainText } from "platejs/react";
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    onPlainTextChange(serializePlainText(editor).data);
+  }}
+/>
+```
+
+`serializePlainText` 从 `platejs` 和 `platejs/react` 导出，返回
+`{ data, diagnostics }` 而非纯字符串。实时编辑器使用
+`serializePlainText(editor).data`，离线文档使用
+`serializePlainText(document, { plugins }).data`。不要只传 `value`。参阅
+[受控编辑器值](/docs/controlled) 与
+[序列化](/docs/serializing#serialize-plain-text)。
+
 ### Schema 身份
 
 Plate 根据已安装插件编译文档 schema。普通编辑器省略 `schema` 即可。

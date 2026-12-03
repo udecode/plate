@@ -12,6 +12,7 @@ Use a format parser or serializer when content crosses an application boundary.
 | --- | --- |
 | Persist the complete editor document, pending proposals included | `editor.read.value()` |
 | Export a clean accepted or proposed document | `projectAuthoredDocument` from `platejs/authored` |
+| Extract plain text | `serializePlainText` from `platejs` or `platejs/react` |
 | Convert semantic HTML | `platejs/html`; Node parsing uses `platejs/html/server` |
 | Convert Markdown | `platejs/markdown` |
 | Import or export Word | `platejs/docx/import` and `platejs/docx/export` |
@@ -57,11 +58,45 @@ changes needs no projection.
 
 ## Serialize plain text
 
+Import `serializePlainText` from `platejs` or `platejs/react`. It returns
+`{ data, diagnostics }`, where `data` is the serialized string and `diagnostics`
+holds any projection or structural warnings.
+
+Pass a live `editor` to serialize the current editor state, such as inside
+`<EditorRoot onValueChange>`:
+
+```tsx
+import { EditorRoot, serializePlainText } from 'platejs/react';
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    setPlainText(serializePlainText(editor).data);
+  }}
+/>
+```
+
+Pass `projection: 'accepted'` or `'proposed'` when the document has pending
+authored changes. Outside a mounted editor, pass a detached
+`EditorDocumentValue` with `plugins`, plus optional `schema` and `projection`:
+
 ```ts
 import { serializePlainText } from 'platejs';
 
-const result = serializePlainText(editor, { projection: 'accepted' });
+const fromEditor = serializePlainText(editor, { projection: 'accepted' });
+const fromDocument = serializePlainText(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+console.info(fromEditor.data, fromEditor.diagnostics);
+console.info(fromDocument.data, fromDocument.diagnostics);
 ```
+
+Do not pass `value` alone to `serializePlainText`. Live calls use
+`serializePlainText(editor).data`, and detached calls require
+`serializePlainText(document, { plugins }).data`. Passing `plugins` or `schema`
+with a live `editor` throws a `TypeError`.
 
 Feature plugins contribute structural `plainText` mappings through
 `formats`/`defineFormats`. Plain text is one-way output; it does not become a

@@ -12,6 +12,7 @@ description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOC
 | --- | --- |
 | 持久化完整 editor document，包括待处理 proposal | `editor.read.value()` |
 | 导出 clean accepted 或 proposed document | `platejs/authored` 的 `projectAuthoredDocument` |
+| 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
 | 转换 semantic HTML | `platejs/html`；Node parsing 使用 `platejs/html/server` |
 | 转换 Markdown | `platejs/markdown` |
 | 导入或导出 Word | `platejs/docx/import` 与 `platejs/docx/export` |
@@ -55,11 +56,42 @@ document 不需要 projection。
 
 ## 序列化 plain text
 
+`serializePlainText` 从 `platejs` 和 `platejs/react` 导出。它返回
+`{ data, diagnostics }`，其中 `data` 是序列化后的纯文本字符串，`diagnostics`
+保存投影或结构警告。
+
+在 `<EditorRoot onValueChange>` 等场景中，传入实时 `editor` 并读取 `.data`：
+
+```tsx
+import { EditorRoot, serializePlainText } from 'platejs/react';
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    setPlainText(serializePlainText(editor).data);
+  }}
+/>
+```
+
+文档包含待处理 authored change 时，传入 `projection: 'accepted'` 或 `'proposed'`。在未挂载 editor 的离线场景中，传入 `EditorDocumentValue` 和 `plugins`，并按需提供 `schema` 与 `projection`：
+
 ```ts
 import { serializePlainText } from 'platejs';
 
-const result = serializePlainText(editor, { projection: 'accepted' });
+const fromEditor = serializePlainText(editor, { projection: 'accepted' });
+const fromDocument = serializePlainText(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+console.info(fromEditor.data, fromEditor.diagnostics);
+console.info(fromDocument.data, fromDocument.diagnostics);
 ```
+
+不要只向 `serializePlainText` 传入 `value`。实时调用使用
+`serializePlainText(editor).data`，离线调用必须使用
+`serializePlainText(document, { plugins }).data`。对实时 `editor` 传入
+`plugins` 或 `schema` 会抛出 `TypeError`。
 
 Feature plugin 通过 `formats`/`defineFormats` 提供 structural `plainText`
 mapping。Plain text 是单向输出，不是 universal parser 或 persistence format。非

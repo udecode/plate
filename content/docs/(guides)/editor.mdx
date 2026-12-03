@@ -58,6 +58,30 @@ const editor = createEditor({
 See [HTML mappings](/docs/html#define-html-mappings) for custom element and
 mark conversion.
 
+### Observing value changes
+
+Attach `onValueChange` to `<EditorRoot>` to react to commits that change the
+document value. To read plain text inside `onValueChange`, pass the live
+`editor` to `serializePlainText` and read `.data`:
+
+```tsx
+import { EditorRoot, serializePlainText } from "platejs/react";
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    onPlainTextChange(serializePlainText(editor).data);
+  }}
+/>
+```
+
+Import `serializePlainText` from `platejs` or `platejs/react`. It returns
+`{ data, diagnostics }`, not a bare string. Pass a live editor with
+`serializePlainText(editor).data`, or pass a detached document and plugin tuple
+with `serializePlainText(document, { plugins }).data`. Do not pass `value`
+alone. See [Controlled Editor Value](/docs/controlled) and
+[Import & Export](/docs/serializing#serialize-plain-text).
+
 ### Schema identity
 
 Plate compiles the document schema from the installed plugins. Omit `schema`

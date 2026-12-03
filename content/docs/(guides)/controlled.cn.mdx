@@ -18,6 +18,28 @@ Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历�
 | 恢复初始内容。 | `editor.update((tx) => tx.value.replace({ children: initialValue }))`。 |
 | 延迟初始化。 | 省略 `initialValue` 加一次显式 `editor.update(...)`。 |
 
+### 持久化变更
+
+在 `onValueChange` 中提取纯文本时，把实时 `editor` 传给 `serializePlainText`
+并读取 `.data`：
+
+```tsx title="components/editor.tsx"
+import { EditorRoot, serializePlainText } from 'platejs/react';
+
+<EditorRoot
+  editor={editor}
+  onValueChange={({ editor }) => {
+    onPlainTextChange(serializePlainText(editor).data);
+  }}
+/>
+```
+
+`serializePlainText` 从 `platejs` 和 `platejs/react` 导出，返回
+`{ data, diagnostics }` 而非纯字符串。实时编辑器使用
+`serializePlainText(editor).data`，未挂载编辑器的离线文档使用
+`serializePlainText(document, { plugins }).data`。不要只传 `value`。参阅
+[序列化](/docs/serializing#serialize-plain-text)。
+
 ### 延迟初始化
 
 当协作层、多步骤加载器或异步请求拥有启动时机时，省略 `initialValue`。数据准备好后，用一次事务替换内容并设置选择。完整文档替换只对当前输入执行 schema 适配。历史持久化数据必须先通过 `migrateDocument` 转换，再进入替换事务。
