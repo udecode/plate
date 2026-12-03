@@ -1413,6 +1413,54 @@
       "type": "registry:component"
     },
     {
+      "name": "sketch-to-block",
+      "title": "Sketch to Block",
+      "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/board.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "input",
+        "label",
+        "popover",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/sketch-to-block-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/sketch-to-block-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/sketch-to-block.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/sketch-to-block.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/board",
+            "title": "Board"
+          },
+          {
+            "route": "/docs/ink",
+            "title": "Ink"
+          }
+        ],
+        "examples": [
+          "sketch-to-block-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "voice-suggestions",
       "title": "Voice Suggestions",
       "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
@@ -3699,7 +3747,8 @@
         "examples": [
           "board-demo",
           "board-page-demo",
-          "board-fairies-demo"
+          "board-fairies-demo",
+          "sketch-to-block-demo"
         ]
       },
       "type": "registry:component"
@@ -3733,7 +3782,8 @@
           "ink-demo",
           "pengpt-demo",
           "ink-gestures-demo",
-          "blackout-redaction-demo"
+          "blackout-redaction-demo",
+          "sketch-to-block-demo"
         ]
       },
       "type": "registry:component"

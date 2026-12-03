@@ -376,6 +376,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-sketch-to-block-demo",
+      "href": "/registry/changelog/2026-12-03-sketch-to-block-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Sketch-to-Live-Block board lasso demo and CSP-safe interactive block kit",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["sketch-to-block", "sketch-to-block-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-table-ux-craft",
       "href": "/registry/changelog/2026-12-03-table-ux-craft.json",
       "status": "draft",

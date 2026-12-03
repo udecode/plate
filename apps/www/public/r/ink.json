@@ -29,7 +29,8 @@
       "ink-demo",
       "pengpt-demo",
       "ink-gestures-demo",
-      "blackout-redaction-demo"
+      "blackout-redaction-demo",
+      "sketch-to-block-demo"
     ]
   },
   "type": "registry:component"

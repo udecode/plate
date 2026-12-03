@@ -1,5 +1,5 @@
 {
-  "generation": "58fb36146820ce3f3e7246bf39b9bbc738efa4578adb2f7ac3d5114763bec852",
+  "generation": "a775594183a9ebd229bc53d0323e4bc565021a78747ed33a8b4a75ffec7bc84a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1442,6 +1442,55 @@
           "registryDependencies": [
             "@plate/records",
             "@plate/table"
+          ]
+        },
+        {
+          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.",
+          "files": [
+            {
+              "path": "components/editor/sketch-to-block-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/sketch-to-block-engine.ts"
+            },
+            {
+              "path": "components/editor/sketch-to-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sketch-to-block.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              },
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "examples": [
+              "sketch-to-block-demo"
+            ],
+            "label": "New"
+          },
+          "name": "sketch-to-block",
+          "title": "Sketch to Block",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/toolbar",
+            "button",
+            "input",
+            "label",
+            "popover",
+            "switch"
           ]
         },
         {
@@ -3745,7 +3794,8 @@
             "examples": [
               "board-demo",
               "board-page-demo",
-              "board-fairies-demo"
+              "board-fairies-demo",
+              "sketch-to-block-demo"
             ]
           },
           "registryDependencies": [
@@ -3781,7 +3831,8 @@
               "ink-demo",
               "pengpt-demo",
               "ink-gestures-demo",
-              "blackout-redaction-demo"
+              "blackout-redaction-demo",
+              "sketch-to-block-demo"
             ]
           },
           "name": "ink",
@@ -8533,6 +8584,44 @@
             "@plate/editor",
             "@plate/suggestion",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.",
+          "files": [
+            {
+              "path": "examples/sketch-to-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              },
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "sketch-to-block-demo",
+          "title": "Sketch to block",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/sketch-to-block",
             "button"
           ]
         },
@@ -12588,6 +12677,55 @@
           ]
         },
         {
+          "description": "Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.",
+          "files": [
+            {
+              "path": "components/editor/sketch-to-block-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/sketch-to-block-engine.ts"
+            },
+            {
+              "path": "components/editor/sketch-to-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sketch-to-block.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              },
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "examples": [
+              "sketch-to-block-demo"
+            ],
+            "label": "New"
+          },
+          "name": "sketch-to-block",
+          "title": "Sketch to Block",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/toolbar",
+            "button",
+            "input",
+            "label",
+            "popover",
+            "switch"
+          ]
+        },
+        {
           "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
           "files": [
             {
@@ -14886,7 +15024,8 @@
             "examples": [
               "board-demo",
               "board-page-demo",
-              "board-fairies-demo"
+              "board-fairies-demo",
+              "sketch-to-block-demo"
             ]
           },
           "registryDependencies": [
@@ -14922,7 +15061,8 @@
               "ink-demo",
               "pengpt-demo",
               "ink-gestures-demo",
-              "blackout-redaction-demo"
+              "blackout-redaction-demo",
+              "sketch-to-block-demo"
             ]
           },
           "name": "ink",
@@ -19674,6 +19814,44 @@
             "@plate/editor",
             "@plate/suggestion",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.",
+          "files": [
+            {
+              "path": "examples/sketch-to-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              },
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "sketch-to-block-demo",
+          "title": "Sketch to block",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/sketch-to-block",
             "button"
           ]
         },

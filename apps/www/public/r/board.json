@@ -52,7 +52,8 @@
     "examples": [
       "board-demo",
       "board-page-demo",
-      "board-fairies-demo"
+      "board-fairies-demo",
+      "sketch-to-block-demo"
     ]
   },
   "type": "registry:component"

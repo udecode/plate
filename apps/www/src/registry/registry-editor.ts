@@ -714,6 +714,31 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive pricing table or status tracker right below the board.',
+    files: [
+      {
+        path: 'components/editor/sketch-to-block-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/sketch-to-block.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/board', title: 'Board' },
+        { route: '/docs/ink', title: 'Ink' },
+      ],
+      examples: ['sketch-to-block-demo'],
+      label: 'New',
+    },
+    name: 'sketch-to-block',
+    title: 'Sketch to Block',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
     files: [
       {

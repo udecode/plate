@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-sketch-to-block-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-sketch-to-block-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Sketch-to-Live-Block board lasso demo and CSP-safe interactive block kit",
+  "targets": [
+    {
+      "name": "sketch-to-block",
+      "files": [
+        "apps/www/src/registry/components/editor/sketch-to-block-engine.ts",
+        "apps/www/src/registry/components/editor/sketch-to-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sketch-to-block-demo",
+      "files": ["apps/www/src/registry/examples/sketch-to-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-sketch-to-block-live-board-lasso-demo-48f62000",
+      "kind": "new",
+      "summary": "Add `SketchToBlockKit`, `SketchToBlockProvider`, and `SketchByokPopover` to circle sketched shapes on a Plate board with an ink lasso, or press Make Real, and compile them into a schema-validated `sketchBlock` below the board: a pricing table with a billing toggle, plan selection, and a seats stepper, or a status tracker with filters and status pills, each change stored as one undoable document edit",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["sketch-to-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-sketch-to-block-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-sketch-to-block-demo-2",
+      "kind": "wiring",
+      "summary": "Add a Sketch to Block demo with pricing and tracker sketch presets, an optional bring-your-own-model compiler, and Markdown and plain-text export of the generated block",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["sketch-to-block-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-sketch-to-block-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

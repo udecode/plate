@@ -398,7 +398,12 @@ export const registryFeatures: Registry['items'] = [
     title: 'Board',
     meta: {
       docs: [{ route: '/docs/board' }],
-      examples: ['board-demo', 'board-page-demo', 'board-fairies-demo'],
+      examples: [
+        'board-demo',
+        'board-page-demo',
+        'board-fairies-demo',
+        'sketch-to-block-demo',
+      ],
     },
   },
   {
@@ -417,6 +422,7 @@ export const registryFeatures: Registry['items'] = [
         'pengpt-demo',
         'ink-gestures-demo',
         'blackout-redaction-demo',
+        'sketch-to-block-demo',
       ],
     },
     name: 'ink',

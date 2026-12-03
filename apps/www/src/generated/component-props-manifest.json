@@ -4160,6 +4160,46 @@
         ]
       }
     ],
+    "sketch-to-block": [
+      {
+        "name": "SketchBlockElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/sketch-to-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-sketch-block-id"
+          },
+          {
+            "name": "data-sketch-kind"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "sketch-csp-badge",
+              "sketch-live-block",
+              "sketch-remove"
+            ]
+          }
+        ],
+        "description": "Live block generated from a sketch. It renders only a validated spec, and every control writes the spec back to the document as one undoable step.",
+        "extends": [
+          "EditorElementProps<typeof SketchBlockPlugin>"
+        ]
+      },
+      {
+        "name": "SketchToBlockProvider",
+        "props": [
+          {
+            "name": "preset",
+            "required": false,
+            "type": "SketchBoardPresetId",
+            "default": "'pricing'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/sketch-to-block.tsx",
+        "description": "Holds the preset blank sketches compile to and the optional bring-your-own model settings, for the sketch board and `SketchByokPopover`."
+      }
+    ],
     "smart-chip": [
       {
         "name": "SmartChipElement",

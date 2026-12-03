@@ -848,6 +848,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated pricing table or status tracker right below it, with every toggle stored as undoable document state.',
+      files: [
+        {
+          path: 'examples/sketch-to-block-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/board',
+            title: 'Board',
+          },
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+        ],
+      },
+      name: 'sketch-to-block-demo',
+      title: 'Sketch to block',
+      type: 'registry:example',
+    },
+    {
+      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {

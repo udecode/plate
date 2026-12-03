@@ -250,6 +250,8 @@
     ],
     "screenshot-to-table": ["2026-12-03-screenshot-to-table-demo"],
     "screenshot-to-table-demo": ["2026-12-03-screenshot-to-table-demo"],
+    "sketch-to-block": ["2026-12-03-sketch-to-block-demo"],
+    "sketch-to-block-demo": ["2026-12-03-sketch-to-block-demo"],
     "table-toolbar-button": [
       "2026-12-03-table-ux-craft",
       "2026-12-02-ui-toolbar-escape-and-parity",
