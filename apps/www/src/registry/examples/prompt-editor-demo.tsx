@@ -20,6 +20,9 @@ import {
 } from '@/components/ui/input-group';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 
+const LARGE_PASTE_CHARS = 2000;
+const LARGE_PASTE_LINES = 20;
+
 const mentionItems = [
   { description: 'docs/spec.md', label: 'Spec', ref: 'docs/spec.md' },
   {
@@ -101,6 +104,23 @@ export default function PromptEditorDemo() {
       ...current,
       ...added.map((file) => ({ file, id: crypto.randomUUID() })),
     ]);
+  };
+
+  const handlePaste: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
+    if (event.clipboardData.files.length > 0) return;
+    if (event.clipboardData.getData('application/x-slate-fragment')) return;
+
+    const pasted = event.clipboardData.getData('text/plain');
+
+    if (
+      pasted.length < LARGE_PASTE_CHARS &&
+      pasted.split('\n').length < LARGE_PASTE_LINES
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    addFiles([new File([pasted], 'pasted-text.txt', { type: 'text/plain' })]);
   };
 
   return (
@@ -222,6 +242,7 @@ export default function PromptEditorDemo() {
             items={mentionItems}
             placeholder="Ask the agent to change your code..."
             onFiles={addFiles}
+            onPaste={handlePaste}
             className="p-3"
           />
           <InputGroupAddon align="block-end">

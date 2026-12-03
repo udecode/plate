@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-prompt-editor-paste-and-preview-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-prompt-editor-paste-and-preview-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add onPaste to PromptEditor, make zero-arg / commands atomic undo, and fix chip preview focus",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor-demo",
+      "files": ["apps/www/src/registry/examples/prompt-editor-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-prompt-editor-onpaste-prompteditor-make-zero-7e01eea0",
+      "kind": "fix",
+      "summary": "Add onPaste to PromptEditor, make zero-arg / commands atomic undo, and fix chip preview focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor", "mention", "prompt-editor-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-prompt-editor-paste-and-preview-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

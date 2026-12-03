@@ -2885,6 +2885,12 @@
             "description": "Runs after the `@` / `/` menus and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`."
           },
           {
+            "name": "onPaste",
+            "required": false,
+            "type": "React.ClipboardEventHandler<HTMLDivElement>",
+            "description": "Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (e.g. folding them into attachment files) or custom clipboard payloads."
+          },
+          {
             "name": "placeholder",
             "required": false,
             "type": "string"

@@ -105,22 +105,42 @@ export function MentionElement(
 
   const closePreview = React.useCallback(() => {
     setPreviewOpen(false);
-    editor.api.dom.focus();
-  }, [editor]);
+    if (editor.read.view.isReadOnly()) {
+      chipEl?.focus({ preventScroll: true });
+    } else {
+      editor.api.dom.focus();
+    }
+  }, [chipEl, editor]);
 
-  // Keyboard toggle when this inline void chip is selected (`Alt+Enter`).
+  const onClosePreview = React.useEffectEvent(closePreview);
+
+  // Keyboard toggle (`Alt+Enter`) when selected and `Escape` dismiss while preview is open.
   React.useEffect(() => {
-    if (!hasPreview || !selected || !focused) return undefined;
+    if (!hasPreview || (!previewOpen && (!selected || !focused))) {
+      return undefined;
+    }
 
     const root = editor.api.dom.root();
 
     if (!root) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && event.key === 'Enter' && !event.isComposing) {
+      if (event.isComposing) return;
+      if (previewOpen && event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        setPreviewOpen((open) => !open);
+        onClosePreview();
+
+        return;
+      }
+      if (selected && focused && event.altKey && event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (previewOpen) {
+          onClosePreview();
+        } else {
+          setPreviewOpen(true);
+        }
       }
     };
 
@@ -129,7 +149,7 @@ export function MentionElement(
     return () => {
       root.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [editor, focused, hasPreview, selected]);
+  }, [editor, focused, hasPreview, previewOpen, selected]);
 
   // Abort in-flight async preview requests on close, unmount, or ref change
   // and guard against A -> B -> A stale responses via monotonic request id.
@@ -210,11 +230,16 @@ export function MentionElement(
             : 'closed'
           : undefined,
         draggable: !readOnly && !previewOpen,
+        tabIndex: hasPreview && readOnly ? 0 : undefined,
         onClick: hasPreview
           ? (event: React.MouseEvent<HTMLSpanElement>) => {
               event.stopPropagation();
               setChipEl(event.currentTarget);
-              setPreviewOpen((open) => !open);
+              if (previewOpen) {
+                closePreview();
+              } else {
+                setPreviewOpen(true);
+              }
             }
           : undefined,
       }}
@@ -251,6 +276,20 @@ export function MentionElement(
             data-slot="mention-preview"
             side="bottom"
             sideOffset={6}
+            onEscapeKeyDown={(event) => {
+              event.preventDefault();
+              closePreview();
+            }}
+            onInitialFocus={(event) => {
+              event.preventDefault();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                closePreview();
+              }
+            }}
           >
             {renderPreview?.(
               { label: element.label, ref: element.ref },

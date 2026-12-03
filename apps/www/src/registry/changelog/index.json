@@ -412,6 +412,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-prompt-editor-paste-and-preview-focus",
+      "href": "/registry/changelog/2026-12-03-prompt-editor-paste-and-preview-focus.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add onPaste to PromptEditor, make zero-arg / commands atomic undo, and fix chip preview focus",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor", "mention", "prompt-editor-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-records-dataviz",
       "href": "/registry/changelog/2026-12-03-records-dataviz.json",
       "status": "draft",

@@ -13,6 +13,7 @@ import {
   RangeApi,
   txLocate,
 } from 'platejs';
+import type { ComboboxCompletion } from 'platejs/combobox/react';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   definePlugin,
@@ -79,7 +80,12 @@ export type PromptCommandRunContext = {
   setMessage: (next: string) => void;
 };
 
-/** A `/` command offered in `PromptEditor`, optionally with typed Raycast-style arguments. */
+/**
+ * A `/` command offered in `PromptEditor`, optionally with typed Raycast-style
+ * arguments. `onRun` runs synchronously inside the editor's command transaction,
+ * so draft edits should use `context.insertMention`, `context.insertText`, or
+ * `context.setMessage` rather than mutating controlled React state directly.
+ */
 export type PromptCommand = {
   arguments?: readonly CommandArgument[];
   description?: string;
@@ -413,51 +419,13 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     []
   );
 
-  const runPromptCommand = React.useCallback(
+  const createCommandSelect = React.useCallback(
     (
       command: PromptCommand,
-      args: Record<string, string>,
-      deleteAnchor?: Anchor<Range> | null
-    ) => {
-      const mentionType = editor.plugin(MentionPlugin).schema.type;
-
-      if (deleteAnchor) {
-        const range = deleteAnchor.resolve(editor);
-
-        deleteAnchor.release();
-        if (!range || editor.read.view.isReadOnly()) return;
-
-        editor.update({ history: 'new-batch' }, (tx) => {
-          tx.text.delete({ at: range });
-          tx.selection.set(RangeApi.start(range));
-
-          const context: PromptCommandRunContext = {
-            args,
-            insertMention: (item) => {
-              tx.plugin(MentionPlugin).insert(item, { trailingSpace: true });
-            },
-            insertText: (text) => {
-              tx.text.insert(text);
-            },
-            message: toMessage(tx.children(), mentionType),
-            setMessage: (next) => {
-              tx.value.replace({ children: toValue(next, mentionType) });
-              const end = tx.points.end([]);
-
-              if (end) tx.selection.set(end);
-            },
-          };
-
-          command.onRun(context);
-        });
-        editor.api.dom.focus();
-
-        return;
-      }
-
-      if (editor.read.view.isReadOnly()) return;
-
-      editor.update({ history: 'new-batch' }, (tx) => {
+      args: Record<string, string> = {}
+    ): ComboboxCompletion =>
+      (tx) => {
+        const mentionType = editor.plugin(MentionPlugin).schema.type;
         const context: PromptCommandRunContext = {
           args,
           insertMention: (item) => {
@@ -475,11 +443,32 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           },
         };
 
+        // Discard any return value (e.g. from an async onRun) so combobox
+        // completions never treat it as a rejected Promise or false rollback.
         command.onRun(context);
+      },
+    [editor]
+  );
+
+  const runParameterizedCommand = React.useCallback(
+    (
+      command: PromptCommand,
+      args: Record<string, string>,
+      deleteAnchor: Anchor<Range>
+    ) => {
+      const range = deleteAnchor.resolve(editor);
+
+      deleteAnchor.release();
+      if (!range || editor.read.view.isReadOnly()) return;
+
+      editor.update({ history: 'new-batch' }, (tx) => {
+        tx.text.delete({ at: range });
+        tx.selection.set(RangeApi.start(range));
+        createCommandSelect(command, args)(tx);
       });
       editor.api.dom.focus();
     },
-    [editor]
+    [createCommandSelect, editor]
   );
 
   const openParameterizedCommand = React.useCallback(
@@ -534,8 +523,8 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
         triggerQuery={hasPromptCommands}
       >
         <PromptCommandOptions
+          createCommandSelect={createCommandSelect}
           onOpenParameterized={openParameterizedCommand}
-          onRunImmediate={(command) => runPromptCommand(command, {})}
         />
       </InlineCombobox>
 
@@ -552,7 +541,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
             const current = pendingCommand;
 
             setPendingCommand(null);
-            runPromptCommand(current.command, values, current.anchor);
+            runParameterizedCommand(current.command, values, current.anchor);
           }}
         />
       ) : null}
@@ -900,15 +889,15 @@ function PromptEditorOptions({
 }
 
 function PromptCommandOptions({
+  createCommandSelect,
   onOpenParameterized,
-  onRunImmediate,
 }: {
+  createCommandSelect: (command: PromptCommand) => ComboboxCompletion;
   onOpenParameterized: (
     command: PromptCommand,
     matchRange: Range,
     inlineArg: string
   ) => void;
-  onRunImmediate: (command: PromptCommand) => void;
 }) {
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const commands = runtime?.commands ?? EMPTY_COMMANDS;
@@ -954,17 +943,18 @@ function PromptCommandOptions({
               className="h-auto items-center gap-2 py-1.5"
               complete={!hasArgs}
               focusEditor={!hasArgs}
-              onClick={() => {
-                if (hasArgs) {
-                  if (!match) return;
-                  const { range } = match;
+              onClick={
+                hasArgs
+                  ? () => {
+                      if (!match) return;
+                      const { range } = match;
 
-                  dismiss();
-                  onOpenParameterized(command, range, inlineArg);
-                } else {
-                  onRunImmediate(command);
-                }
-              }}
+                      dismiss();
+                      onOpenParameterized(command, range, inlineArg);
+                    }
+                  : undefined
+              }
+              onSelect={hasArgs ? undefined : createCommandSelect(command)}
             >
               {command.icon ? (
                 <span className="shrink-0 text-muted-foreground">
@@ -1030,6 +1020,7 @@ export function PromptEditor({
   onChange,
   onFiles,
   onKeyDown,
+  onPaste,
 }: {
   'aria-describedby'?: string;
   'aria-invalid'?: React.AriaAttributes['aria-invalid'];
@@ -1072,6 +1063,12 @@ export function PromptEditor({
    * guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`.
    */
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  /**
+   * Runs synchronously before `onFiles` and editor paste when the field is not
+   * disabled. Call `event.preventDefault()` to claim large plain-text pastes
+   * (e.g. folding them into attachment files) or custom clipboard payloads.
+   */
+  onPaste?: React.ClipboardEventHandler<HTMLDivElement>;
 }) {
   const editor = useCreateEditor(
     {
@@ -1314,12 +1311,25 @@ export function PromptEditor({
               : undefined
           }
           onPaste={(event) => {
+            if (!disabled) {
+              onPaste?.(event);
+              if (
+                event.isDefaultPrevented() ||
+                event.nativeEvent.defaultPrevented
+              ) {
+                return true;
+              }
+            }
+
             const files = Array.from(event.clipboardData.files);
 
-            if (files.length === 0) return undefined;
+            if (files.length === 0) return false;
+
+            const alreadyHandled =
+              event.isDefaultPrevented() || event.nativeEvent.defaultPrevented;
 
             event.preventDefault();
-            if (!disabled) onFiles?.(files);
+            if (!disabled && !alreadyHandled) onFiles?.(files);
 
             return true;
           }}

@@ -189,14 +189,15 @@ A `value` sets the same shape back: each tag becomes a chip, and each `\n` start
 - Enter, and Ctrl, Cmd or Alt with Enter, press the form's first submit button. Enter outside a form or while that button is disabled sends nothing and keeps the draft.
 - Shift+Enter breaks the line.
 - Enter while an input method composes sends nothing.
-- With the @ menu showing a match, Enter and Tab pick it. When the menu finds nothing, Enter sends the typed text.
-- Without `items`, a typed @ stays text.
+- With the @ or / menu showing a match, Enter and Tab pick it. When the menu finds nothing, Enter sends the typed text.
+- Without `items` or `sources`, a typed @ stays text.
 - The field grows to `max-h-48` and scrolls internally past that height. Override with `className`.
+- When `onPaste` is provided, it runs synchronously before `onFiles` and editor paste while the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (for example, folding them into attachment files) or custom clipboard payloads.
 - When `onFiles` is provided, a pasted or dropped file goes to `onFiles`, never enters the text, and sets `data-drag-over="true"` while files hover over the field. Without `onFiles`, dropped files still stay out of the text and browser navigation while bubbling to parent drop listeners. A disabled field passes no file on.
-- A paste keeps plain lines and chips only. A pasted chip stays a chip when `items` holds its `ref` and label, and becomes its label as text otherwise.
+- A paste keeps plain lines and chips only. A pasted chip stays a chip when `items`, `sources`, or the current draft holds its `ref` and label, and becomes its label as text otherwise.
 - A form reset that no listener cancels clears the field.
 - A `value` other than the last message the field reported replaces the text and puts the caret at the end. A change the app turns down, such as one past a length limit, puts the app's `value` back, as a controlled text area does.
-- `onKeyDown` runs after the @ menu and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` do not reach it). Call `event.preventDefault()` to handle keys such as `ArrowUp` or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
+- `onKeyDown` runs after the @ and / menus and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` do not reach it). Call `event.preventDefault()` to handle keys such as `ArrowUp` or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
 
 Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rules.
 
@@ -220,7 +221,8 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 - `value` (`string` *(optional)*): The message of a controlled field.
 - `onChange` (`(message: string) => void` *(optional)*): Called with the message after each change, and before Enter sends.
 - `onFiles` (`(files: File[]) => void` *(optional)*): Called with the files of a paste or a drop.
-- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ menu and Enter send shortcuts. Call `event.preventDefault()` to claim a key.
+- `onPaste` (`React.ClipboardEventHandler<HTMLDivElement>` *(optional)*): Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (such as folding them into attachment files) or custom clipboard payloads.
+- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ and / menus and Enter send shortcuts. Call `event.preventDefault()` to claim a key.
 - `placeholder` (`string` *(optional)*): The text shown while the field is empty.
 - `disabled` (`boolean` *(optional)*): Turns off editing and file handling.
 - `autoFocus` (`boolean` *(optional)*): Focuses the field on mount when it is not disabled.
@@ -246,4 +248,4 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/context-chips`](/docs/pro/slices/context-chips) for multi-source `@` context registries, server-side `<mention>` XML context expansion, and validated parameterized command execution. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed context-chip ACLs and command allowlists, verified in CI by `plate verify --suite ai-sandbox`. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/context-chips`](/docs/pro/slices/context-chips) for multi-source `@` context registries, server-side `<mention>` XML context expansion, and validated parameterized command execution. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed context-chip ACLs and command allowlists, verified in CI by `plate verify --suite ai-sandbox --config <path>`. See [Pricing](/pricing).
