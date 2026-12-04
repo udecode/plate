@@ -228,6 +228,23 @@ export const shouldEmitOperatorReload = (
   return last.tip !== tip || (privateTip ?? null) !== (last.privateTip ?? null);
 };
 
+export const firstRedAfterRecordedPass = (runs, step, passedTip) => {
+  const lastPassedEvent = runs.findLastIndex(
+    (event) => event.step === step && event.kind === 'passed'
+  );
+  const passedTipRun = passedTip
+    ? runs.findLastIndex((event) => event.tip === passedTip)
+    : -1;
+  const startAfter = Math.max(lastPassedEvent, passedTipRun);
+  const first = runs
+    .slice(startAfter + 1)
+    .find(
+      (event) =>
+        event.step === step && (event.kind === 'red' || event.kind === 'flake')
+    );
+  return first ? Date.parse(first.at) : Number.POSITIVE_INFINITY;
+};
+
 export const localCiRedSince = (
   redStart,
   taskRowTimes = [],
