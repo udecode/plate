@@ -155,6 +155,20 @@ export const deriveFileNameFromUrl = (url: string): string | undefined => {
   }
 };
 
+export const formatMediaPlainText = (
+  caption: string,
+  destination: string,
+  fallback?: string
+) => {
+  const label = caption.trim() || fallback || destination;
+
+  if (!destination) return label;
+
+  return label && label !== destination
+    ? `${label} (${destination})`
+    : destination;
+};
+
 export function defineMediaPlugin<const C extends MediaElementPluginDefinition>(
   kind: MediaUrlKind,
   normalizeUrlInput?: (

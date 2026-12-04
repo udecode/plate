@@ -16,6 +16,7 @@ import {
 } from './mediaHtml.internal';
 import {
   defineMediaPlugin,
+  formatMediaPlainText,
   mediaElementProperties,
 } from './mediaPlugin.internal';
 
@@ -173,9 +174,7 @@ export const BaseAudioPlugin = definePlugin(PLUGINS.audio, {
       ],
       plainText: {
         encode: ({ children, node }) =>
-          children && children !== node.url
-            ? `${children} (${node.url})`
-            : node.url,
+          formatMediaPlainText(children, node.url),
       },
       markdown: { tag: type, attributes: { url: 'src' } },
     }),
@@ -305,11 +304,8 @@ export const BaseFilePlugin = definePlugin(PLUGINS.file, {
         priority: 14,
       },
       plainText: {
-        encode: ({ children, node }) => {
-          const label = children || node.name || node.url;
-
-          return label === node.url ? node.url : `${label} (${node.url})`;
-        },
+        encode: ({ children, node }) =>
+          formatMediaPlainText(children, node.url, node.name),
       },
       markdown: { tag: type, attributes: { url: 'src' } },
     }),
@@ -429,9 +425,7 @@ export const BaseVideoPlugin = definePlugin(PLUGINS.video, {
       ],
       plainText: {
         encode: ({ children, node }) =>
-          children && children !== node.url
-            ? `${children} (${node.url})`
-            : node.url,
+          formatMediaPlainText(children, node.sourceUrl || node.url),
       },
       markdown: { tag: type, attributes: { url: 'src' } },
     }),

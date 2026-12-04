@@ -29,6 +29,7 @@ import {
 } from '../mediaPasteRule.internal';
 import {
   defineMediaPlugin,
+  formatMediaPlainText,
   mediaElementProperties,
 } from '../mediaPlugin.internal';
 
@@ -94,16 +95,8 @@ export const BaseMediaEmbedPlugin = definePlugin(PLUGINS.mediaEmbed, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       plainText: {
-        encode: ({ children, node }) => {
-          const destination = node.sourceUrl || node.url;
-          const caption = children.trim();
-
-          if (!destination) return caption;
-
-          return caption && caption !== destination
-            ? `${caption} (${destination})`
-            : destination;
-        },
+        encode: ({ children, node }) =>
+          formatMediaPlainText(children, node.sourceUrl || node.url),
       },
       docx: {
         encode: ({ encodeInlines, node }) => {

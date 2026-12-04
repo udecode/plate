@@ -24,6 +24,7 @@ import {
 } from '../mediaPasteRule.internal';
 import {
   defineMediaPlugin,
+  formatMediaPlainText,
   mediaElementProperties,
 } from '../mediaPlugin.internal';
 
@@ -216,32 +217,46 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
-        decode: ({ node }) => ({
-          ...(node.alt ? { alt: node.alt } : {}),
-          children: [{ text: '' }],
-          ...(node.heightPx === undefined
-            ? {}
-            : { naturalHeight: node.heightPx }),
-          ...(node.widthPx === undefined
-            ? {}
-            : { naturalWidth: node.widthPx, width: node.widthPx }),
-          type,
-          url: node.url,
-        }),
+        decode: ({ node }) => {
+          const heightPx = isPositiveSafeInteger(node.heightPx)
+            ? node.heightPx
+            : undefined;
+          const widthPx = isPositiveSafeInteger(node.widthPx)
+            ? node.widthPx
+            : undefined;
+
+          return {
+            ...(node.alt ? { alt: node.alt } : {}),
+            children: [{ text: '' }],
+            ...(heightPx === undefined ? {} : { naturalHeight: heightPx }),
+            ...(widthPx === undefined
+              ? {}
+              : { naturalWidth: widthPx, width: widthPx }),
+            type,
+            url: node.url,
+          };
+        },
         encode: ({ encodeInlines, node }) => {
           const url = typeof node.url === 'string' ? node.url : '';
+          const parsedWidthPx =
+            typeof node.width === 'string' &&
+            /^\d+(?:\.\d+)?px$/i.test(node.width.trim())
+              ? Number.parseFloat(node.width)
+              : undefined;
           const widthPx =
             typeof node.width === 'number' &&
             Number.isFinite(node.width) &&
             node.width > 0
               ? node.width
-              : typeof node.width === 'string' &&
-                  /^\d+(?:\.\d+)?px$/i.test(node.width.trim())
-                ? Number.parseFloat(node.width)
+              : parsedWidthPx !== undefined && parsedWidthPx > 0
+                ? parsedWidthPx
                 : node.naturalWidth;
           const heightPx =
             widthPx !== undefined && node.naturalWidth && node.naturalHeight
-              ? Math.round((widthPx / node.naturalWidth) * node.naturalHeight)
+              ? Math.max(
+                  1,
+                  Math.round((widthPx / node.naturalWidth) * node.naturalHeight)
+                )
               : node.naturalHeight;
           const caption =
             NodeApi.string(node).length > 0 ? encodeInlines() : undefined;
@@ -258,11 +273,8 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
         node: 'blockImage',
       },
       plainText: {
-        encode: ({ children, node }) => {
-          const label = children || node.alt || node.title || node.url;
-
-          return label === node.url ? node.url : `${label} (${node.url})`;
-        },
+        encode: ({ children, node }) =>
+          formatMediaPlainText(children, node.url, node.alt || node.title),
       },
       html: [
         {
