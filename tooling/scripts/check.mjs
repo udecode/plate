@@ -1791,6 +1791,7 @@ export const steps = [
     run: 'node tooling/scripts/check-agent-contracts.mjs',
     affected: touches(
       'AGENTS.md',
+      'CODING_STANDARDS.md',
       '.agents/hooks.json',
       '.agents/playbooks/',
       '.agents/pstack.json',
