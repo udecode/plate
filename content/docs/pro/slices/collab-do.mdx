@@ -1,6 +1,6 @@
 ---
 title: Cloudflare DO Collab
-description: Run hibernatable Cloudflare Durable Object collaboration rooms with signed tokens, D1 snapshots, and an MCP agent endpoint.
+description: Run hibernatable Cloudflare Durable Object collaboration rooms, zero-knowledge E2EE blind relays, and tenant-isolated workspace shape sync in your own Cloudflare Worker.
 ---
 
 <ProSliceInfo name="collab-do" />
@@ -11,9 +11,13 @@ description: Run hibernatable Cloudflare Durable Object collaboration rooms with
 - Signs and verifies scoped room tokens for human collaborators and propose-only AI agents, with optional token revocation checks.
 - Flushes debounced document snapshots to your D1 database or storage projection hook without losing edits across hibernation or socket disconnects.
 - Exposes a Streamable HTTP MCP endpoint inside the room so agents connect over Bearer auth with per-actor visibility filtering and tool allowlists.
+- Runs a zero-knowledge end-to-end encrypted `BlindRelayRoom` Durable Object with append-only SQLite envelope storage, hash-chained `KeyEpochRecord` verification, cursor pagination, streaming byte caps, and WebSocket fan-out without ever holding decryption keys.
+- Wraps `platejs/workspace/server` Shape partial sync in a Cloudflare Worker and Durable Object with fail-closed `canReadDocument` filtering, tenant-scoped cursors, and atomic SQLite batch commits.
 - Keeps Durable Object namespaces, D1 bindings, signing secrets, and authorization policy inside your own Cloudflare Worker.
 
 ## Quickstart
+
+Create a real-time document room and sign short-lived room tokens:
 
 ```ts
 import type { RoomState } from 'platejs/sync/cloudflare';
@@ -32,9 +36,48 @@ export function issueToken(documentId: string, secret: string) {
 }
 ```
 
+Mount a zero-knowledge E2EE blind relay Durable Object alongside tenant-isolated Workspace Shape sync:
+
+```ts
+import type { RoomState } from 'platejs/sync/cloudflare';
+
+import { BlindRelayRoom } from '@/lib/sync/blind-relay-room';
+import {
+  createRoomTokenWorkspaceAuthorizer,
+  PlateWorkspaceShapeRoomController,
+} from '@/lib/sync/workspace-shape-worker';
+
+export function createBlindRelayRoom(state: RoomState, signingSecret: string) {
+  return new BlindRelayRoom({
+    signingSecret,
+    spaceId: 'acme-vault',
+    state,
+  });
+}
+
+export function createWorkspaceShapeRoom(
+  state: RoomState,
+  signingSecret: string,
+  tenantId: string,
+  workspaceId: string
+) {
+  return new PlateWorkspaceShapeRoomController({
+    authorize: createRoomTokenWorkspaceAuthorizer({
+      canReadDocument: (claims, docId) => claims.access !== 'read' || docId.startsWith('public-'),
+      expectedTenantId: tenantId,
+      signingSecret,
+      workspaceId,
+    }),
+    state,
+    tenantId,
+    workspaceId,
+  });
+}
+```
+
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/collab-do` or `npx @platejs/cli sync @plate-pro/collab-do` also copies `@lib/sync/README.md` into your repository. That private reference documents every exported class and helper, Cloudflare Durable Object and D1 binding setup, MCP request contracts, and coding-agent integration notes.
+Running `npx shadcn@latest add @plate-pro/collab-do` or `npx @platejs/cli sync @plate-pro/collab-do` also copies `@lib/sync/README.md` into your repository. That private reference documents every exported class and helper (`PlateDocumentRoomController`, `BlindRelayRoom`, `createWorkspaceShapeWorkerHandler`, `PlateWorkspaceShapeRoomController`), Cloudflare Durable Object and D1 binding setup, MCP and E2EE relay contracts, and `deploy-blind-relay-worker.mjs` smoke checks.
 
 ## Related
 
