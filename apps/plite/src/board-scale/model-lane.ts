@@ -2,7 +2,7 @@
  * The Scale gate's model lane. One run is one packet of one arm: it builds
  * each named cohort, reads its workload back, types one character per key
  * into the typed note's first paragraph and prints the final JSON line that
- * `.agents/rules/benchmark/scripts/paired-timing.mjs` reads.
+ * `tooling/scripts/benchmark/paired-timing.mjs` reads.
  *
  * Bun, from source:
  *   bun --preload ./config/plite-source-aliases.ts apps/plite/src/board-scale/model-lane.ts <args>

@@ -3,7 +3,7 @@
  * The Scale gate's browser lane command. One run is one packet of one arm:
  * it writes a job file, runs the board-scale Playwright spec through the
  * managed Plite runner on one engine, and prints the final JSON line that
- * `.agents/rules/benchmark/scripts/paired-timing.mjs` reads. The runner's own
+ * `tooling/scripts/benchmark/paired-timing.mjs` reads. The runner's own
  * output goes to stderr, where a failed line's assertion stays readable.
  *
  *   node apps/plite/src/board-scale/browser-lane.mjs --lane type|mount|pan|drag|guard|keys
