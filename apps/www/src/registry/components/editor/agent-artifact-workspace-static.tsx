@@ -112,6 +112,43 @@ export function AgentArtifactWorkspaceStatic({
             );
           }
 
+          if (node.type === 'liveBlock') {
+            const spec =
+              node.spec && typeof node.spec === 'object' ? node.spec : {};
+            const specTitle =
+              'title' in spec && typeof spec.title === 'string'
+                ? spec.title
+                : '';
+            const subtitle =
+              'subtitle' in spec && typeof spec.subtitle === 'string'
+                ? spec.subtitle
+                : '';
+            const title =
+              (typeof node.title === 'string' && node.title) ||
+              specTitle ||
+              'Live block';
+
+            return (
+              <div
+                key={key}
+                className="flex items-start gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
+                data-slot="agent-artifact-live-block"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{title}</p>
+                  {subtitle ? (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {subtitle}
+                    </p>
+                  ) : null}
+                </div>
+                <span className="shrink-0 rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                  Live block
+                </span>
+              </div>
+            );
+          }
+
           const text = NodeApi.string(node);
 
           if (node.type === 'heading') {

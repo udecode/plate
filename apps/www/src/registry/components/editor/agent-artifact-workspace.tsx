@@ -30,6 +30,7 @@ import {
   ElementApi,
   NodeApi,
   type Path,
+  type PluginReference,
   type Point,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
@@ -93,7 +94,37 @@ import {
 
 /** One artifact in the workspace: its descriptor plus its Plate document. */
 export type AgentWorkspaceArtifact = AgentArtifactDescriptor &
-  Readonly<{ document: EditorDocumentValue }>;
+  Readonly<{
+    document: EditorDocumentValue;
+    /** Version history to seed, oldest first; defaults to one `Turn 0`. */
+    initialCheckpoints?: ReadonlyArray<
+      Readonly<{
+        bookmarked?: boolean;
+        createdAt?: number;
+        document: EditorDocumentValue;
+        label: string;
+        version: number;
+      }>
+    >;
+  }>;
+
+/** A host-owned tab beside the artifact tabs, such as a sandbox preview. */
+export type AgentWorkspaceExtraTab = Readonly<{
+  icon?: React.ReactNode;
+  id: string;
+  /** Short label shown instead of `title` on narrow screens. */
+  kindLabel?: string;
+  render: (
+    helpers: Readonly<{ appendPrompt: (text: string) => void }>
+  ) => React.ReactNode;
+  title: string;
+}>;
+
+/** A one-click prompt shown above the composer. */
+export type AgentWorkspaceStarterPrompt = Readonly<{
+  label: string;
+  prompt: string;
+}>;
 
 type AgentWorkspaceLayout = 'inline' | 'split';
 
@@ -508,16 +539,18 @@ function ArtifactEditorHost({
   children,
   initialValue,
   onValueChange,
+  plugins,
   userId,
 }: {
   children: (editor: Editor) => React.ReactNode;
   initialValue: EditorDocumentValue;
   onValueChange: (value: EditorDocumentValue) => void;
+  plugins: readonly PluginReference[];
   userId: string;
 }) {
   const editor = useCreateEditor({
     initialValue,
-    plugins: ARTIFACT_PLUGINS,
+    plugins,
     userId,
   });
 
@@ -543,11 +576,14 @@ export function AgentArtifactWorkspace({
   defaultArtifactId,
   defaultLayout = 'split',
   defaultTier = 'supervised',
+  extraPlugins,
+  extraTabs,
   initialComposer,
   initialMessages = NO_MESSAGES,
   managedPolicyCap,
   onSubmitTurn,
   reviewComments = NO_COMMENTS,
+  starterPrompts,
   streamIntervalMs = 55,
   submitLabel = 'Send',
   title,
@@ -561,6 +597,10 @@ export function AgentArtifactWorkspace({
   defaultArtifactId?: string;
   defaultLayout?: AgentWorkspaceLayout;
   defaultTier?: AgentPermissionTier;
+  /** Plugins added to the artifact editor, turn diff and version compare. */
+  extraPlugins?: readonly PluginReference[];
+  /** Host-owned tabs rendered after the artifact tabs. */
+  extraTabs?: readonly AgentWorkspaceExtraTab[];
   /** Prompt and quoted block chips prefilled in the composer. */
   initialComposer?: AgentWorkspaceComposer;
   initialMessages?: readonly AgentWorkspaceMessage[];
@@ -568,6 +608,8 @@ export function AgentArtifactWorkspace({
   managedPolicyCap?: AgentPermissionTier;
   onSubmitTurn: AgentTurnHandler;
   reviewComments?: readonly ArtifactReviewComment[];
+  /** One-click prompts shown above the composer; each sends a turn. */
+  starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
   /** Delay between streamed words when a turn returns its rewrite at once. */
   streamIntervalMs?: number;
   submitLabel?: string;
@@ -595,22 +637,52 @@ export function AgentArtifactWorkspace({
   const [comments, setComments] = React.useState(reviewComments);
   const [requestedTier, setRequestedTier] = React.useState(defaultTier);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const [history, setHistory] = React.useState<CheckpointHistory>(() => ({
-    checkpoints: artifacts.map((item) => ({
-      artifactId: item.id,
-      authorId: userId,
-      createdAt: item.updatedAt,
-      documentJson: canonicalizeWorkspaceJson(item.document),
-      id: `${item.id}:turn-0`,
-      label: 'Turn 0',
-      permissionTier: resolvePermissionTier(defaultTier, cap).effective,
-      turnIndex: 0,
-      version: item.version,
-    })),
-    snapshots: Object.fromEntries(
-      artifacts.map((item) => [`${item.id}:turn-0`, item.document])
-    ),
-  }));
+  const [history, setHistory] = React.useState<CheckpointHistory>(() => {
+    const permissionTier = resolvePermissionTier(defaultTier, cap).effective;
+    const seeded = artifacts.flatMap((item) =>
+      item.initialCheckpoints?.length
+        ? item.initialCheckpoints.map((seed, index) => ({
+            checkpoint: {
+              artifactId: item.id,
+              authorId: userId,
+              bookmarked: seed.bookmarked,
+              createdAt: seed.createdAt ?? item.updatedAt,
+              documentJson: canonicalizeWorkspaceJson(seed.document),
+              id: `${item.id}:turn-${index}`,
+              label: seed.label,
+              parentCheckpointId:
+                index > 0 ? `${item.id}:turn-${index - 1}` : undefined,
+              permissionTier,
+              turnIndex: index,
+              version: seed.version,
+            },
+            document: seed.document,
+          }))
+        : [
+            {
+              checkpoint: {
+                artifactId: item.id,
+                authorId: userId,
+                createdAt: item.updatedAt,
+                documentJson: canonicalizeWorkspaceJson(item.document),
+                id: `${item.id}:turn-0`,
+                label: 'Turn 0',
+                permissionTier,
+                turnIndex: 0,
+                version: item.version,
+              },
+              document: item.document,
+            },
+          ]
+    );
+
+    return {
+      checkpoints: seeded.map((entry) => entry.checkpoint),
+      snapshots: Object.fromEntries(
+        seeded.map((entry) => [entry.checkpoint.id, entry.document])
+      ),
+    };
+  });
   const [forks, setForks] = React.useState<readonly AgentWorkspaceArtifact[]>(
     []
   );
@@ -621,6 +693,18 @@ export function AgentArtifactWorkspace({
   );
   const [shareOpen, setShareOpen] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  const [activeExtraTabId, setActiveExtraTabId] = React.useState<string | null>(
+    null
+  );
+  const editorPlugins = React.useMemo(
+    () =>
+      extraPlugins ? [...ARTIFACT_PLUGINS, ...extraPlugins] : ARTIFACT_PLUGINS,
+    [extraPlugins]
+  );
+  const diffPlugins = React.useMemo(
+    () => (extraPlugins ? [...DIFF_PLUGINS, ...extraPlugins] : DIFF_PLUGINS),
+    [extraPlugins]
+  );
   const turnRef = React.useRef<TurnHandle | null>(null);
   const seqRef = React.useRef(0);
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
@@ -651,6 +735,8 @@ export function AgentArtifactWorkspace({
 
   if (!active) return null;
 
+  const activeExtraTab =
+    extraTabs?.find((item) => item.id === activeExtraTabId) ?? null;
   const tier = resolvePermissionTier(requestedTier, cap).effective;
   const streaming = messages.some((item) => item.turn?.status === 'streaming');
   const titles = Object.fromEntries(
@@ -757,6 +843,7 @@ export function AgentArtifactWorkspace({
   };
 
   const selectArtifact = (artifactId: string) => {
+    setActiveExtraTabId(null);
     if (artifactId === active.id) return;
     stopTurn('switched');
     setActiveId(artifactId);
@@ -765,12 +852,35 @@ export function AgentArtifactWorkspace({
     setNotice(null);
   };
 
+  const selectExtraTab = (tabId: string) => {
+    stopTurn('switched');
+    setActiveExtraTabId(tabId);
+    setPreview(null);
+    setNotice(null);
+  };
+
+  const appendPrompt = (text: string) => {
+    const addition = text.trim();
+
+    if (!addition) return;
+    setComposer((prev) => {
+      const current = prev.prompt.trimEnd();
+
+      return {
+        ...prev,
+        prompt: current ? `${current} ${addition}` : addition,
+      };
+    });
+    composerRef.current?.focus();
+  };
+
   const previewVersion = (checkpointId: string) => {
     const checkpoint = history.checkpoints.find(
       (item) => item.id === checkpointId
     );
 
     if (!checkpoint) return;
+    setActiveExtraTabId(null);
 
     // Compare mode keeps the previewed side and picks the other side.
     if (
@@ -915,8 +1025,8 @@ export function AgentArtifactWorkspace({
     });
   };
 
-  const submitTurn = async (editor: Editor) => {
-    const prompt = composer.prompt.trim();
+  const submitTurn = async (editor: Editor, promptOverride?: string) => {
+    const prompt = (promptOverride ?? composer.prompt).trim();
     const attached = composer.comments.filter(
       (item) => item.artifactId === active.id
     );
@@ -997,6 +1107,7 @@ export function AgentArtifactWorkspace({
     );
     setBaselines((prev) => ({ ...prev, [artifact.id]: baseline }));
     setNotice(null);
+    setActiveExtraTabId(null);
 
     const reason = truncate(`Turn ${turnIndex}: ${prompt || 'Rewrite'}`, 80);
     let fingerprint = canonicalizeWorkspaceJson(editor.read.value());
@@ -1187,6 +1298,7 @@ export function AgentArtifactWorkspace({
         onValueChange={(value) =>
           setDocs((prev) => ({ ...prev, [active.id]: value }))
         }
+        plugins={editorPlugins}
         userId={userId}
       >
         {(editor) => {
@@ -1237,7 +1349,7 @@ export function AgentArtifactWorkspace({
                   role="tablist"
                 >
                   {allArtifacts.map((item) => {
-                    const selected = item.id === active.id;
+                    const selected = item.id === active.id && !activeExtraTab;
 
                     return (
                       <button
@@ -1256,6 +1368,31 @@ export function AgentArtifactWorkspace({
                         {renderKindIcon(item.kind, 'size-3.5')}
                         <span className="sm:hidden">
                           {KIND_LABEL[item.kind]}
+                        </span>
+                        <span className="hidden max-w-36 truncate sm:inline">
+                          {item.title}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {extraTabs?.map((item) => {
+                    const selected = item.id === activeExtraTab?.id;
+
+                    return (
+                      <button
+                        key={item.id}
+                        aria-selected={selected}
+                        className={SEGMENT}
+                        data-extra-tab={item.id}
+                        data-state={selected ? 'on' : 'off'}
+                        onClick={() => selectExtraTab(item.id)}
+                        role="tab"
+                        title={item.title}
+                        type="button"
+                      >
+                        {item.icon}
+                        <span className="sm:hidden">
+                          {item.kindLabel ?? item.title}
                         </span>
                         <span className="hidden max-w-36 truncate sm:inline">
                           {item.title}
@@ -1361,12 +1498,14 @@ export function AgentArtifactWorkspace({
                           data-slot="agent-artifact-card"
                         >
                           <div className="flex h-10 items-center gap-2 border-b bg-muted/30 px-3">
-                            {renderKindIcon(
-                              active.kind,
-                              'size-4 shrink-0 text-muted-foreground'
-                            )}
+                            {activeExtraTab
+                              ? activeExtraTab.icon
+                              : renderKindIcon(
+                                  active.kind,
+                                  'size-4 shrink-0 text-muted-foreground'
+                                )}
                             <span className="min-w-0 truncate text-sm font-medium">
-                              {active.title}
+                              {activeExtraTab?.title ?? active.title}
                             </span>
                             <Button
                               className="ms-auto h-7 gap-1.5 px-2 text-xs"
@@ -1380,10 +1519,21 @@ export function AgentArtifactWorkspace({
                               </span>
                             </Button>
                           </div>
-                          <SuggestionReviewBar showViewToggle={false} />
-                          <div className="max-h-80 overflow-y-auto">
-                            {content}
-                          </div>
+                          {activeExtraTab ? (
+                            <div
+                              className="max-h-80 overflow-y-auto"
+                              data-slot="agent-artifact-extra-pane"
+                            >
+                              {activeExtraTab.render({ appendPrompt })}
+                            </div>
+                          ) : (
+                            <>
+                              <SuggestionReviewBar showViewToggle={false} />
+                              <div className="max-h-80 overflow-y-auto">
+                                {content}
+                              </div>
+                            </>
+                          )}
                         </div>
                       ) : null}
                     </div>
@@ -1407,6 +1557,31 @@ export function AgentArtifactWorkspace({
                       >
                         {notice}
                       </p>
+                    ) : null}
+                    {starterPrompts && starterPrompts.length > 0 ? (
+                      <div
+                        className="flex min-w-0 flex-wrap gap-1.5"
+                        data-slot="agent-starter-prompts"
+                      >
+                        {starterPrompts.map((item) => (
+                          <Button
+                            key={item.label}
+                            className="h-7 rounded-full px-3 text-xs"
+                            disabled={streaming}
+                            onClick={() => {
+                              if (!streaming) {
+                                void submitTurn(editor, item.prompt);
+                              }
+                            }}
+                            size="sm"
+                            title={item.prompt}
+                            type="button"
+                            variant="outline"
+                          >
+                            {item.label}
+                          </Button>
+                        ))}
+                      </div>
                     ) : null}
                     <div className="flex flex-col gap-1.5 rounded-xl border bg-background p-2.5 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
                       {composer.comments.length > 0 ? (
@@ -1483,7 +1658,15 @@ export function AgentArtifactWorkspace({
                   </form>
                 </section>
 
-                {layout === 'split' ? (
+                {layout === 'split' && activeExtraTab ? (
+                  <section
+                    aria-label={activeExtraTab.title}
+                    className="flex min-h-[460px] min-w-0 flex-1 flex-col border-t md:min-h-0 md:border-s md:border-t-0"
+                    data-slot="agent-artifact-extra-pane"
+                  >
+                    {activeExtraTab.render({ appendPrompt })}
+                  </section>
+                ) : layout === 'split' ? (
                   <section
                     aria-label={active.title}
                     className="flex min-h-[460px] min-w-0 flex-1 flex-col border-t md:min-h-0 md:border-s md:border-t-0"
@@ -1709,6 +1892,7 @@ export function AgentArtifactWorkspace({
                             compare: !activePreview.compare,
                           })
                         }
+                        plugins={diffPlugins}
                         snapshot={previewSnapshot}
                       />
                     ) : paneMode === 'edit' ? (
@@ -1723,6 +1907,7 @@ export function AgentArtifactWorkspace({
                         <TurnDiff
                           after={docs[active.id] ?? active.document}
                           before={baselines[active.id] ?? active.document}
+                          plugins={diffPlugins}
                         />
                       </div>
                     )}
@@ -1760,9 +1945,11 @@ function ArtifactContent({
 function TurnDiff({
   after,
   before,
+  plugins,
 }: {
   after: EditorDocumentValue;
   before: EditorDocumentValue;
+  plugins: readonly PluginReference[];
 }) {
   // Pending suggestions count as part of the turn, so diff their proposed state.
   const proposed = React.useMemo(
@@ -1778,7 +1965,7 @@ function TurnDiff({
       beforeLabel="Before this turn"
       defaultView="unified"
       identity="authoritative"
-      plugins={DIFF_PLUGINS}
+      plugins={plugins}
     />
   );
 }
@@ -1792,6 +1979,7 @@ function VersionPreviewPane({
   onExit,
   onRestore,
   onToggleCompare,
+  plugins,
   snapshot,
 }: {
   againstLabel: string;
@@ -1802,6 +1990,7 @@ function VersionPreviewPane({
   onExit: () => void;
   onRestore: () => void;
   onToggleCompare: () => void;
+  plugins: readonly PluginReference[];
   snapshot: EditorDocumentValue;
 }) {
   const designDiffs = diffArtifactDesignRecords(
@@ -1892,7 +2081,7 @@ function VersionPreviewPane({
               beforeLabel={`v${checkpoint.version}`}
               defaultView="unified"
               identity="authoritative"
-              plugins={DIFF_PLUGINS}
+              plugins={plugins}
             />
           </div>
         ) : (

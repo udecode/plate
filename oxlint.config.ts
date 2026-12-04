@@ -842,6 +842,8 @@ const config = defineConfig({
         'apps/www/src/registry/components/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
         'apps/www/src/registry/hooks/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
         'apps/www/src/registry/lib/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'api/pro/registry/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'business/src/registry/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {

@@ -2,6 +2,27 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-04-agent-artifact-workspace-extensions",
+      "href": "/registry/changelog/2026-12-04-agent-artifact-workspace-extensions.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add extraPlugins, extraTabs, initialCheckpoints, starterPrompts, and static live-block support to AgentArtifactWorkspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "agent-artifact-workspace",
+        "agent-artifact-workspace-static"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-deck-ai-layout-panel",
       "href": "/registry/changelog/2026-12-04-deck-ai-layout-panel.json",
       "status": "draft",

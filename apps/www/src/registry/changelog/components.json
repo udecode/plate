@@ -1,6 +1,16 @@
 {
   "schemaVersion": 1,
   "components": {
+    "agent-artifact-workspace": [
+      "2026-12-04-agent-artifact-workspace-extensions",
+      "2026-12-03-add-agent-artifact-workspace",
+      "2026-12-03-add-artifact-ux",
+      "2026-12-03-slim-agent-registry-exports"
+    ],
+    "agent-artifact-workspace-static": [
+      "2026-12-04-agent-artifact-workspace-extensions",
+      "2026-12-03-add-agent-artifact-workspace"
+    ],
     "deck": [
       "2026-12-04-deck-ai-layout-panel",
       "2026-12-02-add-deck-presenter",
@@ -99,14 +109,6 @@
       "2026-08-28-canonical-editor-api-names",
       "2026-08-13-fix-registry-install-dependencies",
       "2026-06-02-improve-large-document-editing"
-    ],
-    "agent-artifact-workspace": [
-      "2026-12-03-add-agent-artifact-workspace",
-      "2026-12-03-add-artifact-ux",
-      "2026-12-03-slim-agent-registry-exports"
-    ],
-    "agent-artifact-workspace-static": [
-      "2026-12-03-add-agent-artifact-workspace"
     ],
     "agent-canvas": [
       "2026-12-03-add-agent-canvas",

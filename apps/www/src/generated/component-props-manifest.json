@@ -44,6 +44,18 @@
             "default": "'supervised'"
           },
           {
+            "name": "extraPlugins",
+            "required": false,
+            "type": "readonly PluginReference[]",
+            "description": "Plugins added to the artifact editor, turn diff and version compare."
+          },
+          {
+            "name": "extraTabs",
+            "required": false,
+            "type": "readonly AgentWorkspaceExtraTab[]",
+            "description": "Host-owned tabs rendered after the artifact tabs."
+          },
+          {
             "name": "initialComposer",
             "required": false,
             "type": "AgentWorkspaceComposer",
@@ -66,6 +78,12 @@
             "required": false,
             "type": "readonly ArtifactReviewComment[]",
             "default": "NO_COMMENTS"
+          },
+          {
+            "name": "starterPrompts",
+            "required": false,
+            "type": "readonly AgentWorkspaceStarterPrompt[]",
+            "description": "One-click prompts shown above the composer; each sends a turn."
           },
           {
             "name": "streamIntervalMs",
@@ -106,6 +124,9 @@
             "name": "data-artifact-node"
           },
           {
+            "name": "data-extra-tab"
+          },
+          {
             "name": "data-layout"
           },
           {
@@ -116,9 +137,11 @@
             "values": [
               "agent-artifact-card",
               "agent-artifact-chat",
+              "agent-artifact-extra-pane",
               "agent-artifact-pane",
               "agent-artifact-workspace",
               "agent-review-comments",
+              "agent-starter-prompts",
               "artifact-design-toggle",
               "artifact-remix-trigger",
               "artifact-share-copy",
@@ -175,6 +198,7 @@
           {
             "name": "data-slot",
             "values": [
+              "agent-artifact-live-block",
               "agent-artifact-workspace-static",
               "agent-permission-badge"
             ]
@@ -227,6 +251,7 @@
           {
             "name": "data-slot",
             "values": [
+              "agent-artifact-live-block",
               "agent-artifact-workspace-static",
               "agent-permission-badge"
             ]
