@@ -16,10 +16,16 @@ const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
 
 const appRoot = path.resolve(import.meta.dirname, '..');
 const expectedRoot = realpathSync(appRoot);
-const [project, ...rawArgs] = process.argv.slice(2);
+const [projectArg, ...rawArgs] = process.argv.slice(2);
+const projects = (projectArg ?? '')
+  .split(',')
+  .map((name) => name.trim())
+  .filter(Boolean);
 
-if (!project) {
-  console.error('Usage: node scripts/run-www-browser.mjs <project> [args...]');
+if (projects.length === 0) {
+  console.error(
+    'Usage: node scripts/run-www-browser.mjs <project[,project...]> [args...]'
+  );
   process.exit(1);
 }
 
@@ -419,7 +425,7 @@ const runPlaywright = (env) =>
       'test',
       '--config',
       'playwright.config.ts',
-      `--project=${project}`,
+      ...projects.map((project) => `--project=${project}`),
       ...passthroughArgs,
     ],
     env

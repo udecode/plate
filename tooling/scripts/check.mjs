@@ -832,7 +832,7 @@ export const steps = [
     cores: 2,
     holds: ['apps/www/.source-dev', 'apps/www/.next'],
     private: true,
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/regressions/ui-action-focus-continuity.spec.ts && PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:firefox tests/browser/regressions/ui-action-focus-continuity.spec.ts',
+    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox tests/browser/regressions/ui-action-focus-continuity.spec.ts',
     fix: 'Fix editor/composer/slot focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
     invariant:
       'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -2538,6 +2538,8 @@ export const manualOnly = {
   'test:watch': 'Watch mode.',
   'test:create-install':
     'Installs registry items into disposable workspaces over the network.',
+  'test:www-browser:firefox':
+    'Runs www Playwright specs in Firefox; www-focus-browser runs chromium and firefox on one shared server via scripts/run-www-browser.mjs.',
   'test:www-browser:webkit':
     'Runs www Playwright specs against a running www server.',
   'typecheck:all':
