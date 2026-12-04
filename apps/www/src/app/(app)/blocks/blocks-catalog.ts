@@ -61,10 +61,25 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
         'Sections lock on sign-off, edits ask for a fresh one, and the agent waits for approval.',
       title: 'Formal approvals',
     },
+    'agent-canvas-demo': {
+      description:
+        'Chat beside a three-mode Doc, Board and Budget Table canvas with ink steering and board fairies.',
+      title: 'Agent canvas',
+    },
+    'agent-composer-demo': {
+      description:
+        'Rich PromptEditor with live Markdown styling, $ skills, # PR/issue refs, {{slot}} Tab-fill and Queue & Steer.',
+      title: 'Agent composer',
+    },
     'board-demo': {
       description:
         'A whiteboard with notes, shapes, arrows, frames and pen strokes.',
       title: 'Board',
+    },
+    'chat-doc-artifact-demo': {
+      description:
+        'Split-screen AI chat beside co-editable Docs, Plans and Code with tracked diffs and turn rewind.',
+      title: 'Chat doc artifact',
     },
     'citations-demo': {
       description:
@@ -75,6 +90,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'An AI composer with @ context chips, slash commands and a Cmd+K bar.',
       title: 'Context chips & command bar',
+    },
+    'database-portal-demo': {
+      description:
+        'Role-scoped vendor, approver and conditional intake portals over one live Plate database.',
+      title: 'Database portals',
     },
     'deck-demo': {
       description:
@@ -110,6 +130,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
         'Pen markup over text and media, sent to the document agent in one tap.',
       title: 'Ink review',
     },
+    'mcp-app-artifact-demo': {
+      description:
+        'Sandboxed SEP-1865 MCP Apps ui:// widget inside chat with host-namespaced chips and a live CSP shield.',
+      title: 'MCP Apps sandbox',
+    },
     'mobile-diff-demo': {
       description:
         'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
@@ -135,9 +160,14 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
         'Wikilinks, a rename-safe backlinks panel and hover transclusion.',
       title: 'References & backlinks',
     },
+    'row-automations-demo': {
+      description:
+        'Row action buttons with DisableIf guards, status triggers, cron schedules and scoped update requests.',
+      title: 'Row automations',
+    },
     'smart-chip-demo': {
       description:
-        'Live GitHub, Linear and HubSpot chips that adapt to each viewer.',
+        'Live GitHub, Linear, HubSpot and Salesforce chips with per-viewer access and guarded write-back.',
       title: 'Smart chips',
     },
     'synced-block-demo': {
@@ -147,8 +177,13 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'agent-starter-demo': {
       description:
-        'Turnkey Cursor and Canvas-class Agent Workspace with rich PromptEditor, Questionnaire HITL, and live Docs, Board, Ink, and Table artifacts.',
+        'Agent workspace with rich PromptEditor, ask-user cards and live Docs, Board, Ink and Table artifacts.',
       title: 'Plate Agent starter workspace',
+    },
+    'table-io-demo': {
+      description:
+        'Import CSV, Airtable and formula .xlsx files with primary-key merge diffs and styled workbook export.',
+      title: 'Table import & XLSX export',
     },
     'template-demo': {
       description:
@@ -157,21 +192,40 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
   };
 
+// Extra demos a slice ships beside its `demoHref`. They inherit the owning
+// slice's category, docs and tier.
+const SLICE_COMPANION_SLUGS: Partial<Record<string, readonly string[]>> = {
+  'board-workspace': ['agent-canvas-demo'],
+  'context-chips': ['agent-composer-demo'],
+  'database-block': [
+    'database-portal-demo',
+    'row-automations-demo',
+    'table-io-demo',
+  ],
+};
+
 const SLICE_BLOCKS = PRO_SLICES.flatMap((slice): Block[] => {
-  const slug = slice.demoHref?.replace('/blocks/', '');
-  const copy = slug ? SLICE_BLOCK_COPY[slug] : undefined;
-
-  if (!slug || !copy) return [];
-
-  return [
-    {
-      ...copy,
-      category: slice.category,
-      docHref: slice.docHref,
-      slug,
-      tier: BUSINESS_SLICE_NAMES.has(slice.name) ? 'Business' : 'Pro',
-    },
+  const primary = slice.demoHref?.replace('/blocks/', '');
+  const slugs = [
+    ...(primary ? [primary] : []),
+    ...(SLICE_COMPANION_SLUGS[slice.name] ?? []),
   ];
+
+  return slugs.flatMap((slug): Block[] => {
+    const copy = SLICE_BLOCK_COPY[slug];
+
+    if (!copy) return [];
+
+    return [
+      {
+        ...copy,
+        category: slice.category,
+        docHref: slice.docHref,
+        slug,
+        tier: BUSINESS_SLICE_NAMES.has(slice.name) ? 'Business' : 'Pro',
+      },
+    ];
+  });
 });
 
 const VIRAL_BLOCKS = [
@@ -279,16 +333,38 @@ const VIRAL_BLOCKS = [
     slug: 'artifact-fork-remix-demo',
     title: 'Artifact Fork & Remix',
   },
+  {
+    description:
+      'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
+    docHref: '/docs/ink',
+    slug: 'ink-steer-chat-demo',
+    title: 'Ink steer chat',
+  },
+  {
+    description:
+      'Stream a live calculated budget table into AI chat and morph it into a Timeline or Chart.',
+    docHref: '/docs/table',
+    slug: 'chat-table-morph-demo',
+    title: 'Chat table morph',
+  },
+  {
+    description:
+      'Click any preview element to drop it into PromptEditor as a chip and apply validated AI patches.',
+    docHref: '/docs/prompt-editor',
+    slug: 'element-pick-composer-demo',
+    title: 'Element pick composer',
+  },
 ].map((block): Block => ({ ...block, category: 'viral', tier: 'MIT' }));
 
 export const BLOCKS = [...SLICE_BLOCKS, ...VIRAL_BLOCKS];
 
 const FEATURED_SLUGS = [
+  'agent-starter-demo',
   'records-demo',
+  'live-explainer-demo',
+  'mcp-app-artifact-demo',
   'board-demo',
-  'approvals-demo',
-  'pengpt-demo',
-  'document-tabs-demo',
+  'ink-steer-chat-demo',
 ];
 
 export function getBlocksForTab(tab: BlockTab) {
@@ -301,7 +377,13 @@ export function getBlocksForTab(tab: BlockTab) {
   return BLOCKS.filter((block) => block.category === tab);
 }
 
-export function getBlockTemplate(name: 'paper' | 'potion') {
+export function getTabCount(tab: BlockTab) {
+  return tab === 'templates'
+    ? PRO_TEMPLATES.length
+    : getBlocksForTab(tab).length;
+}
+
+export function getBlockTemplate(name: 'agent' | 'paper' | 'potion') {
   const template = PRO_TEMPLATES.find((item) => item.name === name);
 
   if (!template) throw new Error(`Missing Pro template: ${name}`);

@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRightIcon } from 'lucide-react';
+import { ArrowRightIcon, LayoutTemplateIcon } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -17,6 +17,7 @@ import {
   type BlockTab,
   getBlocksForTab,
   getBlockTemplate,
+  getTabCount,
 } from './blocks-catalog';
 
 const INITIAL_VISIBLE = 5;
@@ -33,7 +34,8 @@ const COPY = {
     templateDemo: '在线演示',
     templateDocs: '模板文档',
     templates: '模板',
-    templatesDescription: '两个可直接克隆上线的完整应用模板。',
+    templatesDescription:
+      '三个可直接克隆上线的完整应用模板：Potion、Paper 与 Plate Agent。',
   },
   en: {
     earlyAccess: 'Join early access',
@@ -46,13 +48,17 @@ const COPY = {
     templateDemo: 'Live demo',
     templateDocs: 'Template docs',
     templates: 'Templates',
-    templatesDescription: 'Two full app templates you clone and ship.',
+    templatesDescription:
+      'Three full app templates (Potion, Paper, and Plate Agent) you can clone and ship.',
   },
 } as const;
 
 type BlocksLocale = keyof typeof COPY;
 
-function getTemplateActions(name: 'paper' | 'potion', locale: BlocksLocale) {
+function getTemplateActions(
+  name: 'agent' | 'paper' | 'potion',
+  locale: BlocksLocale
+) {
   const copy = COPY[locale];
   const template = getBlockTemplate(name);
 
@@ -74,66 +80,93 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
   return (
     <div className="container-wrapper flex-1" data-slot="blocks-gallery">
       <div className="container mx-auto flex max-w-screen-xl flex-col px-4 md:px-6">
-        <header className="flex max-w-2xl flex-col gap-3 pt-10 pb-8 md:pt-14">
+        <header className="flex max-w-2xl flex-col gap-3 pt-8 pb-6 md:pt-10 md:pb-7">
           <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
             {copy.heading}
           </h1>
           <p className="text-base text-pretty text-muted-foreground">
             {copy.subtitle}
           </p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <Link
-              className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground"
-              href={hrefWithLocale('/docs/pro', locale)}
-            >
-              {copy.proDocs}
-              <ArrowRightIcon className="size-3.5 text-muted-foreground" />
-            </Link>
-            <span aria-hidden className="h-3.5 w-px bg-border" />
-            <button
-              className="text-muted-foreground transition-colors hover:text-foreground"
+          <div className="flex flex-wrap items-center gap-1 pt-1 sm:gap-1.5">
+            <Button
+              className="h-8 gap-1.5 px-2.5 shadow-none has-[>svg]:px-2.5 sm:px-3 sm:has-[>svg]:px-3"
+              size="sm"
               type="button"
+              variant="outline"
               onClick={() => setTab('templates')}
             >
+              <LayoutTemplateIcon className="text-muted-foreground" />
               {copy.templates}
-            </button>
-            <span aria-hidden className="h-3.5 w-px bg-border" />
-            <Link
-              className="text-muted-foreground transition-colors hover:text-foreground"
-              href={hrefWithLocale('/pricing', locale)}
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {getTabCount('templates')}
+              </span>
+            </Button>
+            <Button
+              asChild
+              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5"
+              size="sm"
+              variant="ghost"
             >
-              {copy.pricing}
-            </Link>
+              <Link href={hrefWithLocale('/docs/pro', locale)}>
+                {copy.proDocs}
+                <ArrowRightIcon className="size-3.5" />
+              </Link>
+            </Button>
+            <Button
+              asChild
+              className="h-8 px-2 text-muted-foreground hover:text-foreground sm:px-2.5"
+              size="sm"
+              variant="ghost"
+            >
+              <Link href={hrefWithLocale('/pricing', locale)}>
+                {copy.pricing}
+              </Link>
+            </Button>
           </div>
         </header>
 
         <nav
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 no-scrollbar overflow-x-auto border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6 md:px-6"
+          className="sticky top-(--header-height) z-20 -mx-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6"
         >
-          <div className="flex w-max items-center gap-5" role="tablist">
-            {BLOCK_TABS.map((value) => {
-              const active = value === tab;
+          <div className="no-scrollbar overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] px-4 md:[mask-image:none] md:px-6">
+            <div
+              className="flex w-max items-center gap-5 pr-6 md:pr-0"
+              role="tablist"
+            >
+              {BLOCK_TABS.map((value) => {
+                const active = value === tab;
 
-              return (
-                <button
-                  key={value}
-                  aria-selected={active}
-                  className={cn(
-                    '-mb-px h-10 border-b-2 text-sm whitespace-nowrap transition-colors',
-                    active
-                      ? 'border-foreground font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
-                  )}
-                  data-state={active ? 'active' : 'inactive'}
-                  role="tab"
-                  type="button"
-                  onClick={() => setTab(value)}
-                >
-                  {BLOCK_TAB_LABELS[value][locale]}
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={value}
+                    aria-selected={active}
+                    className={cn(
+                      'group -mb-px inline-flex h-10 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap transition-colors',
+                      active
+                        ? 'border-foreground font-medium text-foreground'
+                        : 'border-transparent text-muted-foreground hover:text-foreground'
+                    )}
+                    data-state={active ? 'active' : 'inactive'}
+                    role="tab"
+                    type="button"
+                    onClick={() => setTab(value)}
+                  >
+                    {BLOCK_TAB_LABELS[value][locale]}
+                    <span
+                      className={cn(
+                        'text-xs font-normal tabular-nums transition-colors',
+                        active
+                          ? 'text-muted-foreground'
+                          : 'text-muted-foreground/60 group-hover:text-muted-foreground'
+                      )}
+                    >
+                      {getTabCount(value)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </nav>
 
@@ -145,6 +178,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
               </p>
               <HomeTemplatesPreview
                 actions={{
+                  agent: getTemplateActions('agent', locale),
                   paper: getTemplateActions('paper', locale),
                   potion: getTemplateActions('potion', locale),
                 }}

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ArrowUpRight,
   Check,
   Clipboard,
   Fullscreen,
@@ -134,9 +135,32 @@ export function BlockPreviewFrame({
       data-slot="block-preview-frame"
       id={block.slug}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="min-w-0 text-base font-semibold tracking-tight">
+            <a
+              className="underline-offset-4 hover:underline"
+              href={`#${block.slug}`}
+            >
+              {block.title}
+            </a>
+          </h3>
+          <LabelPill label={block.tier} />
+          <Link
+            className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            href={hrefWithLocale(block.docHref, locale)}
+          >
+            {copy.docs}
+            <ArrowUpRight className="size-3.5" />
+          </Link>
+        </div>
+        <p className="max-w-3xl text-sm text-pretty text-muted-foreground">
+          {block.description}
+        </p>
+      </div>
+
+      <div className="flex min-w-0 items-center gap-2">
         <Tabs
-          className="order-2 sm:order-none"
           value={view}
           onValueChange={(value) => {
             const next = value === 'code' ? 'code' : 'preview';
@@ -151,28 +175,8 @@ export function BlockPreviewFrame({
           </TabsList>
         </Tabs>
 
-        <Separator
-          className="mx-1 hidden h-4! sm:block"
-          orientation="vertical"
-        />
-
-        <div className="order-1 flex min-w-0 basis-full items-center gap-2 sm:order-none sm:flex-1 sm:basis-0">
-          <h3 className="min-w-0 shrink-0 truncate text-sm font-medium">
-            <a
-              className="underline-offset-2 hover:underline"
-              href={`#${block.slug}`}
-            >
-              {block.title}
-            </a>
-          </h3>
-          <LabelPill label={block.tier} />
-          <p className="hidden min-w-0 truncate text-sm text-muted-foreground xl:block">
-            {block.description}
-          </p>
-        </div>
-
-        <div className="order-3 ml-auto flex shrink-0 items-center gap-2 sm:order-none">
-          <div className="flex h-8 items-center gap-1 rounded-md border p-[3px]">
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          <div className="flex h-8 shrink-0 items-center gap-1 rounded-md border p-[3px]">
             <ToggleGroup
               className="hidden gap-1 *:data-[slot=toggle-group-item]:size-6! *:data-[slot=toggle-group-item]:rounded-sm! lg:flex"
               type="single"
@@ -241,13 +245,8 @@ export function BlockPreviewFrame({
             </Button>
           </div>
 
-          <Separator
-            className="mx-1 hidden h-4! lg:block"
-            orientation="vertical"
-          />
-
           <Button
-            className="h-8 w-fit gap-1.5 px-2 shadow-none"
+            className="h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
             size="sm"
             title={getRegistryInstallCommand(block.slug)}
             type="button"
@@ -257,18 +256,11 @@ export function BlockPreviewFrame({
             }
           >
             {isCopied ? <Check /> : <Terminal />}
-            <span className="hidden font-mono text-xs xl:inline">
+            <span className="hidden min-w-0 truncate font-mono text-xs md:inline">
               {getRegistryInstallCommand(block.slug)}
             </span>
-            <span className="sr-only xl:hidden">{copy.copyInstall}</span>
+            <span className="sr-only md:hidden">{copy.copyInstall}</span>
           </Button>
-
-          <Link
-            className="px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            href={hrefWithLocale(block.docHref, locale)}
-          >
-            {copy.docs}
-          </Link>
         </div>
       </div>
 
@@ -278,10 +270,10 @@ export function BlockPreviewFrame({
       >
         <div
           aria-hidden
-          className="absolute inset-0 rounded-xl [background-image:radial-gradient(#d4d4d4_1px,transparent_1px)] [background-size:20px_20px] dark:[background-image:radial-gradient(#404040_1px,transparent_1px)]"
+          className="absolute inset-0 rounded-xl bg-muted/30 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:16px_16px]"
         />
         <div
-          className="relative mx-auto h-full overflow-hidden rounded-xl border bg-background transition-[max-width] duration-300 ease-out"
+          className="relative mx-auto h-full overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs transition-[max-width] duration-300 ease-out"
           style={{ maxWidth: VIEWPORT_WIDTHS[viewport] }}
         >
           {nearViewport && (

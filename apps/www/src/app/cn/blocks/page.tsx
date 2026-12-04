@@ -5,7 +5,7 @@ import { BlocksGallery } from '@/app/(app)/blocks/blocks-gallery';
 import { siteConfig } from '@/config/site';
 
 const title = '区块';
-const description = `${BLOCKS.length} 个可交互的 Plate 编辑器区块，覆盖协作、工作区、治理与发布场景，并附带 Potion 与 Paper 模板。一条命令安装，代码完全归你所有。`;
+const description = `${BLOCKS.length} 个可交互的 Plate 编辑器区块，覆盖协作、工作区、治理与发布场景，并附带 Potion、Paper 与 Plate Agent 模板。一条命令安装，代码完全归你所有。`;
 const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
 
 export const metadata: Metadata = {
