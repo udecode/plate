@@ -2024,6 +2024,7 @@ export const steps = [
       'docs/development/agent-skills.md',
       'docs/development/formal-checks.md',
       'docs/development/plate-workflow.md',
+      'docs/plans/topics/ceo-queue.json',
       'tooling/scripts/check-agent-contracts',
       'tooling/scripts/read-budget.mjs',
       'tooling/scripts/type-probe-guard.mjs'
