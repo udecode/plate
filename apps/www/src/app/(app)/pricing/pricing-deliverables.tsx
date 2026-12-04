@@ -80,6 +80,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: '浏览器 + Cloudflare DO 房间（可选 AI 智能体）',
     title: '白板工作区与空间智能体',
   },
+  'branch-review': {
+    description:
+      '持久化 Cloudflare Worker 与带版本校验的 D1 多文档分支审阅收件箱、跨文档评论分流、MCP 2025-11-25 编程智能体闭环，以及 Claude Code / Cursor / T3 Code 钩子片段。',
+    infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
+    title: '分支审阅收件箱与 MCP 钩子',
+  },
   'change-requests': {
     description:
       'Word .docx 修订记录导入（建议模式与直接红线模式）以及多作者变更请求审阅助手。',
@@ -231,6 +237,18 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Worker + D1',
     title: '锁定模板与批量邮件合并',
   },
+  'vault-mcp': {
+    description:
+      '16 工具多知识库 MCP 服务器、ACP 客户端桥接、CloudSafe FTS5/BM25 跨库记忆路由器、加固 Node/OPFS 文件系统适配器、AutoGit 快照与 D1 Worker。',
+    infra: 'Cloudflare Worker + D1 FTS5 或本地 stdio/HTTP',
+    title: '多知识库 MCP、ACP 与 CloudSafe 记忆路由器',
+  },
+  'workspace-types': {
+    description:
+      '独立 Cloudflare Worker（无需编辑器运行时）、单行原子 D1/内存存储（含 tags_json）、SQLite/D1 JSON1 查询与键集游标分页、有界 /= 公式以及面向 Business 安全门禁的 /button 动作。',
+    infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
+    title: '工作区超级标签与 .base D1/JSON1 Worker',
+  },
 };
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
@@ -296,6 +314,12 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'voice-compliance-consent-pii-and-zero-audio':
     '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
+  'workspace-branch-inbox-and-refactor-locks':
+    '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
+  'workspace-query-fts-acl-and-cursor-isolation':
+    '工作区查询 FTS5/JSON1 权限控制、签名游标隔离与零泄露聚合',
+  'workspace-schemas-lock-redaction-and-formula-sandbox':
+    '工作区超级标签模式锁、按角色隔离字段脱敏、公式沙箱与签名 WORM 回执',
   'workspace-shape-and-e2ee-key-epoch':
     '工作区 Shape ACL、智能体分支写入集与本地 E2EE 密钥代际隔离',
 };

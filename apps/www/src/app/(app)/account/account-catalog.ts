@@ -138,12 +138,12 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'agent-artifact-workspace-security',
         title:
-          'Agent artifact section locks, Managed Policy caps, zero-oracle shares & paa1. receipts',
+          'Agent artifact section locks, Managed Policy caps, zero-oracle shares & signed receipts',
       },
       {
         id: 'mcp-apps-security',
         title:
-          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, Spotlighting & pma1. receipts',
+          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, Spotlighting & signed receipts',
       },
       {
         id: 'artifact-ux-share-remix-security',
@@ -181,7 +181,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'workspace-schemas-lock-redaction-and-formula-sandbox',
         title:
-          'Workspace supertag schema locks, two-world field redaction, formula sandbox & pra1. WORM receipts',
+          'Workspace supertag schema locks, role-isolated field redaction, formula sandbox & signed WORM receipts',
       },
     ],
     id: 'agents',
@@ -310,7 +310,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/chat-doc-artifact-demo',
     description:
-      'Zero-platejs Cloudflare Worker and atomic D1 persistence for live Plate agent artifacts, per-turn immutable checkpoints, CAS rewind, and SHA-256-hashed versioned share links.',
+      'Standalone Cloudflare Worker (zero editor runtime) and atomic D1 persistence for live Plate agent artifacts, per-turn immutable checkpoints, version-checked rewind, and SHA-256-hashed versioned share links.',
     docHref: '/docs/pro/slices/agent-workspace',
     files: [
       '@lib/agent-workspace/agent-workspace-engine.ts',
@@ -365,7 +365,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/branch-review-inbox-demo',
     description:
-      'Durable Cloudflare Worker and D1 optimistic-CAS multi-doc branch review inbox, cross-doc comment triage, MCP 2025-11-25 coding-agent loop, and Claude Code / Cursor / T3 Code hook snippets.',
+      'Durable Cloudflare Worker and version-checked D1 multi-doc branch review inbox, cross-doc comment triage, MCP 2025-11-25 coding-agent loop, and Claude Code / Cursor / T3 Code hook snippets.',
     docHref: '/docs/pro/slices/branch-review',
     files: [
       '@lib/branch-review/branch-inbox-engine.ts',
@@ -656,7 +656,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/live-block-demo',
     description:
-      '47 curated Plate-styled vertical catalog components, zero-JS RSC static renderer, zero-platejs SpecStream, vision, and Explainer Pack Worker, If-Match CAS actions, and Records/Board/MCP bindings.',
+      '47 curated Plate-styled vertical catalog components, zero-JS RSC static renderer, standalone SpecStream, vision, and Explainer Pack Worker, If-Match optimistic-lock actions, and Records/Board/MCP bindings.',
     docHref: '/docs/pro/slices/live-blocks',
     files: [
       '@lib/live-blocks/live-blocks-catalog.ts',
@@ -678,7 +678,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/mcp-app-artifact-demo',
     description:
-      'Zero-platejs Cloudflare Worker cross-origin Sandbox Proxy for SEP-1865 MCP Apps ui:// widgets with HMAC launch-token binding, HTTP Content-Security-Policy compilation, and HostContext theme sync.',
+      'Standalone Cloudflare Worker cross-origin Sandbox Proxy for SEP-1865 MCP Apps ui:// widgets with HMAC launch-token binding, HTTP Content-Security-Policy compilation, and HostContext theme sync.',
     docHref: '/docs/pro/slices/mcp-apps',
     files: [
       '@lib/mcp-apps/artifact-sandbox-engine.ts',
@@ -695,7 +695,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/meeting-to-spec-demo',
     description:
-      'Botless browser/Electron audio and energy-VAD capture adapters, D1/Memory optimistic-CAS session store, fail-closed zero-platejs Cloudflare Worker with crash-safe zero-retention R2 audio discard, and grounded EmailPress and Deck follow-up packs.',
+      'Botless browser/Electron audio and energy-VAD capture adapters, version-checked D1/Memory session store, fail-closed standalone Cloudflare Worker with crash-safe zero-retention R2 audio discard, and grounded EmailPress and Deck follow-up packs.',
     docHref: '/docs/pro/slices/meeting-docs',
     files: [
       '@lib/meeting-docs/meeting-docs-engine.ts',
@@ -887,7 +887,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/supertags-demo',
     description:
-      'Zero-platejs Cloudflare Worker, single-row atomic D1/Memory CAS store with tags_json, #9 SQLite/D1 JSON1 2-valued query & keyset cursor pack, bounded /= formulas, and Business-guard-ready /button actions.',
+      'Standalone Cloudflare Worker (zero editor runtime), single-row atomic D1/Memory store with tags_json, SQLite/D1 JSON1 query and keyset cursor pagination, bounded /= formulas, and Business-guard-ready /button actions.',
     docHref: '/docs/pro/slices/workspace-types',
     files: [
       '@lib/workspace-types/supertags-engine.ts',

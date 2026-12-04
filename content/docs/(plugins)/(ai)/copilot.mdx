@@ -8,7 +8,7 @@ docs:
 
 <ComponentPreview name="copilot-demo" caption="Press Ctrl+Space or type a trailing space to stream inline ghost text, then press Tab to accept." />
 
-Copilot ghost text is transient UI, and showing a completion leaves the document and undo history unchanged. Accepting it writes the parsed inline nodes the way typing does, so they land as plain content in Editing and as a suggested insertion in Suggesting.
+Copilot ghost text runs on a session-scoped speculative lane (`SpeculativeLane`), so streaming completions stay out of document updates, undo history, and CRDT sync traffic. Accepting a completion writes the parsed inline nodes the way typing does, landing as plain content in Editing and as a suggested insertion in Suggesting.
 
 <PackageInfo>
 
@@ -388,6 +388,140 @@ export async function POST(req: NextRequest) {
 - **Rate limiting**: Throttle per-user completion requests on the server.
 - **API key security**: Keep shared provider credentials out of client bundles and request bodies.
 
+## Speculative lanes
+
+`CopilotPlugin` runs on Plate's `SpeculativeLane` API. When a completion starts, `CopilotPlugin` opens a point-anchored lane at the caret with `deferDuringComposition: true` and `onConflict: 'abort'`, streams parsed inline Markdown into `hypothesisTail` without running `editor.update`, paints the ghost widget through `createSpeculativeDecorationSource`, and commits accepted text in one undoable transaction. Because lane revisions stay session-scoped until promotion, streaming tokens do not pollute undo history, persisted document records, or CRDT sync oplogs.
+
+Use `SpeculativeLane` directly when building custom ghost text, live voice dictation that separates a confirmed `stablePrefix` from a revising `hypothesisTail`, or streaming AI previews anchored to a point, range, block, or block span.
+
+### Open, revise, and promote a lane
+
+```tsx title="dictation-lane.ts" showLineNumbers
+import {
+  getSpeculativeLane,
+  getSpeculativeLanes,
+  openSpeculativeLane,
+  speculativePromotion,
+  subscribeSpeculativeLanes,
+  type Editor,
+} from 'platejs';
+
+export function startDictation(editor: Editor) {
+  const selection = editor.read.selection();
+
+  if (!selection) return null;
+
+  const unsubscribe = subscribeSpeculativeLanes(editor, (lanes) => {
+    void lanes.length;
+  });
+
+  const lane = openSpeculativeLane(editor, {
+    anchor: { at: selection.focus, kind: 'point' },
+    deferDuringComposition: true,
+    hypothesisTail: 'listening...',
+    id: 'voice-dictation',
+    onConflict: 'remap',
+    scheduler: 'raf',
+    stablePrefix: '',
+    ttlMs: 30_000,
+  });
+
+  lane.revise({
+    appendStable: 'Ship the release ',
+    hypothesisTail: 'tomorrow morning',
+  });
+
+  const active = getSpeculativeLane(editor, 'voice-dictation');
+  const allLanes = getSpeculativeLanes(editor);
+
+  // Promote only stablePrefix and keep the lane open at the post-insert edge.
+  lane.promote({ scope: 'stable', selection: 'after' });
+
+  // Promote the remaining hypothesisTail and close the lane in one commit.
+  const result = lane.promote({ history: 'isolate', scope: 'all' });
+
+  unsubscribe();
+
+  return { active, allLanes, result };
+}
+```
+
+Commits created by `lane.promote()` carry the `speculativePromotion` annotation so commit listeners can tell promoted edits apart from normal typing:
+
+```tsx
+import { speculativePromotion, type Editor } from 'platejs';
+
+export function watchPromotions(editor: Editor) {
+  return editor.subscribeCommit((commit) => {
+    const promoted = commit.annotation(speculativePromotion);
+
+    if (promoted) {
+      // promoted is readonly SpeculativePromotionRecord[] ({ laneId, revision, scope })
+      void promoted;
+    }
+  });
+}
+```
+
+### Render decorations and subscribe in React
+
+Use `createSpeculativeDecorationSource` inside a plugin's `decorate` config to paint active lanes on their owner node with frame-coalesced updates and automatic IME deferral. In React components outside the editor tree, read lane snapshots with `useSpeculativeLanes` and `useSpeculativeLane`:
+
+```tsx title="speculative-overlay.tsx" showLineNumbers
+import {
+  createSpeculativeDecorationSource,
+  definePlugin,
+  type SpeculativeLaneSnapshot,
+} from 'platejs';
+import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
+
+const dictationDecoration = createSpeculativeDecorationSource<
+  React.ReactNode,
+  string
+>({
+  filter: (lane): lane is SpeculativeLaneSnapshot<string> =>
+    typeof lane.hypothesisTail === 'string',
+  id: 'dictation-preview',
+  presentation: 'widget',
+  render: (lane) => (
+    <span className="text-muted-foreground">
+      {lane.stablePrefix}
+      {lane.hypothesisTail}
+    </span>
+  ),
+});
+
+export const DictationOverlayPlugin = definePlugin('dictation-overlay', {
+  decorate: {
+    observe: ({ editor, refresh }) =>
+      dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
+    read: ({ editor, entry }) =>
+      dictationDecoration.read({ editor, entry }),
+    static: false,
+  },
+});
+
+export function DictationStatusBar() {
+  const lanes = useSpeculativeLanes();
+  const voiceLane = useSpeculativeLane('voice-dictation');
+
+  if (!voiceLane) return null;
+
+  return (
+    <div>
+      Active lanes: {lanes.length} ({voiceLane.status})
+    </div>
+  );
+}
+```
+
+Key lifecycle contracts:
+
+- **Session-scoped state:** Active lanes stay out of undo history, persisted document records, and CRDT sync oplogs until `lane.promote()` commits. Frozen document views do not expose active lanes.
+- **Logical versus paint snapshots:** `lane.snapshot()` and `lane.subscribe()` reflect revisions immediately, while decoration paint snapshots coalesce through `scheduler` (`'raf'` by default) and pause during IME composition when `deferDuringComposition` is `true`.
+- **Terminal states:** `'aborted'`, `'promoted'`, and `'stale'` are final. Undo does not reopen a stale lane.
+- **Transaction staging:** Pass `{ tx }` to `openSpeculativeLane`, `lane.revise`, `lane.abort`, or `lane.promote` to stage lane transitions onto an active transaction so dry runs (`editor.can`) and refused commits discard them cleanly.
+
 ## Plugins
 
 ### `CopilotPlugin`
@@ -463,6 +597,53 @@ Example shortcut: `Ctrl+Space`
 ### `editor.plugin(CopilotPlugin).api.stop()`
 
 Cancels any debounced trigger, aborts the active completion request, and clears loading state.
+
+### `openSpeculativeLane(editor, options)`
+
+Imported from `platejs`. Opens an anchored ephemeral lane and returns a `SpeculativeLane` handle (`id`, `revise`, `promote`, `abort`, `flush`, `snapshot`, `subscribe`).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `anchor` | `SpeculativeAnchorInput` | Target anchor (`kind: 'point' \| 'range' \| 'block' \| 'blocks'`, optional `root`, `association`, `deletion` defaulting to `'drop'`). |
+| `stablePrefix` | `string \| readonly Descendant[]` | Confirmed portion of the streaming payload. |
+| `hypothesisTail` | `string \| readonly Descendant[]` | Revising tail rendered after `stablePrefix`. |
+| `id` | `string` | Optional lane ID. Opening a duplicate active `id` throws. |
+| `meta` | `TMeta` | Caller-owned metadata attached to every snapshot. |
+| `deferDuringComposition` | `boolean` | Pause decoration paint flushes during IME composition. Defaults to `true`. |
+| `onConflict` | `'abort' \| 'remap' \| 'stale'` | Policy when a concurrent edit touches the anchor span. Defaults to `'remap'` for `'point'`/`'block'` and `'stale'` for `'range'`/`'blocks'`. |
+| `scheduler` | `'microtask' \| 'raf' \| 'sync' \| { schedule }` | Paint coalescing scheduler for decoration refreshes. Defaults to `'raf'`. |
+| `ttlMs` | `number` | Optional positive inactivity timeout in milliseconds before the lane auto-aborts. |
+| `tx` | `SpeculativeTransaction` | Stage lane opening onto an active transaction or spec builder. |
+
+`lane.revise(input, { tx }?)` updates `stablePrefix`, `appendStable` (cannot be combined with `stablePrefix`), `hypothesisTail`, or `meta`. `lane.promote(options?)` writes one atomic commit (or authored suggestion on a propose-only view) supporting `scope: 'all' | 'stable'`, `history` (default `'isolate'`), `selection: 'preserve' | 'after' | 'unchanged'` (default `'preserve'`), `target`, `tx`, and custom `apply` / `nextAnchor` callbacks. `lane.abort({ tx }?)` closes the lane without mutating the document.
+
+### `getSpeculativeLane(editor, id)`
+
+Imported from `platejs`. Returns the view-projected `SpeculativeLaneSnapshot` for `id`, or `null` when absent.
+
+### `getSpeculativeLanes(editor)`
+
+Imported from `platejs`. Returns a frozen array of all visible `SpeculativeLaneSnapshot` values on `editor`.
+
+### `subscribeSpeculativeLanes(editor, listener)`
+
+Imported from `platejs`. Subscribes to speculative lane additions, revisions, and terminal transitions on `editor`, returning an unsubscribe function.
+
+### `createSpeculativeDecorationSource(options)`
+
+Imported from `platejs`. Creates a headless-safe `DecorationSource` that paints active lanes on their owner node with value memoization and IME deferral. Accepts `id`, `render`, optional `filter`, `presentation` (`'widget'` default, or `'replace'` for eligible `range` and `blocks` lanes with automatic fallback to `'widget'`), `as`, `attributes`, and `renderEmpty` (default `false`).
+
+### `speculativePromotion`
+
+Imported from `platejs`. Commit annotation (`readonly SpeculativePromotionRecord[]`) stamped onto every commit that promotes one or more speculative lanes, with `{ laneId, revision, scope }` entries.
+
+### `useSpeculativeLanes(editor?)`
+
+Imported from `platejs/react`. React hook backed by `useSyncExternalStore` that returns all visible `SpeculativeLaneSnapshot` values for the active context editor or an explicit `editor`.
+
+### `useSpeculativeLane(id, editor?)`
+
+Imported from `platejs/react`. React hook that returns the `SpeculativeLaneSnapshot` for `id` on the active context editor or an explicit `editor`, or `null` when absent.
 
 ## Pro and Business
 
