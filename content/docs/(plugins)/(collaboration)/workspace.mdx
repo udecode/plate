@@ -104,6 +104,35 @@ if (specId && indexId) {
 
 Call `workspace.destroy()` when tearing down the workspace. To persist and hydrate workspace cohorts across reloads, pass a `StorageAdapter` (such as `indexedDbStorageAdapter` or `opfsStorageAdapter` from `platejs/sync/local`) to `openWorkspace({ createEditor, storage })` (`namespace` defaults to `'workspace'`).
 
+`openWorkspace` persists each document as a canonical `PersistedDocument` envelope (`{ document, schema }`) alongside a v4 cohort manifest and passes `initialValue?: EditorDocumentValue | PersistedDocument` into `createEditor`:
+
+- Corrupt manifests, tampered or missing document chunks, and malformed stored envelopes throw `WorkspaceError` with `code: 'corrupt-storage'` instead of opening blank documents.
+- Opening or cold-reading a persisted document whose schema identity differs from the current editor throws `WorkspaceError` with `code: 'schema-mismatch'`.
+- To upgrade stored documents in place across schema versions, compose [`migrateDocument`](/docs/editor#document-migrations) inside `createEditor` with `source: 'current'` (so raw documents from `create()` or branches validate as current while stored envelopes migrate from their recorded schema identity). Both `workspace.open()` and cold `workspace.readDocument()` conditionally write upgraded envelopes back to storage without overwriting concurrent newer edits:
+
+```ts
+import { createEditor } from "platejs";
+import { migrateDocument } from "platejs/migrations";
+import { indexedDbStorageAdapter } from "platejs/sync/local";
+import { openWorkspace } from "platejs/workspace";
+
+const workspace = await openWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({
+      id: docId,
+      initialValue: initialValue
+        ? migrateDocument(initialValue, {
+            migrations: AppMigrations,
+            source: "current",
+          }).output
+        : defaultDoc(),
+      plugins: AppKit,
+      schema: AppSchema,
+    }),
+  storage: indexedDbStorageAdapter(),
+});
+```
+
 ## Document handles and retention
 
 Every document is addressed by a branded `DocId` (`parseDocId`) or canonical `doc://<id>[?root=<root>][#<blockId>]` URL (`parseDocUrl` / `formatDocUrl`).

@@ -1,7 +1,9 @@
 export {
   areEditorSchemaIdentitiesEqual,
   canonicalJson,
+  createSchemaMismatchError,
   hashSchemaIdentityString,
+  isSchemaMismatchError,
   readEditorSchemaIdentity,
 } from './canonical';
 export { compileEditorSchemaContributions } from './compile';
@@ -30,6 +32,8 @@ export { getEditorSchemaDeclarationKey } from './overrides';
 export {
   getCompiledPropertyCandidates,
   getCompiledPropertyMergeStrategy,
+  getRegisteredSetValuedResolver,
+  registerSetValuedResolver,
   resolveCompiledSchemaProperty,
   schemaSetValuedResolver,
   tracksPlaces,

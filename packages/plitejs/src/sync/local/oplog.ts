@@ -38,7 +38,10 @@ import {
   recordStoreToJson,
   showValueRecords,
 } from '../../core/record-store';
-import { schemaSetValuedResolver } from '../../core/schema-compiler';
+import {
+  registerSetValuedResolver,
+  schemaSetValuedResolver,
+} from '../../core/schema-compiler';
 import { createEditor } from '../../create-editor';
 import type {
   EditorBranchConflict,
@@ -507,6 +510,22 @@ export const isPayloadAllowedByRevokedCutoff = (
   return true;
 };
 
+const isEncryptedEnvelopeShape = (raw: unknown): raw is EncryptedEnvelope =>
+  isRecord(raw) &&
+  typeof raw.version === 'number' &&
+  Number.isSafeInteger(raw.version) &&
+  typeof raw.algorithm === 'string' &&
+  raw.algorithm.length > 0 &&
+  typeof raw.ciphertext === 'string' &&
+  typeof raw.docId === 'string' &&
+  isValidKeyEpochId(raw.epochId) &&
+  typeof raw.iv === 'string' &&
+  (raw.kind === 'inc' || raw.kind === 'snap' || raw.kind === 'shallow') &&
+  typeof raw.salt === 'string' &&
+  typeof raw.sig === 'string' &&
+  typeof raw.spaceId === 'string' &&
+  typeof raw.writerDeviceId === 'string';
+
 /**
  * Creates a pure-TypeScript causal `LocalOplog` backed by canonical v4
  * `DocumentChange`, `#1 RecordCrdtState` join-semilattice, Loro 4-mode export,
@@ -588,9 +607,23 @@ export const createLocalOplog = (
     return cachedSchemaFingerprint;
   };
 
-  let baseDocument: EditorDocumentValue = cloneJson(
-    options.initialValue ?? authorityOwner.read.value()
-  );
+  let baseDocument: EditorDocumentValue;
+
+  try {
+    baseDocument = cloneJson(
+      options.initialValue ?? authorityOwner.read.value()
+    );
+    validateDocument(baseDocument);
+  } catch (error) {
+    if (ownsAuthorityEditor) {
+      try {
+        authorityOwner.destroy();
+      } catch {
+        // Ignore teardown error after invalid initialValue rejection.
+      }
+    }
+    throw error;
+  }
   let currentDocument: EditorDocumentValue = cloneJson(baseDocument);
   let currentRecordCrdt: RecordCrdtState = seedRecordCrdtFromDocument(
     baseDocument,
@@ -1850,16 +1883,25 @@ export const createLocalOplog = (
     verifiedChain: readonly KeyEpochRecord[]
   ): Promise<
     | Readonly<{ ok: true; payload: OplogWirePayload }>
-    | Readonly<{ ok: false; unreadable?: UnreadableEnvelope }>
+    | Readonly<{
+        corrupt?: true;
+        ok: false;
+        reason?: string;
+        unreadable?: UnreadableEnvelope;
+      }>
   > => {
     if (options.e2ee) {
       const parsed = decodeJsonBytes(chunk.data);
 
-      if (!isRecord(parsed)) {
-        return { ok: false };
+      if (!isEncryptedEnvelopeShape(parsed)) {
+        return {
+          corrupt: true,
+          ok: false,
+          reason: `Corrupt encrypted oplog chunk "${chunk.key.join('/')}".`,
+        };
       }
 
-      const envelope = parsed as unknown as EncryptedEnvelope;
+      const envelope = parsed;
       const envId = chunk.key.at(-1) ?? (await envelopeIdOf(envelope));
       const decrypted = await decryptEnvelope({
         allowRevokedWithCutoff: true,
@@ -1891,7 +1933,11 @@ export const createLocalOplog = (
       const decoded = await decodeOplogPayload(decrypted.plaintext);
 
       if (!decoded.ok) {
-        return { ok: false };
+        return {
+          corrupt: true,
+          ok: false,
+          reason: `Corrupt decrypted oplog payload in chunk "${chunk.key.join('/')}": ${decoded.message}`,
+        };
       }
 
       // Enforce per-peer revokedCutoff across entries, pending, and reject snapshots.
@@ -1918,7 +1964,13 @@ export const createLocalOplog = (
 
     const decoded = await decodeOplogPayload(chunk.data);
 
-    return decoded.ok ? { ok: true, payload: decoded.payload } : { ok: false };
+    return decoded.ok
+      ? { ok: true, payload: decoded.payload }
+      : {
+          corrupt: true,
+          ok: false,
+          reason: `Corrupt oplog chunk "${chunk.key.join('/')}": ${decoded.message}`,
+        };
   };
 
   /**
@@ -2223,9 +2275,13 @@ export const createLocalOplog = (
         for (const chunk of storedEpochChunks) {
           const parsed = decodeJsonBytes(chunk.data);
 
-          if (isRecord(parsed) && isValidKeyEpochId(parsed.epochId)) {
-            allEpochs.push(parsed as unknown as KeyEpochRecord);
+          if (!isRecord(parsed) || !isValidKeyEpochId(parsed.epochId)) {
+            throw new LocalSyncError(
+              'invalid-payload',
+              `Corrupt key epoch record "${chunk.key.join('/')}" in local oplog storage.`
+            );
           }
+          allEpochs.push(parsed as unknown as KeyEpochRecord);
         }
 
         const verified = await verifyKeyEpochChain(allEpochs, {
@@ -2279,6 +2335,11 @@ export const createLocalOplog = (
 
         if (res.ok) {
           decodedPayloads.push(res.payload);
+        } else if (res.corrupt) {
+          throw new LocalSyncError(
+            'invalid-payload',
+            res.reason ?? `Corrupt oplog chunk "${chunk.key.join('/')}".`
+          );
         } else if (res.unreadable) {
           unreadable.push(res.unreadable);
         }
@@ -2385,6 +2446,8 @@ export const createLocalOplog = (
           'mergeCold requires both explicit base and remote documents.'
         );
       }
+      validateDocument(base);
+      validateDocument(remote);
 
       const localHead = cloneJson(currentDocument);
       const localChange = documentChangeBetween(base, localHead, {
@@ -2666,6 +2729,8 @@ export const createLocalOplog = (
     shallowRoot: () => shallowRootState,
     versionVector: () => currentVv,
   });
+
+  registerSetValuedResolver(oplog, isSetValued);
 
   return oplog;
 };

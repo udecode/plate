@@ -720,3 +720,18 @@ export const assertPropertyAgreesAcrossPlaces = (
     }
   });
 };
+
+type SetValuedResolver = ReturnType<typeof schemaSetValuedResolver>;
+
+const registeredSetValuedResolvers = new WeakMap<object, SetValuedResolver>();
+
+export const registerSetValuedResolver = (
+  carrier: object,
+  resolver: SetValuedResolver
+): void => {
+  registeredSetValuedResolvers.set(carrier, resolver);
+};
+
+export const getRegisteredSetValuedResolver = (
+  carrier: object
+): SetValuedResolver | undefined => registeredSetValuedResolvers.get(carrier);

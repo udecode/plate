@@ -1,15 +1,26 @@
-import { cloneJson, isRecord } from '../core/change/json';
-import type { EditorDocumentValue } from '../interfaces/editor';
+import { cloneJson } from '../core/change/json';
+import {
+  getEditorDocumentShapeIssueMessage,
+  readEditorDocument,
+  readPersistedEnvelope,
+} from '../core/document-shape';
+import type { PersistedDocument } from '../interfaces/editor';
 import { isPlainObject } from '../sync/wire/json';
 import type { StorageAdapter, StorageKey } from '../sync/wire/storage-adapter';
-import type { DocId, DocSummary } from './types';
+import { WorkspaceError } from './errors';
+import type { DocId, DocSummary, DocSummaryInput } from './types';
 import { parseDocId } from './url';
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const DEFAULT_WORKSPACE_NAMESPACE = 'workspace';
+const COHORT_RECORD_VERSION = 4;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const MAX_LOAD_DOC_RETRIES = 6;
 
 export type PersistedCohortDocRef = Readonly<{
+  baseSummaryMeta?: DocSummaryInput;
+  chunkId: string;
   docHash: string;
   summary: DocSummary;
 }>;
@@ -20,6 +31,11 @@ export type LoadedWorkspaceCohort = Readonly<{
   seq: number;
 }>;
 
+export type LoadedPersistedCohortDoc = Readonly<{
+  envelope: PersistedDocument;
+  ref: PersistedCohortDocRef;
+}>;
+
 type PersistedCohortEntry =
   | Readonly<{
       deleted: true;
@@ -27,6 +43,8 @@ type PersistedCohortEntry =
       writerId: string;
     }>
   | Readonly<{
+      baseSummaryMeta?: DocSummaryInput;
+      chunkId: string;
       deleted?: false;
       docHash: string;
       docSeq: number;
@@ -38,20 +56,22 @@ type SerializedCohortRecord = Readonly<{
   entries: Readonly<Record<string, PersistedCohortEntry>>;
   nextIdSeq: number;
   seq: number;
-  version: 3;
+  version: typeof COHORT_RECORD_VERSION;
   writerId: string;
+}>;
+
+export type StoredCohortUpsert = Readonly<{
+  baseSummaryMeta?: DocSummaryInput;
+  docId: DocId;
+  document?: PersistedDocument;
+  expectedDocHash?: string;
+  summary: DocSummary;
 }>;
 
 type StoredCohortBatch = Readonly<{
   deletes: readonly DocId[];
   nextIdSeq: number;
-  upserts: ReadonlyArray<
-    Readonly<{
-      docId: DocId;
-      document?: EditorDocumentValue;
-      summary: DocSummary;
-    }>
-  >;
+  upserts: readonly StoredCohortUpsert[];
 }>;
 
 const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
@@ -84,11 +104,21 @@ const generateWriterId = (): string => {
 
 const padCohortSeq = (seq: number): string => String(seq).padStart(12, '0');
 
-const decodeJson = (bytes: Uint8Array): unknown => {
+const decodeJsonStrict = (
+  bytes: Uint8Array,
+  context: string,
+  docId?: DocId
+): unknown => {
   try {
     return JSON.parse(UTF8_DECODER.decode(bytes));
-  } catch {
-    return null;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    throw new WorkspaceError(
+      'corrupt-storage',
+      `${context}: invalid UTF-8 or JSON (${detail}).`,
+      docId ? { docId } : undefined
+    );
   }
 };
 
@@ -101,7 +131,114 @@ const compareEntryVersion = (
   return a.writerId < b.writerId ? -1 : a.writerId > b.writerId ? 1 : 0;
 };
 
-const parseCohortEntry = (raw: unknown): PersistedCohortEntry | null => {
+const isValidWorkspaceLinkRef = (raw: unknown): boolean => {
+  if (!isPlainObject(raw)) return false;
+  if (raw.kind !== 'embed' && raw.kind !== 'link' && raw.kind !== 'relation') {
+    return false;
+  }
+  if (raw.blockId !== undefined && typeof raw.blockId !== 'string') {
+    return false;
+  }
+  if (raw.label !== undefined && typeof raw.label !== 'string') {
+    return false;
+  }
+  if (raw.root !== undefined && typeof raw.root !== 'string') {
+    return false;
+  }
+  if (
+    raw.sourceBlockId !== undefined &&
+    typeof raw.sourceBlockId !== 'string'
+  ) {
+    return false;
+  }
+  if (raw.resolved === true) {
+    return (
+      typeof raw.targetId === 'string' &&
+      parseDocId(raw.targetId) === raw.targetId
+    );
+  }
+  if (raw.resolved === false) {
+    return typeof raw.unresolvedTarget === 'string';
+  }
+
+  return false;
+};
+
+const isValidDocSummary = (raw: unknown, docId: DocId): raw is DocSummary => {
+  if (!isPlainObject(raw)) return false;
+  if (raw.id !== docId) return false;
+  if (typeof raw.title !== 'string') return false;
+  if (raw.collection !== undefined && typeof raw.collection !== 'string') {
+    return false;
+  }
+  if (
+    typeof raw.summaryRevision !== 'number' ||
+    !Number.isSafeInteger(raw.summaryRevision) ||
+    raw.summaryRevision < 1
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(raw.aliases) ||
+    !raw.aliases.every((item) => typeof item === 'string')
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(raw.tags) ||
+    !raw.tags.every((item) => typeof item === 'string')
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(raw.links) ||
+    !raw.links.every((link) => isValidWorkspaceLinkRef(link))
+  ) {
+    return false;
+  }
+  if (!isPlainObject(raw.properties)) return false;
+
+  return true;
+};
+
+const isValidDocSummaryInput = (raw: unknown): raw is DocSummaryInput => {
+  if (!isPlainObject(raw)) return false;
+  if (raw.title !== undefined && typeof raw.title !== 'string') return false;
+  if (raw.collection !== undefined && typeof raw.collection !== 'string') {
+    return false;
+  }
+  if (
+    raw.aliases !== undefined &&
+    (!Array.isArray(raw.aliases) ||
+      !raw.aliases.every((item) => typeof item === 'string'))
+  ) {
+    return false;
+  }
+  if (
+    raw.tags !== undefined &&
+    (!Array.isArray(raw.tags) ||
+      !raw.tags.every((item) => typeof item === 'string'))
+  ) {
+    return false;
+  }
+  if (
+    raw.links !== undefined &&
+    (!Array.isArray(raw.links) ||
+      !raw.links.every((link) => isValidWorkspaceLinkRef(link)))
+  ) {
+    return false;
+  }
+  if (raw.properties !== undefined && !isPlainObject(raw.properties)) {
+    return false;
+  }
+
+  return true;
+};
+
+const parseCohortEntry = (
+  raw: unknown,
+  docId: DocId
+): PersistedCohortEntry | null => {
   if (!isPlainObject(raw)) return null;
   if (
     typeof raw.docSeq !== 'number' ||
@@ -119,56 +256,103 @@ const parseCohortEntry = (raw: unknown): PersistedCohortEntry | null => {
       writerId: raw.writerId,
     };
   }
-  if (typeof raw.docHash === 'string' && isRecord(raw.summary)) {
-    return {
-      docHash: raw.docHash,
-      docSeq: raw.docSeq,
-      summary: raw.summary as unknown as DocSummary,
-      writerId: raw.writerId,
-    };
+  if (raw.deleted !== undefined && raw.deleted !== false) {
+    return null;
+  }
+  if (typeof raw.docHash !== 'string' || typeof raw.chunkId !== 'string') {
+    return null;
+  }
+  const hasBody = raw.docHash.length > 0;
+
+  if (hasBody) {
+    if (!SHA256_HEX_RE.test(raw.docHash) || raw.chunkId.length === 0) {
+      return null;
+    }
+  } else if (raw.chunkId.length !== 0) {
+    return null;
   }
 
-  return null;
+  if (!isValidDocSummary(raw.summary, docId)) {
+    return null;
+  }
+  if (
+    raw.baseSummaryMeta !== undefined &&
+    !isValidDocSummaryInput(raw.baseSummaryMeta)
+  ) {
+    return null;
+  }
+
+  return {
+    ...(raw.baseSummaryMeta !== undefined
+      ? { baseSummaryMeta: raw.baseSummaryMeta }
+      : {}),
+    chunkId: raw.chunkId,
+    docHash: raw.docHash,
+    docSeq: raw.docSeq,
+    summary: raw.summary,
+    writerId: raw.writerId,
+  };
 };
 
 const parseCohortRecord = (raw: unknown): SerializedCohortRecord | null => {
   if (!isPlainObject(raw)) return null;
   if (
-    raw.version === 3 &&
-    typeof raw.seq === 'number' &&
-    Number.isSafeInteger(raw.seq) &&
-    raw.seq >= 1 &&
-    typeof raw.writerId === 'string' &&
-    raw.writerId.length > 0 &&
-    isPlainObject(raw.entries)
+    raw.version !== COHORT_RECORD_VERSION ||
+    typeof raw.seq !== 'number' ||
+    !Number.isSafeInteger(raw.seq) ||
+    raw.seq < 1 ||
+    typeof raw.nextIdSeq !== 'number' ||
+    !Number.isSafeInteger(raw.nextIdSeq) ||
+    raw.nextIdSeq < 0 ||
+    typeof raw.writerId !== 'string' ||
+    raw.writerId.length === 0 ||
+    !isPlainObject(raw.entries)
   ) {
-    const nextIdSeq =
-      typeof raw.nextIdSeq === 'number' &&
-      Number.isSafeInteger(raw.nextIdSeq) &&
-      raw.nextIdSeq >= 0
-        ? raw.nextIdSeq
-        : 0;
-    const entries: Record<string, PersistedCohortEntry> = {};
-
-    for (const [rawId, rawEntry] of Object.entries(raw.entries)) {
-      const id = parseDocId(rawId);
-      const parsedEntry = parseCohortEntry(rawEntry);
-
-      if (id && parsedEntry) {
-        entries[id] = parsedEntry;
-      }
-    }
-
-    return {
-      entries,
-      nextIdSeq,
-      seq: raw.seq,
-      version: 3,
-      writerId: raw.writerId,
-    };
+    return null;
   }
 
-  return null;
+  const entries: Record<string, PersistedCohortEntry> = {};
+
+  for (const [rawId, rawEntry] of Object.entries(raw.entries)) {
+    const id = parseDocId(rawId);
+
+    if (!id || id !== rawId) return null;
+    const parsedEntry = parseCohortEntry(rawEntry, id);
+
+    if (!parsedEntry) return null;
+    entries[id] = parsedEntry;
+  }
+
+  return {
+    entries,
+    nextIdSeq: raw.nextIdSeq,
+    seq: raw.seq,
+    version: COHORT_RECORD_VERSION,
+    writerId: raw.writerId,
+  };
+};
+
+const validatePersistedEnvelopePayload = (
+  raw: unknown,
+  docId: DocId
+): PersistedDocument => {
+  try {
+    const envelope = readPersistedEnvelope(raw);
+
+    readEditorDocument(envelope.document, (issue) => {
+      throw new Error(getEditorDocumentShapeIssueMessage(issue));
+    });
+
+    return raw as PersistedDocument;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    throw new WorkspaceError(
+      'corrupt-storage',
+      `Persisted document envelope for "${docId}" is corrupt: ${detail}`,
+      { docId }
+    );
+  }
 };
 
 type ScannedCohortRecords = Readonly<{
@@ -193,17 +377,25 @@ const scanCohortRecords = async (
   let maxIdSeq = 0;
 
   for (const chunk of chunks) {
-    const parsed = parseCohortRecord(decodeJson(chunk.data));
+    const keyLabel = chunk.key.join('/');
+    const decoded = decodeJsonStrict(
+      chunk.data,
+      `Corrupt workspace cohort manifest "${keyLabel}"`
+    );
+    const parsed = parseCohortRecord(decoded);
 
-    if (!parsed) continue;
+    if (!parsed) {
+      throw new WorkspaceError(
+        'corrupt-storage',
+        `Corrupt or unsupported workspace cohort manifest "${keyLabel}".`
+      );
+    }
     recordsByKey.push({ key: chunk.key, record: parsed });
     if (parsed.seq > maxSeq) maxSeq = parsed.seq;
     if (parsed.nextIdSeq > maxIdSeq) maxIdSeq = parsed.nextIdSeq;
 
     for (const [rawId, entry] of Object.entries(parsed.entries)) {
-      const id = parseDocId(rawId);
-
-      if (!id) continue;
+      const id = rawId as DocId;
       const prev = winningByDoc.get(id);
 
       if (!prev || compareEntryVersion(entry, prev) > 0) {
@@ -223,7 +415,7 @@ const scanCohortRecords = async (
 /**
  * Loads and deterministically merges all committed cohort delta records using
  * per-doc `(docSeq, writerId)` ordering so concurrent tabs never clobber newer
- * edits or resurrect deleted docs.
+ * edits or resurrect deleted docs. Fails closed on any corrupt manifest.
  */
 export const loadCommittedWorkspaceCohort = async (
   storage: StorageAdapter,
@@ -235,6 +427,10 @@ export const loadCommittedWorkspaceCohort = async (
   for (const [id, entry] of scanned.winningByDoc) {
     if (entry.deleted) continue;
     docs.set(id, {
+      ...(entry.baseSummaryMeta !== undefined
+        ? { baseSummaryMeta: entry.baseSummaryMeta }
+        : {}),
+      chunkId: entry.chunkId,
       docHash: entry.docHash,
       summary: entry.summary,
     });
@@ -254,16 +450,23 @@ export type WorkspacePersistenceRuntime = Readonly<{
   ) => void;
   flush: () => Promise<void>;
   hasPendingSave: (docId: DocId) => boolean;
-  loadDoc: (docId: DocId) => Promise<EditorDocumentValue | null>;
+  loadDoc: (docId: DocId) => Promise<PersistedDocument | null>;
+  loadDocWithRef: (docId: DocId) => Promise<LoadedPersistedCohortDoc | null>;
+}>;
+
+type QueuedFailedBatch = Readonly<{
+  batch: StoredCohortBatch;
+  onSettled?: (docIds: readonly DocId[]) => void;
+  touchedIds: readonly DocId[];
+  touchedSet: ReadonlySet<DocId>;
 }>;
 
 /**
  * Serialized atomic cohort persistence for `openWorkspace`.
- * Writes content-addressed doc chunks first, then commits ONE atomic cohort record
- * under `[namespace, 'cohorts', padCohortSeq(seq), writerId]` with per-doc
- * `(docSeq, writerId)` version stamps so untouched docs retain their original version
- * and never clobber newer cross-tab edits or deletes. Superseded cohort records and
- * unreferenced doc chunks are pruned safely only after verifying disk references.
+ * Writes canonical `PersistedDocument` chunks under write-unique `chunkId` keys
+ * before committing ONE v4 cohort manifest under `[namespace, 'cohorts', padCohortSeq(seq), writerId]`.
+ * Write-unique `chunkId` keys prevent concurrent compaction from deleting another
+ * writer's newly committed identical-content chunk (ABA-safe without locks).
  */
 export const createWorkspacePersistenceRuntime = (
   storage: StorageAdapter,
@@ -276,12 +479,7 @@ export const createWorkspacePersistenceRuntime = (
   const committedDocs = new Map<DocId, PersistedCohortDocRef>(initial.docs);
   const ownedEntries = new Map<DocId, PersistedCohortEntry>();
   const pendingCounts = new Map<DocId, number>();
-  const failedBatches: Array<
-    Readonly<{
-      batch: StoredCohortBatch;
-      onSettled?: (docIds: readonly DocId[]) => void;
-    }>
-  > = [];
+  const failedBatches: QueuedFailedBatch[] = [];
   let queue: Promise<void> = Promise.resolve();
   let lastError: Error | null = null;
 
@@ -294,16 +492,21 @@ export const createWorkspacePersistenceRuntime = (
     }
   };
 
-  const commitBatchToStorage = async (
-    batch: StoredCohortBatch,
+  const settleSucceeded = (
+    touchedIds: readonly DocId[],
     onSettled?: (docIds: readonly DocId[]) => void
-  ): Promise<boolean> => {
-    const touchedIds = [
-      ...batch.upserts.map((item) => item.docId),
-      ...batch.deletes,
-    ];
-    let succeeded = false;
+  ): void => {
+    bumpPending(touchedIds, -1);
+    try {
+      onSettled?.(touchedIds);
+    } catch {
+      // Never poison the persistence queue if a handle listener throws.
+    }
+  };
 
+  const commitBatchToStorage = async (
+    batch: StoredCohortBatch
+  ): Promise<boolean> => {
     try {
       const diskBefore = await scanCohortRecords(storage, namespace);
       const nextSeq = Math.max(seq, diskBefore.maxSeq) + 1;
@@ -315,36 +518,98 @@ export const createWorkspacePersistenceRuntime = (
 
       // Stage all new doc refs in temporary structures FIRST; never mutate
       // committed state before all chunks AND the cohort manifest succeed.
-      const stagedRefs = new Map<DocId, PersistedCohortDocRef>();
-      const candidateOldHashes: Array<
-        Readonly<{ docId: DocId; hash: string }>
+      const stagedRefs = new Map<
+        DocId,
+        Readonly<{
+          entryWriterId: string;
+          ref: PersistedCohortDocRef;
+        }>
+      >();
+      const candidateOldChunks: Array<
+        Readonly<{ chunkId: string; docId: DocId }>
       > = [];
 
       for (const item of batch.upserts) {
         const diskWinner = diskBefore.winningByDoc.get(item.docId);
-        const prevHash =
-          (diskWinner && !diskWinner.deleted
-            ? diskWinner.docHash
-            : undefined) ??
-          committedDocs.get(item.docId)?.docHash ??
-          '';
+
+        if (
+          item.expectedDocHash !== undefined &&
+          (!diskWinner ||
+            diskWinner.deleted ||
+            diskWinner.docHash !== item.expectedDocHash)
+        ) {
+          continue;
+        }
+
+        // Never resurrect a deleted document via a summary-only upsert.
+        if (item.document === undefined && diskWinner?.deleted === true) {
+          continue;
+        }
+
+        let prevHash = '';
+        let prevChunkId = '';
+
+        if (diskWinner) {
+          if (!diskWinner.deleted) {
+            prevHash = diskWinner.docHash;
+            prevChunkId = diskWinner.chunkId;
+          }
+        } else {
+          const cached = committedDocs.get(item.docId);
+
+          if (cached) {
+            prevHash = cached.docHash;
+            prevChunkId = cached.chunkId;
+          }
+        }
+
         let docHash = prevHash;
+        let chunkId = prevChunkId;
 
         if (item.document !== undefined) {
           const bytes = UTF8_ENCODER.encode(JSON.stringify(item.document));
 
           docHash = await sha256Hex(bytes);
-          if (docHash !== prevHash) {
-            await storage.save([namespace, 'docs', item.docId, docHash], bytes);
-            if (prevHash) {
-              candidateOldHashes.push({ docId: item.docId, hash: prevHash });
-            }
+          chunkId = `${padCohortSeq(nextSeq)}-${writerId}-${docHash.slice(0, 16)}`;
+          await storage.save([namespace, 'docs', item.docId, chunkId], bytes);
+          if (prevChunkId) {
+            candidateOldChunks.push({
+              chunkId: prevChunkId,
+              docId: item.docId,
+            });
           }
         }
+        // Lower lexicographic writerId prefixes (`0-sum-` < `1-mig-` < `w-`) ensure
+        // live body writes beat both migrations and summary-only metadata upserts,
+        // and migrations (which write fresh chunks) beat summary-only upserts on same-seq ties.
+        const entryWriterId =
+          item.document === undefined
+            ? `0-sum-${writerId}`
+            : item.expectedDocHash !== undefined
+              ? `1-mig-${writerId}`
+              : writerId;
+        const effectiveBaseMeta =
+          item.baseSummaryMeta !== undefined
+            ? item.baseSummaryMeta
+            : item.document === undefined && diskWinner && !diskWinner.deleted
+              ? diskWinner.baseSummaryMeta
+              : undefined;
+
         stagedRefs.set(item.docId, {
-          docHash,
-          summary: item.summary,
+          entryWriterId,
+          ref: {
+            ...(effectiveBaseMeta !== undefined
+              ? { baseSummaryMeta: effectiveBaseMeta }
+              : {}),
+            chunkId,
+            docHash,
+            summary: item.summary,
+          },
         });
+      }
+
+      if (stagedRefs.size === 0 && batch.deletes.length === 0) {
+        return true;
       }
 
       // Preserve untouched owned entries at their ORIGINAL (docSeq, writerId),
@@ -361,23 +626,29 @@ export const createWorkspacePersistenceRuntime = (
         nextOwnedEntries.set(docId, entry);
       }
 
-      for (const [docId, ref] of stagedRefs) {
+      for (const [docId, staged] of stagedRefs) {
         nextOwnedEntries.set(docId, {
-          docHash: ref.docHash,
+          ...(staged.ref.baseSummaryMeta !== undefined
+            ? { baseSummaryMeta: staged.ref.baseSummaryMeta }
+            : {}),
+          chunkId: staged.ref.chunkId,
+          docHash: staged.ref.docHash,
           docSeq: nextSeq,
-          summary: ref.summary,
-          writerId,
+          summary: staged.ref.summary,
+          writerId: staged.entryWriterId,
         });
       }
       for (const deletedId of batch.deletes) {
         const diskWinner = diskBefore.winningByDoc.get(deletedId);
-        const prevHash =
-          (diskWinner && !diskWinner.deleted
-            ? diskWinner.docHash
-            : undefined) ?? committedDocs.get(deletedId)?.docHash;
+        const prevChunkId =
+          diskWinner && !diskWinner.deleted
+            ? diskWinner.chunkId
+            : diskWinner === undefined
+              ? committedDocs.get(deletedId)?.chunkId
+              : undefined;
 
-        if (prevHash) {
-          candidateOldHashes.push({ docId: deletedId, hash: prevHash });
+        if (prevChunkId) {
+          candidateOldChunks.push({ chunkId: prevChunkId, docId: deletedId });
         }
         nextOwnedEntries.set(deletedId, {
           deleted: true,
@@ -398,7 +669,7 @@ export const createWorkspacePersistenceRuntime = (
         entries: entriesObj,
         nextIdSeq,
         seq: nextSeq,
-        version: 3,
+        version: COHORT_RECORD_VERSION,
         writerId,
       };
       const cohortKey: StorageKey = [
@@ -416,8 +687,8 @@ export const createWorkspacePersistenceRuntime = (
       // Commit in-memory state ONLY after both doc chunks and cohort record are durable.
       seq = nextSeq;
       maxIdSeq = nextIdSeq;
-      for (const [docId, ref] of stagedRefs) {
-        committedDocs.set(docId, ref);
+      for (const [docId, staged] of stagedRefs) {
+        committedDocs.set(docId, staged.ref);
       }
       for (const deletedId of batch.deletes) {
         committedDocs.delete(deletedId);
@@ -426,7 +697,6 @@ export const createWorkspacePersistenceRuntime = (
       for (const [docId, entry] of nextOwnedEntries) {
         ownedEntries.set(docId, entry);
       }
-      succeeded = true;
 
       // Best-effort compaction: remove cohort records whose every entry is strictly
       // superseded on disk (or owned by this writer and replaced by `cohortKey`), then
@@ -449,10 +719,7 @@ export const createWorkspacePersistenceRuntime = (
           const allEntriesSuperseded = Object.entries(
             item.record.entries
           ).every(([rawId, entry]) => {
-            const id = parseDocId(rawId);
-
-            if (!id) return true;
-            const winner = diskAfter.winningByDoc.get(id);
+            const winner = diskAfter.winningByDoc.get(rawId as DocId);
 
             return (
               winner !== undefined && compareEntryVersion(winner, entry) > 0
@@ -470,19 +737,19 @@ export const createWorkspacePersistenceRuntime = (
           }
         }
 
-        if (candidateOldHashes.length > 0) {
+        if (candidateOldChunks.length > 0) {
           const liveRefs = new Set<string>();
 
           for (const rec of survivingRecords) {
             for (const [rawId, entry] of Object.entries(rec.entries)) {
-              if (!entry.deleted && entry.docHash) {
-                liveRefs.add(`${rawId}\u0000${entry.docHash}`);
+              if (!entry.deleted && entry.chunkId) {
+                liveRefs.add(`${rawId}\u0000${entry.chunkId}`);
               }
             }
           }
 
-          for (const oldChunk of candidateOldHashes) {
-            if (liveRefs.has(`${oldChunk.docId}\u0000${oldChunk.hash}`)) {
+          for (const oldChunk of candidateOldChunks) {
+            if (liveRefs.has(`${oldChunk.docId}\u0000${oldChunk.chunkId}`)) {
               continue;
             }
             try {
@@ -490,7 +757,7 @@ export const createWorkspacePersistenceRuntime = (
                 namespace,
                 'docs',
                 oldChunk.docId,
-                oldChunk.hash,
+                oldChunk.chunkId,
               ]);
             } catch {
               // Keep durability intact if best-effort cleanup fails.
@@ -512,11 +779,153 @@ export const createWorkspacePersistenceRuntime = (
           : new Error('Workspace cohort save failed.');
 
       return false;
-    } finally {
-      if (succeeded) {
-        onSettled?.(touchedIds);
+    }
+  };
+
+  const retryOverlappingFailed = async (
+    targetSet: ReadonlySet<DocId>
+  ): Promise<boolean> => {
+    if (failedBatches.length === 0) return true;
+
+    const overlappingIndices = new Set<number>();
+    const closure = new Set<DocId>(targetSet);
+    let grew = true;
+
+    while (grew) {
+      grew = false;
+      for (let i = 0; i < failedBatches.length; i += 1) {
+        if (overlappingIndices.has(i)) continue;
+        const candidate = failedBatches[i];
+
+        if (!candidate) continue;
+        for (const id of candidate.touchedSet) {
+          if (closure.has(id)) {
+            overlappingIndices.add(i);
+            for (const depId of candidate.touchedSet) {
+              if (!closure.has(depId)) {
+                closure.add(depId);
+                grew = true;
+              }
+            }
+            break;
+          }
+        }
       }
     }
+
+    if (overlappingIndices.size === 0) return true;
+
+    const ordered = [...overlappingIndices].sort((a, b) => a - b);
+    const succeededIndices = new Set<number>();
+
+    for (const idx of ordered) {
+      const item = failedBatches[idx];
+
+      if (!item) continue;
+      const ok = await commitBatchToStorage(item.batch);
+
+      if (!ok) {
+        if (succeededIndices.size > 0) {
+          const remaining = failedBatches.filter(
+            (_, i) => !succeededIndices.has(i)
+          );
+
+          failedBatches.splice(0, failedBatches.length, ...remaining);
+        }
+
+        return false;
+      }
+      succeededIndices.add(idx);
+      settleSucceeded(item.touchedIds, item.onSettled);
+    }
+
+    const remaining = failedBatches.filter((_, i) => !succeededIndices.has(i));
+
+    failedBatches.splice(0, failedBatches.length, ...remaining);
+    if (failedBatches.length === 0) {
+      lastError = null;
+    }
+
+    return true;
+  };
+
+  const loadDocWithRef = async (
+    docId: DocId
+  ): Promise<LoadedPersistedCohortDoc | null> => {
+    await queue;
+
+    for (let attempt = 0; attempt < MAX_LOAD_DOC_RETRIES; attempt += 1) {
+      const latest = await loadCommittedWorkspaceCohort(storage, namespace);
+      const ref = latest.docs.get(docId);
+
+      if (!ref) {
+        committedDocs.delete(docId);
+
+        return null;
+      }
+      if (!ref.docHash) {
+        committedDocs.set(docId, ref);
+
+        return null;
+      }
+
+      const bytes = await storage.load([namespace, 'docs', docId, ref.chunkId]);
+
+      if (!bytes) {
+        const recheck = await loadCommittedWorkspaceCohort(storage, namespace);
+        const nextRef = recheck.docs.get(docId);
+
+        if (!nextRef) {
+          committedDocs.delete(docId);
+
+          return null;
+        }
+        if (!nextRef.docHash) {
+          committedDocs.set(docId, nextRef);
+
+          return null;
+        }
+        if (
+          nextRef.chunkId !== ref.chunkId ||
+          nextRef.docHash !== ref.docHash
+        ) {
+          continue;
+        }
+
+        throw new WorkspaceError(
+          'corrupt-storage',
+          `Persisted document chunk missing for "${docId}".`,
+          { docId }
+        );
+      }
+
+      const actualHash = await sha256Hex(bytes);
+
+      if (actualHash !== ref.docHash) {
+        throw new WorkspaceError(
+          'corrupt-storage',
+          `Persisted document checksum mismatch for "${docId}" (expected ${ref.docHash}, got ${actualHash}).`,
+          { docId }
+        );
+      }
+
+      const parsed = decodeJsonStrict(
+        bytes,
+        `Corrupt persisted document chunk for "${docId}"`,
+        docId
+      );
+      const envelope = validatePersistedEnvelopePayload(parsed, docId);
+
+      committedDocs.set(docId, ref);
+
+      return Object.freeze({ envelope, ref });
+    }
+
+    throw new WorkspaceError(
+      'corrupt-storage',
+      `Persisted document chunk for "${docId}" did not stabilize across concurrent updates.`,
+      { docId }
+    );
   };
 
   return Object.freeze({
@@ -527,9 +936,15 @@ export const createWorkspacePersistenceRuntime = (
         deletes: [...batch.deletes],
         nextIdSeq: batch.nextIdSeq,
         upserts: batch.upserts.map((item) => ({
+          ...(item.baseSummaryMeta !== undefined
+            ? { baseSummaryMeta: cloneJson(item.baseSummaryMeta) }
+            : {}),
           docId: item.docId,
           ...(item.document !== undefined
             ? { document: cloneJson(item.document) }
+            : {}),
+          ...(item.expectedDocHash !== undefined
+            ? { expectedDocHash: item.expectedDocHash }
             : {}),
           summary: cloneJson(item.summary),
         })),
@@ -538,85 +953,92 @@ export const createWorkspacePersistenceRuntime = (
         ...snapshotBatch.upserts.map((item) => item.docId),
         ...snapshotBatch.deletes,
       ];
+      const touchedSet = new Set<DocId>(touchedIds);
 
       bumpPending(touchedIds, 1);
 
       queue = queue.then(async () => {
-        const ok = await commitBatchToStorage(snapshotBatch, onSettled);
+        const prerequisitesOk = await retryOverlappingFailed(touchedSet);
+
+        if (!prerequisitesOk) {
+          failedBatches.push({
+            batch: snapshotBatch,
+            onSettled,
+            touchedIds,
+            touchedSet,
+          });
+
+          return;
+        }
+
+        const ok = await commitBatchToStorage(snapshotBatch);
 
         if (ok) {
-          bumpPending(touchedIds, -1);
+          settleSucceeded(touchedIds, onSettled);
         } else {
-          failedBatches.push({ batch: snapshotBatch, onSettled });
+          failedBatches.push({
+            batch: snapshotBatch,
+            onSettled,
+            touchedIds,
+            touchedSet,
+          });
         }
       });
     },
     flush: async () => {
-      await queue;
+      const flushResult = queue.then(async (): Promise<Error | null> => {
+        if (lastError !== null) {
+          const err = lastError;
 
-      if (lastError !== null) {
-        const err = lastError;
+          lastError = null;
 
-        lastError = null;
-        throw err;
-      }
+          return err;
+        }
 
-      // Retry any previously failed batches on a subsequent explicit flush().
-      if (failedBatches.length > 0) {
-        const toRetry = failedBatches.splice(0);
+        // Retry any previously failed batches strictly in FIFO order inside the
+        // single-writer queue so concurrent enqueueCohort() calls never overtake retries.
+        if (failedBatches.length > 0) {
+          const toRetry = failedBatches.splice(0);
 
-        for (let i = 0; i < toRetry.length; i += 1) {
-          const item = toRetry[i];
-          const touchedIds = [
-            ...item.batch.upserts.map((u) => u.docId),
-            ...item.batch.deletes,
-          ];
-          const ok = await commitBatchToStorage(item.batch, item.onSettled);
+          for (let i = 0; i < toRetry.length; i += 1) {
+            const item = toRetry[i];
 
-          if (ok) {
-            bumpPending(touchedIds, -1);
-          } else {
-            failedBatches.unshift(...toRetry.slice(i));
-            const err =
-              lastError ?? new Error('Workspace cohort retry failed.');
+            if (!item) continue;
+            const ok = await commitBatchToStorage(item.batch);
 
-            lastError = null;
-            throw err;
+            if (ok) {
+              settleSucceeded(item.touchedIds, item.onSettled);
+            } else {
+              failedBatches.unshift(...toRetry.slice(i));
+              const err =
+                lastError ?? new Error('Workspace cohort retry failed.');
+
+              lastError = null;
+
+              return err;
+            }
           }
         }
+
+        return null;
+      });
+
+      queue = flushResult.then(
+        () => undefined,
+        () => undefined
+      );
+      const flushError = await flushResult;
+
+      if (flushError !== null) {
+        throw flushError;
       }
     },
     hasPendingSave: (docId) => (pendingCounts.get(docId) ?? 0) > 0,
     loadDoc: async (docId) => {
-      await queue;
-      let ref = committedDocs.get(docId);
+      const loaded = await loadDocWithRef(docId);
 
-      if (!ref) {
-        const latest = await loadCommittedWorkspaceCohort(storage, namespace);
-
-        ref = latest.docs.get(docId);
-      }
-      if (!ref || !ref.docHash) return null;
-      let bytes = await storage.load([namespace, 'docs', docId, ref.docHash]);
-
-      if (!bytes) {
-        const latest = await loadCommittedWorkspaceCohort(storage, namespace);
-        const freshRef = latest.docs.get(docId);
-
-        if (!freshRef || !freshRef.docHash) return null;
-        bytes = await storage.load([
-          namespace,
-          'docs',
-          docId,
-          freshRef.docHash,
-        ]);
-        if (!bytes) return null;
-      }
-      const parsed = decodeJson(bytes);
-
-      return isRecord(parsed)
-        ? (parsed as unknown as EditorDocumentValue)
-        : null;
+      return loaded ? loaded.envelope : null;
     },
+    loadDocWithRef,
   });
 };

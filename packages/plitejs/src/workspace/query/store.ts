@@ -1,6 +1,7 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
+import { WorkspaceError } from '../errors';
 import type {
   DocId,
   DocSummary,
@@ -65,6 +66,12 @@ import type {
   WorkspaceQueryStore,
   WorkspaceQueryStoreStatus,
 } from './types';
+
+const isBenignColdReadError = (error: unknown): boolean =>
+  error instanceof WorkspaceError &&
+  (error.code === 'destroyed' ||
+    error.code === 'doc-not-found' ||
+    error.code === 'doc-unavailable');
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
@@ -1162,7 +1169,10 @@ export const createWorkspaceQueryStore = async (
 
         try {
           coldDoc = await workspace.readDocument(item.docId);
-        } catch {
+        } catch (error) {
+          if (!isBenignColdReadError(error)) {
+            throw error;
+          }
           coldDoc = null;
         }
         if (coldDoc !== null) {
@@ -1450,7 +1460,10 @@ export const createWorkspaceQueryStore = async (
 
               try {
                 coldDoc = await untypedWorkspace.readDocument(summary.id);
-              } catch {
+              } catch (error) {
+                if (!isBenignColdReadError(error)) {
+                  throw error;
+                }
                 coldDoc = null;
               }
               if (coldDoc !== null) {
@@ -1851,7 +1864,10 @@ export const createWorkspaceQueryStore = async (
 
             try {
               coldDoc = await untypedWs.readDocument(summary.id);
-            } catch {
+            } catch (error) {
+              if (!isBenignColdReadError(error)) {
+                throw error;
+              }
               coldDoc = null;
             }
 
@@ -1883,6 +1899,11 @@ export const createWorkspaceQueryStore = async (
           if (maxSeq > lastRebuiltDeltaSeq) {
             lastRebuiltDeltaSeq = maxSeq;
           }
+        } catch (error) {
+          if (bufferedPackets.length > 0) {
+            await markNeedsRebuildBestEffort();
+          }
+          throw error;
         } finally {
           stopRebuildDelta();
           activeRebuildWorkspace = null;

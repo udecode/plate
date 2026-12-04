@@ -36366,7 +36366,7 @@
           "kind": "type",
           "name": "WorkspaceCreateEditorContext",
           "runtime": false,
-          "signature": "type WorkspaceCreateEditorContext = Readonly<{\n  docId: DocId;\n  initialValue?: EditorDocumentValue;\n  summary?: DocSummary;\n}>;",
+          "signature": "type WorkspaceCreateEditorContext = Readonly<{\n  docId: DocId;\n  initialValue?: EditorDocumentValue | PersistedDocument;\n  summary?: DocSummary;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -36432,7 +36432,7 @@
           "kind": "type",
           "name": "WorkspaceErrorCode",
           "runtime": false,
-          "signature": "type WorkspaceErrorCode = 'branch-closed' | 'committing' | 'destroyed' | 'doc-exists' | 'doc-not-found' | 'doc-not-ready' | 'doc-unavailable' | 'index-cycle' | 'invalid-doc-id' | 'invalid-shape' | 'invalid-url' | 'transaction-aborted' | 'transport-error' | 'write-denied';",
+          "signature": "type WorkspaceErrorCode = 'branch-closed' | 'committing' | 'corrupt-storage' | 'destroyed' | 'doc-exists' | 'doc-not-found' | 'doc-not-ready' | 'doc-unavailable' | 'index-cycle' | 'invalid-doc-id' | 'invalid-shape' | 'invalid-url' | 'schema-mismatch' | 'transaction-aborted' | 'transport-error' | 'write-denied';",
           "source": null,
           "typeParameters": []
         },

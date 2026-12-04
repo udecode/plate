@@ -12,6 +12,7 @@ import type {
   Editor,
   EditorDocumentValue,
   EditorView,
+  PersistedDocument,
   PluginsOf,
   ValueOf,
 } from '../interfaces/editor';
@@ -46,6 +47,7 @@ export type ParsedDocUrl = Readonly<{
 export type WorkspaceErrorCode =
   | 'branch-closed'
   | 'committing'
+  | 'corrupt-storage'
   | 'destroyed'
   | 'doc-exists'
   | 'doc-not-found'
@@ -55,6 +57,7 @@ export type WorkspaceErrorCode =
   | 'invalid-doc-id'
   | 'invalid-shape'
   | 'invalid-url'
+  | 'schema-mismatch'
   | 'transaction-aborted'
   | 'transport-error'
   | 'write-denied';
@@ -772,7 +775,7 @@ export type WorkspaceOpenOptions = Readonly<{
 /** Factory context supplied to `CreateWorkspaceOptions.createEditor`. */
 export type WorkspaceCreateEditorContext = Readonly<{
   docId: DocId;
-  initialValue?: EditorDocumentValue;
+  initialValue?: EditorDocumentValue | PersistedDocument;
   summary?: DocSummary;
 }>;
 

@@ -14,6 +14,7 @@ import {
   showValueRecords,
   withValueRecords,
 } from '../core/record-store';
+import { getRegisteredSetValuedResolver } from '../core/schema-compiler/properties';
 import type {
   EditorBranchConflict,
   EditorBranchConflictChoice,
@@ -891,7 +892,7 @@ export const openWorkspaceFilesystemBridge = async <
       !jsonEqual(prevDoc, latestDoc) &&
       !jsonEqual(latestDoc, nextDoc)
     ) {
-      const schemaCtx = bridgePort.getSchemaContext();
+      const schemaCtx = bridgePort.getSchemaContext(docId);
       const baseMain: EditorDocumentValue = {
         children: cloneJson(prevDoc.children),
       };
@@ -996,10 +997,12 @@ export const openWorkspaceFilesystemBridge = async <
     let frontiers: Frontiers = Object.freeze([]);
 
     if (oplog) {
-      const schemaCtx = bridgePort.getSchemaContext();
+      const isSetValued =
+        getRegisteredSetValuedResolver(oplog) ??
+        bridgePort.getSchemaContext(docId).isSetValued;
       const oplogBefore = oplog.document();
       const change = documentChangeBetween(oplogBefore, settledDoc, {
-        isSetValued: schemaCtx.isSetValued,
+        isSetValued,
       });
 
       if (!change.empty) {
@@ -2501,7 +2504,7 @@ export const openWorkspaceFilesystemBridge = async <
       }
     }
 
-    const schemaCtx = bridgePort.getSchemaContext();
+    const schemaCtx = bridgePort.getSchemaContext(record.docId);
     const crdtBodyChange = documentChangeBetween(baseMainDoc, crdtMainDoc, {
       isSetValued: schemaCtx.isSetValued,
     });
@@ -3536,7 +3539,7 @@ export const openWorkspaceFilesystemBridge = async <
       const diskMain: EditorDocumentValue = {
         children: cloneJson(pending.diskDoc.children),
       };
-      const schemaCtx = bridgePort.getSchemaContext();
+      const schemaCtx = bridgePort.getSchemaContext(pending.docId);
       const mergeResult = computeThreeWayBranchMerge({
         base: baseMain,
         branchChanges: [

@@ -143,6 +143,7 @@ import {
 } from './representation';
 import {
   areEditorSchemaIdentitiesEqual,
+  createSchemaMismatchError,
   createEditorSchemaContract,
   type CompiledEditorSchema,
   type EditorSchemaContract,
@@ -514,10 +515,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       options.expectedSchema &&
       !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
     ) {
-      throw new Error(
-        `Persisted document schema ${JSON.stringify(
-          options.expectedSchema
-        )} does not match current schema ${JSON.stringify(schema.identity())}.`
+      throw createSchemaMismatchError(
+        options.expectedSchema,
+        schema.identity()
       );
     }
     let documentChange = DocumentChange.empty;
@@ -775,11 +775,7 @@ const createNoopPublication = (
     const current = getEditorSchema(editor).identity();
 
     if (!areEditorSchemaIdentitiesEqual(options.expectedSchema, current)) {
-      throw new Error(
-        `Persisted document schema ${JSON.stringify(
-          options.expectedSchema
-        )} does not match current schema ${JSON.stringify(current)}.`
-      );
+      throw createSchemaMismatchError(options.expectedSchema, current);
     }
   }
 

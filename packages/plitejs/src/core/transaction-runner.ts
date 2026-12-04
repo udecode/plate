@@ -330,6 +330,7 @@ import { type ElementIdMint, withElementIdMint } from './reserved-element-id';
 import { recordCommitSlotForks } from './root-target';
 import {
   areEditorSchemaIdentitiesEqual,
+  createSchemaMismatchError,
   type CompiledEditorSchema,
   contentRootSlotsOf,
   internedUniquePropertiesOf,
@@ -7266,11 +7267,7 @@ const readDirectSnapshotInput = (
   const current = getEditorSchema(editor).identity();
 
   if (!areEditorSchemaIdentitiesEqual(source, current)) {
-    throw new Error(
-      `Persisted document schema ${JSON.stringify(
-        source
-      )} does not match current schema ${JSON.stringify(current)}.`
-    );
+    throw createSchemaMismatchError(source, current);
   }
 
   const selection =

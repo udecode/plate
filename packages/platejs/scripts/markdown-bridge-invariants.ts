@@ -8,6 +8,7 @@ import {
   createEditor,
   definePlugin,
   type EditorDocumentValue,
+  type PersistedDocument,
   schema,
 } from '../src/core';
 import {
@@ -86,7 +87,9 @@ const BRIDGE_PLUGINS = [
   ExtraRootPlugin,
 ];
 
-const createBridgeEditor = (initialValue?: EditorDocumentValue) =>
+const createBridgeEditor = (
+  initialValue?: EditorDocumentValue | PersistedDocument
+) =>
   createEditor({
     initialValue: initialValue ?? {
       children: [{ children: [{ text: '' }], type: 'paragraph' }],

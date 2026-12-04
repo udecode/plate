@@ -10,6 +10,42 @@ import {
   sortedStrings,
 } from './types';
 
+const SCHEMA_MISMATCH_BRAND = Symbol.for('editor.schema-mismatch-error');
+
+/**
+ * Create the canonical persisted-schema mismatch error branded for callers
+ * (such as `plitejs/workspace`) that map schema mismatches without fragile
+ * message matching.
+ *
+ * @internal
+ */
+export const createSchemaMismatchError = (
+  expected: EditorSchemaIdentity,
+  current: EditorSchemaIdentity
+): Error => {
+  const error = new Error(
+    `Persisted document schema ${JSON.stringify(
+      expected
+    )} does not match current schema ${JSON.stringify(current)}.`
+  );
+
+  Object.defineProperty(error, SCHEMA_MISMATCH_BRAND, {
+    configurable: false,
+    enumerable: false,
+    value: true,
+    writable: false,
+  });
+
+  return error;
+};
+
+/** @internal */
+export const isSchemaMismatchError = (error: unknown): error is Error =>
+  error instanceof Error &&
+  (error as Error & { readonly [SCHEMA_MISMATCH_BRAND]?: true })[
+    SCHEMA_MISMATCH_BRAND
+  ] === true;
+
 /**
  * Exact equality for schema identities, including absent metadata.
  *

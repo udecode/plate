@@ -1,5 +1,6 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
+import { WorkspaceError } from '../errors';
 import type {
   DocId,
   DocSummary,
@@ -32,6 +33,12 @@ import type {
   WorkspaceQueryWorkerClientOptions,
   WorkspaceQueryWorkerHostOptions,
 } from './types';
+
+const isBenignColdReadError = (error: unknown): boolean =>
+  error instanceof WorkspaceError &&
+  (error.code === 'destroyed' ||
+    error.code === 'doc-not-found' ||
+    error.code === 'doc-unavailable');
 
 const RPC_CHANNEL = 'workspace-query-v1';
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -761,7 +768,10 @@ export const createWorkspaceQueryWorkerClient = (
 
         try {
           coldDoc = await workspace.readDocument(item.docId);
-        } catch {
+        } catch (error) {
+          if (!isBenignColdReadError(error)) {
+            throw error;
+          }
           coldDoc = null;
         }
         if (coldDoc !== null) {
@@ -804,6 +814,16 @@ export const createWorkspaceQueryWorkerClient = (
   } | null = null;
   let activeRebuildWorkspace: Workspace<EditorRuntimeCarrier> | null = null;
   let lastRebuiltDeltaSeq = -1;
+  let clientNeedsRebuild = false;
+
+  const assertClientReadyForQuery = (): void => {
+    if (clientNeedsRebuild) {
+      throw new WorkspaceQueryError(
+        'rebuilding',
+        'WorkspaceQueryStore requires rebuild() after an ingestion or reconciliation error.'
+      );
+    }
+  };
 
   const forwardStagedPacket = (
     workspace: Workspace<EditorRuntimeCarrier>,
@@ -816,10 +836,11 @@ export const createWorkspaceQueryWorkerClient = (
     }
 
     enqueueLocalPost(async () => {
-      if (closed) return;
+      if (closed || clientNeedsRebuild) return;
       if (packet.deltaSeq <= lastRebuiltDeltaSeq) return;
       await sendStagedPacket(workspace, packet);
     }).catch((error: unknown) => {
+      clientNeedsRebuild = true;
       onError?.(error);
     });
   };
@@ -829,6 +850,7 @@ export const createWorkspaceQueryWorkerClient = (
       assertOpen();
       await awaitLocalPostBarrier(spec.signal);
       assertOpen();
+      assertClientReadyForQuery();
 
       return callRpc<RecordAggregateResult>(
         'aggregateRecords',
@@ -960,7 +982,10 @@ export const createWorkspaceQueryWorkerClient = (
 
               try {
                 coldDoc = await untypedWorkspace.readDocument(summary.id);
-              } catch {
+              } catch (error) {
+                if (!isBenignColdReadError(error)) {
+                  throw error;
+                }
                 coldDoc = null;
               }
               if (coldDoc !== null) {
@@ -996,6 +1021,7 @@ export const createWorkspaceQueryWorkerClient = (
             await callRpc('ingest', { invalidateContent, removes, upserts });
           }
         }).catch((error: unknown) => {
+          clientNeedsRebuild = true;
           onError?.(error);
         });
       }
@@ -1045,6 +1071,14 @@ export const createWorkspaceQueryWorkerClient = (
 
     ingest: async (batch: WorkspaceQueryIngestBatch) => {
       assertOpen();
+      const hasNonPurgeWrites =
+        (batch.upserts !== undefined && batch.upserts.length > 0) ||
+        (batch.invalidateContent !== undefined &&
+          batch.invalidateContent.length > 0);
+
+      if (hasNonPurgeWrites) {
+        assertClientReadyForQuery();
+      }
       await enqueueLocalPost(() => callRpc<void>('ingest', batch));
     },
 
@@ -1052,6 +1086,7 @@ export const createWorkspaceQueryWorkerClient = (
       assertOpen();
       await awaitLocalPostBarrier(spec.signal);
       assertOpen();
+      assertClientReadyForQuery();
 
       return callRpc<DocQueryPage>('queryDocs', stripSignal(spec), spec.signal);
     },
@@ -1060,6 +1095,7 @@ export const createWorkspaceQueryWorkerClient = (
       assertOpen();
       await awaitLocalPostBarrier(spec.signal);
       assertOpen();
+      assertClientReadyForQuery();
 
       return callRpc<RecordQueryPage>(
         'queryRecords',
@@ -1092,10 +1128,12 @@ export const createWorkspaceQueryWorkerClient = (
         }
 
         let commitSent = false;
+        let beginSent = false;
 
         try {
-          await callRpc('rebuild-begin');
           try {
+            await callRpc('rebuild-begin');
+            beginSent = true;
             if (untypedWs === null) {
               const docs = source as readonly WorkspaceQueryIngestDoc[];
 
@@ -1149,7 +1187,10 @@ export const createWorkspaceQueryWorkerClient = (
 
                   try {
                     coldDoc = await untypedWs.readDocument(summary.id);
-                  } catch {
+                  } catch (error) {
+                    if (!isBenignColdReadError(error)) {
+                      throw error;
+                    }
                     coldDoc = null;
                   }
                   chunk.push({
@@ -1184,27 +1225,34 @@ export const createWorkspaceQueryWorkerClient = (
               rebuildTimeoutMs
             );
           } catch (error) {
-            if (!commitSent) {
+            if (beginSent && !commitSent) {
               try {
                 await callRpc('rebuild-abort');
               } catch {
                 // Ignore abort failure if port died.
               }
             }
+            clientNeedsRebuild = true;
             throw error;
           }
 
           if (untypedWs !== null) {
             let maxSeq = rebuildSnapshotSeq;
 
-            for (const packet of bufferedPackets) {
-              if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
-              await sendStagedPacket(untypedWs, packet);
+            try {
+              for (const packet of bufferedPackets) {
+                if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
+                await sendStagedPacket(untypedWs, packet);
+              }
+            } catch (error) {
+              clientNeedsRebuild = true;
+              throw error;
             }
             if (maxSeq > lastRebuiltDeltaSeq) {
               lastRebuiltDeltaSeq = maxSeq;
             }
           }
+          clientNeedsRebuild = false;
         } finally {
           stopRebuildDelta?.();
           activeRebuildWorkspace = null;
@@ -1216,6 +1264,7 @@ export const createWorkspaceQueryWorkerClient = (
       assertOpen();
       await awaitLocalPostBarrier(spec.signal);
       assertOpen();
+      assertClientReadyForQuery();
 
       return callRpc<DocSearchPage>(
         'searchDocs',
@@ -1229,7 +1278,15 @@ export const createWorkspaceQueryWorkerClient = (
       await awaitLocalPostBarrier();
       assertOpen();
 
-      return callRpc<WorkspaceQueryStoreStatus>('status');
+      const hostStatus = await callRpc<WorkspaceQueryStoreStatus>('status');
+
+      return clientNeedsRebuild
+        ? Object.freeze({
+            ...hostStatus,
+            needsRebuild: true,
+            state: 'rebuilding' as const,
+          })
+        : hostStatus;
     },
 
     subscribe: (listener) => {
@@ -1245,6 +1302,9 @@ export const createWorkspaceQueryWorkerClient = (
       assertOpen();
       await awaitLocalPostBarrier();
       assertOpen();
+      if (clientNeedsRebuild) {
+        return Object.freeze({ ok: false, reason: 'rebuilding' });
+      }
 
       return callRpc<Readonly<{ ok: boolean; reason?: string }>>(
         'verifyIntegrity'
