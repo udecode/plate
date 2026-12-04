@@ -815,14 +815,14 @@ const startClient = (
 
   for (const claimed of adopted) {
     const adoptedId = claimed.record.head.writer;
-    const isStoppedRecord =
-      claimed.record.head.stopped ||
-      claimed.record.head.projected === true ||
-      (claimed.record.head.schema !== undefined &&
-        claimed.record.head.schema !== schema);
     const hasUnsent = claimed.record.batches.some(
       (batch) => batch.state !== 'kept'
     );
+    const isStoppedRecord =
+      claimed.record.head.stopped ||
+      (claimed.record.head.projected === true && !hasUnsent) ||
+      (claimed.record.head.schema !== undefined &&
+        claimed.record.head.schema !== schema);
     const other: Writer = createWriter({
       asOpened,
       changed: () => {

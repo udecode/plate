@@ -55,6 +55,7 @@ import {
   DocumentChange,
   createV4DocumentChange,
   getInternalDocumentChangeEntries,
+  getV4Steps,
 } from './change/document-change';
 import { DocumentIndex } from './change/document-index';
 import { cloneJson, jsonEqual } from './change/json';
@@ -97,6 +98,19 @@ import {
   isEditorLensView,
   registerViewLensSession,
 } from './lens-host';
+import {
+  type CompiledElementTextMask,
+  type ElementTextMaskStack,
+  childPointToStreamOffset,
+  collectProtectedSlices,
+  isTextBearingChildren,
+  mapCanonicalOffsetToView,
+  mapViewOffsetToCanonical,
+  projectChildrenWithTextMask,
+  streamOffsetToChildPoint,
+  streamOffsetToInlineChildIndex,
+  verifyProtectedTextSlicesPreserved,
+} from './lens-text-mask';
 import {
   getEditorSessionRecords,
   isInTransaction,
@@ -182,8 +196,12 @@ export type LensProjectionSnapshot = Readonly<{
   baseLane: ActiveProjectionLane;
   baseSessionRecords: RecordStore;
   document: EditorDocumentValue;
+  /** Composed outer -> inner text-mask stacks keyed by element `id`. */
+  elementTextMasks: ReadonlyMap<string, ElementTextMaskStack>;
   hiddenOwnedRoots: ReadonlySet<string>;
   indexRevision: number;
+  /** Composed outer -> inner text-mask stacks keyed by canonical or projected `Element` reference. */
+  maskedElementRefs: WeakMap<Element, ElementTextMaskStack>;
   recordPolicies: ReadonlyMap<string, ResolvedRecordSetPolicy>;
   recordsApi: EditorStateRecordsApi;
   rootMappings: ReadonlyMap<string, LensRootMapping>;
@@ -1617,6 +1635,17 @@ export class LensSession {
         );
       }
 
+      const elementTextMasksMutable = new Map<
+        string,
+        CompiledElementTextMask[]
+      >();
+      const maskedElementRefs = new WeakMap<Element, ElementTextMaskStack>();
+      const canonicalRefToMaskList = new Map<
+        Element,
+        CompiledElementTextMask[]
+      >();
+      let narrowedAnyTreeContent = false;
+
       for (
         let stageIdx = 0;
         stageIdx < this.internal.stages.length;
@@ -1810,6 +1839,44 @@ export class LensSession {
             workingChildren = nextBlocks;
           }
 
+          if (stageViewToCanonical.length < stageCanonicalChildren.length) {
+            narrowedAnyTreeContent = true;
+          }
+
+          if (!stageMissingSubtree && stage.text?.mask) {
+            workingChildren = projectChildrenWithTextMask(
+              workingChildren,
+              stage.text.mask,
+              stageCtx,
+              owner,
+              baseLane,
+              (upstreamEl, maskedEl, compiledMask) => {
+                narrowedAnyTreeContent = true;
+                const prevList = canonicalRefToMaskList.get(upstreamEl);
+                const nextList = prevList
+                  ? [...prevList, compiledMask]
+                  : [compiledMask];
+
+                canonicalRefToMaskList.set(maskedEl, nextList);
+                const frozenStack = Object.freeze([...nextList]);
+
+                maskedElementRefs.set(upstreamEl, frozenStack);
+                maskedElementRefs.set(maskedEl, frozenStack);
+                if (compiledMask.elementId) {
+                  let byId = elementTextMasksMutable.get(
+                    compiledMask.elementId
+                  );
+
+                  if (!byId) {
+                    byId = [];
+                    elementTextMasksMutable.set(compiledMask.elementId, byId);
+                  }
+                  byId.push(compiledMask);
+                }
+              }
+            );
+          }
+
           // Always allocate a fresh outer array shell reusing exact frozen Element items
           // so each lens view gets its own SnapshotIndex keyed by array identity while
           // sharing canonical base-lane NodeKeys.
@@ -1933,6 +2000,43 @@ export class LensSession {
         }
       }
 
+      if (curVisibleRoots.size < allCanonicalRoots.length) {
+        narrowedAnyTreeContent = true;
+      }
+
+      const hasFilteringStage = this.internal.stages.some(
+        (stage) =>
+          stage.blocks !== undefined ||
+          stage.roots !== undefined ||
+          stage.text !== undefined
+      );
+
+      if (narrowedAnyTreeContent || hasFilteringStage) {
+        const prunedAuthored = this.pruneUnreachableAuthoredRecords(
+          curDoc,
+          curDocRecords,
+          curVisibleRoots
+        );
+
+        if (prunedAuthored !== curDocRecords) {
+          curDocRecords = prunedAuthored;
+          const nextRaw: Record<string, unknown> = {
+            children: curDoc.children,
+          };
+
+          if (curDoc.meta !== undefined) nextRaw.meta = curDoc.meta;
+          if (curDoc.roots !== undefined) nextRaw.roots = curDoc.roots;
+          showValueRecords(nextRaw, curDocRecords, (s) => recordStoreToJson(s));
+          curDoc = Object.freeze(nextRaw) as EditorDocumentValue;
+        }
+      }
+
+      const elementTextMasks = new Map<string, ElementTextMaskStack>();
+
+      for (const [elId, list] of elementTextMasksMutable) {
+        elementTextMasks.set(elId, Object.freeze([...list]));
+      }
+
       // Seed base-lane NodeKeys on every reused canonical element so lazy editors
       // never diverge between stored and lens NodeKeys (Panel R1 Fable C2, Neon #7).
       const keyLane: ProjectionLane = baseLane;
@@ -2037,8 +2141,10 @@ export class LensSession {
           prev && !changed && prev.baseLane === baseLane
             ? prev.document
             : curDoc,
+        elementTextMasks,
         hiddenOwnedRoots,
         indexRevision,
+        maskedElementRefs,
         recordPolicies: finalPolicies,
         recordsApi,
         rootMappings,
@@ -2132,6 +2238,68 @@ export class LensSession {
     const viewPath = this.mapCanonicalPathToView(point.path, root, snap);
 
     if (!viewPath) return null;
+
+    if (snap.elementTextMasks.size > 0 && viewPath.length >= 2) {
+      const mapping = snap.rootMappings.get(root);
+      const parentCanonicalPath = point.path.slice(0, -1);
+      const parentViewPath = viewPath.slice(0, -1);
+      const canonicalRootChildren = rootChildrenOfDoc(snap.baseDoc, root);
+      const projectedRootChildren = mapping?.projectedChildren;
+
+      if (canonicalRootChildren && projectedRootChildren) {
+        const canonicalParent = DocumentIndex.fromValue(
+          canonicalRootChildren
+        ).node(parentCanonicalPath);
+        const projectedParent = DocumentIndex.fromValue(
+          projectedRootChildren
+        ).node(parentViewPath);
+
+        if (
+          canonicalParent &&
+          ElementApi.isElement(canonicalParent) &&
+          projectedParent &&
+          ElementApi.isElement(projectedParent) &&
+          isTextBearingChildren(canonicalParent.children)
+        ) {
+          const stack =
+            snap.maskedElementRefs.get(projectedParent) ??
+            (typeof (canonicalParent as Readonly<{ id?: unknown }>).id ===
+            'string'
+              ? snap.elementTextMasks.get(
+                  (canonicalParent as Readonly<{ id: string }>).id
+                )
+              : undefined);
+
+          if (stack && stack.length > 0) {
+            const cLeafIdx = getDefined(point.path.at(-1));
+            const cStreamOffset = childPointToStreamOffset(
+              canonicalParent.children,
+              cLeafIdx,
+              point.offset
+            );
+
+            if (cStreamOffset === null) return null;
+            const vStreamOffset = mapCanonicalOffsetToView(
+              stack,
+              cStreamOffset
+            );
+
+            if (vStreamOffset === null) return null;
+            const vLeaf = streamOffsetToChildPoint(
+              projectedParent.children,
+              vStreamOffset
+            );
+
+            if (!vLeaf) return null;
+            const mappedPath: Path = [...parentViewPath, vLeaf.childIndex];
+
+            return point.root !== undefined
+              ? { offset: vLeaf.leafOffset, path: mappedPath, root: point.root }
+              : { offset: vLeaf.leafOffset, path: mappedPath };
+          }
+        }
+      }
+    }
 
     return point.root !== undefined
       ? { offset: point.offset, path: viewPath, root: point.root }
@@ -2298,8 +2466,94 @@ export class LensSession {
     }
 
     const c0 = getDefined(mapping.viewToCanonical[v0]);
+    const liftedTail = viewPath.slice(1);
 
-    return [...mapping.basePath, c0, ...viewPath.slice(1)];
+    if (!this.hasTextMask() || liftedTail.length === 0) {
+      return [...mapping.basePath, c0, ...liftedTail];
+    }
+
+    const canonicalRootChildren = rootChildrenOfDoc(snap.baseDoc, root);
+    const projectedRootChildren = mapping.projectedChildren;
+
+    if (!canonicalRootChildren || !projectedRootChildren) {
+      return [...mapping.basePath, c0, ...liftedTail];
+    }
+
+    let projNode: Descendant | undefined = projectedRootChildren[v0];
+    let canonNode: Descendant | undefined = DocumentIndex.fromValue(
+      canonicalRootChildren
+    ).node([...mapping.basePath, c0]) as Descendant | undefined;
+    const mappedTail: number[] = [];
+
+    for (const vChildIdx of liftedTail) {
+      if (
+        !projNode ||
+        !ElementApi.isElement(projNode) ||
+        !canonNode ||
+        !ElementApi.isElement(canonNode)
+      ) {
+        mappedTail.push(vChildIdx);
+        projNode = undefined;
+        canonNode = undefined;
+        continue;
+      }
+
+      const stack =
+        snap.maskedElementRefs.get(projNode) ??
+        (typeof (canonNode as Readonly<{ id?: unknown }>).id === 'string'
+          ? snap.elementTextMasks.get(
+              (canonNode as Readonly<{ id: string }>).id
+            )
+          : undefined);
+      const nextProj: Descendant | undefined = projNode.children[vChildIdx];
+
+      if (
+        stack &&
+        stack.length > 0 &&
+        nextProj &&
+        ElementApi.isElement(nextProj)
+      ) {
+        const nextId = (nextProj as Readonly<{ id?: unknown }>).id;
+        let matchedIdx = -1;
+
+        if (typeof nextId === 'string' && nextId.length > 0) {
+          matchedIdx = canonNode.children.findIndex(
+            (c) =>
+              ElementApi.isElement(c) &&
+              (c as Readonly<{ id?: unknown }>).id === nextId
+          );
+        }
+        if (matchedIdx === -1) {
+          const vOff = childPointToStreamOffset(
+            projNode.children,
+            vChildIdx,
+            0
+          );
+
+          if (vOff !== null) {
+            const cOff = mapViewOffsetToCanonical(stack, vOff, 'right');
+            const cInlineIdx = streamOffsetToInlineChildIndex(
+              canonNode.children,
+              cOff
+            );
+
+            if (cInlineIdx !== null) matchedIdx = cInlineIdx;
+          }
+        }
+        const finalIdx = matchedIdx !== -1 ? matchedIdx : vChildIdx;
+
+        mappedTail.push(finalIdx);
+        projNode = nextProj;
+        canonNode = canonNode.children[finalIdx];
+        continue;
+      }
+
+      mappedTail.push(vChildIdx);
+      projNode = nextProj;
+      canonNode = canonNode.children[vChildIdx];
+    }
+
+    return [...mapping.basePath, c0, ...mappedTail];
   }
 
   liftViewPoint(
@@ -2309,6 +2563,77 @@ export class LensSession {
   ): Point {
     const root = toInternalRoot(point.root) || defaultRoot;
     const path = this.liftViewPath(point.path, 'existing', root, snap);
+
+    if (this.hasTextMask() && point.path.length >= 2) {
+      const mapping = snap.rootMappings.get(root);
+      const parentViewPath = point.path.slice(0, -1);
+      const parentCanonicalPath = path.slice(0, -1);
+      const canonicalRootChildren = rootChildrenOfDoc(snap.baseDoc, root);
+      const projectedRootChildren = mapping?.projectedChildren;
+
+      if (canonicalRootChildren && projectedRootChildren) {
+        const projectedParent = DocumentIndex.fromValue(
+          projectedRootChildren
+        ).node(parentViewPath);
+        const canonicalParent = DocumentIndex.fromValue(
+          canonicalRootChildren
+        ).node(parentCanonicalPath);
+
+        if (
+          projectedParent &&
+          ElementApi.isElement(projectedParent) &&
+          canonicalParent &&
+          ElementApi.isElement(canonicalParent) &&
+          isTextBearingChildren(canonicalParent.children)
+        ) {
+          const stack =
+            snap.maskedElementRefs.get(projectedParent) ??
+            (typeof (canonicalParent as Readonly<{ id?: unknown }>).id ===
+            'string'
+              ? snap.elementTextMasks.get(
+                  (canonicalParent as Readonly<{ id: string }>).id
+                )
+              : undefined);
+
+          if (stack && stack.length > 0) {
+            const vLeafIdx = getDefined(point.path.at(-1));
+            const vStreamOffset = childPointToStreamOffset(
+              projectedParent.children,
+              vLeafIdx,
+              point.offset
+            );
+
+            if (vStreamOffset === null) {
+              throw new EditorLensError(
+                'hidden-target',
+                'View point is outside the projected text stream.'
+              );
+            }
+            const cStreamOffset = mapViewOffsetToCanonical(
+              stack,
+              vStreamOffset,
+              'caret'
+            );
+            const cLeaf = streamOffsetToChildPoint(
+              canonicalParent.children,
+              cStreamOffset
+            );
+
+            if (!cLeaf) {
+              throw new EditorLensError(
+                'hidden-target',
+                'Cannot map masked text offset to a canonical leaf.'
+              );
+            }
+            const mappedPath: Path = [...parentCanonicalPath, cLeaf.childIndex];
+
+            return point.root !== undefined
+              ? { offset: cLeaf.leafOffset, path: mappedPath, root: point.root }
+              : { offset: cLeaf.leafOffset, path: mappedPath };
+          }
+        }
+      }
+    }
 
     return point.root !== undefined
       ? { offset: point.offset, path, root: point.root }
@@ -3496,7 +3821,7 @@ export class LensSession {
     afterDoc: EditorDocumentValue,
     beforeSession: RecordStore,
     afterSession: RecordStore,
-    _change: DocumentChange,
+    change: DocumentChange,
     options?: Readonly<{
       afterMeta?: Readonly<Record<string, unknown>>;
       authorizedRecordCreates?: ReadonlyMap<
@@ -3849,6 +4174,206 @@ export class LensSession {
 
     verifyStore(getValueRecords(beforeDoc), getValueRecords(afterDoc));
     verifyStore(beforeSession, afterSession);
+
+    // 4. Complement provenance check for sub-block `text.mask` spans:
+    // every protected canonical slice from `beforeDoc` must survive byte-identically
+    // and remain covered by `text.mask` in `afterDoc` (blocking contextual regex
+    // boundary unmasking, splits/joins/wraps/deletes that expose or destroy masked text).
+    if (beforeSnap.elementTextMasks.size > 0) {
+      const afterSnap = this.project(
+        afterDoc,
+        afterSession,
+        beforeSnap.baseLane
+      );
+      const beforeSlices = collectProtectedSlices(beforeSnap.elementTextMasks);
+
+      if (beforeSlices.size > 0) {
+        const relocatedTargets = new Map<string, string[]>();
+        const steps = getV4Steps(change) ?? [];
+
+        for (const step of steps) {
+          if (step.op === 'split_node') {
+            const list = relocatedTargets.get(step.id) ?? [];
+
+            list.push(step.newId);
+            relocatedTargets.set(step.id, list);
+          } else if (step.op === 'join_nodes') {
+            const list = relocatedTargets.get(step.source) ?? [];
+
+            list.push(step.target);
+            relocatedTargets.set(step.source, list);
+          }
+        }
+
+        const afterElementById = new Map<string, Element>();
+        const indexElements = (nodes: readonly Descendant[]) => {
+          for (const node of nodes) {
+            if (!ElementApi.isElement(node)) continue;
+            const rawId = (node as Readonly<{ id?: unknown }>).id;
+
+            if (typeof rawId === 'string' && rawId.length > 0) {
+              afterElementById.set(rawId, node);
+            }
+            indexElements(node.children);
+          }
+        };
+
+        indexElements(afterDoc.children);
+        if (afterDoc.roots) {
+          for (const children of Object.values(afterDoc.roots)) {
+            indexElements(children);
+          }
+        }
+
+        verifyProtectedTextSlicesPreserved(
+          beforeSlices,
+          (id) => afterElementById.get(id) ?? null,
+          afterSnap.elementTextMasks,
+          relocatedTargets,
+          {
+            beforeDoc,
+            liftedSteps: steps,
+          }
+        );
+      }
+    }
+  }
+
+  /** Return true if any stage of this lens defines a sub-block `text.mask`. */
+  hasTextMask(): boolean {
+    return this.internal.stages.some((stage) => stage.text?.mask !== undefined);
+  }
+
+  /**
+   * Prune `AUTHORED_INTERNAL_RECORD_SETS` entries that are not reachable from
+   * visible projected roots/elements/marks so hidden reserves/events never leak.
+   */
+  private pruneUnreachableAuthoredRecords(
+    projectedDoc: EditorDocumentValue,
+    store: RecordStore,
+    visibleRoots: ReadonlySet<string>
+  ): RecordStore {
+    let hasAnyAuthoredSet = false;
+
+    for (const setName of AUTHORED_INTERNAL_RECORD_SETS) {
+      if (getRecordSetVersion(store, setName)) {
+        hasAnyAuthoredSet = true;
+        break;
+      }
+    }
+    if (!hasAnyAuthoredSet) return store;
+
+    const visibleChangeIds = new Set<string>();
+    const collectAuthoredIds = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) collectAuthoredIds(item);
+        return;
+      }
+      if (typeof value !== 'object' || value === null) return;
+      const rec = value as Readonly<Record<string, unknown>>;
+
+      if (typeof rec.change === 'string' && rec.change.length > 0) {
+        visibleChangeIds.add(rec.change);
+      }
+      if (typeof rec.id === 'string' && rec.id.length > 0 && 'change' in rec) {
+        visibleChangeIds.add(rec.id);
+      }
+    };
+    const walkNodes = (nodes: readonly Descendant[]): void => {
+      for (const node of nodes) {
+        const { authored } = node as Readonly<{ authored?: unknown }>;
+
+        if (authored !== undefined) collectAuthoredIds(authored);
+        if (ElementApi.isElement(node)) {
+          walkNodes(node.children);
+        }
+      }
+    };
+
+    if (visibleRoots.has(MAIN_ROOT_KEY)) {
+      walkNodes(projectedDoc.children);
+    }
+    if (projectedDoc.roots) {
+      for (const [root, children] of Object.entries(projectedDoc.roots)) {
+        if (visibleRoots.has(root)) walkNodes(children);
+      }
+    }
+
+    const nextStore: Record<string, RecordStore[string]> = {};
+    let modified = false;
+
+    for (const setName of Object.keys(store)) {
+      const version = getRecordSetVersion(store, setName);
+
+      if (!version) continue;
+      if (!AUTHORED_INTERNAL_RECORD_SETS.has(setName)) {
+        nextStore[setName] = version;
+        continue;
+      }
+
+      let filtered: RecordStore = EMPTY_RECORD_STORE;
+      let keptCount = 0;
+      let totalCount = 0;
+
+      for (const id of getRecordIds(store, setName)) {
+        totalCount += 1;
+        const rec = readRecord(version, id);
+
+        if (!rec) continue;
+
+        let reachable = false;
+
+        if (setName === 'authored-reserves') {
+          const reserveRoot =
+            typeof rec.root === 'string' ? rec.root : undefined;
+          const reserveChange =
+            typeof rec.change === 'string' ? rec.change : undefined;
+
+          reachable =
+            reserveRoot !== undefined &&
+            visibleRoots.has(reserveRoot) &&
+            reserveChange !== undefined &&
+            visibleChangeIds.has(reserveChange) &&
+            !this.hasTextMask() &&
+            !this.internal.stages.some((s) => s.blocks !== undefined);
+        } else if (setName === 'authored-meta') {
+          reachable = visibleChangeIds.has(id);
+        } else if (setName === 'authored-verdicts') {
+          const verdictChange =
+            typeof rec.change === 'string' ? rec.change : id;
+
+          reachable = visibleChangeIds.has(verdictChange);
+        } else {
+          const recChange =
+            typeof rec.change === 'string' ? rec.change : undefined;
+
+          reachable =
+            (recChange !== undefined && visibleChangeIds.has(recChange)) ||
+            visibleChangeIds.has(id);
+        }
+
+        if (reachable) {
+          filtered = applyRecordOps(
+            filtered,
+            recordPut(filtered, setName, id, rec)
+          );
+          keptCount += 1;
+        }
+      }
+
+      if (keptCount < totalCount) {
+        modified = true;
+      }
+      if (keptCount > 0) {
+        const builtVersion = getRecordSetVersion(filtered, setName);
+
+        if (builtVersion) {
+          nextStore[setName] = builtVersion;
+        }
+      }
+    }
+
+    return modified ? Object.freeze(nextStore) : store;
   }
 
   /**

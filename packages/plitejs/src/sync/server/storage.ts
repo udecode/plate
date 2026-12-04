@@ -38,6 +38,7 @@ export type StoredReceipt = Readonly<{
   /** The change the room appended, when its bytes differ from the batch. */
   published?: DocumentChangeJson;
   status: 'accepted' | 'satisfied';
+  txId?: string;
   version: number;
 }>;
 

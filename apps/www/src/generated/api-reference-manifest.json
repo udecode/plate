@@ -2976,7 +2976,29 @@
           "kind": "type",
           "name": "EditorLensSpec",
           "runtime": false,
-          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n}>;",
+          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n  /** Sub-block text-span masking policy applied recursively to visible text-bearing elements. */\n  text?: EditorLensTextSpec;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensTextMask": {
+          "aliases": [],
+          "documentation": "Half-open canonical UTF-16 text-stream span `[start, end)` masked with `replacement`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensTextMask",
+          "runtime": false,
+          "signature": "type EditorLensTextMask = Readonly<{\n  end: number;\n  replacement: string;\n  start: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorLensTextSpec": {
+          "aliases": [],
+          "documentation": "Sub-block text-span masking policy for an `EditorLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorLensTextSpec",
+          "runtime": false,
+          "signature": "type EditorLensTextSpec = Readonly<{\n  /**\n   * Return non-overlapping canonical UTF-16 text-stream spans `[start, end)` to\n   * replace with `replacement` inside every visible text-bearing element. Must\n   * be pure and deterministic.\n   */\n  mask: (text: string, element: ReadElement, ctx: LensReadContext) => readonly EditorLensTextMask[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -6085,6 +6107,28 @@
             "THandle extends RecordSetHandle | string = string"
           ]
         },
+        "platejs:liftLensChange": {
+          "aliases": [],
+          "documentation": "Lift a projected-space `DocumentChange` recorded against a lens view of `base`\ninto a canonical `DocumentChange` bound to `base`.\n\nPure and non-mutating: never modifies `editor` or `base`.\nWhen `authored.intent === 'propose'` is passed for a plain projected edit,\nreplays the lifted change on a detached scratch editor in propose mode so the\nreturned canonical change carries genuine `AuthoredPlugin` proposals.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "liftLensChange",
+          "runtime": true,
+          "signature": "liftLensChange: (options: LiftLensChangeOptions, internalOptions?: Readonly<{\n  skipHiddenIdRemint?: boolean;\n}>) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:LiftLensChangeOptions": {
+          "aliases": [],
+          "documentation": "Options for `liftLensChange`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LiftLensChangeOptions",
+          "runtime": false,
+          "signature": "type LiftLensChangeOptions = Readonly<{\n  /**\n   * Optional authored proposal mode: when `intent: 'propose'`, lifts plain\n   * projected edits into canonical authored proposals attributed to `authorId`\n   * on an isolated scratch editor without mutating `editor`.\n   */\n  authored?: Readonly<{\n    authorId: string;\n    intent: 'edit' | 'propose';\n    writePolicy?: 'propose-only';\n    writerScope?: string;\n  }>;\n  /** Canonical document at the base state matching the projected change. */\n  base: EditorDocumentValue | JsonEditorValue;\n  /** Projected-space change to lift into canonical coordinates. */\n  change: DocumentChange;\n  /** Editor providing compiled schema and plugin context (not mutated). */\n  editor: AnyEditor;\n  /** Optional predicate flagging reserved or deleted canonical element IDs. */\n  isReservedId?: (id: string) => boolean;\n  /** Lens defining the projection and write policy. */\n  lens: EditorLens;\n  /** Optional writer-scoped ID allocator used when reminting colliding hidden IDs. */\n  mintId?: () => string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:LinkElement": {
           "aliases": [],
           "documentation": "",
@@ -8297,6 +8341,28 @@
           "name": "PointInterface",
           "runtime": false,
           "signature": "interface PointInterface {\n  /**\n   * Compare a point to another, returning an integer indicating whether the\n   * point was before, at, or after the other.\n   */\n  compare: (point: Point, another: Point) => -1 | 0 | 1;\n  /**\n   * Check if a point is after another.\n   */\n  isAfter: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is before another.\n   */\n  isBefore: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is exactly equal to another.\n   */\n  equals: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a value implements the `Point` interface.\n   */\n  isPoint: (value: unknown) => value is Point;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:projectDocumentChange": {
+          "aliases": [],
+          "documentation": "Project a canonical `DocumentChange` applied to `base` into an ID-anchored\nprojected-space `DocumentChange` under `lens`. Returns `DocumentChange.empty`\nwhen the canonical change produces no visible difference in the lens.\n\nPure and non-mutating: never modifies `editor` or `base`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "projectDocumentChange",
+          "runtime": true,
+          "signature": "projectDocumentChange: (options: ProjectDocumentChangeOptions) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:ProjectDocumentChangeOptions": {
+          "aliases": [],
+          "documentation": "Options for `projectDocumentChange`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ProjectDocumentChangeOptions",
+          "runtime": false,
+          "signature": "type ProjectDocumentChangeOptions = Readonly<{\n  /** Canonical document before `change` was applied. */\n  base: EditorDocumentValue | JsonEditorValue;\n  /** Canonical change to project into lens coordinates. */\n  change: DocumentChange;\n  /** Editor providing compiled schema and plugin context (not mutated). */\n  editor: AnyEditor;\n  /** Lens defining the projection boundary. */\n  lens: EditorLens;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -22068,7 +22134,29 @@
           "kind": "type",
           "name": "EditorLensSpec",
           "runtime": false,
-          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n}>;",
+          "signature": "type EditorLensSpec = Readonly<{\n  blocks?: EditorLensBlocksSpec;\n  /** Diagnostic name for the lens. */\n  name?: string;\n  /** Lock all writes (blocks, roots, records, and state fields) through this lens. */\n  readOnly?: boolean;\n  records?: EditorLensRecordsSpec;\n  roots?: EditorLensRootsSpec;\n  /**\n   * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and\n   * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`\n   * denies all tagged sets/fields; omitted applies no tag filter).\n   */\n  scopeTags?: readonly string[];\n  /**\n   * Policy for editor `stateFields` (`meta` and `shared-state`).\n   * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.\n   */\n  stateFields?: 'deny' | 'passthrough' | 'read-only';\n  /** Sub-block text-span masking policy applied recursively to visible text-bearing elements. */\n  text?: EditorLensTextSpec;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensTextMask": {
+          "aliases": [],
+          "documentation": "Half-open canonical UTF-16 text-stream span `[start, end)` masked with `replacement`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensTextMask",
+          "runtime": false,
+          "signature": "type EditorLensTextMask = Readonly<{\n  end: number;\n  replacement: string;\n  start: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorLensTextSpec": {
+          "aliases": [],
+          "documentation": "Sub-block text-span masking policy for an `EditorLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorLensTextSpec",
+          "runtime": false,
+          "signature": "type EditorLensTextSpec = Readonly<{\n  /**\n   * Return non-overlapping canonical UTF-16 text-stream spans `[start, end)` to\n   * replace with `replacement` inside every visible text-bearing element. Must\n   * be pure and deterministic.\n   */\n  mask: (text: string, element: ReadElement, ctx: LensReadContext) => readonly EditorLensTextMask[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -25549,6 +25637,28 @@
             "THandle extends RecordSetHandle | string = string"
           ]
         },
+        "platejs/react:liftLensChange": {
+          "aliases": [],
+          "documentation": "Lift a projected-space `DocumentChange` recorded against a lens view of `base`\ninto a canonical `DocumentChange` bound to `base`.\n\nPure and non-mutating: never modifies `editor` or `base`.\nWhen `authored.intent === 'propose'` is passed for a plain projected edit,\nreplays the lifted change on a detached scratch editor in propose mode so the\nreturned canonical change carries genuine `AuthoredPlugin` proposals.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "liftLensChange",
+          "runtime": true,
+          "signature": "liftLensChange: (options: LiftLensChangeOptions, internalOptions?: Readonly<{\n  skipHiddenIdRemint?: boolean;\n}>) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LiftLensChangeOptions": {
+          "aliases": [],
+          "documentation": "Options for `liftLensChange`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LiftLensChangeOptions",
+          "runtime": false,
+          "signature": "type LiftLensChangeOptions = Readonly<{\n  /**\n   * Optional authored proposal mode: when `intent: 'propose'`, lifts plain\n   * projected edits into canonical authored proposals attributed to `authorId`\n   * on an isolated scratch editor without mutating `editor`.\n   */\n  authored?: Readonly<{\n    authorId: string;\n    intent: 'edit' | 'propose';\n    writePolicy?: 'propose-only';\n    writerScope?: string;\n  }>;\n  /** Canonical document at the base state matching the projected change. */\n  base: EditorDocumentValue | JsonEditorValue;\n  /** Projected-space change to lift into canonical coordinates. */\n  change: DocumentChange;\n  /** Editor providing compiled schema and plugin context (not mutated). */\n  editor: AnyEditor;\n  /** Optional predicate flagging reserved or deleted canonical element IDs. */\n  isReservedId?: (id: string) => boolean;\n  /** Lens defining the projection and write policy. */\n  lens: EditorLens;\n  /** Optional writer-scoped ID allocator used when reminting colliding hidden IDs. */\n  mintId?: () => string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:LineHeightPlugin": {
           "aliases": [],
           "documentation": "",
@@ -28014,6 +28124,28 @@
           "name": "PointInterface",
           "runtime": false,
           "signature": "interface PointInterface {\n  /**\n   * Compare a point to another, returning an integer indicating whether the\n   * point was before, at, or after the other.\n   */\n  compare: (point: Point, another: Point) => -1 | 0 | 1;\n  /**\n   * Check if a point is after another.\n   */\n  isAfter: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is before another.\n   */\n  isBefore: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is exactly equal to another.\n   */\n  equals: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a value implements the `Point` interface.\n   */\n  isPoint: (value: unknown) => value is Point;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:projectDocumentChange": {
+          "aliases": [],
+          "documentation": "Project a canonical `DocumentChange` applied to `base` into an ID-anchored\nprojected-space `DocumentChange` under `lens`. Returns `DocumentChange.empty`\nwhen the canonical change produces no visible difference in the lens.\n\nPure and non-mutating: never modifies `editor` or `base`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "projectDocumentChange",
+          "runtime": true,
+          "signature": "projectDocumentChange: (options: ProjectDocumentChangeOptions) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ProjectDocumentChangeOptions": {
+          "aliases": [],
+          "documentation": "Options for `projectDocumentChange`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ProjectDocumentChangeOptions",
+          "runtime": false,
+          "signature": "type ProjectDocumentChangeOptions = Readonly<{\n  /** Canonical document before `change` was applied. */\n  base: EditorDocumentValue | JsonEditorValue;\n  /** Canonical change to project into lens coordinates. */\n  change: DocumentChange;\n  /** Editor providing compiled schema and plugin context (not mutated). */\n  editor: AnyEditor;\n  /** Lens defining the projection boundary. */\n  lens: EditorLens;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34332,7 +34464,7 @@
           "kind": "type",
           "name": "StoredReceipt",
           "runtime": false,
-          "signature": "type StoredReceipt = Readonly<{\n  digest: string;\n  key: ReceiptKey;\n  /** The change the room appended, when its bytes differ from the batch. */\n  published?: DocumentChangeJson;\n  status: 'accepted' | 'satisfied';\n  version: number;\n}>;",
+          "signature": "type StoredReceipt = Readonly<{\n  digest: string;\n  key: ReceiptKey;\n  /** The change the room appended, when its bytes differ from the batch. */\n  published?: DocumentChangeJson;\n  status: 'accepted' | 'satisfied';\n  txId?: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34497,7 +34629,7 @@
           "kind": "type",
           "name": "SyncConnectionSnapshot",
           "runtime": false,
-          "signature": "type SyncConnectionSnapshot = Readonly<{\n  kind: 'closed';\n}> | Readonly<{\n  kind: 'pending';\n  peer: string;\n  since: number;\n}> | Readonly<{\n  epoch: string;\n  grant: SyncGrant;\n  kind: 'joined';\n  peer: string;\n  presence: SyncPresencePeerState | null;\n  refused: number;\n  schema: string;\n}>;",
+          "signature": "type SyncConnectionSnapshot = Readonly<{\n  kind: 'closed';\n}> | Readonly<{\n  kind: 'pending';\n  peer: string;\n  since: number;\n}> | Readonly<{\n  epoch: string;\n  grant: SyncGrant;\n  kind: 'joined';\n  lensCursor?: SyncProjectedConnectionCursor;\n  peer: string;\n  presence: SyncPresencePeerState | null;\n  refused: number;\n  schema: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34567,6 +34699,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncLensContext": {
+          "aliases": [],
+          "documentation": "Room context passed to `SyncServerOptions.lens` and `projectionKey`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncLensContext",
+          "runtime": false,
+          "signature": "type SyncLensContext = Readonly<{\n  room: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncMigrateContext": {
           "aliases": [],
           "documentation": "Context passed to `SyncServerOptions.migrate` when an ascending named schema loads an older room.",
@@ -34600,6 +34743,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncProjectedConnectionCursor": {
+          "aliases": [],
+          "documentation": "Compact projected stream cursor persisted across Durable Object hibernation.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncProjectedConnectionCursor",
+          "runtime": false,
+          "signature": "type SyncProjectedConnectionCursor = Readonly<{\n  projectedVersion: number;\n  projectionToken: string;\n  ring: ReadonlyArray<readonly [number, number]>;\n  sentCanonicalVersion: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncReceipt": {
           "aliases": [],
           "documentation": "Server acknowledgement settling or refusing a submitted sync batch.",
@@ -34607,7 +34761,7 @@
           "kind": "type",
           "name": "SyncReceipt",
           "runtime": false,
-          "signature": "type SyncReceipt = Readonly<{\n  seq: number;\n  type: 'receipt';\n  version: number;\n  writer: string;\n}> & (Readonly<{\n  /** The change the room appended, when its bytes differ from the batch. */\n  published?: DocumentChangeJson;\n  status: SyncSettled;\n}> | Readonly<{\n  code?: string;\n  reason: SyncSubmitRefusal;\n  status: 'refused';\n}> | Readonly<{\n  epoch: string;\n  reason: 'epoch';\n  status: 'refused';\n}>);",
+          "signature": "type SyncReceipt = Readonly<{\n  seq: number;\n  txId?: string;\n  type: 'receipt';\n  version: number;\n  writer: string;\n}> & (Readonly<{\n  /** The change the room appended, when its bytes differ from the batch. */\n  published?: DocumentChangeJson;\n  status: SyncSettled;\n}> | Readonly<{\n  code?: string;\n  reason: SyncSubmitRefusal;\n  status: 'refused';\n}> | Readonly<{\n  epoch: string;\n  reason: 'epoch';\n  status: 'refused';\n}>);",
           "source": null,
           "typeParameters": []
         },

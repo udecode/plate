@@ -164,6 +164,10 @@ export type {
 } from './core/tx-only';
 export { createEditor } from './create-editor';
 export { composeLenses, defineLens, defineRecordLens } from './core/lens';
+export {
+  liftLensChange,
+  projectDocumentChange,
+} from './core/lens-change-project';
 export { EditorLensError } from './interfaces/lens';
 export type {
   EditorLens,
@@ -172,6 +176,8 @@ export type {
   EditorLensRecordsSpec,
   EditorLensRootsSpec,
   EditorLensSpec,
+  EditorLensTextMask,
+  EditorLensTextSpec,
   EditorRecordSetLens,
   EditorRecordSetLensSpec,
   LensBlockContext,
@@ -181,6 +187,8 @@ export type {
   LensRecordPutInput,
   LensRecordValue,
   LensRecordWriteContext,
+  LiftLensChangeOptions,
+  ProjectDocumentChangeOptions,
 } from './interfaces/lens';
 export { createEditorView } from './editor-runtime-view';
 export { isEditor } from './interfaces/editor';

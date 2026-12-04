@@ -22,6 +22,7 @@ import type {
 import {
   digestOf,
   dispositionOf,
+  documentDigestOf,
   measureMessage,
   SYNC_MAX_MESSAGE_BYTES,
   SYNC_PROTOCOL,
@@ -589,8 +590,11 @@ export const createWriter = ({
   let decideGrant = false;
   let delegatedActorsGrant: readonly SyncDelegatedActor[] = Object.freeze([]);
   let projected = opened.head.projected === true;
+  let activeProjectionToken: string | undefined;
   let seedSource: 'ssr' | null = initialSeedSource ?? null;
   let seedDigest: string | undefined = initialSeedDigest;
+  let confirmedDigest: string | undefined = initialSeedDigest;
+  let confirmedDigestSeq = 0;
   let helloSentVersionNull = false;
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
@@ -710,12 +714,43 @@ export const createWriter = ({
     return rest;
   };
 
+  const refreshConfirmedDigest = (doc: JsonEditorValue) => {
+    confirmedDigestSeq += 1;
+    confirmedDigest = undefined;
+    const seq = confirmedDigestSeq;
+
+    void documentDigestOf(doc).then((digest) => {
+      if (!destroyed && seq === confirmedDigestSeq) {
+        confirmedDigest = digest;
+      }
+    });
+  };
+
+  if (
+    record.confirmed.version !== null &&
+    confirmedDigest === undefined &&
+    (projected || record.head.projected === true)
+  ) {
+    refreshConfirmedDigest(record.confirmed.document);
+  }
+
   const save = (write: OutboxWrite) => {
     if (destroyed) return 0;
 
     const before = record.batches;
 
     record = applyWrite(record, write);
+    if (write.confirmed !== undefined) {
+      if (
+        write.confirmed.version === null ||
+        !(projected || record.head.projected === true)
+      ) {
+        confirmedDigestSeq += 1;
+        confirmedDigest = undefined;
+      } else {
+        refreshConfirmedDigest(write.confirmed.document);
+      }
+    }
 
     const forgets = misplacedSteps(before, record.batches);
 
@@ -763,7 +798,7 @@ export const createWriter = ({
   if (fresh) save({ confirmed: record.confirmed, head: record.head });
 
   const release = () => {
-    if (access === 'read') return;
+    if (access === 'read' || awaitingProjectedSnapshot) return;
 
     const sent = inFlight();
 
@@ -1579,17 +1614,26 @@ export const createWriter = ({
       );
       const frontWire = front ? wireOf(front) : null;
 
+      const frontTxId = frontWire
+        ? `${frontWire.writer}:${frontWire.seq}`
+        : null;
+      const matchesTxId =
+        entry.txId !== undefined &&
+        frontTxId !== null &&
+        entry.txId === frontTxId;
+
       if (
         front &&
         frontWire &&
-        entry.writer === frontWire.writer &&
-        frontWire.seq === entry.seq &&
-        (front.state !== 'saved' || jsonEqual(front.change, entry.change))
+        (matchesTxId ||
+          (entry.writer === frontWire.writer &&
+            frontWire.seq === entry.seq &&
+            (front.state !== 'saved' || jsonEqual(front.change, entry.change))))
       ) {
         settle(front, change, entry.version);
       } else {
         cross(change, entry.version);
-        // Drop any stale kept card whose (writer, seq) and exact change were
+        // Drop any stale kept card whose (writer, seq) and exact change (or matching txId) were
         // admitted on a retry or before a transient refusal arrived, skipping
         // `'reused'` cards which intentionally hold a different edit.
         const admittedKept = record.batches
@@ -1602,11 +1646,13 @@ export const createWriter = ({
               return false;
             }
             const wire = wireOf(batch);
+            const batchTxId = `${wire.writer}:${wire.seq}`;
 
             return (
-              wire.writer === entry.writer &&
-              wire.seq === entry.seq &&
-              jsonEqual(batch.change, entry.change)
+              (entry.txId !== undefined && entry.txId === batchTxId) ||
+              (wire.writer === entry.writer &&
+                wire.seq === entry.seq &&
+                jsonEqual(batch.change, entry.change))
             );
           })
           .map((batch) => batch.seq);
@@ -1621,9 +1667,13 @@ export const createWriter = ({
 
   const installSnapshot = (document: JsonEditorValue, version: number) => {
     const wasDeferred = deferredShow;
+    const wasAwaitingProjected = awaitingProjectedSnapshot;
 
     deferredShow = false;
     awaitingProjectedSnapshot = false;
+    if (wasAwaitingProjected || (target !== null && version < target)) {
+      target = version;
+    }
     if (pendingConditional && version !== pendingConditional.expectedVersion) {
       settleConditional({ kind: 'stale', reason: 'room-head' });
     }
@@ -1830,14 +1880,15 @@ export const createWriter = ({
     const batch = inFlight();
     const batchWire = batch ? wireOf(batch) : null;
     const { version } = record.confirmed;
+    const batchTxId = batchWire ? `${batchWire.writer}:${batchWire.seq}` : null;
+    const matchesInFlight =
+      batch !== undefined &&
+      batchWire !== null &&
+      version !== null &&
+      ((receipt.txId !== undefined && receipt.txId === batchTxId) ||
+        (receipt.writer === batchWire.writer && receipt.seq === batchWire.seq));
 
-    if (
-      !batch ||
-      !batchWire ||
-      version === null ||
-      receipt.writer !== batchWire.writer ||
-      receipt.seq !== batchWire.seq
-    ) {
+    if (!matchesInFlight || !batch) {
       if (receipt.status !== 'refused') {
         const admittedKept = record.batches
           .filter((other) => {
@@ -1849,7 +1900,11 @@ export const createWriter = ({
               return false;
             }
             const wire = wireOf(other);
+            const otherTxId = `${wire.writer}:${wire.seq}`;
 
+            if (receipt.txId !== undefined && receipt.txId === otherTxId) {
+              return true;
+            }
             if (wire.writer !== receipt.writer || wire.seq !== receipt.seq) {
               return false;
             }
@@ -1934,6 +1989,7 @@ export const createWriter = ({
       stopped ||
       pendingConditional !== null ||
       access === 'read' ||
+      awaitingProjectedSnapshot ||
       !link ||
       !joined ||
       stalled ||
@@ -2003,10 +2059,19 @@ export const createWriter = ({
           seq: submitSeq,
           writer: submitWriter,
         } = wireOf(front);
+        const submitProjectionToken = activeProjectionToken;
+        const submitTxId =
+          submitProjectionToken !== undefined
+            ? `${submitWriter}:${submitSeq}`
+            : undefined;
         const digest = await digestOf({
           ...(submitActor === undefined ? {} : { actor: submitActor }),
           change: changeToSend,
+          ...(submitProjectionToken === undefined
+            ? {}
+            : { projectionToken: submitProjectionToken }),
           seq: submitSeq,
+          ...(submitTxId === undefined ? {} : { txId: submitTxId }),
           writer: submitWriter,
         });
         const still = sendable();
@@ -2014,6 +2079,7 @@ export const createWriter = ({
         if (
           still?.front !== front ||
           still.base !== base ||
+          activeProjectionToken !== submitProjectionToken ||
           savedLive.has(seq) !== live ||
           (coalesced !== null &&
             coalesced.absorbed.some((other) => batchAt(other.seq) !== other))
@@ -2026,7 +2092,11 @@ export const createWriter = ({
           base,
           change: changeToSend,
           digest,
+          ...(submitProjectionToken === undefined
+            ? {}
+            : { projectionToken: submitProjectionToken }),
           seq: submitSeq,
+          ...(submitTxId === undefined ? {} : { txId: submitTxId }),
           type: 'submit',
           writer: submitWriter,
         };
@@ -2117,6 +2187,8 @@ export const createWriter = ({
         }
         case 'grant': {
           const nextProjected = event.projected === true;
+          const nextProjectionToken = event.projectionToken;
+          const tokenChanged = nextProjectionToken !== activeProjectionToken;
 
           clearHeldAppEvents();
           ({ access } = event);
@@ -2125,13 +2197,23 @@ export const createWriter = ({
             event.access === 'read' || !event.delegatedActors
               ? Object.freeze([])
               : Object.freeze([...event.delegatedActors]);
-          if (nextProjected !== projected) {
+          activeProjectionToken = nextProjected
+            ? nextProjectionToken
+            : undefined;
+          if (nextProjected !== projected || (nextProjected && tokenChanged)) {
             if (nextProjected) {
               awaitingProjectedSnapshot = true;
             } else {
               awaitingProjectedSnapshot = false;
             }
             projected = nextProjected;
+            if (
+              nextProjected &&
+              record.confirmed.version !== null &&
+              confirmedDigest === undefined
+            ) {
+              refreshConfirmedDigest(record.confirmed.document);
+            }
             save({ head: withProjectedHead(record.head, projected) });
           }
           if (event.access === 'read') {
@@ -2241,8 +2323,19 @@ export const createWriter = ({
         }
         case 'welcome': {
           const { version } = record.confirmed;
+          const wasProjected = projected || record.head.projected === true;
+          const nextProjected = event.projected === true;
+          const isLensWelcome =
+            nextProjected && event.projectionToken !== undefined;
+          const isLensReset =
+            (isLensWelcome &&
+              (helloSentVersionNull ||
+                activeProjectionToken !== event.projectionToken)) ||
+            (wasProjected &&
+              (!nextProjected ||
+                activeProjectionToken !== event.projectionToken));
 
-          if (version !== null && event.version < version) {
+          if (version !== null && event.version < version && !isLensReset) {
             if (seedSource === 'ssr') {
               seedSource = null;
               seedDigest = undefined;
@@ -2288,9 +2381,6 @@ export const createWriter = ({
             stop({ kind: 'ahead' });
             break;
           }
-          const wasProjected = projected || record.head.projected === true;
-          const nextProjected = event.projected === true;
-
           if (wasProjected && !nextProjected) {
             seedSource = null;
             seedDigest = undefined;
@@ -2349,18 +2439,70 @@ export const createWriter = ({
             event.access === 'read' || !event.delegatedActors
               ? Object.freeze([])
               : Object.freeze([...event.delegatedActors]);
+          const prevProjectionToken = activeProjectionToken;
+
           projected = nextProjected;
+          if (
+            nextProjected &&
+            record.confirmed.version !== null &&
+            confirmedDigest === undefined
+          ) {
+            refreshConfirmedDigest(record.confirmed.document);
+          }
+          activeProjectionToken = nextProjected
+            ? event.projectionToken
+            : undefined;
           handedOnConnection = false;
           joined = true;
           target = event.version;
-          if (event.access === 'read') {
-            holdOnLink(null);
-          } else {
-            release();
-          }
           if (nextProjected) {
-            if (deferredShow || !wasProjected) {
+            if (
+              deferredShow ||
+              !wasProjected ||
+              version === null ||
+              helloSentVersionNull ||
+              event.version !== version
+            ) {
               awaitingProjectedSnapshot = true;
+            } else {
+              awaitingProjectedSnapshot = false;
+              // On a digest-matched reconnect, the server rotates projectionToken while
+              // the projected document stays identical. Re-stamp any in-flight frame with
+              // the fresh token (digestOf excludes projectionToken, so lost-receipt
+              // retries still deduplicate while never-received submits land cleanly).
+              const sent = inFlight();
+
+              if (
+                sent &&
+                sent.frame === savedFrame &&
+                activeProjectionToken !== undefined &&
+                prevProjectionToken !== activeProjectionToken
+              ) {
+                try {
+                  const parsed = JSON.parse(sent.frame) as Record<
+                    string,
+                    unknown
+                  >;
+
+                  if (parsed.projectionToken !== activeProjectionToken) {
+                    const nextFrame = JSON.stringify({
+                      ...parsed,
+                      projectionToken: activeProjectionToken,
+                    });
+                    const updatedSent = {
+                      ...sent,
+                      frame: nextFrame,
+                    };
+
+                    save({ put: [updatedSent] });
+                    savedFrame = nextFrame;
+                    handedFrame = null;
+                    heldOnLink = null;
+                  }
+                } catch {
+                  // Ignore malformed legacy frames; normal refusal path handles them.
+                }
+              }
             }
           } else {
             awaitingProjectedSnapshot = false;
@@ -2369,6 +2511,11 @@ export const createWriter = ({
               drifted = true;
               showExactly();
             }
+          }
+          if (event.access === 'read') {
+            holdOnLink(null);
+          } else {
+            release();
           }
           if (
             record.head.epoch === null ||
@@ -2460,15 +2607,19 @@ export const createWriter = ({
     stalled = false;
     const created = transport.connect({
       hello: () => {
-        const omitProjectedVersion = projected && seedDigest === undefined;
+        const isLensStream = activeProjectionToken !== undefined;
+        const omitProjectedVersion =
+          projected && !isLensStream && seedDigest === undefined;
         const version = omitProjectedVersion ? null : record.confirmed.version;
+        const helloDigest =
+          version !== null
+            ? (seedDigest ?? (isLensStream ? confirmedDigest : undefined))
+            : undefined;
 
         helloSentVersionNull = version === null;
 
         return {
-          ...(seedDigest !== undefined && version !== null
-            ? { digest: seedDigest }
-            : {}),
+          ...(helloDigest !== undefined ? { digest: helloDigest } : {}),
           epoch: record.head.epoch,
           protocol: SYNC_PROTOCOL,
           room: record.head.room,
@@ -2996,13 +3147,20 @@ export const createWriter = ({
       const seq = delegated
         ? (currentDelegated?.nextSeq ?? 1)
         : record.head.nextSeq;
+      const submitProjectionToken = activeProjectionToken;
+      const submitTxId =
+        submitProjectionToken !== undefined ? `${writerId}:${seq}` : undefined;
       const submitBase = {
         ...(delegated ? { actor: delegated.actor } : {}),
         base: expectedHead.version,
         change: change.toJSON(),
         exactHead: true as const,
         expectedEpoch: expectedHead.epoch,
+        ...(submitProjectionToken === undefined
+          ? {}
+          : { projectionToken: submitProjectionToken }),
         seq,
+        ...(submitTxId === undefined ? {} : { txId: submitTxId }),
         writer: writerId,
       };
       const digest = await digestOf(submitBase);

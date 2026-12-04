@@ -7,6 +7,8 @@ import type {
   EditorLensRecordsSpec,
   EditorLensRootsSpec,
   EditorLensSpec,
+  EditorLensTextMask,
+  EditorLensTextSpec,
   EditorRecordSetLens,
   EditorRecordSetLensSpec,
   LensBlockContext,
@@ -67,6 +69,13 @@ export type InternalLensStage = Readonly<{
   }>;
   scopeTags?: ReadonlySet<string>;
   stateFields: 'deny' | 'passthrough' | 'read-only';
+  text?: Readonly<{
+    mask: (
+      text: string,
+      element: ReadElement,
+      ctx: LensReadContext
+    ) => readonly EditorLensTextMask[];
+  }>;
 }>;
 
 /** Internal lens handle payload holding ordered stages from outer to inner. */
@@ -90,7 +99,9 @@ const LENS_SPEC_KEYS = new Set([
   'roots',
   'scopeTags',
   'stateFields',
+  'text',
 ]);
+const TEXT_SPEC_KEYS = new Set(['mask']);
 const BLOCKS_SPEC_KEYS = new Set([
   'canInsert',
   'canRemove',
@@ -411,6 +422,22 @@ const normalizeRecordsSpec = (
   });
 };
 
+const normalizeTextSpec = (
+  text: EditorLensTextSpec | undefined
+): InternalLensStage['text'] => {
+  if (text === undefined) return undefined;
+  if (!isRecord(text)) {
+    throw new TypeError('defineLens({ text }) must be an object.');
+  }
+
+  assertClosedKeys(text, TEXT_SPEC_KEYS, 'defineLens.text');
+  if (typeof text.mask !== 'function') {
+    throw new TypeError('defineLens.text.mask must be a function.');
+  }
+
+  return Object.freeze({ mask: text.mask });
+};
+
 /** Define a frozen, composable bidirectional editor view lens. */
 export const defineLens = (spec: EditorLensSpec): EditorLens => {
   if (!isRecord(spec)) {
@@ -427,6 +454,7 @@ export const defineLens = (spec: EditorLensSpec): EditorLens => {
   const roots = normalizeRootsSpec(spec.roots);
   const records = normalizeRecordsSpec(spec.records);
   const scopeTags = validateScopeTags(spec.scopeTags, 'defineLens');
+  const text = normalizeTextSpec(spec.text);
 
   const stateFields =
     spec.stateFields ??
@@ -450,6 +478,7 @@ export const defineLens = (spec: EditorLensSpec): EditorLens => {
     ...(roots ? { roots } : {}),
     ...(scopeTags ? { scopeTags } : {}),
     stateFields,
+    ...(text ? { text } : {}),
   });
 
   const handle: EditorLens = Object.freeze({

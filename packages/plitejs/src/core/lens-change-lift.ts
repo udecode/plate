@@ -7,6 +7,7 @@ import type { EditorJsonValue } from '../interfaces/json';
 import { EditorLensError } from '../interfaces/lens';
 import type { Descendant } from '../interfaces/node';
 import { getDefined } from '../internal/get-defined';
+import { hasAuthoredRuntime } from './authored-runtime';
 import {
   DocumentChange,
   createV4DocumentChange,
@@ -30,8 +31,23 @@ import type {
   LensProjectionSnapshot,
   LensSession,
 } from './lens-runtime';
+import {
+  type ElementTextMaskStack,
+  buildTypedTextStream,
+  collectProtectedSlices,
+  deleteRangeCoversMaskedInline,
+  isTextBearingChildren,
+  mapViewChildIndexToCanonical,
+  mapViewOffsetToCanonical,
+  mapViewRangeToCanonical,
+  mergeTextMaskStacksOnJoin,
+  subtreeHasMaskedText,
+  transformTextMaskStackAcrossStep,
+  verifyProtectedTextSlicesPreserved,
+} from './lens-text-mask';
 import { getCompiledEditorSchema } from './plugin-registry';
 import { MAIN_ROOT_KEY } from './public-root';
+import { AUTHORED_INTERNAL_RECORD_SETS } from './record-policy';
 import { materializeRecordForPut } from './record-schema';
 import {
   type RecordOps,
@@ -43,6 +59,62 @@ import {
   readRecord,
 } from './record-store';
 import { EditorReadOnlyError } from './refusal';
+
+const findInlineParentAndStreamOffset = (
+  doc: EditorDocumentValue,
+  inlineId: string
+): Readonly<{ length: number; offset: number; parentId: string }> | null => {
+  const walk = (
+    children: readonly Descendant[]
+  ): Readonly<{ length: number; offset: number; parentId: string }> | null => {
+    for (const child of children) {
+      if (!ElementApi.isElement(child)) continue;
+      const parentId = (child as Readonly<{ id?: unknown }>).id;
+
+      if (
+        typeof parentId === 'string' &&
+        isTextBearingChildren(child.children)
+      ) {
+        let cursor = 0;
+
+        for (const sub of child.children) {
+          if (ElementApi.isElement(sub)) {
+            if ((sub as Readonly<{ id?: unknown }>).id === inlineId) {
+              return {
+                length: isTextBearingChildren(sub.children)
+                  ? buildTypedTextStream(sub.children).length
+                  : 0,
+                offset: cursor,
+                parentId,
+              };
+            }
+            cursor += 1;
+          } else {
+            cursor += sub.text.length;
+          }
+        }
+      }
+      const nested = walk(child.children);
+
+      if (nested) return nested;
+    }
+
+    return null;
+  };
+
+  const inMain = walk(doc.children);
+
+  if (inMain) return inMain;
+  if (doc.roots) {
+    for (const children of Object.values(doc.roots)) {
+      const found = walk(children);
+
+      if (found) return found;
+    }
+  }
+
+  return null;
+};
 
 const collectElementIds = (
   children: readonly Descendant[],
@@ -143,9 +215,37 @@ const findChildIndexContainingId = (
   return -1;
 };
 
-let globalLensWriteIdSeed = 0;
+const findElementNodeByIdInDoc = (
+  doc: EditorDocumentValue,
+  targetId: string
+): Element | null => {
+  const walk = (children: readonly Descendant[]): Element | null => {
+    for (const child of children) {
+      if (!ElementApi.isElement(child)) continue;
+      if ((child as Readonly<{ id?: unknown }>).id === targetId) return child;
+      const nested = walk(child.children);
 
-const makeWriteId = (seed: number) => `lens-lift:${seed}`;
+      if (nested) return nested;
+    }
+
+    return null;
+  };
+
+  const inMain = walk(doc.children);
+
+  if (inMain) return inMain;
+  if (doc.roots) {
+    for (const children of Object.values(doc.roots)) {
+      const found = walk(children);
+
+      if (found) return found;
+    }
+  }
+
+  return null;
+};
+
+let globalLensWriteIdSeed = 0;
 
 const remintCollidingHiddenIds = (
   node: Descendant,
@@ -153,7 +253,8 @@ const remintCollidingHiddenIds = (
   visibleIds: ReadonlySet<string>,
   introducedIds: ReadonlySet<string>,
   mintId: () => string,
-  idRemap: Map<string, string>
+  idRemap: Map<string, string>,
+  isReservedId?: (id: string) => boolean
 ): Descendant => {
   if (!ElementApi.isElement(node)) return node;
 
@@ -162,8 +263,11 @@ const remintCollidingHiddenIds = (
 
   if (typeof rawId === 'string' && !introducedIds.has(rawId)) {
     const existing = findElementByIdInDoc(curCanonicalDoc, rawId);
+    const collidesHidden =
+      (existing !== null && !visibleIds.has(rawId)) ||
+      (isReservedId?.(rawId) === true && !visibleIds.has(rawId));
 
-    if (existing && !visibleIds.has(rawId)) {
+    if (collidesHidden) {
       const minted = mintId();
 
       nextId = minted;
@@ -179,7 +283,8 @@ const remintCollidingHiddenIds = (
       visibleIds,
       introducedIds,
       mintId,
-      idRemap
+      idRemap,
+      isReservedId
     );
 
     if (reminted !== child) childrenChanged = true;
@@ -196,15 +301,22 @@ const remintCollidingHiddenIds = (
   };
 };
 
+export type LiftProjectedChangeOptions = Readonly<{
+  isReservedId?: (id: string) => boolean;
+  mintId?: () => string;
+  skipHiddenIdRemint?: boolean;
+}>;
+
 /**
  * Lift a projected-space `DocumentChange` (recorded in lens-projected coordinates,
- * such as from `#3 lensView.branch().merge()` or projected `changes.apply`) into
- * a canonical `DocumentChange` bound to `canonicalBaseDoc`.
+ * such as from `#3 lensView.branch().merge()`, projected `changes.apply`, or
+ * `SyncServer` scoped writers) into a canonical `DocumentChange` bound to `canonicalBaseDoc`.
  *
- * - Maps `V4Place` root/index slots through `viewToCanonical` + `basePath` (for `subtree`).
- * - Rejects hidden targets, missing subtrees, gap-spanning joins, and read-only blocks.
- * - Converts mutable record `put` steps into field-granular `patch` steps over visible
- *   writable fields so hidden canonical fields and untouched CRDT `writeId`s survive intact.
+ * - Maps `V4Place` root/index/offset slots through `viewToCanonical`, `basePath`, and `text.mask`.
+ * - Rejects hidden targets, missing subtrees, gap-spanning joins, masked-span writes,
+ *   contextual unmasking, and read-only blocks.
+ * - Preserves client record `writeId`s 1-to-1 and converts mutable record `put` steps into
+ *   field-granular `patch` steps over visible writable fields so hidden canonical fields survive.
  */
 export const liftProjectedDocumentChange = (
   owner: Editor,
@@ -212,7 +324,8 @@ export const liftProjectedDocumentChange = (
   canonicalBaseDoc: EditorDocumentValue,
   canonicalBaseSession: RecordStore,
   projectedChange: DocumentChange,
-  draftScope?: ActiveLensDraftScope
+  draftScope?: ActiveLensDraftScope,
+  options?: LiftProjectedChangeOptions
 ): DocumentChange => {
   if (projectedChange.empty) return DocumentChange.empty;
   if (session.isReadOnly()) {
@@ -227,6 +340,11 @@ export const liftProjectedDocumentChange = (
     canonicalBaseSession,
     'stored'
   );
+  const baseProtectedSlices = collectProtectedSlices(baseSnap.elementTextMasks);
+  const activeTextMasks = new Map<string, ElementTextMaskStack>(
+    baseSnap.elementTextMasks
+  );
+  const splitOrJoinTargets = new Map<string, string[]>();
   const rawSteps = getV4Steps(projectedChange) ?? [];
   const rawRecordSteps = getV4RecordSteps(projectedChange) ?? [];
   const rawRecordOps = getInternalDocumentChangeRecords(projectedChange);
@@ -239,13 +357,27 @@ export const liftProjectedDocumentChange = (
   const liftedRecordSteps: V4RecordStep[] = [];
   let hiddenCollisionSeq = 0;
 
-  const nextWriteId = () => makeWriteId((globalLensWriteIdSeed += 1));
   const mintNonCollidingId = () => {
+    if (options?.mintId) {
+      let candidate = options.mintId();
+
+      while (
+        findElementByIdInDoc(curCanonicalDoc, candidate) !== null ||
+        introducedIds.has(candidate) ||
+        options.isReservedId?.(candidate) === true
+      ) {
+        candidate = options.mintId();
+      }
+
+      return candidate;
+    }
+
     let candidate = `lens-node-${(globalLensWriteIdSeed += 1)}-${(hiddenCollisionSeq += 1)}`;
 
     while (
       findElementByIdInDoc(curCanonicalDoc, candidate) !== null ||
-      introducedIds.has(candidate)
+      introducedIds.has(candidate) ||
+      options?.isReservedId?.(candidate) === true
     ) {
       candidate = `lens-node-${(globalLensWriteIdSeed += 1)}-${(hiddenCollisionSeq += 1)}`;
     }
@@ -347,6 +479,25 @@ export const liftProjectedDocumentChange = (
 
     assertVisibleTargetId(mappedId, introducedIds);
 
+    const textMaskStack = activeTextMasks.get(mappedId);
+
+    if (textMaskStack && textMaskStack.length > 0) {
+      if ('offset' in place) {
+        const cOffset = mapViewOffsetToCanonical(
+          textMaskStack,
+          place.offset,
+          'caret'
+        );
+
+        return { id: mappedId, offset: cOffset };
+      }
+      if ('index' in place) {
+        const cIndex = mapViewChildIndexToCanonical(textMaskStack, place.index);
+
+        return { id: mappedId, index: cIndex };
+      }
+    }
+
     return mappedId === place.id ? place : { ...place, id: mappedId };
   };
 
@@ -401,6 +552,16 @@ export const liftProjectedDocumentChange = (
             step.root,
             curSnap
           );
+          for (const cIdx of mapping.viewToCanonical) {
+            const child = mapping.canonicalChildren[cIdx];
+
+            if (child && subtreeHasMaskedText(child, activeTextMasks)) {
+              throw new EditorLensError(
+                'non-interference',
+                `Cannot delete root "${step.root}" while it contains masked text spans.`
+              );
+            }
+          }
         }
         liftedTreeSteps.push(step);
         applyTreeStepToCursor(step);
@@ -413,14 +574,17 @@ export const liftProjectedDocumentChange = (
             ? to.root
             : (findElementByIdInDoc(curCanonicalDoc, to.id)?.root ??
               MAIN_ROOT_KEY);
-        const safeNode = remintCollidingHiddenIds(
-          step.node as unknown as Descendant,
-          curCanonicalDoc,
-          collectVisibleElementIds(curSnap),
-          introducedIds,
-          mintNonCollidingId,
-          idRemap
-        ) as unknown as Element;
+        const safeNode = (options?.skipHiddenIdRemint
+          ? step.node
+          : remintCollidingHiddenIds(
+              step.node as unknown as Descendant,
+              curCanonicalDoc,
+              collectVisibleElementIds(curSnap),
+              introducedIds,
+              mintNonCollidingId,
+              idRemap,
+              options?.isReservedId
+            )) as unknown as Element;
         const [prepared] = session.prepareInsertedBlocks(
           [safeNode],
           root,
@@ -435,12 +599,30 @@ export const liftProjectedDocumentChange = (
         collectElementIds([prepared], introducedIds);
         liftedTreeSteps.push(lifted);
         applyTreeStepToCursor(lifted);
+        if ('id' in to && 'offset' in to) {
+          const stack = activeTextMasks.get(to.id);
+          const nextEl = findElementNodeByIdInDoc(curCanonicalDoc, to.id);
+
+          if (stack && nextEl) {
+            const updated = transformTextMaskStackAcrossStep(
+              stack,
+              lifted,
+              nextEl.children
+            );
+
+            activeTextMasks.set(to.id, updated.stack);
+          }
+        }
         break;
       }
       case 'move_node': {
         const mappedId = remapId(step.id);
 
         assertVisibleTargetId(mappedId, introducedIds);
+        const sourceInline = findInlineParentAndStreamOffset(
+          curCanonicalDoc,
+          mappedId
+        );
         const to = liftPlace(step.to, introducedIds);
         const lifted: V4Step = {
           id: mappedId,
@@ -450,12 +632,56 @@ export const liftProjectedDocumentChange = (
 
         liftedTreeSteps.push(lifted);
         applyTreeStepToCursor(lifted);
+        if (sourceInline) {
+          const srcStack = activeTextMasks.get(sourceInline.parentId);
+          const nextSrcEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            sourceInline.parentId
+          );
+
+          if (srcStack && nextSrcEl) {
+            const updatedSrc = transformTextMaskStackAcrossStep(
+              srcStack,
+              lifted,
+              nextSrcEl.children,
+              { sourceInlineOffset: sourceInline.offset }
+            );
+
+            activeTextMasks.set(sourceInline.parentId, updatedSrc.stack);
+          }
+        }
+        if ('id' in to && 'offset' in to) {
+          const stack = activeTextMasks.get(to.id);
+          const nextEl = findElementNodeByIdInDoc(curCanonicalDoc, to.id);
+
+          if (stack && nextEl) {
+            const updated = transformTextMaskStackAcrossStep(
+              stack,
+              lifted,
+              nextEl.children
+            );
+
+            activeTextMasks.set(to.id, updated.stack);
+          }
+        }
         break;
       }
       case 'remove_node': {
         const mappedId = remapId(step.id);
 
         assertVisibleTargetId(mappedId, introducedIds);
+        const sourceInline = findInlineParentAndStreamOffset(
+          curCanonicalDoc,
+          mappedId
+        );
+        const targetNode = findElementNodeByIdInDoc(curCanonicalDoc, mappedId);
+
+        if (targetNode && subtreeHasMaskedText(targetNode, activeTextMasks)) {
+          throw new EditorLensError(
+            'non-interference',
+            `Cannot remove element "${mappedId}" because it contains masked text spans.`
+          );
+        }
         const located = findElementByIdInDoc(curCanonicalDoc, mappedId);
 
         if (located) {
@@ -481,6 +707,24 @@ export const liftProjectedDocumentChange = (
 
         liftedTreeSteps.push(liftedRemove);
         applyTreeStepToCursor(liftedRemove);
+        if (sourceInline) {
+          const srcStack = activeTextMasks.get(sourceInline.parentId);
+          const nextSrcEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            sourceInline.parentId
+          );
+
+          if (srcStack && nextSrcEl) {
+            const updatedSrc = transformTextMaskStackAcrossStep(
+              srcStack,
+              liftedRemove,
+              nextSrcEl.children,
+              { sourceInlineOffset: sourceInline.offset }
+            );
+
+            activeTextMasks.set(sourceInline.parentId, updatedSrc.stack);
+          }
+        }
         break;
       }
       case 'join_nodes': {
@@ -489,6 +733,23 @@ export const liftProjectedDocumentChange = (
 
         assertVisibleTargetId(mappedSource, introducedIds);
         assertVisibleTargetId(mappedTarget, introducedIds);
+
+        const targetBeforeEl = findElementNodeByIdInDoc(
+          curCanonicalDoc,
+          mappedTarget
+        );
+        const sourceBeforeEl = findElementNodeByIdInDoc(
+          curCanonicalDoc,
+          mappedSource
+        );
+        const targetLenBefore =
+          targetBeforeEl && isTextBearingChildren(targetBeforeEl.children)
+            ? buildTypedTextStream(targetBeforeEl.children).length
+            : 0;
+        const sourceLenBefore =
+          sourceBeforeEl && isTextBearingChildren(sourceBeforeEl.children)
+            ? buildTypedTextStream(sourceBeforeEl.children).length
+            : 0;
 
         // Verify adjacency in canonical tree (cannot join across a hidden block gap,
         // both at root level and directly inside a focused subtree container).
@@ -522,8 +783,36 @@ export const liftProjectedDocumentChange = (
             ? step
             : { ...step, source: mappedSource, target: mappedTarget };
 
+        const targetMaskBefore = activeTextMasks.get(mappedTarget);
+        const sourceMaskBefore = activeTextMasks.get(mappedSource);
+
+        if (sourceMaskBefore) {
+          const list = splitOrJoinTargets.get(mappedSource) ?? [];
+
+          list.push(mappedTarget);
+          splitOrJoinTargets.set(mappedSource, list);
+        }
         liftedTreeSteps.push(liftedJoin);
         applyTreeStepToCursor(liftedJoin);
+        if (targetMaskBefore || sourceMaskBefore) {
+          const nextTargetEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            mappedTarget
+          );
+          const mergedStack = mergeTextMaskStacksOnJoin(
+            mappedTarget,
+            targetMaskBefore,
+            sourceMaskBefore,
+            targetLenBefore,
+            sourceLenBefore,
+            nextTargetEl?.children ?? []
+          );
+
+          activeTextMasks.delete(mappedSource);
+          if (mergedStack.length > 0) {
+            activeTextMasks.set(mappedTarget, mergedStack);
+          }
+        }
         break;
       }
       case 'split_node': {
@@ -531,12 +820,30 @@ export const liftProjectedDocumentChange = (
 
         assertVisibleTargetId(mappedId, introducedIds);
         const located = findElementByIdInDoc(curCanonicalDoc, mappedId);
+        const splitTargetEl = findElementNodeByIdInDoc(
+          curCanonicalDoc,
+          mappedId
+        );
+        const splitMaskStack = activeTextMasks.get(mappedId);
+        let mappedAt = step.at;
+
+        if (
+          splitMaskStack &&
+          splitMaskStack.length > 0 &&
+          splitTargetEl &&
+          isTextBearingChildren(splitTargetEl.children)
+        ) {
+          mappedAt = mapViewOffsetToCanonical(splitMaskStack, step.at, 'caret');
+        }
         let safeNewId = step.newId;
 
         if (
+          !options?.skipHiddenIdRemint &&
           !introducedIds.has(safeNewId) &&
-          findElementByIdInDoc(curCanonicalDoc, safeNewId) !== null &&
-          !collectVisibleElementIds(curSnap).has(safeNewId)
+          ((findElementByIdInDoc(curCanonicalDoc, safeNewId) !== null &&
+            !collectVisibleElementIds(curSnap).has(safeNewId)) ||
+            (options?.isReservedId?.(safeNewId) === true &&
+              !collectVisibleElementIds(curSnap).has(safeNewId)))
         ) {
           safeNewId = mintNonCollidingId();
           idRemap.set(step.newId, safeNewId);
@@ -616,13 +923,43 @@ export const liftProjectedDocumentChange = (
           }
         }
         const liftedSplit: V4Step =
-          mappedId === step.id && safeNewId === step.newId
+          mappedId === step.id &&
+          safeNewId === step.newId &&
+          mappedAt === step.at
             ? step
-            : { ...step, id: mappedId, newId: safeNewId };
+            : { ...step, at: mappedAt, id: mappedId, newId: safeNewId };
 
         introducedIds.add(safeNewId);
         liftedTreeSteps.push(liftedSplit);
         applyTreeStepToCursor(liftedSplit);
+        if (
+          splitMaskStack &&
+          splitMaskStack.length > 0 &&
+          splitTargetEl &&
+          isTextBearingChildren(splitTargetEl.children)
+        ) {
+          const leftEl = findElementNodeByIdInDoc(curCanonicalDoc, mappedId);
+          const rightEl = findElementNodeByIdInDoc(curCanonicalDoc, safeNewId);
+          const updated = transformTextMaskStackAcrossStep(
+            splitMaskStack,
+            liftedSplit,
+            leftEl?.children ?? [],
+            { rightCanonicalChildren: rightEl?.children ?? [] }
+          );
+
+          if (updated.stack.length > 0) {
+            activeTextMasks.set(mappedId, updated.stack);
+          } else {
+            activeTextMasks.delete(mappedId);
+          }
+          if (updated.rightSplitStack && updated.rightSplitStack.length > 0) {
+            activeTextMasks.set(safeNewId, updated.rightSplitStack);
+          }
+          const list = splitOrJoinTargets.get(mappedId) ?? [];
+
+          list.push(safeNewId);
+          splitOrJoinTargets.set(mappedId, list);
+        }
         if (preparedSplitSet !== null || preparedSplitUnset !== null) {
           const propStep: V4Step = {
             id: safeNewId,
@@ -638,19 +975,141 @@ export const liftProjectedDocumentChange = (
         }
         break;
       }
-      case 'insert_text':
-      case 'delete_text':
+      case 'insert_text': {
+        const mappedTarget = remapId(step.target);
+
+        assertVisibleTargetId(mappedTarget, introducedIds);
+        const maskStack = activeTextMasks.get(mappedTarget);
+        const mappedOffset =
+          maskStack && maskStack.length > 0
+            ? mapViewOffsetToCanonical(maskStack, step.offset, 'caret')
+            : step.offset;
+        const liftedText: V4Step =
+          mappedTarget === step.target && mappedOffset === step.offset
+            ? step
+            : { ...step, offset: mappedOffset, target: mappedTarget };
+
+        liftedTreeSteps.push(liftedText);
+        applyTreeStepToCursor(liftedText);
+        if (maskStack && maskStack.length > 0) {
+          const nextEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            mappedTarget
+          );
+
+          if (nextEl) {
+            const updated = transformTextMaskStackAcrossStep(
+              maskStack,
+              liftedText,
+              nextEl.children
+            );
+
+            activeTextMasks.set(mappedTarget, updated.stack);
+          }
+        }
+        break;
+      }
+      case 'delete_text': {
+        const mappedTarget = remapId(step.target);
+
+        assertVisibleTargetId(mappedTarget, introducedIds);
+        const maskStack = activeTextMasks.get(mappedTarget);
+        let mappedOffset = step.offset;
+        let mappedLength = step.length;
+
+        if (maskStack && maskStack.length > 0) {
+          const mappedRange = mapViewRangeToCanonical(
+            maskStack,
+            step.offset,
+            step.length
+          );
+
+          mappedOffset = mappedRange.cOffset;
+          mappedLength = mappedRange.cLength;
+        }
+        const targetEl = findElementNodeByIdInDoc(
+          curCanonicalDoc,
+          mappedTarget
+        );
+
+        if (
+          targetEl &&
+          deleteRangeCoversMaskedInline(
+            targetEl.children,
+            mappedOffset,
+            mappedLength,
+            activeTextMasks
+          )
+        ) {
+          throw new EditorLensError(
+            'non-interference',
+            `Cannot delete inline element containing masked text in "${mappedTarget}".`
+          );
+        }
+        const liftedDelete: V4Step =
+          mappedTarget === step.target &&
+          mappedOffset === step.offset &&
+          mappedLength === step.length
+            ? step
+            : {
+                ...step,
+                length: mappedLength,
+                offset: mappedOffset,
+                target: mappedTarget,
+              };
+
+        liftedTreeSteps.push(liftedDelete);
+        applyTreeStepToCursor(liftedDelete);
+        if (maskStack && maskStack.length > 0) {
+          const nextEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            mappedTarget
+          );
+
+          if (nextEl) {
+            const updated = transformTextMaskStackAcrossStep(
+              maskStack,
+              liftedDelete,
+              nextEl.children
+            );
+
+            activeTextMasks.set(mappedTarget, updated.stack);
+          }
+        }
+        break;
+      }
       case 'format_text': {
         const mappedTarget = remapId(step.target);
 
         assertVisibleTargetId(mappedTarget, introducedIds);
-        const liftedText: V4Step =
-          mappedTarget === step.target
-            ? step
-            : { ...step, target: mappedTarget };
+        const maskStack = activeTextMasks.get(mappedTarget);
+        let mappedOffset = step.offset;
+        let mappedLength = step.length;
 
-        liftedTreeSteps.push(liftedText);
-        applyTreeStepToCursor(liftedText);
+        if (maskStack && maskStack.length > 0) {
+          const mappedRange = mapViewRangeToCanonical(
+            maskStack,
+            step.offset,
+            step.length
+          );
+
+          mappedOffset = mappedRange.cOffset;
+          mappedLength = mappedRange.cLength;
+        }
+        const liftedFormat: V4Step =
+          mappedTarget === step.target &&
+          mappedOffset === step.offset &&
+          mappedLength === step.length
+            ? step
+            : {
+                ...step,
+                length: mappedLength,
+                offset: mappedOffset,
+                target: mappedTarget,
+              };
+
+        liftedTreeSteps.push(liftedFormat);
+        applyTreeStepToCursor(liftedFormat);
         break;
       }
       case 'set_props': {
@@ -668,27 +1127,61 @@ export const liftProjectedDocumentChange = (
         const mappedTarget = remapId(step.target);
 
         assertVisibleTargetId(mappedTarget, introducedIds);
-        const safeInline = remintCollidingHiddenIds(
-          step.node as unknown as Descendant,
-          curCanonicalDoc,
-          collectVisibleElementIds(curSnap),
-          introducedIds,
-          mintNonCollidingId,
-          idRemap
-        );
+        const maskStack = activeTextMasks.get(mappedTarget);
+        let mappedOffset = step.offset;
+        let mappedLength = step.length;
+
+        if (maskStack && maskStack.length > 0) {
+          const mappedRange = mapViewRangeToCanonical(
+            maskStack,
+            step.offset,
+            step.length
+          );
+
+          mappedOffset = mappedRange.cOffset;
+          mappedLength = mappedRange.cLength;
+        }
+        const safeInline = options?.skipHiddenIdRemint
+          ? (step.node as unknown as Descendant)
+          : remintCollidingHiddenIds(
+              step.node as unknown as Descendant,
+              curCanonicalDoc,
+              collectVisibleElementIds(curSnap),
+              introducedIds,
+              mintNonCollidingId,
+              idRemap,
+              options?.isReservedId
+            );
         const liftedWrap: V4Step =
           mappedTarget === step.target &&
+          mappedOffset === step.offset &&
+          mappedLength === step.length &&
           safeInline === (step.node as unknown as Descendant)
             ? step
             : {
                 ...step,
+                length: mappedLength,
                 node: safeInline as unknown as JsonElementNode,
+                offset: mappedOffset,
                 target: mappedTarget,
               };
 
         collectElementIds([safeInline], introducedIds);
         liftedTreeSteps.push(liftedWrap);
         applyTreeStepToCursor(liftedWrap);
+        if (maskStack && maskStack.length > 0) {
+          const nextEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            mappedTarget
+          );
+          const updated = transformTextMaskStackAcrossStep(
+            maskStack,
+            liftedWrap,
+            nextEl?.children ?? []
+          );
+
+          activeTextMasks.set(mappedTarget, updated.stack);
+        }
         break;
       }
       case 'unwrap_inline': {
@@ -697,6 +1190,18 @@ export const liftProjectedDocumentChange = (
 
         assertVisibleTargetId(mappedId, introducedIds);
         assertVisibleTargetId(mappedParent, introducedIds);
+        const inlineEl = findElementNodeByIdInDoc(curCanonicalDoc, mappedId);
+
+        if (inlineEl && subtreeHasMaskedText(inlineEl, activeTextMasks)) {
+          throw new EditorLensError(
+            'non-interference',
+            `Cannot unwrap inline element "${mappedId}" containing masked text.`
+          );
+        }
+        const inlinePos = findInlineParentAndStreamOffset(
+          curCanonicalDoc,
+          mappedId
+        );
         const liftedUnwrap: V4Step =
           mappedId === step.id && mappedParent === step.parent
             ? step
@@ -704,6 +1209,27 @@ export const liftProjectedDocumentChange = (
 
         liftedTreeSteps.push(liftedUnwrap);
         applyTreeStepToCursor(liftedUnwrap);
+        if (inlinePos) {
+          const parentStack = activeTextMasks.get(mappedParent);
+          const nextParentEl = findElementNodeByIdInDoc(
+            curCanonicalDoc,
+            mappedParent
+          );
+
+          if (parentStack && nextParentEl) {
+            const updated = transformTextMaskStackAcrossStep(
+              parentStack,
+              liftedUnwrap,
+              nextParentEl.children,
+              {
+                inlineLength: inlinePos.length,
+                inlineOffset: inlinePos.offset,
+              }
+            );
+
+            activeTextMasks.set(mappedParent, updated.stack);
+          }
+        }
         break;
       }
     }
@@ -867,10 +1393,13 @@ export const liftProjectedDocumentChange = (
       setInFlightVisible(setName, step.id, null);
       liftedRecordSteps.push({
         action: 'drop',
+        ...(step.expectedWriteId !== undefined
+          ? { expectedWriteId: step.expectedWriteId }
+          : {}),
         id: step.id,
         op: 'patch_record',
         recordSet: setName,
-        writeId: nextWriteId(),
+        writeId: step.writeId,
       });
       continue;
     }
@@ -919,7 +1448,7 @@ export const liftProjectedDocumentChange = (
         id: step.id,
         op: 'patch_record',
         recordSet: setName,
-        writeId: nextWriteId(),
+        writeId: step.writeId,
       });
       continue;
     }
@@ -992,7 +1521,7 @@ export const liftProjectedDocumentChange = (
           id: step.id,
           op: 'patch_record',
           recordSet: setName,
-          writeId: nextWriteId(),
+          writeId: step.writeId,
         });
       }
       continue;
@@ -1033,19 +1562,51 @@ export const liftProjectedDocumentChange = (
     setInFlightVisible(setName, step.id, finalPrepared);
     liftedRecordSteps.push({
       action: 'put',
+      ...(step.expectedWriteId !== undefined
+        ? { expectedWriteId: step.expectedWriteId }
+        : {}),
+      ...(step.fieldWriteIds !== undefined
+        ? { fieldWriteIds: step.fieldWriteIds }
+        : {}),
       id: step.id,
       op: 'patch_record',
       record: finalPrepared,
       recordSet: setName,
-      writeId: nextWriteId(),
+      writeId: step.writeId,
     });
   }
 
   // Lift immutable RecordOps (non-mutable record sets).
   const liftedRecordOpsMap = new Map<string, Map<string, string | null>>();
+  const allowAuthoredInternal = hasAuthoredRuntime(owner);
 
   if (rawRecordOps && rawRecordOps.size > 0) {
     for (const [set, writes] of rawRecordOps) {
+      if (allowAuthoredInternal && AUTHORED_INTERNAL_RECORD_SETS.has(set)) {
+        const canonicalAuthVer = getRecordSetVersion(canonicalDocRecords, set);
+        const visibleAuthVer = getRecordSetVersion(
+          getValueRecords(baseSnap.document),
+          set
+        );
+
+        for (const [id] of writes) {
+          const existsCanonically =
+            canonicalAuthVer !== undefined &&
+            readRecord(canonicalAuthVer, id) !== undefined;
+          const existsVisibly =
+            visibleAuthVer !== undefined &&
+            readRecord(visibleAuthVer, id) !== undefined;
+
+          if (existsCanonically && !existsVisibly) {
+            throw new EditorLensError(
+              'write-denied',
+              `Authored record "${id}" in "${set}" is not visible in this lens.`
+            );
+          }
+        }
+        liftedRecordOpsMap.set(set, new Map(writes));
+        continue;
+      }
       const policy =
         baseSnap.recordPolicies.get(set) ??
         session.resolveRecordSetPolicy(set, schema);
@@ -1141,6 +1702,25 @@ export const liftProjectedDocumentChange = (
 
   const liftedRecordOps: RecordOps =
     liftedRecordOpsMap.size > 0 ? liftedRecordOpsMap : NO_RECORD_OPS;
+
+  if (baseProtectedSlices.size > 0) {
+    const finalAfterSnap = session.project(
+      curCanonicalDoc,
+      canonicalBaseSession,
+      'stored'
+    );
+
+    verifyProtectedTextSlicesPreserved(
+      baseProtectedSlices,
+      (id) => findElementNodeByIdInDoc(curCanonicalDoc, id),
+      finalAfterSnap.elementTextMasks,
+      splitOrJoinTargets,
+      {
+        beforeDoc: canonicalBaseDoc,
+        liftedSteps: liftedTreeSteps,
+      }
+    );
+  }
 
   if (
     liftedTreeSteps.length === 0 &&

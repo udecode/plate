@@ -115,7 +115,9 @@ export const readClientMessage = (
       digest,
       exactHead,
       expectedEpoch,
+      projectionToken,
       seq,
+      txId,
       writer,
     } = message;
 
@@ -131,6 +133,13 @@ export const readClientMessage = (
         expectedEpoch.length <= MAX_WRITER_LENGTH &&
         !expectedEpoch.includes('\0') &&
         !hasLoneSurrogate(expectedEpoch));
+    const validProjectionToken =
+      projectionToken === undefined ||
+      (typeof projectionToken === 'string' &&
+        /^[\u0021-\u007E]{1,128}$/.test(projectionToken));
+    const validTxId =
+      txId === undefined ||
+      (typeof txId === 'string' && /^[\u0021-\u007E]{1,128}$/.test(txId));
     const validWriter =
       writer.length <= MAX_WRITER_LENGTH &&
       !writer.includes('\0') &&
@@ -143,7 +152,9 @@ export const readClientMessage = (
       validWriter &&
       validActor &&
       validExactHead &&
-      validExpectedEpoch
+      validExpectedEpoch &&
+      validProjectionToken &&
+      validTxId
       ? {
           ...(actor === undefined ? {} : { actor }),
           base,
@@ -151,7 +162,9 @@ export const readClientMessage = (
           digest,
           ...(exactHead === true ? { exactHead: true as const } : {}),
           ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
+          ...(projectionToken === undefined ? {} : { projectionToken }),
           seq,
+          ...(txId === undefined ? {} : { txId }),
           type,
           writer,
         }

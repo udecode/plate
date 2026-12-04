@@ -1,4 +1,6 @@
-import type { RootKey } from './editor';
+import type { DocumentChange } from '../core/change/document-change';
+import type { JsonEditorValue } from '../core/change/tokens';
+import type { AnyEditor, EditorDocumentValue, RootKey } from './editor';
 import type { Element, ReadElement } from './element';
 import type {
   EditorIndexReader,
@@ -198,6 +200,27 @@ export type EditorLensRecordsSpec = Readonly<{
   sets?: readonly EditorRecordSetLens[];
 }>;
 
+/** Half-open canonical UTF-16 text-stream span `[start, end)` masked with `replacement`. */
+export type EditorLensTextMask = Readonly<{
+  end: number;
+  replacement: string;
+  start: number;
+}>;
+
+/** Sub-block text-span masking policy for an `EditorLens`. */
+export type EditorLensTextSpec = Readonly<{
+  /**
+   * Return non-overlapping canonical UTF-16 text-stream spans `[start, end)` to
+   * replace with `replacement` inside every visible text-bearing element. Must
+   * be pure and deterministic.
+   */
+  mask: (
+    text: string,
+    element: ReadElement,
+    ctx: LensReadContext
+  ) => readonly EditorLensTextMask[];
+}>;
+
 /** Complete declarative specification passed to `defineLens`. */
 export type EditorLensSpec = Readonly<{
   blocks?: EditorLensBlocksSpec;
@@ -218,6 +241,47 @@ export type EditorLensSpec = Readonly<{
    * Defaults to `'deny'` when `records` or `scopeTags` is configured, else `'passthrough'`.
    */
   stateFields?: 'deny' | 'passthrough' | 'read-only';
+  /** Sub-block text-span masking policy applied recursively to visible text-bearing elements. */
+  text?: EditorLensTextSpec;
+}>;
+
+/** Options for `projectDocumentChange`. */
+export type ProjectDocumentChangeOptions = Readonly<{
+  /** Canonical document before `change` was applied. */
+  base: EditorDocumentValue | JsonEditorValue;
+  /** Canonical change to project into lens coordinates. */
+  change: DocumentChange;
+  /** Editor providing compiled schema and plugin context (not mutated). */
+  editor: AnyEditor;
+  /** Lens defining the projection boundary. */
+  lens: EditorLens;
+}>;
+
+/** Options for `liftLensChange`. */
+export type LiftLensChangeOptions = Readonly<{
+  /**
+   * Optional authored proposal mode: when `intent: 'propose'`, lifts plain
+   * projected edits into canonical authored proposals attributed to `authorId`
+   * on an isolated scratch editor without mutating `editor`.
+   */
+  authored?: Readonly<{
+    authorId: string;
+    intent: 'edit' | 'propose';
+    writePolicy?: 'propose-only';
+    writerScope?: string;
+  }>;
+  /** Canonical document at the base state matching the projected change. */
+  base: EditorDocumentValue | JsonEditorValue;
+  /** Projected-space change to lift into canonical coordinates. */
+  change: DocumentChange;
+  /** Editor providing compiled schema and plugin context (not mutated). */
+  editor: AnyEditor;
+  /** Optional predicate flagging reserved or deleted canonical element IDs. */
+  isReservedId?: (id: string) => boolean;
+  /** Lens defining the projection and write policy. */
+  lens: EditorLens;
+  /** Optional writer-scoped ID allocator used when reminting colliding hidden IDs. */
+  mintId?: () => string;
 }>;
 
 /** Opaque frozen bidirectional view lens created by `defineLens` or `composeLenses`. */

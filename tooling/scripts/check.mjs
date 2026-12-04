@@ -1327,6 +1327,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'scoped-lens-sync-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:scoped-lens-sync-invariants',
+    light: 'pnpm check:scoped-lens-sync-invariants --light',
+    invariant:
+      'Sub-block text.mask coordinate bijection and complement provenance, ID-anchored projectDocumentChange exact replay with zero hidden bytes, two-world wire non-interference, propose/rebase confinement, txId echo convergence, projectionToken fencing, and bidirectional presence masking hold.',
+    fix: 'Fix packages/plitejs/src/core/lens-{text-mask,change-project,change-lift,runtime}.ts or packages/plitejs/src/sync/{server,client,wire}/ and rerun pnpm check scoped-lens-sync-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/scoped-lens-sync-invariants.ts',
+      'packages/plitejs/src/core/lens-text-mask.ts',
+      'packages/plitejs/src/core/lens-change-project.ts',
+      'packages/plitejs/src/core/lens-change-lift.ts',
+      'packages/plitejs/src/core/lens-runtime.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/client/writer.ts',
+      'packages/plitejs/src/sync/wire/protocol.ts',
+      'packages/plitejs/src/sync/cloudflare/connections.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'blob-store-invariants',
     cores: 2,
     private: true,

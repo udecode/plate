@@ -65,6 +65,7 @@
     "check:index-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/index-invariants.ts",
     "check:branch-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/branch-invariants.ts",
     "check:lens-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/lens-invariants.ts",
+    "check:scoped-lens-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/scoped-lens-sync-invariants.ts",
     "check:local-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/local-sync-invariants.ts",
     "check:workspace-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-invariants.ts",
     "check:blob-store-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/blob-store-invariants.ts",

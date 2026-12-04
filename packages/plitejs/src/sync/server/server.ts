@@ -8,6 +8,7 @@ import {
   getV4Steps,
   documentChangeBetween,
 } from '../../core/change/document-change';
+import { jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import {
   isElementNode,
@@ -25,8 +26,19 @@ import {
 } from '../../core/change/v4/map-point';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { isEditorLens } from '../../core/lens';
+import {
+  liftLensChange,
+  mapCanonicalPresenceToLens,
+  mapLensPresenceToCanonical,
+  projectDocumentChangeFromSnapshots,
+  projectDocumentWithLens,
+  verifyLensCanonicalTransition,
+} from '../../core/lens-change-project';
+import type { LensProjectionSnapshot } from '../../core/lens-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
+import { EditorReadOnlyError } from '../../core/refusal';
 import {
   createElementIdMint,
   type ElementIdMint,
@@ -46,6 +58,7 @@ import type {
   EditorView,
   Value,
 } from '../../interfaces/editor';
+import { type EditorLens, EditorLensError } from '../../interfaces/lens';
 import type {
   EditorSchemaIdentity,
   NamedEditorSchemaIdentity,
@@ -76,6 +89,7 @@ import {
   type SyncSubmit,
   type SyncSubmitRefusal,
   SYNC_CLOSE,
+  SYNC_LENS_WRITER,
   SYNC_MAX_BEFORE_WELCOME_BYTES,
   SYNC_MAX_EVENT_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
@@ -322,6 +336,19 @@ export type SyncConnectedPeer = Readonly<{
   peer: string;
 }>;
 
+/** Room context passed to `SyncServerOptions.lens` and `projectionKey`. */
+export type SyncLensContext = Readonly<{
+  room: string;
+}>;
+
+/** Compact projected stream cursor persisted across Durable Object hibernation. */
+export type SyncProjectedConnectionCursor = Readonly<{
+  projectedVersion: number;
+  projectionToken: string;
+  ring: ReadonlyArray<readonly [number, number]>;
+  sentCanonicalVersion: number;
+}>;
+
 /**
  * What a connection holds between two messages, as plain data, so a host
  * whose platform drops its memory can keep the connection alive across it.
@@ -333,6 +360,7 @@ export type SyncConnectionSnapshot =
       epoch: string;
       grant: SyncGrant;
       kind: 'joined';
+      lensCursor?: SyncProjectedConnectionCursor;
       peer: string;
       presence: SyncPresencePeerState | null;
       refused: number;
@@ -582,20 +610,27 @@ export type SyncServerOptions<
   /** Internal host hook for persisting non-socket presence leases across hibernation. */
   presenceLeaseHost?: SyncPresenceLeaseHost;
   /**
+   * Optional grant-bound bidirectional `#4` `EditorLens` resolver for `read`,
+   * `edit`, and `suggest` peers, `server.run`, `server.update`, and
+   * `server.getDocument`. Return `null` for full canonical access (or to fall
+   * back to `projectRead` for `access: 'read'`).
+   */
+  lens?: (grant: SyncGrant, context: SyncLensContext) => EditorLens | null;
+  /**
    * Optional read projection hook for `access: 'read'` peers and
-   * `server.getDocument(..., { grant })`. Runs on a deep clone of the canonical
-   * document; writers (`edit` / `suggest`) always receive the canonical document.
+   * `server.getDocument(..., { grant })` when `lens` returns `null` or is unset.
+   * Runs on a deep clone of the canonical document.
    */
   projectRead?: (
     document: JsonEditorValue,
     grant: SyncGrant
   ) => JsonEditorValue;
   /**
-   * Optional cache key for memoizing `projectRead` across peers sharing the
-   * same effective projection within one room version (defaults to
+   * Optional cache key for memoizing `lens` and `projectRead` across peers
+   * sharing the same effective projection within one room version (defaults to
    * `JSON.stringify(grant)`).
    */
-  projectionKey?: (grant: SyncGrant) => string;
+  projectionKey?: (grant: SyncGrant, context?: SyncLensContext) => string;
   /**
    * History retention window in milliseconds before checkpoint compaction
    * (default 30 days). Pass `null` to disable compaction completely.
@@ -609,15 +644,27 @@ export type SyncServerOptions<
   unload?: 'host' | 'idle';
 }>;
 
+type CachedProjectionEntry = Readonly<{
+  document: JsonEditorValue;
+  snapshot?: LensProjectionSnapshot;
+}>;
+
 type Peer = {
+  canonicalToProjected: Map<number, number>;
   deliver: (message: SyncServerMessage) => void;
   emitSnapshot: () => void;
   grant: SyncGrant | null;
   grantRevision: number;
   id: string;
+  lastDeliveredPresence: Map<string, string>;
   lastProjected: JsonEditorValue | null;
+  lens: EditorLens | null;
+  lensVersion: number;
+  needsRestoredPresenceSeed: boolean;
   open: boolean;
   presence: SyncPresencePeerState | null;
+  projectedToCanonical: Map<number, number>;
+  projectionToken: string | null;
   rejoining: boolean;
   sendRaw: (data: string) => void;
   sentThrough: number | null;
@@ -639,7 +686,9 @@ type LoadedRoom = {
   isSetValued: DocumentSetPropertyResolver;
   logged: number;
   name: string;
-  projectionCache: Map<string, JsonEditorValue>;
+  prevProjectionCache: Map<string, CachedProjectionEntry>;
+  prevProjectionCacheVersion: number;
+  projectionCache: Map<string, CachedProjectionEntry>;
   projectionCacheVersion: number;
   revision: number;
   rules: number;
@@ -829,7 +878,11 @@ const attempt = <T>(fn: () => T): T | null => {
 };
 
 const refusal = (
-  { seq, writer }: Readonly<{ seq: number; writer: string }>,
+  {
+    seq,
+    txId,
+    writer,
+  }: Readonly<{ seq: number; txId?: string; writer: string }>,
   reason: SyncSubmitRefusal,
   version: number,
   code?: string
@@ -838,6 +891,7 @@ const refusal = (
   reason,
   seq,
   status: 'refused',
+  ...(txId === undefined ? {} : { txId }),
   type: 'receipt',
   version,
   writer,
@@ -865,6 +919,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   authored,
   checkpointEvery = CHECKPOINT_EVERY,
   editor: createEditor,
+  lens: resolveLensOption,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
   migrate,
   onAdmit,
@@ -975,6 +1030,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       isSetValued,
       logged: 0,
       name,
+      prevProjectionCache: new Map(),
+      prevProjectionCacheVersion: -1,
       projectionCache: new Map(),
       projectionCacheVersion: -1,
       revision: stored.revision,
@@ -1568,9 +1625,46 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const initRestoredPeers = (room: LoadedRoom, slot: Slot) => {
     const derivedCursor = Math.max(room.head - 1, 0);
 
-    for (const peer of slot.peers) {
-      if (peer.sentThrough !== null) continue;
-      peer.sentThrough = derivedCursor;
+    for (const peer of [...slot.peers]) {
+      if (peer.grant !== null && peer.lens === null && resolveLensOption) {
+        const resolved = resolveGrantLens(room.name, peer.grant);
+
+        if (!resolved.ok) {
+          reportError(resolved.error);
+          peer.teardown(SYNC_CLOSE.error, 'Lens resolution failed.');
+          continue;
+        }
+        peer.lens = resolved.lens;
+      }
+      if (peer.sentThrough === null) {
+        peer.sentThrough = derivedCursor;
+      }
+      // Seed delivered presence tracking once for restored lens peers so
+      // post-hibernation disconnects still deliver presence_leave for peers visible
+      // before wake without swallowing newly visible cursors on live peers.
+      if (peer.lens !== null && peer.needsRestoredPresenceSeed) {
+        peer.needsRestoredPresenceSeed = false;
+        const now = Date.now();
+
+        for (const [leaseId, lease] of slot.serverPresence) {
+          if (lease.expiresAt <= now) continue;
+          const proj = presenceForRecipient(lease.presence, peer, room);
+
+          if (proj.selection !== null || proj.meta !== undefined) {
+            peer.lastDeliveredPresence.set(leaseId, presenceDedupKey(proj));
+          }
+        }
+        for (const other of slot.peers) {
+          if (other === peer || !live(other, now) || other.presence === null) {
+            continue;
+          }
+          const proj = presenceForRecipient(other.presence, peer, room);
+
+          if (proj.selection !== null || proj.meta !== undefined) {
+            peer.lastDeliveredPresence.set(other.id, presenceDedupKey(proj));
+          }
+        }
+      }
     }
   };
 
@@ -1930,15 +2024,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     source: 'peer' | 'server' = 'peer',
     beforeSettle: () => boolean = () => true,
     hasGrantChanged: () => boolean = () => false,
-    allowOwnGap = false
+    allowOwnGap = false,
+    lensPeer?: Peer,
+    verifyLens?: EditorLens | null
   ): Promise<SettleOutcome> => {
-    const { base, seq, writer } = submit;
+    const { base: rawBase, seq, txId, writer } = submit;
+    const activeLens = source === 'peer' ? (lensPeer?.lens ?? null) : null;
+    const isLensSubmit = activeLens !== null && lensPeer !== undefined;
+    const receiptHeadVersion = () =>
+      isLensSubmit ? lensPeer.lensVersion : room.head;
     const done = (receipt: SyncReceipt | null): SettleOutcome => ({
       kind: 'receipt',
       receipt,
     });
-    const refuse = (reason: SyncSubmitRefusal) =>
-      done(refusal(submit, reason, room.head));
+    const refuse = (
+      reason: SyncSubmitRefusal,
+      options?: Readonly<{ code?: string; countAbuse?: boolean }>
+    ): SettleOutcome => ({
+      ...(options?.countAbuse === undefined
+        ? {}
+        : { countAbuse: options.countAbuse }),
+      kind: 'receipt',
+      receipt: refusal(submit, reason, receiptHeadVersion(), options?.code),
+    });
 
     if (!servesSchema(room, member.schema)) return refuse('schema');
     if (member.epoch !== room.epoch) {
@@ -1947,8 +2055,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         reason: 'epoch',
         seq,
         status: 'refused',
+        ...(txId === undefined ? {} : { txId }),
         type: 'receipt',
-        version: room.head,
+        version: receiptHeadVersion(),
         writer,
       });
     }
@@ -2006,18 +2115,109 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (prior) {
       if (prior.digest !== digest) return refuse('reused');
+      if (isLensSubmit) {
+        const mappedVersion =
+          lensPeer.canonicalToProjected.get(prior.version) ??
+          lensPeer.lensVersion;
+        let duplicatePublished: Readonly<{ published?: DocumentChangeJson }> =
+          {};
+
+        if (
+          prior.status === 'accepted' &&
+          prior.version > room.floor &&
+          prior.version <= room.head
+        ) {
+          const histBefore = await historyOf(room, prior.version - 1);
+          const histAfter =
+            prior.version === room.head
+              ? { baseValue: room.value }
+              : await historyOf(room, prior.version);
+
+          if (histBefore && histAfter) {
+            const pBefore = attempt(() =>
+              projectDocumentWithLens(
+                room.editor,
+                histBefore.baseValue,
+                activeLens
+              )
+            );
+            const pAfter = attempt(() =>
+              projectDocumentWithLens(
+                room.editor,
+                histAfter.baseValue,
+                activeLens
+              )
+            );
+
+            if (pBefore && pAfter) {
+              const dupDelta = projectDocumentChangeFromSnapshots(
+                room.editor,
+                pBefore.document,
+                pAfter.document
+              );
+
+              if (!dupDelta.empty) {
+                const dupJson = dupDelta.toJSON();
+
+                if (!jsonEqual(dupJson, submit.change)) {
+                  duplicatePublished = { published: dupJson };
+                }
+              }
+            }
+          }
+        }
+
+        return done({
+          ...duplicatePublished,
+          seq,
+          status: 'duplicate',
+          ...(txId === undefined ? {} : { txId }),
+          type: 'receipt',
+          version: mappedVersion,
+          writer,
+        });
+      }
 
       return done({
         ...(prior.published ? { published: prior.published } : {}),
         seq,
         status: 'duplicate',
+        ...(txId === undefined ? {} : { txId }),
         type: 'receipt',
         version: prior.version,
         writer,
       });
     }
 
-    if (
+    if (isLensSubmit) {
+      if (
+        !lensPeer.projectionToken ||
+        submit.projectionToken !== lensPeer.projectionToken
+      ) {
+        return refuse('expired', { countAbuse: false });
+      }
+    } else if (submit.projectionToken !== undefined) {
+      return refuse('expired', { countAbuse: false });
+    }
+
+    let base = rawBase;
+
+    if (isLensSubmit) {
+      if (
+        submit.exactHead === true &&
+        ((submit.expectedEpoch !== undefined &&
+          submit.expectedEpoch !== room.epoch) ||
+          rawBase !== lensPeer.lensVersion)
+      ) {
+        return refuse('room-head', { countAbuse: false });
+      }
+      const mappedCanonicalBase = lensPeer.projectedToCanonical.get(rawBase);
+
+      if (mappedCanonicalBase === undefined) {
+        return refuse('expired', { countAbuse: false });
+      }
+      base = mappedCanonicalBase;
+    } else if (
       submit.exactHead === true &&
       ((submit.expectedEpoch !== undefined &&
         submit.expectedEpoch !== room.epoch) ||
@@ -2035,15 +2235,64 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return refuse('expired');
     }
 
-    const change = attempt(() => DocumentChange.fromJSON(submit.change));
+    const submittedChange = attempt(() =>
+      DocumentChange.fromJSON(submit.change)
+    );
 
-    if (!change) return refuse('invalid');
+    if (!submittedChange) return refuse('invalid');
 
     const history = await historyOf(room, base);
 
     if (!history) return refuse('expired');
 
     const { baseValue, gap } = history;
+    let change: DocumentChange = submittedChange;
+
+    if (isLensSubmit) {
+      const projectedBase = attempt(() =>
+        projectDocumentWithLens(room.editor, baseValue, activeLens)
+      );
+
+      if (!projectedBase) return refuse('grant', { countAbuse: false });
+      const projectedApplied = attempt(() =>
+        submittedChange.apply(projectedBase.document)
+      );
+
+      if (!projectedApplied) return refuse('invalid');
+
+      try {
+        change = liftLensChange(
+          {
+            ...(effectiveGrant.access === 'suggest' && hasAuthored
+              ? {
+                  authored: {
+                    authorId: effectiveGrant.actor,
+                    intent: 'propose' as const,
+                    ...(effectiveGrant.decide
+                      ? {}
+                      : { writePolicy: 'propose-only' as const }),
+                    writerScope: writer,
+                  },
+                }
+              : {}),
+            base: baseValue,
+            change: submittedChange,
+            editor: room.editor,
+            lens: activeLens,
+          },
+          { skipHiddenIdRemint: true }
+        );
+      } catch (error) {
+        if (
+          error instanceof EditorLensError ||
+          error instanceof EditorReadOnlyError
+        ) {
+          return refuse('grant', { countAbuse: false });
+        }
+        return refuse('invalid');
+      }
+    }
+
     const own = attempt(() => ({
       after: change.apply(baseValue),
       before: baseValue,
@@ -2229,8 +2478,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return done({
         seq,
         status: 'satisfied',
+        ...(txId === undefined ? {} : { txId }),
         type: 'receipt',
-        version: room.head,
+        version: receiptHeadVersion(),
         writer,
       });
     }
@@ -2250,11 +2500,44 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ? {}
           : { countAbuse: admission.countAbuse }),
         kind: 'receipt',
-        receipt: refusal(submit, admission.reason, room.head, admission.code),
+        receipt: refusal(
+          submit,
+          admission.reason,
+          receiptHeadVersion(),
+          admission.code
+        ),
       };
     }
 
     const { bytes, commit: admittedCommit, headValue, published } = admission;
+
+    // Post-rebase confinement check at canonical head before onAdmit / settlement:
+    // ensures concurrent gap edits (or server.run retry-hook mutations) that hid
+    // blocks or masked text cannot be mutated.
+    const confinementLens =
+      activeLens ?? (gap.length > 0 ? (verifyLens ?? null) : null);
+
+    if (confinementLens !== null) {
+      try {
+        verifyLensCanonicalTransition(
+          room.editor,
+          confinementLens,
+          room.value,
+          headValue,
+          admittedCommit
+        );
+      } catch (error) {
+        renewEditor(room);
+        if (
+          error instanceof EditorLensError ||
+          error instanceof EditorReadOnlyError
+        ) {
+          return refuse('grant', { countAbuse: false });
+        }
+
+        return refuse('invalid');
+      }
+    }
     const version = room.head + 1;
     const finalSteps =
       published.steps ?? getV4Steps(admittedCommit) ?? getV4Steps(logged) ?? [];
@@ -2339,7 +2622,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return {
           countAbuse: false,
           kind: 'receipt',
-          receipt: refusal(submit, 'policy', room.head),
+          receipt: refusal(submit, 'policy', receiptHeadVersion()),
         };
       }
 
@@ -2357,7 +2640,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return {
           countAbuse: false,
           kind: 'receipt',
-          receipt: refusal(submit, 'policy', room.head),
+          receipt: refusal(submit, 'policy', receiptHeadVersion()),
         };
       }
 
@@ -2377,14 +2660,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return {
             countAbuse: false,
             kind: 'receipt',
-            receipt: refusal(submit, 'policy', room.head),
+            receipt: refusal(submit, 'policy', receiptHeadVersion()),
           };
         }
 
         return {
           countAbuse: false,
           kind: 'receipt',
-          receipt: refusal(submit, decision.reason, room.head, decision.code),
+          receipt: refusal(
+            submit,
+            decision.reason,
+            receiptHeadVersion(),
+            decision.code
+          ),
         };
       }
 
@@ -2401,7 +2689,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return {
             countAbuse: false,
             kind: 'receipt',
-            receipt: refusal(submit, 'policy', room.head),
+            receipt: refusal(submit, 'policy', receiptHeadVersion()),
           };
         }
         entryMeta = parsedMeta;
@@ -2503,7 +2791,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       },
       mark,
       owners: covered.owners,
-      receipt: { digest, key, status: 'accepted', version, ...rewritten },
+      receipt: {
+        digest,
+        key,
+        status: 'accepted',
+        ...(txId === undefined ? {} : { txId }),
+        version,
+        ...rewritten,
+      },
       ...(v4Check.restoredIds.length > 0
         ? { restoredIds: v4Check.restoredIds }
         : {}),
@@ -2571,10 +2866,69 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       writer,
     });
 
+    if (isLensSubmit) {
+      const originAfter = projectLensForRoom(room, member.grant, activeLens);
+
+      if (!originAfter.ok) {
+        reportError(originAfter.error);
+        lensPeer.teardown(SYNC_CLOSE.error, 'Lens projection failed.');
+
+        return done(null);
+      }
+
+      const originBeforeDoc =
+        lensPeer.lastProjected ??
+        projectDocumentWithLens(room.editor, beforeValue, activeLens).document;
+      const originDelta = projectDocumentChangeFromSnapshots(
+        room.editor,
+        originBeforeDoc,
+        originAfter.document
+      );
+
+      lensPeer.sentThrough = version;
+      lensPeer.lastProjected = originAfter.document;
+
+      if (originDelta.empty) {
+        recordPeerLensMapping(lensPeer, lensPeer.lensVersion, version);
+        lensPeer.emitSnapshot();
+
+        return done({
+          seq,
+          status: 'satisfied',
+          ...(txId === undefined ? {} : { txId }),
+          type: 'receipt',
+          version: lensPeer.lensVersion,
+          writer,
+        });
+      }
+
+      const nextProjectedVersion = lensPeer.lensVersion + 1;
+
+      lensPeer.lensVersion = nextProjectedVersion;
+      recordPeerLensMapping(lensPeer, nextProjectedVersion, version);
+      lensPeer.emitSnapshot();
+
+      const originDeltaJson = originDelta.toJSON();
+      const projectedRewritten = jsonEqual(originDeltaJson, submit.change)
+        ? {}
+        : { published: originDeltaJson };
+
+      return done({
+        ...projectedRewritten,
+        seq,
+        status: 'accepted',
+        ...(txId === undefined ? {} : { txId }),
+        type: 'receipt',
+        version: nextProjectedVersion,
+        writer,
+      });
+    }
+
     return done({
       ...rewritten,
       seq,
       status: 'accepted',
+      ...(txId === undefined ? {} : { txId }),
       type: 'receipt',
       version,
       writer,
@@ -2604,8 +2958,141 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
   };
 
-  const isProjectedGrant = (grant: SyncGrant | null): boolean =>
-    Boolean(projectRead && grant && grant.access === 'read');
+  const MAX_PROJECTED_RING = 64;
+
+  const makeProjectionToken = () =>
+    `ln_${randomUuid().replaceAll('-', '').slice(0, 16)}`;
+
+  const recordPeerLensMapping = (
+    peer: Peer,
+    projectedVersion: number,
+    canonicalVersion: number
+  ) => {
+    const prevCanonical = peer.projectedToCanonical.get(projectedVersion);
+
+    if (
+      prevCanonical !== undefined &&
+      prevCanonical !== canonicalVersion &&
+      peer.canonicalToProjected.get(prevCanonical) === projectedVersion
+    ) {
+      peer.canonicalToProjected.delete(prevCanonical);
+    }
+    peer.projectedToCanonical.delete(projectedVersion);
+    peer.projectedToCanonical.set(projectedVersion, canonicalVersion);
+    peer.canonicalToProjected.set(canonicalVersion, projectedVersion);
+    if (peer.projectedToCanonical.size > MAX_PROJECTED_RING) {
+      const oldestKey = peer.projectedToCanonical.keys().next().value;
+
+      if (oldestKey !== undefined) {
+        const oldestCanonical = peer.projectedToCanonical.get(oldestKey);
+
+        peer.projectedToCanonical.delete(oldestKey);
+        if (
+          oldestCanonical !== undefined &&
+          peer.canonicalToProjected.get(oldestCanonical) === oldestKey
+        ) {
+          peer.canonicalToProjected.delete(oldestCanonical);
+        }
+      }
+    }
+  };
+
+  const resetPeerLensState = (peer: Peer) => {
+    peer.lens = null;
+    peer.lensVersion = 0;
+    peer.needsRestoredPresenceSeed = false;
+    peer.projectionToken = null;
+    peer.projectedToCanonical.clear();
+    peer.canonicalToProjected.clear();
+    peer.lastDeliveredPresence.clear();
+  };
+
+  const resolveGrantLens = (
+    roomName: string,
+    grant: SyncGrant | null
+  ):
+    | Readonly<{ lens: EditorLens | null; ok: true }>
+    | Readonly<{ error: unknown; ok: false }> => {
+    if (!resolveLensOption || !grant) {
+      return { lens: null, ok: true };
+    }
+    try {
+      const resolved = resolveLensOption(grant, { room: roomName });
+
+      if (resolved === null || resolved === undefined) {
+        return { lens: null, ok: true };
+      }
+      if (!isEditorLens(resolved)) {
+        return {
+          error: new TypeError(
+            'SyncServerOptions.lens must return an EditorLens created with defineLens()/composeLenses() or null.'
+          ),
+          ok: false,
+        };
+      }
+
+      return { lens: resolved, ok: true };
+    } catch (error) {
+      return { error, ok: false };
+    }
+  };
+
+  const isReadOnlyProjectedGrant = (
+    roomName: string,
+    grant: SyncGrant | null
+  ): boolean => {
+    if (!projectRead || !grant || grant.access !== 'read') return false;
+    if (!resolveLensOption) return true;
+    const resolved = resolveGrantLens(roomName, grant);
+
+    return resolved.ok && resolved.lens === null;
+  };
+
+  const isProjectedGrant = (
+    grant: SyncGrant | null,
+    roomName?: string
+  ): boolean => {
+    if (!grant) return false;
+    if (resolveLensOption && roomName !== undefined) {
+      const resolved = resolveGrantLens(roomName, grant);
+
+      if (!resolved.ok || resolved.lens !== null) return true;
+    }
+
+    return Boolean(projectRead && grant.access === 'read');
+  };
+
+  const rotateRoomProjectionCache = (room: LoadedRoom) => {
+    if (room.projectionCacheVersion === room.head) return;
+    if (room.projectionCacheVersion === room.head - 1) {
+      room.prevProjectionCache = room.projectionCache;
+      room.prevProjectionCacheVersion = room.projectionCacheVersion;
+      room.projectionCache = new Map();
+    } else {
+      room.prevProjectionCache.clear();
+      room.prevProjectionCacheVersion = -1;
+      room.projectionCache.clear();
+    }
+    room.projectionCacheVersion = room.head;
+  };
+
+  const cacheKeyForGrant = (
+    roomName: string,
+    grant: SyncGrant,
+    prefix: 'lens' | 'read'
+  ):
+    | Readonly<{ key: string; ok: true }>
+    | Readonly<{ error: unknown; ok: false }> => {
+    try {
+      const raw = projectionKey
+        ? projectionKey(grant, { room: roomName })
+        : JSON.stringify(grant);
+
+      return { key: `${prefix}:${raw}`, ok: true };
+    } catch (error) {
+      return { error, ok: false };
+    }
+  };
 
   const projectDocument = (
     editor: AnyEditor,
@@ -2638,6 +3125,56 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const projectLensForRoom = (
+    room: LoadedRoom,
+    grant: SyncGrant,
+    activeLens: EditorLens
+  ):
+    | Readonly<{
+        document: JsonEditorValue;
+        ok: true;
+        snapshot: LensProjectionSnapshot;
+      }>
+    | Readonly<{ error: unknown; ok: false }> => {
+    rotateRoomProjectionCache(room);
+
+    const keyResult = cacheKeyForGrant(room.name, grant, 'lens');
+
+    if (!keyResult.ok) return keyResult;
+
+    const cached = room.projectionCache.get(keyResult.key);
+
+    if (cached?.snapshot) {
+      return {
+        document: cached.document,
+        ok: true,
+        snapshot: cached.snapshot,
+      };
+    }
+
+    try {
+      const projected = projectDocumentWithLens(
+        room.editor,
+        room.value,
+        activeLens
+      );
+      const canonical = documentOf(projected.document);
+
+      room.projectionCache.set(keyResult.key, {
+        document: canonical,
+        snapshot: projected.snapshot,
+      });
+
+      return {
+        document: canonical,
+        ok: true,
+        snapshot: projected.snapshot,
+      };
+    } catch (error) {
+      return { error, ok: false };
+    }
+  };
+
   const projectForRoom = (
     room: LoadedRoom,
     grant: SyncGrant
@@ -2647,48 +3184,117 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (!projectRead) {
       return { document: documentOf(room.value), ok: true };
     }
-    if (room.projectionCacheVersion !== room.head) {
-      room.projectionCache.clear();
-      room.projectionCacheVersion = room.head;
-    }
+    rotateRoomProjectionCache(room);
 
-    let cacheKey: string;
+    const keyResult = cacheKeyForGrant(room.name, grant, 'read');
 
-    try {
-      cacheKey = projectionKey ? projectionKey(grant) : JSON.stringify(grant);
-    } catch (error) {
-      return { error, ok: false };
-    }
+    if (!keyResult.ok) return keyResult;
 
-    const cached = room.projectionCache.get(cacheKey);
+    const cached = room.projectionCache.get(keyResult.key);
 
     if (cached !== undefined) {
-      return { document: cached, ok: true };
+      return { document: cached.document, ok: true };
     }
 
     const computed = projectDocument(room.editor, room.value, grant);
 
     if (computed.ok) {
-      room.projectionCache.set(cacheKey, computed.document);
+      room.projectionCache.set(keyResult.key, { document: computed.document });
     }
 
     return computed;
   };
 
   const maskProjectedPresence = (
-    state: SyncPresencePeerState
+    state: SyncPresencePeerState,
+    overrideVersion?: number
   ): SyncPresencePeerState => ({
     actor: state.actor,
     peer: state.peer,
     selection: null,
-    version: state.version,
+    version: overrideVersion ?? state.version,
   });
 
   const presenceForRecipient = (
     state: SyncPresencePeerState,
-    recipient: Peer
-  ): SyncPresencePeerState =>
-    isProjectedGrant(recipient.grant) ? maskProjectedPresence(state) : state;
+    recipient: Peer,
+    room?: LoadedRoom | null
+  ): SyncPresencePeerState => {
+    if (recipient.lens !== null && recipient.grant !== null) {
+      const targetVersion = recipient.lensVersion;
+
+      if (!room || state.selection === null) {
+        return maskProjectedPresence(state, targetVersion);
+      }
+
+      const proj = projectLensForRoom(room, recipient.grant, recipient.lens);
+
+      if (!proj.ok) {
+        return maskProjectedPresence(state, targetVersion);
+      }
+
+      const remapped = mapCanonicalPresenceToLens(
+        proj.snapshot,
+        state.selection
+      );
+
+      if (!remapped) {
+        return maskProjectedPresence(state, targetVersion);
+      }
+
+      const allowMeta =
+        recipient.grant.access !== 'read' && state.meta !== undefined;
+
+      return {
+        actor: state.actor,
+        ...(allowMeta ? { meta: state.meta } : {}),
+        peer: state.peer,
+        selection: remapped,
+        version: targetVersion,
+      };
+    }
+
+    return isProjectedGrant(recipient.grant, room?.name)
+      ? maskProjectedPresence(state)
+      : state;
+  };
+
+  const presenceDedupKey = (state: SyncPresencePeerState): string =>
+    JSON.stringify({
+      meta: state.meta ?? null,
+      selection: state.selection,
+    });
+
+  const deliverPresenceFrameToPeer = (
+    recipient: Peer,
+    state: SyncPresencePeerState,
+    room: LoadedRoom | null
+  ) => {
+    const projectedState = presenceForRecipient(state, recipient, room);
+    const encoded = encodePresenceServerFrame({
+      ...projectedState,
+      type: 'presence',
+    });
+
+    if (recipient.lens !== null) {
+      // Suppress initial null-selection (no meta) and repeated identical (selection, meta)
+      // frames (ignoring lensVersion bumps) so hidden cursor movement emits zero frames.
+      const key = presenceDedupKey(projectedState);
+      const prev = recipient.lastDeliveredPresence.get(state.peer);
+
+      if (
+        prev === undefined &&
+        projectedState.selection === null &&
+        projectedState.meta === undefined
+      ) {
+        return;
+      }
+      if (prev === key) return;
+      recipient.lastDeliveredPresence.set(state.peer, key);
+    }
+
+    recipient.sendRaw(encoded);
+  };
 
   const broadcastPresenceLeavePeer = (slot: Slot, peerId: string) => {
     const raw = encodePresenceServerFrame({
@@ -2698,6 +3304,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const now = Date.now();
 
     for (const other of [...slot.peers]) {
+      if (other.lens !== null) {
+        const hadDelivered = other.lastDeliveredPresence.delete(peerId);
+
+        if (!hadDelivered) continue;
+      } else {
+        other.lastDeliveredPresence.delete(peerId);
+      }
       if (live(other, now)) other.sendRaw(raw);
     }
   };
@@ -2709,7 +3322,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (const other of [...slot.peers]) {
       if (!live(other, now)) continue;
-      if (isProjectedGrant(other.grant)) {
+      if (other.lens !== null) {
+        deliverPresenceFrameToPeer(other, state, slot.room);
+      } else if (isProjectedGrant(other.grant, slot.room?.name)) {
         maskedRaw ??= encodePresenceServerFrame({
           ...maskProjectedPresence(state),
           type: 'presence',
@@ -2896,12 +3511,50 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ? { ...lease.presence, version: slot.room.head }
           : lease.presence;
 
-      activePeers.push(presenceForRecipient(resolvedState, target));
+      const projectedLease = presenceForRecipient(
+        resolvedState,
+        target,
+        slot.room
+      );
+
+      if (
+        target.lens !== null &&
+        projectedLease.selection === null &&
+        projectedLease.meta === undefined
+      ) {
+        continue;
+      }
+      activePeers.push(projectedLease);
+      if (target.lens !== null) {
+        target.lastDeliveredPresence.set(
+          peerId,
+          presenceDedupKey(projectedLease)
+        );
+      }
     }
 
     for (const other of [...slot.peers]) {
       if (other !== target && live(other, now) && other.presence !== null) {
-        activePeers.push(presenceForRecipient(other.presence, target));
+        const projected = presenceForRecipient(
+          other.presence,
+          target,
+          slot.room
+        );
+
+        if (
+          target.lens !== null &&
+          projected.selection === null &&
+          projected.meta === undefined
+        ) {
+          continue;
+        }
+        activePeers.push(projected);
+        if (target.lens !== null) {
+          target.lastDeliveredPresence.set(
+            other.id,
+            presenceDedupKey(projected)
+          );
+        }
       }
     }
     if ((activePeers.length > 0 || forceEmpty) && live(target, now)) {
@@ -2925,7 +3578,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (const other of [...slot.peers]) {
       if (other === sender || !live(other, now)) continue;
-      if (isProjectedGrant(other.grant)) {
+      if (other.lens !== null) {
+        deliverPresenceFrameToPeer(other, state, slot.room);
+      } else if (isProjectedGrant(other.grant, slot.room?.name)) {
         maskedRaw ??= encodePresenceServerFrame({
           ...maskProjectedPresence(state),
           type: 'presence',
@@ -2958,12 +3613,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer: Peer,
     nextGrant: SyncGrant
   ) => {
-    const wasProjected = isProjectedGrant(peer.grant);
-    const willBeProjected = isProjectedGrant(nextGrant);
+    const wasLens = peer.lens !== null;
+    const wasReadProjected =
+      !wasLens && isReadOnlyProjectedGrant(name, peer.grant);
+    const wasProjected = wasLens || wasReadProjected;
+    const nextLensResolved = resolveGrantLens(name, nextGrant);
+
+    if (!nextLensResolved.ok) {
+      reportError(nextLensResolved.error);
+      peer.teardown(SYNC_CLOSE.error, 'Lens resolution failed.');
+
+      return;
+    }
+
+    const nextLens = nextLensResolved.lens;
+    const willBeLens = nextLens !== null;
+    const willBeReadProjected =
+      !willBeLens && isReadOnlyProjectedGrant(name, nextGrant);
+    const willBeProjected = willBeLens || willBeReadProjected;
 
     if (!wasProjected && !willBeProjected) {
       peer.grant = nextGrant;
       peer.lastProjected = null;
+      resetPeerLensState(peer);
       peer.emitSnapshot();
       peer.deliver({
         ...grantWireFields(nextGrant),
@@ -2991,7 +3663,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     if (!willBeProjected) {
-      // read (projected) -> edit/suggest: deliver full canonical snapshot BEFORE grant.
+      // projected (lens or read) -> canonical: deliver full canonical snapshot BEFORE grant.
       peer.deliver({
         document: documentOf(activeRoom.value),
         type: 'snapshot',
@@ -3000,6 +3672,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (!live(peer, Date.now())) return;
       peer.grant = nextGrant;
       peer.lastProjected = null;
+      resetPeerLensState(peer);
       peer.sentThrough = activeRoom.head;
       peer.emitSnapshot();
       peer.deliver({
@@ -3011,8 +3684,64 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return;
     }
 
-    // edit/suggest -> read (projected) OR read (projected) -> read (projected):
-    // validate projection first, then deliver grant(projected: true) BEFORE projected snapshot.
+    if (willBeLens && nextLens !== null) {
+      const projected = projectLensForRoom(activeRoom, nextGrant, nextLens);
+
+      if (!projected.ok) {
+        reportError(projected.error);
+        peer.teardown(SYNC_CLOSE.error, 'Lens projection failed.');
+
+        return;
+      }
+
+      const nextToken = makeProjectionToken();
+      const nextProjectedVersion = wasLens ? peer.lensVersion + 1 : 0;
+
+      peer.grant = nextGrant;
+      peer.lens = nextLens;
+      peer.lensVersion = nextProjectedVersion;
+      peer.projectionToken = nextToken;
+      peer.projectedToCanonical.clear();
+      peer.canonicalToProjected.clear();
+      peer.lastDeliveredPresence.clear();
+      recordPeerLensMapping(peer, nextProjectedVersion, activeRoom.head);
+      peer.lastProjected = projected.document;
+      peer.sentThrough = activeRoom.head;
+      if (peer.presence) {
+        const sanitizedSel = mapCanonicalPresenceToLens(
+          projected.snapshot,
+          peer.presence.selection
+        );
+
+        if (
+          sanitizedSel === null &&
+          (peer.presence.selection !== null || peer.presence.meta !== undefined)
+        ) {
+          peer.presence = maskProjectedPresence(peer.presence);
+          broadcastPresenceState(slot, peer, peer.presence);
+        }
+      }
+      peer.emitSnapshot();
+      peer.deliver({
+        ...grantWireFields(nextGrant),
+        projected: true,
+        projectionToken: nextToken,
+        type: 'grant',
+      });
+      if (!live(peer, Date.now())) return;
+      peer.deliver({
+        document: projected.document,
+        type: 'snapshot',
+        version: nextProjectedVersion,
+      });
+      if (live(peer, Date.now())) {
+        deliverPresenceState(slot, peer, true);
+      }
+
+      return;
+    }
+
+    // Legacy read-only projectRead transition.
     const projected = projectForRoom(activeRoom, nextGrant);
 
     if (!projected.ok) {
@@ -3023,6 +3752,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     peer.grant = nextGrant;
+    resetPeerLensState(peer);
     peer.lastProjected = projected.document;
     peer.sentThrough = activeRoom.head;
     if (
@@ -3061,7 +3791,138 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
 
-      if (peer.grant !== null && isProjectedGrant(peer.grant)) {
+      if (peer.grant !== null && peer.lens === null && resolveLensOption) {
+        const check = resolveGrantLens(room.name, peer.grant);
+
+        if (!check.ok || check.lens !== null) {
+          if (!check.ok) reportError(check.error);
+          peer.teardown(SYNC_CLOSE.error, 'Lens resolution failed.');
+          continue;
+        }
+      }
+
+      if (peer.grant !== null && peer.lens !== null) {
+        if (peer.lastProjected !== null && sentThrough === room.head) continue;
+
+        const projected = projectLensForRoom(room, peer.grant, peer.lens);
+
+        if (!projected.ok) {
+          reportError(projected.error);
+          peer.teardown(SYNC_CLOSE.error, 'Lens projection failed.');
+          continue;
+        }
+        if (
+          !slot.peers.has(peer) ||
+          peer.rejoining ||
+          !live(peer, Date.now())
+        ) {
+          continue;
+        }
+
+        // Reconstruct lastProjected on DO hibernation restore if missing.
+        if (peer.lastProjected === null) {
+          const baseHist =
+            sentThrough === room.head
+              ? { baseValue: room.value }
+              : await historyOf(room, sentThrough);
+
+          if (
+            !slot.peers.has(peer) ||
+            peer.rejoining ||
+            !live(peer, Date.now())
+          ) {
+            continue;
+          }
+
+          if (baseHist) {
+            const peerLens = peer.lens;
+            const restoredBase = attempt(() =>
+              projectDocumentWithLens(room.editor, baseHist.baseValue, peerLens)
+            );
+
+            if (restoredBase) {
+              peer.lastProjected = documentOf(restoredBase.document);
+            }
+          }
+
+          // If compacted past floor or unrecoverable, issue a fresh projected snapshot.
+          if (peer.lastProjected === null) {
+            const nextVer = peer.lensVersion + 1;
+            const nextToken = makeProjectionToken();
+
+            peer.lensVersion = nextVer;
+            peer.projectionToken = nextToken;
+            peer.projectedToCanonical.clear();
+            peer.canonicalToProjected.clear();
+            recordPeerLensMapping(peer, nextVer, room.head);
+            peer.lastProjected = projected.document;
+            peer.sentThrough = room.head;
+            peer.emitSnapshot();
+            peer.deliver({
+              ...grantWireFields(peer.grant),
+              projected: true,
+              projectionToken: nextToken,
+              type: 'grant',
+            });
+            if (live(peer, Date.now())) {
+              peer.deliver({
+                document: projected.document,
+                type: 'snapshot',
+                version: nextVer,
+              });
+            }
+            continue;
+          }
+        }
+
+        if (sameDocument(peer.lastProjected, projected.document)) {
+          // Hidden-only canonical commit: zero wire traffic, zero projected version bump,
+          // and refresh the current projected version's canonical mapping so compaction
+          // never expires an otherwise up-to-date lens peer.
+          peer.sentThrough = room.head;
+          recordPeerLensMapping(peer, peer.lensVersion, room.head);
+          continue;
+        }
+
+        const projectedDelta = projectDocumentChangeFromSnapshots(
+          room.editor,
+          peer.lastProjected,
+          projected.document
+        );
+
+        if (projectedDelta.empty) {
+          peer.sentThrough = room.head;
+          recordPeerLensMapping(peer, peer.lensVersion, room.head);
+          continue;
+        }
+
+        const prevProjectedVersion = peer.lensVersion;
+        const nextProjectedVersion = prevProjectedVersion + 1;
+
+        peer.lensVersion = nextProjectedVersion;
+        peer.lastProjected = projected.document;
+        peer.sentThrough = room.head;
+        recordPeerLensMapping(peer, nextProjectedVersion, room.head);
+        peer.emitSnapshot();
+        peer.deliver({
+          entries: [
+            {
+              change: projectedDelta.toJSON(),
+              seq: nextProjectedVersion,
+              version: nextProjectedVersion,
+              writer: SYNC_LENS_WRITER,
+            },
+          ],
+          from: prevProjectedVersion,
+          type: 'entries',
+        });
+        continue;
+      }
+
+      if (
+        peer.grant !== null &&
+        isReadOnlyProjectedGrant(room.name, peer.grant)
+      ) {
         if (peer.lastProjected !== null && sentThrough === room.head) continue;
 
         const projected = projectForRoom(room, peer.grant);
@@ -3157,7 +4018,77 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ): Promise<boolean> => {
     if (!live(peer, Date.now()) || peer.grant === null) return false;
 
-    if (isProjectedGrant(peer.grant)) {
+    const resolvedLens = resolveGrantLens(room.name, peer.grant);
+
+    if (!resolvedLens.ok) {
+      reportError(resolvedLens.error);
+      peer.teardown(SYNC_CLOSE.error, 'Lens resolution failed.');
+
+      return false;
+    }
+
+    if (resolvedLens.lens !== null) {
+      const activeLens = resolvedLens.lens;
+      const projected = projectLensForRoom(room, peer.grant, activeLens);
+
+      if (!projected.ok) {
+        reportError(projected.error);
+        peer.teardown(SYNC_CLOSE.error, 'Lens projection failed.');
+
+        return false;
+      }
+
+      const digestMatches =
+        version !== null &&
+        helloDigest !== undefined &&
+        (await documentDigestOf(projected.document)) === helloDigest;
+
+      if (!live(peer, Date.now()) || peer.grant === null) return false;
+
+      const nextProjectedVersion =
+        version === null ? 0 : digestMatches ? version : version + 1;
+      const nextToken = makeProjectionToken();
+
+      peer.rejoining = false;
+      slot.peers.add(peer);
+      peer.welcomedEpoch = room.epoch;
+      peer.lens = activeLens;
+      peer.lensVersion = nextProjectedVersion;
+      peer.projectionToken = nextToken;
+      peer.projectedToCanonical.clear();
+      peer.canonicalToProjected.clear();
+      peer.lastDeliveredPresence.clear();
+      recordPeerLensMapping(peer, nextProjectedVersion, room.head);
+      peer.sentThrough = room.head;
+      peer.lastProjected = projected.document;
+      onJoined({ epoch: room.epoch, schema: room.schema });
+      peer.deliver({
+        ...grantWireFields(peer.grant),
+        epoch: room.epoch,
+        maxChangeBytes,
+        projected: true,
+        projectionToken: nextToken,
+        schema: room.schema,
+        type: 'welcome',
+        version: nextProjectedVersion,
+      });
+
+      if (!digestMatches && live(peer, Date.now())) {
+        peer.deliver({
+          document: projected.document,
+          type: 'snapshot',
+          version: nextProjectedVersion,
+        });
+      }
+
+      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+
+      return peer.open;
+    }
+
+    resetPeerLensState(peer);
+
+    if (isReadOnlyProjectedGrant(room.name, peer.grant)) {
       const projected = projectForRoom(room, peer.grant);
 
       if (!projected.ok) {
@@ -3268,16 +4199,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return peer.open;
   };
 
-  const broadcastPresence = (slot: Slot, sender: Peer, raw: string) => {
-    const now = Date.now();
-
-    for (const other of [...slot.peers]) {
-      if (other !== sender && live(other, now)) {
-        other.sendRaw(raw);
-      }
-    }
-  };
-
   const connect: SyncConnect = (host, request, restored) => {
     const keptJoined = restored?.kind === 'joined' ? restored : null;
     const keptPending = restored?.kind === 'pending' ? restored : null;
@@ -3296,10 +4217,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const currentSnapshot = (): SyncConnectionSnapshot => {
       if (!peer.open) return { kind: 'closed' };
       if (joined && peer.grant !== null) {
+        const lensCursor: SyncProjectedConnectionCursor | undefined =
+          peer.lens !== null && peer.projectionToken !== null
+            ? {
+                projectedVersion: peer.lensVersion,
+                projectionToken: peer.projectionToken,
+                ring: [...peer.projectedToCanonical.entries()],
+                sentCanonicalVersion: peer.sentThrough ?? 0,
+              }
+            : undefined;
+
         return {
           epoch: joined.epoch,
           grant: peer.grant,
           kind: 'joined',
+          ...(lensCursor !== undefined ? { lensCursor } : {}),
           peer: peer.id,
           presence: peer.presence,
           refused,
@@ -3326,11 +4258,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       peer.presence = null;
       if (removed && hadPresence && slot) {
-        broadcastPresence(
-          slot,
-          peer,
-          encodePresenceServerFrame({ peer: peer.id, type: 'presence_leave' })
-        );
+        broadcastPresenceLeavePeer(slot, peer.id);
       }
     };
 
@@ -3361,7 +4289,32 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     };
 
+    const restoredCursor = keptJoined?.lensCursor;
+    const restoredLensResult =
+      keptJoined && restoredGrant
+        ? resolveGrantLens(request.room, restoredGrant)
+        : { lens: null, ok: true as const };
+    const restoreLensFailed =
+      keptJoined !== null &&
+      restoredGrant !== null &&
+      (!restoredLensResult.ok ||
+        (restoredCursor !== undefined) !== (restoredLensResult.lens !== null));
+    const restoredLens =
+      !restoreLensFailed && restoredLensResult.ok
+        ? restoredLensResult.lens
+        : null;
+    const restoredProjectedToCanonical = new Map<number, number>();
+    const restoredCanonicalToProjected = new Map<number, number>();
+
+    if (restoredCursor && restoredLens !== null) {
+      for (const [pVer, cVer] of restoredCursor.ring) {
+        restoredProjectedToCanonical.set(pVer, cVer);
+        restoredCanonicalToProjected.set(cVer, pVer);
+      }
+    }
+
     const peer: Peer = {
+      canonicalToProjected: restoredCanonicalToProjected,
       deliver: (message) => {
         if (!peer.open) return;
         try {
@@ -3371,11 +4324,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
       },
       emitSnapshot,
-      grant: restoredGrant,
+      grant: restoreLensFailed ? null : restoredGrant,
       grantRevision: 0,
       id: peerId,
+      lastDeliveredPresence: new Map(),
       lastProjected: null,
-      open: restored?.kind !== 'closed',
+      lens: restoredLens,
+      lensVersion: restoredCursor?.projectedVersion ?? 0,
+      needsRestoredPresenceSeed: Boolean(
+        keptJoined && restoredGrant && restoredLens !== null
+      ),
+      open: restored?.kind !== 'closed' && !restoreLensFailed,
       presence: (() => {
         if (!keptJoined || !restoredGrant || keptJoined.presence === null) {
           return null;
@@ -3384,10 +4343,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (!sanitized) return null;
 
-        return isProjectedGrant(restoredGrant)
+        return isReadOnlyProjectedGrant(request.room, restoredGrant)
           ? maskProjectedPresence(sanitized)
           : sanitized;
       })(),
+      projectedToCanonical: restoredProjectedToCanonical,
+      projectionToken: restoredCursor?.projectionToken ?? null,
       rejoining: false,
       sendRaw: (data) => {
         if (!peer.open) return;
@@ -3397,10 +4358,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           close();
         }
       },
-      sentThrough: keptJoined && restoredGrant ? null : 0,
+      sentThrough:
+        keptJoined && restoredGrant
+          ? (restoredCursor?.sentCanonicalVersion ?? null)
+          : 0,
       teardown,
       welcomedEpoch: keptJoined && restoredGrant ? keptJoined.epoch : null,
     };
+
+    if (restoreLensFailed) {
+      if (!restoredLensResult.ok) reportError(restoredLensResult.error);
+      try {
+        host.close(SYNC_CLOSE.error, 'Lens resolution failed.');
+      } catch {
+        // Ignore teardown throws from already-closed sockets.
+      }
+    }
 
     if (peer.open) {
       const slot = slotOf(request.room);
@@ -3651,7 +4624,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           if (peer.grantRevision !== peerRevBefore) {
             peer.deliver({
               ...grantWireFields(peer.grant),
-              ...(isProjectedGrant(peer.grant) ? { projected: true } : {}),
+              ...(peer.lens !== null
+                ? {
+                    projected: true as const,
+                    ...(peer.projectionToken
+                      ? { projectionToken: peer.projectionToken }
+                      : {}),
+                  }
+                : isProjectedGrant(peer.grant, request.room)
+                  ? { projected: true as const }
+                  : {}),
               type: 'grant',
             });
 
@@ -3715,7 +4697,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             message,
             'peer',
             () => live(peer, Date.now()),
-            () => !sameGrantAuthorization(startGrant, peer.grant)
+            () => !sameGrantAuthorization(startGrant, peer.grant),
+            false,
+            peer.lens !== null ? peer : undefined
           );
 
           if (outcome.kind === 'receipt') {
@@ -3730,7 +4714,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               receipt = refusal(
                 message,
                 'lost',
-                slot.room?.head ?? activeRoom.head
+                peer.lens !== null
+                  ? peer.lensVersion
+                  : (slot.room?.head ?? activeRoom.head)
               );
               countAbuse = false;
               break;
@@ -3777,6 +4763,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             emitSnapshot();
           }
           if (
+            peer.lens === null &&
             receipt.status === 'accepted' &&
             peer.sentThrough === receipt.version - 1
           ) {
@@ -3839,7 +4826,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           seq: message.seq,
           writer: message.writer,
         });
-        peer.deliver(refusal(message, 'invalid', peer.sentThrough ?? 0));
+        peer.deliver(
+          refusal(
+            message,
+            'invalid',
+            peer.lens !== null ? peer.lensVersion : (peer.sentThrough ?? 0)
+          )
+        );
         if (refused >= MAX_REFUSED) {
           teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
         }
@@ -3870,16 +4863,65 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           if (!frame) return Promise.resolve();
 
-          const projectedSender = isProjectedGrant(peer.grant);
-          const nextPresence: SyncPresencePeerState = {
-            actor: peer.grant.actor,
-            ...(!projectedSender && frame.meta !== undefined
-              ? { meta: frame.meta }
-              : {}),
-            peer: peer.id,
-            selection: projectedSender ? null : frame.selection,
-            version: frame.version,
-          };
+          let nextPresence: SyncPresencePeerState;
+
+          if (peer.lens !== null) {
+            const activeRoom = slot.room;
+            let canonicalSelection: SyncWireSelection | null = null;
+            const mappedCanonicalVersion = peer.projectedToCanonical.get(
+              frame.version
+            );
+            const isAtCurrentLensHead =
+              frame.version === peer.lensVersion &&
+              activeRoom !== null &&
+              (mappedCanonicalVersion === undefined ||
+                mappedCanonicalVersion === activeRoom.head);
+            const canonicalVersion =
+              mappedCanonicalVersion ?? activeRoom?.head ?? 0;
+
+            if (activeRoom && frame.selection !== null && isAtCurrentLensHead) {
+              const proj = projectLensForRoom(
+                activeRoom,
+                peer.grant,
+                peer.lens
+              );
+
+              if (proj.ok) {
+                canonicalSelection = mapLensPresenceToCanonical(
+                  proj.snapshot,
+                  frame.selection
+                );
+              }
+            }
+
+            const allowMeta =
+              peer.grant.access !== 'read' &&
+              canonicalSelection !== null &&
+              frame.meta !== undefined;
+
+            nextPresence = {
+              actor: peer.grant.actor,
+              ...(allowMeta ? { meta: frame.meta } : {}),
+              peer: peer.id,
+              selection: canonicalSelection,
+              version: canonicalVersion,
+            };
+          } else {
+            const projectedSender = isReadOnlyProjectedGrant(
+              request.room,
+              peer.grant
+            );
+
+            nextPresence = {
+              actor: peer.grant.actor,
+              ...(!projectedSender && frame.meta !== undefined
+                ? { meta: frame.meta }
+                : {}),
+              peer: peer.id,
+              selection: projectedSender ? null : frame.selection,
+              version: frame.version,
+            };
+          }
 
           peer.presence = nextPresence;
           emitSnapshot();
@@ -4075,7 +5117,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           );
         }
 
-        if (projectRead && checkedGrant.access === 'read') {
+        const runLensResolved = resolveGrantLens(name, checkedGrant);
+
+        if (!runLensResolved.ok) {
+          reportError(runLensResolved.error);
+
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+          );
+        }
+
+        const runLens = runLensResolved.lens;
+
+        if (runLens === null && projectRead && checkedGrant.access === 'read') {
           return failRun(
             refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
           );
@@ -4103,6 +5157,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                   : {}),
               }
             : {}),
+          ...(runLens !== null ? { lens: runLens } : {}),
         }) as SyncServerEditorView<TEditor>;
         let changes: DocumentChange | undefined;
         const stop = editor.subscribeCommit((commit) => {
@@ -4168,7 +5223,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             'server',
             () => !isGrantExpired(checkedGrant, Date.now()),
             undefined,
-            hookRetries > 0
+            hookRetries > 0,
+            undefined,
+            runLens
           );
 
           if (outcome.kind === 'retry-hook') {
@@ -4324,6 +5381,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             isSetValued: setValuedIn(editor),
             logged: 0,
             name,
+            prevProjectionCache: new Map(),
+            prevProjectionCacheVersion: -1,
             projectionCache: new Map(),
             projectionCacheVersion: -1,
             revision: stored.revision,
@@ -4556,9 +5615,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         'SyncServer.getDocument cannot specify both grant and raw: true.'
       );
     }
-    if (projectRead && !raw && grantInput === undefined) {
+    if (
+      (resolveLensOption || projectRead) &&
+      !raw &&
+      grantInput === undefined
+    ) {
       throw new Error(
-        'SyncServer.getDocument requires grant or raw: true when projectRead is configured.'
+        'SyncServer.getDocument requires grant or raw: true when lens or projectRead is configured.'
       );
     }
 
@@ -4611,12 +5674,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version = targetVersion;
     }
 
-    const shouldProject = Boolean(
-      projectRead && checkedGrant && checkedGrant.access === 'read'
-    );
-    let finalDoc = doc;
+    const docLensResolved = checkedGrant
+      ? resolveGrantLens(name, checkedGrant)
+      : { lens: null, ok: true as const };
 
-    if (shouldProject && checkedGrant) {
+    if (!docLensResolved.ok) {
+      throw docLensResolved.error;
+    }
+
+    const activeDocLens = docLensResolved.lens;
+    const shouldProjectRead =
+      activeDocLens === null &&
+      Boolean(projectRead && checkedGrant && checkedGrant.access === 'read');
+    const shouldProject = activeDocLens !== null || shouldProjectRead;
+    let finalDoc = doc;
+    let returnedVersion = version;
+
+    if (activeDocLens !== null) {
+      const editor = validationEditor ?? createRoomEditor();
+      const projected = projectDocumentWithLens(editor, doc, activeDocLens);
+
+      finalDoc = documentOf(projected.document);
+      returnedVersion = 0;
+    } else if (shouldProjectRead && checkedGrant) {
       const editor = validationEditor ?? createRoomEditor();
       const projected = projectDocument(editor, doc, checkedGrant);
 
@@ -4636,7 +5716,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       epoch,
       ...(shouldProject ? { projected: true as const } : {}),
       schema,
-      version,
+      version: returnedVersion,
     });
   };
 
@@ -4689,9 +5769,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             continue;
           }
           if (peer.welcomedEpoch !== epoch) continue;
-          // Fail closed under projectRead: projected peers only receive room
+          // Fail closed under lens or projectRead: projected peers only receive room
           // events when the caller supplies an explicit predicate inspecting grant.
-          if (isProjectedGrant(peer.grant) && typeof match !== 'function') {
+          if (
+            (peer.lens !== null || isProjectedGrant(peer.grant, name)) &&
+            typeof match !== 'function'
+          ) {
             continue;
           }
 
@@ -4888,7 +5971,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           );
         }
 
-        const projectedSender = isProjectedGrant(checkedGrant);
+        const projectedSender = isProjectedGrant(checkedGrant, name);
         const effectiveSelection = projectedSender ? null : parsedSelection;
         const effectiveMeta = projectedSender ? undefined : parsedMeta;
 

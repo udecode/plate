@@ -1652,3 +1652,27 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
   return branchEditor as unknown as EditorBranch<TEditor>;
 };
+
+/**
+ * Spawn an isolated scratch editor cloning `source`'s plugins and schema at
+ * `initialValue` without mutating `source`.
+ */
+export const createDetachedEditorAt = (
+  source: Editor,
+  initialValue: EditorDocumentValue
+): Editor => {
+  const owner = getEditorRuntimeOwner(source);
+  const store = getOwnerStore(owner);
+
+  if (!defaultBranchEditorCreator) {
+    throw new Error('Default branch editor creator has not been registered.');
+  }
+
+  return defaultBranchEditorCreator({
+    id: `${owner.id}:detached`,
+    initialValue,
+    lifecycleErrorSink: getEditorLifecycleErrorSink(owner),
+    maxLength: store.maxLength,
+    plugins: resolveLiveBranchPlugins(owner, store.branchPluginInputs),
+  });
+};

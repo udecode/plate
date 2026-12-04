@@ -130,7 +130,7 @@ Wire the matching authoritative server with `createSyncServer` from `platejs/syn
 
 Do not rely on UI mode or client-side plugins for access control:
 
-- **Enforce write rights on the sync server.** Return a `SyncGrant` with `'read'`, `'suggest'`, or `'edit'` from `authorize` in `createSyncServer`, and use `onAdmit` for custom policy checks and `projectRead` to redact restricted content before it leaves the server.
+- **Enforce write rights and scoped views on the sync server.** Return a `SyncGrant` with `'read'`, `'suggest'`, or `'edit'` from `authorize` in `createSyncServer`. Configure `lens(grant, { room })` with `defineLens` (including sub-block `text.mask`) to let scoped `'edit'`, `'suggest'`, and `'read'` peers co-edit one canonical room without receiving hidden blocks, hidden commits, or masked text. Use `onAdmit` for custom policy checks and `projectRead` for read-only AST transforms when `lens` returns `null`.
 - **Keep `'suggest'` grants propose-only.** A peer or agent granted `'suggest'` can propose authored changes and cannot commit direct edits.
 - **Treat block locks as editing ergonomics.** [Block Lock](/docs/lock) prevents accidental edits, drags, and AI rewrites on locked clauses in the client, but does not enforce server-side per-user authorization.
 - **Authorize comment mutations in your API.** `CommentsPlugin` delegates durable creates, replies, edits, and resolutions to your `mutate` handler so your backend checks permissions before persisting rows.

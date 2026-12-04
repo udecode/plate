@@ -124,9 +124,13 @@ export const measureMessage = (text: string, maxBytes: number) => {
   return read === text.length && nestingFits(text) ? written : null;
 };
 
+/** Reserved synthetic writer ID used for non-origin entries on lens-projected streams. */
+export const SYNC_LENS_WRITER = 'server:lens';
+
 export type SyncEntry = Readonly<{
   change: DocumentChangeJson;
   seq: number;
+  txId?: string;
   version: number;
   writer: string;
 }>;
@@ -158,7 +162,9 @@ export type SyncSubmit = Readonly<{
   digest: string;
   exactHead?: true;
   expectedEpoch?: string;
+  projectionToken?: string;
   seq: number;
+  txId?: string;
   type: 'submit';
   writer: string;
 }>;
@@ -197,6 +203,7 @@ export type SyncSettled = 'accepted' | 'duplicate' | 'satisfied';
 /** Server acknowledgement settling or refusing a submitted sync batch. */
 export type SyncReceipt = Readonly<{
   seq: number;
+  txId?: string;
   type: 'receipt';
   version: number;
   writer: string;
@@ -217,6 +224,7 @@ export type SyncGrantMessage = Readonly<{
   delegatedActors?: readonly SyncDelegatedActor[];
   expiresAt?: number;
   projected?: true;
+  projectionToken?: string;
   type: 'grant';
 }>;
 
@@ -247,6 +255,7 @@ export type SyncServerMessage =
       expiresAt?: number;
       maxChangeBytes: number;
       projected?: true;
+      projectionToken?: string;
       schema: string;
       type: 'welcome';
       version: number;
@@ -276,13 +285,16 @@ export const digestOf = ({
   exactHead,
   expectedEpoch,
   seq,
+  txId,
   writer,
 }: Readonly<{
   actor?: string;
   change: DocumentChangeJson;
   exactHead?: true;
   expectedEpoch?: string;
+  projectionToken?: string;
   seq: number;
+  txId?: string;
   writer: string;
 }>) =>
   sha256(
@@ -293,6 +305,7 @@ export const digestOf = ({
       change,
       ...(exactHead === true ? { exactHead: true } : {}),
       ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
+      ...(txId === undefined ? {} : { txId }),
     })
   );
 

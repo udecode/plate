@@ -3142,7 +3142,7 @@ export const classifyDocumentChange = (
       records: getInternalDocumentChangeRecords(bound),
     }
   );
-  if (!classified.empty) {
+  if (!classified.empty || !bound.empty) {
     copyV4StepsMetadata(bound, classified);
   }
 

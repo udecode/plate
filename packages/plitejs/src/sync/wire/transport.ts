@@ -130,6 +130,7 @@ const isEntry = (value: unknown) =>
   isRecord(value) &&
   isChange(value.change) &&
   isCount(value.seq) &&
+  isOptionalWireToken(value.txId) &&
   isCount(value.version) &&
   typeof value.writer === 'string';
 
@@ -176,6 +177,12 @@ const isOptionalDelegatedActors = (value: unknown) =>
 
 const isOptionalProjected = (value: unknown) =>
   value === undefined || value === true;
+
+const WIRE_TOKEN_PATTERN = /^[\u0021-\u007E]{1,128}$/;
+
+const isOptionalWireToken = (value: unknown) =>
+  value === undefined ||
+  (typeof value === 'string' && WIRE_TOKEN_PATTERN.test(value));
 
 const RECEIPT_STATUSES = new Set([
   'accepted',
@@ -243,7 +250,8 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
           isOptionalDecide(message.decide) &&
           isOptionalDelegatedActors(message.delegatedActors) &&
           isOptionalExpiresAt(message.expiresAt) &&
-          isOptionalProjected(message.projected)
+          isOptionalProjected(message.projected) &&
+          isOptionalWireToken(message.projectionToken)
         );
       }
       case 'receipt': {
@@ -251,6 +259,7 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
           isCount(message.seq) &&
           isCount(message.version) &&
           typeof message.writer === 'string' &&
+          isOptionalWireToken(message.txId) &&
           typeof message.status === 'string' &&
           RECEIPT_STATUSES.has(message.status) &&
           (message.status === 'refused'
@@ -272,6 +281,7 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
           typeof message.epoch === 'string' &&
           isOptionalExpiresAt(message.expiresAt) &&
           isOptionalProjected(message.projected) &&
+          isOptionalWireToken(message.projectionToken) &&
           isCount(message.maxChangeBytes) &&
           message.maxChangeBytes > 0 &&
           typeof message.schema === 'string' &&

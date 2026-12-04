@@ -44,6 +44,10 @@ type CoreStateJson =
       epoch: string;
       grant: SyncGrant;
       kind: 'joined';
+      lensCursor?: Extract<
+        SyncConnectionSnapshot,
+        { kind: 'joined' }
+      >['lensCursor'];
       peer: string;
       refused: number;
       schema: string;
@@ -88,6 +92,9 @@ export const coreStateOf = (
         epoch: snapshot.epoch,
         grant: snapshot.grant,
         kind: 'joined',
+        ...(snapshot.lensCursor !== undefined
+          ? { lensCursor: snapshot.lensCursor }
+          : {}),
         peer: snapshot.peer,
         refused: snapshot.refused,
         schema: snapshot.schema,
@@ -135,6 +142,7 @@ const snapshotFromRow = (
     epoch: core.epoch,
     grant: core.grant,
     kind: 'joined',
+    ...(core.lensCursor !== undefined ? { lensCursor: core.lensCursor } : {}),
     peer: core.peer,
     presence,
     refused: core.refused,

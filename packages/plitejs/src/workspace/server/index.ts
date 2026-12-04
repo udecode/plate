@@ -6,10 +6,13 @@ import {
 import { cloneJson, jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
-import { liftProjectedDocumentChange } from '../../core/lens-change-lift';
+import {
+  liftLensChange,
+  projectDocumentChangeFromSnapshots,
+} from '../../core/lens-change-project';
 import { getViewLensSession } from '../../core/lens-host';
 import { getEditorSessionRecords } from '../../core/owner-store';
-import { EMPTY_RECORD_STORE } from '../../core/record-store';
+import { EditorReadOnlyError } from '../../core/refusal';
 import { runWithCohortObserverGuard } from '../../core/transaction-runner';
 import { createEditorView } from '../../editor-runtime-view';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
@@ -813,11 +816,16 @@ export const createWorkspaceSyncServer = <
           if (jsonEqual(openState.lastProjectedDoc, view.document)) {
             continue;
           }
-          const projectedDelta = documentChangeBetween(
+          const projectedDelta = projectDocumentChangeFromSnapshots(
+            doc.editor as unknown as Editor,
             openState.lastProjectedDoc,
-            view.document,
-            {}
+            view.document
           );
+
+          if (projectedDelta.empty) {
+            openState.lastProjectedDoc = view.document;
+            continue;
+          }
 
           openState.projectedVersion += 1;
           openState.lastProjectedDoc = view.document;
@@ -1356,35 +1364,18 @@ export const createWorkspaceSyncServer = <
         let canonicalChangeAtBase = submittedChange;
 
         if (lens !== null && !submittedChange.empty) {
-          const tempBaseEditor = options.createEditor({
-            docId,
-            initialValue: cloneJson(baseHistory.document),
-          });
-
           try {
-            const baseView = createEditorView(
-              tempBaseEditor as unknown as Editor,
-              { lens }
-            );
-            const session = getViewLensSession(baseView);
-
-            if (!session) {
-              cleanupPreparedCreates();
-              refuse('write-denied', 'Lens session unavailable.', docId);
-
-              return;
-            }
-            canonicalChangeAtBase = liftProjectedDocumentChange(
-              tempBaseEditor as unknown as Editor,
-              session,
-              baseHistory.document,
-              EMPTY_RECORD_STORE,
-              submittedChange
-            );
+            canonicalChangeAtBase = liftLensChange({
+              base: baseHistory.document,
+              change: submittedChange,
+              editor: doc.editor as unknown as Editor,
+              lens,
+            });
           } catch (error) {
             cleanupPreparedCreates();
             refuse(
-              error instanceof EditorLensError
+              error instanceof EditorLensError ||
+                error instanceof EditorReadOnlyError
                 ? 'write-denied'
                 : 'validation-failed',
               error instanceof Error
@@ -1394,12 +1385,6 @@ export const createWorkspaceSyncServer = <
             );
 
             return;
-          } finally {
-            try {
-              (tempBaseEditor as unknown as Editor).destroy();
-            } catch {
-              // Ignore teardown error.
-            }
           }
         }
 
@@ -1496,7 +1481,8 @@ export const createWorkspaceSyncServer = <
         } catch (error) {
           cleanupPreparedCreates();
           refuse(
-            error instanceof EditorLensError
+            error instanceof EditorLensError ||
+              error instanceof EditorReadOnlyError
               ? 'write-denied'
               : 'validation-failed',
             error instanceof Error
@@ -1673,10 +1659,10 @@ export const createWorkspaceSyncServer = <
                 expectedClientDoc !== null &&
                 jsonEqual(expectedClientDoc, actualViewDoc)
               ) {
-                const projDelta = documentChangeBetween(
+                const projDelta = projectDocumentChangeFromSnapshots(
+                  doc.editor as unknown as Editor,
                   openState.lastProjectedDoc,
-                  actualViewDoc,
-                  {}
+                  actualViewDoc
                 );
 
                 openState.lastProjectedDoc = actualViewDoc;
@@ -1690,10 +1676,10 @@ export const createWorkspaceSyncServer = <
               } else {
                 const intermediateDoc =
                   expectedClientDoc ?? openState.lastProjectedDoc;
-                const preDelta = documentChangeBetween(
+                const preDelta = projectDocumentChangeFromSnapshots(
+                  doc.editor as unknown as Editor,
                   openState.lastProjectedDoc,
-                  intermediateDoc,
-                  {}
+                  intermediateDoc
                 );
 
                 recordProjectedMapping(
@@ -1704,10 +1690,10 @@ export const createWorkspaceSyncServer = <
                   intermediateDoc
                 );
 
-                const corrDelta = documentChangeBetween(
+                const corrDelta = projectDocumentChangeFromSnapshots(
+                  doc.editor as unknown as Editor,
                   intermediateDoc,
-                  actualViewDoc,
-                  {}
+                  actualViewDoc
                 );
 
                 if (!corrDelta.empty) {
