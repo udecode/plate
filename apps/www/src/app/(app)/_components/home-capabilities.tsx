@@ -1,21 +1,34 @@
-import { ArrowRightIcon, CheckIcon, SparklesIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  Link2Icon,
+  ShieldCheckIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 type Locale = 'cn' | 'en';
 
 type CapabilityId =
   | 'ai'
+  | 'canvas'
   | 'collaboration'
   | 'export'
   | 'guardrails'
-  | 'ink'
-  | 'synced';
+  | 'tables';
 
 const COPY = {
   cn: {
+    bases: {
+      browseBlocks: '浏览区块',
+      description:
+        '复制即拥有的 shadcn UI，默认基于 ui-sdk，也支持 Base UI 与 Radix。',
+      openBuilder: '打开构建器',
+      title: '注册表与基座',
+    },
     demo: '在线演示',
     description: '六项生产级能力，可直接打开、查看并复制到你的代码库。',
     docs: '文档',
@@ -23,6 +36,13 @@ const COPY = {
     heading: '为真实的文档应用而构建',
   },
   en: {
+    bases: {
+      browseBlocks: 'Browse blocks',
+      description:
+        'Copy-owned shadcn UI on ui-sdk (default), Base UI, or Radix.',
+      openBuilder: 'Open builder',
+      title: 'Registry & bases',
+    },
     demo: 'Live demo',
     description:
       'Six production capabilities you can open, inspect, and copy directly into your codebase.',
@@ -33,41 +53,63 @@ const COPY = {
 } as const;
 
 const CAPABILITIES: ReadonlyArray<{
-  demo?: string;
+  demo: string;
   description: Record<Locale, string>;
-  docs: { label?: string; path: string };
+  docs: ReadonlyArray<{ label?: string; path: string }>;
   id: CapabilityId;
-  more?: { label: string; path: string };
   title: Record<Locale, string>;
 }> = [
   {
+    demo: '/blocks/agent-starter-demo',
+    description: {
+      cn: '流式 AI 编辑以可追踪建议落地，智能体还能在文档中嵌入 Live Blocks 与沙箱化 MCP Apps。',
+      en: 'Streaming AI edits land as tracked suggestions, and agents embed Live Blocks and sandboxed MCP Apps.',
+    },
+    docs: [
+      { path: '/docs/ai' },
+      { label: 'Live Blocks', path: '/docs/pro/slices/live-blocks' },
+    ],
+    id: 'ai',
+    title: {
+      cn: 'AI 智能体、Live Blocks 与 MCP Apps',
+      en: 'AI Agents, Live Blocks & MCP Apps',
+    },
+  },
+  {
+    demo: '/blocks/board-demo',
+    description: {
+      cn: '嵌入文档的无限白板，以及始终锚定文本的手写批注。',
+      en: 'An infinite whiteboard inside the document, plus pen markup that stays anchored to text.',
+    },
+    docs: [
+      { label: 'Board', path: '/docs/board' },
+      { label: 'Ink', path: '/docs/ink' },
+    ],
+    id: 'canvas',
+    title: { cn: 'Board 白板与 Ink 手写', en: 'Board & Ink Canvas' },
+  },
+  {
+    demo: '/blocks/database-portal-demo',
+    description: {
+      cn: '带类型列与状态标签的数据库表格，以及基于多根文档的双向同步区块。',
+      en: 'Typed database tables with status pills, plus two-way synced blocks backed by multi-root documents.',
+    },
+    docs: [{ path: '/docs/roots' }],
+    id: 'tables',
+    title: {
+      cn: '关系型表格与同步区块',
+      en: 'Relational Tables & Synced Blocks',
+    },
+  },
+  {
+    demo: '/blocks/collaboration-demo',
     description: {
       cn: '可自托管的原生同步、在线光标、离线重放与 Cloudflare DO 房间。',
       en: 'Self-hostable native sync, presence cursors, offline replay, and Cloudflare DO rooms.',
     },
-    docs: { path: '/docs/examples/collaboration-example' },
+    docs: [{ path: '/docs/examples/collaboration-example' }],
     id: 'collaboration',
     title: { cn: '实时协作', en: 'Real-time Collaboration' },
-  },
-  {
-    description: {
-      cn: '锚定在文本上的手写批注，以及嵌入文档的无限白板。',
-      en: 'Freehand pen markup anchored to text plus an inline infinite whiteboard inside your document.',
-    },
-    docs: { label: 'Board', path: '/docs/board' },
-    id: 'ink',
-    more: { label: 'Ink', path: '/docs/ink' },
-    title: { cn: 'Ink 与白板', en: 'Ink & Whiteboard' },
-  },
-  {
-    demo: '/blocks/synced-block-demo',
-    description: {
-      cn: '双向同步的区块、投票表格与状态追踪，基于多根文档。',
-      en: 'Two-way synced portals, voting tables, and status trackers backed by multi-root documents.',
-    },
-    docs: { path: '/docs/roots' },
-    id: 'synced',
-    title: { cn: '同步区块', en: 'Synced Blocks' },
   },
   {
     demo: '/blocks/guardrails-demo',
@@ -75,34 +117,27 @@ const CAPABILITIES: ReadonlyArray<{
       cn: '抗规避的违规用语检查、带校验和的 DLP 检测器与一键内联修复。',
       en: 'Evasion-resistant banned-claim linting, checksummed DLP detectors, and one-click inline fixes.',
     },
-    docs: { path: '/docs/lint' },
+    docs: [{ path: '/docs/lint' }],
     id: 'guardrails',
     title: { cn: '合规护栏', en: 'Compliance Guardrails' },
   },
   {
     demo: '/blocks/emailpress-demo',
     description: {
-      cn: '一次编写，输出 Outlook/Gmail 表格 HTML、DOCX、Markdown 与可验证的合规 PDF。',
-      en: 'Single-source authoring to Outlook/Gmail table HTML, DOCX, Markdown, and attested compliance PDFs.',
+      cn: '一次编写，输出 Outlook/Gmail 邮件 HTML、DOCX、Markdown 与可验证的合规 PDF。',
+      en: 'Single-source authoring to Outlook/Gmail email HTML, DOCX, Markdown, and attested compliance PDFs.',
     },
-    docs: { path: '/docs/examples/export' },
+    docs: [{ path: '/docs/examples/export' }],
     id: 'export',
-    title: { cn: 'EmailPress 与导出', en: 'EmailPress & Export' },
-  },
-  {
-    description: {
-      cn: '流式内联编辑、可追踪的 AI 建议、BYOK 模型，以及面向编码智能体的 WebMCP 钩子。',
-      en: 'Streaming inline edits, tracked AI suggestions, BYOK models, and WebMCP hooks for coding agents.',
+    title: {
+      cn: 'EmailPress 与多格式导出',
+      en: 'EmailPress & Multi-Format Export',
     },
-    docs: { path: '/docs/ai' },
-    id: 'ai',
-    title: { cn: 'AI 协同写作与智能体', en: 'AI Co-Authoring & Agents' },
   },
 ];
 
 export function HomeCapabilities({ locale }: { locale: Locale }) {
   const copy = COPY[locale];
-  const prefix = locale === 'cn' ? '/cn' : '';
 
   return (
     <section
@@ -131,7 +166,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
             >
               <div
                 aria-hidden
-                className="relative h-36 overflow-hidden border-b bg-muted/50"
+                className="relative h-40 overflow-hidden border-b bg-muted/60 dark:bg-muted/30"
               >
                 <Specimen id={item.id} />
               </div>
@@ -143,30 +178,58 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
                   {item.description[locale]}
                 </p>
                 <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm">
-                  <CardLink
-                    href={`${prefix}${item.docs.path}`}
-                    label={item.docs.label ?? copy.docs}
-                  />
-                  {item.more && (
+                  {item.docs.map((doc) => (
                     <CardLink
-                      href={`${prefix}${item.more.path}`}
-                      label={item.more.label}
+                      key={doc.path}
+                      href={hrefWithLocale(doc.path, locale)}
+                      label={doc.label ?? copy.docs}
                     />
-                  )}
-                  {item.demo && (
-                    <Link
-                      className="ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      href={{ pathname: item.demo }}
-                      prefetch={false}
-                    >
-                      <span className="size-1.5 rounded-full bg-emerald-500" />
-                      {copy.demo}
-                    </Link>
-                  )}
+                  ))}
+                  <Link
+                    className="ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    href={hrefWithLocale(item.demo, locale)}
+                    prefetch={false}
+                  >
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {copy.demo}
+                  </Link>
                 </div>
               </div>
             </article>
           ))}
+        </div>
+
+        <div
+          className="mt-4 flex flex-col gap-3 rounded-xl border bg-card px-5 py-4 text-xs text-muted-foreground md:flex-row md:items-center md:justify-between"
+          data-slot="home-capabilities-bases"
+        >
+          <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
+            <p className="text-pretty">
+              <span className="font-medium text-foreground">
+                {copy.bases.title}
+              </span>{' '}
+              · {copy.bases.description}
+            </p>
+            <code className="w-fit max-w-full truncate rounded-md border bg-muted/60 px-2 py-1 font-mono text-foreground">
+              npx shadcn@latest add @plate/editor-kit
+            </code>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 font-medium">
+            <Link
+              className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
+              href={hrefWithLocale('/create', locale)}
+            >
+              {copy.bases.openBuilder}
+              <ArrowRightIcon className="size-3" />
+            </Link>
+            <Link
+              className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
+              href={hrefWithLocale('/blocks', locale)}
+            >
+              {copy.bases.browseBlocks}
+              <ArrowRightIcon className="size-3" />
+            </Link>
+          </div>
         </div>
       </div>
     </section>
@@ -187,11 +250,11 @@ function CardLink({ href, label }: { href: string; label: string }) {
 
 function Bar({ className }: { className?: string }) {
   return (
-    <div className={cn('h-1.5 rounded-full bg-foreground/10', className)} />
+    <div className={cn('h-1.5 rounded-full bg-foreground/15', className)} />
   );
 }
 
-function Paper({
+function Sheet({
   children,
   className,
 }: {
@@ -210,14 +273,164 @@ function Paper({
   );
 }
 
+const TABLE_ROWS = [
+  {
+    owner: 'bg-sky-500',
+    status: 'Done',
+    task: 'Pricing page',
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  {
+    owner: 'bg-violet-500',
+    status: 'Review',
+    task: 'Launch email',
+    tone: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  },
+  {
+    owner: 'bg-foreground/40',
+    status: 'Todo',
+    task: 'Changelog',
+    tone: 'bg-muted text-muted-foreground',
+  },
+];
+
 function Specimen({ id }: { id: CapabilityId }) {
   switch (id) {
+    case 'ai': {
+      return (
+        <Sheet className="inset-x-5 top-5 bottom-0 flex flex-col gap-3 rounded-b-none border-b-0 *:shrink-0">
+          <p className="truncate text-xs">
+            Ship on{' '}
+            <span className="text-muted-foreground line-through decoration-red-500/70">
+              Friday
+            </span>{' '}
+            <span className="rounded-sm bg-emerald-500/15 px-0.5 text-emerald-700 dark:text-emerald-300">
+              Thursday
+            </span>{' '}
+            with live metrics
+            <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1.5 rounded-md border bg-card p-2">
+              <div className="flex items-center gap-1 text-xs font-medium">
+                <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                Live block
+              </div>
+              <div className="flex h-6 items-end gap-0.5">
+                {['h-2', 'h-3.5', 'h-2.5', 'h-5', 'h-6'].map((height) => (
+                  <span
+                    key={height}
+                    className={cn('flex-1 rounded-sm bg-foreground/70', height)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5 rounded-md border bg-card p-2">
+              <div className="flex items-center gap-1 text-xs font-medium">
+                <ShieldCheckIcon className="size-3 text-sky-600 dark:text-sky-400" />
+                MCP App
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <Bar className="flex-1" />
+                <span className="rounded bg-foreground px-1.5 py-px text-xs font-medium text-background">
+                  Approve
+                </span>
+              </div>
+            </div>
+          </div>
+        </Sheet>
+      );
+    }
+    case 'canvas': {
+      return (
+        <>
+          <Sheet className="top-5 bottom-0 left-5 w-[46%] rounded-b-none border-b-0">
+            <div className="flex flex-col gap-2.5">
+              <Bar className="w-full" />
+              <Bar className="w-4/5" />
+              <Bar className="w-11/12" />
+              <Bar className="w-3/5" />
+            </div>
+            <svg
+              className="absolute inset-0 size-full text-sky-600 dark:text-sky-400"
+              fill="none"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              <path
+                d="M10 30 C 30 22, 55 36, 88 26"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d="M70 52 C 84 44, 94 58, 82 66 C 70 74, 62 60, 74 54"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          </Sheet>
+          <div
+            className="absolute top-5 right-5 bottom-0 w-[40%] rounded-t-md border border-b-0 bg-background"
+            style={{
+              backgroundImage:
+                'radial-gradient(var(--border) 1px, transparent 1px)',
+              backgroundSize: '10px 10px',
+            }}
+          >
+            <span className="absolute top-4 left-3 h-8 w-11 rounded-sm border border-amber-500/40 bg-amber-200 shadow-xs dark:bg-amber-400/40" />
+            <span className="absolute top-12 right-3 h-7 w-9 rounded-full border-2 border-foreground/50" />
+            <span className="absolute top-[34px] left-[58px] h-px w-6 rotate-12 bg-foreground/60" />
+          </div>
+        </>
+      );
+    }
+    case 'tables': {
+      return (
+        <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0 p-0">
+          <div className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs">
+            <span className="font-medium">Launch tracker</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-sky-700 dark:text-sky-300">
+              <Link2Icon className="size-3" />
+              Synced · 2 docs
+            </span>
+          </div>
+          <div className="text-xs">
+            <div className="grid grid-cols-[1fr_4rem_1.25rem] gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
+              <span>Task</span>
+              <span>Status</span>
+              <span />
+            </div>
+            {TABLE_ROWS.map((row) => (
+              <div
+                key={row.task}
+                className="grid grid-cols-[1fr_4rem_1.25rem] items-center gap-2 border-b px-2.5 py-1 last:border-b-0"
+              >
+                <span className="truncate">{row.task}</span>
+                <span
+                  className={cn(
+                    'w-fit rounded-full px-1.5 font-medium',
+                    row.tone
+                  )}
+                >
+                  {row.status}
+                </span>
+                <span className={cn('size-4 rounded-full', row.owner)} />
+              </div>
+            ))}
+          </div>
+        </Sheet>
+      );
+    }
     case 'collaboration': {
       return (
-        <Paper className="inset-x-6 top-5 bottom-0 rounded-b-none border-b-0">
+        <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0">
           <div className="mb-5 flex items-center justify-between">
             <div className="flex -space-x-1.5">
-              {['bg-sky-500/70', 'bg-violet-500/70', 'bg-foreground/30'].map(
+              {['bg-sky-500', 'bg-violet-500', 'bg-foreground/40'].map(
                 (tone) => (
                   <span
                     key={tone}
@@ -246,98 +459,12 @@ function Specimen({ id }: { id: CapabilityId }) {
             </div>
             <Bar className="w-4/5" />
           </div>
-        </Paper>
-      );
-    }
-    case 'ink': {
-      return (
-        <>
-          <Paper className="top-5 bottom-0 left-6 w-[46%] rounded-b-none border-b-0">
-            <div className="flex flex-col gap-2.5">
-              <Bar className="w-full" />
-              <Bar className="w-4/5" />
-              <Bar className="w-11/12" />
-            </div>
-            <svg
-              className="absolute inset-0 size-full text-foreground/70"
-              fill="none"
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-            >
-              <path
-                d="M10 30 C 30 22, 55 36, 88 26"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="2"
-                vectorEffect="non-scaling-stroke"
-              />
-              <path
-                d="M70 48 C 84 40, 94 54, 82 62 C 70 70, 62 56, 74 50"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
-          </Paper>
-          <div
-            className="absolute top-5 right-6 bottom-0 w-[38%] rounded-t-md border border-b-0 bg-background"
-            style={{
-              backgroundImage:
-                'radial-gradient(var(--border) 1px, transparent 1px)',
-              backgroundSize: '10px 10px',
-            }}
-          >
-            <span className="absolute top-4 left-3 h-7 w-10 rounded-sm border bg-amber-200/70 dark:bg-amber-400/25" />
-            <span className="absolute top-10 right-3 h-6 w-8 rounded-full border-2 border-foreground/40" />
-            <span className="absolute top-[30px] left-[52px] h-px w-6 rotate-12 bg-foreground/40" />
-          </div>
-        </>
-      );
-    }
-    case 'synced': {
-      return (
-        <>
-          {['left-6', 'right-6'].map((side) => (
-            <Paper
-              key={side}
-              className={cn(
-                'top-5 bottom-0 w-[40%] rounded-b-none border-b-0',
-                side
-              )}
-            >
-              <Bar className="mb-2.5 w-2/3 bg-foreground/20" />
-              <div className="rounded border border-dashed border-foreground/25 p-1.5">
-                <div className="mb-1.5 flex items-center gap-1 text-xs text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-sky-500" />
-                  Status
-                </div>
-                <div className="flex gap-1">
-                  <span className="h-3 flex-1 rounded-sm bg-emerald-500/20" />
-                  <span className="h-3 flex-1 rounded-sm bg-foreground/10" />
-                </div>
-              </div>
-            </Paper>
-          ))}
-          <svg
-            className="absolute top-1/2 left-1/2 h-4 w-12 -translate-x-1/2 text-muted-foreground"
-            fill="none"
-            viewBox="0 0 48 16"
-          >
-            <path
-              d="M2 8 H46 M40 3 L46 8 L40 13 M8 3 L2 8 L8 13"
-              stroke="currentColor"
-              strokeDasharray="3 3"
-              strokeLinecap="round"
-              strokeWidth="1.5"
-            />
-          </svg>
-        </>
+        </Sheet>
       );
     }
     case 'guardrails': {
       return (
-        <Paper className="inset-x-6 top-5 bottom-0 rounded-b-none border-b-0">
+        <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0">
           <p className="text-xs leading-relaxed text-muted-foreground">
             Our fund offers{' '}
             <span className="text-foreground underline decoration-red-500 decoration-wavy underline-offset-2">
@@ -358,15 +485,15 @@ function Specimen({ id }: { id: CapabilityId }) {
               </span>
             </div>
           </div>
-        </Paper>
+        </Sheet>
       );
     }
-    case 'export': {
+    default: {
       return (
-        <div className="absolute inset-0 flex items-center gap-3 px-6">
+        <div className="absolute inset-0 flex items-center gap-3 px-5">
           <div className="h-24 w-20 shrink-0 rounded-md border bg-background p-2.5 shadow-xs">
             <div className="flex flex-col gap-1.5">
-              <Bar className="w-2/3 bg-foreground/20" />
+              <Bar className="w-2/3 bg-foreground/30" />
               <Bar className="w-full" />
               <Bar className="w-4/5" />
               <Bar className="w-full" />
@@ -374,7 +501,7 @@ function Specimen({ id }: { id: CapabilityId }) {
           </div>
           <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
           <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5">
-            {['HTML', 'DOCX', 'MD', 'PDF'].map((format) => (
+            {['Email', 'DOCX', 'MD', 'PDF'].map((format) => (
               <span
                 key={format}
                 className="flex items-center justify-between gap-1 rounded-md border bg-background px-2 py-1.5 font-mono text-xs shadow-xs"
@@ -385,31 +512,6 @@ function Specimen({ id }: { id: CapabilityId }) {
             ))}
           </div>
         </div>
-      );
-    }
-    default: {
-      return (
-        <Paper className="inset-x-6 top-5 bottom-0 rounded-b-none border-b-0">
-          <div className="flex flex-col gap-2">
-            <Bar className="w-11/12" />
-            <p className="text-xs leading-relaxed">
-              <span className="text-muted-foreground line-through decoration-red-500/70">
-                manual DOM edits
-              </span>{' '}
-              <span className="rounded-sm bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                typed schema transactions
-              </span>
-              <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
-            </p>
-          </div>
-          <div className="absolute inset-x-3 bottom-3 flex items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-xs text-muted-foreground shadow-xs">
-            <SparklesIcon className="size-3 text-foreground" />
-            <span className="flex-1 truncate">AI suggestion</span>
-            <span className="rounded bg-foreground px-1.5 py-px text-background">
-              Accept
-            </span>
-          </div>
-        </Paper>
       );
     }
   }

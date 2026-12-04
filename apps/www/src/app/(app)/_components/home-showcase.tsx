@@ -2,7 +2,6 @@
 
 import { ArrowRightIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -10,7 +9,9 @@ import { PlaygroundPreview } from '@/components/playground-preview';
 import { Button } from '@/components/ui/button';
 import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
+import { HomeShowcaseMobile } from './home-showcase-mobile';
 import { HomeTemplatesPreview } from './home-templates-preview';
 
 type ShowcaseTab = 'overview' | 'playground' | 'templates';
@@ -119,7 +120,7 @@ export function HomeShowcase({
 
           <Link
             className="hidden items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-            href="/create"
+            href={hrefWithLocale('/create', locale)}
           >
             {copy.customizeInCreate}
             <ArrowRightIcon className="size-3.5" />
@@ -132,23 +133,13 @@ export function HomeShowcase({
           className="theme-neutral relative container-wrapper flex-1 overflow-hidden bg-muted p-0 dark:bg-background"
           data-home-preview
         >
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-0 h-96 bg-linear-to-b from-background via-muted to-transparent dark:hidden" />
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 z-0 h-96 bg-linear-to-b from-background via-muted to-transparent dark:hidden"
+          />
 
-          <section className="relative z-10 -mx-4 w-[140vw] overflow-hidden pt-4 md:hidden">
-            <Image
-              alt="Plate editor component overview"
-              className="block h-auto w-full dark:hidden"
-              height={2600}
-              src="/images/home-sink-light.png"
-              width={2912}
-            />
-            <Image
-              alt="Plate editor component overview"
-              className="hidden h-auto w-full dark:block"
-              height={2600}
-              src="/images/home-sink-dark.png"
-              width={2912}
-            />
+          <section className="relative z-10 px-4 pt-4 pb-40 md:hidden">
+            <HomeShowcaseMobile locale={locale} />
           </section>
 
           <section className="relative z-10 hidden p-6 pb-24 md:block lg:p-8 lg:pb-28">
@@ -168,7 +159,7 @@ export function HomeShowcase({
               className="pointer-events-auto rounded-full shadow-md"
               size="sm"
             >
-              <Link href="/create">
+              <Link href={hrefWithLocale('/create', locale)}>
                 {copy.customizeYourEditor}
                 <ArrowRightIcon className="size-3.5" />
               </Link>

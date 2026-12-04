@@ -2,12 +2,17 @@
 
 import {
   ArrowRightIcon,
+  ArrowUpIcon,
   CheckIcon,
   ChevronRightIcon,
   FileTextIcon,
   GripVerticalIcon,
+  LayoutGridIcon,
   MessageSquareIcon,
+  PenLineIcon,
+  ShieldCheckIcon,
   SparklesIcon,
+  TableIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -19,6 +24,26 @@ import { toLinkHref } from '@/lib/withLocale';
 
 const COPY = {
   cn: {
+    agent: {
+      actions: [
+        { href: '/cn/pricing', label: '加入 Pro 抢先体验' },
+        { href: '/blocks/agent-starter-demo', label: '在线演示' },
+      ],
+      features: [
+        'PromptEditor 富文本输入',
+        '实时文档、白板、手写与表格产物',
+        'Live Blocks 实时区块',
+        '沙箱化 MCP Apps',
+      ],
+      status: '抢先体验',
+      subtitle:
+        '基于 Next.js 16 与 AI SDK 的智能体工作区，含 PromptEditor、实时产物、Live Blocks 与沙箱化 MCP Apps',
+      views: [
+        { id: 'artifacts', label: '产物' },
+        { id: 'live', label: 'Live Blocks' },
+        { id: 'mcp', label: 'MCP Apps' },
+      ],
+    },
     paper: {
       actions: [
         { href: '/cn/pricing', label: '加入 Pro 抢先体验' },
@@ -31,7 +56,8 @@ const COPY = {
         '多作者修订建议与评论',
         'DOCX 往返与合规 PDF',
       ],
-      subtitle: '原生 DOM 分页、修订审阅与合规导出的分页文档编辑器',
+      subtitle:
+        '原生 DOM 分页的文档编辑器，支持多作者修订建议与 DOCX/合规 PDF 导出',
       views: [
         { id: 'paginated', label: '分页' },
         { id: 'suggestions', label: '修订' },
@@ -46,12 +72,12 @@ const COPY = {
       status: '现已可用',
       features: [
         '嵌套页面与侧边栏树',
-        '实时多人在线状态',
-        '斜杠命令与拖拽手柄',
+        '关系型数据库视图',
+        'AI 草稿与斜杠命令',
         'Cloudflare DO + D1 部署技能',
       ],
       subtitle:
-        '基于 Plate beta 的 Notion 风格 AI 工作区，Cloudflare SSR 与 Durable Object 实时同步',
+        'Notion 风格的 AI 工作区，支持嵌套页面、关系型数据库与自托管 Cloudflare DO 同步',
       views: [
         { id: 'workspace', label: '工作区' },
         { id: 'ai', label: 'AI 草稿' },
@@ -60,6 +86,26 @@ const COPY = {
     },
   },
   en: {
+    agent: {
+      actions: [
+        { href: '/pricing', label: 'Join Pro early access' },
+        { href: '/blocks/agent-starter-demo', label: 'Live demo' },
+      ],
+      features: [
+        'Rich PromptEditor input',
+        'Live Doc, Board, Ink & Table artifacts',
+        'Live Blocks',
+        'Sandboxed MCP Apps',
+      ],
+      status: 'Early access',
+      subtitle:
+        'Next.js 16 + AI SDK agent workspace with PromptEditor, live artifacts, Live Blocks, and sandboxed MCP Apps',
+      views: [
+        { id: 'artifacts', label: 'Artifacts' },
+        { id: 'live', label: 'Live Blocks' },
+        { id: 'mcp', label: 'MCP Apps' },
+      ],
+    },
     paper: {
       actions: [
         { href: '/pricing', label: 'Join Pro early access' },
@@ -73,7 +119,7 @@ const COPY = {
         'DOCX round-trip & compliance PDF',
       ],
       subtitle:
-        'Paginated document editor with native DOM pages, tracked review, and compliance export',
+        'Paginated document editor with native DOM pages, multi-author suggestions, and DOCX/compliance PDF export',
       views: [
         { id: 'paginated', label: 'Paginated' },
         { id: 'suggestions', label: 'Suggestions' },
@@ -88,12 +134,12 @@ const COPY = {
       status: 'Available now',
       features: [
         'Nested pages & sidebar tree',
-        'Live multiplayer presence',
-        'Slash commands & drag handles',
+        'Relational database views',
+        'AI drafts & slash commands',
         'Cloudflare DO + D1 deploy skill',
       ],
       subtitle:
-        'Notion-style AI workspace on Plate beta + Cloudflare SSR & Durable Object real-time sync',
+        'Notion-style AI workspace with nested pages, relational databases, and self-hosted Cloudflare DO sync',
       views: [
         { id: 'workspace', label: 'Workspace' },
         { id: 'ai', label: 'AI Draft' },
@@ -107,55 +153,87 @@ const ABSOLUTE_HREF_REGEX = /^https?:\/\//;
 
 type PotionView = 'ai' | 'database' | 'workspace';
 type PaperView = 'export' | 'paginated' | 'suggestions';
+type AgentView = 'artifacts' | 'live' | 'mcp';
+type TemplateId = 'agent' | 'paper' | 'potion';
+type TemplateActions = ReadonlyArray<{ href: string; label: string }>;
+
+const ALL_TEMPLATES: readonly TemplateId[] = ['potion', 'paper', 'agent'];
 
 export function HomeTemplatesPreview({
   actions,
   locale,
+  templates = ALL_TEMPLATES,
 }: {
   locale: 'cn' | 'en';
-  actions?: Record<
-    'paper' | 'potion',
-    ReadonlyArray<{ href: string; label: string }>
-  >;
+  actions?: Partial<Record<TemplateId, TemplateActions>>;
+  templates?: readonly TemplateId[];
 }) {
   const copy = COPY[locale];
   const [potionView, setPotionView] = React.useState<PotionView>('workspace');
   const [paperView, setPaperView] = React.useState<PaperView>('paginated');
+  const [agentView, setAgentView] = React.useState<AgentView>('artifacts');
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
-      <TemplateCard
-        actions={actions?.potion ?? copy.potion.actions}
-        canvas={<PotionCanvas view={potionView} />}
-        features={copy.potion.features}
-        name="Potion"
-        status={copy.potion.status}
-        subtitle={copy.potion.subtitle}
-        switcher={
-          <PillSwitch
-            options={copy.potion.views}
-            value={potionView}
-            onChange={setPotionView}
-          />
-        }
-        windowTitle="potion / Product roadmap"
-      />
-      <TemplateCard
-        actions={actions?.paper ?? copy.paper.actions}
-        canvas={<PaperCanvas view={paperView} />}
-        features={copy.paper.features}
-        name="Paper"
-        status={copy.paper.status}
-        subtitle={copy.paper.subtitle}
-        switcher={
-          <PillSwitch
-            options={copy.paper.views}
-            value={paperView}
-            onChange={setPaperView}
-          />
-        }
-        windowTitle="paper / Master services agreement.docx"
-      />
+    <div
+      className={cn(
+        'grid gap-4 lg:gap-6',
+        templates.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
+      )}
+    >
+      {templates.includes('potion') && (
+        <TemplateCard
+          actions={actions?.potion ?? copy.potion.actions}
+          canvas={<PotionCanvas view={potionView} />}
+          features={copy.potion.features}
+          name="Potion"
+          status={copy.potion.status}
+          subtitle={copy.potion.subtitle}
+          switcher={
+            <PillSwitch
+              options={copy.potion.views}
+              value={potionView}
+              onChange={setPotionView}
+            />
+          }
+          windowTitle="potion / Product roadmap"
+        />
+      )}
+      {templates.includes('paper') && (
+        <TemplateCard
+          actions={actions?.paper ?? copy.paper.actions}
+          canvas={<PaperCanvas view={paperView} />}
+          features={copy.paper.features}
+          name="Paper"
+          status={copy.paper.status}
+          subtitle={copy.paper.subtitle}
+          switcher={
+            <PillSwitch
+              options={copy.paper.views}
+              value={paperView}
+              onChange={setPaperView}
+            />
+          }
+          windowTitle="paper / Master services agreement.docx"
+        />
+      )}
+      {templates.includes('agent') && (
+        <TemplateCard
+          actions={actions?.agent ?? copy.agent.actions}
+          canvas={<AgentCanvas view={agentView} />}
+          features={copy.agent.features}
+          name="Plate Agent"
+          status={copy.agent.status}
+          subtitle={copy.agent.subtitle}
+          switcher={
+            <PillSwitch
+              options={copy.agent.views}
+              value={agentView}
+              onChange={setAgentView}
+            />
+          }
+          windowTitle="agent / Launch plan"
+        />
+      )}
     </div>
   );
 }
@@ -195,10 +273,11 @@ function TemplateCard({
             <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
               {windowTitle}
             </span>
-            <div className="hidden sm:block">{switcher}</div>
           </div>
-          <div className="border-b px-3 py-2 sm:hidden">{switcher}</div>
-          <div className="relative h-72 overflow-hidden">{canvas}</div>
+          <div className="flex border-b px-3 py-2">{switcher}</div>
+          <div className="@container relative h-72 overflow-hidden">
+            {canvas}
+          </div>
         </div>
       </div>
 
@@ -214,7 +293,7 @@ function TemplateCard({
           </p>
         </div>
 
-        <ul className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+        <ul className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
           {features.map((feature) => (
             <li key={feature} className="flex items-start gap-2">
               <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
@@ -300,7 +379,7 @@ function Line({ className }: { className?: string }) {
 function PotionCanvas({ view }: { view: PotionView }) {
   return (
     <div className="flex h-full">
-      <aside className="hidden w-36 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-2 text-xs sm:flex">
+      <aside className="hidden w-36 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-2 text-xs @lg:flex">
         <div className="mb-1.5 flex items-center gap-1.5 px-1.5 font-medium">
           <span className="size-4 rounded bg-foreground" />
           Acme
@@ -330,7 +409,7 @@ function PotionCanvas({ view }: { view: PotionView }) {
 
       <div
         key={view}
-        className="relative min-w-0 flex-1 animate-in p-4 fade-in-0 sm:p-5"
+        className="relative min-w-0 flex-1 animate-in p-4 fade-in-0 @lg:p-5"
       >
         {view === 'workspace' && <PotionWorkspace />}
         {view === 'ai' && <PotionAiDraft />}
@@ -410,7 +489,7 @@ function PotionAiDraft() {
           <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
         </p>
       </div>
-      <div className="absolute inset-x-4 bottom-4 rounded-lg border bg-background p-2 shadow-sm sm:inset-x-5">
+      <div className="absolute inset-x-4 bottom-4 rounded-lg border bg-background p-2 shadow-sm @lg:inset-x-5">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <SparklesIcon className="size-3.5 text-foreground" />
           <span className="flex-1 truncate">
@@ -551,8 +630,8 @@ function PaperPaginated() {
 
 function PaperSuggestions() {
   return (
-    <div className="flex flex-col gap-3 px-4 pt-3 sm:flex-row">
-      <Sheet className="sm:flex-1">
+    <div className="flex flex-col gap-3 px-4 pt-3 @sm:flex-row">
+      <Sheet className="@sm:flex-1">
         <div className="mb-2 text-xs font-semibold tracking-tight">
           4. Limitation of liability
         </div>
@@ -571,7 +650,7 @@ function PaperSuggestions() {
           <Line className="w-3/4" />
         </div>
       </Sheet>
-      <div className="mx-auto flex w-full max-w-64 shrink-0 flex-col gap-2 sm:mx-0 sm:w-40">
+      <div className="mx-auto flex w-full max-w-64 shrink-0 flex-col gap-2 @sm:mx-0 @sm:w-36">
         <div className="rounded-md border bg-background p-2 text-xs shadow-xs">
           <div className="mb-1 flex items-center gap-1.5 font-medium">
             <span className="size-4 rounded-full bg-violet-500/70" />
@@ -587,7 +666,7 @@ function PaperSuggestions() {
             <span className="rounded border px-1.5 py-px">Reject</span>
           </div>
         </div>
-        <div className="hidden items-start gap-1.5 rounded-md border bg-background p-2 text-xs text-muted-foreground shadow-xs sm:flex">
+        <div className="hidden items-start gap-1.5 rounded-md border bg-background p-2 text-xs text-muted-foreground shadow-xs @sm:flex">
           <MessageSquareIcon className="mt-px size-3 shrink-0" />
           Finance signs off on the cap.
         </div>
@@ -605,7 +684,7 @@ const EXPORT_FORMATS = [
 function PaperExport() {
   return (
     <div className="flex gap-3 px-4 pt-3">
-      <Sheet className="mx-0 hidden w-40 shrink-0 sm:block">
+      <Sheet className="mx-0 hidden w-36 shrink-0 @sm:block">
         <div className="flex flex-col gap-1.5">
           <Line className="w-2/3 bg-foreground/20" />
           <Line className="w-full" />
@@ -631,6 +710,217 @@ function PaperExport() {
             <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function AgentCanvas({ view }: { view: AgentView }) {
+  return (
+    <div className="flex h-full flex-col bg-muted/40">
+      <div
+        key={view}
+        className="relative min-h-0 flex-1 animate-in overflow-hidden p-3 fade-in-0 @lg:p-4"
+      >
+        {view === 'artifacts' && <AgentArtifacts />}
+        {view === 'live' && <AgentLiveBlocks />}
+        {view === 'mcp' && <AgentMcpApps />}
+      </div>
+      <div className="shrink-0 border-t bg-background px-3 py-2">
+        <div className="flex items-center gap-2 rounded-lg border bg-background px-2 py-1.5 text-xs shadow-xs">
+          <span className="shrink-0 rounded bg-sky-500/10 px-1 font-medium text-sky-700 dark:text-sky-300">
+            @Launch plan
+          </span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            Add a timeline board
+          </span>
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
+            <ArrowUpIcon className="size-3" />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgentArtifacts() {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="ml-auto max-w-[80%] rounded-lg bg-muted px-2.5 py-1.5 text-xs">
+        Plan the launch with a doc, board, and tracker
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <SparklesIcon className="size-3.5 text-foreground" />
+        Created 4 live artifacts
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <ArtifactTile icon={<FileTextIcon />} label="Doc">
+          <div className="flex flex-col gap-1">
+            <Line className="w-full" />
+            <Line className="w-4/5" />
+            <Line className="w-11/12" />
+          </div>
+        </ArtifactTile>
+        <ArtifactTile icon={<LayoutGridIcon />} label="Board">
+          <div className="relative h-full">
+            <span className="absolute top-0 left-0 h-4 w-6 rounded-sm border border-amber-500/40 bg-amber-200 dark:bg-amber-400/40" />
+            <span className="absolute top-1 left-9 h-4 w-6 rounded-sm border border-sky-500/40 bg-sky-200 dark:bg-sky-400/40" />
+            <span className="absolute top-3 left-6 h-px w-3 bg-foreground/50" />
+          </div>
+        </ArtifactTile>
+        <ArtifactTile icon={<PenLineIcon />} label="Ink">
+          <svg
+            className="h-full w-full text-sky-600 dark:text-sky-400"
+            fill="none"
+            preserveAspectRatio="none"
+            viewBox="0 0 80 20"
+          >
+            <path
+              d="M2 14 C 14 4, 22 18, 36 10 S 60 4, 78 12"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        </ArtifactTile>
+        <ArtifactTile icon={<TableIcon />} label="Table">
+          <div className="grid grid-cols-3 gap-0.5">
+            {['a', 'b', 'c', 'd', 'e', 'f'].map((cell) => (
+              <span
+                key={cell}
+                className={cn(
+                  'h-1.5 rounded-sm',
+                  cell === 'c' || cell === 'f'
+                    ? 'bg-emerald-500/50'
+                    : 'bg-foreground/15'
+                )}
+              />
+            ))}
+          </div>
+        </ArtifactTile>
+      </div>
+    </div>
+  );
+}
+
+function ArtifactTile({
+  children,
+  icon,
+  label,
+}: {
+  children: React.ReactNode;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border bg-background p-2 shadow-xs">
+      <div className="flex items-center gap-1.5 text-xs font-medium [&_svg]:size-3 [&_svg]:text-muted-foreground">
+        {icon}
+        {label}
+        <span className="ml-auto size-1.5 rounded-full bg-emerald-500" />
+      </div>
+      <div className="h-5">{children}</div>
+    </div>
+  );
+}
+
+const LIVE_BARS = ['h-3', 'h-5', 'h-4', 'h-7', 'h-6', 'h-9', 'h-11'];
+
+function AgentLiveBlocks() {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border bg-background p-3 shadow-xs">
+      <div className="text-sm font-semibold tracking-tight">
+        Q4 launch review
+      </div>
+      <Line className="w-11/12" />
+      <div className="mt-1 rounded-md border bg-card p-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+            Signups · live
+          </span>
+          <span className="text-muted-foreground">Updated 2s ago</span>
+        </div>
+        <div className="mt-2 flex h-11 items-end gap-1">
+          {LIVE_BARS.map((height, index) => (
+            <span
+              key={height}
+              className={cn(
+                'flex-1 rounded-sm',
+                height,
+                index === LIVE_BARS.length - 1
+                  ? 'bg-emerald-500'
+                  : 'bg-foreground/20'
+              )}
+            />
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-1.5 border-t pt-2 text-xs text-muted-foreground">
+          <ShieldCheckIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+          <span className="truncate">Sandboxed · read-only grant</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const MCP_CHECKS = [
+  { done: true, label: 'Changelog drafted' },
+  { done: true, label: 'Docs links verified' },
+  { done: false, label: 'Legal sign-off' },
+];
+
+function AgentMcpApps() {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <SparklesIcon className="size-3.5 text-foreground" />
+        The release checklist needs your approval
+      </div>
+      <div className="overflow-hidden rounded-md border bg-background shadow-xs">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-2.5 py-1.5 text-xs">
+          <span className="truncate font-mono font-medium">
+            release-checklist
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-sky-700 dark:text-sky-300">
+            <ShieldCheckIcon className="size-3" />
+            MCP App
+          </span>
+        </div>
+        <ul className="flex flex-col gap-1.5 px-2.5 py-2 text-xs">
+          {MCP_CHECKS.map((check) => (
+            <li key={check.label} className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border',
+                  check.done &&
+                    'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500'
+                )}
+              >
+                {check.done && <CheckIcon className="size-2.5" />}
+              </span>
+              <span
+                className={cn(
+                  check.done ? 'text-muted-foreground' : 'font-medium'
+                )}
+              >
+                {check.label}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="flex items-center gap-1.5 border-t px-2.5 py-2 text-xs">
+          <span className="rounded-md bg-foreground px-2 py-0.5 font-medium text-background">
+            Approve
+          </span>
+          <span className="rounded-md border px-2 py-0.5 font-medium">
+            Request changes
+          </span>
+          <span className="ml-auto hidden text-muted-foreground @sm:inline">
+            Sandboxed iframe
+          </span>
+        </div>
       </div>
     </div>
   );

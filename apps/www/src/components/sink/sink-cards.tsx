@@ -599,6 +599,9 @@ export function BoardCard({
   );
 }
 
+// Prevent cmdk from auto-selecting its first item on mount and scrolling the page.
+const IDLE_SLASH_COMMAND = 'idle';
+
 export function SlashCommandCard({
   kit,
   onPickCommand,
@@ -630,7 +633,7 @@ export function SlashCommandCard({
     >
       <Command
         className="bg-transparent"
-        value={selected ?? undefined}
+        value={selected ?? IDLE_SLASH_COMMAND}
         onValueChange={(next: string | null) => setSelected(next)}
       >
         <CommandInput placeholder="Filter slash commands..." />

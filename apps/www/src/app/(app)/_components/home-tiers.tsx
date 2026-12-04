@@ -9,6 +9,7 @@ import {
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 type Locale = 'cn' | 'en';
 
@@ -17,7 +18,7 @@ const COPY = {
     agentsRead: '智能体可读取',
     compare: '对比 Tiptap、Lexical 等',
     description:
-      '所有核心包、插件、编解码器与复制的 UI 套件永久 MIT 开源。仅在需要实时蓝图、部署技能与服务端验证时升级。',
+      '所有核心包、插件、编解码器与复制的 UI 套件永久 MIT 开源。需要旗舰应用、Pro 模块、部署技能与服务端验证时再升级。',
     eyebrow: '定价',
     fullPricing: '完整定价与常见问题',
     heading: '从 MIT 起步，扩展无锁定。',
@@ -27,7 +28,7 @@ const COPY = {
     agentsRead: 'Agents can read',
     compare: 'Compare vs. Tiptap, Lexical & more',
     description:
-      'Every core package, plugin, codec, and copied UI kit stays MIT forever. Upgrade only for living blueprints, deploy skills, and server proof.',
+      'Every core package, plugin, codec, and copied UI kit stays MIT forever. Upgrade for flagship apps, Pro modules, deploy skills, and server proof.',
     eyebrow: 'Pricing',
     fullPricing: 'Full pricing & FAQ',
     heading: 'Start MIT. Scale without lock-in.',
@@ -38,11 +39,11 @@ const COPY = {
 
 const TIERS: ReadonlyArray<{
   audience: Record<Locale, string>;
+  badge?: Record<Locale, string>;
   bullets: Record<Locale, readonly React.ReactNode[]>;
   cta: { href: string; label: Record<Locale, string> };
   id: 'business' | 'free' | 'pro';
   note: Record<Locale, string>;
-  tag?: Record<Locale, string>;
 }> = [
   {
     audience: { cn: '开发者与编码智能体', en: 'Developers & coding agents' },
@@ -52,8 +53,7 @@ const TIERS: ReadonlyArray<{
           所有 <Code>platejs</Code> 包、插件、编解码器与视图
         </>,
         <>
-          复制即用的 shadcn Plate UI 套件（
-          <Code>npx shadcn@latest add @plate/...</Code>）
+          复制即拥有的 shadcn UI，支持 <Code>ui-sdk</Code>、Base UI 与 Radix
         </>,
         '可自托管的实时协作、BYOK AI 与 WebMCP 钩子',
         <>
@@ -65,8 +65,7 @@ const TIERS: ReadonlyArray<{
           Every <Code>platejs</Code> package, plugin, codec, and view
         </>,
         <>
-          Copied shadcn Plate UI kits (
-          <Code>npx shadcn@latest add @plate/...</Code>)
+          Copy-owned shadcn UI on <Code>ui-sdk</Code>, Base UI & Radix
         </>,
         'Self-hostable real-time sync, BYOK AI, and WebMCP hooks',
         <>
@@ -74,7 +73,7 @@ const TIERS: ReadonlyArray<{
         </>,
       ],
     },
-    cta: { href: '/docs', label: { cn: '开始使用', en: 'Get Started' } },
+    cta: { href: '/docs', label: { cn: '免费开始', en: 'Get started free' } },
     id: 'free',
     note: { cn: '永久 MIT', en: 'MIT forever' },
   },
@@ -83,70 +82,75 @@ const TIERS: ReadonlyArray<{
     bullets: {
       cn: [
         <>
-          <Code>Potion</Code> 实时蓝图与 <Code>Paper</Code>（抢先体验）
+          <Product>Potion</Product>、<Product>Paper</Product> 与{' '}
+          <Product>Plate Agent</Product> 旗舰应用
         </>,
         <>
-          {PRO_SLICE_COUNT} 个可组合、复制即拥有的 <Code>@plate-pro/*</Code>{' '}
-          切片
+          <Product>Potion Mobile</Product>（Expo）应用
+        </>,
+        <>
+          {PRO_SLICE_COUNT} 个 <Code>@plate-pro/*</Code> 模块：Live Blocks、MCP
+          Apps、Guardrails 等
         </>,
         '一条命令自托管部署技能（Cloudflare DO/D1、Expo EAS、Vercel）',
-        '持续升级技能；取消订阅后保留已安装代码',
       ],
       en: [
         <>
-          <Code>Potion</Code> live blueprint & <Code>Paper</Code> (early access)
+          <Product>Potion</Product>, <Product>Paper</Product> &{' '}
+          <Product>Plate Agent</Product> flagship apps
         </>,
         <>
-          {PRO_SLICE_COUNT} composable copy-owned <Code>@plate-pro/*</Code>{' '}
-          slices
+          <Product>Potion Mobile</Product> (Expo) app
+        </>,
+        <>
+          {PRO_SLICE_COUNT} <Code>@plate-pro/*</Code> modules: Live Blocks, MCP
+          Apps, Guardrails & more
         </>,
         '1-command self-host deploy skills (Cloudflare DO/D1, Expo EAS, Vercel)',
-        'Continuous upgrade skills; keep installed code if you cancel',
       ],
     },
+    badge: { cn: 'Beta 价', en: 'Beta rate' },
     cta: { href: '/pricing', label: { cn: '了解 Pro', en: 'Explore Pro' } },
     id: 'pro',
     note: {
-      cn: '按组织统一计费 · 开发者不限',
-      en: 'Flat per org · unlimited devs',
+      cn: 'Potion 已上线 · 模块早期访问',
+      en: 'Potion live · Modules early access',
     },
-    tag: { cn: '最受欢迎', en: 'Most popular' },
   },
   {
     audience: { cn: 'B2B 与受监管 SaaS', en: 'B2B & regulated SaaS' },
     bullets: {
       cn: [
         '自托管安全内核（线级脱敏与字段 ACL）',
-        '确定性 AI 智能体沙箱与版本锁定审批',
-        '零网络合规 PDF Worker 与不可变审计日志',
+        '沙箱化的 AI、Live Blocks 与 MCP Apps 写入',
+        '零网络合规 PDF 与 WORM 审计日志',
         <>
           <Code>plate verify</Code> CI，含 {BUSINESS_CANARY_COUNT}{' '}
-          个确定性安全金丝雀
+          项必拦安全金丝雀
         </>,
       ],
       en: [
-        'Self-hosted security kernel (wire-level redaction & field ACLs)',
-        'Deterministic AI agent sandboxes & revision-pinned approvals',
-        'Zero-network compliance PDF worker & immutable audit logs',
+        'Self-hosted Security Kernel (wire-level redaction & field ACLs)',
+        'Sandboxed AI, Live Blocks & MCP Apps writes',
+        'Zero-network Compliance PDF & WORM audit logs',
         <>
-          <Code>plate verify</Code> CI with {BUSINESS_CANARY_COUNT}{' '}
-          deterministic security canaries
+          <Code>plate verify</Code> CI with {BUSINESS_CANARY_COUNT} must-fail
+          security canaries
         </>,
       ],
     },
+    badge: { cn: '零 PII', en: 'Zero PII' },
     cta: {
       href: '/pricing',
       label: { cn: '了解 Business', en: 'Explore Business' },
     },
     id: 'business',
-    note: { cn: '零客户 PII', en: 'Zero customer PII' },
-    tag: { cn: '零 PII', en: 'Zero PII' },
+    note: { cn: '早期访问 · 自托管', en: 'Early access · Self-hosted' },
   },
 ];
 
 export function HomeTiers({ locale }: { locale: Locale }) {
   const copy = COPY[locale];
-  const prefix = locale === 'cn' ? '/cn' : '';
 
   return (
     <section
@@ -169,6 +173,9 @@ export function HomeTiers({ locale }: { locale: Locale }) {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {TIERS.map((tier) => {
             const pricing = PRICING_TIERS.find((item) => item.id === tier.id);
+
+            if (!pricing) return null;
+
             const highlighted = tier.id === 'pro';
 
             return (
@@ -181,11 +188,11 @@ export function HomeTiers({ locale }: { locale: Locale }) {
                 )}
                 data-slot="tier-card"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex h-6 items-center justify-between gap-2">
                   <h3 className="font-semibold tracking-tight">
-                    {pricing?.name}
+                    {pricing.name}
                   </h3>
-                  {tier.tag && (
+                  {tier.badge && (
                     <span
                       className={cn(
                         'rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground',
@@ -193,20 +200,24 @@ export function HomeTiers({ locale }: { locale: Locale }) {
                           'border-transparent bg-foreground text-background'
                       )}
                     >
-                      {tier.tag[locale]}
+                      {tier.badge[locale]}
                     </span>
                   )}
                 </div>
-                <div className="mt-3 flex items-baseline gap-2">
-                  <span className="text-3xl font-semibold tracking-tight">
-                    {pricing?.priceLabel}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {tier.note[locale]}
-                  </span>
+                <div className="mt-3 text-3xl font-semibold tracking-tight">
+                  {pricing.priceLabel}
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {tier.audience[locale]}
+                </p>
+                <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      tier.id === 'business' ? 'bg-amber-500' : 'bg-emerald-500'
+                    )}
+                  />
+                  {tier.note[locale]}
                 </p>
 
                 <ul className="mt-5 flex flex-1 flex-col gap-2.5 border-t pt-5 text-sm">
@@ -227,7 +238,7 @@ export function HomeTiers({ locale }: { locale: Locale }) {
                   size="sm"
                   variant={highlighted ? 'default' : 'outline'}
                 >
-                  <Link href={{ pathname: `${prefix}${tier.cta.href}` }}>
+                  <Link href={hrefWithLocale(tier.cta.href, locale)}>
                     {tier.cta.label[locale]}
                     <ArrowRightIcon className="size-3.5" />
                   </Link>
@@ -251,14 +262,14 @@ export function HomeTiers({ locale }: { locale: Locale }) {
           <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 font-medium">
             <Link
               className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-              href={{ pathname: `${prefix}/docs/comparison` }}
+              href={hrefWithLocale('/docs/comparison', locale)}
             >
               {copy.compare}
               <ArrowRightIcon className="size-3" />
             </Link>
             <Link
               className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-              href={{ pathname: `${prefix}/pricing` }}
+              href={hrefWithLocale('/pricing', locale)}
             >
               {copy.fullPricing}
               <ArrowRightIcon className="size-3" />
@@ -276,4 +287,8 @@ function Code({ children }: { children: React.ReactNode }) {
       {children}
     </code>
   );
+}
+
+function Product({ children }: { children: React.ReactNode }) {
+  return <span className="font-semibold text-foreground">{children}</span>;
 }

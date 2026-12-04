@@ -15,27 +15,37 @@ import { AnnouncementButton } from './announcement-button';
 
 export const HOME_HERO_COPY = {
   cn: {
-    announcement: 'Plate · 实时协作、AI 与可拥有 UI',
+    announcement: '全新：ui-sdk 默认基座、Live Blocks 与 Plate Agent',
     compare: '编辑器对比',
     copyPrompt: 'Copy Prompt',
     description:
-      'MIT 开源 React 编辑器，提供复制即用的 shadcn UI、实时协作、AI 协同写作、手写 Ink 与白板 Board，零供应商锁定。',
+      '文档、Board 白板、Ink 手写、关系型表格与 AI 智能体，尽在一个 MIT 开源 React 编辑器。shadcn UI 支持 ui-sdk、Base UI 与 Radix，复制即拥有，零锁定。',
     getStarted: '开始使用',
     prefix: '/cn',
-    proof:
-      'MIT 核心与 UI · 自托管协作 · BYOK AI 与 WebMCP · 原生适配 Claude Code、Codex 与 Cursor',
+    proof: [
+      'MIT 核心与 UI',
+      'ui-sdk、Base UI 与 Radix',
+      '自托管协作',
+      'Live Blocks 与 MCP Apps',
+      '原生适配 Claude Code、Codex 与 Cursor',
+    ],
     title: '完全由你掌控的开源 React 编辑器',
   },
   en: {
-    announcement: 'Plate · Real-time sync, AI & owned UI',
+    announcement: 'New: ui-sdk base, Live Blocks & Plate Agent',
     compare: 'Compare editors',
     copyPrompt: 'Copy Prompt',
     description:
-      'Open-source MIT React editor with copy-owned shadcn UI, real-time sync, AI co-authoring, Ink, and Board. Zero vendor lock-in.',
+      'Documents, Board, Ink, Relational Tables, and AI Agents in one MIT React editor. Copy-owned shadcn UI on ui-sdk, Base UI, or Radix. Zero lock-in.',
     getStarted: 'Get Started',
     prefix: '',
-    proof:
-      'MIT core & UI · Self-hosted sync · BYOK AI & WebMCP · Built for Claude Code, Codex & Cursor',
+    proof: [
+      'MIT core & UI',
+      'ui-sdk, Base UI & Radix',
+      'Self-hosted sync',
+      'Live Blocks & MCP Apps',
+      'Built for Claude Code, Codex & Cursor',
+    ],
     title: 'The React editor you copy, own, and scale',
   },
 } as const;
@@ -53,11 +63,11 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
       <PageHeaderHeading className="max-w-4xl font-semibold text-balance text-primary xl:text-5xl">
         {copy.title}
       </PageHeaderHeading>
-      <PageHeaderDescription className="max-w-2xl text-base font-normal text-muted-foreground sm:text-lg">
+      <PageHeaderDescription className="max-w-3xl text-base font-normal text-pretty text-muted-foreground sm:text-lg">
         {copy.description}
       </PageHeaderDescription>
       <PageActions className="flex-wrap justify-center **:data-[slot=button]:shadow-none">
-        <Button asChild className="h-[31px] rounded-lg text-xs" size="sm">
+        <Button asChild className="h-8 rounded-lg px-3 text-xs" size="sm">
           <Link href={{ pathname: `${copy.prefix}/docs` }}>
             {copy.getStarted}
             <ArrowRightIcon className="size-3.5" />
@@ -66,11 +76,11 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
         <CopyPromptDialog
           label={copy.copyPrompt}
           variant="outline"
-          className="h-[31px] rounded-lg text-xs"
+          className="h-8 rounded-lg px-3 text-xs"
         />
         <Button
           asChild
-          className="h-[31px] rounded-lg text-xs text-muted-foreground hover:text-foreground"
+          className="h-8 rounded-lg px-3 text-xs text-muted-foreground hover:text-foreground"
           size="sm"
           variant="ghost"
         >
@@ -79,9 +89,24 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
           </Link>
         </Button>
       </PageActions>
-      <p className="max-w-2xl pt-1 text-xs text-balance text-muted-foreground/80">
-        {copy.proof}
-      </p>
+      <ul
+        className="flex max-w-3xl flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground sm:gap-x-2"
+        data-slot="home-hero-proof"
+      >
+        {copy.proof.map((item, index) => (
+          <li key={item} className="flex items-center gap-2">
+            {index > 0 && (
+              <span
+                aria-hidden
+                className="hidden text-muted-foreground/50 sm:inline"
+              >
+                ·
+              </span>
+            )}
+            {item}
+          </li>
+        ))}
+      </ul>
     </PageHeader>
   );
 }

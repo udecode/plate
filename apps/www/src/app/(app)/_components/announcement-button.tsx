@@ -5,22 +5,22 @@ import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 
 export function AnnouncementButton({
-  href = '/docs',
-  label = 'Plate · Real-time sync, AI & owned UI',
+  href,
+  label,
 }: {
-  href?: string;
-  label?: string;
+  href: string;
+  label: string;
 }) {
   return (
     <Badge
       asChild
       variant="outline"
-      className="mb-2 h-6 gap-1.5 border-border/80 bg-background px-2.5 text-muted-foreground transition-colors hover:text-foreground"
+      className="mb-2 h-6 max-w-full gap-1.5 border-border/80 bg-background px-2.5 text-muted-foreground transition-colors hover:text-foreground"
     >
       <Link href={{ pathname: href }}>
-        <span className="size-1.5 rounded-full bg-foreground/70" />
-        {label}
-        <ArrowRightIcon />
+        <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+        <span className="truncate">{label}</span>
+        <ArrowRightIcon className="shrink-0" />
       </Link>
     </Badge>
   );

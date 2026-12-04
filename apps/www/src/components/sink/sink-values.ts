@@ -61,7 +61,7 @@ export const DOC_VALUE: Value = [
   },
   {
     checked: true,
-    children: [{ text: 'Ship Base UI and Radix editor kits' }],
+    children: [{ text: 'Ship UI SDK, Base UI, and Radix editor kits' }],
     indent: 1,
     listType: 'task',
     type: 'paragraph',
@@ -208,7 +208,7 @@ export const TABLE_VALUE: Value = [
           {
             children: [
               {
-                children: [{ code: true, text: 'registry' }],
+                children: [{ code: true, text: 'ui-sdk' }],
                 type: 'paragraph',
               },
             ],
@@ -216,12 +216,12 @@ export const TABLE_VALUE: Value = [
           },
           {
             children: [
-              { children: [{ text: 'Shadcn UI' }], type: 'paragraph' },
+              { children: [{ text: 'Shadcn UI base' }], type: 'paragraph' },
             ],
             type: 'tableCell',
           },
           {
-            children: [{ children: [{ text: 'Ready' }], type: 'paragraph' }],
+            children: [{ children: [{ text: 'Default' }], type: 'paragraph' }],
             type: 'tableCell',
           },
         ],
@@ -433,9 +433,9 @@ export const MEDIA_VALUE: Value = [
   },
   {
     children: [{ text: 'Q4 architecture brief and component audit.' }],
-    name: 'plate-v2-architecture.pdf',
+    name: 'plate-architecture.pdf',
     type: 'file',
-    url: '#plate-v2-architecture.pdf',
+    url: '#plate-architecture.pdf',
   },
 ];
 

@@ -1008,6 +1008,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
               ],
             }}
             locale={locale}
+            templates={['potion', 'paper']}
           />
         </div>
 
