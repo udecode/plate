@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.25
+
+### Patch Changes
+
+- [`6d52a70`](https://github.com/udecode/plate/commit/6d52a70331b17c5c22e2b561f1d1a627af6122c4) by [@zbeyens](https://github.com/zbeyens) – Add lossless filesystem bridge, single-authority folder locks, recursive element ID rebinding, fail-closed `CloudSafe` frontmatter verification, and cold document import/read support to `plitejs/workspace`
+
 ## 54.0.0-beta.24
 
 ### Patch Changes
