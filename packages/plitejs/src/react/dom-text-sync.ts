@@ -24,6 +24,7 @@ export type DOMTextSyncCapability =
 export { canSkipRendererForRetainedTextFlow };
 
 export const getDOMTextSyncCapability = ({
+  hasStructural = false,
   hasText,
   marks = {},
   decorations,
@@ -31,6 +32,7 @@ export const getDOMTextSyncCapability = ({
   renderText,
 }: {
   decorations: readonly DecorationSlice[];
+  hasStructural?: boolean;
   hasText: boolean;
   marks?: Omit<Text, 'text'>;
   renderLeaf?: unknown;
@@ -48,7 +50,7 @@ export const getDOMTextSyncCapability = ({
     return { enabled: false, reason: 'custom-text' };
   }
 
-  if (decorations.length > 0) {
+  if (hasStructural || decorations.length > 0) {
     return { enabled: false, reason: 'decoration' };
   }
 

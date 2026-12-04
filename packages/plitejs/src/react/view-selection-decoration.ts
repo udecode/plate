@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from 'react';
 
-import { PathApi, RangeApi, type Range, type Value } from '..';
+import {
+  PathApi,
+  RangeApi,
+  type Range,
+  type Value,
+  type DecorationSource,
+  type MarkDecoration,
+} from '..';
 import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
-import type { Decoration, DecorationSource } from './decoration-source';
 import {
   getSnapshot as editorGetSnapshot,
   toInternalRoot,
@@ -32,7 +38,7 @@ const VIEW_SELECTION_ATTRIBUTES = Object.freeze({
     color: 'HighlightText',
   }),
 });
-const EMPTY_DECORATIONS = Object.freeze([]) as readonly Decoration[];
+const EMPTY_DECORATIONS = Object.freeze([]) as readonly MarkDecoration[];
 
 const rootPointForSegment = (
   point: Range['anchor'],
@@ -55,7 +61,7 @@ const resolveEndpoint = (
 const readDecorations = <V extends Value>(
   editor: ReactRuntimeEditor<V>,
   ownerKey: string | null
-): readonly Decoration[] => {
+): readonly MarkDecoration[] => {
   const selection = readPliteViewSelection(editor);
 
   if (
@@ -103,7 +109,7 @@ const readDecorations = <V extends Value>(
 
 const getInputKeys = <V extends Value>(
   editor: ReactRuntimeEditor<V>,
-  decorations: readonly Decoration[]
+  decorations: readonly MarkDecoration[]
 ) => {
   const snapshot = editorGetSnapshot(editor);
 

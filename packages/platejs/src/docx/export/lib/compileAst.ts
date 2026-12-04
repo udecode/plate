@@ -1316,7 +1316,9 @@ const compileStorySync = (
 
       return view;
     };
-    const decorationSources = getPlateDecorationSources(baseView);
+    const decorationSources = getPlateDecorationSources(baseView).filter(
+      (source) => source.static
+    );
     const getOperationContext = createPluginFormatOperationContext(
       baseView,
       getCompiledPlateModel(baseView),
@@ -1339,6 +1341,8 @@ const compileStorySync = (
           const output = source.read({ editor: view, entry: [node, path] });
 
           for (const decoration of output) {
+            if (decoration.kind && decoration.kind !== 'mark') continue;
+
             const className =
               typeof decoration.attributes?.className === 'string'
                 ? decoration.attributes.className

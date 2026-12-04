@@ -1,15 +1,15 @@
 import { isAuthoredPreview } from '../../core/authored-runtime';
 import { isDocumentView } from '../../core/document-view-read';
+import type {
+  DecorationRefresh,
+  MarkDecoration,
+} from '../../interfaces/decoration';
 import type { AnyEditor, NodeKey } from '../../interfaces/editor';
 import type { Node, NodeEntry } from '../../interfaces/node';
 import { PathApi, type Path } from '../../interfaces/path';
 import type { Point } from '../../interfaces/point';
 import { RangeApi, type Range } from '../../interfaces/range';
 import { TextApi, type Text } from '../../interfaces/text';
-import type {
-  Decoration,
-  DecorationRefresh,
-} from '../../react/decoration-source';
 import type { SyncRemoteCursor } from '../client/presence';
 import type { SyncApi } from '../plugin';
 
@@ -25,14 +25,14 @@ type PaintCursor = Readonly<{
 }>;
 
 type CursorPaintIndex = {
-  byTextNode: ReadonlyMap<Text, readonly Decoration[]>;
+  byTextNode: ReadonlyMap<Text, readonly MarkDecoration[]>;
   children: readonly Node[];
   cursors: readonly SyncRemoteCursor[];
   keysByPeer: ReadonlyMap<string, readonly NodeKey[]>;
   paintCursors: readonly PaintCursor[];
 };
 
-const EMPTY_DECORATIONS: Decoration[] = [];
+const EMPTY_DECORATIONS: MarkDecoration[] = [];
 const VIEW_INDEX_CACHE = new WeakMap<
   AnyEditor,
   Map<string | undefined, CursorPaintIndex>
@@ -135,7 +135,7 @@ const buildCursorPaintIndex = (
   cursors: readonly SyncRemoteCursor[],
   paintCursors: readonly PaintCursor[]
 ): CursorPaintIndex => {
-  const byTextNode = new Map<Text, Decoration[]>();
+  const byTextNode = new Map<Text, MarkDecoration[]>();
   const keysByPeer = new Map<string, NodeKey[]>();
 
   const addLeafDecoration = (
@@ -355,7 +355,7 @@ export const remoteCursorDecoration = {
       entry: [node],
     }: RemoteCursorDecorationContext & {
       entry: NodeEntry;
-    }): Decoration[] => {
+    }): MarkDecoration[] => {
       if (
         !TextApi.isText(node) ||
         !hasSyncCursorApi(api) ||

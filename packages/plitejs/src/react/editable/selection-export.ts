@@ -38,6 +38,7 @@ import {
   readPliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
+import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
 import { applyDOMCoverageSelectionPolicy } from './dom-coverage-selection';
 import {
   type EditableDOMRuntime,
@@ -304,7 +305,12 @@ export const syncEditableDOMSelectionToEditor = ({
       viewSelection,
       explicitEditorElement ?? runtime.rootElement
     );
-  const projectedSelection = getSelectionDOMRange(editor, selection);
+  const rawProjectedSelection = getSelectionDOMRange(editor, selection);
+  const atomicIntervals = runtime.getAtomicIntervals?.() ?? [];
+  const projectedSelection =
+    rawProjectedSelection && atomicIntervals.length > 0
+      ? snapSelectionOutOfAtomicRanges(rawProjectedSelection, atomicIntervals)
+      : rawProjectedSelection;
   const selectionBoundaries =
     projectedSelection &&
     (options?.coverageMode !== 'model-only' ||

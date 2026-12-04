@@ -124,6 +124,9 @@ export const pliteExampleComponents = {
     () => import('./_examples/synced-blocks')
   ),
   tables: createPliteExampleLoader(() => import('./_examples/tables')),
+  'widget-replace-decorations': createPliteExampleLoader(
+    () => import('./_examples/widget-replace-decorations')
+  ),
 } satisfies Record<string, ComponentType>;
 
 export type PliteExampleId = keyof typeof pliteExampleComponents;

@@ -681,7 +681,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "e3d4d5b88e502d11db54411bc9568fa34e1d9c54216d4689731fe5f593c0560a",
+  "generation": "558e4c3ac7522f7b8f493adaa6f0dbe985fdc486b48d46e30b70f3f6c5bc3541",
   "itemCount": 293,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "0b80164c9cf01e50d2725a95bb4f16e6f34a42d8b081a4a352ac1538580d58ec",
@@ -1329,7 +1329,7 @@
     "r/controlled-demo.json": "92a024565ceaa5ab852a36ce44713c2e3fa5a91a358fff158f78b55ce523dbc9",
     "r/copilot-api.json": "8a4c93b5ca87d5edc4e6787f95b26573688158102f2b9a4e51e840dce10651d4",
     "r/copilot-demo.json": "e56f3c9a955633dca95c245c100536f1a1d8815e1b44375e3ed58a2d3be66b81",
-    "r/copilot.json": "500977212a6564ed785d4b913d383df52ac0e79bbcdecf21398568303e10d1ed",
+    "r/copilot.json": "11bd4f7bb9b6f2d7d547b1dc3ced59bae0aff9c3b1eb7cbbfabfef129a994dc7",
     "r/cursor-chat.json": "572c653ff6a5c2fdf928a8bff3322ff9f3ae1adcc86e0553bdbf07bf9eab5b39",
     "r/database-portal-demo.json": "3b7afa5a487a63837015bd7f6a2407543752a951e8effbee348eae44a8778adc",
     "r/date-static.json": "b79abdb1e8e79e07ceaa9ab389e7cdcf3be7a18021c520702a034f9ad05130f3",

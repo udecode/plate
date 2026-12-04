@@ -46,7 +46,7 @@ export function PlateRoot({
   const decorations = React.useMemo(() => {
     void modelRevision;
 
-    return getPlateDecorationSources(editor);
+    return getPlateDecorationSources<React.ReactNode>(editor);
   }, [editor, modelRevision]);
 
   let rootContent = children;

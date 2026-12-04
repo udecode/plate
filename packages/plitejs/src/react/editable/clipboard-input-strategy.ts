@@ -67,6 +67,7 @@ import {
   readPliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
+import { expandAtomicRangeForEdit } from './atomic-range-navigation';
 import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits, type EditableCommand } from './editing-kernel';
 import type { EditableRepairRequest } from './input-controller';
@@ -479,7 +480,16 @@ export const applyEditableCut = ({
       }
     }
 
-    const selection = readRuntimeSelection(editor);
+    const rawSelection = readRuntimeSelection(editor);
+    const runtime = getMountedEditableDOMRuntime(editor, event.currentTarget);
+    const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
+    const selection =
+      rawSelection &&
+      RangeApi.isRange(rawSelection) &&
+      RangeApi.isExpanded(rawSelection) &&
+      atomicIntervals.length > 0
+        ? expandAtomicRangeForEdit(rawSelection, atomicIntervals)
+        : rawSelection;
 
     if (
       selection &&
@@ -488,7 +498,17 @@ export const applyEditableCut = ({
       return clipboardResult({ command: null });
     }
 
-    writeViewSelectionPart(editor, clipboardData, readCutDeletedRange);
+    writeViewSelectionPart(editor, clipboardData, (view, currentSelection) => {
+      const expanded =
+        atomicIntervals.length > 0
+          ? expandAtomicRangeForEdit(currentSelection, atomicIntervals)
+          : currentSelection;
+
+      return (
+        readCutDeletedRange(view, expanded) ??
+        (expanded !== currentSelection ? expanded : null)
+      );
+    });
 
     if (selection) {
       if (SelectionApi.isNode(selection)) {
@@ -516,7 +536,10 @@ export const applyEditableCut = ({
       }
 
       if (RangeApi.isExpanded(selection)) {
-        const command: EditableCommand = { kind: 'delete-slice' };
+        const command: EditableCommand = {
+          kind: 'delete-slice',
+          selection,
+        };
         const inlineKey = findCutInlineKey(editor, selection);
         const start = RangeApi.start(selection);
         const startAnchor = editor.anchor(start, {

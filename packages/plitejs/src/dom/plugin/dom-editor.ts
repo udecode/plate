@@ -122,7 +122,7 @@ import {
   createDOMGeometryKernel,
   type ViewportRect,
   getPliteTextHostBounds,
-  getPliteTextHostStrings,
+  getPliteTextHostSegments,
 } from './dom-geometry';
 import {
   findMountedDOMNodeByPath,
@@ -1324,30 +1324,116 @@ export const resolveDOMPointInRoot = (
 
   let domPoint: DOMPoint | undefined;
 
-  const texts = getPliteTextHostStrings(el);
-  let { start } = getPliteTextHostBounds(el);
+  const segments = getPliteTextHostSegments(el);
+  const oppositeSideAnchor = el.querySelector(
+    `[data-editor-decoration-anchor="${resolvedPoint.offset}"] [data-editor-zero-width]`
+  ) as HTMLElement | null;
 
-  for (let i = 0; i < texts.length; i++) {
-    const text = texts[i];
-    const domNode = text.childNodes[0] as HTMLElement;
+  if (oppositeSideAnchor) {
+    const anchorText = oppositeSideAnchor.childNodes[0];
+    const anchorOffset = oppositeSideAnchor.textContent?.startsWith('\uFEFF')
+      ? 1
+      : 0;
+
+    return [
+      isDOMText(anchorText) ? anchorText : oppositeSideAnchor,
+      anchorOffset,
+    ];
+  }
+
+  let { start } = getPliteTextHostBounds(el);
+  let lastEditable: DOMPoint | null = null;
+  let snapToNextEditable = false;
+
+  const getWidgetBoundaryAffinity = (
+    leftSegment: HTMLElement,
+    rightSegment: HTMLElement | undefined
+  ): 'after' | 'before' | null => {
+    if (!rightSegment) return null;
+    const leftLeaf = leftSegment.closest('[data-editor-leaf]');
+    const rightLeaf = rightSegment.closest('[data-editor-leaf]');
+
+    if (!leftLeaf || !rightLeaf || leftLeaf === rightLeaf) return null;
+    let cursor: Element | null = leftLeaf.nextElementSibling;
+    let sawBefore = false;
+    let sawAfter = false;
+
+    while (cursor && cursor !== rightLeaf) {
+      if (cursor.hasAttribute('data-editor-decoration-widget')) {
+        const side = Number(
+          cursor.getAttribute('data-editor-decoration-side') ?? 1
+        );
+
+        if (side < 0) sawBefore = true;
+        else sawAfter = true;
+      }
+      cursor = cursor.nextElementSibling;
+    }
+    if (sawBefore && !sawAfter) return 'after';
+    if (sawAfter && !sawBefore) return 'before';
+
+    return null;
+  };
+
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+
+    if (segment.hasAttribute('data-editor-decoration-replace')) {
+      const attr = segment.getAttribute('data-editor-length');
+      const trueLength = attr == null ? 0 : Number.parseInt(attr, 10);
+      const end = start + (Number.isFinite(trueLength) ? trueLength : 0);
+
+      if (resolvedPoint.offset > start && resolvedPoint.offset < end) {
+        if (affinity !== 'forward' && lastEditable) {
+          domPoint = lastEditable;
+          break;
+        }
+        snapToNextEditable = true;
+      } else if (resolvedPoint.offset === start && lastEditable) {
+        if (affinity !== 'forward') {
+          domPoint = lastEditable;
+          break;
+        }
+        snapToNextEditable = true;
+      }
+      start = end;
+      continue;
+    }
+
+    const domNode = segment.childNodes[0] as HTMLElement;
 
     if (domNode == null || domNode.textContent == null) {
       continue;
     }
 
+    const isZeroWidth = segment.hasAttribute('data-editor-zero-width');
+    const isMarkPlaceholder = segment.hasAttribute(
+      'data-editor-mark-placeholder'
+    );
     const { length } = domNode.textContent;
-    const attr = text.getAttribute('data-editor-length');
+    const attr = segment.getAttribute('data-editor-length');
     const trueLength = attr == null ? length : Number.parseInt(attr, 10);
     const end = start + trueLength;
+    const editableStartOffset =
+      isMarkPlaceholder && segment.textContent?.startsWith('\uFEFF') ? 1 : 0;
+    const editableEndOffset = isMarkPlaceholder ? editableStartOffset : length;
+
+    if (snapToNextEditable) {
+      domPoint = [
+        isZeroWidth && !isDOMText(domNode) ? segment : domNode,
+        editableStartOffset,
+      ];
+      break;
+    }
 
     // Prefer putting the selection inside the mark placeholder to ensure
     // composed text is displayed with the correct marks.
-    const nextText = texts[i + 1];
+    const nextSegment = segments[i + 1];
     if (
       resolvedPoint.offset === end &&
-      nextText?.hasAttribute('data-editor-mark-placeholder')
+      nextSegment?.hasAttribute('data-editor-mark-placeholder')
     ) {
-      const domText = nextText.childNodes[0];
+      const domText = nextSegment.childNodes[0];
 
       domPoint = [
         // COMPAT: If we don't explicity set the dom point to be on the
@@ -1357,28 +1443,46 @@ export const resolveDOMPointInRoot = (
         // to return incorrect zero values
         // (https://bugs.chromium.org/p/chromium/issues/detail?id=435438)
         // which will cause issues when scrolling to it.
-        isDOMText(domText) ? domText : nextText,
-        nextText.textContent?.startsWith('\uFEFF') ? 1 : 0,
+        isDOMText(domText) ? domText : nextSegment,
+        nextSegment.textContent?.startsWith('\uFEFF') ? 1 : 0,
       ];
       break;
     }
 
+    const nextIsReplace = Boolean(
+      nextSegment?.hasAttribute('data-editor-decoration-replace')
+    );
+    const widgetAffinity =
+      resolvedPoint.offset === end && !nextIsReplace
+        ? getWidgetBoundaryAffinity(segment, nextSegment)
+        : null;
+    const shouldMoveToNext =
+      resolvedPoint.offset === end &&
+      Boolean(nextSegment) &&
+      !nextIsReplace &&
+      (widgetAffinity === 'after'
+        ? affinity !== 'backward'
+        : widgetAffinity === 'before'
+          ? false
+          : affinity === 'forward');
+
     if (
       resolvedPoint.offset < end ||
-      (resolvedPoint.offset === end && (affinity !== 'forward' || !nextText))
+      (resolvedPoint.offset === end && !shouldMoveToNext)
     ) {
-      const offset = Math.min(
-        length,
-        Math.max(0, resolvedPoint.offset - start)
-      );
+      const offset = isMarkPlaceholder
+        ? editableStartOffset
+        : Math.min(length, Math.max(0, resolvedPoint.offset - start));
       domPoint = [domNode, offset];
       break;
     }
 
+    lastEditable = [domNode, editableEndOffset];
     start = end;
   }
 
   if (!domPoint) {
+    if (lastEditable) return lastEditable;
     return null;
   }
 
@@ -2716,6 +2820,26 @@ const DOMEditorImpl: DOMEditorInterface = {
               range.setEnd(endNode, endOffset);
 
               const contents = range.cloneContents();
+              let replacedLength = 0;
+              const replaceNodes = Array.from(
+                contents.querySelectorAll('[data-editor-decoration-replace]')
+              );
+
+              for (const el of replaceNodes) {
+                const nestedInOther = el.parentElement?.closest(
+                  '[data-editor-decoration-replace], [data-editor-decoration-widget], [data-editor]'
+                );
+
+                if (nestedInOther) continue;
+                const lengthAttr = el.getAttribute('data-editor-length');
+                const parsed =
+                  lengthAttr === null ? 0 : Number.parseInt(lengthAttr, 10);
+
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  replacedLength += parsed;
+                }
+              }
+
               const removals: Element[] = Array.from(
                 contents.querySelectorAll(
                   '[data-editor-zero-width], [contenteditable=false]'
@@ -2748,7 +2872,7 @@ const DOMEditorImpl: DOMEditorInterface = {
               // attempts to reposition its cursor to match the native position. Use
               // textContent.length instead.
               // https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/10291116/
-              return contents.textContent.length;
+              return contents.textContent.length + replacedLength;
             };
 
             const textRoot = textNode.getRootNode();
@@ -2828,62 +2952,133 @@ const DOMEditorImpl: DOMEditorInterface = {
           return innerBoundaryPlitePoint;
         }
 
-        // Find the edge of the nearest leaf in `searchDirection`
-        const getLeafNodes = (node: DOMElement | null | undefined) =>
-          node
-            ? node.querySelectorAll(
-                // Exclude leaf nodes in nested editors
-                '[data-editor-leaf]:not(:scope [data-editor] [data-editor-leaf])'
-              )
-            : [];
-        const elementNode = closestShadowAware(
+        const inlineReplaceHost = closestShadowAware(
           nonEditableNode,
-          '[data-editor-node="element"]'
+          '[data-editor-decoration-replace]'
         );
+        const inlineReplaceTextHost = inlineReplaceHost
+          ? closestShadowAware(inlineReplaceHost, '[data-editor-node="text"]')
+          : null;
 
-        if (searchDirection === 'backward' || !searchDirection) {
-          const leafNodes = [
-            ...getLeafNodes(elementNode?.previousElementSibling),
-            ...getLeafNodes(elementNode),
-          ];
+        if (
+          inlineReplaceHost &&
+          inlineReplaceTextHost &&
+          !inlineReplaceHost.hasAttribute('data-editor-decoration-block')
+        ) {
+          const startAttr = inlineReplaceHost.getAttribute(
+            'data-editor-replace-start'
+          );
+          const endAttr = inlineReplaceHost.getAttribute(
+            'data-editor-replace-end'
+          );
+          const startOffset =
+            startAttr === null ? Number.NaN : Number.parseInt(startAttr, 10);
+          const endOffset =
+            endAttr === null ? Number.NaN : Number.parseInt(endAttr, 10);
 
-          leafNode =
-            leafNodes.findLast((leaf) => isBefore(nonEditableNode, leaf)) ??
-            null;
-
-          if (leafNode) {
-            searchDirection = 'backward';
+          if (Number.isFinite(startOffset) && Number.isFinite(endOffset)) {
+            textNode = inlineReplaceTextHost;
+            domNode = inlineReplaceTextHost;
+            offset = searchDirection === 'forward' ? endOffset : startOffset;
           }
         }
 
-        if (searchDirection === 'forward' || !searchDirection) {
-          const leafNodes = [
-            ...getLeafNodes(elementNode),
-            ...getLeafNodes(elementNode?.nextElementSibling),
-          ];
+        if (!domNode) {
+          const inlineWidgetHost = closestShadowAware(
+            nonEditableNode,
+            '[data-editor-decoration-widget]'
+          );
+          const inlineWidgetTextHost = inlineWidgetHost
+            ? closestShadowAware(inlineWidgetHost, '[data-editor-node="text"]')
+            : null;
 
-          leafNode =
-            leafNodes.find((leaf) => isAfter(nonEditableNode, leaf)) ?? null;
+          if (
+            inlineWidgetHost &&
+            inlineWidgetTextHost &&
+            !inlineWidgetHost.hasAttribute('data-editor-decoration-block')
+          ) {
+            const offsetAttr = inlineWidgetHost.getAttribute(
+              'data-editor-decoration-offset'
+            );
+            const widgetOffset =
+              offsetAttr === null
+                ? Number.NaN
+                : Number.parseInt(offsetAttr, 10);
 
-          if (leafNode) {
-            searchDirection = 'forward';
+            if (Number.isFinite(widgetOffset)) {
+              textNode = inlineWidgetTextHost;
+              domNode = inlineWidgetTextHost;
+              offset = widgetOffset;
+            }
           }
         }
 
-        if (leafNode) {
-          textNode =
-            closestShadowAware(leafNode, '[data-editor-node="text"]') ??
-            failInvariant('Expected value to be defined');
-          domNode = leafNode;
-          if (searchDirection === 'forward') {
-            offset = 0;
-          } else {
-            offset = domNode.textContent.length;
-            domNode
-              .querySelectorAll('[data-editor-zero-width]')
-              .forEach((el) => {
-                offset -= el.textContent.length;
-              });
+        if (!domNode) {
+          // Find the edge of the nearest leaf in `searchDirection`
+          const getLeafNodes = (node: DOMElement | null | undefined) =>
+            node
+              ? node.querySelectorAll(
+                  // Exclude leaf nodes in nested editors
+                  '[data-editor-leaf]:not(:scope [data-editor] [data-editor-leaf])'
+                )
+              : [];
+          const elementNode = closestShadowAware(
+            nonEditableNode,
+            '[data-editor-node="element"]'
+          );
+
+          if (searchDirection === 'backward' || !searchDirection) {
+            const leafNodes = [
+              ...getLeafNodes(elementNode?.previousElementSibling),
+              ...getLeafNodes(elementNode),
+            ];
+
+            leafNode =
+              leafNodes.findLast((leaf) => isBefore(nonEditableNode, leaf)) ??
+              null;
+
+            if (leafNode) {
+              searchDirection = 'backward';
+            }
+          }
+
+          if (searchDirection === 'forward' || !searchDirection) {
+            const leafNodes = [
+              ...getLeafNodes(elementNode),
+              ...getLeafNodes(elementNode?.nextElementSibling),
+            ];
+
+            leafNode =
+              leafNodes.find((leaf) => isAfter(nonEditableNode, leaf)) ?? null;
+
+            if (leafNode) {
+              searchDirection = 'forward';
+            }
+          }
+
+          if (leafNode) {
+            textNode =
+              closestShadowAware(leafNode, '[data-editor-node="text"]') ??
+              failInvariant('Expected value to be defined');
+            domNode = leafNode;
+            const leafStartAttr = leafNode.getAttribute(
+              'data-editor-leaf-start'
+            );
+            const leafStart =
+              leafStartAttr === null
+                ? 0
+                : Number.parseInt(leafStartAttr, 10) || 0;
+
+            if (searchDirection === 'forward') {
+              offset = leafStart;
+            } else {
+              offset = leafStart + domNode.textContent.length;
+              domNode
+                .querySelectorAll('[data-editor-zero-width]')
+                .forEach((el) => {
+                  offset -= el.textContent.length;
+                });
+            }
           }
         }
       }

@@ -17,6 +17,7 @@ import {
   getViewFollowTarget,
 } from '../../editor-runtime-view';
 import type { AnyEditor, Editor, RootKey } from '../../interfaces/editor';
+import type { Range } from '../../interfaces/range';
 import {
   readComposedSelectionRange,
   shadowRootsAbove,
@@ -110,6 +111,16 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
      * read yet, so a focus call must not write over it.
      */
     isSelectionHeld?: () => boolean;
+    /**
+     * Expands an edit/cut range so it never splits an active atomic decoration
+     * interval.
+     */
+    expandAtomicCutRange?: (range: Range) => Range;
+    /**
+     * Whether any active inline replace decoration overlaps `range`, requiring
+     * model-backed clipboard serialization.
+     */
+    hasReplacedRange?: (range: Range) => boolean;
     focusSelection?: (root: HTMLElement) => boolean;
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
@@ -1412,6 +1423,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     options?: DOMRootSelectionExportOptions
   ) => boolean | undefined;
 
+  readonly expandAtomicCutRange: (range: Range) => Range;
+
+  readonly hasReplacedRange: (range: Range) => boolean;
+
   readonly focusSelection: (root: HTMLElement) => boolean;
 
   readonly nodeSelectionFocus: () => HTMLElement | null;
@@ -1446,6 +1461,9 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     this.isComposing = options.isComposing;
     this.isSelectionHeld = options.isSelectionHeld ?? (() => false);
     this.exportSelection = options.exportSelection ?? (() => undefined);
+    this.expandAtomicCutRange =
+      options.expandAtomicCutRange ?? ((range) => range);
+    this.hasReplacedRange = options.hasReplacedRange ?? (() => false);
     this.focusSelection = options.focusSelection ?? (() => false);
     this.nodeSelectionFocus = options.nodeSelectionFocus ?? (() => null);
     this.adapter = options.adapter;

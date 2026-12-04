@@ -92,9 +92,10 @@ import type {
 } from '../editor/Editor';
 import type { PliteReactEditor } from '../internal/plite-types';
 import type {
-  Decoration,
   DecorationAttributes,
   DecorationRefresh,
+  MarkDecoration,
+  ReactDecoration,
 } from '../plite-react';
 import type { DOMHandlers } from './DOMHandlers';
 
@@ -279,12 +280,12 @@ type PluginContextEditor<C extends AnyBasePluginDefinition> =
 
 export type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> =
   Readonly<{
-    /** Pure presentation applied after read. Observation remains owned by observe. */
+    /** Pure presentation applied to mark decorations after read. Observation remains owned by observe. */
     attributes?:
       | DecorationAttributes
       | ((
           context: PluginContext<C> & {
-            decoration: Decoration;
+            decoration: MarkDecoration;
             entry: NodeEntry;
           }
         ) => DecorationAttributes)
@@ -296,7 +297,7 @@ export type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> =
     ) => () => void;
     read: (
       context: PluginContext<C> & { entry: NodeEntry }
-    ) => readonly Decoration[];
+    ) => readonly ReactDecoration[];
     /**
      * Whether static and export renders run this decoration source.
      * Defaults to `true`. Set `false` for transient editing highlights.
