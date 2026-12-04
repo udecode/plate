@@ -1,0 +1,50 @@
+---
+title: 工作区超级标签
+description: "挂载可组合的 #supertag（基于 C3 MRO 继承的类型化字段），在 Cloudflare Workers 上运行基于 D1 JSON1 的实时 .base YAML 查询视图、有界 /= 公式与幂等 /button 动作。"
+---
+
+<ComponentPreview
+  name="supertags-demo"
+  height="720px"
+  caption="挂载具备继承类型化属性的可组合 #supertag，编辑基于 SQLite JSON1 的实时 .base 表格/看板/卡片视图，计算有界 /= 公式，并触发 /button 工作区动作。"
+/>
+
+<ProSliceInfo name="workspace-types" />
+
+## 解决的问题
+
+- 使用 C3 MRO 解析可组合的 `#supertag` 多重继承，并配合单调安全格（`locked`、`required`、`sensitivity`），在保存前拦截继承环路、冲突的优先级顺序与字段类型冲突。
+- 通过单行原子乐观 CAS（`supertag_docs` 含 `tags_json` 与 `properties_json`）将模式与类型化文档属性持久化到 Cloudflare D1，确保并发写入落败时不会导致标签索引失步。
+- 将 `.base` YAML 视图编译为参数化的 SQLite/D1 JSON1 查询，内置二值谓词守卫、绑定至 `(tenantId, spaceId, viewSpecHash, visibilityGeneration)` 的 NULL 安全键集游标，以及硬性的 80 参数上限。
+- 运行于严格的 Web 标准 `ES2023+DOM`（`"types": []`）环境，Worker 零 `platejs` 运行时开销，并可直接对接 `@plate-business/security-kernel`（`kernel.createBusinessWorkspaceTypesGuard()`），实现服务端权威准入锁、双视图字段脱敏、公式无干扰校验与签名 WORM 动作回执。
+
+## 快速开始
+
+```ts
+import { D1WorkspaceTypesStore } from '@/lib/workspace-types/workspace-types-store';
+import { createWorkspaceTypesWorkerHandler } from '@/lib/workspace-types/workspace-types-worker';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const store = new D1WorkspaceTypesStore(env.DB);
+    return createWorkspaceTypesWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      businessGuard: securityKernel.createBusinessWorkspaceTypesGuard({
+        defaultSpaceId: 'default',
+      }),
+      store,
+    })(request);
+  },
+};
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/workspace-types` 或 `npx @platejs/cli sync @plate-pro/workspace-types` 会将 `@lib/workspace-types/README.md` 复制到你的仓库，其中包含路由规范、D1 表结构 SQL 与 Business 安全守卫接线说明。
+
+## 相关文档
+
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

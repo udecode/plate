@@ -249,6 +249,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Worker + D1 FTS5 或本地 stdio/HTTP',
     title: '多知识库 MCP、ACP 与 CloudSafe 记忆路由器',
   },
+  'workspace-migrator': {
+    description:
+      '独立 Cloudflare Worker（无需编辑器运行时）、D1 栅栏租约任务存储与 R2 产物存储、Notion 2025-09-03 / Confluence v2 / GitBook / Mintlify API 批量连接器、SSRF 校验的 R2 资源转存以及 Business CloudSafe 隔离守卫。',
+    infra: 'Cloudflare Workers + D1 + R2（无需 platejs 运行时）',
+    title: '工作区迁移器与资源转存 Worker',
+  },
   'workspace-types': {
     description:
       '独立 Cloudflare Worker（无需编辑器运行时）、单行原子 D1/内存存储（含 tags_json）、SQLite/D1 JSON1 查询与键集游标分页、有界 /= 公式以及面向 Business 安全门禁的 /button 动作。',
@@ -324,6 +330,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'wire-redaction': '同步帧线上级读取脱敏',
   'workspace-branch-inbox-and-refactor-locks':
     '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
+  'workspace-migration-quarantine-dlp-and-cloudsafe':
+    '工作区迁移 ZIP/XXE/SSRF/XSS/CSV 隔离、DLP 自动 CloudSafe 标记与 WORM pwm1. 回执',
   'workspace-query-fts-acl-and-cursor-isolation':
     '工作区查询 FTS5/JSON1 权限控制、签名游标隔离与零泄露聚合',
   'workspace-schemas-lock-redaction-and-formula-sandbox':

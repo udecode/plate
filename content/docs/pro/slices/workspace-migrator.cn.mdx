@@ -1,0 +1,52 @@
+---
+title: 工作区迁移器
+description: 将 Notion ZIP、Obsidian 知识库、Logseq 图谱、Evernote .enex 文件、Confluence 导出包、GitBook 空间、Mintlify 文档与 .docx 文件夹迁移为洁净的 Markdown 与 Records，自动重写 wikilink 并执行 CloudSafe 隔离。
+---
+
+<ComponentPreview
+  name="workspace-migrator-demo"
+  caption="将 Notion ZIP、Obsidian 知识库、Logseq 图谱、Evernote .enex、Confluence 导出包与 .docx 文件夹迁移为洁净的 Markdown 与 Records，自动重写 wikilink、生成损失与保真台账并执行 CloudSafe 隔离。"
+/>
+
+<ProSliceInfo name="workspace-migrator" />
+
+## 解决的问题
+
+- 解包 Notion 双层 ZIP 归档、Obsidian 知识库、Logseq 图谱、Evernote `.enex` 笔记本、Confluence HTML/storage 导出包与 `.docx` 文件夹，内置流式有界 DEFLATE 压缩比检查、重叠跨度拦截、XXE 阻止与防冲突路径净化。
+- 将 Notion 32 位十六进制 UUID 链接、Confluence 页面链接与 Obsidian/Logseq 引用重写为洁净的 `[[wikilinks]]`，把 CSV 与 Notion 数据库物化为类型化 `Records` 行笔记与 `.base` 视图，并为每个文件输出损失与保真台账（Loss & Fidelity Ledger）。
+- 在自托管 Cloudflare Workers 上直连 Notion（`2025-09-03` 多数据源 API）、Confluence REST API v2、GitBook 与 Mintlify，使用 D1 栅栏租约元数据、R2 产物存储与经过魔数校验的资源转存，并自动跳过 `CloudSafe` 私有资源。
+- 直接对接 `@plate-business/security-kernel`，实现服务端归档、SSRF、VBA 与 CSV 注入隔离、DLP 自动触发 `CloudSafe` `private: true` frontmatter 标记、签名 WORM 迁移回执，以及 `plate verify --suite workspace-migration` CI 验证。
+
+## 快速开始
+
+```ts
+import {
+  D1WorkspaceMigratorStore,
+  createR2MigrationArtifactStore,
+} from '@/lib/workspace-migrator/workspace-migrator-store';
+import { createWorkspaceMigratorWorker } from '@/lib/workspace-migrator/workspace-migrator-worker';
+
+export default {
+  fetch(request: Request, env: { BUCKET: R2Bucket; DB: D1Database }) {
+    return createWorkspaceMigratorWorker({
+      allowedAssetHosts: ['cdn.example.com'],
+      allowedOrigins: ['https://app.example.com'],
+      artifactStore: createR2MigrationArtifactStore(env.BUCKET),
+      authorize: async (req) => verifySession(req),
+      businessGuard: securityKernel.createBusinessWorkspaceMigratorGuard(),
+      requireBusinessGuard: true,
+      store: new D1WorkspaceMigratorStore(env.DB),
+    }).fetch(request);
+  },
+};
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/workspace-migrator` 或 `npx @platejs/cli sync @plate-pro/workspace-migrator` 会将 `@lib/workspace-migrator/README.md` 复制到你的仓库，其中包含 D1 表结构 SQL、R2 绑定配置、API 连接器示例与 Business 安全守卫接线说明。
+
+## 相关文档
+
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)
