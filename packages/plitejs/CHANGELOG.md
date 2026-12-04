@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.26
+
+### Patch Changes
+
+- [`86f655a`](https://github.com/udecode/plate/commit/86f655a07d8ad47f1f7c55dfb70a08caf1f9fe66) by [@zbeyens](https://github.com/zbeyens) – Share one `LocalSyncApi` instance per editor owner across views in `localSync()` so mounting `<EditorRoot>` does not spawn duplicate oplogs or relay subscriptions.
+
 ## 54.0.0-beta.25
 
 ### Patch Changes

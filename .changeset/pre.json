@@ -332,6 +332,7 @@
     "plite-grid-locked-command-frame",
     "plite-history-keydown-guards",
     "plite-history-tx-reads",
+    "plite-local-sync-owner-singleton",
     "plite-markdown-filesystem-bridge",
     "plite-merge-derived-read-hooks",
     "plite-mixed-height-click-caret",
