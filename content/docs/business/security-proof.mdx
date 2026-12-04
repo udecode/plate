@@ -1,16 +1,16 @@
 ---
 title: Security Proof
-description: Run 42 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
+description: Run 43 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
 ---
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 42 must-fail security canaries against your real policy and PDF renderer.
+`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 43 must-fail security canaries against your real policy and PDF renderer.
 
 ## What it enforces
 
 - **Fail-fast profile readiness gate:** `assertSecurityProfileReady(kernel.profile)` rejects policies missing a non-empty `policyVersion`, redaction, propose-only agent confinement, audit hash chaining, approval gates, or media allowlists before CI runs deeper suites.
-- **42 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
+- **43 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Agent confinement, Managed Workspace Policy, composer DLP, Live Blocks and MCP Apps CSP guards, artifact locks, Share/Remix forks, and board isolation.
   - **Approvals & audit trails:** Revision-pinned approvals, separation of duties, voting quorums, signing packets, ink review gates, and tamper-evident WORM audit chains.

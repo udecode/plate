@@ -205,6 +205,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'raster-image-region-redaction',
         title: 'Byte-stripped raster image-region redaction',
       },
+      {
+        id: 'typst-pdf-real-compilation',
+        title: 'Real Typst PDF/A compilation & XMP/Info inspection',
+      },
     ],
     id: 'publishing',
   },
@@ -458,16 +462,19 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'publishing',
     description:
-      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, and Typst/Chromium PDF Worker.',
+      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, hardened self-hosted Gotenberg v9 Docker recipe/adapter, and Typst WASM font-asset packaging PDF Worker.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
       '@lib/press/page-css.ts',
       '@lib/press/typst-compiler.ts',
+      '@lib/press/gotenberg-adapter.ts',
+      '@lib/press/docker-compose.gotenberg.yml',
       '@lib/press/llms-compiler.ts',
       '@lib/press/pdf-worker.ts',
       '@lib/press/README.md',
     ],
-    infra: 'Cloudflare Worker + Browser Rendering or Typst sidecar',
+    infra:
+      'Cloudflare Worker + Browser Rendering, Gotenberg v9 Docker, or Typst WASM/CLI',
     name: 'docs-press',
     registryDependencies: [],
     relatedPluginHref: '/docs/static',

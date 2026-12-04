@@ -11,7 +11,7 @@ description: 在自有基础设施中渲染不可逆脱敏、零网络出站、�
 
 - **渲染前不可逆 AST 脱敏：** 在生成 HTML 或 Typst 输出前先从文档树中剥离受限区块、章节、标签页、评论与作者修订，确保隐藏文本绝不进入 PDF 文件。
 - **字节级光栅图像区域脱敏：** 采用纯 TypeScript Web 标准编解码器对 PNG 进行解码，不可逆烧毁归一化脱敏框内的像素，剥离 EXIF/`tEXt`/`iTXt`/`zTXt`/`iCCP` 元数据块，并重新编码为仅含 `IHDR`/`IDAT`/`IEND` 的洁净 PNG；当格式无法像素烧毁或脱敏边界非法时默认安全剥离整张图像，使已脱敏区域无法从 PDF 图像 XObject 中恢复。
-- **零网络浏览器与 Typst 渲染器：** 内置面向 Cloudflare Browser Rendering（`createCloudflareBrowserRenderer`）与 Node Playwright（`createPlaywrightRenderer`）的离线禁 JS 适配器，以及支持 PDF/A-2b 归档标准的无浏览器 Typst 渲染器（`createTypstComplianceRenderer`）。
+- **零网络浏览器与 Typst 渲染器：** 内置面向 Cloudflare Browser Rendering（`createCloudflareBrowserRenderer`）与 Node Playwright（`createPlaywrightRenderer`）的离线禁 JS 适配器，以及支持 PDF/A-2b/2u/3b、PDF/UA-1 与 PDF 1.7/2.0、SHA-256 校验字体清单预加载、缺字默认拒绝校验、隔离本地 `typst` CLI 适配器（`createLocalTypstCliCompiler`）与字节级 `/Info`/XMP 检查器（`inspectCompliancePdfBytes`）的无浏览器 Typst 渲染器（`createTypstComplianceRenderer`）。
 - **防 SSRF 媒体内联：** 通过你自己的存储回调（如 R2 或 S3）或显式白名单解析私有图片，拦截回环地址与云元数据地址，并在渲染前拒绝 SVG 等非光栅格式。
 - **取证水印、元数据清理与签名证明：** 加盖收件人与文档哈希水印，原地清理 `/Info` 与 `/ID` PDF 元数据，将导出记录写入你的 WORM `AuditStore`，并返回可用 `verifyCompliancePdfAttestation` 验签的 Ed25519 或 HMAC-SHA256 证明。
 - **受众脱敏幻灯片 PDF：** `renderComplianceDeckPdf` 在渲染 16:9 横版演示文稿前会剥离演讲者备注、隐藏幻灯片、受限章节与画框外白板项，并将收件人交付物与仅限服务端留存的审计元数据隔离。
