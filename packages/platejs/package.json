@@ -383,6 +383,11 @@
       "import": "./dist/workspace/index.js",
       "default": "./dist/workspace/index.js"
     },
+    "./workspace/blobs": {
+      "types": "./dist/workspace/blobs/index.d.ts",
+      "import": "./dist/workspace/blobs/index.js",
+      "default": "./dist/workspace/blobs/index.js"
+    },
     "./workspace/query": {
       "types": "./dist/workspace/query/index.d.ts",
       "import": "./dist/workspace/query/index.js",
@@ -492,6 +497,7 @@
     "lint:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload",
     "lint:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload-react",
     "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace",
+    "lint:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-blobs",
     "lint:partition:workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-query",
     "lint:partition:workspace-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-react",
     "lint:partition:workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-server",
@@ -563,6 +569,7 @@
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace",
+    "test:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-blobs",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },

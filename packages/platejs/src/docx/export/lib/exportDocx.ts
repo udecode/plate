@@ -80,6 +80,7 @@ import {
   type PageSize,
 } from './ooxmlBuilder';
 import { checkDocxOutput } from './outputSafety';
+import type { DocxBlobSource } from './outputSafety';
 import {
   createReviewProjection,
   findTableReviewDiagnostics,
@@ -93,6 +94,7 @@ import type {
   DocxRunStyle,
 } from './styles';
 
+export type { DocxBlobSource };
 export {
   type DocxCommentAuthor,
   type DocxCommentReaction,
@@ -117,6 +119,8 @@ export type {
 export type DocxExportOptions = Readonly<{
   /** Fetch remote HTTP(S) images during export. @default false */
   allowRemoteImages?: boolean;
+  /** Optional content-addressed blob store reader resolving `blob:<sha256>` images during export. */
+  blobs?: DocxBlobSource;
   /** Word comments whose ranges address the editor's stored document. */
   comments?: readonly DocxComment[];
   /**
@@ -188,6 +192,7 @@ export type DocxDocumentExportOptions = DocxExportOptions &
 
 type CapturedOutputOptions = Readonly<{
   allowRemoteImages: boolean;
+  blobs: DocxBlobSource | undefined;
   fontFamily: string | undefined;
   getAuthor:
     | ((userId: string) => DocxCommentAuthor | null | undefined)
@@ -209,6 +214,7 @@ const snapshotOutputOptions = (
 ): CapturedOutputOptions =>
   Object.freeze({
     allowRemoteImages: options.allowRemoteImages === true,
+    blobs: options.blobs,
     fontFamily: options.fontFamily,
     getAuthor: options.getAuthor,
     lossPolicy: options.lossPolicy ?? 'reject',
@@ -1507,6 +1513,7 @@ export async function exportDocx(
   try {
     const compiled = await resolveCompiledDocxDocument(pending, {
       allowRemoteImages: captured.allowRemoteImages,
+      blobs: captured.blobs,
       signal: captured.signal,
     });
 

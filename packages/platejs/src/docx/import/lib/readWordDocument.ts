@@ -110,13 +110,28 @@ const emuToPx = (raw: string | undefined): number | undefined => {
   return Number.isSafeInteger(px) && px > 0 ? px : undefined;
 };
 
+export type DocxImportBlobOffload = {
+  inlineThresholdBytes: number;
+  inlineTotalBytes: number;
+  maxInlineTotalBytes: number;
+  nonce: string;
+  offloadedParts: Map<
+    string,
+    Readonly<{ bytes: Uint8Array; mimeType: string; placeholder: string }>
+  >;
+};
+
 export type DocxImportImageBudget = {
+  blobOffload?: DocxImportBlobOffload;
   chargedParts: Set<string>;
   dataUrls: Map<string, string>;
   totalBytes: number;
 };
 
-export const createDocxImportImageBudget = (): DocxImportImageBudget => ({
+export const createDocxImportImageBudget = (
+  blobOffload?: DocxImportBlobOffload
+): DocxImportImageBudget => ({
+  ...(blobOffload ? { blobOffload } : {}),
   chargedParts: new Set(),
   dataUrls: new Map(),
   totalBytes: 0,
@@ -1176,7 +1191,31 @@ export const readWordStory = (
         imageBudget.chargedParts.add(rel.targetPart);
         imageBudget.totalBytes += bytes.byteLength;
       }
-      dataUrl = `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
+      const offload = imageBudget.blobOffload;
+
+      if (
+        offload &&
+        (bytes.byteLength > offload.inlineThresholdBytes ||
+          offload.inlineTotalBytes + bytes.byteLength >
+            offload.maxInlineTotalBytes)
+      ) {
+        const placeholder = `https://docx-blob.invalid/${offload.nonce}/${offload.offloadedParts.size}/${encodeURIComponent(rel.targetPart)}`;
+
+        offload.offloadedParts.set(
+          rel.targetPart,
+          Object.freeze({
+            bytes: bytes.slice(),
+            mimeType: detectedMime,
+            placeholder,
+          })
+        );
+        dataUrl = placeholder;
+      } else {
+        if (offload) {
+          offload.inlineTotalBytes += bytes.byteLength;
+        }
+        dataUrl = `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
+      }
       imageBudget.dataUrls.set(rel.targetPart, dataUrl);
     }
     if (inHyperlink && inFormatChangeDeletePass === 0) {

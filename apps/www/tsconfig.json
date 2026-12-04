@@ -168,6 +168,9 @@
         "../../packages/platejs/src/react/features/upload/index.ts"
       ],
       "platejs/workspace": ["../../packages/platejs/src/workspace/index.ts"],
+      "platejs/workspace/blobs": [
+        "../../packages/platejs/src/workspace/blobs/index.ts"
+      ],
       "platejs/workspace/query": [
         "../../packages/platejs/src/workspace/query/index.ts"
       ],
@@ -209,6 +212,9 @@
       ],
       "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
       "plitejs/workspace": ["../../packages/plitejs/src/workspace/index.ts"],
+      "plitejs/workspace/blobs": [
+        "../../packages/plitejs/src/workspace/blobs/index.ts"
+      ],
       "plitejs/workspace/query": [
         "../../packages/plitejs/src/workspace/query/index.ts"
       ],

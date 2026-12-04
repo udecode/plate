@@ -157,7 +157,7 @@ export const canonicalJsonString = (value: unknown): string => {
 };
 
 /** Length-prefixed injective UTF-8 encoding preventing cross-field concatenation collisions. */
-const encodeInjectiveFields = (
+export const encodeInjectiveFields = (
   fields: readonly string[]
 ): Uint8Array<ArrayBuffer> => {
   const encoded = fields.map((field) => UTF8_ENCODER.encode(field));
@@ -1315,8 +1315,56 @@ export const deriveEpochSubkey = async (
   );
 };
 
+/**
+ * Derives domain-separated HKDF-SHA-256 pseudorandom bits from an HKDF `epochKey`.
+ * Reused by Wave 2 `#11` (`content-addressed-blob-store`) for keyed remote slot IDs.
+ */
+export const deriveEpochBits = async (
+  epochKey: CryptoKey,
+  options: Readonly<{
+    bits?: number;
+    info: Uint8Array;
+    salt: Uint8Array;
+  }>
+): Promise<Uint8Array> => {
+  const bits = options.bits ?? 256;
+
+  if (!Number.isInteger(bits) || bits <= 0 || bits % 8 !== 0) {
+    throw new LocalSyncError(
+      'invalid-key',
+      'bits must be a positive multiple of 8.'
+    );
+  }
+  if (options.salt.byteLength < 16) {
+    throw new LocalSyncError(
+      'invalid-key',
+      'HKDF salt must be at least 16 bytes.'
+    );
+  }
+  const domainPrefix = UTF8_ENCODER.encode(DOMAIN_SUBKEY);
+  const fullInfo = new Uint8Array(
+    domainPrefix.byteLength + options.info.byteLength
+  );
+
+  fullInfo.set(domainPrefix, 0);
+  fullInfo.set(options.info, domainPrefix.byteLength);
+
+  const raw = await getSubtle().deriveBits(
+    {
+      hash: 'SHA-256',
+      info: toCryptoBytes(fullInfo),
+      name: 'HKDF',
+      salt: toCryptoBytes(options.salt),
+    },
+    epochKey,
+    bits
+  );
+
+  return new Uint8Array(raw);
+};
+
 /** Storage chunk kind carried by an `EncryptedEnvelope`. */
-export type EnvelopeKind = 'inc' | 'shallow' | 'snap';
+export type EnvelopeKind = 'blob' | 'inc' | 'shallow' | 'snap';
 
 /**
  * Pure-TS WebCrypto authenticated envelope (`HKDF-SHA-256` per-envelope key +
@@ -1541,7 +1589,8 @@ export const verifyEnvelopeSignature = async (
     envelope.epochId !== epochRecord.epochId ||
     (envelope.kind !== 'inc' &&
       envelope.kind !== 'snap' &&
-      envelope.kind !== 'shallow')
+      envelope.kind !== 'shallow' &&
+      envelope.kind !== 'blob')
   ) {
     return Object.freeze({ ok: false, reason: 'invalid-signature' });
   }

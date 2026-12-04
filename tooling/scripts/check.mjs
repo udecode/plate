@@ -1327,6 +1327,23 @@ export const steps = [
     key: [],
   },
   {
+    name: 'blob-store-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:blob-store-invariants',
+    light: 'pnpm check:blob-store-invariants --light',
+    invariant:
+      '64-bit streaming SHA-256 differential equivalence, chunked half-open range reads and write-stream poisoning, object-owned concurrent abort/GC isolation, authorization-domain E2EE signed blob slots with role rejection and O(1) rewrap / streaming reencrypt, fail-closed workspace GC and ref-driven egress gating, filesystem storage adapter, and sniffed non-script MIME URL cache hold.',
+    fix: 'Fix packages/plitejs/src/workspace/blobs/, packages/plitejs/src/core/sha256.ts, or packages/plitejs/src/sync/local/crypto.ts; debug with pnpm check:blob-store-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/blob-store-invariants.ts',
+      'packages/plitejs/src/workspace/blobs/',
+      'packages/plitejs/src/core/sha256.ts',
+      'packages/plitejs/src/sync/local/crypto.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'workspace-query-invariants',
     cores: 2,
     private: true,

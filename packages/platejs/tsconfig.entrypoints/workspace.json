@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace.tsbuildinfo"
   },
   "exclude": [
+    "../src/workspace/blobs/**/*",
     "../src/workspace/query/**/*",
     "../src/workspace/server/**/*",
     "../src/workspace/react/**/*",

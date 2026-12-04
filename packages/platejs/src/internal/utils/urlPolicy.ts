@@ -10,6 +10,7 @@ export type UrlDecision =
   | Readonly<{ ok: false; reason: 'empty' | 'malformed' | 'scheme' }>;
 
 const SCHEME = /^([a-z][a-z\d+.-]*):/iu;
+const CANONICAL_BLOB_URI = /^blob:[0-9a-f]{64}$/;
 const RASTER_DATA_URL =
   /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
 // Script-capable destinations a reader must never open, whatever the app allows.
@@ -161,6 +162,13 @@ export const isScriptCapableUrl = (url: string) => {
 
   return !decision.ok && decision.reason === 'scheme';
 };
+
+/**
+ * Whether `url` is a canonical content-addressed blob URI (`blob:<64-lowercase-hex>`),
+ * disjoint from ephemeral browser `URL.createObjectURL` strings (`blob:<origin>/<uuid>`).
+ */
+export const isBlobUri = (value: unknown): value is string =>
+  typeof value === 'string' && CANONICAL_BLOB_URI.test(value);
 
 /**
  * Whether `url` is a bare `http://` or `https://` autolink literal with no

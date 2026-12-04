@@ -23,6 +23,7 @@ export default defineDirectPackageConfig(
       'sync/react/index': 'src/sync/react/index.ts',
       'testing/index': 'src/testing/index.ts',
       'workspace/index': 'src/workspace/index.ts',
+      'workspace/blobs/index': 'src/workspace/blobs/index.ts',
       'workspace/query/index': 'src/workspace/query/index.ts',
       'workspace/server/index': 'src/workspace/server/index.ts',
       'workspace/react/index': 'src/workspace/react/index.ts',
@@ -76,6 +77,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/workspace/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/blobs/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

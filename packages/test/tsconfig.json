@@ -95,6 +95,7 @@
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
       "platejs/upload/react": ["../platejs/src/react/features/upload/index.ts"],
       "platejs/workspace": ["../platejs/src/workspace/index.ts"],
+      "platejs/workspace/blobs": ["../platejs/src/workspace/blobs/index.ts"],
       "platejs/workspace/query": ["../platejs/src/workspace/query/index.ts"],
       "platejs/workspace/react": ["../platejs/src/workspace/react/index.ts"],
       "platejs/workspace/server": ["../platejs/src/workspace/server/index.ts"],
@@ -118,6 +119,7 @@
       "plitejs/sync/server": ["../plitejs/src/sync/server/index.ts"],
       "plitejs/testing": ["../plitejs/src/testing/index.ts"],
       "plitejs/workspace": ["../plitejs/src/workspace/index.ts"],
+      "plitejs/workspace/blobs": ["../plitejs/src/workspace/blobs/index.ts"],
       "plitejs/workspace/query": ["../plitejs/src/workspace/query/index.ts"],
       "plitejs/workspace/react": ["../plitejs/src/workspace/react/index.ts"],
       "plitejs/workspace/server": ["../plitejs/src/workspace/server/index.ts"]

@@ -25,11 +25,13 @@ export {
 export {
   createGenesisKeyEpoch,
   decryptEnvelope,
+  deriveEpochBits,
   deriveEpochSubkey,
   type DeviceIdentity,
   type DevicePublicIdentity,
   type E2eeEpochMember,
   type E2eeMemberRole,
+  encodeInjectiveFields,
   encryptEnvelope,
   type EncryptedEnvelope,
   type EnvelopeKind,

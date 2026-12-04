@@ -24,7 +24,7 @@ import {
 import type { TxDeclaredMethod } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
-import { decideUrl } from '../../../internal/utils/urlPolicy';
+import { decideUrl, isBlobUri } from '../../../internal/utils/urlPolicy';
 import type {
   AlignedMediaInsertInput,
   FileInsertInput,
@@ -137,6 +137,8 @@ const createMediaChildren = (
       : [{ text: '' }];
 
 export const deriveFileNameFromUrl = (url: string): string | undefined => {
+  if (isBlobUri(url)) return undefined;
+
   try {
     const { pathname } = new URL(url, 'https://example.invalid');
     const raw = pathname.split('/').findLast(Boolean);
@@ -186,7 +188,9 @@ export function defineMediaPlugin(
         url: state.transformUrl?.(url) ?? url,
       };
 
-      return (state.isUrl ?? defaultIsUrl)(normalized.url) &&
+      return (state.isUrl
+        ? state.isUrl(normalized.url)
+        : defaultIsUrl(normalized.url) || isBlobUri(normalized.url)) &&
         decideUrl(kind, normalized.url).ok &&
         (normalized.sourceUrl === undefined ||
           decideUrl('navigation', normalized.sourceUrl).ok)

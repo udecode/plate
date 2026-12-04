@@ -41,6 +41,7 @@ import {
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import {
   decideUrl,
+  isBlobUri,
   isScriptCapableUrl,
 } from '../../../internal/utils/urlPolicy';
 import { withPlateFormatCompilation } from '../../../lib/editor/withPlite';
@@ -169,8 +170,23 @@ export type {
   DocxWarningDiagnostic,
 };
 
+/** Structural content-addressed blob sink satisfied by `BlobStore` (`platejs/workspace/blobs`). */
+export type DocxBlobSink = Readonly<{
+  put: (
+    bytes: Uint8Array,
+    options?: Readonly<{ signal?: AbortSignal }>
+  ) => Promise<Readonly<{ uri: string }>>;
+}>;
+
 export type DocxImportOptions<TRetainSource extends boolean = false> =
   Readonly<{
+    /**
+     * Byte threshold above which admitted raster images offload to `blobs` instead of inlining as `data:` URLs.
+     * Defaults to `0` when `blobs` is provided so all admitted images stay off-doc (with a 1 MiB aggregate inline cap when > 0).
+     */
+    blobInlineThresholdBytes?: number;
+    /** Optional content-addressed blob store sink offloading imported raster images to `blob:<sha256>` URIs. */
+    blobs?: DocxBlobSink;
     /**
      * Resolve display name and optional initials for a Plate `userId` when
      * verifying tracked-change author bindings in `customXml/item1.xml` against
@@ -5935,15 +5951,78 @@ type BoundedDocxImportOutcome<V extends Value> =
   | DocxImportFailure
   | (DocxImportSuccess<false, V> & Readonly<{ envelope?: DocxSourceEnvelope }>);
 
-const importBoundedDocx = <V extends Value>(
+const DOCX_MAX_AGGREGATE_INLINE_IMAGE_BYTES = 1_048_576;
+
+const replacePlaceholderImageUrls = <T>(
+  value: T,
+  replacements: ReadonlyMap<string, string>,
+  seen = new Map<object, unknown>()
+): T => {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  const existing = seen.get(value);
+
+  if (existing !== undefined) {
+    return existing as T;
+  }
+
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped = new Array<unknown>(value.length);
+
+    seen.set(value, mapped);
+    for (let i = 0; i < value.length; i += 1) {
+      const nextItem = replacePlaceholderImageUrls(
+        value[i],
+        replacements,
+        seen
+      );
+
+      mapped[i] = nextItem;
+      if (nextItem !== value[i]) changed = true;
+    }
+
+    return (changed ? Object.freeze(mapped) : value) as T;
+  }
+
+  const record = value as Record<string, unknown>;
+  let changed = false;
+  const clone: Record<string, unknown> = {};
+
+  seen.set(value, clone);
+  for (const key of Object.keys(record)) {
+    const prop = record[key];
+
+    if (key === 'url' && typeof prop === 'string') {
+      const nextUrl = replacements.get(prop);
+
+      if (nextUrl !== undefined) {
+        clone[key] = nextUrl;
+        changed = true;
+        continue;
+      }
+    }
+    const nextProp = replacePlaceholderImageUrls(prop, replacements, seen);
+
+    clone[key] = nextProp;
+    if (nextProp !== prop) changed = true;
+  }
+
+  return (changed ? Object.freeze(clone) : value) as T;
+};
+
+const importBoundedDocx = async <V extends Value>(
   target: DocxImportTarget<V>,
   pkg: BoundedDocxPackage,
   limits: DocxImportLimits,
   lossPolicy: 'allow' | 'reject',
   retainSource: boolean,
   resolveAuthorName: (userId: string) => string,
+  blobs?: DocxBlobSink,
+  blobInlineThresholdBytes?: number,
   signal?: AbortSignal
-): BoundedDocxImportOutcome<V> => {
+): Promise<BoundedDocxImportOutcome<V>> => {
   const parts = resolveDocxPackageParts(pkg.entries, pkg.mainDocumentPart);
   const { mainDocumentPart } = parts;
 
@@ -6136,7 +6215,21 @@ const importBoundedDocx = <V extends Value>(
         }
       })()
     : undefined;
-  const imageBudget = createDocxImportImageBudget();
+  const offloadNonce =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const imageBudget = createDocxImportImageBudget(
+    blobs
+      ? {
+          inlineThresholdBytes: blobInlineThresholdBytes ?? 0,
+          inlineTotalBytes: 0,
+          maxInlineTotalBytes: DOCX_MAX_AGGREGATE_INLINE_IMAGE_BYTES,
+          nonce: offloadNonce,
+          offloadedParts: new Map(),
+        }
+      : undefined
+  );
   const revisionBudget = { count: 0, limitHit: false };
   const numberingResolver = createDocxNumberingResolver({
     numbering: numberingDoc,
@@ -7031,41 +7124,39 @@ const importBoundedDocx = <V extends Value>(
     return null;
   };
 
-  const importedComments = [...comments.metadataById.values()].map(
-    (metadata) => {
-      const rawRange = resultCommentRanges.get(metadata.id);
-      const resolvedRange =
-        rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) < 0
-          ? rawRange
-          : rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) === 0
-            ? expandCollapsedCommentPoint(rawRange.anchor)
-            : null;
-      const commentTarget: Readonly<{ range: Range }> | null = resolvedRange
-        ? { range: resolvedRange }
-        : null;
+  let importedComments = [...comments.metadataById.values()].map((metadata) => {
+    const rawRange = resultCommentRanges.get(metadata.id);
+    const resolvedRange =
+      rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) < 0
+        ? rawRange
+        : rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) === 0
+          ? expandCollapsedCommentPoint(rawRange.anchor)
+          : null;
+    const commentTarget: Readonly<{ range: Range }> | null = resolvedRange
+      ? { range: resolvedRange }
+      : null;
 
-      if (!commentTarget) {
-        diagnostics.push(
-          docxLossyContent({
-            feature: 'comment-range',
-            message: `Comment ${metadata.id} has no complete imported range.`,
-            part: mainDocumentPart,
-            sourceId: metadata.id,
-          })
-        );
-      }
-
-      return Object.freeze({
-        ...metadata,
-        body:
-          commentBodyById.get(metadata.id) ??
-          ([
-            { children: [{ text: '' }], type: target.defaultBlockType },
-          ] as Value),
-        target: commentTarget,
-      });
+    if (!commentTarget) {
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'comment-range',
+          message: `Comment ${metadata.id} has no complete imported range.`,
+          part: mainDocumentPart,
+          sourceId: metadata.id,
+        })
+      );
     }
-  );
+
+    return Object.freeze({
+      ...metadata,
+      body:
+        commentBodyById.get(metadata.id) ??
+        ([
+          { children: [{ text: '' }], type: target.defaultBlockType },
+        ] as Value),
+      target: commentTarget,
+    });
+  });
 
   // Reconcile XML inventory entries by exact startCodeUnit against markup consumed by story readers.
   for (const entry of pkg.xmlInventory) {
@@ -7100,16 +7191,62 @@ const importBoundedDocx = <V extends Value>(
   }
 
   throwIfDocxAborted(signal, target.abortError);
+  const preOffloadPolicyDiagnostics = applyLossPolicy(diagnostics, lossPolicy);
+  const preOffloadPolicyFailure = failureFromDiagnostics(
+    preOffloadPolicyDiagnostics
+  );
+
+  if (preOffloadPolicyFailure) return preOffloadPolicyFailure;
+
+  if (
+    blobs &&
+    imageBudget.blobOffload &&
+    imageBudget.blobOffload.offloadedParts.size > 0
+  ) {
+    const replacements = new Map<string, string>();
+
+    for (const entry of imageBudget.blobOffload.offloadedParts.values()) {
+      throwIfDocxAborted(signal, target.abortError);
+      let stored: Readonly<{ uri: string }>;
+
+      try {
+        stored = await blobs.put(entry.bytes, { signal });
+      } catch (error) {
+        throwIfDocxAborted(signal, target.abortError);
+
+        return failed(decodeFailure(mainDocumentPart, error), diagnostics);
+      }
+      throwIfDocxAborted(signal, target.abortError);
+      const uri = typeof stored?.uri === 'string' ? stored.uri : '';
+
+      if (!isBlobUri(uri) || !decideUrl('image', uri).ok) {
+        return failed(
+          decodeFailure(
+            mainDocumentPart,
+            new Error(
+              `DOCX blob sink must return a canonical blob:<sha256> URI; received ${JSON.stringify(uri)}.`
+            )
+          ),
+          diagnostics
+        );
+      }
+      replacements.set(entry.placeholder, uri);
+    }
+
+    resultDocument = replacePlaceholderImageUrls(resultDocument, replacements);
+    importedComments = replacePlaceholderImageUrls(
+      importedComments,
+      replacements
+    );
+  }
+  throwIfDocxAborted(signal, target.abortError);
   try {
     target.assertDocument(resultDocument);
   } catch (error) {
     return failed(decodeFailure(mainDocumentPart, error), diagnostics);
   }
   throwIfDocxAborted(signal, target.abortError);
-  const policyDiagnostics = applyLossPolicy(diagnostics, lossPolicy);
-  const policyFailure = failureFromDiagnostics(policyDiagnostics);
-
-  if (policyFailure) return policyFailure;
+  const policyDiagnostics = preOffloadPolicyDiagnostics;
 
   const envelope = retainSource
     ? buildDocxSourceEnvelope({
@@ -7169,6 +7306,8 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
   target: DocxImportTarget<V>,
   source: ArrayBuffer | Blob,
   options: Readonly<{
+    blobInlineThresholdBytes: number | undefined;
+    blobs: DocxBlobSink | undefined;
     getAuthor:
       | ((userId: string) => DocxCommentAuthor | null | undefined)
       | undefined;
@@ -7188,13 +7327,15 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
 
     throwIfDocxAborted(options.signal, target.abortError);
     const resolveAuthorName = createImportAuthorResolver(options.getAuthor);
-    const result = importBoundedDocx(
+    const result = await importBoundedDocx(
       target,
       pkg,
       options.limits,
       options.lossPolicy,
       options.retainSource,
       resolveAuthorName,
+      options.blobs,
+      options.blobInlineThresholdBytes,
       options.signal
     );
 
@@ -7276,6 +7417,15 @@ export function importDocx<const TRetainSource extends boolean = false>(
   ) {
     throw new TypeError('retainSource must be a boolean.');
   }
+  if (
+    options.blobInlineThresholdBytes !== undefined &&
+    (!Number.isSafeInteger(options.blobInlineThresholdBytes) ||
+      options.blobInlineThresholdBytes < 0)
+  ) {
+    throw new TypeError(
+      'blobInlineThresholdBytes must be a non-negative safe integer.'
+    );
+  }
   const limits = resolveDocxImportLimits(options.limits);
   const { signal } = options;
 
@@ -7292,6 +7442,8 @@ export function importDocx<const TRetainSource extends boolean = false>(
       : source.slice(0, source.size);
 
   return runDocxImport(target, capturedSource, {
+    blobInlineThresholdBytes: options.blobInlineThresholdBytes,
+    blobs: options.blobs,
     getAuthor: options.getAuthor,
     limits,
     lossPolicy,

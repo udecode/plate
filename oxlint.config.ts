@@ -172,6 +172,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/sync/server/index.ts',
   'packages/platejs/src/testing/index.ts',
   'packages/platejs/src/workspace/index.ts',
+  'packages/platejs/src/workspace/blobs/index.ts',
   'packages/platejs/src/workspace/query/index.ts',
   'packages/platejs/src/workspace/react/index.ts',
   'packages/platejs/src/workspace/server/index.ts',

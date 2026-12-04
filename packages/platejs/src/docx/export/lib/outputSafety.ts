@@ -1,5 +1,6 @@
 import {
   decideUrl,
+  isBlobUri,
   isScriptCapableUrl,
   isScriptUrl,
 } from '../../../internal/utils/urlPolicy';
@@ -173,12 +174,25 @@ export type DocxImageResolution =
  * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
  * URL safety and `allowRemoteImages`.
  */
+/** Structural content-addressed blob reader satisfied by `BlobStore` (`platejs/workspace/blobs`). */
+export type DocxBlobSource = Readonly<{
+  read(
+    uri: string,
+    options?: Readonly<{ signal?: AbortSignal }>
+  ): Promise<Uint8Array | null>;
+}>;
+
 export const resolveDocxImage = async (
   source: string,
   {
     allowRemoteImages = false,
+    blobs,
     signal,
-  }: Readonly<{ allowRemoteImages?: boolean; signal?: AbortSignal }>
+  }: Readonly<{
+    allowRemoteImages?: boolean;
+    blobs?: DocxBlobSource;
+    signal?: AbortSignal;
+  }>
 ): Promise<DocxImageResolution> => {
   throwIfDocxAborted(signal);
   const decision = decideUrl('image', source);
@@ -229,6 +243,26 @@ export const resolveDocxImage = async (
       return {
         ok: false,
         reason: 'its remote source could not be fetched',
+        unsafeScript: false,
+      };
+    }
+  } else if (isBlobUri(decision.url) && blobs) {
+    try {
+      bytes = await blobs.read(decision.url, { signal });
+      throwIfDocxAborted(signal);
+      if (!bytes) {
+        return {
+          ok: false,
+          reason: 'its blob source could not be found in the blob store',
+          unsafeScript: false,
+        };
+      }
+    } catch {
+      if (signal?.aborted) throwIfDocxAborted(signal);
+
+      return {
+        ok: false,
+        reason: 'its blob source could not be read from the blob store',
         unsafeScript: false,
       };
     }

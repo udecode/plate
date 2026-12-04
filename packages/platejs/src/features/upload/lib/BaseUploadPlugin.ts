@@ -1112,7 +1112,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           };
           const hasLocalUrl = (picture: Element) =>
             typeof picture.url === 'string' &&
-            /^(?:blob|data):/iu.test(picture.url);
+            /^data:|^blob:(?:null\/|[a-z][\d+.a-z-]*:)/iu.test(picture.url);
           const stringsCarryPicture = () =>
             Array.from(input.types ?? []).some((format) => {
               // happy-dom's DataTransfer returns a pasted file from getData under its MIME type.

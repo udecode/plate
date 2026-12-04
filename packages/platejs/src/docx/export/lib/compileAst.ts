@@ -62,6 +62,7 @@ import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
 import { renderLatexToOmml } from './mathOmml';
 import {
+  type DocxBlobSource,
   resolveDocxImage,
   resolveDocxLinkUrl,
   type ResolvedDocxImage,
@@ -3979,7 +3980,11 @@ const hasPlainText = (inlines: readonly CompiledInline[]): boolean =>
 
 const resolveInlinesAsync = async (
   inlines: readonly PendingInline[],
-  options: Readonly<{ allowRemoteImages: boolean; signal?: AbortSignal }>,
+  options: Readonly<{
+    allowRemoteImages: boolean;
+    blobs?: DocxBlobSource;
+    signal?: AbortSignal;
+  }>,
   diagnostics: DocxDiagnostic[]
 ): Promise<CompiledInline[]> => {
   const out: CompiledInline[] = [];
@@ -4156,7 +4161,11 @@ const resolveInlinesAsync = async (
 
 const resolveBlocksAsync = async (
   blocks: readonly PendingBlock[],
-  options: Readonly<{ allowRemoteImages: boolean; signal?: AbortSignal }>,
+  options: Readonly<{
+    allowRemoteImages: boolean;
+    blobs?: DocxBlobSource;
+    signal?: AbortSignal;
+  }>,
   diagnostics: DocxDiagnostic[]
 ): Promise<CompiledBlock[]> => {
   const out: CompiledBlock[] = [];
@@ -5260,9 +5269,11 @@ export const resolveCompiledDocxDocument = async (
   pending: PendingCompiledDocx,
   {
     allowRemoteImages = false,
+    blobs,
     signal,
   }: Readonly<{
     allowRemoteImages?: boolean;
+    blobs?: DocxBlobSource;
     signal?: AbortSignal;
   }>
 ): Promise<CompiledDocxDocument> => {
@@ -5278,7 +5289,7 @@ export const resolveCompiledDocxDocument = async (
 
   throwIfDocxAborted(signal);
 
-  const resolveOptions = { allowRemoteImages, signal };
+  const resolveOptions = { allowRemoteImages, blobs, signal };
   const resolvedBlocks = await resolveBlocksAsync(
     mainStory.blocks,
     resolveOptions,

@@ -131,6 +131,11 @@
       "import": "./dist/workspace/index.js",
       "default": "./dist/workspace/index.js"
     },
+    "./workspace/blobs": {
+      "types": "./dist/workspace/blobs/index.d.ts",
+      "import": "./dist/workspace/blobs/index.js",
+      "default": "./dist/workspace/blobs/index.js"
+    },
     "./workspace/query": {
       "types": "./dist/workspace/query/index.d.ts",
       "import": "./dist/workspace/query/index.js",
