@@ -3,11 +3,15 @@ import * as React from 'react';
 
 import {
   isStatusTrackerData,
+  isValidSyncedTransclusionRole,
+  isValidSyncedTransclusionScope,
   isVotingTableData,
+  parseSyncedDocUrl,
   parseSyncedRootKey,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
+  type SyncedTransclusionScope,
 } from './synced-block-engine';
 import {
   BaseSyncedBlockPlugin,
@@ -144,10 +148,17 @@ export function SyncedComponentStateElementStatic(
   );
 }
 
+const SCOPE_LABELS: Record<SyncedTransclusionScope, string> = {
+  block: 'Block',
+  document: 'Document',
+  section: 'Section',
+};
+
 export function SyncedBlockElementStatic(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
   const visitedRoots = React.useContext(StaticRootStackContext);
+  const record = props.element as Record<string, unknown>;
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
     () =>
@@ -156,6 +167,21 @@ export function SyncedBlockElementStatic(
   );
   const syncedId =
     typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
+  const docUrl =
+    typeof record.docUrl === 'string' && parseSyncedDocUrl(record.docUrl)
+      ? record.docUrl
+      : undefined;
+  const parsedUrl = docUrl ? parseSyncedDocUrl(docUrl) : null;
+  const role = isValidSyncedTransclusionRole(record.transclusionRole)
+    ? record.transclusionRole
+    : undefined;
+  const scope = isValidSyncedTransclusionScope(record.transclusionScope)
+    ? record.transclusionScope
+    : undefined;
+  const sourceTitle =
+    typeof record.sourceTitle === 'string' && record.sourceTitle.length > 0
+      ? record.sourceTitle
+      : parsedUrl?.docId;
 
   if (typeof bodyKey === 'string' && visitedRoots.includes(bodyKey)) {
     return (
@@ -179,13 +205,38 @@ export function SyncedBlockElementStatic(
     failed = true;
   }
 
+  const showTransclusionMeta = Boolean(scope || role || docUrl);
+
   return (
     <EditorElement
       {...props}
-      className="my-2"
+      className={
+        showTransclusionMeta
+          ? 'my-2 rounded-lg border border-border/80 px-3.5 py-2.5'
+          : 'my-2'
+      }
       data-slot="synced-block-static"
+      data-synced-block-doc-url={docUrl}
       data-synced-block-id={syncedId ?? undefined}
+      data-synced-block-scope={scope}
     >
+      {showTransclusionMeta && (
+        <div
+          className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+          data-slot="synced-block-static-meta"
+        >
+          {scope && (
+            <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-medium text-foreground">
+              {SCOPE_LABELS[scope]}
+            </span>
+          )}
+          {role === 'source' ? (
+            <span>Synced source</span>
+          ) : sourceTitle ? (
+            <span>Transcluded from {sourceTitle}</span>
+          ) : null}
+        </div>
+      )}
       {failed ? (
         <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           Synced component unavailable.

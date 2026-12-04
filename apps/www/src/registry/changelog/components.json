@@ -115,6 +115,11 @@
       "2026-12-04-smart-chip-salesforce-embed-writeback",
       "2026-12-03-polish-smart-chip-demo"
     ],
+    "synced-block": ["2026-12-04-synced-transclusion-unlinked-mentions"],
+    "synced-block-demo": [
+      "2026-12-04-synced-transclusion-unlinked-mentions",
+      "2026-12-02-polish-synced-block-demo"
+    ],
     "agent-canvas": [
       "2026-12-03-add-agent-canvas",
       "2026-12-03-slim-agent-registry-exports"
@@ -1218,7 +1223,6 @@
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],
     "pengpt": ["2026-12-02-pengpt-demo"],
     "emailpress-demo": ["2026-12-02-polish-emailpress-demo"],
-    "synced-block-demo": ["2026-12-02-polish-synced-block-demo"],
     "reference": [
       "2026-12-02-rank-options-and-menu-ranking",
       "2026-12-02-simplify-workflow-demos",

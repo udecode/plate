@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-synced-transclusion-unlinked-mentions",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-synced-transclusion-unlinked-mentions.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add workspace-backed two-way synced transclusion and unlinked mentions drawer",
+  "targets": [
+    {
+      "name": "synced-block",
+      "files": [
+        "apps/www/src/registry/components/editor/synced-block-engine.ts",
+        "apps/www/src/registry/components/editor/synced-block-plugin.ts",
+        "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "apps/www/src/registry/components/editor/synced-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "synced-block-demo",
+      "files": ["apps/www/src/registry/examples/synced-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-synced-block-workspace-backed-two-way-472cbba1",
+      "kind": "new",
+      "summary": "Add workspace-backed two-way synced transclusion and unlinked mentions drawer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["synced-block", "synced-block-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-synced-transclusion-unlinked-mentions",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

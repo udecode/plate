@@ -124,6 +124,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-synced-transclusion-unlinked-mentions",
+      "href": "/registry/changelog/2026-12-04-synced-transclusion-unlinked-mentions.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add workspace-backed two-way synced transclusion and unlinked mentions drawer",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["synced-block", "synced-block-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-artifact-workspace",
       "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
       "status": "draft",

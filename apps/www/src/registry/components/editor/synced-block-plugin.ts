@@ -1,5 +1,6 @@
 import {
   type Ancestor,
+  BaseLinkPlugin,
   BaseParagraphPlugin,
   type ContentSlice,
   definePlugin,
@@ -17,13 +18,25 @@ import {
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { domCommands } from 'platejs/dom';
+import { BaseReferencePlugin } from 'platejs/reference';
+import {
+  type DocId,
+  formatDocUrl,
+  parseDocUrl,
+  type Workspace,
+} from 'platejs/workspace';
 
 import {
   extractComponentStateFromRoot,
+  type FindUnlinkedMentionsOptions,
+  findWorkspaceUnlinkedMentions,
   isStatusTrackerData,
   isSyncedComponentData,
   isValidSyncedId,
+  isValidSyncedTransclusionRole,
+  isValidSyncedTransclusionScope,
   isVotingTableData,
+  parseSyncedDocUrl,
   parseSyncedRootKey,
   type StatusTrackerData,
   type StructuredSyncedComponentKind,
@@ -32,9 +45,18 @@ import {
   SYNCED_BLOCK_TYPE,
   SYNCED_COMPONENT_STATE_TYPE,
   type SyncedRootKey,
+  type SyncedTransclusionRole,
+  type SyncedTransclusionScope,
   toSyncedRootKey,
+  type UnlinkedMentionCandidate,
+  type UnlinkedMentionDocument,
+  type UnlinkedMentionTarget,
   type VotingTableData,
 } from './synced-block-engine';
+
+export type SyncedBlockEditor = NonNullable<
+  ReturnType<ReturnType<Workspace['doc']>['editor']>
+>;
 
 export type SyncedBlockStatus = 'cycle' | 'loading' | 'ready' | 'unavailable';
 
@@ -48,6 +70,10 @@ export type SyncedBlockSnapshot = Readonly<{
 export type SyncedBlockElementNode = Readonly<{
   childRoots: { body: SyncedRootKey };
   children: [{ text: '' }];
+  docUrl?: string;
+  sourceTitle?: string;
+  transclusionRole?: SyncedTransclusionRole;
+  transclusionScope?: SyncedTransclusionScope;
   type: typeof SYNCED_BLOCK_TYPE;
 }>;
 
@@ -61,7 +87,11 @@ export type SyncedComponentStateElementNode = Readonly<{
 export type AttachSyncedBlockPortalInput = Readonly<{
   at?: readonly number[];
   content?: Value;
+  docUrl?: string;
+  sourceTitle?: string;
   syncedId: string;
+  transclusionRole?: SyncedTransclusionRole;
+  transclusionScope?: SyncedTransclusionScope;
 }>;
 
 type SyncedBlockPluginState = {
@@ -77,6 +107,11 @@ type SyncedBlockPluginState = {
 };
 
 const HTML_SYNCED_ROOT_ATTR = 'data-editor-html-synced-block-root';
+const HTML_SYNCED_DOC_URL_ATTR = 'data-editor-html-synced-block-doc-url';
+const HTML_SYNCED_ROLE_ATTR = 'data-editor-html-synced-block-role';
+const HTML_SYNCED_SCOPE_ATTR = 'data-editor-html-synced-block-scope';
+const HTML_SYNCED_SOURCE_TITLE_ATTR =
+  'data-editor-html-synced-block-source-title';
 const HTML_COMPONENT_STATE_ATTR = 'data-editor-html-synced-component-state';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -308,7 +343,7 @@ const isTableNode = (node: Ancestor): boolean =>
     node.type === PLUGINS.tableCell ||
     node.type === PLUGINS.tableRow);
 
-export function isEditorProposing(editor: Editor): boolean {
+export function isEditorProposing(editor: SyncedBlockEditor): boolean {
   const authored = editor.plugin(AuthoredPlugin);
   if (!authored.installed) return false;
   const view = authored.read.view();
@@ -345,7 +380,7 @@ const mustUnwrapInEditor = (editor: Editor): boolean =>
  * `synced:<id>` root key instead of silently cloning to `synced:<id>:copy:*`.
  */
 export function attachSyncedBlockPortal(
-  editor: Editor,
+  editor: SyncedBlockEditor,
   input: AttachSyncedBlockPortalInput
 ): boolean {
   if (!isValidSyncedId(input.syncedId)) return false;
@@ -365,6 +400,16 @@ export function attachSyncedBlockPortal(
     const element: SyncedBlockElementNode = {
       childRoots: { body: rootKey },
       children: [{ text: '' }],
+      ...(input.docUrl && parseSyncedDocUrl(input.docUrl) !== null
+        ? { docUrl: input.docUrl }
+        : {}),
+      ...(input.sourceTitle ? { sourceTitle: input.sourceTitle } : {}),
+      ...(input.transclusionRole
+        ? { transclusionRole: input.transclusionRole }
+        : {}),
+      ...(input.transclusionScope
+        ? { transclusionScope: input.transclusionScope }
+        : {}),
       type: SYNCED_BLOCK_TYPE,
     };
     if (input.at) {
@@ -383,7 +428,7 @@ export function attachSyncedBlockPortal(
  * transaction. Refuses in `propose` or read-only mode.
  */
 export function unsyncSyncedBlockPortal(
-  editor: Editor,
+  editor: SyncedBlockEditor,
   path: readonly number[]
 ): boolean {
   if (editor.read.view.isReadOnly() || isEditorProposing(editor)) return false;
@@ -665,6 +710,20 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       void: 'block',
     },
     properties: {
+      docUrl: schema.elementProperty(
+        property.string({
+          validate: (value): value is string =>
+            typeof value === 'string' && parseSyncedDocUrl(value) !== null,
+          validationVersion: 1,
+        }),
+        {
+          copy: 'preserve',
+          role: 'metadata',
+          split: 'drop',
+          target: target.types([SYNCED_BLOCK_TYPE]),
+          typeChange: 'drop',
+        }
+      ),
       htmlSyncedRoot: schema.elementProperty(property.string(), {
         copy: 'drop',
         role: 'metadata',
@@ -672,6 +731,33 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         target: target.types([SYNCED_BLOCK_TYPE]),
         typeChange: 'drop',
       }),
+      sourceTitle: schema.elementProperty(property.string(), {
+        copy: 'preserve',
+        role: 'metadata',
+        split: 'drop',
+        target: target.types([SYNCED_BLOCK_TYPE]),
+        typeChange: 'drop',
+      }),
+      transclusionRole: schema.elementProperty(
+        property.enum(['source', 'embed']),
+        {
+          copy: 'preserve',
+          role: 'metadata',
+          split: 'drop',
+          target: target.types([SYNCED_BLOCK_TYPE]),
+          typeChange: 'drop',
+        }
+      ),
+      transclusionScope: schema.elementProperty(
+        property.enum(['block', 'section', 'document']),
+        {
+          copy: 'preserve',
+          role: 'metadata',
+          split: 'drop',
+          target: target.types([SYNCED_BLOCK_TYPE]),
+          typeChange: 'drop',
+        }
+      ),
     },
   }),
   formats: ({ defineFormats, schema: { type } }) =>
@@ -679,29 +765,75 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       html: {
         decode: ({ element, preserve }) => {
           const rawRoot = element.getAttribute(HTML_SYNCED_ROOT_ATTR);
+          const rawDocUrl = element.getAttribute(HTML_SYNCED_DOC_URL_ATTR);
+          const rawRole = element.getAttribute(HTML_SYNCED_ROLE_ATTR);
+          const rawScope = element.getAttribute(HTML_SYNCED_SCOPE_ATTR);
+          const rawSourceTitle = element.getAttribute(
+            HTML_SYNCED_SOURCE_TITLE_ATTR
+          );
+
+          const meta: Record<string, unknown> = {};
+          if (rawDocUrl && parseSyncedDocUrl(rawDocUrl) !== null) {
+            preserve(HTML_SYNCED_DOC_URL_ATTR);
+            meta.docUrl = rawDocUrl;
+          }
+          if (rawRole && isValidSyncedTransclusionRole(rawRole)) {
+            preserve(HTML_SYNCED_ROLE_ATTR);
+            meta.transclusionRole = rawRole;
+          }
+          if (rawScope && isValidSyncedTransclusionScope(rawScope)) {
+            preserve(HTML_SYNCED_SCOPE_ATTR);
+            meta.transclusionScope = rawScope;
+          }
+          if (rawSourceTitle && rawSourceTitle.trim().length > 0) {
+            preserve(HTML_SYNCED_SOURCE_TITLE_ATTR);
+            meta.sourceTitle = rawSourceTitle.trim();
+          }
+
           if (rawRoot && parseSyncedRootKey(rawRoot) !== null) {
             preserve(HTML_SYNCED_ROOT_ATTR);
             return {
+              ...meta,
               children: [{ text: '' }],
               htmlSyncedRoot: rawRoot,
               type: SYNCED_BLOCK_TYPE,
             };
           }
           return {
+            ...meta,
             children: [{ text: '' }],
             type: SYNCED_BLOCK_TYPE,
           };
         },
         encode: ({ node }) => {
-          const childRoots = isPlainObject(node.childRoots)
-            ? node.childRoots
+          const record = node as Record<string, unknown>;
+          const childRoots = isPlainObject(record.childRoots)
+            ? record.childRoots
             : null;
           const bodyKey =
             typeof childRoots?.body === 'string' ? childRoots.body : undefined;
+          const attrs: Record<string, string> = {};
+          if (bodyKey) attrs[HTML_SYNCED_ROOT_ATTR] = bodyKey;
+          if (
+            typeof record.docUrl === 'string' &&
+            parseSyncedDocUrl(record.docUrl) !== null
+          ) {
+            attrs[HTML_SYNCED_DOC_URL_ATTR] = record.docUrl;
+          }
+          if (isValidSyncedTransclusionRole(record.transclusionRole)) {
+            attrs[HTML_SYNCED_ROLE_ATTR] = record.transclusionRole;
+          }
+          if (isValidSyncedTransclusionScope(record.transclusionScope)) {
+            attrs[HTML_SYNCED_SCOPE_ATTR] = record.transclusionScope;
+          }
+          if (
+            typeof record.sourceTitle === 'string' &&
+            record.sourceTitle.length > 0
+          ) {
+            attrs[HTML_SYNCED_SOURCE_TITLE_ATTR] = record.sourceTitle;
+          }
           return {
-            attributes: bodyKey
-              ? { [HTML_SYNCED_ROOT_ATTR]: bodyKey }
-              : undefined,
+            attributes: Object.keys(attrs).length > 0 ? attrs : undefined,
             tag: 'section',
           };
         },
@@ -957,3 +1089,666 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     ],
   };
 });
+
+export type AttachWorkspaceTransclusionInput = Readonly<{
+  at?: readonly number[];
+  blockId?: string;
+  scope?: SyncedTransclusionScope;
+  sourceDocId: DocId;
+  syncedId?: string;
+  targetDocId: DocId;
+}>;
+
+export type AttachWorkspaceTransclusionResult =
+  | Readonly<{ docUrl: string; ok: true; syncedId: string }>
+  | Readonly<{
+      ok: false;
+      reason:
+        | 'cycle'
+        | 'invalid-synced-id'
+        | 'source-block-not-found'
+        | 'source-unavailable'
+        | 'target-unavailable';
+    }>;
+
+const findTopLevelBlockById = (
+  children: readonly Descendant[],
+  blockId: string
+): Readonly<{ index: number; node: Element }> | null => {
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (
+      ElementApi.isElement(child) &&
+      (child as Record<string, unknown>).id === blockId
+    ) {
+      return { index: i, node: child };
+    }
+  }
+  return null;
+};
+
+/**
+ * Insert a live editable two-way synced transclusion in `targetDocId` pointing
+ * at `sourceDocId` (block, section, or document scope), refusing cyclic embeds
+ * via `workspace.graph.wouldCreateCycle`.
+ */
+export function attachWorkspaceTransclusion(
+  workspace: Workspace,
+  input: AttachWorkspaceTransclusionInput
+): AttachWorkspaceTransclusionResult {
+  if (input.targetDocId === input.sourceDocId) {
+    return { ok: false, reason: 'cycle' };
+  }
+  if (
+    workspace.graph.wouldCreateCycle(input.targetDocId, input.sourceDocId, {
+      kind: 'embed',
+    })
+  ) {
+    return { ok: false, reason: 'cycle' };
+  }
+
+  const sourceHandle = workspace.doc(input.sourceDocId);
+  const targetHandle = workspace.doc(input.targetDocId);
+  const sourceEditor = sourceHandle.editor();
+  const targetEditor = targetHandle.editor();
+
+  if (!sourceEditor) return { ok: false, reason: 'source-unavailable' };
+  if (!targetEditor) return { ok: false, reason: 'target-unavailable' };
+
+  const scope: SyncedTransclusionScope = input.scope ?? 'block';
+  const derivedSyncedId =
+    input.syncedId ??
+    input.blockId ??
+    `${input.sourceDocId}-${scope}`.replaceAll(/[^A-Za-z0-9._-]/g, '-');
+  if (!isValidSyncedId(derivedSyncedId)) {
+    return { ok: false, reason: 'invalid-synced-id' };
+  }
+
+  const sourceValue = sourceEditor.read.value();
+  const rootKey = toSyncedRootKey(derivedSyncedId);
+  let content: Value | undefined;
+
+  if (sourceValue.roots?.[rootKey]) {
+    content = cloneJsonValue(sourceValue.roots[rootKey]);
+  } else if (input.blockId) {
+    const found = findTopLevelBlockById(sourceValue.children, input.blockId);
+    if (!found) return { ok: false, reason: 'source-block-not-found' };
+    content = [cloneJsonValue(found.node)];
+  } else {
+    const nonSyncedBlocks = sourceValue.children.filter(
+      (node) => !ElementApi.isElement(node) || node.type !== SYNCED_BLOCK_TYPE
+    );
+    content =
+      nonSyncedBlocks.length > 0
+        ? cloneJsonValue(nonSyncedBlocks)
+        : (emptyParagraph() as Value);
+  }
+
+  const docUrl = formatDocUrl(
+    input.blockId
+      ? { blockId: input.blockId, id: input.sourceDocId }
+      : { id: input.sourceDocId }
+  );
+  const sourceTitle = sourceHandle.summary()?.title ?? input.sourceDocId;
+
+  const attached = attachSyncedBlockPortal(targetEditor, {
+    ...(input.at ? { at: input.at } : {}),
+    content,
+    docUrl,
+    sourceTitle,
+    syncedId: derivedSyncedId,
+    transclusionRole: 'embed',
+    transclusionScope: scope,
+  });
+
+  if (!attached) return { ok: false, reason: 'target-unavailable' };
+  return { docUrl, ok: true, syncedId: derivedSyncedId };
+}
+
+export type WorkspaceSyncedHostInfo = Readonly<{
+  documentId: DocId;
+  isOriginal?: boolean;
+  title: string;
+}>;
+
+export type WorkspaceSyncedTransclusionController = Readonly<{
+  dispose: () => void;
+  getHosts: (syncedId: string) => readonly WorkspaceSyncedHostInfo[];
+  syncDoc: (docId: DocId) => void;
+  unsyncAll: (syncedId: string) => void;
+}>;
+
+const serializeRootFingerprint = (value: unknown): string =>
+  JSON.stringify(value);
+
+const collectDocSyncedHostMeta = (
+  editor: SyncedBlockEditor
+): ReadonlyMap<
+  string,
+  Readonly<{ docUrl?: string; role?: SyncedTransclusionRole }>
+> => {
+  const map = new Map<
+    string,
+    Readonly<{ docUrl?: string; role?: SyncedTransclusionRole }>
+  >();
+  for (const node of editor.read.value().children) {
+    const id = getSyncedBlockId(node);
+    if (id === null || !isPlainObject(node)) continue;
+    map.set(id, {
+      ...(typeof node.docUrl === 'string' ? { docUrl: node.docUrl } : {}),
+      ...(isValidSyncedTransclusionRole(node.transclusionRole)
+        ? { role: node.transclusionRole }
+        : {}),
+    });
+  }
+  return map;
+};
+
+/**
+ * Propagate one updated `synced:<id>` root from `sourceDocId` across every
+ * other hydrated document in `workspace` (covering both shared synced portals
+ * and direct `doc://<origin>#<blockId>` transclusions).
+ */
+export function syncWorkspaceSyncedRoot(
+  workspace: Workspace,
+  sourceDocId: DocId,
+  syncedId: string,
+  content: Value
+): readonly DocId[] {
+  const rootKey = toSyncedRootKey(syncedId);
+  const nextFingerprint = serializeRootFingerprint(content);
+  const updated: DocId[] = [];
+
+  const sourceEditor = workspace.doc(sourceDocId).editor();
+  const sourceHostMeta = sourceEditor
+    ? collectDocSyncedHostMeta(sourceEditor).get(syncedId)
+    : undefined;
+  const parsedSourceUrl = sourceHostMeta?.docUrl
+    ? parseDocUrl(sourceHostMeta.docUrl)
+    : null;
+
+  for (const summary of workspace.list()) {
+    if (summary.id === sourceDocId) continue;
+    const editor = workspace.doc(summary.id).editor();
+    if (!editor) continue;
+
+    const currentRoot = editor.read.value().roots?.[rootKey];
+    if (currentRoot !== undefined) {
+      if (serializeRootFingerprint(currentRoot) === nextFingerprint) continue;
+      const cloned = cloneJsonValue(content);
+      editor.update((tx) => {
+        tx.roots.replace(rootKey, cloned);
+      });
+      updated.push(summary.id);
+      continue;
+    }
+
+    // Two-way write-back to a plain source block targeted by doc://<id>#<blockId>.
+    if (
+      parsedSourceUrl &&
+      parsedSourceUrl.id === summary.id &&
+      parsedSourceUrl.blockId &&
+      content.length === 1 &&
+      ElementApi.isElement(content[0])
+    ) {
+      const targetBlock = findTopLevelBlockById(
+        editor.read.value().children,
+        parsedSourceUrl.blockId
+      );
+      if (!targetBlock) continue;
+      const incoming = {
+        ...cloneJsonValue(content[0]),
+        id: parsedSourceUrl.blockId,
+      } as Element;
+      if (
+        serializeRootFingerprint(targetBlock.node) ===
+        serializeRootFingerprint(incoming)
+      ) {
+        continue;
+      }
+      editor.update((tx) => {
+        tx.nodes.replaceChildren(incoming.children, {
+          at: [targetBlock.index],
+        });
+      });
+      updated.push(summary.id);
+    }
+  }
+
+  return updated;
+}
+
+/**
+ * Bind two-way live synced transclusion across all hydrated documents in a
+ * `platejs/workspace` instance. Editing either a source block or an embedded
+ * transclusion updates every linked document in-place with echo suppression.
+ */
+export function bindWorkspaceSyncedTransclusion(
+  workspace: Workspace
+): WorkspaceSyncedTransclusionController {
+  const lastFingerprints = new Map<string, string>();
+  let propagating = false;
+
+  const seedDocFingerprints = (docId: DocId) => {
+    const editor = workspace.doc(docId).editor();
+    if (!editor) return;
+    const value = editor.read.value();
+    for (const [rootKey, rootNodes] of Object.entries(value.roots ?? {})) {
+      if (parseSyncedRootKey(rootKey) === null) continue;
+      lastFingerprints.set(
+        `${docId}::${rootKey}`,
+        serializeRootFingerprint(rootNodes)
+      );
+    }
+    for (const node of value.children) {
+      if (ElementApi.isElement(node)) {
+        const blockId = (node as Record<string, unknown>).id;
+        if (typeof blockId === 'string' && blockId.length > 0) {
+          lastFingerprints.set(
+            `${docId}#${blockId}`,
+            serializeRootFingerprint(node)
+          );
+        }
+      }
+    }
+  };
+
+  for (const summary of workspace.list()) {
+    seedDocFingerprints(summary.id);
+  }
+
+  const syncDoc = (docId: DocId): void => {
+    if (propagating) return;
+    const editor = workspace.doc(docId).editor();
+    if (!editor) return;
+
+    propagating = true;
+    try {
+      const value = editor.read.value();
+      for (const [rootKey, rootNodes] of Object.entries(value.roots ?? {})) {
+        const syncedId = parseSyncedRootKey(rootKey);
+        if (syncedId === null) continue;
+        const fpKey = `${docId}::${rootKey}`;
+        const fp = serializeRootFingerprint(rootNodes);
+        if (lastFingerprints.get(fpKey) === fp) continue;
+        lastFingerprints.set(fpKey, fp);
+
+        const updatedDocs = syncWorkspaceSyncedRoot(
+          workspace,
+          docId,
+          syncedId,
+          rootNodes
+        );
+        for (const updatedDocId of updatedDocs) {
+          lastFingerprints.set(`${updatedDocId}::${rootKey}`, fp);
+        }
+      }
+
+      // Forward-sync plain id-tagged source blocks into any embedded synced_block pointing at them.
+      for (const node of value.children) {
+        if (!ElementApi.isElement(node)) continue;
+        const blockId = (node as Record<string, unknown>).id;
+        if (typeof blockId !== 'string' || blockId.length === 0) continue;
+        const blockFpKey = `${docId}#${blockId}`;
+        const blockFp = serializeRootFingerprint(node);
+        if (lastFingerprints.get(blockFpKey) === blockFp) continue;
+        lastFingerprints.set(blockFpKey, blockFp);
+
+        for (const summary of workspace.list()) {
+          if (summary.id === docId) continue;
+          const targetEditor = workspace.doc(summary.id).editor();
+          if (!targetEditor) continue;
+          const hosts = collectDocSyncedHostMeta(targetEditor);
+          for (const [syncedId, meta] of hosts) {
+            const parsed = meta.docUrl ? parseDocUrl(meta.docUrl) : null;
+            if (!parsed || parsed.id !== docId || parsed.blockId !== blockId) {
+              continue;
+            }
+            const rootKey = toSyncedRootKey(syncedId);
+            const nextRoot = [cloneJsonValue(node)] as unknown as Value;
+            const nextRootFp = serializeRootFingerprint(nextRoot);
+            if (
+              lastFingerprints.get(`${summary.id}::${rootKey}`) === nextRootFp
+            ) {
+              continue;
+            }
+            lastFingerprints.set(`${summary.id}::${rootKey}`, nextRootFp);
+            targetEditor.update((tx) => {
+              tx.roots.replace(rootKey, nextRoot);
+            });
+          }
+        }
+      }
+    } finally {
+      propagating = false;
+    }
+  };
+
+  const unsubscribe = workspace.subscribe((commit) => {
+    for (const id of [...commit.added, ...commit.changed, ...commit.updated]) {
+      syncDoc(id);
+    }
+  });
+
+  const getHosts = (syncedId: string): readonly WorkspaceSyncedHostInfo[] => {
+    const rootKey = toSyncedRootKey(syncedId);
+    const hosts: WorkspaceSyncedHostInfo[] = [];
+
+    for (const summary of workspace.list()) {
+      const editor = workspace.doc(summary.id).editor();
+      if (!editor) continue;
+      const meta = collectDocSyncedHostMeta(editor).get(syncedId);
+      const hasRoot = editor.read.value().roots?.[rootKey] !== undefined;
+      if (!meta && !hasRoot) continue;
+      hosts.push({
+        documentId: summary.id,
+        ...(meta?.role === 'source' ? { isOriginal: true } : {}),
+        title: summary.title || summary.id,
+      });
+    }
+
+    return hosts;
+  };
+
+  const unsyncAll = (syncedId: string): void => {
+    propagating = true;
+    try {
+      for (const summary of workspace.list()) {
+        const editor = workspace.doc(summary.id).editor();
+        if (!editor) continue;
+        const blocks = [...editor.read.value().children.entries()].reverse();
+        for (const [index, node] of blocks) {
+          if (getSyncedBlockId(node) === syncedId) {
+            unsyncSyncedBlockPortal(editor, [index]);
+          }
+        }
+      }
+    } finally {
+      propagating = false;
+    }
+  };
+
+  return {
+    dispose: unsubscribe,
+    getHosts,
+    syncDoc,
+    unsyncAll,
+  };
+}
+
+export type ScanWorkspaceUnlinkedMentionsOptions = FindUnlinkedMentionsOptions &
+  Readonly<{
+    extraTargets?: readonly UnlinkedMentionTarget[];
+    sourceDocId?: DocId;
+  }>;
+
+/**
+ * Scan hydrated documents in a `platejs/workspace` for plain-text, alias, and
+ * deterministic semantic unlinked mentions pointing at workspace documents.
+ */
+export function scanWorkspaceUnlinkedMentions(
+  workspace: Workspace,
+  options?: ScanWorkspaceUnlinkedMentionsOptions
+): readonly UnlinkedMentionCandidate[] {
+  const summaries = workspace.list();
+  const documents: UnlinkedMentionDocument[] = [];
+  const targets: UnlinkedMentionTarget[] = [];
+
+  for (const summary of summaries) {
+    const keywordsProp = summary.properties.keywords;
+    const keywords = Array.isArray(keywordsProp)
+      ? keywordsProp.filter((k): k is string => typeof k === 'string')
+      : [];
+    const summaryProp =
+      typeof summary.properties.summary === 'string'
+        ? summary.properties.summary
+        : undefined;
+
+    targets.push({
+      aliases: summary.aliases,
+      docId: summary.id,
+      keywords: [...summary.tags, ...keywords],
+      ...(summaryProp !== undefined ? { summary: summaryProp } : {}),
+      title: summary.title || summary.id,
+    });
+
+    if (options?.sourceDocId && summary.id !== options.sourceDocId) continue;
+    const editor = workspace.doc(summary.id).editor();
+    if (!editor) continue;
+    documents.push({
+      document: editor.read.value(),
+      documentId: summary.id,
+      title: summary.title || summary.id,
+    });
+  }
+
+  const allTargets = options?.extraTargets
+    ? [...targets, ...options.extraTargets]
+    : targets;
+
+  const rawCandidates = findWorkspaceUnlinkedMentions(
+    documents,
+    allTargets,
+    options
+  );
+
+  // Deduplicate identical mentions inside shared `synced:*` roots hosted by multiple docs.
+  const seenSharedRoots = new Set<string>();
+  const deduped: UnlinkedMentionCandidate[] = [];
+  for (const candidate of rawCandidates) {
+    if (candidate.rootKey && parseSyncedRootKey(candidate.rootKey) !== null) {
+      const sharedKey = `${candidate.rootKey}:${candidate.blockPath.join('.')}:${candidate.startOffset}:${candidate.targetDocId}`;
+      if (seenSharedRoots.has(sharedKey)) continue;
+      seenSharedRoots.add(sharedKey);
+    }
+    deduped.push(candidate);
+  }
+  return deduped;
+}
+
+export type ConvertUnlinkedMentionOptions = Readonly<{
+  mode?: 'link' | 'reference';
+}>;
+
+const LINK_LIKE_TYPES = new Set(['a', 'link', 'mention', 'reference']);
+
+const replacePlainTextSpanInChildren = (
+  children: readonly Descendant[],
+  matchedText: string,
+  preferredStart: number,
+  buildNode: (actualText: string) => Descendant
+): { changed: boolean; nextChildren: Descendant[] } => {
+  const leafRuns: Array<{
+    end: number;
+    index: number;
+    leaf: Record<string, unknown> & { text: string };
+    start: number;
+  }> = [];
+  let cursor = 0;
+
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (!isPlainObject(child)) continue;
+    if (typeof child.text === 'string') {
+      const start = cursor;
+      cursor += child.text.length;
+      if (typeof child.url !== 'string' || child.url.length === 0) {
+        leafRuns.push({
+          end: cursor,
+          index: i,
+          leaf: child as Record<string, unknown> & { text: string },
+          start,
+        });
+      }
+      continue;
+    }
+    const type = typeof child.type === 'string' ? child.type : '';
+    if (Array.isArray(child.children)) {
+      const textLen = NodeApi.string(child).length;
+      cursor += textLen;
+      if (LINK_LIKE_TYPES.has(type)) continue;
+    }
+  }
+
+  const lowerNeedle = matchedText.toLowerCase();
+  let chosen:
+    | {
+        distance: number;
+        index: number;
+        leaf: Record<string, unknown> & { text: string };
+        localStart: number;
+      }
+    | undefined;
+
+  for (const run of leafRuns) {
+    const lowerText = run.leaf.text.toLowerCase();
+    let searchFrom = 0;
+    while (searchFrom <= lowerText.length - lowerNeedle.length) {
+      const idx = lowerText.indexOf(lowerNeedle, searchFrom);
+      if (idx === -1) break;
+      const globalStart = run.start + idx;
+      const distance = Math.abs(globalStart - preferredStart);
+      if (!chosen || distance < chosen.distance) {
+        chosen = {
+          distance,
+          index: run.index,
+          leaf: run.leaf,
+          localStart: idx,
+        };
+      }
+      searchFrom = idx + lowerNeedle.length;
+    }
+  }
+
+  if (!chosen) return { changed: false, nextChildren: [...children] };
+
+  const { index, leaf, localStart } = chosen;
+  const { text, ...marks } = leaf;
+  const beforeText = text.slice(0, localStart);
+  const actualText = text.slice(localStart, localStart + matchedText.length);
+  const afterText = text.slice(localStart + matchedText.length);
+
+  const replacement: Descendant[] = [];
+  if (beforeText.length > 0) {
+    replacement.push({ ...marks, text: beforeText });
+  }
+  replacement.push(buildNode(actualText));
+  if (afterText.length > 0) {
+    replacement.push({ ...marks, text: afterText });
+  }
+
+  const nextChildren = [...children];
+  nextChildren.splice(index, 1, ...replacement);
+  return { changed: true, nextChildren };
+};
+
+/**
+ * Convert an unlinked mention candidate in-place inside `editor` (supporting
+ * both main document blocks and shared `synced:*` roots) in one undoable
+ * transaction.
+ */
+export function convertUnlinkedMentionToLink(
+  editor: SyncedBlockEditor,
+  candidate: UnlinkedMentionCandidate,
+  options?: ConvertUnlinkedMentionOptions
+): boolean {
+  if (editor.read.view.isReadOnly() || isEditorProposing(editor)) return false;
+
+  const url = formatDocUrl(candidate.targetDocId as DocId);
+  const hasLinkPlugin = editor.plugin(BaseLinkPlugin).installed;
+  const hasRefPlugin = editor.plugin(BaseReferencePlugin).installed;
+  const mode =
+    options?.mode ??
+    (hasLinkPlugin ? 'link' : hasRefPlugin ? 'reference' : 'link');
+
+  const buildInlineNode = (actualText: string): Descendant => {
+    if (mode === 'reference' && hasRefPlugin) {
+      return {
+        children: [{ text: '' }],
+        label: actualText,
+        ref: url,
+        type: PLUGINS.reference,
+      };
+    }
+    if (hasLinkPlugin) {
+      return {
+        children: [{ text: actualText }],
+        type: PLUGINS.link,
+        url,
+      };
+    }
+    return { text: actualText, url };
+  };
+
+  if (candidate.rootKey) {
+    const rootNodes = editor.read.value().roots?.[candidate.rootKey];
+    if (!rootNodes || rootNodes.length === 0) return false;
+    const clonedRoot = cloneJsonValue([...rootNodes]);
+
+    let targetIndex = -1;
+    if (candidate.blockId) {
+      targetIndex = clonedRoot.findIndex(
+        (node) => isPlainObject(node) && node.id === candidate.blockId
+      );
+    }
+    if (targetIndex === -1 && candidate.blockPath.length === 1) {
+      const idx = candidate.blockPath[0];
+      if (idx !== undefined && idx >= 0 && idx < clonedRoot.length) {
+        targetIndex = idx;
+      }
+    }
+    if (targetIndex === -1) return false;
+
+    const targetBlock = clonedRoot[targetIndex];
+    if (!ElementApi.isElement(targetBlock)) return false;
+
+    const replaced = replacePlainTextSpanInChildren(
+      targetBlock.children,
+      candidate.matchedText,
+      candidate.startOffset,
+      buildInlineNode
+    );
+    if (!replaced.changed) return false;
+
+    clonedRoot[targetIndex] = {
+      ...targetBlock,
+      children: replaced.nextChildren,
+    };
+    const { rootKey } = candidate;
+    editor.update((tx) => {
+      tx.roots.replace(rootKey, clonedRoot);
+    });
+    return true;
+  }
+
+  let blockPath: readonly number[] | null = null;
+  if (candidate.blockId) {
+    const byId = findTopLevelBlockById(
+      editor.read.value().children,
+      candidate.blockId
+    );
+    if (byId) blockPath = [byId.index];
+  }
+  const { blockPath: candidatePath } = candidate;
+  if (!blockPath && candidatePath.length > 0) {
+    blockPath = candidatePath;
+  }
+  if (!blockPath) return false;
+
+  const entry = editor.read.nodes.get(blockPath);
+  if (!entry || !ElementApi.isElement(entry[0])) return false;
+
+  const replaced = replacePlainTextSpanInChildren(
+    entry[0].children,
+    candidate.matchedText,
+    candidate.startOffset,
+    buildInlineNode
+  );
+  if (!replaced.changed) return false;
+
+  const targetPath = [...blockPath];
+  editor.update((tx) => {
+    tx.nodes.replaceChildren(replaced.nextChildren, { at: targetPath });
+  });
+  return true;
+}

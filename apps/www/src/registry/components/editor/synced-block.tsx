@@ -5,20 +5,24 @@ import {
   CheckIcon,
   CircleIcon,
   CopyIcon,
+  ExternalLinkIcon,
   Link2Icon,
   ListTodoIcon,
   LockIcon,
   LockOpenIcon,
   PlusIcon,
   RefreshCwIcon,
+  SparklesIcon,
   SquareSplitHorizontalIcon,
   UnlinkIcon,
   UsersIcon,
+  XIcon,
 } from 'lucide-react';
 import type { Editor, Element, Value } from 'platejs';
 import {
   EditorElement,
   type EditorElementProps,
+  type LinkPlugin,
   toReactPlugin,
   useEditor,
   useEditorSelector,
@@ -26,6 +30,7 @@ import {
   usePath,
   usePluginStore,
 } from 'platejs/react';
+import type { DocId, Workspace } from 'platejs/workspace';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -39,14 +44,19 @@ import {
   createVotingTableData,
   extractComponentStateFromRoot,
   isStatusTrackerData,
+  isValidSyncedTransclusionRole,
+  isValidSyncedTransclusionScope,
   isVotingTableData,
+  parseSyncedDocUrl,
   parseSyncedRootKey,
   type StatusTrackerData,
   type StatusTrackerMutation,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
+  type SyncedTransclusionScope,
   toSyncedRootKey,
+  type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
 } from './synced-block-engine';
@@ -54,7 +64,10 @@ import {
   attachSyncedBlockPortal,
   BaseSyncedBlockPlugin,
   BaseSyncedComponentStatePlugin,
+  bindWorkspaceSyncedTransclusion,
+  convertUnlinkedMentionToLink,
   isEditorProposing,
+  scanWorkspaceUnlinkedMentions,
   type SyncedBlockStatus,
   unsyncSyncedBlockPortal,
   writeSyncedBlockSlice,
@@ -92,6 +105,7 @@ export type SyncedBlockWorkspaceContextValue = Readonly<{
   ) => void;
   onUnsyncAll: (syncedId: string) => void;
   onVoteMutate?: (syncedId: string, mutation: VoteMutation) => void;
+  workspace?: Workspace;
 }>;
 
 const SyncedBlockWorkspaceContext =
@@ -121,6 +135,7 @@ export type SyncedBlockWorkspaceProviderProps = Readonly<{
   ) => void;
   onUnsyncAll: (syncedId: string) => void;
   onVoteMutate?: (syncedId: string, mutation: VoteMutation) => void;
+  workspace?: Workspace;
 }>;
 
 export function SyncedBlockWorkspaceProvider({
@@ -134,6 +149,7 @@ export function SyncedBlockWorkspaceProvider({
   onStatusTrackerMutate,
   onUnsyncAll,
   onVoteMutate,
+  workspace,
 }: SyncedBlockWorkspaceProviderProps) {
   const value = React.useMemo<SyncedBlockWorkspaceContextValue>(
     () => ({
@@ -146,6 +162,7 @@ export function SyncedBlockWorkspaceProvider({
       onStatusTrackerMutate,
       onUnsyncAll,
       onVoteMutate,
+      workspace,
     }),
     [
       activeActor,
@@ -157,6 +174,7 @@ export function SyncedBlockWorkspaceProvider({
       onStatusTrackerMutate,
       onUnsyncAll,
       onVoteMutate,
+      workspace,
     ]
   );
 
@@ -695,6 +713,12 @@ export function SyncedComponentStateElement(
   );
 }
 
+const TRANSCLUSION_SCOPE_LABELS: Record<SyncedTransclusionScope, string> = {
+  block: 'Block',
+  document: 'Document',
+  section: 'Section',
+};
+
 export function SyncedBlockElement(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
@@ -716,6 +740,7 @@ export function SyncedBlockElement(
   const [hostsOpen, setHostsOpen] = React.useState(false);
   const [accessOpen, setAccessOpen] = React.useState(false);
 
+  const elementRecord = props.element as Record<string, unknown>;
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
     () =>
@@ -726,7 +751,42 @@ export function SyncedBlockElement(
     typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
   const entry = syncedId ? workspace?.entries.get(syncedId) : undefined;
 
-  const isCycle = typeof bodyKey === 'string' && visitedRoots.includes(bodyKey);
+  const docUrl =
+    typeof elementRecord.docUrl === 'string' &&
+    parseSyncedDocUrl(elementRecord.docUrl)
+      ? elementRecord.docUrl
+      : undefined;
+  const parsedDocUrl = docUrl ? parseSyncedDocUrl(docUrl) : null;
+  const transclusionRole = isValidSyncedTransclusionRole(
+    elementRecord.transclusionRole
+  )
+    ? elementRecord.transclusionRole
+    : undefined;
+  const transclusionScope = isValidSyncedTransclusionScope(
+    elementRecord.transclusionScope
+  )
+    ? elementRecord.transclusionScope
+    : undefined;
+  const sourceDocTitle =
+    (parsedDocUrl && workspace?.workspace
+      ? workspace.workspace.doc(parsedDocUrl.docId as DocId).summary()?.title
+      : undefined) ??
+    (typeof elementRecord.sourceTitle === 'string' &&
+    elementRecord.sourceTitle.length > 0
+      ? elementRecord.sourceTitle
+      : parsedDocUrl?.docId);
+
+  const isGraphCycle = Boolean(
+    workspace?.workspace &&
+    workspace.activeDocumentId &&
+    docUrl &&
+    workspace.workspace.graph.hasCycle(workspace.activeDocumentId as DocId, {
+      kind: 'embed',
+    })
+  );
+  const isCycle =
+    isGraphCycle ||
+    (typeof bodyKey === 'string' && visitedRoots.includes(bodyKey));
   const isAclDenied = Boolean(
     entry?.allowedActors &&
     workspace &&
@@ -854,11 +914,41 @@ export function SyncedBlockElement(
             data-editor-root-chrome-ignore="true"
             role="toolbar"
           >
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               <RefreshCwIcon
                 aria-hidden="true"
                 className="mr-0.5 size-3 shrink-0 text-destructive"
               />
+              {transclusionScope && (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground"
+                  data-slot="synced-scope-badge"
+                >
+                  {TRANSCLUSION_SCOPE_LABELS[transclusionScope]}
+                </span>
+              )}
+              {transclusionRole === 'source' ? (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
+                  data-slot="synced-role-badge"
+                >
+                  Source
+                </span>
+              ) : parsedDocUrl ? (
+                <button
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+                  data-slot="synced-transclusion-origin"
+                  onClick={() =>
+                    workspace?.onNavigateHost?.(parsedDocUrl.docId)
+                  }
+                  onPointerDown={(event) => event.preventDefault()}
+                  title={`Open source document (${docUrl})`}
+                  type="button"
+                >
+                  <span>From {sourceDocTitle}</span>
+                  <ExternalLinkIcon className="size-2.5" />
+                </button>
+              ) : null}
               {hosts.length > 0 && (
                 <div className="relative">
                   <Button
@@ -1154,5 +1244,449 @@ export const SyncedBlockKit = [
     component: SyncedBlockElement,
   }),
 ] as const;
+
+export type WorkspaceSyncedTransclusionState = Readonly<{
+  backlinkCount: number;
+  convertMention: (candidate: UnlinkedMentionCandidate) => boolean;
+  dismissMention: (candidateId: string) => void;
+  entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
+  mentions: readonly UnlinkedMentionCandidate[];
+  publishRoot: (syncedId: string, content: Value, sourceDocId?: string) => void;
+  refresh: () => void;
+  unsyncAll: (syncedId: string) => void;
+}>;
+
+type WorkspaceTransclusionSnapshot = Readonly<{
+  backlinkCount: number;
+  entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
+  mentions: readonly UnlinkedMentionCandidate[];
+}>;
+
+const buildWorkspaceTransclusionSnapshot = (
+  workspace: Workspace,
+  dismissedIds: ReadonlySet<string>,
+  revision: number
+): WorkspaceTransclusionSnapshot => {
+  const entries = new Map<string, SyncedBlockWorkspaceEntry>();
+  const hostsBySyncedId = new Map<string, SyncedBlockHostInfo[]>();
+
+  for (const summary of workspace.list()) {
+    const editor = workspace.doc(summary.id).editor();
+    if (!editor) continue;
+    const docVal = editor.read.value();
+    const roleById = new Map<string, boolean>();
+    for (const node of docVal.children) {
+      if (
+        typeof node === 'object' &&
+        node !== null &&
+        'type' in node &&
+        (node as Record<string, unknown>).type === 'synced_block'
+      ) {
+        const rec = node as Record<string, unknown>;
+        const bodyKey =
+          typeof rec.childRoots === 'object' && rec.childRoots !== null
+            ? (rec.childRoots as Record<string, unknown>).body
+            : undefined;
+        const sid =
+          typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
+        if (sid) {
+          roleById.set(sid, rec.transclusionRole === 'source');
+        }
+      }
+    }
+
+    for (const [rootKey, rootValue] of Object.entries(docVal.roots ?? {})) {
+      const sid = parseSyncedRootKey(rootKey);
+      if (!sid) continue;
+      const hosts = hostsBySyncedId.get(sid) ?? [];
+      hosts.push({
+        documentId: summary.id,
+        ...(roleById.get(sid) ? { isOriginal: true } : {}),
+        title: summary.title || summary.id,
+      });
+      hostsBySyncedId.set(sid, hosts);
+      if (!entries.has(sid)) {
+        entries.set(sid, {
+          content: rootValue,
+          hosts,
+          revision,
+          syncedId: sid,
+        });
+      }
+    }
+  }
+
+  for (const [sid, hosts] of hostsBySyncedId) {
+    const existing = entries.get(sid);
+    if (existing) {
+      entries.set(sid, { ...existing, hosts });
+    }
+  }
+
+  const allMentions = scanWorkspaceUnlinkedMentions(workspace);
+  const mentions = allMentions.filter((m) => !dismissedIds.has(m.id));
+  let backlinkCount = 0;
+  for (const summary of workspace.list()) {
+    backlinkCount += workspace.graph.backlinks(summary.id, {
+      kind: 'link',
+    }).length;
+  }
+
+  return { backlinkCount, entries, mentions };
+};
+
+/**
+ * React controller binding a `platejs/workspace` instance to live two-way
+ * synced transclusion and reactive unlinked-mention discovery.
+ */
+export function useWorkspaceSyncedTransclusion(
+  workspace: Workspace,
+  options?: Readonly<{ destroyOnUnmount?: boolean }>
+): WorkspaceSyncedTransclusionState {
+  const dismissedRef = React.useRef<ReadonlySet<string>>(new Set());
+  const revisionRef = React.useRef(1);
+  const [snapshot, setSnapshot] = React.useState<WorkspaceTransclusionSnapshot>(
+    () => buildWorkspaceTransclusionSnapshot(workspace, new Set(), 1)
+  );
+  const controllerRef = React.useRef<ReturnType<
+    typeof bindWorkspaceSyncedTransclusion
+  > | null>(null);
+  const destroyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const destroyOnUnmount = options?.destroyOnUnmount ?? false;
+
+  const recompute = React.useCallback(() => {
+    revisionRef.current += 1;
+    setSnapshot(
+      buildWorkspaceTransclusionSnapshot(
+        workspace,
+        dismissedRef.current,
+        revisionRef.current
+      )
+    );
+  }, [workspace]);
+
+  React.useEffect(() => {
+    if (destroyTimerRef.current !== null) {
+      clearTimeout(destroyTimerRef.current);
+      destroyTimerRef.current = null;
+    }
+    const controller = bindWorkspaceSyncedTransclusion(workspace);
+    controllerRef.current = controller;
+    const unsub = workspace.subscribe(() => {
+      recompute();
+    });
+    return () => {
+      unsub();
+      controller.dispose();
+      controllerRef.current = null;
+      if (destroyOnUnmount) {
+        destroyTimerRef.current = setTimeout(() => {
+          workspace.destroy();
+        }, 0);
+      }
+    };
+  }, [destroyOnUnmount, recompute, workspace]);
+
+  const refresh = React.useCallback(() => {
+    for (const summary of workspace.list()) {
+      controllerRef.current?.syncDoc(summary.id);
+    }
+    recompute();
+  }, [recompute, workspace]);
+
+  const publishRoot = React.useCallback(
+    (syncedId: string, content: Value, sourceDocId?: string) => {
+      if (sourceDocId) {
+        controllerRef.current?.syncDoc(sourceDocId as DocId);
+      } else {
+        for (const summary of workspace.list()) {
+          controllerRef.current?.syncDoc(summary.id);
+        }
+      }
+      void syncedId;
+      void content;
+      recompute();
+    },
+    [recompute, workspace]
+  );
+
+  const unsyncAll = React.useCallback(
+    (syncedId: string) => {
+      controllerRef.current?.unsyncAll(syncedId);
+      recompute();
+    },
+    [recompute]
+  );
+
+  const convertMention = React.useCallback(
+    (candidate: UnlinkedMentionCandidate): boolean => {
+      const editor = workspace.doc(candidate.sourceDocId as DocId).editor();
+      if (!editor) return false;
+      const ok = convertUnlinkedMentionToLink(editor, candidate);
+      if (ok) {
+        controllerRef.current?.syncDoc(candidate.sourceDocId as DocId);
+        recompute();
+      }
+      return ok;
+    },
+    [recompute, workspace]
+  );
+
+  const dismissMention = React.useCallback(
+    (candidateId: string) => {
+      dismissedRef.current = new Set(dismissedRef.current).add(candidateId);
+      recompute();
+    },
+    [recompute]
+  );
+
+  return {
+    backlinkCount: snapshot.backlinkCount,
+    convertMention,
+    dismissMention,
+    entries: snapshot.entries,
+    mentions: snapshot.mentions,
+    publishRoot,
+    refresh,
+    unsyncAll,
+  };
+}
+
+export type UnlinkedMentionsDrawerProps = Readonly<{
+  backlinkCount?: number;
+  mentions: readonly UnlinkedMentionCandidate[];
+  onConvert: (candidate: UnlinkedMentionCandidate) => void;
+  onDismiss?: (candidateId: string) => void;
+  onNavigateDoc?: (docId: string) => void;
+}>;
+
+const MATCH_KIND_BADGE: Record<
+  UnlinkedMentionCandidate['matchKind'],
+  { className: string; label: string }
+> = {
+  alias: {
+    className:
+      'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    label: 'Alias',
+  },
+  exact: {
+    className:
+      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    label: 'Exact',
+  },
+  semantic: {
+    className:
+      'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+    label: 'Semantic',
+  },
+};
+
+export function UnlinkedMentionsDrawer({
+  backlinkCount = 0,
+  mentions,
+  onConvert,
+  onDismiss,
+  onNavigateDoc,
+}: UnlinkedMentionsDrawerProps) {
+  const [open, setOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
+  return (
+    <>
+      <Button
+        aria-expanded={open}
+        className="h-7 gap-1.5 px-2.5 text-xs"
+        data-slot="unlinked-mentions-trigger"
+        onClick={() => setOpen((prev) => !prev)}
+        size="xs"
+        type="button"
+        variant="outline"
+      >
+        <SparklesIcon className="size-3.5 text-primary" />
+        <span>Unlinked mentions</span>
+        <span
+          className={cn(
+            'rounded-full px-1.5 py-0.5 font-mono text-xs leading-none font-semibold',
+            mentions.length > 0
+              ? 'bg-primary/15 text-primary'
+              : 'bg-muted text-muted-foreground'
+          )}
+          data-slot="unlinked-mentions-count"
+        >
+          {mentions.length}
+        </span>
+      </Button>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <button
+            aria-label="Close unlinked mentions drawer"
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+            onClick={() => setOpen(false)}
+            type="button"
+          />
+          <dialog
+            aria-label="Unlinked mentions"
+            className="relative z-10 m-0 flex h-full w-full max-w-sm flex-col border-0 border-l border-border bg-background p-0 text-foreground shadow-xl"
+            data-slot="unlinked-mentions-drawer"
+            open
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2">
+                  <SparklesIcon className="size-4 text-primary" />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    Unlinked mentions
+                  </h2>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {mentions.length} suggested · {backlinkCount} workspace{' '}
+                  {backlinkCount === 1 ? 'backlink' : 'backlinks'}
+                </p>
+              </div>
+              <Button
+                aria-label="Close drawer"
+                className="size-7 p-0"
+                onClick={() => setOpen(false)}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                <XIcon className="size-4" />
+              </Button>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
+              {mentions.length === 0 ? (
+                <div
+                  className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground"
+                  data-slot="unlinked-mentions-empty"
+                >
+                  All plain-text and semantic mentions are linked across the
+                  workspace.
+                </div>
+              ) : (
+                mentions.map((candidate) => {
+                  const badge = MATCH_KIND_BADGE[candidate.matchKind];
+                  const pct = Math.round(candidate.confidence * 100);
+                  return (
+                    <article
+                      className="rounded-lg border border-border bg-card p-3 text-xs shadow-2xs"
+                      data-slot="unlinked-mention-card"
+                      key={candidate.id}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <button
+                          className="truncate text-left font-semibold text-foreground hover:text-primary"
+                          onClick={() => {
+                            onNavigateDoc?.(candidate.sourceDocId);
+                          }}
+                          type="button"
+                        >
+                          {candidate.sourceTitle}
+                        </button>
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-full border px-1.5 py-0.5 text-xs font-medium',
+                            badge.className
+                          )}
+                        >
+                          {badge.label}
+                          {candidate.matchKind === 'semantic'
+                            ? ` · ${pct}%`
+                            : ''}
+                        </span>
+                      </div>
+
+                      <p className="mb-2 leading-relaxed text-muted-foreground">
+                        {candidate.snippet}
+                      </p>
+
+                      <div className="mb-2.5 flex items-start gap-1.5 text-xs text-muted-foreground">
+                        <Link2Icon className="mt-0.5 size-3 shrink-0 text-primary" />
+                        <span className="min-w-0 break-words">
+                          Link{' '}
+                          <strong className="font-medium text-foreground">
+                            {candidate.matchedText}
+                          </strong>{' '}
+                          to{' '}
+                          <strong className="font-medium text-foreground">
+                            {candidate.targetTitle}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5">
+                        {onDismiss && (
+                          <Button
+                            className="h-6 px-2 text-xs"
+                            onClick={() => onDismiss(candidate.id)}
+                            size="xs"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Dismiss
+                          </Button>
+                        )}
+                        <Button
+                          className="h-6 gap-1 px-2.5 text-xs"
+                          data-slot="convert-mention-button"
+                          onClick={() => onConvert(candidate)}
+                          size="xs"
+                          type="button"
+                          variant="default"
+                        >
+                          <Link2Icon className="size-3" />
+                          Convert to link
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </dialog>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function WorkspaceDocLinkElement(
+  props: EditorElementProps<typeof LinkPlugin>
+) {
+  const synced = useSyncedBlockWorkspace();
+  const url = typeof props.element.url === 'string' ? props.element.url : '';
+  const parsed = parseSyncedDocUrl(url);
+
+  return (
+    <EditorElement
+      {...props}
+      as="a"
+      attributes={{
+        ...props.attributes,
+        href: parsed ? `#${parsed.docId}` : url,
+        onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+          if (!parsed) return;
+          event.preventDefault();
+          synced?.onNavigateHost?.(parsed.docId);
+        },
+      }}
+      className="cursor-pointer rounded-xs bg-primary/10 px-1 py-0.5 font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:bg-primary/15"
+    >
+      {props.children}
+    </EditorElement>
+  );
+}
 
 export { toSyncedRootKey };

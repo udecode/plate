@@ -7251,7 +7251,10 @@
               "synced-block-cycle",
               "synced-block-loading",
               "synced-block-unavailable",
-              "synced-hosts-popover"
+              "synced-hosts-popover",
+              "synced-role-badge",
+              "synced-scope-badge",
+              "synced-transclusion-origin"
             ]
           }
         ],
@@ -7268,11 +7271,18 @@
             "name": "data-slot",
             "values": [
               "synced-block-cycle-static",
-              "synced-block-static"
+              "synced-block-static",
+              "synced-block-static-meta"
             ]
           },
           {
+            "name": "data-synced-block-doc-url"
+          },
+          {
             "name": "data-synced-block-id"
+          },
+          {
+            "name": "data-synced-block-scope"
           }
         ],
         "extends": [
@@ -7311,6 +7321,27 @@
         ],
         "extends": [
           "EditorElementProps<typeof BaseSyncedComponentStatePlugin>"
+        ]
+      },
+      {
+        "name": "UnlinkedMentionsDrawer",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/synced-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "convert-mention-button",
+              "unlinked-mention-card",
+              "unlinked-mentions-count",
+              "unlinked-mentions-drawer",
+              "unlinked-mentions-empty",
+              "unlinked-mentions-trigger"
+            ]
+          }
+        ],
+        "extends": [
+          "Readonly<{ backlinkCount?: number; mentions: readonly UnlinkedMentionCandidate[]; onConvert: (candidate: UnlinkedMentionCandidate) => void; onDismiss?: (candidateId: string) => void; onNavigateDoc?: (docId: string) => void; }>"
         ]
       }
     ],
