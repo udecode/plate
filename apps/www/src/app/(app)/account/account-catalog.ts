@@ -244,6 +244,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'typst-pdf-real-compilation',
         title: 'Real Typst PDF/A compilation & XMP/Info inspection',
       },
+      {
+        id: 'workspace-migration-quarantine-dlp-and-cloudsafe',
+        title:
+          'Workspace migration ZIP/XXE/SSRF/XSS/CSV quarantine, DLP-to-CloudSafe auto-tagging & WORM pwm1. receipts',
+      },
     ],
     id: 'publishing',
   },
@@ -915,6 +920,28 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
+    demoHref: '/blocks/workspace-migrator-demo',
+    description:
+      'Standalone Cloudflare Worker (zero editor runtime), D1 fenced-lease job store + R2 artifact storage, Notion 2025-09-03 / Confluence v2 / GitBook / Mintlify API batch connectors, SSRF-checked R2 asset re-hosting, and Business CloudSafe quarantine guard.',
+    docHref: '/docs/pro/slices/workspace-migrator',
+    files: [
+      '@lib/workspace-migrator/workspace-migrator-engine.ts',
+      '@lib/workspace-migrator/source-connectors.ts',
+      '@lib/workspace-migrator/workspace-migrator-store.ts',
+      '@lib/workspace-migrator/workspace-migrator-worker.ts',
+      '@lib/workspace-migrator/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 + R2 (zero platejs runtime)',
+    name: 'workspace-migrator',
+    registryDependencies: [
+      '@plate/workspace-migrator-engine',
+      '@plate/workspace-migrator',
+    ],
+    relatedPluginHref: '/docs/markdown',
+    title: 'Workspace Migrator & Asset Re-Hosting Worker',
+  },
+  {
+    category: 'workspace',
     demoHref: '/blocks/supertags-demo',
     description:
       'Standalone Cloudflare Worker (zero editor runtime), single-row atomic D1/Memory store with tags_json, SQLite/D1 JSON1 query and keyset cursor pagination, bounded /= formulas, and Business-guard-ready /button actions.',
@@ -995,7 +1022,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

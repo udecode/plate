@@ -52,6 +52,7 @@ const BUSINESS_SLICE_NAMES = new Set([
   'sources',
   'synced-block',
   'templates',
+  'workspace-migrator',
   'workspace-types',
 ]);
 
@@ -88,6 +89,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Attach composable #supertags with inherited typed properties, edit live .base Table/Board/Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
       title: 'Workspace supertags & .base',
+    },
+    'workspace-migrator-demo': {
+      description:
+        'Drop a Notion ZIP, Obsidian vault, Logseq graph, Evernote .enex, Confluence dump, or .docx folder to migrate into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
+      title: 'Workspace migrator',
     },
     'chat-doc-artifact-demo': {
       description:

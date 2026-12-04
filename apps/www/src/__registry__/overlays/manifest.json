@@ -777,8 +777,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "9885e5dc86ef1ee3bdb7340d63f2604278b67643646123e40dc06ef8dc0fd64e",
-  "itemCount": 318,
+  "generation": "ecfb6890a2a9f8e4e6959598464ba15ca319e929b53e85117be829c5df929801",
+  "itemCount": 322,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1691,7 +1691,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "cd1c9d8e53de0c927253a10585c4655a1e9f50fe80ac417d653c37ea89a178ee",
+    "r/registry.json": "38166c6585418f79793fb82c9fb5d212a0c801207d633ea49db3811bffbc8691",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
@@ -1756,6 +1756,10 @@
     "r/voice-suggestions.json": "f918e52a61242a8c42fa96b5f18634d65376b7243a6691754c2506a36bd35221",
     "r/workspace-branch-inbox-static.json": "10a18dbf1edbed98979bac6363d1ed72ccfeffeb7582dd9d1cc5680c7d96ae48",
     "r/workspace-branch-inbox.json": "76d802ed91eec2df513c04809475367091e99fba69cba6a2809a44123efa7719",
+    "r/workspace-migrator-demo.json": "e55a3d3a7062aa6d197a8d1947a1bf0a57044de49879d7bda1410fed2396e4e5",
+    "r/workspace-migrator-engine.json": "ffcbf16a00b656d5468ac240b43f4188bcc87d4744a1a26f8cefced82fd57039",
+    "r/workspace-migrator-static.json": "d47dbaad548e30c284e6c670a8ff6eedbc7a0e0a5f5d492d3ce9c0e7102dd1b7",
+    "r/workspace-migrator.json": "afa8fe6063cc694b9416837c9887e5fb2369d57232b7d90adac3fa270b9ce313",
     "r/workspace-query-bar.json": "ce2408f5d4a94dde28abf22e3f105135c1fa5b167daa2630f5c4e3568bfb9fa9",
     "r/workspace-query-demo.json": "c2897df0d6e59c6ff65f51b961a1103a13c3eb4a4d8f06185f8875fa8b2573a8",
     "r/writing-replay.json": "251f372cedd5d2a37f02eb63101c580e2cfa1ba67b619d787537003afdbec27d"

@@ -102,4 +102,17 @@ export const registryLib: Registry['items'] = [
     name: 'e2ee-vault-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.',
+    files: [
+      {
+        path: 'lib/workspace-migrator-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'workspace-migrator-engine',
+    type: 'registry:lib',
+  },
 ];

@@ -8978,6 +8978,91 @@
         ]
       }
     ],
+    "workspace-migrator": [
+      {
+        "name": "WorkspaceMigratorStatic",
+        "props": [
+          {
+            "name": "report",
+            "required": true,
+            "type": "MigrationReport"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-migrator-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-migrator-static"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "WorkspaceMigratorWorkbench",
+        "props": [
+          {
+            "name": "presets",
+            "required": true,
+            "type": "readonly WorkspaceMigratorPresetItem[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string",
+            "default": "'Workspace Migrator & CloudSafe Quarantine'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-migrator.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-migrator-workbench"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      }
+    ],
+    "workspace-migrator-static": [
+      {
+        "name": "WorkspaceMigratorStatic",
+        "props": [
+          {
+            "name": "report",
+            "required": true,
+            "type": "MigrationReport"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-migrator-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-migrator-static"
+            ]
+          }
+        ]
+      }
+    ],
     "workspace-query-bar": [
       {
         "name": "WorkspaceQueryPalette",

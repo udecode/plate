@@ -7789,6 +7789,70 @@
       "type": "registry:component"
     },
     {
+      "name": "workspace-migrator",
+      "title": "Workspace Migrator",
+      "description": "Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.",
+      "registryDependencies": [
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-migrator-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-migrator-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-migrator-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-migrator.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-migrator.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/pro/slices/workspace-migrator",
+            "title": "Workspace Migrator"
+          }
+        ],
+        "examples": [
+          "workspace-migrator-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "workspace-migrator-static",
+      "title": "Workspace Migrator Static",
+      "description": "Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.",
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-migrator-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-migrator-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-migrator-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/pro/slices/workspace-migrator",
+            "title": "Workspace Migrator"
+          }
+        ],
+        "examples": [
+          "workspace-migrator-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
@@ -8284,6 +8348,18 @@
       "files": [
         {
           "path": "src/registry/lib/e2ee-vault-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "workspace-migrator-engine",
+      "description": "Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-migrator-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -9790,6 +9866,33 @@
           {
             "route": "/docs/pro/slices/workspace-types",
             "title": "Workspace Supertags"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "workspace-migrator-demo",
+      "title": "Workspace Migrator",
+      "description": "Migrate Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence dumps, or .docx folders locally into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.",
+      "registryDependencies": [
+        "https://platejs.org/r/workspace-migrator.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/workspace-migrator-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/workspace-migrator-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/pro/slices/workspace-migrator",
+            "title": "Workspace Migrator"
           }
         ]
       },

@@ -251,7 +251,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 33 copy-owned @plate-pro/* slices, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 34 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -289,7 +289,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 50 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 51 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

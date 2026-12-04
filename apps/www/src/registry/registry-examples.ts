@@ -700,6 +700,31 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Migrate Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence dumps, or .docx folders locally into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
+    files: [
+      {
+        path: 'examples/workspace-migrator-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/workspace-migrator-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-migrator',
+          title: 'Workspace Migrator',
+        },
+      ],
+    },
+    name: 'workspace-migrator-demo',
+    title: 'Workspace Migrator',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes never reach the sync transport, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.',
     files: [
       {

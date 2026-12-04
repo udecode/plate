@@ -2265,4 +2265,60 @@ export const registryFeatures: Registry['items'] = [
     title: 'Recovery Kit Sheet Static',
     type: 'registry:component',
   },
+  {
+    description:
+      'Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
+    files: [
+      {
+        path: 'lib/workspace-migrator-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-migrator-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-migrator.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-migrator',
+          title: 'Workspace Migrator',
+        },
+      ],
+      examples: ['workspace-migrator-demo'],
+    },
+    name: 'workspace-migrator',
+    title: 'Workspace Migrator',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.',
+    files: [
+      {
+        path: 'lib/workspace-migrator-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-migrator-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-migrator',
+          title: 'Workspace Migrator',
+        },
+      ],
+      examples: ['workspace-migrator-demo'],
+    },
+    name: 'workspace-migrator-static',
+    title: 'Workspace Migrator Static',
+    type: 'registry:component',
+  },
 ];

@@ -1,0 +1,52 @@
+---
+title: Workspace Migrator
+description: Migrate Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex files, Confluence exports, GitBook spaces, Mintlify docs, and .docx folders into clean Markdown and Records with rewritten wikilinks and CloudSafe quarantine.
+---
+
+<ComponentPreview
+  name="workspace-migrator-demo"
+  caption="Migrate Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence dumps, and .docx folders into clean Markdown and Records with rewritten wikilinks, Loss & Fidelity Ledger, and CloudSafe quarantine."
+/>
+
+<ProSliceInfo name="workspace-migrator" />
+
+## What it solves
+
+- Unpacks Notion double-ZIP archives, Obsidian vaults, Logseq graphs, Evernote `.enex` notebooks, Confluence HTML/storage exports, and `.docx` folders with bounded streaming DEFLATE ratio checks, overlapping-span rejection, XXE blocking, and collision-safe path sanitization.
+- Rewrites Notion 32-hex UUID links, Confluence page links, and Obsidian/Logseq references into clean `[[wikilinks]]`, materializes CSV and Notion databases into typed `Records` row-notes and `.base` views, and emits a per-file Loss & Fidelity Ledger.
+- Connects directly to Notion (`2025-09-03` multi-data-source API), Confluence REST API v2, GitBook, and Mintlify on self-hosted Cloudflare Workers with D1 fenced-lease metadata, R2 artifact storage, and magic-byte validated asset re-hosting that skips `CloudSafe` private assets.
+- Pairs directly with `@plate-business/security-kernel` for server-side archive, SSRF, VBA, and CSV-injection quarantine, automatic DLP-to-`CloudSafe` `private: true` frontmatter tagging, signed WORM migration receipts, and `plate verify --suite workspace-migration` CI.
+
+## Quickstart
+
+```ts
+import {
+  D1WorkspaceMigratorStore,
+  createR2MigrationArtifactStore,
+} from '@/lib/workspace-migrator/workspace-migrator-store';
+import { createWorkspaceMigratorWorker } from '@/lib/workspace-migrator/workspace-migrator-worker';
+
+export default {
+  fetch(request: Request, env: { BUCKET: R2Bucket; DB: D1Database }) {
+    return createWorkspaceMigratorWorker({
+      allowedAssetHosts: ['cdn.example.com'],
+      allowedOrigins: ['https://app.example.com'],
+      artifactStore: createR2MigrationArtifactStore(env.BUCKET),
+      authorize: async (req) => verifySession(req),
+      businessGuard: securityKernel.createBusinessWorkspaceMigratorGuard(),
+      requireBusinessGuard: true,
+      store: new D1WorkspaceMigratorStore(env.DB),
+    }).fetch(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/workspace-migrator` or `npx @platejs/cli sync @plate-pro/workspace-migrator` copies `@lib/workspace-migrator/README.md` into your repository with D1 schema SQL, R2 binding setup, API connector recipes, and Business guard wiring.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、33 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Potion、Paper、Plate Agent、34 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、33 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、34 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
 
 - **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
 - **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
@@ -22,7 +22,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 ## 自有源码 `@plate-pro/*` 模块
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 33 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 34 个模块直接安装到你的代码库。
 
 | 模块 | 包含能力 | 文档与演示 | 安装命令 |
 | --- | --- | --- | --- |
@@ -58,6 +58,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 | `@plate-pro/synced-block` | 双向同步区块与 Loop 组件引擎、共享根插件、带 CAS 修订版的 D1 枢纽、投票与 DO 扇出 | [文档](/cn/docs/pro/slices/synced-block)、[演示](/blocks/synced-block-demo) | `npx shadcn@latest add @plate-pro/synced-block` |
 | `@plate-pro/templates` | 冻结态模板编译器（`if`/`else` 条款、重复行、CSV 批量套打）以及表单与签署 D1 Workers | [文档](/cn/docs/pro/slices/templates)、[演示](/blocks/template-demo) | `npx shadcn@latest add @plate-pro/templates` |
 | `@plate-pro/vault-mcp` | 16 工具多库 MCP 服务端、ACP 客户端桥、CloudSafe FTS5/BM25 跨库记忆路由、Node/OPFS 适配器、AutoGit 与 D1 Worker | [文档](/cn/docs/pro/slices/vault-mcp)、[演示](/blocks/vault-bridge-workbench-demo) | `npx shadcn@latest add @plate-pro/vault-mcp` |
+| `@plate-pro/workspace-migrator` | 无 `platejs` 依赖的 6 源批量迁移引擎（Notion ZIP/API、Obsidian、Logseq、Evernote `.enex`、Confluence、`.docx`）、`[[wikilink]]` 链接重写、`.base` 记录提取、损失台账、R2/D1 Worker 与 `CloudSafe` 隔离 | [文档](/docs/pro/slices/workspace-migrator)、[演示](/blocks/workspace-migrator-demo) | `npx shadcn@latest add @plate-pro/workspace-migrator` |
 | `@plate-pro/workspace-types` | 超级标签模式继承、基于 Cloudflare Workers 与 D1 的实时 `.base` 表格与看板查询、行内公式与操作按钮 | [文档](/docs/pro/slices/workspace-types)、[演示](/blocks/supertags-demo) | `npx shadcn@latest add @plate-pro/workspace-types` |
 
 ## Pro 编程智能体技能
