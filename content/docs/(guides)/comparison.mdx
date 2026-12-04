@@ -6,7 +6,7 @@ docs:
     title: Pricing
 ---
 
-Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 2, 2026.
+Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 4, 2026.
 
 For large-document mount and typing benchmarks, see [Performance](/docs/performance). For Plate's tiers and machine-readable pricing, see [Pricing](/pricing) or `/pricing.md`.
 
@@ -28,33 +28,44 @@ Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper 
 
 <EditorMythsComparison />
 
+## Local-first and multi-document workspace
+
+All eight compared editors focus on editing one document at a time, delegating offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first layers as MIT modules inside `platejs`:
+
+- **Offline oplog and cold merge (`platejs/sync/local`):** Ships lock-free `indexedDbStorageAdapter` (zero WebLocks), `opfsStorageAdapter` (zero `COOP`/`COEP` headers), and `sqliteStorageAdapter`, plus causal oplogs (`OpId`, `Frontiers`, `VersionVector`), four-mode binary export, shallow compaction, and cold three-way merge. Tiptap and BlockNote document browser offline storage via third-party `y-indexeddb` over Yjs (Hocuspocus SQLite is server-side only), Lexical and SuperDoc pair Yjs providers with custom storage, Slate and Quill leave persistence to your app, and TinyMCE and CKEditor 5 do not ship a local-first oplog. See [Local Sync](/docs/local-sync).
+- **Sovereign E2EE rooms (`platejs/sync/local`):** Encrypts oplog envelopes in the client with non-extractable WebCrypto keys (`Ed25519`, `X25519`, `HKDF-SHA256`, `AES-256-GCM`), signed `KeyEpochRecord` rotation and device revocation, and `createBlindRelay` zero-knowledge forwarding. Copied MIT primitives (`@plate/e2ee-vault-engine`, `@plate/e2ee-room-console`, `@plate/recovery-kit-sheet`) add BIP-39 12-word recovery phrases, 7-emoji SAS/QR device pairing, Shamir M-of-N trustee wrapping, and signed `.platevault.enc` archives. None of the eight compared editors ship client-side E2EE rooms or blind relays; Tiptap Cloud and commercial suites provide server-side TLS and encryption at rest instead. See [Local Sync](/docs/local-sync#end-to-end-encryption-and-blind-relay).
+- **Multi-document Workspace Graph (`platejs/workspace`):** Manages lazy `DocHandle` loading with LRU eviction, live link/backlink/alias/cycle tracking (`createPlateDocProjection`), incremental cross-document indexes (`defineWorkspaceIndex`), atomic multi-document `WorkspaceBranch` transactions (`workspace.transaction`), and server-authoritative Shape partial sync (`platejs/workspace/server`) with filter-after-redaction. All eight rivals treat multi-document coordination as application code. See [Workspace](/docs/workspace).
+- **Local SQLite FTS5 workspace search (`platejs/workspace/query`):** Maintains a disposable SQLite cache from `workspace.subscribeDeltas()` with BM25 full-text search, XSS-safe `snippetSegments`, B-tree-indexed JSON1 generated columns, query-shape-fingerprinted keyset pagination, typed record aggregations, and zero-`COOP`/`COEP` Web Worker RPC (`createWorkspaceQueryWorkerClient`), paired with the copied `@plate/workspace-query-bar` UI. None of the compared editors include a local multi-document SQLite FTS5 or record rollup engine. See [Workspace](/docs/workspace).
+- **Lossless Markdown Vault Bridge (`platejs/workspace` and `platejs/markdown`):** `openWorkspaceFilesystemBridge` and `createMarkdownBridgeCodec` run 3-way disk-vs-CRDT reconciliation over plain `.md` folders in Node, Electron, Tauri, or browser File System Access without injecting block IDs into Markdown files. It includes 4-pass ID rebinding, span-preserving writeback (keeping untouched blocks, frontmatter comments, HTML comments, CRLF endings, and UTF-8 BOM intact), crash-safe WAL, single-authority `.workspace/authority.lock` fencing, and a fail-closed `CloudSafe` frontmatter egress gate. Tiptap, BlockNote, Lexical, and CKEditor 5 offer single-document Markdown codecs only; Slate, TinyMCE, Quill, and SuperDoc do not ship a folder-level Markdown bridge. See [Workspace](/docs/workspace#markdown-vault-bridge) and [Markdown](/docs/markdown).
+- **Content-addressed blob store (`platejs/workspace/blobs`):** Keeps binary assets larger than `64 KiB` (`BLOB_INLINE_THRESHOLD_BYTES`) out of CRDT documents under immutable `blob:<sha256>` handles, with chunked streaming SHA-256 verification, XSS-safe magic-byte MIME sniffing, ref-counted object URLs (`createBlobUrlCache`), optional zero-knowledge E2EE (`rewrap` and `reencrypt`), workspace sync, and fail-closed garbage collection. Tiptap, BlockNote, TinyMCE, and CKEditor 5 use upload callbacks to external URLs, Lexical, Slate, and Quill leave media storage to your app, and SuperDoc embeds media inside `.docx` packages. See [Workspace](/docs/workspace) and [Upload](/docs/upload#content-addressed-workspace-blobs).
+
 ## Where each editor wins
 
-- **Tiptap:** Pick Tiptap when the product must run on Vue, Svelte, or Vanilla JS, or when you want managed Tiptap Cloud sync and conversion. Plate stays React on the client and keeps tracked changes, comments, AI, and sync in the MIT package without document or seat metering.
-- **BlockNote:** Pick BlockNote for the fastest turnkey Notion-style React block editor with prebuilt themes. Its engine APIs stay hidden, and AI, multi-column, and DOCX export sit in the paid XL license, while Plate keeps all three MIT.
-- **Lexical:** Pick Lexical for a minimal MIT core proven at Meta's scale when you plan to build every UI, codec, and collaboration layer yourself. Plate ships those layers as headless plugins plus copy-owned shadcn UI.
-- **Slate:** Pick upstream Slate to keep an existing Slate 0.x codebase on its current runtime. Plate keeps the JSON document shape and adds Plite transactions, multi-root documents, plugins, UI, and sync.
+- **Tiptap:** Pick Tiptap when the product must run on Vue, Svelte, or Vanilla JS, or when you want managed Tiptap Cloud sync and conversion. Plate stays React on the client and keeps tracked changes, comments, AI, sync, and local-first workspace storage in the MIT package without document or seat metering.
+- **BlockNote:** Pick BlockNote for the fastest turnkey Notion-style React block editor with prebuilt themes. Its engine APIs stay hidden, and AI, multi-column, and DOCX export sit in the paid XL license, while Plate keeps all three plus local-first workspace modules MIT.
+- **Lexical:** Pick Lexical for a minimal MIT core proven at Meta's scale when you plan to build every UI, codec, collaboration, and workspace layer yourself. Plate ships those layers as headless plugins plus copy-owned shadcn UI.
+- **Slate:** Pick upstream Slate to keep an existing Slate 0.x codebase on its current runtime. Plate keeps the JSON document shape and adds Plite transactions, multi-root documents, plugins, UI, sync, and local-first workspaces.
 - **TinyMCE:** Pick TinyMCE for drop-in HTML editing in legacy or non-React CMSs where iframe CSS isolation and PowerPaste under one contract matter. Plate has no copyleft license and no editor-load metering, and its UI lives in your design system instead of an iframe.
 - **CKEditor 5:** Pick CKEditor 5 for a mature framework-agnostic WYSIWYG suite backed by vendor LTS and enterprise procurement. Plate avoids GPL-2.0, watermarks, load meters, and per-feature collaboration add-ons.
-- **Quill:** Pick Quill for small framework-agnostic formatted inputs such as comment boxes, tickets, and email forms. Plate targets full product editors with blocks, slash menus, review, and AI.
+- **Quill:** Pick Quill for small framework-agnostic formatted inputs such as comment boxes, tickets, and email forms. Plate targets full product editors and multi-document workspaces with blocks, slash menus, review, and AI.
 - **SuperDoc:** Pick SuperDoc when `.docx` stays the source of truth and edits must mutate OOXML XML in place, keeping shapes, SmartArt, and multi-section headers, with Word layout painted by its proprietary DOCX Engine. Plate covers the rest of the DOCX job under MIT: direct OOXML import and export, supported Word tracked revisions and comments, `retainSource` export of an unchanged supported package byte for byte, and native DOM pages through `PaginationPlugin`.
 
 For DOCX details, see [DOCX](/docs/docx) and [Pagination](/docs/pagination).
 
 ## Pro and Business
 
-Every Plate package, plugin, codec, sync server, and copied shadcn UI kit stays MIT. Paid tiers use annual-only licensing (no monthly plan) with Beta rates locked for early organizations, 1 org scope (unlimited developers and own apps; no OEM/client redistribution), and perpetual fallback on installed code. Plate Pro (`$1,490/yr`, `$124/mo` equiv, early access) adds the `Potion`, `Paper`, and `Plate Agent` templates, 35 copy-owned `@plate-pro/*` modules, and deploy and upgrade skills. Plate Business (`$4,990/yr`, `$416/mo` equiv, early access) adds self-hosted `@plate-business/*` server security modules and `plate verify` CI with 55 must-fail security canaries, with zero customer PII sent to Plate. Enterprise / OEM (`Custom`) covers multi-entity licensing, OEM redistribution, and custom compliance terms asynchronously by email with no sales calls. See [Pricing](/pricing).
+Every Plate package, plugin, codec, sync server, local-first workspace module, and copied shadcn UI kit stays MIT. Paid tiers use annual-only licensing (no monthly plan) with Beta rates locked for early organizations, 1 org scope (unlimited developers and own apps; no OEM/client redistribution), and perpetual fallback on installed code. Plate Pro (`$1,490/yr`, `$124/mo` equiv, early access) adds the `Potion`, `Paper`, and `Plate Agent` templates, 35 copy-owned `@plate-pro/*` modules, and deploy and upgrade skills. Plate Business (`$4,990/yr`, `$416/mo` equiv, early access) adds self-hosted `@plate-business/*` server security modules and `plate verify` CI with 55 must-fail security canaries, with zero customer PII sent to Plate. Enterprise / OEM (`Custom`) covers multi-entity licensing, OEM redistribution, and custom compliance terms asynchronously by email with no sales calls. See [Pricing](/pricing).
 
 ## Sources
 
-Checked on December 2, 2026:
+Checked on December 4, 2026:
 
-- Plate: [Pricing](/pricing), `/pricing.md`, [Why Plite](/docs/plite/why-this-fork), [Collaboration](/docs/collaboration), [DOCX](/docs/docx), [Pagination](/docs/pagination)
-- Tiptap: `https://tiptap.dev/pricing.md`, `https://registry.npmjs.org/@tiptap/core/latest`
-- Lexical: `https://registry.npmjs.org/lexical/latest`
+- Plate: [Pricing](/pricing), `/pricing.md`, [Why Plite](/docs/plite/why-this-fork), [Collaboration](/docs/collaboration), [Local Sync](/docs/local-sync), [Workspace](/docs/workspace), [Upload](/docs/upload#content-addressed-workspace-blobs), [DOCX](/docs/docx), [Pagination](/docs/pagination)
+- Tiptap: `https://tiptap.dev/pricing.md`, `https://tiptap.dev/llms.txt`, `https://tiptap.dev/docs/guides/offline-support.md`, `https://registry.npmjs.org/@tiptap/core/latest`
+- Lexical: `https://registry.npmjs.org/lexical/latest`, `https://registry.npmjs.org/@lexical/yjs/latest`
 - Slate: `https://registry.npmjs.org/slate/latest`
 - TinyMCE: `https://www.tiny.cloud/pricing/`, `https://registry.npmjs.org/tinymce/latest`
 - CKEditor 5: `https://ckeditor.com/pricing/`, `https://github.com/ckeditor/ckeditor5/blob/master/packages/ckeditor5/LICENSE.md`
-- BlockNote: `https://www.blocknotejs.org/pricing`, `https://www.blocknotejs.org/llms.txt`, `https://registry.npmjs.org/@blocknote/core/latest`
+- BlockNote: `https://www.blocknotejs.org/pricing`, `https://www.blocknotejs.org/llms.txt`, `https://www.blocknotejs.org/docs/features/collaboration.md`, `https://registry.npmjs.org/@blocknote/core/latest`
 - Quill: `https://registry.npmjs.org/quill/latest`
 - SuperDoc: `https://www.superdoc.dev/llms.txt`, `https://registry.npmjs.org/superdoc/latest`
