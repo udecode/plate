@@ -605,6 +605,22 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.',
+    files: [
+      {
+        path: 'examples/markdown-vault-bridge-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/markdown', title: 'Markdown' }],
+    },
+    name: 'markdown-vault-bridge-demo',
+    title: 'Markdown Vault Bridge',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/installation-next-04-value-demo.tsx',

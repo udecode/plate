@@ -1,5 +1,5 @@
 {
-  "generation": "a143bead11d23270c9d2b1772c1e2515701588c2db4b1a67171ae1d6b44ed04a",
+  "generation": "b5ec1ce31971244db5822942ac98f93b83a9caa4218d8f8e6543eb79faa396de",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2553,6 +2553,54 @@
           "registryDependencies": [
             "badge",
             "button"
+          ]
+        },
+        {
+          "description": "Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "components/editor/markdown-vault-bridge.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/markdown-vault-bridge.tsx"
+            },
+            {
+              "path": "examples/values/markdown-vault-bridge-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ],
+            "examples": [
+              "markdown-vault-bridge-demo"
+            ],
+            "label": "New"
+          },
+          "name": "markdown-vault-bridge",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "button",
+            "popover"
           ]
         },
         {
@@ -9192,6 +9240,29 @@
           ]
         },
         {
+          "description": "Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "examples/markdown-vault-bridge-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ]
+          },
+          "name": "markdown-vault-bridge-demo",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/markdown-vault-bridge"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -15352,6 +15423,54 @@
           "registryDependencies": [
             "badge",
             "button"
+          ]
+        },
+        {
+          "description": "Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "components/editor/markdown-vault-bridge.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/markdown-vault-bridge.tsx"
+            },
+            {
+              "path": "examples/values/markdown-vault-bridge-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ],
+            "examples": [
+              "markdown-vault-bridge-demo"
+            ],
+            "label": "New"
+          },
+          "name": "markdown-vault-bridge",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "button",
+            "popover"
           ]
         },
         {
@@ -21988,6 +22107,29 @@
           ]
         },
         {
+          "description": "Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "examples/markdown-vault-bridge-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ]
+          },
+          "name": "markdown-vault-bridge-demo",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/markdown-vault-bridge"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -28148,6 +28290,54 @@
           "registryDependencies": [
             "badge",
             "button"
+          ]
+        },
+        {
+          "description": "Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "components/editor/markdown-vault-bridge.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/markdown-vault-bridge.tsx"
+            },
+            {
+              "path": "examples/values/markdown-vault-bridge-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ],
+            "examples": [
+              "markdown-vault-bridge-demo"
+            ],
+            "label": "New"
+          },
+          "name": "markdown-vault-bridge",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "button",
+            "popover"
           ]
         },
         {
@@ -34779,6 +34969,29 @@
             "@plate/local-sync-status",
             "button",
             "popover"
+          ]
+        },
+        {
+          "description": "Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.",
+          "files": [
+            {
+              "path": "examples/markdown-vault-bridge-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown",
+                "title": "Markdown"
+              }
+            ]
+          },
+          "name": "markdown-vault-bridge-demo",
+          "title": "Markdown Vault Bridge",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/markdown-vault-bridge"
           ]
         },
         {

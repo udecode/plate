@@ -2500,6 +2500,53 @@
       "type": "registry:component"
     },
     {
+      "name": "markdown-vault-bridge",
+      "title": "Markdown Vault Bridge",
+      "description": "Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "remark-gfm",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/link.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/reference.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/markdown-vault-bridge.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/markdown-vault-bridge.tsx"
+        },
+        {
+          "path": "src/registry/examples/values/markdown-vault-bridge-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/markdown",
+            "title": "Markdown"
+          }
+        ],
+        "examples": [
+          "markdown-vault-bridge-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "editor-context-menu",
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -9050,6 +9097,29 @@
           {
             "route": "/docs/local-sync",
             "title": "Local Sync"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "markdown-vault-bridge-demo",
+      "title": "Markdown Vault Bridge",
+      "description": "Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.",
+      "registryDependencies": [
+        "https://platejs.org/r/markdown-vault-bridge.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/markdown-vault-bridge-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/markdown",
+            "title": "Markdown"
           }
         ]
       },

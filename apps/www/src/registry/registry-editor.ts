@@ -1281,6 +1281,28 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.',
+    files: [
+      {
+        path: 'components/editor/markdown-vault-bridge.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'examples/values/markdown-vault-bridge-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/markdown', title: 'Markdown' }],
+      examples: ['markdown-vault-bridge-demo'],
+      label: 'New',
+    },
+    name: 'markdown-vault-bridge',
+    title: 'Markdown Vault Bridge',
+    type: 'registry:component',
+  },
+  {
     description: 'Provider-neutral context menu behavior for Plate UI.',
     files: [
       {

@@ -335,6 +335,13 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
+      'Edit real .md files in Plate while an agent edits the same vault on disk: 3-way merge, CloudSafe privacy and conflict sidecars.',
+    docHref: '/docs/markdown',
+    slug: 'markdown-vault-bridge-demo',
+    title: 'Markdown Vault Bridge',
+  },
+  {
+    description:
       'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
     docHref: '/docs/ink',
     slug: 'ink-steer-chat-demo',

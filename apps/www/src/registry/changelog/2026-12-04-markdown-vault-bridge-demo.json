@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-markdown-vault-bridge-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-markdown-vault-bridge-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Markdown vault bridge workspace with CloudSafe and 3-way disk merge demo",
+  "targets": [
+    {
+      "name": "markdown-vault-bridge",
+      "files": [
+        "apps/www/src/registry/components/editor/markdown-vault-bridge.tsx",
+        "apps/www/src/registry/examples/values/markdown-vault-bridge-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "markdown-vault-bridge-demo",
+      "files": [
+        "apps/www/src/registry/examples/markdown-vault-bridge-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-markdown-vault-bridge-workspace-cloudsafe-3way-demo-5d1e7a42",
+      "kind": "new",
+      "summary": "Add Markdown vault bridge workspace with CloudSafe and 3-way disk merge demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown-vault-bridge", "markdown-vault-bridge-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-markdown-vault-bridge-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

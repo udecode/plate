@@ -103,6 +103,8 @@
     ],
     "local-sync-status": ["2026-12-04-local-sync-status-and-demo"],
     "local-sync-demo": ["2026-12-04-local-sync-status-and-demo"],
+    "markdown-vault-bridge": ["2026-12-04-markdown-vault-bridge-demo"],
+    "markdown-vault-bridge-demo": ["2026-12-04-markdown-vault-bridge-demo"],
     "sketch-to-block": [
       "2026-12-04-sketch-to-block-live-sync",
       "2026-12-03-live-block",
