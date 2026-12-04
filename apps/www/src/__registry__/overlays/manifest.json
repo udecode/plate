@@ -745,8 +745,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "e3604c8de1f8e9ca4bf6cc47ea672331779e1dfa20ebc2742e172395d056ca28",
-  "itemCount": 305,
+  "generation": "da5e2cd49259719ca9de1a311fae7643afa6dfc02edc5c92278b75d74ce6a619",
+  "itemCount": 307,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1620,7 +1620,7 @@
     "r/records.json": "846866d7fe5b81c7c868a19a2bef02c3217f65706cd569f93b1566cb9e6e355f",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "2a20981fc2aaa4bc83a730a159345b098468343535eab3a7a038afc14998e56b",
+    "r/registry.json": "10a2e0d00a1f37ef4b1d21ffefec156415e975e9e4d748101bfd2b06bf9b5019",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
@@ -1674,6 +1674,8 @@
     "r/use-shortcut-props.json": "fbeed740492791bbd47b2af6a701e9bb3b15e0b382505703ef7831576cee2235",
     "r/use-visible-anchor.json": "42c7a5cca9b2a965a7da485795367cb9a017e18703b397f5ec3c8a7f01a0e9ae",
     "r/user-directory.json": "ee59e2aa989e713d94e7722c362f78a1a52096c2ba98b2bb3c3d203171b49b4f",
+    "r/vault-bridge-workbench-demo.json": "a1f4b27f2baf76ed33c37dca127b412548fb3e973af25790ec871bc039202fc2",
+    "r/vault-bridge-workbench.json": "6ea6f427ef0d72d35b3ab64da0bf8564cf751109ad703a8c07ee6154d34b2f57",
     "r/version-history-demo.json": "ee754561838fc768e60db35b524c5e9a75ea1bff0283f2851787c596901d803c",
     "r/voice-ledger.json": "df216f41a5039959fd16a48a0d958d3f2752b47501d2f5f3757e6b3cbcbd2aae",
     "r/voice-suggestions.json": "f918e52a61242a8c42fa96b5f18634d65376b7243a6691754c2506a36bd35221",

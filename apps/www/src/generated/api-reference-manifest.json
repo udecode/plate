@@ -35441,6 +35441,72 @@
             "TValue"
           ]
         },
+        "platejs/workspace:DirectoryEntryHandleLike": {
+          "aliases": [],
+          "documentation": "Structural subset of `FileSystemHandle` yielded by `FileSystemDirectoryHandle.entries()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DirectoryEntryHandleLike",
+          "runtime": false,
+          "signature": "type DirectoryEntryHandleLike = Readonly<{\n  isSameEntry?(other: DirectoryEntryHandleLike): Promise<boolean>;\n  readonly kind: 'directory' | 'file';\n  readonly name: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DirectoryFileHandleLike": {
+          "aliases": [],
+          "documentation": "Structural subset of `FileSystemFileHandle` for browser OPFS and File System Access vaults.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DirectoryFileHandleLike",
+          "runtime": false,
+          "signature": "type DirectoryFileHandleLike = Readonly<{\n  createWritable: () => Promise<DirectoryFileWritableLike>;\n  getFile: () => Promise<Readonly<{\n    arrayBuffer: () => Promise<ArrayBuffer>;\n    lastModified?: number;\n    size?: number;\n  }>>;\n  isSameEntry?(other: DirectoryEntryHandleLike): Promise<boolean>;\n  readonly kind: 'file';\n  move?(destination: DirectoryHandleLike, newName: string): Promise<void>;\n  readonly name: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DirectoryFileWritableLike": {
+          "aliases": [],
+          "documentation": "Structural subset of `FileSystemWritableFileStream` keeping headless declarations DOM-free.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DirectoryFileWritableLike",
+          "runtime": false,
+          "signature": "type DirectoryFileWritableLike = Readonly<{\n  abort?: () => Promise<void>;\n  close: () => Promise<void>;\n  write: (data: Uint8Array<ArrayBuffer>) => Promise<void>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:directoryHandleFileSystemAdapter": {
+          "aliases": [],
+          "documentation": "Pure Web-Standard `FileSystemAdapter` backed by a browser `FileSystemDirectoryHandle`\n(`window.showDirectoryPicker()` or `navigator.storage.getDirectory()`).\n\nIntentionally omits optional atomic CAS methods (`createFileExclusive`, `writeFileIfMatch`,\n`deleteFileIfMatch`) because browser directory handles lack kernel-atomic exclusive create\nand compare-and-swap, allowing `FolderAuthorityLock` and `WorkspaceFilesystemBridge` to\nreport `atomic: false` / `atomicCas: false` honestly and use pre-rename digest re-checks.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "directoryHandleFileSystemAdapter",
+          "runtime": true,
+          "signature": "directoryHandleFileSystemAdapter: (options: DirectoryHandleFsOptions) => FileSystemAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DirectoryHandleFsOptions": {
+          "aliases": [],
+          "documentation": "Options for `directoryHandleFileSystemAdapter`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DirectoryHandleFsOptions",
+          "runtime": false,
+          "signature": "type DirectoryHandleFsOptions = Readonly<{\n  /** Root directory handle (from `window.showDirectoryPicker()` or `navigator.storage.getDirectory()`). */\n  directory: DirectoryHandleLike | (() => Promise<DirectoryHandleLike>);\n  /** Directory segment names pruned during `listFiles()` walks (never blocks point `stat`/`readFile`). Default: `['.git', 'node_modules']`. */\n  ignoreSegments?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DirectoryHandleLike": {
+          "aliases": [],
+          "documentation": "Structural subset of `FileSystemDirectoryHandle` compatible with `showDirectoryPicker()` and OPFS.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DirectoryHandleLike",
+          "runtime": false,
+          "signature": "type DirectoryHandleLike = Readonly<{\n  entries: () => AsyncIterable<readonly [string, DirectoryEntryHandleLike]>;\n  getDirectoryHandle: (name: string, options?: Readonly<{\n    create?: boolean;\n  }>) => Promise<DirectoryHandleLike>;\n  getFileHandle: (name: string, options?: Readonly<{\n    create?: boolean;\n  }>) => Promise<DirectoryFileHandleLike>;\n  readonly kind: 'directory';\n  readonly name: string;\n  removeEntry: (name: string, options?: Readonly<{\n    recursive?: boolean;\n  }>) => Promise<void>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:DocHandle": {
           "aliases": [],
           "documentation": "Lazy handle wrapping one document in a `Workspace`.",

@@ -214,6 +214,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-vault-bridge-workbench-and-demo",
+      "href": "/registry/changelog/2026-12-04-vault-bridge-workbench-and-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add VaultBridgeWorkbench and interactive Markdown vault bridge demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["vault-bridge-workbench", "vault-bridge-workbench-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-wave4-voice-branch-and-gitsync-spans",
       "href": "/registry/changelog/2026-12-04-wave4-voice-branch-and-gitsync-spans.json",
       "status": "draft",

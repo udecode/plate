@@ -1347,6 +1347,27 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Split Plate and raw Markdown workbench over a local vault: wikilinks and embeds with backlinks, a CloudSafe badge that blocks private notes at the sync transport, a folder authority lock, coding-agent proposals staged as tracked suggestions, and Keep Plate, Keep Disk or Keep Both resolution for .conflict files.',
+    files: [
+      {
+        path: 'components/editor/vault-bridge-workbench.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/workspace', title: 'Workspace' },
+        { route: '/docs/markdown', title: 'Markdown' },
+      ],
+      examples: ['vault-bridge-workbench-demo'],
+      label: 'New',
+    },
+    name: 'vault-bridge-workbench',
+    title: 'Vault Bridge Workbench',
+    type: 'registry:component',
+  },
+  {
     description: 'Provider-neutral context menu behavior for Plate UI.',
     files: [
       {

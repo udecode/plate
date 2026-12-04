@@ -212,6 +212,10 @@ Server security contracts:
 
 Use `openWorkspaceFilesystemBridge` with [`createMarkdownBridgeCodec`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with a `Workspace` using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
 
+<ComponentPreview name="vault-bridge-workbench-demo" caption="Edit a note in Plate or in its raw .md file, then click Reconcile. Mark a note Private and its cloud send count stops. Agent diff stages tracked suggestions without touching the file until you accept." />
+
+The demo's `VaultBridgeWorkbench` wires the bridge with `conflictPolicy: 'conflict-file'`, so when both sides change the same lines the editor keeps its version and the disk version goes to a sibling `.conflict-<sha>.md` file. Keep editor deletes the sibling, Keep disk copies it back and reconciles, and Keep both appends its blocks to the note. Open folder connects a real directory through `directoryHandleFileSystemAdapter` in Chromium browsers.
+
 ```ts title="vault-bridge.ts"
 import { BaseHeadingPlugin, createEditor } from "platejs";
 import { createMarkdownBridgeCodec } from "platejs/markdown";

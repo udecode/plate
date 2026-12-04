@@ -43,6 +43,12 @@ export {
   type VerifyCloudSafeFileOptions,
 } from './frontmatter-cloud-safe';
 export {
+  type DirectoryEntryHandleLike,
+  type DirectoryFileHandleLike,
+  type DirectoryFileWritableLike,
+  directoryHandleFileSystemAdapter,
+  type DirectoryHandleFsOptions,
+  type DirectoryHandleLike,
   type FileSystemAdapter,
   type FileSystemEntry,
   type FileSystemStat,

@@ -383,7 +383,20 @@ const VIRAL_BLOCKS = [
   },
 ].map((block): Block => ({ ...block, category: 'viral', tier: 'MIT' }));
 
-export const BLOCKS = [...SLICE_BLOCKS, ...VIRAL_BLOCKS];
+// Open-source demos that belong beside a Pro category rather than in Viral.
+const MIT_BLOCKS: Block[] = [
+  {
+    category: 'workspace',
+    description:
+      'Edit a Markdown vault beside its raw files, with private notes kept off the cloud, agent diffs and .conflict files.',
+    docHref: '/docs/workspace',
+    slug: 'vault-bridge-workbench-demo',
+    tier: 'MIT',
+    title: 'Vault bridge workbench',
+  },
+];
+
+export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];
 
 const FEATURED_SLUGS = [
   'agent-starter-demo',

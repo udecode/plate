@@ -1,0 +1,65 @@
+---
+title: Vault MCP & ACP
+description: Expose local and synced Markdown vaults over multi-vault MCP and ACP with AuthoredPlugin tracked proposals, fail-closed CloudSafe FTS5 memory routing, hardened Node and OPFS adapters, and AutoGit snapshots.
+---
+
+<ComponentPreview
+  name="vault-bridge-workbench-demo"
+  caption="Edit a [[wikilink]] vault note beside its raw .md disk bytes, flip private: true to block CloudSafe egress, stage an agent diff, and resolve a 3-way .conflict-<sha>.md merge."
+/>
+
+<ProSliceInfo name="vault-mcp" />
+
+## What it solves
+
+- Exposes a 16-tool multi-vault `--workspace` MCP server over Streamable HTTP (strict origin/host/Bearer checks and `413` caps) and stdio, plus an ACP client bridge serving `fs/read_text_file`, `fs/write_text_file`, and `session/request_permission`.
+- Routes coding-agent writes (`vault_propose_diff` and ACP `fs/write_text_file`) into base-SHA-pinned `VaultAgentProposal` objects backed by `AuthoredPlugin` tracked suggestions by default instead of silently overwriting `.md` files on disk.
+- Indexes public vault notes into a D1/SQLite `FTS5` and pure-TypeScript BM25 memory router (`vault_search`, `vault_memory_route`) with Business-parity `CloudSafe` frontmatter filtering before indexing, active deletion of index rows and graph edges on public-to-private transitions, pre-ranking authorization, and private `[[wikilink]]`/`![[embed]]` redaction.
+- Ships structural runtime `FileSystemAdapter`s for Node (`lstat` ancestor walks blocking symlinks and `nlink > 1` hardlinks, separator-bounded roots, `open(..., 'wx')`, case-insensitive `.git`/`.obsidian`/`.workspace` fences) and browser OPFS/File System Access (`createOpfsVaultFsAdapter`).
+- Plans and runs safe AutoGit checkpoints (`-c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks --`) that exclude private notes, `.workspace/authority.lock`, `.obsidian/`, and `*.conflict-*.md` at staging time so private notes never enter Git history.
+
+## Quickstart
+
+```ts
+import { createVaultMcpServer } from '@/lib/vault-mcp/vault-mcp-server';
+import { createMemoryVaultFsAdapter } from '@/lib/vault-mcp/vault-fs-adapters';
+
+const server = createVaultMcpServer({
+  vaults: [
+    {
+      fs: createMemoryVaultFsAdapter({
+        'notes/architecture.md': '# Architecture\n\nSee [[roadmap]].\n',
+      }),
+      id: 'engineering',
+      name: 'Engineering Vault',
+    },
+  ],
+});
+
+const response = await server.handleJsonRpc({
+  id: 1,
+  jsonrpc: '2.0',
+  method: 'tools/list',
+  params: {},
+});
+```
+
+Validate Worker bindings and run fail-closed opt-in CloudSafe ingest smoke checks with the included Cloudflare deploy skill:
+
+```bash
+node .agents/skills/plate-deploy-cloudflare/scripts/deploy-vault-mcp-worker.mjs --check
+node .agents/skills/plate-deploy-cloudflare/scripts/deploy-vault-mcp-worker.mjs --smoke-only https://<your-worker-url>
+```
+
+## Private reference included
+
+Installing this module with `npx shadcn@latest add @plate-pro/vault-mcp` or `npx @platejs/cli sync @plate-pro/vault-mcp` copies `@/lib/vault-mcp/README.md` alongside the source files. That private reference documents all 16 MCP tool schemas, ACP client-bridge flows, `VaultMcpAuthGuard` Business wiring, D1 FTS5 schema DDL, and Node filesystem containment notes.
+
+## Related
+
+- [GitSync](/docs/pro/slices/gitsync)
+- [Workspace](/docs/workspace)
+- [Markdown](/docs/markdown)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

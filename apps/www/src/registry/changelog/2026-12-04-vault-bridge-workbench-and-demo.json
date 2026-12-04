@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-vault-bridge-workbench-and-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-vault-bridge-workbench-and-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add VaultBridgeWorkbench and interactive Markdown vault bridge demo",
+  "targets": [
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-vault-bridge-workbench-vaultbridgeworkbench-interactive-markdown-demo-485d32c8",
+      "kind": "new",
+      "summary": "Add VaultBridgeWorkbench and interactive Markdown vault bridge demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["vault-bridge-workbench", "vault-bridge-workbench-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-vault-bridge-workbench-and-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

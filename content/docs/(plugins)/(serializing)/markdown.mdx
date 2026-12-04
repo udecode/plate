@@ -488,6 +488,8 @@ review export for Word revisions. See
 
 Use `parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans` when editing existing `.md` files where untouched blocks, YAML or TOML front matter comments, HTML comments, link reference definitions, footnotes, CRLF line endings, and UTF-8 BOM bytes must stay verbatim on disk.
 
+<ComponentPreview name="vault-bridge-workbench-demo" caption="Type in Plate and watch the raw .md file on the right: only the edited block changes, wikilinks stay plain, and no block IDs reach the file." />
+
 ```ts
 import { BaseHeadingPlugin, type EditorDocumentValue } from 'platejs';
 import {

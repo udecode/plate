@@ -108,7 +108,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'markdown-vault-cloudsafe-and-authority-lock',
         title:
-          'Markdown vault CloudSafe frontmatter, FolderAuthorityLock & embed ACL',
+          'Markdown vault CloudSafe frontmatter, FolderAuthorityLock, embed ACL & MCP capability firewall',
       },
     ],
     id: 'read-isolation',
@@ -590,6 +590,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     files: [
       '@lib/gitsync/gitsync-engine.ts',
       '@lib/gitsync/git-provider.ts',
+      '@lib/gitsync/vault-bridge-sync.ts',
       '@lib/gitsync/gitsync-worker.ts',
       '@lib/gitsync/README.md',
     ],
@@ -826,6 +827,26 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: ['@plate/template'],
     relatedPluginHref: '/docs/field',
     title: 'Locked Templates & Batch Mail-Merge',
+  },
+  {
+    category: 'workspace',
+    demoHref: '/blocks/vault-bridge-workbench-demo',
+    description:
+      '16-tool multi-vault MCP server, ACP client bridge, CloudSafe FTS5/BM25 cross-vault memory router, hardened Node/OPFS FS adapters, AutoGit snapshots, and D1 Worker.',
+    docHref: '/docs/pro/slices/vault-mcp',
+    files: [
+      '@lib/vault-mcp/vault-fs-adapters.ts',
+      '@lib/vault-mcp/vault-memory-router.ts',
+      '@lib/vault-mcp/vault-autogit.ts',
+      '@lib/vault-mcp/vault-mcp-server.ts',
+      '@lib/vault-mcp/vault-mcp-worker.ts',
+      '@lib/vault-mcp/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 FTS5 or local stdio/HTTP',
+    name: 'vault-mcp',
+    registryDependencies: ['@plate-pro/gitsync'],
+    relatedPluginHref: '/docs/workspace',
+    title: 'Multi-Vault MCP, ACP & CloudSafe Memory Router',
   },
 ];
 

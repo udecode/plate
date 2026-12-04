@@ -674,6 +674,30 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes never reach the sync transport, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.',
+    files: [
+      {
+        path: 'examples/vault-bridge-workbench-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/vault-bridge-workbench-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/workspace', title: 'Workspace' },
+        { route: '/docs/markdown', title: 'Markdown' },
+      ],
+      iframeHeight: 760,
+    },
+    name: 'vault-bridge-workbench-demo',
+    title: 'Vault bridge workbench',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/installation-next-04-value-demo.tsx',

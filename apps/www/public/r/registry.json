@@ -2635,6 +2635,54 @@
       "type": "registry:component"
     },
     {
+      "name": "vault-bridge-workbench",
+      "title": "Vault Bridge Workbench",
+      "description": "Split Plate and raw Markdown workbench over a local vault: wikilinks and embeds with backlinks, a CloudSafe badge that blocks private notes at the sync transport, a folder authority lock, coding-agent proposals staged as tracked suggestions, and Keep Plate, Keep Disk or Keep Both resolution for .conflict files.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/link.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/markdown.json",
+        "https://platejs.org/r/reference.json",
+        "https://platejs.org/r/suggestion.json",
+        "badge",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/vault-bridge-workbench.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/vault-bridge-workbench.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/workspace",
+            "title": "Workspace"
+          },
+          {
+            "route": "/docs/markdown",
+            "title": "Markdown"
+          }
+        ],
+        "examples": [
+          "vault-bridge-workbench-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "editor-context-menu",
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -9392,6 +9440,38 @@
             "title": "Workspace"
           }
         ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "title": "Vault bridge workbench",
+      "description": "Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes never reach the sync transport, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.",
+      "registryDependencies": [
+        "https://platejs.org/r/vault-bridge-workbench.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/vault-bridge-workbench-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/vault-bridge-workbench-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/workspace",
+            "title": "Workspace"
+          },
+          {
+            "route": "/docs/markdown",
+            "title": "Markdown"
+          }
+        ],
+        "iframeHeight": 760
       },
       "type": "registry:example"
     },

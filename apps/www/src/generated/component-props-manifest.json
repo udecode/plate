@@ -7729,6 +7729,78 @@
         "source": "apps/www/src/registry/components/editor/user-directory.tsx"
       }
     ],
+    "vault-bridge-workbench": [
+      {
+        "name": "VaultBridgeWorkbench",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-authority-lock"
+          },
+          {
+            "name": "data-block-id-tags"
+          },
+          {
+            "name": "data-cloud-safe",
+            "values": [
+              "ok",
+              "private"
+            ]
+          },
+          {
+            "name": "data-cloud-sends"
+          },
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "vault-bridge-workbench"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-untouched-spans"
+          },
+          {
+            "name": "data-vault-action",
+            "values": [
+              "agent-diff",
+              "open-folder",
+              "private",
+              "raw",
+              "reconcile"
+            ]
+          },
+          {
+            "name": "data-vault-conflict"
+          },
+          {
+            "name": "data-vault-note"
+          },
+          {
+            "name": "data-vault-proposal"
+          },
+          {
+            "name": "data-vault-raw"
+          },
+          {
+            "name": "data-vault-resolve"
+          }
+        ],
+        "description": "Split Plate + raw Markdown workbench over a local vault: wikilinks, CloudSafe egress, a folder authority lock, staged coding-agent proposals and non-destructive `.conflict-<sha>.md` resolution.",
+        "extends": [
+          "Readonly<{ className?: string; initialFiles: Readonly<Record<string, string>>; initialPath?: string; proposal?: VaultAgentProposalDraft; vaultId: string; }>"
+        ]
+      }
+    ],
     "voice-ledger": [
       {
         "name": "VoiceLedgerDock",
