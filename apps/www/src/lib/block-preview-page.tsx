@@ -5,12 +5,8 @@ import * as React from 'react';
 import { getAllBlocks } from '@/lib/blocks';
 import { getRegistryComponent } from '@/lib/registry-component';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
-import { getRegistryItem } from '@/lib/rehype-utils';
+import { getRegistryDefinition } from '@/lib/rehype-utils';
 import { cn } from '@/lib/utils';
-
-const getCachedRegistryItem = React.cache(
-  async (name: string) => await getRegistryItem(name, true)
-);
 
 const BLOCK_TITLE_TOKENS: Record<string, string> = {
   ai: 'AI',
@@ -57,7 +53,7 @@ export async function generateBlockPreviewMetadata({
 }): Promise<Metadata> {
   const { name } = await params;
 
-  const item = await getCachedRegistryItem(name);
+  const item = getRegistryDefinition(name);
 
   if (!item) {
     return {};
@@ -101,25 +97,17 @@ export function generateBlockPreviewStaticParams() {
   }));
 }
 
-export function BlockPreviewPage(props: { params: Promise<{ name: string }> }) {
-  return (
-    <React.Suspense fallback={null}>
-      <BlockPreviewPageContent {...props} />
-    </React.Suspense>
-  );
-}
-
-async function BlockPreviewPageContent({
+export async function BlockPreviewPage({
   params,
 }: {
   params: Promise<{ name: string }>;
 }) {
   const { name } = await params;
-  const item = await getCachedRegistryItem(name);
+  const item = getRegistryDefinition(name);
   const Component = getRegistryComponent(name);
 
   if (!item || !Component) {
-    return notFound();
+    notFound();
   }
 
   return (

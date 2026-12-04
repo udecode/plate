@@ -2,7 +2,7 @@ import type { PackageInfoType } from '@/hooks/use-package-info';
 import type { RegistryItem } from 'shadcn/schema';
 
 import type { Metadata } from 'next';
-import { Suspense, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
 
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
 import { notFound } from 'next/navigation';
@@ -234,28 +234,38 @@ export function generateDocStaticParams(locale: DocsLocale) {
   );
 }
 
-export function renderDocPage(props: DocPageProps, locale: DocsLocale) {
-  return (
-    <Suspense fallback={null}>
-      <DocPageContent locale={locale} {...props} />
-    </Suspense>
-  );
+export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
+  const { slug } = await props.params;
+  const doc = source.getPage(slug ?? [], locale) ?? null;
+
+  if (!doc) {
+    const category = slugToCategory(slug);
+    const { docName, file } = getRegistryFile({ category, slug });
+
+    if (!docName || !file) {
+      notFound();
+    }
+  }
+
+  return <DocPageContent locale={locale} slug={slug} />;
 }
 
 async function DocPageContent({
   locale,
-  params: paramsPromise,
-}: DocPageProps & { locale: DocsLocale }) {
-  const props = { params: paramsPromise };
-  const params = await props.params;
-  const category = slugToCategory(params.slug);
+  slug: slugParam,
+}: {
+  locale: DocsLocale;
+  slug?: string[];
+}) {
+  'use cache';
 
-  const doc = await getDocFromParams(props, locale);
+  const category = slugToCategory(slugParam);
+  const doc = source.getPage(slugParam ?? [], locale) ?? null;
 
   if (!doc) {
     const { docName, file } = getRegistryFile({
       category,
-      slug: params.slug,
+      slug: slugParam,
     });
 
     if (!docName || !file) {
@@ -264,7 +274,7 @@ async function DocPageContent({
 
     const dependencies = getAllDependencies(docName);
     const files = getAllFiles(docName);
-    const slug = getDocsPath(params.slug, locale);
+    const slug = getDocsPath(slugParam, locale);
     const neighbours = getPagerForDoc({ slug }, locale);
     const docs = getRegistryDocs({
       docName,
@@ -295,7 +305,7 @@ async function DocPageContent({
     const markdown = getRegistryDocLLMPageMarkdown({
       docUrl,
       locale,
-      slug: params.slug,
+      slug: slugParam,
     });
 
     return (

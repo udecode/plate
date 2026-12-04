@@ -14,6 +14,6 @@ export function generateMetadata(props: DocPageProps): Promise<Metadata> {
   return generateDocMetadata(props, 'cn');
 }
 
-export default function CNDocPage(props: DocPageProps) {
-  return renderDocPage(props, 'cn');
+export default async function CNDocPage(props: DocPageProps) {
+  return await renderDocPage(props, 'cn');
 }

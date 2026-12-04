@@ -15,6 +15,6 @@ export function generateMetadata(props: DocPageProps): Promise<Metadata> {
   return generateDocMetadata(props, 'en');
 }
 
-export default function DocPage(props: DocPageProps) {
-  return renderDocPage(props, 'en');
+export default async function DocPage(props: DocPageProps) {
+  return await renderDocPage(props, 'en');
 }
