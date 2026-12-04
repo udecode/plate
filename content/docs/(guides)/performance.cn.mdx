@@ -72,7 +72,7 @@ Plate 核心用于隔离编辑器包装层的开销；Plate（含基础插件）
 
 请对完整交互链路进行性能分析：输入、选区变化、粘贴、撤销与滚动的开销各不相同。在更改编辑器渲染模式之前，先区分事务计算、React 订阅、DOM 挂载与浏览器绘制各自的占比。
 
-让[规范化修正](/cn/docs/editing-behavior#correction-timing)局限于受影响的节点。全文档维护应放在显式修复流程中，而不是每次按键时执行。保持插件组件定义引用稳定，并让 UI 仅订阅所需的最小状态：编辑器与选区状态使用带 `dependsOn` 的 `useEditorSelector`，渲染内容使用节点作用域 hook。
+让[规范化修正](/cn/docs/editing-behavior#修正时机)局限于受影响的节点。全文档维护应放在显式修复流程中，而不是每次按键时执行。保持插件组件定义引用稳定，并让 UI 仅订阅所需的最小状态：编辑器与选区状态使用带 `dependsOn` 的 `useEditorSelector`，渲染内容使用节点作用域 hook。
 
 `EditorContent` 会挂载整个文档。仅当实测 DOM 预算确实要求省略离屏节点时，再使用 [`VirtualizedEditorContent`](/cn/docs/virtualized-rendering)。启用后，离屏内容需要单独处理浏览器原生查找、无障碍访问、打印以及第三方 DOM 集成。分页几何本身并不构成虚拟化挂载的依据。
 

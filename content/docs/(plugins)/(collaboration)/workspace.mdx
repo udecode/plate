@@ -1,6 +1,6 @@
 ---
 title: Workspace
-description: Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, and Shape partial sync.
+description: Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, Shape partial sync, and Markdown vault bridges.
 toc: true
 docs:
   - route: /docs/sync
@@ -18,10 +18,11 @@ Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](
 ## Features
 
 - **Lazy document handles and LRU eviction:** Open documents on demand (`workspace.open(id)`) with bounded memory (`maxOpenDocs`, default `64`). Clean, unretained editors evict back to `'idle'` while keeping lightweight `DocSummary` metadata available.
-- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `BaseReferencePlugin` references, level-1 heading titles, and inline tags across primary `children` and named `roots`.
+- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `BaseReferencePlugin` `ref:` and `[[wikilink]]`/`![[embed]]` references, frontmatter `title`, `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags across primary `children` and named `roots`.
 - **Incremental cross-document indexes:** Define singleton, keyed DAG, or `O(delta)` bucket indexes with `defineWorkspaceIndex`.
 - **Atomic multi-document transactions:** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `workspace.transaction((branch) => ...)`, committing atomically or throwing `WorkspaceError('transaction-aborted')` with zero live mutations.
 - **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
+- **Markdown vault bridge and CloudSafe gate:** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter`, `verifyCloudSafeFile`, `CloudSafeReceipt`).
 
 ## Quickstart
 
@@ -176,6 +177,121 @@ Server security contracts:
 - **Ref-counted overlap:** Overlapping Shape subscriptions share ref-counted `DocSummary` entries in `workspace.list()` and `workspace.graph`. Unsubscribing one shape removes a document only when no active shape still includes it.
 - **Closed options validation:** Unknown option keys passed to `createWorkspace`, `openWorkspace`, `create`, `open`, `subscribeShape`, `branch.merge`, `branch.rebase`, or `defineWorkspaceIndex` throw `TypeError`.
 
+## Markdown vault bridge
+
+Use `openWorkspaceFilesystemBridge` with [`createMarkdownBridgeCodec`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with a `Workspace` using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
+
+```ts title="vault-bridge.ts"
+import { BaseHeadingPlugin, createEditor } from "platejs";
+import { createMarkdownBridgeCodec } from "platejs/markdown";
+import { BaseReferencePlugin } from "platejs/reference";
+import { memoryStorageAdapter } from "platejs/sync/local";
+import {
+  createPlateDocProjection,
+  createWorkspace,
+  memoryFileSystemAdapter,
+  openWorkspaceFilesystemBridge,
+} from "platejs/workspace";
+
+const plugins = [BaseHeadingPlugin, BaseReferencePlugin] as const;
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({
+      id: docId,
+      initialValue: initialValue ?? {
+        children: [{ children: [{ text: "" }], type: "paragraph" }],
+      },
+      plugins,
+    }),
+  projection: createPlateDocProjection(),
+});
+
+const fs = memoryFileSystemAdapter({
+  "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
+});
+
+const opened = await openWorkspaceFilesystemBridge({
+  codec: createMarkdownBridgeCodec({ plugins }),
+  fs,
+  storage: memoryStorageAdapter(),
+  workspace,
+});
+
+if (opened.ok) {
+  const report = await opened.bridge.reconcileAll();
+  const docId = report.files[0]?.docId;
+
+  if (docId) {
+    await opened.bridge.flushDoc(docId);
+  }
+  await opened.bridge.destroy();
+}
+```
+
+Key bridge contracts:
+
+- **Runtime-neutral filesystem adapter and paths:** Implement `FileSystemAdapter` (`readFile`, `writeFile`, `rename`, `deleteFile`, `stat`, `listFiles`, plus optional atomic CAS methods `createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`) for Node, Electron, Tauri, or browser FS Access, or use `memoryFileSystemAdapter` in tests. `normalizeVaultPath` and `isValidVaultPath` validate NFC-normalized relative POSIX `VaultPath` values and reject `..`, leading or trailing slashes, backslashes, Windows drive prefixes, control characters, and paths over 1024 UTF-8 bytes.
+- **Cold import and recursive ID rebinding:** `reconcileFile` and `reconcileAll` import disk files through `workspace.importCold` without hydrating `'idle'` editors, and `workspace.readDocument(id)` reads the latest snapshot in either `'ready'` or `'idle'` state. External disk edits pass through 4-pass `rebindDocumentIds` (explicit Obsidian `^block-id`, semantic-hash LCS, bounded-gap Dice similarity `>= 0.35`, and recursive descendant rebinding with `listId` continuity). When identical duplicate blocks shrink in count, `ambiguousBaseIds` escalates to a conflict instead of guessing.
+- **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document `LocalOplog` storage. On writeback, `createMarkdownBridgeCodec` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
+- **Crash-safe WAL, echo suppression, and delete guards:** Before mutating disk or CRDT state, the bridge persists a write-ahead intent in `storage` so interrupted runs recover without duplicating documents. Self-write re-reads drop with `echoDropped: true` (`verifyDigestOnEcho` defaults to `true`). Defaults protect against destructive external sync glitches: `conflictPolicy: 'conflict-file'` (`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`, `conflictWinner: 'crdt'`), `deletePolicy: 'keep-crdt'` (`'delete' | 'keep-crdt'`), `massAbsenceThreshold: 0.5` (aborts `reconcileAll` with `abortedReason: 'mass-absence'` if at least 50% of 4 or more tracked files disappear at once), `includeExtensions: ['.md']`, `namespace: 'fs-bridge'`, `pathToDocId` (`md-<sha24>`), and `docIdToPath` (`<docId>.md`).
+
+## Single-authority folder lock
+
+`openWorkspaceFilesystemBridge` automatically acquires a single-authority lease at `CANONICAL_AUTHORITY_LOCK_PATH` (`'.workspace/authority.lock'`), or you can acquire and pass one explicitly with `acquireFolderAuthorityLock(fs, options)`:
+
+```ts
+import { acquireFolderAuthorityLock } from "platejs/workspace";
+
+const acquired = await acquireFolderAuthorityLock(fs, {
+  leaseMs: 30_000,
+  stealStale: true,
+});
+
+if (acquired.ok) {
+  const renewed = await acquired.lock.renew();
+  const checked = await acquired.lock.verify();
+  await acquired.lock.release();
+}
+```
+
+- **Lease fencing:** Each acquisition mints a unique `leaseToken` (`lease-...`). A stale holder calling `release()` never deletes a newer holder's lock. Concurrent `renew()` calls coalesce into one single-flight CAS write and accept `{ reclaimUncontested?: boolean }`.
+- **Fail-closed conflict detection:** `acquireFolderAuthorityLock` returns `{ ok: false, conflict }` on an active lease (`already-locked`), a corrupt lock file (`foreign-lock`), or detected third-party sync sentinels (`foreign-sync-detected`) including `.obsidian/plugins/relay/data.json`, `.obsidian/sync.json`, `.obsidian/plugins/peerdraft/data.json`, `.peerdraft.json`, `.com.apple.bird.*`, `*.sync-conflict-*`, and `*conflicted copy*`. Unmaterialized `.icloud` placeholders do not trigger a foreign-sync conflict.
+
+## CloudSafe frontmatter gate
+
+Use the fail-closed `CloudSafe` frontmatter gate to prevent local-only or private vault notes from leaking to cloud sync transports or AI APIs.
+
+```ts
+import {
+  assertCloudSafeReceipt,
+  normalizeVaultPath,
+  verifyCloudSafeFile,
+} from "platejs/workspace";
+
+const path = normalizeVaultPath("notes/private.md");
+
+if (path) {
+  const checked = await verifyCloudSafeFile(fs, path, {
+    liveDocument: await workspace.readDocument(docId) ?? undefined,
+  });
+
+  if (checked.ok) {
+    assertCloudSafeReceipt(checked.receipt);
+    await uploadToCloud(checked.receipt.payload);
+  }
+}
+```
+
+- **Default policy (`DEFAULT_CLOUD_SAFE_POLICY`):**
+  - `denyWhenTrueKeys`: `['local_only', 'localonly', 'no_cloud', 'nocloud', 'private']` (denies whenever truthy or not explicitly `false` or `null`).
+  - `denyWhenFalseKeys`: `['ai', 'ai_allowed', 'aiallowed', 'cloud', 'cloud_safe', 'cloudsafe']` (denies whenever falsy or not explicitly `true`).
+  - `denyWhenValueIn`: `sync` in `['disabled', 'local', 'none', 'off']`, and `visibility` in `['confidential', 'internal', 'local', 'private', 'restricted', 'secret']`.
+  - `optInKeys`: `['cloud_safe', 'cloudsafe', 'public']`, with `requireExplicitOptIn: false` by default.
+- **Fail-closed strict parser (`parseStrictFrontmatter`):** Distinguishes `'absent'`, `'valid'`, and `'malformed'`. Invalid UTF-8, `%YAML` or `%TAG` directives, `...` YAML close markers, unclosed setting-like fences, duplicate keys, anchors or aliases (`&a`, `*a`), merge keys (`<<:`), flow maps, nested blocks, and prototype keys (`__proto__`, `constructor`, `prototype`) return `'malformed'` and deny egress.
+- **Unforgeable receipts:** `CloudSafeReceipt<T>` instances are tracked in a module-private `WeakSet`. Object-spread copies (`{ ...receipt }`) and type casts fail `isCloudSafeReceipt(value)` and throw in `assertCloudSafeReceipt(value)`. Passing `liveDocument` to `verifyCloudSafeFile` checks both on-disk bytes and in-memory metadata (`inspectDocumentMetaCloudSafe`), denying if either denies.
+- **Automatic workspace transport blocking:** `blockPrivateOnTransport` defaults to `true`, so any document whose frontmatter fails `CloudSafe` (or is malformed) is blocked from pushing over `WorkspaceTransport` during `importCold` and submit queues.
+
 ## React hooks (`platejs/workspace/react`)
 
 Wrap your app in `<WorkspaceProvider workspace={workspace}>` and subscribe with hooks built on `useSyncExternalStore`:
@@ -224,7 +340,7 @@ function DocPane({ docId }: { docId: DocId }) {
 
 | Entrypoint | Exports |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
 | `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `memoryWorkspaceStorage` |
 
@@ -249,6 +365,7 @@ function DocPane({ docId }: { docId: DocId }) {
 
 ## Related
 
+- [Markdown](/docs/markdown)
 - [Sync](/docs/sync)
 - [Local Sync](/docs/local-sync)
 - [Collaboration](/docs/collaboration)

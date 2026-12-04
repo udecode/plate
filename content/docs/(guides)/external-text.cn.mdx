@@ -1,0 +1,105 @@
+---
+title: "外部文本视图"
+description: "通过适配器接管的编辑表面渲染单个规范的 Plate Text。"
+---
+
+当块级节点的 DOM 和本地输入需要由另一个文本引擎接管时，使用 `slots.externalText`。Plate 继续负责文档、选区、历史记录和远程变更；适配器只是视图，而非另一个编辑器文档。
+
+## 支持的模型
+
+编译后的块级 schema 必须是非 void、非 inline、非 atomic 且 `min: 1` 的纯文本块：
+
+```ts
+import { definePlugin, schema } from 'platejs/react';
+
+const SourcePlugin = definePlugin('source', {
+  schema: {
+    element: { content: schema.content.text({ min: 1 }) },
+  },
+});
+```
+
+换行符保留在该块的 Text 中。偏移量编辑不会破坏整段 Text 的属性。当实时块处于 Suggesting 模式之外、只包含单个纯文本节点且没有待处理的作者变更时（或在只读挂载的 authored 预览中），适配器会挂载。当实时块包含多个 Text 叶子节点、局部 mark 或待处理的作者变更，或者视图进入 Suggesting 模式时，`slots.externalText` 会通过 `fallback` 回退到原生 Plate 渲染，并在块恢复为单个纯文本节点时重新挂载适配器。无效的块级 schema 会在挂载适配器之前报错失败。
+
+## 渲染插槽
+
+在你的应用中实现来自 `platejs/react` 的 `ExternalTextAdapter` 接口，并将该 `adapter` 传给元素插槽。在多次渲染之间保持其引用稳定，并在编辑器中安装配置好的插件。下面的示例假设已实现该适配器。
+
+```tsx
+const ExternalSourcePlugin = SourcePlugin.configure({
+  component: ({ attributes, slots }) => (
+    <pre {...attributes}>
+      {slots.externalText({
+        adapter,
+        ariaLabel: 'Source text',
+        fallback: (children) => <code>{children}</code>,
+      })}
+    </pre>
+  ),
+});
+```
+
+每个元素只能选择一种投影方式。在外部文本分支中，不要读取 `children` 或调用 `slots.children()`。Plate 会挂载一个带有标签且不可编辑的宿主元素（不包含规范文本的隐藏副本），并且仅在块回退或于 `EditorStatic` 中渲染时，才会将实时原生子节点传入 `fallback`。
+
+`ariaLabel` 为必填且不能为空。适配器会从宿主元素获取实际输入的标签。适配器的 `TConfig` 决定 `config` 选项的类型；配置更新会直接送达已挂载的视图，而不会重建它。
+
+## 适配器生命周期
+
+`ExternalTextAdapter<TConfig>.mount({ actions, host, state })` 创建本地 DOM 并返回一个 `ExternalTextView<TConfig>`：
+
+| 方法 | 合约 |
+| --- | --- |
+| `update({ changes, state })` | 在返回前应用精确补丁与传入的规范状态，且不派发新的编辑。 |
+| `focus()` | 安装传入的 `state.selection`，然后聚焦本地输入控件。 |
+| `offsetAt?({ edge, x })` | 可选。返回第一条（`'start'`）或最后一条（`'end'`）视觉行上最接近客户端坐标 `x` 的偏移量，或返回 `null`。Plate 会在 ArrowUp 或 ArrowDown 进入视图前询问该方法，然后由 Plate 自己写入选区。仅读取布局：绝不派发事件、修改文本或选区、聚焦、滚动或运行延迟布局工作。未提供时，光标从第一个或最后一个偏移量进入。 |
+| `scrollIntoView?(selection)` | 可选。滚动适配器内部的滚动容器，使 `{ anchor, focus }` 可见，并返回显露范围的视口 `DOMRect`（或 `null` / `void`）。Plate 负责外层祖先容器的滚动，并为 `FindBar` 和 `editor.api.dom.scrollIntoView` 应用 `scrollMargin` 与 `scrollMode`。 |
+| `destroy()` | 释放所有本地监听器与资源，并移除适配器的 DOM。 |
+
+`state` 包含 `text`、`version`、`selection`、`readOnly`、`decorations` 和 `config`。保留规范文本引用；不要对整个字符串做 diff 来探测来自 Plate 的外部编辑。Decorations 是以该 Text 的偏移量为坐标的带键 `{ start, end, attributes }` 切片。适配器负责它们的视觉呈现。
+
+`changes` 有三种含义：
+
+| 值 | 含义 |
+| --- | --- |
+| 补丁列表 | 在上一份文本的 UTF-16 坐标中，应用已排序且互不重叠的 `{ from, to, insert }` 替换。如果原地修改字符串，需从右向左应用。 |
+| `[]` | 确认本地编辑，或在不改变文本的情况下更新选区、配置、只读状态或 decorations。 |
+| `null` | 重置为 `state.text`，取消本地输入法组合，并丢弃未获接受的本地预测。 |
+
+结构替换、过期输入、规范修正以及冲突的远程输入法组合都可能需要重置。普通文本编辑、历史记录重放以及不冲突的远程补丁不需要重置。
+
+挂载仅在客户端进行。SSR 输出空宿主元素。卸载、根变更以及显式文档虚拟化会销毁视图，并从规范状态重新挂载。适配器异常会以 `source: "external-text"` 上报至编辑器的 `lifecycleErrorSink`。发生故障的视图在重置或重新挂载前会拒绝编辑。当嵌套生命周期异常中断传递时，Plate 会从最新规范状态执行一次同步重置。若再次失败，视图会保持无效状态，而不会进入回调死循环。
+
+## Actions
+
+将最近一次下发的 `state.version` 作为 `baseVersion` 传入。Plate 会在不修改文档的前提下拒绝过期、无效或只读状态的编辑。
+
+| Action | 合约 |
+| --- | --- |
+| `dispatch({ baseVersion, changes, intent, selection })` | 提交一次带有 `input`、`paste`、`cut`、`drop` 或 `composition` 意图的编辑。选区使用结果文本的有向 UTF-16 偏移量。 |
+| `select({ baseVersion, selection })` | 在不改变文本的情况下设置带方向的 `{ anchor, focus }` 偏移量。 |
+| `navigateOut({ baseVersion, direction, extend?, x? })` | 请求 Plate 移动到相邻文档内容，并可选地扩展选区。对于 ArrowUp 或 ArrowDown，传入光标的目标客户端 `x` 坐标以便 Plate 保持列对齐；其他按键省略该参数。 |
+| `deleteOut({ baseVersion, direction })` | 当规范光标折叠在块边缘时，跨块边缘执行删除。 |
+| `composition("start" \| "end")` | 加入并结束 Plate 的输入法组合周期。使用 `intent: "composition"` 提交组合编辑。 |
+| `history("undo" \| "redo")` | 使用已安装的 Plate 历史记录插件。当没有可用的历史操作时返回 `false`。 |
+| `yieldKey(event)` | 将视图未处理的 keydown 事件交还给编辑器的 `onKeyDown`，以运行 Plate 快捷键和插件按键处理器。在视图自身的 keydown 监听器中，当所有本地处理器都放行该按键后调用它。如果事件在到达编辑器根元素前被阻止了默认行为或停止了传播，Plate 会丢弃该按键。它会拒绝文本输入原生的按键：输入法组合键与修饰键、字符输入、不带 Ctrl 或 Meta 的 Enter、Tab、导航与删除键、全选、剪贴板、撤销与重做，以及在 Apple 设备上 Control 加字母、引号键或 Enter。当编辑器或元素为只读、处于 authored 预览中，或选区任意部分超出该 Text 时，它也会拒绝所有按键。 |
+
+`dispatch`、`select`、`navigateOut` 和 `deleteOut` 返回 `void`。Plate 负责规范回滚：当变更型操作（`dispatch` 或 `deleteOut`）或只读状态下的 `composition("start")` 处于过期、只读或被拒绝状态，或者块在组合期间变为只读时，Plate 会在返回前同步调用 `view.update({ changes: null, state })`（来自 `offsetAt` 或其他生命周期回调的非重入调用除外）。适配器不得自行执行回退重置，应禁用独立的撤销栈，且绝不能在 `mount`、`update`、`focus`、`offsetAt`、`scrollIntoView` 或 `destroy` 回调中派发操作、修改所属编辑器或重入已挂载的视图。后续编辑应在生命周期回调返回后从输入处理器或命令中发起。
+
+如果交还按键时视图正持有焦点，React 提交处理器变更后焦点会跟随选区移动，因此当快捷键将光标移出视图后，下一次按键会直接输入到新位置。如果处理器将焦点移出视图或在视图保持挂载时使焦点失焦，焦点会停留在处理器设置的位置；如果处理器卸载了编辑器，Plate 则不会干预焦点。
+
+CodeMirror 适配器会交还其 keymap 和你的 CodeMirror 扩展未拦截的每一个按键，因此 Mod+Enter 和你的应用快捷键可以在 CodeMirror 代码块内正常工作。
+
+## 选区与原生特性
+
+只有处于聚焦状态的视图，在选区完全位于其 Text 内部时才会收到 `selection.mode: "native"`。其他视图以及跨边界选区会收到 `"model"`；此时应绘制该交集选区，但不要修改浏览器选区或焦点。在焦点切换期间避免冗余的原生选区写入。
+
+适配器负责本地输入、本地剪贴板格式、无障碍访问、搜索、拼写检查和打印。对于跨边界选区，Plate 会从完整的规范模型中复制内容，包括不在原生 Plate DOM 中的文本。引擎之间的富文本拖拽移动不在本合约范围内；纯文本传输不得同时删除其源内容。
+
+适配器没有固定高度要求。适配器内部的虚拟化与 Plate 显式的[文档虚拟化](/cn/docs/virtualized-rendering)是相互独立的选择。适配器协议不保证浏览器查找、完整的屏幕阅读器遍历或针对未挂载文本的打印。
+
+## 相关文档
+
+- [EditorContent 组件](/cn/docs/api/core/plate-components)
+- [DOM 覆盖边界](/cn/docs/dom-coverage)
+- [选区与 DOM](/cn/docs/selection)
+- [历史记录](/cn/docs/history)

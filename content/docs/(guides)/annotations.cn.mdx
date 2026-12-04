@@ -1,0 +1,129 @@
+---
+title: "标注（Annotations）"
+description: "通过 anchor 为编辑器文本附着持久范围标识，并从 React UI 中读取。"
+---
+
+标注（Annotations）为编辑器文本附着持久范围，并将其发布到侧边栏和其他 React UI 中。关于瞬时绘制与持久范围标识之间的整体取舍，请参阅[装饰与标注](/cn/docs/decorations)。
+
+## 何时使用标注
+
+当范围需要跨越单次渲染周期保持自身标识时，使用基于锚点的标注：例如审阅批注、问题标记、追踪外部诊断信息、已解决的讨论串，或其他由应用持有的范围。
+
+对于搜索匹配等瞬时绘制，请使用装饰（decorations）。浮动 UI 则根据已挂载视图的选区或范围几何信息来定位。
+
+如果需要完整的批注讨论串、回复、解决状态和持久化，请使用 [Comments 插件](/cn/docs/comment)。若要直接构建自定义的锚定浮层，可基于 `editor.anchor`、`editor.subscribeCommit` 和 `plugin.decorate` 实现。
+
+## 本地锚点
+
+当锚点属于本地编辑器运行时时，使用 `editor.anchor`。
+
+```tsx
+const anchor = editor.anchor(
+  {
+    anchor: { path: [0, 0], offset: 3 },
+    focus: { path: [0, 0], offset: 18 },
+  },
+  { association: "inward", deletion: "nearest" }
+);
+```
+
+对于持久标注，请使用 `nearest`。即使范围中的文本被删除，它仍然会跨在原文本所在的位置上。[`editor.read.ranges.isEmpty`](/cn/docs/api/range) 可以判断它是否仍覆盖任何内容，保存的撤销与重做操作也会恢复其精确端点。
+
+在读取锚点的确切编辑器视图中解析该锚点，方法是将该视图传给 `anchor.resolve(view)`。同一模型的两个视图可以共享同一个保留锚点，同时各自读取不同的投影范围。
+
+```tsx
+function CommentRange({ anchor }: { anchor: Anchor<Range> }) {
+  const range = useEditorSelector(
+    (view) => anchor.resolve(view),
+    { equalityFn: (left, right) => RangeApi.equals(left, right) }
+  );
+
+  return <span>{range ? `${range.anchor.offset}-${range.focus.offset}` : "unavailable"}</span>;
+}
+```
+
+当应用移除该标注时，释放锚点。
+
+```tsx
+anchor.release();
+```
+
+## 追踪锚点移动
+
+订阅 `editor.subscribeCommit` 并读取 `commit.changed.anchors()`，以便在编辑发生时仅对移动过的锚点重建索引。
+
+```tsx
+const unsubscribe = editor.subscribeCommit((commit) => {
+  const moved = commit.changed.anchors();
+  if (moved.length === 0) return;
+
+  // Update the feature's view index and call decorate refresh({ nodeKeys }).
+});
+```
+
+行内绘制归属于对应插件的 `decorate` 字段。拥有视觉状态的功能模块将解析后的范围转换为带键（keyed）的装饰属性，并在外部状态变化时刷新受影响的节点键。
+
+## 外部批注存储
+
+批注正文、权限、解决状态和审计事件属于应用或同步服务。Plate 文档值只负责文档内容。应当随文档一起持久化的元数据和设置，请使用[文档元数据](/cn/docs/document-meta)。
+
+## 批注通道
+
+为文档和批注使用独立的通道。
+
+```tsx
+// Writer lane: document channel.
+writerEditor.update((tx) => {
+  tx.text.insert("hello", { at });
+});
+
+// Reviewer lane: annotation channel.
+commentsMap.set(threadId, {
+  anchor,
+  body,
+  status: "open",
+});
+```
+
+只读审阅者无需文档写入权限即可选中文本、创建批注锚点并更新讨论串。功能模块会针对当前文档快照解析锚点以进行渲染。
+
+`comment-mode` 示例将其渲染为两个窗格：
+
+- 左侧为编辑模式，可编辑的文档通道
+- 右侧为批注模式，只读文档配合可写批注
+- 共享的外部批注状态
+- 在各自窗格的确切编辑器视图中解析共享锚点
+
+批注模式的控件不会调用 `editor.update`，也不会修改文档。
+
+## 外部锚点适配器
+
+外部适配器可以将文档与批注保存在不同的存储中。
+
+```ts
+import type { Editor, Range } from "platejs";
+
+type ExternalAnnotationAnchor = {
+  resolve(view?: Editor): Range | null;
+};
+
+const anchor = externalAnnotationAdapter.anchorFromRange(editor, range);
+
+commentChannel.set(threadId, {
+  anchor,
+  body,
+  status: "open",
+});
+```
+
+适配器负责映射、漂移恢复、删除策略和权限控制。解析时应转换到传入视图的坐标系中。省略视图时使用捕获视图；显式传入的视图必须属于同一模型和文档根。应用通过自己持有的句柄释放原生锚点。关于释放和中止捕获的行为，请参阅 [Anchor API](/cn/docs/api/anchor)。
+
+## 文档内嵌 ID
+
+当产品希望批注能够随文档内容一起复制、粘贴、序列化或流转时，文档内嵌 ID 会非常有用。
+
+请将其用作一种适配器策略，而不是批注正文或权限的默认存储模型。文档可以存储轻量级 ID；批注讨论串本身仍属于应用或同步服务。
+
+## 性能规则
+
+使用 `commit.changed.anchors()`，使编辑操作仅重新解析移动过的锚点。当外部标注数据发生变化时，使用精确受影响的节点键调用 `refresh({ nodeKeys })`。只有当合并后的文本属性发生变化时，装饰订阅者才会被唤醒。

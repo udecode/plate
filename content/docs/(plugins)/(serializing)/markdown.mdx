@@ -239,6 +239,34 @@ Hello [Jane Smith](mention:user_123).
 
 See [Mention](/docs/mention#markdown).
 
+### Wikilinks and embeds
+
+When `BaseReferencePlugin` from `platejs/reference` is installed, Markdown parses both `ref:` links and native Obsidian wikilinks and embeds:
+
+```md
+See [[Architecture]], [[Architecture|Spec]], [[Architecture#Storage]], and [[Architecture#^blk-1]].
+
+Embed a target with ![[Architecture]] or ![[Architecture#Storage|Summary]].
+```
+
+- Parsing always accepts both `ref:` links and `[[wikilink]]`/`![[embed]]` syntax regardless of `markdownFormat`.
+- `![[...]]` sets `embed: true`, `#Heading` sets `heading`, `#^blockId` sets `blockId`, and `|Alias` sets `alias`. Inside GFM table cells, pipe aliases accept and serialize `\|`.
+- `markdownFormat` controls serialization on `BaseReferencePlugin`: `'ref'` (default) writes `[display](ref:...)`, and `'wikilink'` writes `[[...]]` or `![[...]]`.
+
+```ts
+import { BaseReferencePlugin } from 'platejs/reference';
+
+const WikilinkReferencePlugin = BaseReferencePlugin.configure({
+  initialState: { markdownFormat: 'wikilink' },
+});
+```
+
+Even with `markdownFormat: 'wikilink'`, serialization falls back to `[display](ref:...)` when a reference carries leaf marks, `quote`, `revision`, `root`, `label`, both `blockId` and `heading`, or characters unsafe in wikilinks (such as line breaks, tabs, backslashes, brackets, pipes, or `#` inside a target or anchor).
+
+Wikilink parsing activates only when a plugin registers a wikilink decoder. It leaves CommonMark syntax intact: `[[label]](url)` and `![[alt]](url)` stay ordinary links and images, `[[Note]]` inside a CommonMark link or image alt text stays literal text, and CommonMark shortcut reference definitions (`[x]: url`) take precedence over bare wikilinks.
+
+See [Reference](/docs/reference).
+
 ### Block IDs
 
 Markdown does not carry element IDs, and serialization writes none. Parsing
@@ -455,6 +483,64 @@ const accepted = editor.api.markdown.serialize({ projection: 'accepted' });
 Use authored JSON for exact proposals, decisions, roots, and metadata. Use DOCX
 review export for Word revisions. See
 [Authored Changes](/docs/authored-changes#export-explicit-projections).
+
+## Span-preserving round-trip
+
+Use `parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans` when editing existing `.md` files where untouched blocks, YAML or TOML front matter comments, HTML comments, link reference definitions, footnotes, CRLF line endings, and UTF-8 BOM bytes must stay verbatim on disk.
+
+```ts
+import { BaseHeadingPlugin, type EditorDocumentValue } from 'platejs';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
+import { BaseReferencePlugin } from 'platejs/reference';
+
+const plugins = [
+  BaseHeadingPlugin,
+  BaseReferencePlugin.configure({
+    initialState: { markdownFormat: 'wikilink' },
+  }),
+] as const;
+
+const parsed = parseMarkdownWithSpans(baseText, { plugins });
+
+if (parsed.ok) {
+  const baseDoc: EditorDocumentValue = {
+    ...parsed.document,
+    children: parsed.document.children.map((block, index) => ({
+      ...block,
+      id: `blk-${index}`,
+    })),
+  };
+  const baseSpans = Object.fromEntries(
+    parsed.blockSpans.map((span, index) => [
+      `blk-${index}`,
+      { ...span, blockId: `blk-${index}` },
+    ])
+  );
+
+  const out = serializeMarkdownPreservingSpans({
+    baseDoc,
+    baseSpans,
+    baseText,
+    nextDoc,
+    options: { plugins },
+  });
+}
+```
+
+- `parseMarkdownWithSpans` returns `blockSpans` (disposable UTF-16 source spans with `fidelity: 'exact' | 'lossy'` and optional Obsidian trailing `^block-id` hints), `frontmatterSpan`, and `rawLineEnding` (`'\n'` or `'\r\n'`).
+- `serializeMarkdownPreservingSpans` splices untouched front matter, untouched top-level span groups, and protected inter-block trivia directly from `baseText`. Before returning, it re-parses the spliced output and compares it semantically against `nextDoc` (up to canonical `listId` classes). If splicing would alter semantics (for example, lazy continuation, footnote relabeling, a deleted reference definition, or merged lists), it falls back to fresh serialization (`fellBackToFresh: true`, `preservedSpanCount: 0`) while keeping untouched front matter bytes verbatim.
+- Pass `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` to [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge) for 3-way disk-vs-CRDT vault sync. `createMarkdownBridgeCodec` defaults `defaultReferenceFormat` to `'wikilink'` (automatically switching unconfigured `BaseReferencePlugin` instances from `'ref'` to `'wikilink'` while respecting explicit configuration) and defaults `lossPolicy` to `'allow'` for both parse and serialize.
+
+```ts
+import { createMarkdownBridgeCodec } from 'platejs/markdown';
+
+const codec = createMarkdownBridgeCodec({
+  plugins: [BaseHeadingPlugin, BaseReferencePlugin],
+});
+```
 
 ## Define Markdown mappings
 
@@ -761,7 +847,10 @@ parser returns because mdast does not expose a bounded construction hook.
 | API | Result |
 | --- | --- |
 | `parseMarkdown(source, options)` | Complete `EditorDocumentValue`. |
+| `parseMarkdownWithSpans(source, options)` | Complete `EditorDocumentValue` plus UTF-16 `blockSpans`, `frontmatterSpan`, and `rawLineEnding`. |
 | `serializeMarkdown(document, options)` | Markdown string in `data`. |
+| `serializeMarkdownPreservingSpans(input)` | Span-preserving Markdown `text`, updated `blockSpans`, `preservedSpanCount`, `rewrittenSpanCount`, and `fellBackToFresh`. |
+| `createMarkdownBridgeCodec(options)` | Frozen `WorkspaceDocumentCodec` for [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge). |
 | `editor.api.markdown.parse(source, options?)` | Complete document using the installed target. |
 | `editor.api.markdown.parseSlice(source, options?)` | Closed, rootless block `ContentSlice`. |
 | `editor.api.markdown.parseInline(source, options?)` | Closed, rootless inline `ContentSlice`. |

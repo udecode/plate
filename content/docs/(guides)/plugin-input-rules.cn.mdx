@@ -1,0 +1,832 @@
+---
+title: 插件输入规则
+description: 用于 Markdown 快捷方式、块围栏、自动链接和文本替换的类型化编辑器规则。
+---
+
+插件输入规则用于转换编辑器中输入的模式：Markdown 前缀会转换为标题，围栏会转换为代码块，URL 会转换为链接，`->` 会转换为 `→`。
+对于 `Enter` 或 `Backspace` 在块内的工作方式等节点行为策略，请使用[插件规则](/cn/docs/plugin-rules)。
+本页涵盖内置的 Markdown 规则、本地文本替换、自定义编写、执行顺序以及辅助函数参考。
+
+## 本页内容
+
+- [什么是插件输入规则](#什么是插件输入规则)
+- [快速开始](#快速开始)
+- [功能自带的 Markdown 规则](#功能自带的-markdown-规则)
+- [本地复制的快捷方式](#本地复制的快捷方式)
+- [自定义规则](#自定义规则)
+- [规则执行原理](#规则执行原理)
+- [API 参考](#api-参考)
+
+## 什么是插件输入规则
+
+当您输入字符、按下 Enter 或粘贴数据时，Plate 会在运行默认变换之前先向每个已注册的输入规则询问「是否触发？」。
+每条规则声明一个目标（`insertText`、`insertBreak` 或 `insertData`）、一个可选的 `enabled` 门控、一个查看当前选区并返回匹配负载的 `resolve` 函数，以及一个执行变换的 `apply` 函数。第一个 `resolve` 返回非 `undefined` 负载的规则将得以运行；如果没有任何规则匹配，则照常运行默认变换。`insertData` 规则可以声明 `followUp` 来代替 `apply`，从而在粘贴落地之后再运行，详见[后续粘贴规则](#后续粘贴规则)。
+
+所有权清晰地划分为三个层面：
+
+- **核心层。** 负责分发、选区辅助函数以及底层编写接口：`createMarkInputRule`、`createBlockFenceInputRule`、
+  `createTextSubstitutionInputRule`、`matchBlockStart`、`matchDelimitedInline`、
+  `inputRuleVeto` 和 `defineInputRule`。
+- **功能包。** 负责语义规则族，例如 `HeadingRules`、
+  `BlockquoteRules`、`CodeBlockRules`、`BulletedListRules`、`MathRules`、
+  `LinkRules`。每个规则族都会导出返回具体规则实例的工厂函数。
+- **套件与应用程序。** 负责启用。仅存在插件并不会自动开启任何规则；您在配置插件时需要将规则实例传入 `inputRules: [...]`。
+
+| 层面 | 所有者 | 示例 |
+| ---- | ------ | ---- |
+| 功能 Markdown 规则 | 包 | `HeadingRules.markdown()` |
+| 功能交互规则 | 包 | `LinkRules.autolink({ variant: 'space' })` |
+| 本地文本替换 | 应用 / 本地套件 | `createTextSubstitutionInputRule({ patterns })` |
+| 原始自定义规则 | 应用或包 | `defineInputRule({ target, trigger, resolve, apply })` |
+
+<Callout>
+**输入规则始终是显式的。** 注册插件不会激活任何规则；您必须将它们传入 `inputRules`。不存在隐藏的默认规则集，也没有基于字符串键的激活层。
+</Callout>
+
+## 快速开始
+
+输入规则以具体实例的形式提供，您可以将其传入插件的 `inputRules` 数组中。两种最快的配置方式如下：
+
+1. 引入已注册功能自带 Markdown 规则的功能套件（标题、标记、代码块、列表、数学公式、链接）。
+2. 引入本地 `AutoformatKit` 以获得常见文本替换，例如 `->` → `→` 或 `(c)` → `©`。
+
+您可以只用其一、两者并用，或全都不使用。
+
+### 添加功能自带的 Markdown 规则
+
+使用您已经用于节点和标记的相同套件。每个套件都会在对应的插件上注册自己的 Markdown 规则，因此您无需手动连线：
+
+```tsx showLineNumbers
+import { createEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { CodeBlockKit } from '@/components/editor/code-block';
+import { LinkKit } from '@/components/editor/link';
+import { ListKit } from '@/components/editor/list';
+import { MathKit } from '@/components/editor/math';
+
+const editor = createEditor({
+  plugins: [
+    ...BasicBlocksKit,
+    ...BasicMarksKit,
+    ...CodeBlockKit,
+    ...ListKit,
+    ...LinkKit,
+    ...MathKit,
+  ],
+});
+```
+
+输入 `# ` 会创建 H1，`**bold**` 会开启粗体标记，三个反引号围栏会创建代码块，`- ` 会开始无序列表，`[label](url)` 会创建链接，以此类推。每个套件管理其自身的规则连线；套件源码中会明确展示它注册了哪些规则以及注册在哪些插件上。
+
+### 添加本地文本替换
+
+`AutoformatKit` 是复制到您应用中的注册表代码，底层使用 `createTextSubstitutionInputRule`。您拥有这部分代码，并可以随时编辑其中的模式。
+
+```tsx showLineNumbers
+import { createEditor } from 'platejs/react';
+
+import { AutoformatKit } from '@/components/editor/autoformat';
+
+const editor = createEditor({
+  plugins: [...AutoformatKit],
+});
+```
+
+输入 `->` 得到 `→`。输入 `(c)` 得到 `©`。完整的模式列表在套件源码中清晰可见，您可以按需随意修改。
+
+<Callout>
+**功能自带规则与文本替换属于不同层面。** Markdown 快捷方式位于拥有对应语义的功能包中（`platejs`、`platejs/math` 等）。文本替换则是逐字形替换，位于您的应用中。
+</Callout>
+
+套件是最快捷的路径。如果您希望手动配置规则（挑选启用的 Markdown 变体、覆盖优先级，或按应用对规则进行门控），请跳转到[功能自带的 Markdown 规则](#功能自带的-markdown-规则)查看手动方式。
+
+不到一分钟即可掌握整个使用面。输入 `# `，输入 `->`，看它们立即生效。
+
+## 功能自带的 Markdown 规则
+
+功能包导出语义规则族。每个规则族暴露一个或多个工厂函数，返回供您传入对应插件 `inputRules` 的具体规则。
+
+### 基础块
+
+基础块规则随 `platejs` 提供，按插件逐个注册。
+
+**标题。** `HeadingRules.markdown()` 是涵盖所有标题级别的单一规则。它会统计在空格之前输入的 `#` 字符数量（`# ` 到 `###### `），并将该 `level` 赋予标题。只需在 `HeadingPlugin` 上传入一次即可。
+
+```tsx showLineNumbers
+import { HeadingRules } from 'platejs';
+import { HeadingPlugin } from 'platejs/react';
+
+export const HeadingInputRulesKit = [
+  HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
+] as const;
+```
+
+**引用块。** `BlockquoteRules.markdown()` 在输入 `>` 后跟空格时触发，并将当前块包裹起来。由于引用块是包裹器/容器节点，该规则可以干净地嵌套在已有引用内，而不会尝试就地重设段落标签。
+
+```tsx showLineNumbers
+import { BlockquoteRules } from 'platejs';
+import { BlockquotePlugin } from 'platejs/react';
+
+export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
+  inputRules: [BlockquoteRules.markdown()],
+});
+```
+
+**水平分割线。** `HorizontalRuleRules.markdown()` 默认在一条规则中同时注册 `---`、`___ ` 和 `*** `，也可以通过 `variants` 进行筛选。
+
+```tsx showLineNumbers
+import { HorizontalRuleRules } from 'platejs';
+import { HorizontalRulePlugin } from 'platejs/react';
+
+export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
+  inputRules: [HorizontalRuleRules.markdown()],
+});
+```
+
+`---`、`___ ` 和 `*** ` 都会创建水平分割线。传入 `{ variants: ['-'] }`（或 `['-', '_', '*']` 的任意子集）即可仅启用您想要的标记符号。
+
+### 基础标记
+
+标记规则位于同一个包中。每个工厂函数返回单条规则，因此您需要为想要支持的每种触发符各注册一条。
+
+**粗体和斜体。**
+
+```tsx showLineNumbers
+import { BoldRules, ItalicRules } from 'platejs';
+import { BoldPlugin, ItalicPlugin } from 'platejs/react';
+
+export const BasicMarkInputRulesKit = [
+  BoldPlugin.configure({
+    inputRules: [
+      BoldRules.markdown({ variant: '*' }),
+      BoldRules.markdown({ variant: '_' }),
+    ],
+  }),
+  ItalicPlugin.configure({
+    inputRules: [
+      ItalicRules.markdown({ variant: '*' }),
+      ItalicRules.markdown({ variant: '_' }),
+    ],
+  }),
+] as const;
+```
+
+同时注册 `*` 和 `_` 变体即可支持 `**bold**` 和 `__bold__`。如果您希望 `__x__` 应用下划线而不是粗体，请移除 `BoldRules.markdown({ variant: '_' })`，并在 `UnderlinePlugin` 上注册 `UnderlineRules.markdown()`。
+
+**组合标记。** `MarkComboRules.markdown()` 是一个单一工厂函数，用于覆盖 `***bold italic***` 这类多分隔符模式。将组合规则与单标记规则一起注册在拥有主导标记的插件上。
+
+```tsx showLineNumbers
+import { BoldRules, MarkComboRules } from 'platejs';
+import { BoldPlugin } from 'platejs/react';
+
+export const ComboInputRulesPlugin = BoldPlugin.configure({
+  inputRules: [
+    BoldRules.markdown({ variant: '*' }),
+    BoldRules.markdown({ variant: '_' }),
+    MarkComboRules.markdown({ variant: 'boldItalic' }),
+    MarkComboRules.markdown({ variant: 'boldUnderline' }),
+    MarkComboRules.markdown({ variant: 'boldItalicUnderline' }),
+    MarkComboRules.markdown({ variant: 'italicUnderline' }),
+  ],
+});
+```
+
+组合变体包括：`'boldItalic' | 'boldUnderline' | 'boldItalicUnderline' | 'italicUnderline'`。
+
+**行内代码、删除线、下标、上标、高亮。**
+
+```tsx showLineNumbers
+import {
+  CodeRules,
+  HighlightRules,
+  ScriptRules,
+  StrikethroughRules,
+} from 'platejs';
+import {
+  CodePlugin,
+  HighlightPlugin,
+  ScriptPlugin,
+  StrikethroughPlugin,
+} from 'platejs/react';
+
+export const AdditionalMarkInputRulesKit = [
+  CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
+  StrikethroughPlugin.configure({
+    inputRules: [StrikethroughRules.markdown()],
+  }),
+  ScriptPlugin.configure({
+    inputRules: [
+      ScriptRules.markdown({ value: 'sub' }),
+      ScriptRules.markdown({ value: 'sup' }),
+    ],
+  }),
+  HighlightPlugin.configure({
+    inputRules: [
+      HighlightRules.markdown({ variant: '==' }),
+    ],
+  }),
+] as const;
+```
+
+行内代码使用 `` `x` ``。删除线使用 `~~x~~`。下标为 `~x~`，上标为 `^x^`，且中间的文本必须包含字母或数字，因此 `^_^` 会保持为纯文本。与其他标记规则不同，这两者在单词内部也可以开启，例如 `H~2~O` 和 `X^2^`。在这种情况下，起始分隔符必须紧跟在 ASCII 字母、数字或 `)` 之后，且中间的文本必须是 ASCII 字母或数字，两端可带可选的正负号。只要安装了 `CodePlugin`，行内输入规则就不会在行内代码内部生效。只要启用了 `CodeRules.markdown()` 等字面量标记规则，在行内代码之外的未闭合反引号之后，如果该反引号可由 `` `x` `` 简写闭合，那么标记规则也会保持字面量文本。高亮使用 `==x==`，或通过 `variant: '≡'` 使用 `≡x≡`。
+
+### 代码块
+
+代码块采用围栏语法，这使其与普通标记或块前缀不同。传入 `on` 来选择围栏何时提交：`'space'`、`'break'` 或 `'match'`。
+
+```tsx showLineNumbers
+import { CodeBlockRules } from 'platejs';
+import { CodeBlockPlugin } from 'platejs/react';
+
+export const FencedCodeBlockPlugin = CodeBlockPlugin.configure({
+  inputRules: [
+    CodeBlockRules.markdown({ on: 'space' }),
+    CodeBlockRules.markdown({ on: 'break' }),
+  ],
+});
+```
+
+`on: 'space'` 会在您按下空格时提交 ```` ``` ```` 或 ```` ```ts ````（并在按下 Backspace 时回退）。`on: 'break'` 会在您按下 Enter 时提交相同的围栏（并在撤销时回退）。传入 `normalizeLanguage` 可将 `ts` 等围栏别名映射为 `typescript`，或返回 `undefined` 以省略 `language`。
+
+```tsx showLineNumbers
+export const ImmediateCodeBlockPlugin = CodeBlockPlugin.configure({
+  inputRules: [CodeBlockRules.markdown({ on: 'match' })],
+});
+```
+
+`on: 'match'` 会在您输入闭合反引号的瞬间提交空围栏。
+
+<Callout>
+**为什么 `on` 是必填项。** `space`、`break` 和 `match` 对应截然不同的输入行为（捕获语言标识 vs 立即转换空围栏）。工厂函数要求做出显式选择。
+</Callout>
+
+如果您需要在特定上下文中抑制代码块转换，请传入 `enabled`：
+
+```tsx
+const codeBlockRule = CodeBlockRules.markdown({
+  on: 'space',
+  enabled: ({ editor }) => !isInsideSomeCustomContainer(editor),
+});
+```
+
+### 列表
+
+列表规则位于 `platejs` 中，并注册在单个 `ListPlugin` 上。每个工厂函数对应一种列表形态。
+
+```tsx showLineNumbers
+import {
+  BulletedListRules,
+  OrderedListRules,
+  TaskListRules,
+} from 'platejs';
+import { ListPlugin } from 'platejs/react';
+
+export const ListInputRulesPlugin = ListPlugin.configure({
+  inputRules: [
+    BulletedListRules.markdown({ variant: '-' }),
+    BulletedListRules.markdown({ variant: '*' }),
+    OrderedListRules.markdown({ variant: '.' }),
+    OrderedListRules.markdown({ variant: ')' }),
+    TaskListRules.markdown({ checked: false }),
+    TaskListRules.markdown({ checked: true }),
+  ],
+});
+```
+
+- `BulletedListRules.markdown({ variant })` 接受 `'-'` 或 `'*'`。
+- `OrderedListRules.markdown({ variant })` 接受 `'.'` 或 `')'`。该规则会解析前导数字并以此作为列表起始值，因此 `3. ` 会创建一个从 3 开始的列表。
+- `TaskListRules.markdown({ checked })` 将 `[]` 映射为未勾选的任务，将 `[x]` 映射为已勾选的任务。
+
+### 数学公式
+
+数学公式有两种形态：行内 `$x$` 和块级 `$$x$$`。它们被刻意拆分，以便应用只启用其中之一。
+
+```tsx showLineNumbers
+import { MathRules } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
+
+export const MathInputRulesKit = [
+  InlineEquationPlugin.configure({
+    inputRules: [MathRules.markdown({ variant: '$' })],
+  }),
+  EquationPlugin.configure({
+    inputRules: [MathRules.markdown({ variant: '$$', on: 'break' })],
+  }),
+] as const;
+```
+
+`variant: '$'` 是行内规则（带分隔符的标记规则）。`variant: '$$'` 是块级围栏，因此它接受 `on: 'match' | 'break'`。上述示例使用了 `on: 'break'`，在围栏后按下 Enter 时提交块级公式。
+
+### 链接
+
+链接规则将文本包裹进链接节点，而不是替换字符。自动链接规则会为 `LinkPlugin` 的 `parseUrl` 识别且 `allowedSchemes` 允许的词元添加链接；请参阅[链接](/cn/docs/link)。
+
+```tsx showLineNumbers
+import { LinkRules } from 'platejs';
+import { LinkPlugin } from 'platejs/react';
+
+export const LinkInputRulesPlugin = LinkPlugin.configure({
+  inputRules: [
+    LinkRules.markdown(),
+    LinkRules.autolink({ variant: 'paste' }),
+    LinkRules.autolink({ variant: 'space' }),
+    LinkRules.autolink({ variant: 'break' }),
+  ],
+});
+```
+
+- `LinkRules.markdown()` 处理 `[label](https://...)`。
+- `LinkRules.autolink({ variant: 'paste' })` 将粘贴的 URL 转为链接。当安装了媒体套件的 `MediaEmbedRules.autoEmbed({ variant: 'paste' })` 时，单独粘贴在空行上的 YouTube、Vimeo、Dailymotion、Youku、Coub 或 X 链接会先作为链接落地，随后在该行上方插入该链接的嵌入内容并清空该行，如[媒体](/cn/docs/media#input-rules)所述。
+- `LinkRules.autolink({ variant: 'space' })` 在您输入尾随空格时检测 URL。
+- `LinkRules.autolink({ variant: 'break' })` 在您按下 Enter 时检测 URL。
+
+不被应用允许的 URL 会保持为文本，粘贴、空格或 Enter 动作照常进行。
+
+按需注册您想要的变体：可以选择一个、两个或全部四个。
+
+以上就是完整的功能自带规则目录。您添加的每个包都会贡献各自的规则；只要完成注册，编辑器就会立即启用它们。
+
+## 本地复制的快捷方式
+
+有时您希望实现一些不属于任何功能包的小型文本替换（智能引号、箭头、分数、商标符号）。此时请使用 `createTextSubstitutionInputRule`。
+
+### createTextSubstitutionInputRule
+
+该辅助函数接受一个 `patterns` 数组，并构建单条 `insertText` 规则。每个模式包含一个 `match`（输入的内容）和一个 `format`（最终得到的结果）。
+
+```tsx showLineNumbers
+import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+
+const arrowsRule = createTextSubstitutionInputRule({
+  patterns: [
+    { format: '→', match: '->' },
+    { format: '←', match: '<-' },
+    { format: '⇒', match: '=>' },
+    { format: '⇐', match: ['<==', '≤='] },
+  ],
+});
+
+export const ArrowsShortcutsPlugin = definePlugin('arrowsShortcuts', {
+  inputRules: [arrowsRule],
+});
+```
+
+有几个值得了解的细节：
+
+- `match` 可以是字符串或字符串数组。当同一条规则中的多个模式都匹配光标前的文本时，最长者胜出，因此无论声明顺序如何，`!~=` 都会优先于 `~=`。
+- `format` 可以是单个字符串或 `[open, close]` 元组。元组会以 `open + content + close` 的形式包裹输入文本，适用于智能引号和括号。
+- `trigger` 默认为每个匹配的最后一个字符，这在绝大多数情况下都符合预期。仅在需要不同的提交字符时才覆写它。
+- `enabled` 对整条规则进行门控，因此您无需单独为每个模式添加守卫。
+
+### 以 AutoformatKit 作为起点
+
+Plate 注册表中的 `autoformat.tsx` 文件配置了一整套常用替换：箭头、比较符、等号、分数、法律符号、智能引号和度数符号。这些规则都不会在代码块内运行，因为代码块中不运行任何输入规则。将其复制到您的应用中并编辑模式即可。
+
+```tsx showLineNumbers title="autoformat.tsx"
+import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+
+const legalRule = createTextSubstitutionInputRule({
+  patterns: [
+    { format: '™', match: ['(tm)', '(TM)'] },
+    { format: '®', match: ['(r)', '(R)'] },
+    { format: '©', match: ['(c)', '(C)'] },
+  ],
+});
+
+const smartQuotesRule = createTextSubstitutionInputRule({
+  patterns: [
+    { format: ['“', '”'], match: '"' },
+    { format: ['‘', '’'], match: "'" },
+  ],
+});
+
+const AutoformatShortcutsPlugin = definePlugin('autoformatShortcuts', {
+  inputRules: [legalRule, smartQuotesRule],
+});
+
+export const AutoformatKit = [AutoformatShortcutsPlugin];
+```
+
+<Callout>
+**使用复制代码实现本地替换。** 在复制的注册表代码或您自己的本地套件中，借助功能自带的 `inputRules` 编写项目专属替换，使规则保持可见且可编辑。
+</Callout>
+
+### 何时改用 defineInputRule
+
+文本替换适用于逐字形替换的场景。当您需要更多能力（读取当前块、派发更丰富的变换，或检测非简单字符匹配的模式）时，请下沉使用 `defineInputRule` 或底层构建器。
+
+## 自定义规则
+
+上述所有内容都建立在两个底层编写接口之上：
+
+- `defineInputRule`，用于内联定义原始规则的类型，并可将其绑定到所属插件描述符以获得所属插件专属的事务类型推导。
+- 专用构建器：`createMarkInputRule`、`createBlockFenceInputRule`、`createTextSubstitutionInputRule`。
+
+当内置规则族无法满足需求，或您正在编写自己的可复用规则族时，请使用本节内容。
+
+### 注册显式规则实例
+
+规则是具体对象。您可以直接将它们传入 `inputRules`。若要在已构建的实例上覆盖 `priority` 或 `enabled` 等字段，请展开该规则并替换对应字段：
+
+```tsx showLineNumbers
+import { HeadingRules } from 'platejs';
+import { LinkRules } from 'platejs';
+import { HeadingPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs/react';
+
+export const CustomInputRulesKit = [
+  HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
+  LinkPlugin.configure({
+    inputRules: [
+      LinkRules.markdown(),
+      { ...LinkRules.autolink({ variant: 'paste' }), priority: 200 },
+    ],
+  }),
+] as const;
+```
+
+为什么采用展开语法？包工厂函数刻意保持精简：大多数不接收 `priority` 选项。覆盖优先级是调用方的职责，展开返回的规则能让您清晰地看出正在修改一个已构建实例的单个字段。
+
+同样的模式也适用于 `enabled`。如果某个规则族自带了合理的默认行为，但您在某个应用中需要更严格的门控，展开规则并覆盖即可：
+
+```tsx
+const gatedBlockquoteRule = {
+  ...BlockquoteRules.markdown(),
+  enabled: ({ editor }) => !isInsideCallout(editor),
+};
+```
+
+### 编写规则族
+
+当您发布一个包时，通常会希望提供一个类似 `MyNodeRules.markdown(...)` 的公共工厂函数，接收一个精简的选项对象并隐藏底层规则细节。只需编写一个普通函数，当 `apply` 需要所属插件的类型化事务组时，返回 `defineInputRule(owner, rule)` 即可。
+
+```tsx showLineNumbers
+import {
+  BaseListPlugin,
+  defineInputRule,
+  matchBlockStart,
+  PathApi,
+  type InsertTextInputRuleReadContext,
+} from 'platejs';
+
+export const BulletedListRules = {
+  markdown: ({
+    enabled,
+    priority,
+    variant = '-',
+  }: {
+    enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+    priority?: number;
+    variant?: '*' | '-';
+  } = {}) =>
+    defineInputRule(BaseListPlugin, {
+      target: 'insertText',
+      trigger: [' ', '\u00A0'],
+      enabled,
+      priority,
+      resolve: (context) => matchBlockStart(context, { match: variant }),
+      apply: ({ decline, tx }, match) => {
+        const blockPath = PathApi.parent(match.range.anchor.path);
+        tx.text.delete({ at: match.range });
+        if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
+      },
+    }),
+};
+```
+
+该函数使用普通 TypeScript 管理公共选项和默认值。绑定所有者的重载无需回调注解即可推导出 `tx.list` 和匹配负载。当规则只需要核心事务命令时，请使用单参数 `defineInputRule(rule)`。
+
+## 规则执行原理
+
+输入规则在 `insertText`、`insertBreak` 和 `insertData` 变换内部运行。每次调用时，运行时会按优先级顺序遍历该目标下所有已注册的规则，第一个通过 `enabled` 且 `resolve` 返回非 `undefined` 值的规则将调用 `apply`。
+
+### 规则运行位置
+
+当选区位于代码块内时，任何规则都不会运行。输入 `# `、`**x**` 或 `->`，在 `$$` 后按 Enter，以及粘贴 URL，都会按原样保留文本。这对输入文本、Enter 和粘贴数据同样适用，且规则无法通过 `enabled` 或 `resolve` 重新启用。
+
+当折叠的光标位于行内代码标记（`BaseCodePlugin`）内部时，任何输入或换行规则也不会运行。将 URL 粘贴到选中的行内代码上仍然会将该选区包裹为链接，而外层格式（如 `` **a `c` b** ``）或围绕行内代码的智能引号仍然会跨代码片段生效。
+
+当 `insertText` 调用传入了除当前选区范围之外的显式 `at` 时，任何规则也不会运行。文本会直接落在指定位置，因为规则读取的是光标之前的文本。
+
+若要阻止规则在其他字面量元素或标记中运行，请将其贡献到 `inputRuleVeto`：
+
+```tsx showLineNumbers
+import { inputRuleVeto, schema } from 'platejs';
+import { definePlugin } from 'platejs/react';
+
+export const LiteralPlugin = definePlugin('literal', {
+  schema: { element: schema.element.textBlock() },
+}).extend((context) => ({
+  contributions: [inputRuleVeto.of({ element: context.schema.type })],
+}));
+```
+
+`context.schema.type` 是已安装的元素类型，`context.schema.key` 是已安装的标记键，因此即使应用重命名了它们，否决（veto）依然生效。
+
+### 目标
+
+规则的 `target` 字段决定它在哪条通道中运行。
+
+| 目标 | 触发时机 |
+| ---- | -------- |
+| `insertText` | 每次向编辑器输入字符时 |
+| `insertBreak` | 每次用户按下 `Enter` 时 |
+| `insertData` | 每次粘贴或拖放数据时 |
+
+高层工厂函数会为您设置 `target`：
+
+- `createMarkInputRule` 始终生成 `insertText` 规则。
+- `createBlockFenceInputRule` 在 `on: 'match'` 时生成 `insertText` 规则，在 `on: 'break'` 时生成 `insertBreak` 规则。
+- `createTextSubstitutionInputRule` 始终生成 `insertText` 规则。
+
+`defineInputRule` 允许您通过直接设置 `target` 字段来选择任意目标。
+
+### 选区上下文
+
+`enabled` 和 `resolve` 接收只读上下文。`apply` 接收相同的基于快照的值，以及已接受的事务和类型化的继续函数。匹配阶段不能修改编辑器。
+
+| 字段 | 返回值 |
+| ---- | ------ |
+| `editor` | 带有 `read`、`key` 和只读插件门户的只读编辑器投影；`editor.key(node)` 返回节点的稳定键，与完整编辑器的 `editor.key` 一致 |
+| `isCollapsed` | 选区是否折叠 |
+| `plugin` | 拥有该规则的描述符；使用 `editor.plugin(plugin).schema` 获取持久化身份 |
+| `getBlockEntry()` | 当前块的 `NodeEntry`，或 `undefined` |
+| `getBlockStartRange()` | 从块起点到当前选区的范围 |
+| `getBlockStartText()` | 从块起点到当前选区的文本 |
+| `getCharBefore()` | 紧邻光标前的字符 |
+| `getCharAfter()` | 紧邻光标后的字符 |
+
+`get*` 辅助函数都带有记忆化（memoized）缓存；在同一次规则求值中调用两次不会重复计算。这一点很重要，因为多条规则可以共享同一次求值过程。
+
+各目标专属的只读字段：
+
+- `insertText` 规则还会接收 `text`、可选命令 `options`，以及 `cause: 'insertText'`。
+- `insertBreak` 规则接收 `cause: 'insertBreak'`。
+- `insertData` 规则接收 `data: DataTransfer`、`text` 和 `cause: 'insertData'`。
+
+被接受规则的 `apply` 上下文额外提供 `tx`、`next` 和 `decline`。仅可通过 `tx` 进行修改。当匹配的转换无法应用时返回 `decline()`；草稿更改将被丢弃并运行原始输入。返回 `next()` 可在规则的事务前缀之后运行原始命令，或向目标专属的 `next(...)` 重载传入替换文本/数据。
+
+### 生命周期
+
+对于每次变换调用，运行时按优先级顺序（高优先级优先）遍历规则：
+
+1. **`enabled`。** 只读策略门控。返回 `false` 会跳过该规则。
+2. **`resolve`。** 只读匹配器。返回 `undefined` 会跳过该规则。
+3. **`apply`。** 第一条被接受的规则会收到一个事务。返回 `undefined` 会消费该输入。返回 `next(...)` 会在规则事务前缀之后组合运行原始命令。返回 `decline()` 会丢弃该草稿并运行原始命令。
+
+被 `enabled` 或 `resolve` 跳过的规则不会创建事务。已匹配的规则可以先暂存更改再调用 `decline()`；它的草稿更改都不会发布。消费或继续的规则会发布一个事务。如果 `apply` 抛出异常，它的草稿更改都不会发布。多次调用 `next(...)` 会报错。如果没有任何规则匹配，原始命令将正常执行。
+
+| 字段 | 用途 |
+| ---- | ---- |
+| `trigger` | 限制 `insertText` 规则仅在输入字符匹配时触发（字符串或数组） |
+| `enabled` | 策略门控，最先求值 |
+| `resolve` | 计算传递给 `apply` 的匹配负载 |
+| `apply` | 修改 `tx`，然后消费、返回 `next(...)` 或返回 `decline()` |
+| `followUp` | 在 `insertData` 规则上替代 `apply`，在粘贴落地后作为独立撤销步骤运行 |
+| `priority` | 同一目标上规则的排序优先级 |
+| `on` | 块围栏提交模式：`'match'` 或 `'break'` |
+| `mimeTypes` | 将 `insertData` 规则限定为特定 MIME 类型 |
+
+<Callout>
+**用 `enabled` 控制策略，而非在 `match` 中过滤。** 匹配器应当只负责规则的*语法*（什么样的模式算命中）。门控条件（「不要在提示框内触发」「仅在该插件激活时触发」）属于 `enabled`。仅为了抑制规则而从 `resolve` 返回 `undefined` 虽然可行，但会隐藏意图并让规则更难组合。
+</Callout>
+
+### 后续粘贴规则
+
+`insertData` 规则可以声明 `followUp` 来替代 `apply`。后续规则不会干预粘贴本身，而是在粘贴之后作为独立的撤销步骤运行。撤销一次会撤回后续操作并保留粘贴内容；当两次操作之间历史记录未保存其他内容时，再次撤销会撤回粘贴。`platejs/media` 中的 `MediaEmbedRules.autoEmbed` 就是这样一条规则；请参阅[媒体](/cn/docs/media#mediaembedrulesautoembed)。
+
+```ts
+import { defineInputRule, NodeApi } from 'platejs';
+
+const spaceAfterPastedLink = defineInputRule({
+  target: 'insertData',
+  resolve: ({ text }) =>
+    text && /^https?:\/\/\S+$/.test(text) ? text : undefined,
+  followUp: ({ tx }, link) => {
+    const block = tx.nodes.block();
+
+    if (!block || !NodeApi.string(block[0]).endsWith(link)) return;
+
+    tx.text.insert(' ', { at: tx.points.end(block[1]) });
+  },
+});
+```
+
+- 运行时基于 `insertData` 开始时的状态对后续规则求值，独立于拥有 `apply` 的规则。无论哪条规则处理了粘贴，第一条 `resolve` 返回负载的后续规则都会运行。
+- `followUp` 仅在本地粘贴落地了内容、且撤销历史已保存该操作时，在执行粘贴的视图上运行。它绝不会在协作者的更改、撤销、重做或文档替换后运行，也不会在没有历史记录的编辑器中或执行粘贴的视图为只读时运行。当粘贴的提交未在粘贴视图所编辑的根节点中产生任何更改时，它也不会运行。此外，在可编辑区域跨投影选区粘贴且删除移除了内容时，它同样不会运行，因为该删除发生在 `insertData` 开始之前。
+- `followUp` 接收一个事务和匹配结果，但不会收到粘贴写入位置的范围。提交监听器、清理逻辑或包裹粘贴内容的更新都可能在后续规则运行前改变文档，因此后续规则需根据其匹配结果定位目标，并在写入前进行校验。后续规则写入时使用的匹配结果必须携带节点键，或携带根节点及其路径，因为裸路径寻址的是执行粘贴视图的主根节点。
+- 后续规则会按照粘贴视图的当前意图写入，因此在「建议（Suggesting）」模式下，它的更改会成为一条建议。不能产生建议的规则在写入前应检查该意图。
+- `resolve` 读取的是粘贴开始时的剪贴板数据。拥有 `apply` 的规则通过 `next(newData)` 重写数据后，不会再针对新数据重新匹配。
+- `resolve` 和 `followUp` 必须是同步的。返回 Promise 的 `resolve` 会在粘贴落地前抛出异常，返回 Promise 的 `followUp` 也会抛出异常，且编辑器会报告每个 Promise 的拒绝。
+- 请通过 `defineInputRule` 声明后续规则。它会校验 `followUp` 是否接收 `resolve` 的返回值，而 `inputRules` 会拒绝以普通对象形式编写的后续规则。
+
+## API 参考
+
+底层接口。当高层工厂函数无法满足需求时再使用本节内容。以下所有导出均来自 `platejs`。
+
+### 规则目标
+
+```ts
+type InputRuleTarget = 'insertText' | 'insertBreak' | 'insertData';
+```
+
+### defineInputRule
+
+内联定义规则的类型。当规则需要特定插件的事务组、读取方法、状态存储或 Schema 身份时，传入所有者描述符。
+
+```ts
+defineInputRule(rule);
+defineInputRule(owner, rule);
+```
+
+```ts
+import { defineInputRule } from 'platejs';
+
+const copyrightRule = defineInputRule({
+  target: 'insertText',
+  trigger: ')',
+  resolve: (context) => {
+    if (context.text !== ')') return;
+    if (!(context.getBlockStartText() ?? '').endsWith('(c')) return;
+
+    return { replacement: '©' };
+  },
+  apply: ({ tx }, match) => {
+    tx.text.delete({ distance: 2, reverse: true, unit: 'character' });
+    tx.text.insert(match.replacement);
+  },
+});
+```
+
+用于原始 `insertText`、`insertBreak` 或 `insertData` 规则。匹配负载类型会从 `resolve` 自动流向 `apply`，或对于[后续粘贴规则](#后续粘贴规则)流向 `followUp`（`inputRules` 仅接受来自 `defineInputRule` 的此类规则）。绑定所有者的重载还会暴露所有者类型化的 `tx` 事务组，无需显式编写回调注解。
+
+### createMarkInputRule
+
+带分隔符的行内标记（`**bold**`、`` `code` ``、`~~strike~~`）。
+
+```ts
+function createMarkInputRule(config: {
+  start: string;
+  end?: string;
+  trigger: string;
+  mark?: PluginReference | string;
+  marks?: readonly (PluginReference | string)[];
+  trim?: 'allow' | 'reject';
+  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  priority?: number;
+}): InsertTextInputRule;
+```
+
+```ts
+import { createMarkInputRule } from 'platejs';
+
+createMarkInputRule({
+  start: '**',
+  end: '*',
+  trigger: '*',
+});
+```
+
+`start` 是起始分隔符。`end` 是可选的闭合分隔符；省略时，规则不会在触发符之前查找单独的闭合分隔符。`trigger` 是提交匹配的字符。`trim: 'reject'` 会拒绝带有前导或尾随空白的片段。`mark` 和 `marks` 用于限制规则所应用的标记。
+
+### createBlockFenceInputRule
+
+围栏块模式，例如三个反引号的代码围栏或 `$$` 数学围栏。
+
+```ts
+function createBlockFenceInputRule<TMatch>(config: {
+  fence: string;
+  on: 'break' | 'match';
+  apply: (
+    context: SelectionInputRuleContext & TransformInputRuleContext,
+    match: TMatch
+  ) => ReturnType<TransformInputRuleContext['decline']> | undefined;
+  block?: PluginReference | string;
+  resolveMatch?: (args: {
+    fence: string;
+    path: Path;
+    range: Range;
+    text: string;
+  }) => TMatch | undefined;
+  enabled?: (context: SelectionInputRuleContext) => boolean;
+  priority?: number;
+}): InsertTextInputRule<TMatch> | InsertBreakInputRule<TMatch>;
+```
+
+```ts
+import { BaseCodeBlockPlugin } from 'platejs';
+import { createBlockFenceInputRule } from 'platejs';
+
+createBlockFenceInputRule({
+  fence: '```',
+  on: 'match',
+  enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,
+  apply: ({ decline, editor, tx }, match) => {
+    if (!tx.nodes.replace(
+      {
+        type: editor.plugin(BaseCodeBlockPlugin).schema.type,
+        children: [{ text: '' }],
+      },
+      { at: match.path }
+    )) return decline();
+  },
+});
+```
+
+`on: 'match'` 在当前段落内围栏补全时即提交。`on: 'break'` 在围栏补全后按下 Enter 时提交，适合用户可能还想继续输入更多内容再提交的场景。
+
+运行时负责匹配逻辑：它会检查选区是否折叠、光标是否位于块末尾，以及块文本是否等于 `fence`。如果传入了 `block`，匹配器还会要求该已安装插件的元素类型匹配。您只需负责编写执行替换的 `apply`。当 `on: 'match'` 时返回的规则目标为 `insertText`，当 `on: 'break'` 时目标为 `insertBreak`。
+
+### createTextSubstitutionInputRule
+
+逐字形替换。
+
+```ts
+function createTextSubstitutionInputRule(config: {
+  patterns: Array<{
+    format: readonly [string, string] | string;
+    match: readonly string[] | string;
+    trigger?: readonly string[] | string;
+  }>;
+  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  priority?: number;
+}): InsertTextInputRule;
+```
+
+```ts
+import { createTextSubstitutionInputRule } from 'platejs';
+
+createTextSubstitutionInputRule({
+  patterns: [
+    { format: '→', match: '->' },
+    { format: ['«', '»'], match: '<<' },
+  ],
+});
+```
+
+`format` 可以是替换字符串，也可以是包裹输入内容的 `[open, close]` 元组。`match` 是触发替换的字符串或字符串数组。`trigger` 默认为每个匹配的最后一个字符，很少需要覆写。
+
+### inputRuleVeto
+
+一个接收字面量元素类型（`{ element }`）或标记键（`{ mark }`）的插件扩展点。当选区位于已贡献的元素内部时，任何目标的输入规则都不会运行。当折叠光标位于已贡献的标记内部时，任何 `insertText` 或 `insertBreak` 规则都不会运行。`BaseCodeBlockPlugin` 贡献了 `{ element: context.schema.type }`，`BaseCodePlugin` 贡献了 `{ mark: context.schema.key }`。
+
+```ts
+contributions: [inputRuleVeto.of({ element: context.schema.type })];
+contributions: [inputRuleVeto.of({ mark: context.schema.key })];
+```
+
+关于如何让自定义元素贡献该扩展点，请参阅[规则运行位置](#规则运行位置)。
+
+### matchDelimitedInline
+
+用于带分隔符行内片段（例如行内数学公式 `$x$`）的底层匹配器。会在同一个行内父节点下的文本叶子之间返回 `{ content, deleteRange }` 匹配结果，若片段跨越了行内元素、空节点（void）或被否决的标记，则返回 `undefined`。
+
+```ts
+import { matchDelimitedInline } from 'platejs';
+
+const match = matchDelimitedInline(context, {
+  open: '$',
+  requireClosingDelimiter: false,
+  trim: 'reject',
+});
+```
+
+在编写将带分隔符行内片段替换为节点或文本的自定义 `insertText` 规则时使用它。
+
+### matchBlockStart
+
+块起始匹配器接收当前上下文和匹配器配置，返回 `{ range, text }` 负载（加上 `resolveMatch` 返回的任何字段）或 `undefined`。在 `defineInputRule` 中使用它来构建 `# ` 或 `> ` 等块起始规则。围栏匹配仍由 `createBlockFenceInputRule` 负责。
+
+```ts
+import { matchBlockStart } from 'platejs';
+
+const startMatch = matchBlockStart(context, { match: '>' });
+```
+
+### 包规则族
+
+下表中的每个规则族均为其所属包的单一导出。每次调用 `.markdown()`（或 `.autolink()`）都会返回一条具体规则，供您传入对应插件的 `inputRules`。
+
+| 规则族 | 包 | 描述 |
+| ------ | --- | ---- |
+| `HeadingRules` | `platejs` | 针对已解析持久化类型 `h1` 到 `h6` 的 Markdown 前缀规则 |
+| `BlockquoteRules` | `platejs` | `>` 块包裹规则 |
+| `HorizontalRuleRules` | `platejs` | `---`、`___ ` 和 `*** ` 主题分割线规则（`variants`） |
+| `BoldRules` | `platejs` | `**x**` / `__x__` 标记规则 |
+| `ItalicRules` | `platejs` | `*x*` / `_x_` 标记规则 |
+| `UnderlineRules` | `platejs` | `__x__` 标记规则 |
+| `CodeRules` | `platejs` | `` `x` `` 行内代码标记规则 |
+| `StrikethroughRules` | `platejs` | `~~x~~` 标记规则 |
+| `ScriptRules` | `platejs` | `~x~` 对应 `'sub'`，`^x^` 对应 `'sup'`，也支持 `H~2~O` 等词内写法 |
+| `HighlightRules` | `platejs` | `==x==` / `≡x≡` 标记规则 |
+| `MarkComboRules` | `platejs` | 多标记组合规则（粗体/斜体/下划线） |
+| `CodeBlockRules` | `platejs` | 三反引号围栏规则，支持 `on: 'space' \| 'break' \| 'match'` 及可选的 `normalizeLanguage` |
+| `BulletedListRules` | `platejs` | `-` / `*` 无序列表规则 |
+| `OrderedListRules` | `platejs` | `1.` / `1)` 有序列表规则，保留起始编号 |
+| `TaskListRules` | `platejs` | `[]` / `[x]` 任务列表规则 |
+| `MathRules` | `platejs/math` | 行内 `$x$` 和块级 `$$x$$` 规则 |
+| `LinkRules` | `platejs` | Markdown `[label](url)` 和自动链接规则 |
+
+每个规则族的工厂函数都接收一个精简的选项对象；具体结构请参阅上文各节示例。

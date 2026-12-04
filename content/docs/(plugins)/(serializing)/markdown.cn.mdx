@@ -216,7 +216,35 @@ Mention 是 URL 为 `mention:` 的 link。单独的 `@jane` 文本保留为文�
 Hello [Jane Smith](mention:user_123).
 ```
 
-参阅 [Mention](/docs/mention#markdown)。
+参阅 [Mention](/cn/docs/mention#markdown)。
+
+### Wikilink 与嵌入
+
+安装 `platejs/reference` 的 `BaseReferencePlugin` 后，Markdown 会同时解析 `ref:` 链接与原生 Obsidian 风格 wikilink 和嵌入：
+
+```md
+查看 [[Architecture]]、[[Architecture|Spec]]、[[Architecture#Storage]] 与 [[Architecture#^blk-1]]。
+
+使用 ![[Architecture]] 或 ![[Architecture#Storage|Summary]] 嵌入目标文档。
+```
+
+- 无论 `markdownFormat` 为何值，解析始终同时接受 `ref:` 链接与 `[[wikilink]]`/`![[embed]]` 语法。
+- `![[...]]` 会设置 `embed: true`，`#Heading` 设置 `heading`，`#^blockId` 设置 `blockId`，`|Alias` 设置 `alias`。在 GFM 表格单元格中，管道别名支持解析并序列化为 `\|`。
+- `markdownFormat` 控制 `BaseReferencePlugin` 的序列化格式：默认值 `'ref'` 输出 `[display](ref:...)`，`'wikilink'` 输出 `[[...]]` 或 `![[...]]`。
+
+```ts
+import { BaseReferencePlugin } from 'platejs/reference';
+
+const WikilinkReferencePlugin = BaseReferencePlugin.configure({
+  initialState: { markdownFormat: 'wikilink' },
+});
+```
+
+即使配置了 `markdownFormat: 'wikilink'`，当引用带有文本 mark、`quote`、`revision`、`root`、`label`、同时包含 `blockId` 与 `heading`，或包含 wikilink 不安全字符（如换行、制表符、反斜杠、方括号、管道符，或目标与锚点中的 `#`）时，序列化仍会回退为 `[display](ref:...)`。
+
+Wikilink 解析仅在有插件注册 wikilink 解码器时启用，且不破坏 CommonMark 语义：`[[label]](url)` 与 `![[alt]](url)` 保持普通链接和图片；CommonMark 链接或图片替代文本内的 `[[Note]]` 保留为普通文本；CommonMark 简写引用定义（`[x]: url`）优先于裸 wikilink。
+
+参阅 [引用](/cn/docs/reference)。
 
 ### Block ID
 
@@ -382,7 +410,65 @@ const accepted = editor.api.markdown.serialize({ projection: 'accepted' });
 
 完整 proposal、decision、root 与 metadata 使用 authored JSON。需要 Word
 revision 时使用 DOCX review export。参阅
-[Authored Changes](/docs/authored-changes#export-explicit-projections)。
+[Authored Changes](/cn/docs/authored-changes#导出显式投影)。
+
+## 保留源码范围的往返转换
+
+编辑磁盘上现有的 `.md` 文件且需要原样保留未改动块、YAML 或 TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符及 UTF-8 BOM 字节时，使用 `parseMarkdownWithSpans` 与 `serializeMarkdownPreservingSpans`。
+
+```ts
+import { BaseHeadingPlugin, type EditorDocumentValue } from 'platejs';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
+import { BaseReferencePlugin } from 'platejs/reference';
+
+const plugins = [
+  BaseHeadingPlugin,
+  BaseReferencePlugin.configure({
+    initialState: { markdownFormat: 'wikilink' },
+  }),
+] as const;
+
+const parsed = parseMarkdownWithSpans(baseText, { plugins });
+
+if (parsed.ok) {
+  const baseDoc: EditorDocumentValue = {
+    ...parsed.document,
+    children: parsed.document.children.map((block, index) => ({
+      ...block,
+      id: `blk-${index}`,
+    })),
+  };
+  const baseSpans = Object.fromEntries(
+    parsed.blockSpans.map((span, index) => [
+      `blk-${index}`,
+      { ...span, blockId: `blk-${index}` },
+    ])
+  );
+
+  const out = serializeMarkdownPreservingSpans({
+    baseDoc,
+    baseSpans,
+    baseText,
+    nextDoc,
+    options: { plugins },
+  });
+}
+```
+
+- `parseMarkdownWithSpans` 返回 `blockSpans`（带 `fidelity: 'exact' | 'lossy'` 及可选 Obsidian 行尾 `^block-id` 提示的临时 UTF-16 源码范围）、`frontmatterSpan` 与 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
+- `serializeMarkdownPreservingSpans` 直接从 `baseText` 拼接未改动的 front matter、未改动的顶层范围组及受保护的块间无关文本（trivia）。返回前会重新解析拼接结果，并在规范 `listId` 等价类意义下与 `nextDoc` 比对语义。若拼接会改变语义（例如惰性延续、脚注重编号、引用定义被删除或列表合并），则干净回退到全量序列化（`fellBackToFresh: true`、`preservedSpanCount: 0`），同时仍原样保留未改动的 front matter 字节。
+- 将 `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。`createMarkdownBridgeCodec` 默认将未显式配置的 `BaseReferencePlugin` 设为 `defaultReferenceFormat: 'wikilink'`（保留用户显式配置），并将解析与序列化的 `lossPolicy` 默认设为 `'allow'`。
+
+```ts
+import { createMarkdownBridgeCodec } from 'platejs/markdown';
+
+const codec = createMarkdownBridgeCodec({
+  plugins: [BaseHeadingPlugin, BaseReferencePlugin],
+});
+```
 
 ## 定义 Markdown mapping
 
@@ -663,7 +749,10 @@ node/depth admission 在 parser 返回后执行。
 | API | Result |
 | --- | --- |
 | `parseMarkdown(source, options)` | 完整 `EditorDocumentValue`。 |
+| `parseMarkdownWithSpans(source, options)` | 完整 `EditorDocumentValue`，以及 UTF-16 `blockSpans`、`frontmatterSpan` 与 `rawLineEnding`。 |
 | `serializeMarkdown(document, options)` | `data` 中的 Markdown string。 |
+| `serializeMarkdownPreservingSpans(input)` | 保留未改动源码范围的 Markdown `text`、更新后的 `blockSpans`、`preservedSpanCount`、`rewrittenSpanCount` 与 `fellBackToFresh`。 |
+| `createMarkdownBridgeCodec(options)` | 供 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 使用的冻结 `WorkspaceDocumentCodec`。 |
 | `editor.api.markdown.parse(source, options?)` | 使用已安装 target 解析完整 document。 |
 | `editor.api.markdown.parseSlice(source, options?)` | 闭合、无 root 的 block `ContentSlice`。 |
 | `editor.api.markdown.parseInline(source, options?)` | 闭合、无 root 的 inline `ContentSlice`。 |

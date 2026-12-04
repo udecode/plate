@@ -1,0 +1,210 @@
+---
+title: "位置"
+description: "在 Plate root 中使用 Path、Point、Range、Selection 与 Anchor。"
+---
+
+位置（Location）告诉 Plate 在编辑器 root 内部何处读取或写入。核心位置类型包括 `Path`、`Point` 和 `Range`。带有 `at` 选项的公开读取和更新方法也接受实时文本或元素节点。
+
+## Root 解析
+
+没有 root 的位置会在当前编辑器或视图 root 下解析。基础编辑器使用主文档；绑定了 root 的视图使用各自对应的 root。位于额外 root 中的位置会在其点上携带 root key。
+
+## Path
+
+路径（Path）是从 root 到节点的索引数组。
+
+```ts
+type Path = number[];
+```
+
+在下面这个 root 值中，段落的路径是 `[0]`，文本节点的路径是 `[0, 0]`。
+
+```ts
+const children = [
+  {
+    type: "paragraph",
+    children: [{ text: "A line of text!" }],
+  },
+];
+```
+
+使用 `[]` 表示 root 本身。例如，下面的代码会选中当前 root。
+
+```ts
+editor.update((tx) => {
+  tx.selection.set([]);
+});
+```
+
+使用 `PathApi` 进行路径计算。
+
+```ts
+import { PathApi } from "platejs";
+
+const parent = PathApi.parent([0, 0]);
+const common = PathApi.common([0, 0], [0, 2]);
+```
+
+## 节点目标
+
+节点目标（Node target）既可以是位置，也可以是当前编辑器中的后代节点。
+
+```ts
+type NodeTarget<N extends Descendant = Descendant> = Location | N;
+```
+
+当组件代码已经持有该元素时，可直接传入节点。Plate 会在执行读取或更新前解析其当前路径。
+
+```ts
+editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+```
+
+即使经过属性更新和节点移动，该目标仍会跟踪同一个逻辑节点。只有当该节点属于当前编辑器 root 时它才能解析成功。已移除、游离、属于其他编辑器或不同 root 的节点无法解析，因此写入操作不会生效。
+
+当你需要的返回值就是路径本身时，使用 `editor.read.nodes.path(...)`。当目标无法解析时，它返回 `undefined`。
+
+```ts
+const path = editor.read.nodes.path(calloutElement);
+```
+
+`Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `tx.nodes.move({ to })` 中的目标字段仍须使用显式路径。
+
+## Point
+
+点（Point）定位到文本节点内的某个偏移量。
+
+```ts
+interface Point {
+  path: Path;
+  offset: number;
+  root?: string;
+}
+```
+
+第一个文本节点的起始位置为：
+
+```ts
+const start = {
+  path: [0, 0],
+  offset: 0,
+};
+```
+
+命名 root 中的点会携带该 root key。
+
+```ts
+const headerStart = {
+  path: [0, 0],
+  offset: 0,
+  root: "header",
+};
+```
+
+点总是解析到文本节点。元素节点没有光标偏移量。
+
+## Range
+
+范围（Range）跨越两个点之间。
+
+```ts
+interface Range {
+  anchor: Point;
+  focus: Point;
+}
+```
+
+`anchor` 是用户开始选区的位置，`focus` 是用户结束选区的位置。在反向选区中，按文档顺序 `anchor` 可能出现在 `focus` 之后。
+
+当需要按顺序排列的端点或方向检查时，使用 `RangeApi`。
+
+```ts
+import { RangeApi } from "platejs";
+
+const [start, end] = RangeApi.edges(range);
+const collapsed = RangeApi.isCollapsed(range);
+const backward = RangeApi.isBackward(range);
+```
+
+一个范围中的两个点必须在同一个 root 内解析。对于命名 root，需要在两个点上都设置相同的 `root`。
+
+```ts
+const headerRange = {
+  anchor: { path: [0, 0], offset: 0, root: "header" },
+  focus: { path: [0, 0], offset: 6, root: "header" },
+};
+```
+
+## Selection
+
+编辑器选区类型为 `EditorSelection | null`：表示单个文本选区或单个带方向的精确节点选区。核心层负责映射、序列化和 DOM 投影。
+
+```ts
+const selection = editor.read((state) => state.selection());
+```
+
+```ts
+editor.update((tx) => {
+  tx.selection.set({
+    anchor: { path: [0, 0], offset: 0 },
+    focus: { path: [0, 0], offset: 15 },
+  });
+});
+```
+
+将选区设为 `null` 即可清除它。
+
+```ts
+editor.update((tx) => {
+  tx.selection.set(null);
+});
+```
+
+使用读取辅助方法获取常见的编辑器派生点与范围。
+
+```ts
+const start = editor.read((state) => state.points.start([0]));
+const end = editor.read((state) => state.points.end([0]));
+const unhung = editor.read((state) => {
+  const selection = state.selection();
+
+  return selection ? state.ranges.unhang(selection, { voids: true }) : null;
+});
+```
+
+查看 [Path API](/cn/docs/api/path)、[Point API](/cn/docs/api/point) 和 [Range API](/cn/docs/api/range) 获取完整辅助函数列表。
+
+## Anchors
+
+对于需要随规范文档变更而映射的运行时位置，使用锚点（Anchor）。你需要显式选择关联策略（association）和删除策略（deletion）。`editor.anchor` 创建一个持久化句柄，所有者必须在用完后释放它。
+
+```ts
+const anchor = editor.anchor(
+  {
+    anchor: { path: [0, 0], offset: 2 },
+    focus: { path: [0, 0], offset: 8 },
+  },
+  { association: "inward", deletion: "drop" }
+);
+
+const range = anchor.resolve();
+anchor.release();
+```
+
+当映射位置仅属于单次更新或独立事务构造器时，使用 `tx.anchor`。它支持路径、点和范围，并在回调结束时自动过期。
+
+```ts
+editor.update((tx) => {
+  const target = tx.anchor(range, {
+    association: "inward",
+    deletion: "nearest",
+  });
+
+  tx.nodes.unwrap();
+
+  const mapped = target.resolve();
+
+  if (mapped) tx.selection.set(mapped);
+});
+```
+
+关于这两种句柄合约，请参阅 [Anchor API](/cn/docs/api/anchor)。

@@ -1,0 +1,76 @@
+---
+title: "DOM 覆盖"
+description: "在未挂载对应 DOM 的情况下，保持隐藏的 Plate 内容仍可选中、可复制并可按需物化。"
+---
+
+DOM 覆盖边界（DOM coverage boundaries）让 Plate 在有意不挂载对应可编辑 DOM 时，依然保持模型内容可选中和可复制。适用于折叠的手风琴面板、未激活的标签页、折叠区段以及应用隐藏的元素外壳。它们属于 React 渲染工具；文档内容仍保存在 Plate 值中，而更广泛的模型选区与原生选区边界则由 [Selection And DOM](/cn/docs/selection) 负责。
+
+## 渲染边界
+
+插件元素组件会接收 `slots.contentBoundary`。用边界包裹元素的隐藏部分，并告知 Plate 它覆盖哪些子节点。下面的示例假设存在一个带有 `collapsed` 属性的应用级 `SectionPlugin`，其第一个子节点为标题，并提供用于清除该属性的 `openSection` 动作。
+
+```tsx
+const CollapsibleSectionPlugin = SectionPlugin.configure({
+  component: ({ attributes, children, element, slots }) => (
+    <section {...attributes}>
+      {React.Children.toArray(children)[0]}
+      {slots.contentBoundary({
+        mounted: !element.collapsed,
+        onMaterialize: () => openSection(editor.key(element)),
+        renderPlaceholder: ({ materialize }) => (
+          <button onClick={materialize} type="button">
+            Show section
+          </button>
+        ),
+        scope: { from: 1, type: 'children' },
+        selectionPolicy: 'materialize',
+      })}
+    </section>
+  ),
+});
+```
+
+当边界覆盖子节点时，使用 `scope={{ type: 'children', from, to }}`。当整个元素被应用外壳隐藏时，使用 `scope={{ type: 'self' }}`。
+
+## 选区策略
+
+`selectionPolicy` 控制键盘导航和模型选区如何穿过隐藏内容。
+
+| 策略 | 行为 |
+| ---- | ---- |
+| `skip` | 将选区移出隐藏范围。适用于已关闭的 UI 外壳。 |
+| `model` | 允许模型选区包含隐藏内容，而不挂载其 DOM。 |
+| `materialize` | 在 Plate 将选区移入隐藏内容之前先挂载它。 |
+
+`materialize` 会调用 `onMaterialize({ boundary, reason, range, rangeRole })`。使用该回调展开手风琴面板、激活标签页或显示折叠面板。
+
+块级拖拽如果在子节点位于 `app-collapse` 边界之后的元素上停留 800 ms，也会调用 `onMaterialize`（此时 `reason: 'drag'`），以便内容挂载后能够将拖拽落入其中。快速掠过则会保持内容折叠。忽略该 `reason` 可在拖拽期间保持内容处于折叠状态。
+
+## 复制策略
+
+`copyPolicy` 控制当复制的选区跨越隐藏内容时的剪贴板输出。
+
+| 策略 | 行为 |
+| ---- | ---- |
+| `model` | 将选中的模型内容序列化为纯文本、HTML 和 fragment。 |
+| `exclude` | 从上述三种剪贴板表示中均排除被覆盖的内容。 |
+
+对于文档内容，默认应当使用 `model`。对于应用隐藏的包装层、私有元数据以及纯外壳控件，通常使用 `exclude` 更合适。
+
+浏览器原生查找无法搜索未挂载在 DOM 中的内容。如果产品需要支持对折叠内容使用 Cmd+F，其模型搜索拥有者必须先展开或以其他方式呈现匹配内容。
+
+屏幕阅读器同样只遍历已挂载的 DOM，而不会遍历隐藏的 Plate 模型子节点。如果折叠内容必须对辅助技术保持可用，请保持一个无障碍摘要处于挂载状态、通过边界物化内容，或在可编辑表面之外渲染应用持有的无障碍表示。
+
+## 边界标识
+
+`boundaryId` 是可选的。Plate 会根据已渲染元素和作用域派生稳定的视图局部边界 ID。当测试或诊断需要可预测的名称时，可显式传入 ID。
+
+每个已挂载的编辑器表面都拥有独立的覆盖会话。同一文档的两个视图可以覆盖不同范围，或使用相同的边界 ID，而不会共享注册或清理状态。
+
+边界占位符是由运行时持有的非可编辑 DOM。请将标签页触发器、手风琴按钮和其他应用外壳控件放在可编辑文本流之外，以免原生选区抓取到 UI 标签而非文档文本。
+
+## 边界与内容根的对比
+
+当内容属于当前根但仅隐藏其 DOM 时，使用 DOM 覆盖边界。当元素拥有另一个可编辑根（例如同步块正文或可编辑卡片正文）时，请使用[内容根](/cn/docs/roots#content-roots)。
+
+当需要由另一个编辑引擎在同一根中渲染单个 Text 时，请使用 [External Text Views](/cn/docs/external-text)。该插槽负责模型复制集成与本地搜索；它既不是 void 节点、独立内容根，也不是通用虚拟列表器。

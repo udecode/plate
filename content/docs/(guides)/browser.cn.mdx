@@ -1,0 +1,136 @@
+---
+title: "Browser"
+description: "使用第一方浏览器验证测试套件进行编辑器行为测试。"
+---
+
+`@platejs/test` 是 Plate 的测试分发包。本指南介绍其 Playwright 入口，用于验证模型状态、渲染后的 DOM、原生选区、焦点、截图、trace、剪贴板和可回放场景。它是测试基础设施，而不是产品编辑 API；应用代码请使用 `platejs` 构建编辑器。
+
+## 安装
+
+```text
+npm install -D @platejs/test @playwright/test
+```
+
+## 导入
+
+从 `@platejs/test/playwright` 导入浏览器测试辅助函数。
+
+Node 安全的 `@platejs/test` 根入口提供无头 fixture 和 JSX 测试构建器。关于这些 API 以及 `@platejs/test/react` 辅助函数，请参阅 [Unit Testing Plate](/cn/docs/unit-testing) 指南。
+
+## 初始化配置
+
+被测应用在第一个编辑器挂载前，于测试或开发入口的模块作用域中安装一次浏览器句柄。生产入口绝不调用它，因此生产构建包会自动剔除该句柄。
+
+```ts
+import { installBrowserHandle } from "platejs/react";
+
+installBrowserHandle();
+```
+
+每个 Playwright 项目都会指定剪贴板粘贴辅助函数如何投递粘贴操作。`'native'` 会写入剪贴板并按下粘贴快捷键，`'event'` 会派发合成的 paste 事件，而 `'handle'` 则作为带标签的替代方式直接调用编辑器。当所选传输方式未能应用粘贴时，粘贴操作即告失败。
+
+```ts
+import type { BrowserTestOptions } from "@platejs/test/playwright";
+import { defineConfig, devices } from "@playwright/test";
+
+export default defineConfig<BrowserTestOptions>({
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        clipboardTransport: "native",
+        permissions: ["clipboard-read", "clipboard-write"],
+      },
+    },
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"], clipboardTransport: "event" },
+    },
+  ],
+});
+```
+
+## 第一个测试
+
+```ts
+import { expect, openExample, test } from "@platejs/test/playwright";
+
+test("types through the Browser path", async ({ page }) => {
+  const editor = await openExample(page, "plaintext", {
+    ready: { editor: "visible" },
+  });
+
+  await editor.focus();
+  await editor.type("Hello from @platejs/test");
+
+  await editor.assert.text("Hello from @platejs/test");
+  await editor.assert.noDoubleSelectionHighlight();
+  expect(await editor.get.selectedText()).toBe("");
+});
+```
+
+`openExample` 会在执行操作前等待已挂载的编辑器就绪合约。当测试主张的是编辑器行为时，请优先使用 `editor.type(...)`、语义化选区辅助函数、剪贴板辅助函数以及原生事件 trace，而不是原始的 Playwright DOM 快捷方法。
+
+不要对 contenteditable 行为使用 `locator.fill()`。它可能绕过你试图验证的编辑器路径。请使用键盘输入、剪贴板辅助函数或与测试主张匹配的 Browser 测试套件操作。
+
+## 失败的测试
+
+从 `@platejs/test/playwright` 导入 `test` 和 `expect`。当测试意外失败或超时时，该 `test` 会在浏览器上下文关闭前读取测试浏览器中的每一个编辑器，并将 `editor-state.json` 保存在测试结果目录中，与 Playwright 的截图和 `error-context.md` 并列。通过、跳过或按 `test.fail()` 预期失败的测试不会保存该文件。
+
+对于每个已打开页面和 frame 中的每个编辑器，该文件会保存：
+
+- 文档值和模型选区
+- 浏览器选区（包含拥有每一端的编辑器），以及当两端都属于该编辑器时映射到模型的选区
+- 焦点状态、每个顶层块去除编辑器占位符和行尾字符后显示的文本，以及输入状态
+- 最近一次提交以及最近 20 条内核 trace 记录
+
+每个字段都会说明它是已读取、截断适配，还是未能读取的原因。捕获过程未能读取的字段不代表空值。该文件还会按顺序保留 Playwright 记录的每一条错误。如果文档过大无法完整写入文件，则只保留每个选区端点附近的块。捕获过程会在 4 秒后停止读取，并且绝不会改变测试结果。
+
+某些失败情况不会保存编辑器状态：
+
+- 位于测试脚本自己打开并关闭的浏览器或上下文中的编辑器。请改用测试自身的 `context` 打开页面，并通过 `test.use` 设置选项。
+- 位于某页面上的编辑器，而该页面由 fixture 在自身清理阶段关闭。请将页面关闭留给上下文自身的销毁流程。
+- 发生在 `afterAll` 钩子、上下文覆盖初始化阶段，或在捕获之后才清理的 fixture 中的失败。请使用 `test.extend` 将 fixture 挂载到这个 `test` 上，或在 `mergeTests` 中将其排在第一位，使不依赖上下文的 fixture 在捕获运行前完成清理。
+
+## 验证合约
+
+浏览器验证通常不应只断言模型状态：
+
+| 主张 | 有效验证 |
+| ---- | -------- |
+| 模型状态正确变化 | 模型文本、块文本、操作或提交元数据 |
+| 浏览器光标位置正确 | DOM 光标、DOM 选区或原生选区快照 |
+| 可见选区表现正常 | 展示的选区快照且无双重高亮 |
+| 编辑器保持激活 | 焦点归属 |
+| 缺陷位于原生输入路径 | 输入、粘贴、选区或 IME 的原生事件 trace |
+| 视觉证据重要 | 截图或 JSON 工件 |
+| 编辑器之后仍可正常工作 | 导航、粘贴、撤销、选区或 DOM 修复后的后续输入 |
+
+## 底层辅助函数
+
+当测试需要定位可编辑区域或按路径检查已渲染节点时，可以使用底层辅助函数。编辑器操作保留在经过筛选的测试套件接口上，从而避免易变的浏览器句柄方法名成为公共 API。
+
+```ts
+import {
+  getBrowserEditable,
+  locateBrowserBlock,
+  locateBrowserText,
+} from "@platejs/test/playwright";
+```
+
+| 辅助函数 | 用途 |
+| -------- | ---- |
+| `getBrowserEditable` | 在页面、frame 或限定区域中定位第一个编辑器根元素。 |
+| `locateBrowserBlock` | 按 Plate 路径定位已渲染的块。 |
+| `locateBrowserText` | 按 Plate 路径定位已渲染的文本节点。 |
+
+当测试套件方法已经能够表达目标行为时，优先使用它们。它们将模型、DOM、原生选区和截图验证集中在一处，避免在测试中分散各种选择器。
+
+## 可回放与命令式场景
+
+规范场景（Canonical scenarios）包含可序列化的步骤。它们可以被回放、缩减，并作为证据附加到仓库自有的发布验证中。
+
+只有当浏览器操作无法用规范步骤联合体表示时，才使用 `scenario.runImperative(...)`。命令式通道会为交错的准备步骤和操作保留一条统一 trace，但其结果明确不可回放，无法满足回放、缩减或发布门禁要求。
+
+Playwright 移动端视口不能证明真机设备行为。涉及真机设备的声明需要真实设备运行器，以及记录了已解析设备、操作系统和能力范围的产物。代理浏览器通道仍然是有用的证据，但它们不能用于声明原生移动端剪贴板、人类软键盘输入、滑动输入或语音输入。

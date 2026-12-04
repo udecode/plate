@@ -595,12 +595,16 @@ async function checkChineseRoutes(sourceRoutes: {
   );
 
   assert(
-    sourceRoutes.en.has('/docs/plugin-input-rules'),
-    'Expected plugin-input-rules English source to exist for CN fallback'
+    sourceRoutes.cn.has('/cn/docs/plugin-input-rules'),
+    'Expected /cn/docs/plugin-input-rules to resolve from translated MDX'
   );
   assert(
-    !sourceRoutes.cn.has('/cn/docs/plugin-input-rules'),
-    'Expected plugin-input-rules to exercise the missing-translation fallback path'
+    sourceRoutes.en.has('/docs/releases'),
+    'Expected releases English source to exist for CN fallback'
+  );
+  assert(
+    !sourceRoutes.cn.has('/cn/docs/releases'),
+    'Expected releases to exercise the missing-translation fallback path'
   );
 }
 
@@ -614,7 +618,7 @@ function checkChineseFallbackDocRoutes(sourceRoutes: {
   ]);
 
   assert(
-    cnRouteParams.has('/cn/docs/plugin-input-rules'),
+    cnRouteParams.has('/cn/docs/releases'),
     'Expected CN static params to include English-only docs fallback routes'
   );
 }

@@ -1,0 +1,64 @@
+---
+title: 装饰与标注
+description: 绘制瞬时范围并保留应用持有的范围标识。
+---
+
+对于瞬时文本绘制请使用装饰（decorations），对于具有持久标识的范围请使用标注（annotations）。
+
+## 装饰文本
+
+[Find 插件](/cn/docs/find)提供搜索范围，并在查询词或文档变化时刷新它们。你可以在所属插件上配置其外观：
+
+```tsx title="search-editor.tsx" showLineNumbers
+import { BaseFindPlugin } from 'platejs/find';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+
+const FindPlugin = BaseFindPlugin.configure({
+  decorate: { attributes: { className: 'rounded bg-yellow-200' } },
+});
+
+export function SearchEditor() {
+  const editor = useCreateEditor({ plugins: [FindPlugin] });
+
+  return (
+    <EditorRoot editor={editor}>
+      <input
+        aria-label="Find text"
+        onChange={(event) => editor.plugin(FindPlugin).api.search(event.target.value)}
+      />
+      <EditorContent />
+    </EditorRoot>
+  );
+}
+```
+
+Plate 会从已安装的插件中收集装饰范围。请将绘制逻辑保留在 `plugin.decorate` 上；编辑器根组件不接受独立的应用装饰源。
+
+[Preview Markdown 示例](/cn/docs/examples/preview-markdown)展示了如何通过自定义读取器返回语法 token 的带键范围。[Linting 插件](/cn/docs/lint)也采用相同方式绘制规则检查结果，并在延迟的服务端响应改变结果时刷新对应块。
+
+## 自定义装饰源
+
+插件的 `decorate.read({ entry, ...context })` 返回带有渲染安全属性的带键（keyed）范围。`decorate.observe({ refresh, ...context })` 订阅外部变化并返回清理函数。静态渲染只会读取装饰源，而不会进行订阅。
+
+请保持范围键在当前装饰源内稳定且唯一。属性支持 `className`、`style`、`aria-*` 和 `data-*`。React 标记和事件处理器应放在组件中。
+
+如果只想配置展示样式而不想复制现有读取器，请使用 `decorate.attributes`。它的类型推断回调会接收 `entry`、`decoration` 以及插件上下文。返回 `null` 可清除继承的展示样式。类名会拼接，样式会浅合并，其他属性则由后定义的值覆盖。
+
+文档编辑已经会自动刷新受影响的条目。外部拥有者应使用精确变更的输入调用 `refresh({ nodeKeys })`；仅当拥有者无法识别具体节点时才使用 `{ nodeKeys: 'all' }`。仅选区变化不会重新读取文档装饰源。
+
+一次读取依赖于它的 `entry`、内部的节点以及装饰源所观察的状态。元素内部的编辑也会重新读取该元素，因此装饰源可以从元素自身的 `entry` 返回其后代节点的范围。代码高亮器正是通过这种方式对每个代码块只读取一次，而不是对每个文本节点各读取一次。
+
+对另一个文档进行静态渲染（`EditorStatic` 的 `document`）时，会通过上下文编辑器读取该文档。只有当所渲染文档与编辑器共享节点时，标注范围才会出现在这些节点上。属于实时会话的状态（例如远程光标、搜索匹配和已创作更改）在那里不会显示。
+
+整元素绘制使用 `render.useViewElementAttributes`。每个已启用的插件在每个已挂载视图中运行一次，并返回稀疏的 `{ key, attributes }` 条目。请保持逐节点渲染回调和属性回调中不包含 hooks。
+
+## 标注
+
+标注将 ID 和应用数据附着到保留的锚点（`editor.anchor`）上，并针对每个已挂载视图进行解析。可以在 `editor.subscribeCommit` 中通过 `commit.changed.anchors()` 追踪移动过的锚点，或使用 [Comments 插件](/cn/docs/comment)管理讨论串和附件。
+
+标注数据本身不会绘制文本。了解视觉状态的功能模块需要提供对应插件的装饰读取器。请将批注正文、权限和审计事件保留在应用自身的存储中。
+
+关于本地锚点、外部存储、通道、删除策略和刷新行为，请参阅[标注（Annotations）](/cn/docs/annotations)。
+
+文档内容保留在节点、命名根和文档元数据中。装饰范围和选区几何信息属于视图数据。请将标注保存在应用持有的存储中，并在确切的已挂载视图中通过每个锚点解析其范围。
+关于确切的 hook 合约，请参阅 [React Hooks](/cn/docs/api/react-hooks)。

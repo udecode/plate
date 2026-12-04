@@ -1,6 +1,6 @@
 ---
 title: 工作区
-description: 管理多文档工作区、反向链接图谱、跨文档索引、原子多文档事务与 Shape 局部同步。
+description: 管理多文档工作区、反向链接图谱、跨文档索引、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
 toc: true
 docs:
   - route: /cn/docs/sync
@@ -18,10 +18,11 @@ docs:
 ## 功能特性
 
 - **按需文档句柄与 LRU 淘汰：** 通过 `workspace.open(id)` 按需水合编辑器，并受 `maxOpenDocs`（默认 `64`）内存上限约束。未保留且无脏改动的编辑器可回收至 `'idle'` 状态，同时保留轻量级 `DocSummary` 元数据。
-- **Plate 感知的链接与反向链接图谱：** `createPlateDocProjection()` 遍历主 `children` 与命名 `roots`，提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`BaseReferencePlugin` 引用、一级标题与行内标签。
+- **Plate 感知的链接与反向链接图谱：** `createPlateDocProjection()` 遍历主 `children` 与命名 `roots`，提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`BaseReferencePlugin` 的 `ref:` 与 `[[wikilink]]`/`![[embed]]` 引用、frontmatter 中的 `title`/`tags`/`aliases`/`properties`、一级标题与行内标签。
 - **增量跨文档索引：** 使用 `defineWorkspaceIndex` 定义单例索引、按键缓存的 DAG 索引或 `O(delta)` 分桶倒排索引。
 - **原子多文档事务：** 在写时复制的 `WorkspaceBranch` 上通过 `workspace.transaction((branch) => ...)` 暂存跨文档创建、编辑与删除，统一原子提交；冲突或受阻时抛出 `WorkspaceError('transaction-aborted')`，不污染任何线上文档。
 - **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
+- **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
 
 ## 快速开始
 
@@ -176,6 +177,121 @@ const shape = workspace.subscribeShape({
 - **重叠订阅引用计数：** 多个重叠 Shape 订阅在 `workspace.list()` 与 `workspace.graph` 中共享带引用计数的 `DocSummary`，仅当所有包含该文档的订阅都取消后才将其移出。
 - **封闭选项校验：** 向 `createWorkspace`、`openWorkspace`、`create`、`open`、`subscribeShape`、`branch.merge`、`branch.rebase` 或 `defineWorkspaceIndex` 传入未知键时会抛出 `TypeError`。
 
+## Markdown 知识库桥接
+
+结合 `openWorkspaceFilesystemBridge` 与 [`createMarkdownBridgeCodec`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `Workspace` 执行无损三方磁盘与 CRDT 同步。
+
+```ts title="vault-bridge.ts"
+import { BaseHeadingPlugin, createEditor } from "platejs";
+import { createMarkdownBridgeCodec } from "platejs/markdown";
+import { BaseReferencePlugin } from "platejs/reference";
+import { memoryStorageAdapter } from "platejs/sync/local";
+import {
+  createPlateDocProjection,
+  createWorkspace,
+  memoryFileSystemAdapter,
+  openWorkspaceFilesystemBridge,
+} from "platejs/workspace";
+
+const plugins = [BaseHeadingPlugin, BaseReferencePlugin] as const;
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({
+      id: docId,
+      initialValue: initialValue ?? {
+        children: [{ children: [{ text: "" }], type: "paragraph" }],
+      },
+      plugins,
+    }),
+  projection: createPlateDocProjection(),
+});
+
+const fs = memoryFileSystemAdapter({
+  "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
+});
+
+const opened = await openWorkspaceFilesystemBridge({
+  codec: createMarkdownBridgeCodec({ plugins }),
+  fs,
+  storage: memoryStorageAdapter(),
+  workspace,
+});
+
+if (opened.ok) {
+  const report = await opened.bridge.reconcileAll();
+  const docId = report.files[0]?.docId;
+
+  if (docId) {
+    await opened.bridge.flushDoc(docId);
+  }
+  await opened.bridge.destroy();
+}
+```
+
+核心桥接契约：
+
+- **运行时无关的文件系统适配与路径校验：** 为 Node、Electron、Tauri 或浏览器文件系统实现 `FileSystemAdapter`（必需 `readFile`、`writeFile`、`rename`、`deleteFile`、`stat`、`listFiles`，可选原子 CAS 方法 `createFileExclusive`、`writeFileIfMatch`、`deleteFileIfMatch`），或在测试中使用 `memoryFileSystemAdapter`。`normalizeVaultPath` 与 `isValidVaultPath` 校验 NFC 规范化的相对 POSIX `VaultPath`，拒绝 `..`、首尾斜杠、反斜杠、Windows 盘符前缀、控制字符以及超过 1024 UTF-8 字节的路径。
+- **冷导入与四阶段递归 ID 重绑定：** `reconcileFile` 与 `reconcileAll` 通过 `workspace.importCold` 冷导入磁盘文件，不会水合 `'idle'` 编辑器；`workspace.readDocument(id)` 可在 `'ready'` 或 `'idle'` 状态下读取最新快照。外部磁盘改动经过四阶段 `rebindDocumentIds`（显式 Obsidian `^block-id`、语义哈希 LCS、有界间隙 Dice 相似度 `>= 0.35` 以及保持 `listId` 连续性的递归子节点重绑定）。当相同重复块数量减少时，`ambiguousBaseIds` 会升级为冲突而不是猜测归属。
+- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 `LocalOplog`。写回磁盘时，`createMarkdownBridgeCodec` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
+- **崩溃安全 WAL、回声抑制与防误删保护：** 修改磁盘或 CRDT 前，桥接器先在 `storage` 中持久化预写意图（WAL），中断后可安全恢复且不会生成重复文档。自写入触发的重复读取会以 `echoDropped: true` 丢弃（`verifyDigestOnEcho` 默认为 `true`）。默认策略防止外部同步异常造成破坏：`conflictPolicy: 'conflict-file'`（`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`，`conflictWinner: 'crdt'`）、`deletePolicy: 'keep-crdt'`（`'delete' | 'keep-crdt'`，防止 iCloud 占位或卸载卷清空远端节点）、`massAbsenceThreshold: 0.5`（当至少 4 个已追踪文件中消失比例达到 50% 时，`reconcileAll` 以 `abortedReason: 'mass-absence'` 中止）、`includeExtensions: ['.md']`、`namespace: 'fs-bridge'`、`pathToDocId`（`md-<sha24>`）与 `docIdToPath`（`<docId>.md`）。
+
+## 单权威目录锁
+
+`openWorkspaceFilesystemBridge` 会自动在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）获取单权威租约，也可以先调用 `acquireFolderAuthorityLock(fs, options)` 再显式传入：
+
+```ts
+import { acquireFolderAuthorityLock } from "platejs/workspace";
+
+const acquired = await acquireFolderAuthorityLock(fs, {
+  leaseMs: 30_000,
+  stealStale: true,
+});
+
+if (acquired.ok) {
+  const renewed = await acquired.lock.renew();
+  const checked = await acquired.lock.verify();
+  await acquired.lock.release();
+}
+```
+
+- **租约令牌隔离：** 每次加锁生成唯一 `leaseToken`（`lease-...`），过期持有者调用 `release()` 不会误删新持有者的锁。并发 `renew()` 会合并为单次单飞（single-flight）CAS 写入，并支持 `{ reclaimUncontested?: boolean }`。
+- **默认拒绝的冲突检测：** 遇到有效租约（`already-locked`）、损坏锁文件（`foreign-lock`）或第三方同步哨兵文件（`foreign-sync-detected`，包括 `.obsidian/plugins/relay/data.json`、`.obsidian/sync.json`、`.obsidian/plugins/peerdraft/data.json`、`.peerdraft.json`、`.com.apple.bird.*`、`*.sync-conflict-*` 与 `*conflicted copy*`）时，`acquireFolderAuthorityLock` 返回 `{ ok: false, conflict }`。未下载的 `.icloud` 占位文件不会触发外部同步冲突。
+
+## CloudSafe Frontmatter 隐私闸门
+
+使用默认拒绝（fail-closed）的 `CloudSafe` frontmatter 隐私闸门，防止标记为本地私有或格式异常的知识库笔记泄露到云端同步传输或 AI 接口。
+
+```ts
+import {
+  assertCloudSafeReceipt,
+  normalizeVaultPath,
+  verifyCloudSafeFile,
+} from "platejs/workspace";
+
+const path = normalizeVaultPath("notes/private.md");
+
+if (path) {
+  const checked = await verifyCloudSafeFile(fs, path, {
+    liveDocument: await workspace.readDocument(docId) ?? undefined,
+  });
+
+  if (checked.ok) {
+    assertCloudSafeReceipt(checked.receipt);
+    await uploadToCloud(checked.receipt.payload);
+  }
+}
+```
+
+- **默认策略（`DEFAULT_CLOUD_SAFE_POLICY`）：**
+  - `denyWhenTrueKeys`：`['local_only', 'localonly', 'no_cloud', 'nocloud', 'private']`（值为真或非显式 `false` / `null` 时拒绝）。
+  - `denyWhenFalseKeys`：`['ai', 'ai_allowed', 'aiallowed', 'cloud', 'cloud_safe', 'cloudsafe']`（值为假或非显式 `true` 时拒绝）。
+  - `denyWhenValueIn`：`sync` 为 `['disabled', 'local', 'none', 'off']`，或 `visibility` 为 `['confidential', 'internal', 'local', 'private', 'restricted', 'secret']`。
+  - `optInKeys`：`['cloud_safe', 'cloudsafe', 'public']`，默认 `requireExplicitOptIn: false`。
+- **严格默认拒绝解析器（`parseStrictFrontmatter`）：** 区分 `'absent'`、`'valid'` 与 `'malformed'`。遇到非法 UTF-8、`%YAML` 或 `%TAG` 指令、`...` YAML 结束标记、未闭合的类配置围栏、重复键、锚点或别名（`&a`、`*a`）、合并键（`<<:`）、流式映射、嵌套块或原型污染键（`__proto__`、`constructor`、`prototype`）时一律返回 `'malformed'` 并拒绝外发。
+- **不可伪造凭证：** `CloudSafeReceipt<T>` 由模块私有 `WeakSet` 追踪，对象展开副本（`{ ...receipt }`）或类型强转都无法通过 `isCloudSafeReceipt(value)`，并在 `assertCloudSafeReceipt(value)` 中抛出异常。向 `verifyCloudSafeFile` 传入 `liveDocument` 会同时校验磁盘字节与内存元数据（`inspectDocumentMetaCloudSafe`），任一拒绝即拒绝。
+- **工作区传输层自动拦截：** `blockPrivateOnTransport` 默认为 `true`，任何未通过 `CloudSafe` 检查或 frontmatter 格式异常的文档在 `importCold` 与提交队列中都不会通过 `WorkspaceTransport` 推送到远端。
+
 ## React Hooks（`platejs/workspace/react`）
 
 用 `<WorkspaceProvider workspace={workspace}>` 包裹应用，并使用基于 `useSyncExternalStore` 的 Hook 订阅状态：
@@ -224,7 +340,7 @@ function DocPane({ docId }: { docId: DocId }) {
 
 | 入口 | 导出符号 |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
 
@@ -249,6 +365,7 @@ function DocPane({ docId }: { docId: DocId }) {
 
 ## 相关文档
 
+- [Markdown](/cn/docs/markdown)
 - [实时同步](/cn/docs/sync)
 - [本地同步](/cn/docs/local-sync)
 - [协作](/cn/docs/collaboration)

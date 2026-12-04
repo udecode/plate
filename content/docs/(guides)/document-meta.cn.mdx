@@ -1,0 +1,191 @@
+---
+title: "文档元数据"
+description: "在单个值中持久化主 children、额外 roots 以及类型化的文档元数据字段。"
+---
+
+Plate 将文档持久化为主 `children`、可选的额外 `roots`、可选的 `meta` 以及可选的 `records` 集合。对于主文档之外的可编辑内容请使用 `roots`，对于应当共享编辑器运行时的文档元数据、设置及其他小型模型状态请使用状态字段（state fields）。
+
+对于批注正文、权限和审计事件，请使用外部存储；Plate 可以通过标注（annotations）渲染它们的锚点。
+
+## 值结构
+
+完整的持久化值类型为 `EditorDocumentValue`。
+
+```ts
+type EditorDocumentValue = {
+  children: Descendant[];
+  roots?: Record<string, Descendant[]>;
+  meta?: Record<string, unknown>;
+  records?: Record<string, Record<string, unknown>>;
+};
+```
+
+`children` 是主要的可编辑正文。额外的 `roots` 用于存储页眉、页脚、内容根、同步块、题注以及由同一编辑器持有的其他可编辑区域。
+
+`meta` 存储那些描述符定义了带版本的 `persist` codec 的本地字段。Plate 会在 `editor.read.value()` 中编码这些字段，并在加载 `initialValue` 时校验其 codec 版本。未声明的 `meta` 键会作为普通 JSON 保留，因此不带状态字段的应用数据也应存放在这里。
+
+`records` 按记录集和记录 ID 存储插件持有的记录，并将 `collab: "shared"` 的状态字段存储在 `records["shared-state"]` 下。
+
+加载路径会拒绝任何其他顶层字段（例如 `{ children, title }`）；请将其存储为 `{ children, meta: { title } }`。加载路径同时也会拒绝名为 `__proto__` 的 `meta` 键。
+
+## 保存文档
+
+通过 `editor.read.value()` 读取完整的文档值。
+
+```tsx
+const documentValue = editor.read.value();
+
+await saveDocument(JSON.stringify(documentValue));
+```
+
+`EditorRoot` 会将完整的 `EditorDocumentValue` 传给 `onValueChange`，包括命名根和持久化元数据的变更。当消费方还需要提交标签、选区变更或已变更字段信息时，请使用 `onCommit`。
+
+```tsx
+<EditorRoot
+  editor={editor}
+  onCommit={({ commit, editor }) => {
+    if (!commit.changed.has("document") && commit.dirtyStateKeys.length === 0) {
+      return;
+    }
+
+    localStorage.setItem(
+      "editor.document",
+      JSON.stringify(editor.read.value())
+    );
+  }}
+>
+  <EditorContent />
+</EditorRoot>
+```
+
+## 加载文档
+
+在创建编辑器时，将保存的文档值作为 `initialValue` 传回。
+
+```tsx
+const saved = localStorage.getItem("editor.document");
+const initialValue = saved
+  ? JSON.parse(saved)
+  : {
+      children: [{ type: "paragraph", children: [{ text: "Body" }] }],
+    };
+
+const editor = useCreateEditor({
+  plugins: [definePlugin("documentState", { stateFields: [documentTitle] })],
+  initialValue,
+});
+```
+
+`initialValue` 只在初始化时填充编辑器一次。之后若要替换文档内容，请使用 `editor.update`，不要通过修改 `initialValue` props 来替换。
+
+声明的 schema 会在发布前校验并快照 `initialValue`。未知的元素类型、根、属性、无效属性值以及非法的内容关系都会按 fail-closed 原则拒绝。关于显式校验与规范化 API，请参阅 [Schema](/cn/docs/schema)。
+
+## Schema 身份
+
+文档值本身不内嵌其 schema。当文档可能在不同 schema 部署之间流转时，读取已编译的身份信息。
+
+```ts
+const persisted = {
+  document: editor.read.value(),
+  schema: editor.read.schema.identity(),
+};
+```
+
+每个编辑器都会返回一个身份对象。未设置 `id` 和 `version` 的完整 schema 会返回 `{ kind: "derived", fingerprint }`；命名谱系则会返回 `{ kind: "named", id, version, fingerprint }`。请将命名谱系的 `version` 视为应用的迁移边界，并将 `fingerprint` 作为确定性校验，用于确认同一 ID 与版本依然描述相同的已编译语义。
+
+`platejs/history` 会在 `History.toJSON(editor)` 中存储该身份，并在 `History.fromJSON(editor, json)` 解码任何批次前拒绝不匹配的身份。应用的文档存储层则自行负责自身的信封结构与迁移策略。
+
+## 状态字段
+
+对于属于编辑器模型的文档元数据和设置，请使用 `defineStateField`。
+
+```tsx
+import { defineStateField } from "platejs";
+
+const documentTitle = defineStateField({
+  key: "document.title",
+  collab: "shared",
+  history: "push",
+  initial: () => "Untitled",
+  persist: {
+    decode: (value) => {
+      if (typeof value !== "string") throw new Error("Expected a string title.");
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
+});
+```
+
+通过编辑器读写状态字段。
+
+```tsx
+const title = editor.read((state) => state.getField(documentTitle));
+
+editor.update((tx) => {
+  tx.setField(documentTitle, "Q3 Launch Brief");
+});
+```
+
+在 React 中，使用 `useStateFieldValue` 和 `useSetStateField` 驱动 UI 控件。
+
+```tsx
+import { useSetStateField, useStateFieldValue } from "platejs/react";
+
+const title = useStateFieldValue(documentTitle);
+const setTitle = useSetStateField(documentTitle);
+
+return (
+  <input value={title} onChange={(event) => setTitle(event.target.value)} />
+);
+```
+
+setter 接受与其编辑器相同的类型化更新策略。它始终会附带 Plate React 的选区保留标签，因此外部输入框可以控制历史记录而不会从自身抢走焦点。
+
+```tsx
+setTitle("Imported title", {
+  history: "skip",
+  tags: "import",
+});
+```
+
+请将状态字段用于标题、布局设置、拼写检查、页面设置或文档级模式标志。除非应当随文档一起持久化，否则不要在其中存储临时 UI 状态。
+
+## 持久化字段与本地字段
+
+省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `editor.read.value()` 中省略它。
+
+```tsx
+const sidePanel = defineStateField({
+  key: "ui.side-panel",
+  history: "skip",
+  initial: () => "closed",
+});
+```
+
+可将其用于仅视图相关的 UI 状态、临时面板、本地草稿或缓存。
+
+## 协作
+
+共享字段（`collab: "shared"`）将其规范值存储在 `records["shared-state"]` 中，并通过 `platejs/sync` 使用原子寄存器步骤进行同步。并发写入按房间顺序收敛，且撤销操作会保护其写入身份，因此一个协作者的撤销绝不会覆盖另一个协作者更新的值。
+
+```tsx
+editor.update((tx) => {
+  tx.setField(documentTitle, "Remote Q2 Brief");
+});
+
+const commit = editor.read.lastCommit();
+```
+
+每次共享字段变更都会将其键名列入 `commit.dirtyStateKeys`，包括来自 `tx.setField`、`tx.value.replace`、历史撤销/重做以及远程同步更新的写入。从 `getField` 读取到的值与实时编辑器状态隔离，因此修改返回的 `Date`、`Map`、`Set` 或类型化数组绝不会破坏编辑器。
+
+通过 `tx.setField` 设置共享字段，协作者和后加入的用户都会收到它的值。`defineStateField` 会拒绝定义了 `reduce` 的共享字段，因为房间永远不会收到归约后的值。只有本地字段才可以从其他副作用计算其值。请为共享字段使用确定性的 `initial` 值，使新建文档与重新打开的文档在首次写入前保持一致。大型共享值请保存在应用或协作服务中，字段里只存储其 ID。
+
+在单次事务中，如果 `compare` 将最终值视为与基线值相等，Plate 不会发出寄存器步骤并保留基线字节。当远程协作者的写入到达时，Plate 会采纳房间中的规范寄存器字节。
+
+## 批注
+
+批注正文、权限、解决状态和审计事件属于应用或协作服务。仅当产品需要引用随内容一起复制、粘贴、序列化或流转时，才存储轻量级的批注、讨论串或标注 ID。
+
+请使用[标注（Annotations）](/cn/docs/annotations)在编辑器中渲染外部批注锚点。
