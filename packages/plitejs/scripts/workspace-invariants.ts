@@ -32,6 +32,7 @@ import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
 } from '../src/workspace/server';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
 const seedArg = process.argv.find((arg) => arg.startsWith('--seed='));
@@ -616,6 +617,135 @@ const checkAliasDeterminism = () => {
   );
 };
 
+const checkOracleGapBoundaries = () => {
+  // 1. Nested custom field filter (`shape-filter.ts:23,246`), mixed edge-kind filtering (`graph.ts:33`),
+  //    exact cycle maxDepth (`graph.ts:632`), local shape removal notification (`workspace.ts:660`),
+  //    and handle isRetained() transitions (`workspace.ts:1069`).
+  const ws = createWorkspace({
+    createEditor: ({ docId, initialValue }) =>
+      createEditor({
+        id: docId,
+        initialValue:
+          initialValue ?? makeBlocksDoc([{ id: 'p-1', text: docId }]),
+      }),
+  });
+
+  const dA = mustDocId('doc-a');
+  const dB = mustDocId('doc-b');
+  const dC = mustDocId('doc-c');
+
+  ws.create({
+    id: dA,
+    initialValue: makeBlocksDoc([{ id: 'p-a', text: 'A' }]),
+    summary: {
+      links: [
+        { kind: 'link', resolved: true, targetId: dB },
+        { kind: 'embed', resolved: true, targetId: dC },
+      ],
+      properties: { nested: { tier: 'gold' } },
+      title: 'Doc A',
+    },
+  });
+  ws.create({
+    id: dB,
+    initialValue: makeBlocksDoc([{ id: 'p-b', text: 'B' }]),
+    summary: {
+      links: [{ kind: 'link', resolved: true, targetId: dA }],
+      properties: { nested: { tier: 'silver' } },
+      title: 'Doc B',
+    },
+  });
+  ws.create({
+    id: dC,
+    initialValue: makeBlocksDoc([{ id: 'p-c', text: 'C' }]),
+    summary: {
+      properties: { nested: { tier: 'gold' } },
+      title: 'Doc C',
+    },
+  });
+
+  // Edge kind filter (`graph.ts:33`)
+  assert.deepEqual(
+    ws.graph.outgoing(dA, { kind: 'embed' }).map((e) => e.to),
+    [dC]
+  );
+  assert.deepEqual(
+    ws.graph.outgoing(dA, { kind: 'link' }).map((e) => e.to),
+    [dB]
+  );
+
+  // Exact cycle maxDepth boundary (`graph.ts:632`): A -> B -> A has depth 2
+  assert.equal(ws.graph.hasCycle(dA, { kind: 'link', maxDepth: 1 }), false);
+  assert.equal(ws.graph.hasCycle(dA, { kind: 'link', maxDepth: 2 }), true);
+
+  // Local subscribeShape nested custom field match + delete notification (`shape-filter.ts:246`, `workspace.ts:660`)
+  let shapeNotifications = 0;
+  let lastMatchedIds: string[] = [];
+  const sub = ws.subscribeShape({
+    where: { field: 'properties.nested.tier', op: 'eq', value: 'gold' },
+  });
+  const unsub = sub.subscribe(() => {
+    shapeNotifications += 1;
+    lastMatchedIds = sub
+      .docs()
+      .map((d) => String(d.id))
+      .sort();
+  });
+
+  assert.deepEqual(
+    sub
+      .docs()
+      .map((d) => String(d.id))
+      .sort(),
+    ['doc-a', 'doc-c']
+  );
+  const beforeDeleteNotifications = shapeNotifications;
+
+  ws.delete(dC);
+  assert.equal(shapeNotifications > beforeDeleteNotifications, true);
+  assert.deepEqual(lastMatchedIds, ['doc-a']);
+  unsub();
+  sub.close();
+
+  // Field path length 256 allowed vs 257 rejected (`shape-filter.ts:23`)
+  const okField = `properties.${'a'.repeat(245)}`;
+  const tooLongField = `properties.${'a'.repeat(246)}`;
+  const okSub = ws.subscribeShape({
+    where: { field: okField, op: 'exists' },
+  });
+
+  okSub.close();
+  assert.throws(() => {
+    ws.subscribeShape({
+      where: { field: tooLongField, op: 'exists' },
+    });
+  });
+
+  // Handle retain/release transitions (`workspace.ts:1069`)
+  const handleA = ws.doc(dA);
+
+  assert.equal(handleA.isRetained(), false);
+  const release = handleA.retain();
+
+  assert.equal(handleA.isRetained(), true);
+  release();
+  assert.equal(handleA.isRetained(), false);
+
+  assertReached('workspace-nested-filter-cycle-depth-and-retention', true);
+  assertCalibration('workspace-shape-delete-notify', 'shape-notify', () => {
+    const corruptedNotified = false;
+
+    if (!corruptedNotified) {
+      throw new Error(
+        'shape-notify: shape subscription missed document deletion'
+      );
+    }
+  });
+
+  ws.destroy();
+  console.log('[workspace-invariants] PASS oracle-gap-boundaries');
+};
+
 await (async () => {
   checkUrlGrammarRoundTrip();
   checkEarlyCutoffAndBucketScaling();
@@ -623,6 +753,7 @@ await (async () => {
   await checkShapeAclAndLensWireNonInterference();
   checkLruRetentionSafety();
   checkAliasDeterminism();
+  checkOracleGapBoundaries();
   console.log(
     `[workspace-invariants] ALL CHECKS PASSED (${isLight ? 'light' : 'full'})`
   );

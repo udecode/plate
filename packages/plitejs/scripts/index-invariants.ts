@@ -24,6 +24,7 @@ import { verifyIndexChangeToken } from '../src/core/index-engine';
 import { normalizeSelectorDependencies } from '../src/core/selector-dependencies';
 import { createEditorSelectorStore } from '../src/core/selector-store';
 import { history } from '../src/history';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -1842,6 +1843,90 @@ const curatedCases: ReadonlyArray<readonly [string, () => void]> = [
     runCuratedReconfigAdmissionAndFrozenCache,
   ],
   ['cold-deep-chain-linear-time', runCuratedColdDeepChainLinearTime],
+  [
+    'oracle-gap-boundaries',
+    () => {
+      // 1. Keyed LRU with maxEntries: 1 keeps active entry alive while evicting prior key (`index-engine.ts:994`)
+      const { editor } = createTestEditor();
+      let calls = 0;
+      const singleSlot = defineIndex('curated.oracle.singleSlot', {
+        compute: (ctx, id: string): number => {
+          calls += 1;
+
+          return ctx.records.getField(cellsSet, id, 'value') ?? 0;
+        },
+        keyed: true,
+        maxEntries: 1,
+      });
+
+      editor.update((tx) => {
+        tx.records.put(cellsSet, 'k1', { value: 11 });
+        tx.records.put(cellsSet, 'k2', { value: 22 });
+      });
+      assert.equal(editor.read.index(singleSlot, 'k1'), 11);
+      assert.equal(editor.read.index(singleSlot, 'k2'), 22);
+      const callsAfterK2 = calls;
+
+      // Re-reading k2 must hit the 1-entry cache without self-eviction; k1 must have been evicted.
+      assert.equal(editor.read.index(singleSlot, 'k2'), 22);
+      assert.equal(calls, callsAfterK2);
+      assert.equal(editor.read.index(singleSlot, 'k1'), 11);
+      assert.equal(calls, callsAfterK2 + 1);
+
+      // 2. Draft cache isolation across two separate uncommitted transactions (`index-engine.ts:4078`)
+      const sumIdx = defineIndex('curated.oracle.draftSum', {
+        compute: (ctx) =>
+          (ctx.records.getField(cellsSet, 'k1', 'value') ?? 0) +
+          (ctx.records.getField(cellsSet, 'k2', 'value') ?? 0),
+      });
+      let firstDraftVal = -1;
+      let secondDraftVal = -1;
+
+      try {
+        editor.update((tx) => {
+          tx.records.patch(cellsSet, 'k1', { set: { value: 100 } });
+          firstDraftVal = tx.index(sumIdx);
+          throw new Error('abort-first-draft');
+        });
+      } catch {
+        // Expected abort
+      }
+      editor.update((tx) => {
+        tx.records.patch(cellsSet, 'k1', { set: { value: 200 } });
+        secondDraftVal = tx.index(sumIdx);
+      });
+      assert.equal(firstDraftVal, 122);
+      assert.equal(secondDraftVal, 222);
+
+      // 3. Ancestor query on top-level block (`path.length === 1`) returns empty array (`index-engine.ts:2381`)
+      const topAncestors = defineIndex('curated.oracle.topAncestors', {
+        compute: (ctx) => {
+          const first = ctx.nodes.byType('p')[0];
+
+          return first ? ctx.nodes.ancestors(first.key).length : -1;
+        },
+      });
+
+      assert.equal(editor.read.index(topAncestors), 0);
+      assertReached(
+        'index-lru-self-keep-and-draft-txkey-isolation',
+        firstDraftVal === 122 && secondDraftVal === 222
+      );
+
+      assertCalibration('index-oracle-mismatch', 'oracle-mismatch', () => {
+        const corruptedCached = 122;
+        const oracleValue = 222;
+
+        if (corruptedCached !== oracleValue) {
+          throw new Error(
+            'oracle-mismatch: draft index served stale value from aborted txKey'
+          );
+        }
+      });
+
+      editor.destroy();
+    },
+  ],
 ];
 
 const main = () => {

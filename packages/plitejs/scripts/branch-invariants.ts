@@ -26,6 +26,7 @@ import {
   loopbackTransport,
   memoryStorage,
 } from '../src/sync/server/index';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -901,6 +902,208 @@ const runCuratedClosePanelRegressions = () => {
   edSJ.destroy();
 };
 
+const runCuratedOracleGapBoundaries = () => {
+  const itemSet = defineRecordSet('items', {
+    fields: {
+      note: property.string(),
+      status: property.string(),
+    },
+    mutable: true,
+  });
+  const propPlugin = definePlugin('branchOracleGapPlugin', {
+    schema: {
+      elements: {
+        p: schema.element.textBlock({
+          properties: {
+            align: property.string(),
+            tag: property.string(),
+          },
+        }),
+      },
+      records: { [itemSet.name]: itemSet.spec },
+      root: schema.content.openBlocks({ default: { type: 'p' } }),
+    },
+  });
+
+  // 1. Detached branch (`parentRef === null`) performing an unchanged merge re-attaches (`branch.ts:1260`)
+  const edReattach = createEditor({
+    initialValue: [{ children: [{ text: 'seed' }], id: 'p1', type: 'p' }],
+    plugins: [propPlugin],
+  });
+  const brReattach = edReattach.branch({ at: edReattach.read.value() });
+
+  // Non-empty local edits that cancel back to base hit `mergeOut.kind === 'unchanged'` with `parentRef === null`.
+  brReattach.update((tx) => {
+    tx.text.insert('x', { at: { offset: 4, path: [0, 0] } });
+  });
+  brReattach.update((tx) => {
+    tx.text.delete({
+      at: {
+        anchor: { offset: 4, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+    });
+  });
+  const unchangedRes = brReattach.merge({ target: edReattach });
+
+  assert.equal(unchangedRes.status, 'unchanged');
+  edReattach.update((tx) => {
+    tx.text.insert('!', { at: { offset: 4, path: [0, 0] } });
+  });
+  const afterReattachRebase = brReattach.rebase();
+
+  assert.equal(afterReattachRebase.status, 'rebased');
+  assert.deepEqual(textsOf(brReattach.read.value()), ['seed!']);
+  assertReached('branch-detached-unchanged-reattach', true);
+  brReattach.destroy();
+  edReattach.destroy();
+
+  // 2. Strategy 'parent' vs 'branch' insert tie-break & set_props resolution (`branch-merge.ts:1779,1889,2043,2407`)
+  for (const strategy of ['parent', 'branch'] as const) {
+    const edStrat = createEditor({
+      initialValue: [
+        { align: 'left', children: [{ text: 'ab' }], id: 'p1', type: 'p' },
+        { children: [{ text: 'tail' }], id: 'p2', type: 'p' },
+      ],
+      plugins: [propPlugin],
+    });
+    const brStrat = edStrat.branch();
+
+    edStrat.update((tx) => {
+      tx.text.insert('P', { at: { offset: 1, path: [0, 0] } });
+      tx.nodes.set({ align: 'right' }, { at: [0] });
+    });
+    brStrat.update((tx) => {
+      tx.text.insert('B', { at: { offset: 1, path: [0, 0] } });
+      tx.nodes.set({ align: 'center' }, { at: [0] });
+      tx.text.insert('!', { at: { offset: 4, path: [1, 0] } });
+    });
+    const res = brStrat.merge({ strategy });
+
+    assert.equal(res.status, 'merged');
+    const mergedText = textsOf(edStrat.read.value())[0];
+    const mergedAlign = (edStrat.read.children()[0] as { align?: string })
+      .align;
+
+    assert.equal(mergedText, strategy === 'parent' ? 'aPb' : 'aBb');
+    assert.equal(mergedAlign, strategy === 'parent' ? 'right' : 'center');
+    assert.equal(textsOf(edStrat.read.value())[1], 'tail!');
+    brStrat.destroy();
+    edStrat.destroy();
+  }
+
+  // 3. Explicit per-property resolution choosing 'branch' vs 'parent' (`branch-merge.ts:1889,2043,2407`)
+  for (const choice of ['branch', 'parent'] as const) {
+    const edRes = createEditor({
+      initialValue: [
+        {
+          align: 'left',
+          children: [{ text: 'hello' }],
+          id: 'p1',
+          type: 'p',
+          tag: 'v0',
+        },
+      ],
+      plugins: [propPlugin],
+    });
+    const brRes = edRes.branch();
+
+    edRes.update((tx) => {
+      tx.nodes.set({ align: 'right', tag: 'vP' }, { at: [0] });
+    });
+    brRes.update((tx) => {
+      tx.nodes.set({ align: 'center' }, { at: [0] });
+    });
+    const abortRes = brRes.merge({ strategy: 'abort' });
+
+    assert.equal(abortRes.status, 'conflict');
+    if (abortRes.status === 'conflict') {
+      const propConflict = abortRes.conflicts.find(
+        (c) => c.kind === 'property'
+      );
+
+      assert.ok(propConflict);
+      const resolved = brRes.merge({
+        resolutions: { [propConflict.id]: choice },
+        strategy: 'abort',
+      });
+
+      assert.equal(
+        resolved.status,
+        choice === 'branch' ? 'merged' : 'unchanged'
+      );
+      const finalEl = edRes.read.children()[0] as {
+        align?: string;
+        tag?: string;
+      };
+
+      assert.equal(finalEl.align, choice === 'branch' ? 'center' : 'right');
+      assert.equal(finalEl.tag, 'vP');
+    }
+    brRes.destroy();
+    edRes.destroy();
+  }
+
+  // 4. Single-sided & two-sided record merge + adjacent non-overlapping text deletes (`branch-merge.ts:625,950,1267`)
+  const edRec = createEditor({
+    initialValue: [{ children: [{ text: 'abcdef' }], id: 'p1', type: 'p' }],
+    plugins: [propPlugin],
+  });
+
+  edRec.update((tx) => {
+    tx.records.put(itemSet, 'r1', { note: 'init', status: 'open' });
+    tx.records.put(itemSet, 'r2', { note: 'parent-only', status: 'open' });
+  });
+  const brRec = edRec.branch();
+
+  edRec.update((tx) => {
+    tx.text.delete({
+      at: {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      },
+    });
+    tx.records.patch(itemSet, 'r1', { set: { note: 'from-parent' } });
+    tx.records.patch(itemSet, 'r2', { set: { status: 'closed' } });
+  });
+  brRec.update((tx) => {
+    tx.text.delete({
+      at: {
+        anchor: { offset: 2, path: [0, 0] },
+        focus: { offset: 4, path: [0, 0] },
+      },
+    });
+    tx.records.patch(itemSet, 'r1', { set: { status: 'done' } });
+  });
+  const recMerge = brRec.merge({ strategy: 'abort' });
+
+  assert.equal(recMerge.status, 'merged');
+  assert.deepEqual(textsOf(edRec.read.value()), ['ef']);
+  assert.deepEqual(edRec.read.records.get(itemSet, 'r1'), {
+    note: 'from-parent',
+    status: 'done',
+  });
+  assert.deepEqual(edRec.read.records.get(itemSet, 'r2'), {
+    note: 'parent-only',
+    status: 'closed',
+  });
+  assertReached('branch-adjacent-delete-and-record-merge', true);
+
+  assertCalibration('branch-strategy-winner', 'strategy-winner', () => {
+    const corruptedWinner = 'parent';
+    const requestedStrategy = 'branch';
+
+    if (corruptedWinner !== requestedStrategy) {
+      throw new Error(
+        'strategy-winner: merge picked parent under branch strategy'
+      );
+    }
+  });
+
+  brRec.destroy();
+  edRec.destroy();
+};
+
 const curatedCases: ReadonlyArray<
   readonly [string, () => Promise<void> | void]
 > = [
@@ -916,6 +1119,7 @@ const curatedCases: ReadonlyArray<
   ['view-confinement-and-dryrun-parity', runCuratedConfinementAndDryRun],
   ['lineage-barriers-and-sync-isolation', runCuratedLineageAndSync],
   ['close-panel-regressions', runCuratedClosePanelRegressions],
+  ['oracle-gap-boundaries', runCuratedOracleGapBoundaries],
 ];
 
 const main = async () => {

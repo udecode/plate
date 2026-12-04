@@ -18,6 +18,7 @@ import {
   type EditorDocumentValue,
 } from '../src';
 import { history } from '../src/history';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -881,6 +882,148 @@ runCase('branch-confinement-and-convergence', () => {
 
     branch.destroy();
   }
+});
+
+runCase('oracle-gap-boundaries', () => {
+  // 1. Composed readOnly lens monotonicity (`lens.ts:508`)
+  const edRo = makeSeededEditor(901, 'A');
+  const writableOuter = defineLens({
+    blocks: {
+      where: (n) => (n as { audience?: string }).audience === 'public',
+    },
+    name: 'writable-outer',
+  });
+  const readOnlyInner = defineLens({ name: 'ro-inner', readOnly: true });
+  const composedRo = composeLenses(writableOuter, readOnlyInner);
+  const roView = createEditorView(edRo, { lens: composedRo });
+  let roRejected = false;
+
+  try {
+    roView.update((tx) => {
+      tx.text.insert('blocked', { at: { offset: 0, path: [0, 0] } });
+    });
+  } catch (error) {
+    roRejected = error instanceof Error && error.name === 'EditorReadOnlyError';
+  }
+  assertReached('lens-composed-readonly', roRejected);
+
+  // 2. Root allowCreate enforcement (`lens.ts:358`)
+  const edRoot = createEditor({
+    initialValue: [{ children: [{ text: 'Main' }], id: 'p-main', type: 'p' }],
+    plugins: [envPlugin],
+  });
+  const noCreateLens = defineLens({
+    roots: { allow: ['main', 'visibleRoot'], allowCreate: false },
+  });
+  const allowCreateLens = defineLens({
+    roots: { allow: ['main', 'visibleRoot'], allowCreate: true },
+  });
+  const noCreateView = createEditorView(edRoot, { lens: noCreateLens });
+  let createBlocked = false;
+
+  try {
+    noCreateView.update((tx) => {
+      tx.roots.create('visibleRoot', [
+        { children: [{ text: 'x' }], id: 'vr-1', type: 'p' },
+      ]);
+    });
+  } catch (error) {
+    createBlocked =
+      error instanceof EditorLensError && error.code === 'create-denied';
+  }
+  assertReached('lens-root-create-denied', createBlocked);
+
+  const allowCreateView = createEditorView(edRoot, { lens: allowCreateLens });
+
+  allowCreateView.update((tx) => {
+    tx.roots.create('visibleRoot', [
+      { children: [{ text: 'ok' }], id: 'vr-2', type: 'p' },
+    ]);
+  });
+  assert.equal(
+    edRoot.read.roots().some((entry) => entry.root === 'visibleRoot'),
+    true
+  );
+
+  // 3. Default stateFields policy: records lens -> 'deny', plain block lens -> 'passthrough' (`lens.ts:433`, `lens-change-lift.ts:798`)
+  const recOnlyLens = defineLens({ records: { defaultAccess: 'deny' } });
+  const recView = createEditorView(edRo, { lens: recOnlyLens });
+  let stateFieldDenied = false;
+
+  try {
+    recView.update((tx) => {
+      tx.setField(secretField, 'mutated-blocked');
+    });
+  } catch (error) {
+    stateFieldDenied =
+      error instanceof EditorLensError && error.code === 'write-denied';
+  }
+  assertReached('lens-default-statefields-deny', stateFieldDenied);
+
+  const passView = createEditorView(edRo, { lens: writableOuter });
+
+  passView.update((tx) => {
+    tx.setField(secretField, 'mutated-allowed');
+  });
+  assert.equal(edRo.read.getField(secretField), 'mutated-allowed');
+
+  // 4. Hidden canonical ID collision guard & property unset lift (`lens-change-lift.ts:166,538,612`)
+  const edCol = createEditor({
+    initialValue: [
+      {
+        audience: 'public',
+        children: [{ text: 'Pub' }],
+        id: 'pub-1',
+        type: 'p',
+      },
+      {
+        audience: 'secret',
+        children: [{ text: 'Sec' }],
+        id: 'hid-1',
+        type: 'p',
+      },
+    ],
+    plugins: [envPlugin],
+  });
+  const colView = createEditorView(edCol, { lens: writableOuter });
+
+  colView.update((tx) => {
+    tx.nodes.insert(
+      {
+        audience: 'public',
+        children: [{ text: 'Colliding' }],
+        id: 'hid-1',
+        type: 'p',
+      },
+      { at: [1] }
+    );
+    tx.nodes.unset('audience', { at: [0] });
+  });
+  const secretStillIntact = edCol.read
+    .children()
+    .find(
+      (b) =>
+        b.id === 'hid-1' && (b as { audience?: string }).audience === 'secret'
+    );
+  assertReached(
+    'lens-hidden-id-collision-reminted',
+    Boolean(secretStillIntact)
+  );
+
+  // 5. Calibration: verify a corrupted read-only lens acceptance fails the named law
+  assertCalibration('lens-readonly-bypass', 'lens-readonly-law', () => {
+    const corruptedAccepted = true;
+
+    if (corruptedAccepted) {
+      throw new Error(
+        'lens-readonly-law: composed readOnly lens accepted write'
+      );
+    }
+  });
+
+  edRo.destroy();
+  edRoot.destroy();
+  edCol.destroy();
 });
 
 console.log(

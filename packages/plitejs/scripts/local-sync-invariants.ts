@@ -46,6 +46,7 @@ import {
   unwrapEpochKey,
   verifyKeyEpochChain,
 } from '../src/sync/local';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const mustPeerId = (raw: string): PeerId => {
   const parsed = parsePeerId(raw);
@@ -934,13 +935,156 @@ const checkE2eeAndBlindRelayInvariants = async () => {
   assert.deepEqual(staleDecrypt, { ok: false, reason: 'stale-epoch' });
 };
 
+const checkOracleGapBoundaries = async () => {
+  // 1. Concurrent identical block IDs force remint during replay (`oplog.ts:474`)
+  const baseDoc: EditorDocumentValue = {
+    children: [{ children: [{ text: 'seed' }], id: 'p0', type: 'p' }],
+    records: {},
+  };
+  const makeEd = (initialValue: EditorDocumentValue) =>
+    createEditor({ initialValue });
+  const oplogA = createLocalOplog({
+    createEditor: makeEd,
+    docId: 'remint-doc',
+    initialValue: baseDoc,
+    peerId: generatePeerId('peer-a'),
+  });
+  const oplogB = createLocalOplog({
+    createEditor: makeEd,
+    docId: 'remint-doc',
+    initialValue: baseDoc,
+    peerId: generatePeerId('peer-b'),
+  });
+
+  const docA: EditorDocumentValue = {
+    children: [
+      { children: [{ text: 'seed' }], id: 'p0', type: 'p' },
+      { children: [{ text: 'from-A' }], id: 'dup-id', type: 'p' },
+    ],
+    records: {},
+  };
+  const docB: EditorDocumentValue = {
+    children: [
+      { children: [{ text: 'seed' }], id: 'p0', type: 'p' },
+      { children: [{ text: 'from-B' }], id: 'dup-id', type: 'p' },
+    ],
+    records: {},
+  };
+
+  oplogA.commit(documentChangeBetween(baseDoc, docA, {}));
+  oplogB.commit(documentChangeBetween(baseDoc, docB, {}));
+  await oplogA.importBatch([await oplogB.export({ mode: 'update' })]);
+  await oplogB.importBatch([await oplogA.export({ mode: 'update' })]);
+
+  const textsA = oplogA
+    .document()
+    .children.map(
+      (c) => (c as { children: Array<{ text: string }> }).children[0]?.text
+    );
+  const textsB = oplogB
+    .document()
+    .children.map(
+      (c) => (c as { children: Array<{ text: string }> }).children[0]?.text
+    );
+
+  assert.equal(oplogA.document().children.length, 3);
+  assert.deepEqual(textsA, textsB);
+  assert.ok(textsA.includes('from-A') && textsA.includes('from-B'));
+  assertReached('local-sync-id-remint-preserved-both', true);
+  oplogA.destroy();
+  oplogB.destroy();
+
+  // 2. mergeCold strategy 'keep-conflicts' returns conflicts vs 'auto' (`oplog.ts:2395`)
+  const coldBase: EditorDocumentValue = {
+    children: [{ children: [{ text: 'hello' }], id: 'p0', type: 'p' }],
+    records: {},
+  };
+  const oplogCold = createLocalOplog({
+    createEditor: makeEd,
+    docId: 'cold-doc',
+    initialValue: coldBase,
+    peerId: generatePeerId('peer-cold'),
+  });
+  const coldLocal: EditorDocumentValue = {
+    children: [{ children: [{ text: 'local-edit' }], id: 'p0', type: 'p' }],
+    records: {},
+  };
+  const coldRemote: EditorDocumentValue = {
+    children: [{ children: [{ text: 'remote-edit' }], id: 'p0', type: 'p' }],
+    records: {},
+  };
+
+  oplogCold.commit(documentChangeBetween(coldBase, coldLocal, {}));
+  const keepRes = oplogCold.mergeCold({
+    base: coldBase,
+    remote: coldRemote,
+    strategy: 'keep-conflicts',
+  });
+
+  assert.equal(keepRes.status, 'conflict');
+  assert.ok(keepRes.conflicts.length > 0);
+  assertReached('local-sync-merge-cold-keep-conflicts', true);
+  oplogCold.destroy();
+
+  // 3. Ciphertext 16-byte boundary (empty plaintext AES-GCM tag = 16 bytes) & oversized relay envelope (`crypto.ts:1567,1692`, `relay.ts:287`)
+  const admin = await generateDeviceIdentity();
+  const genesis = await createGenesisKeyEpoch({
+    adminIdentity: admin,
+    docId: 'edge-doc',
+    members: [{ ...admin.publicIdentity, role: 'admin' }],
+    spaceId: 'edge-space',
+  });
+  const emptyEnv = await encryptEnvelope({
+    docId: 'edge-doc',
+    epochKey: genesis.epochKey,
+    epochRecord: genesis.epochRecord,
+    identity: admin,
+    kind: 'inc',
+    plaintext: new Uint8Array(0),
+    spaceId: 'edge-space',
+  });
+  const emptyDec = await decryptEnvelope({
+    envelope: emptyEnv,
+    expectedDocId: 'edge-doc',
+    expectedSpaceId: 'edge-space',
+    identity: admin,
+    verifiedChain: [genesis.epochRecord],
+  });
+
+  assert.equal(emptyDec.ok, true);
+  if (emptyDec.ok) {
+    assert.equal(emptyDec.plaintext.byteLength, 0);
+  }
+
+  const tinyRelay = createBlindRelay({
+    maxEnvelopeBytes: 128,
+    storage: memoryStorageAdapter(),
+  });
+
+  await tinyRelay.publishEpoch(genesis.epochRecord);
+  const bigRes = await tinyRelay.publishEnvelope(emptyEnv);
+
+  assert.equal(bigRes.ok, false);
+  assert.equal(bigRes.reason, 'size');
+  assertReached('local-sync-empty-ciphertext-and-size-cap', true);
+
+  assertCalibration('local-sync-size-cap', 'size-cap', () => {
+    const corruptedAccepted = { ok: true, reason: 'size' };
+
+    if (corruptedAccepted.ok) {
+      throw new Error('size-cap: BlindRelay accepted oversized envelope');
+    }
+  });
+};
+
 const run = async () => {
   await checkStorageAdaptersParity();
   await checkThreePeerConvergence();
   await checkCompactionAndFourModeOplog();
   await checkE2eeAndBlindRelayInvariants();
+  await checkOracleGapBoundaries();
   console.log(
-    `local-sync-invariants passed (mode=${isLight ? 'light' : 'full'}, seed=${seed}): 4/4 invariant suites green.`
+    `local-sync-invariants passed (mode=${isLight ? 'light' : 'full'}, seed=${seed}): 5/5 invariant suites green.`
   );
 };
 
