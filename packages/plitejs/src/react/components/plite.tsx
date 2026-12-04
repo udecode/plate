@@ -175,7 +175,9 @@ export type EditorRootProps<
     /** Document and initial view policy for this mounted lifetime. */
     editor: E;
     children: React.ReactNode;
-    decorations?: ReadonlyArray<DecorationSource<NoInfer<E>>> | null;
+    decorations?: ReadonlyArray<
+      DecorationSource<NoInfer<E>, React.ReactNode>
+    > | null;
     onCommit?: (context: CommitContext<NoInfer<E>>) => void;
     onSelectionChange?: (context: SelectionChangeContext<NoInfer<E>>) => void;
     onValueChange?: (context: ValueChangeContext<NoInfer<E>>) => void;
@@ -186,7 +188,7 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   authoredSource?: AnyEditor;
   authorId?: string;
   children: React.ReactNode;
-  decorations?: ReadonlyArray<DecorationSource<E>> | null;
+  decorations?: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null;
   lens?: EditorLens;
   lifetime?: object;
   lockLink?: ViewLockScope;
@@ -512,7 +514,10 @@ export const EditorRuntimeView = <
       hasViewSelection
         ? [
             ...(decorations ?? []),
-            viewSelectionDecoration as unknown as DecorationSource<E>,
+            viewSelectionDecoration as unknown as DecorationSource<
+              E,
+              React.ReactNode
+            >,
           ]
         : (decorations ?? []),
     [decorations, hasViewSelection, viewSelectionDecoration]
@@ -542,7 +547,9 @@ export const EditorRuntimeView = <
         <DecorationRegistrationContext value={registerDecorationSource}>
           <DecorationSourcesContext
             value={
-              decorations as ReadonlyArray<DecorationSource<unknown>> | null
+              decorations as ReadonlyArray<
+                DecorationSource<unknown, React.ReactNode>
+              > | null
             }
           >
             <EditorContext value={reactEditor as unknown as EditorContextValue}>
@@ -823,7 +830,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
 
 const usePliteDecorationManager = <E,>(
   editor: E,
-  sources: ReadonlyArray<DecorationSource<E>> | null
+  sources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null
 ) => {
   const manager = useMemo(
     () => createPliteDecorationManager(editor, sources ?? []),

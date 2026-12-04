@@ -12,6 +12,8 @@ import {
   type Value,
   ElementApi,
   NodeApi,
+  PathApi,
+  PointApi,
   RangeApi,
   TextApi,
   MAIN_ROOT_KEY,
@@ -30,9 +32,14 @@ import { getStaticReuseKeyReader } from '../../internal/plugin/staticReuseKey.in
 import type { BasePluginInput, Editor, RenderElementSlots } from '../../lib';
 import type { RenderElementProps } from '../../lib/types/RenderElementProps';
 import type {
-  Decoration,
+  BlockReplaceDecoration,
+  BlockWidgetDecoration,
   DecorationAttributes,
-  DecorationSource,
+  DecorationBlockTag,
+  InlineWidgetDecoration,
+  MarkDecoration,
+  ReactDecoration,
+  ReactDecorationSource,
 } from '../internal/plite-react';
 import {
   getStaticDocumentView,
@@ -50,9 +57,150 @@ import {
   pipeRenderTextStatic,
 } from '../pluginRenderMarkStatic.internal';
 
-const EMPTY_DECORATIONS: readonly Decoration[] = [];
+type StaticDecoration = ReactDecoration;
+type StaticDecorationSource = ReactDecorationSource;
+
+const EMPTY_DECORATIONS: readonly StaticDecoration[] = [];
 const EMPTY_PATH: Path = [];
 const EMPTY_ROOT_STACK: readonly string[] = [];
+const VALID_STATIC_BLOCK_TAGS: ReadonlySet<DecorationBlockTag> = new Set([
+  'div',
+  'li',
+  'span',
+  'tr',
+]);
+const RESERVED_STATIC_DECORATION_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'contenteditable',
+  'data-editor-decoration-anchor',
+  'data-editor-decoration-block',
+  'data-editor-decoration-key',
+  'data-editor-decoration-offset',
+  'data-editor-decoration-replace',
+  'data-editor-decoration-side',
+  'data-editor-decoration-widget',
+  'data-editor-leaf',
+  'data-editor-leaf-end',
+  'data-editor-leaf-start',
+  'data-editor-length',
+  'data-editor-node',
+  'data-editor-node-key',
+  'data-editor-path',
+  'data-editor-replace-end',
+  'data-editor-replace-start',
+  'data-editor-root-chrome-ignore',
+  'data-editor-string',
+  'data-editor-text-flow',
+  'data-editor-zero-width',
+]);
+
+const sanitizeStaticDecorationAttributes = (
+  attributes: DecorationAttributes | undefined
+): DecorationAttributes | undefined => {
+  if (!attributes) return undefined;
+
+  let filtered: Record<string, unknown> | undefined;
+
+  for (const name of Object.keys(attributes)) {
+    if (RESERVED_STATIC_DECORATION_ATTRIBUTES.has(name.toLowerCase())) {
+      filtered ??= {};
+      continue;
+    }
+    if (filtered) {
+      filtered[name] = (attributes as Record<string, unknown>)[name];
+    }
+  }
+  if (!filtered) return attributes;
+  for (const name of Object.keys(attributes)) {
+    if (!RESERVED_STATIC_DECORATION_ATTRIBUTES.has(name.toLowerCase())) {
+      filtered[name] = (attributes as Record<string, unknown>)[name];
+    }
+  }
+
+  return filtered as DecorationAttributes;
+};
+
+function StaticDecorationRenderer({
+  render,
+}: {
+  render: () => React.ReactNode;
+}) {
+  return <>{render()}</>;
+}
+
+const compareStaticBlockWidgets = (
+  left: { order: number; widget: BlockWidgetDecoration<React.ReactNode> },
+  right: { order: number; widget: BlockWidgetDecoration<React.ReactNode> }
+) =>
+  (left.widget.side ?? 1) - (right.widget.side ?? 1) ||
+  left.order - right.order ||
+  left.widget.key.localeCompare(right.widget.key);
+
+const countStaticTextNodes = (nodes: readonly Descendant[]): number => {
+  let count = 0;
+
+  for (const node of nodes) {
+    if (TextApi.isText(node)) {
+      count += 1;
+    } else if (ElementApi.isElement(node)) {
+      count += countStaticTextNodes(node.children);
+    }
+  }
+
+  return count;
+};
+
+const arbitrateStaticInlineReplaces = (
+  lists: ReadonlyArray<readonly StaticDecoration[]>
+): Set<StaticDecoration> | null => {
+  const candidates: Array<{
+    decoration: Extract<StaticDecoration, { kind: 'replace' }>;
+    end: ReturnType<typeof RangeApi.edges>[1];
+    order: number;
+    start: ReturnType<typeof RangeApi.edges>[0];
+  }> = [];
+  let order = 0;
+
+  for (const list of lists) {
+    for (const decoration of list) {
+      if (decoration.kind !== 'replace' || decoration.block) continue;
+      const [start, end] = RangeApi.edges(decoration.range);
+
+      if (PointApi.compare(end, start) <= 0) continue;
+      candidates.push({ decoration, end, order, start });
+      order += 1;
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((left, right) => {
+    const startDiff = PointApi.compare(left.start, right.start);
+
+    if (startDiff !== 0) return startDiff;
+    const endDiff = PointApi.compare(right.end, left.end);
+
+    if (endDiff !== 0) return endDiff;
+    if (left.order !== right.order) return left.order - right.order;
+
+    return left.decoration.key.localeCompare(right.decoration.key);
+  });
+
+  const accepted = new Set<StaticDecoration>();
+  let maxAcceptedEnd: ReturnType<typeof RangeApi.edges>[1] | null = null;
+
+  for (const candidate of candidates) {
+    if (
+      maxAcceptedEnd !== null &&
+      PointApi.compare(candidate.start, maxAcceptedEnd) < 0
+    ) {
+      continue;
+    }
+    accepted.add(candidate.decoration);
+    maxAcceptedEnd = candidate.end;
+  }
+
+  return accepted;
+};
 
 type StaticDecorationSlice = Readonly<{
   attributes: DecorationAttributes;
@@ -61,22 +209,97 @@ type StaticDecorationSlice = Readonly<{
   start: number;
 }>;
 
+type StaticInlineReplaceSlice = Readonly<{
+  attributes?: DecorationAttributes;
+  end: number;
+  isContinuation: boolean;
+  key: string;
+  render?: () => React.ReactNode;
+  start: number;
+}>;
+
+const areStaticAttributesEqual = (
+  left: DecorationAttributes | undefined,
+  right: DecorationAttributes | undefined
+) => left === right || JSON.stringify(left) === JSON.stringify(right);
+
 const areStaticDecorationsEqual = (
-  left: readonly Decoration[],
-  right: readonly Decoration[]
+  left: readonly StaticDecoration[],
+  right: readonly StaticDecoration[]
 ) =>
   left === right ||
   (left.length === right.length &&
     left.every((decoration, index) => {
       const other = right[index];
 
-      return (
-        decoration.key === other?.key &&
-        RangeApi.equals(decoration.range, other.range) &&
-        (decoration.attributes === other.attributes ||
-          JSON.stringify(decoration.attributes) ===
-            JSON.stringify(other.attributes))
-      );
+      if (!other || decoration.key !== other.key) return false;
+      const leftKind = decoration.kind ?? 'mark';
+      const rightKind = other.kind ?? 'mark';
+
+      if (leftKind !== rightKind) return false;
+
+      if (leftKind === 'mark') {
+        const l = decoration as MarkDecoration;
+        const r = other as MarkDecoration;
+
+        return (
+          RangeApi.equals(l.range, r.range) &&
+          areStaticAttributesEqual(l.attributes, r.attributes)
+        );
+      }
+
+      if (leftKind === 'widget') {
+        const l = decoration as Extract<StaticDecoration, { kind: 'widget' }>;
+        const r = other as Extract<StaticDecoration, { kind: 'widget' }>;
+
+        if (Boolean(l.block) !== Boolean(r.block)) return false;
+        if ((l.side ?? 1) !== (r.side ?? 1)) return false;
+        if (!areStaticAttributesEqual(l.attributes, r.attributes)) return false;
+        const sameRender =
+          l.value !== undefined || r.value !== undefined
+            ? Object.is(l.value, r.value)
+            : Object.is(l.render, r.render);
+
+        if (!sameRender) return false;
+        if (l.block && r.block) {
+          return (
+            PathApi.equals(l.at, r.at) && (l.as ?? 'div') === (r.as ?? 'div')
+          );
+        }
+        if (!l.block && !r.block) {
+          return PointApi.equals(l.at, r.at);
+        }
+
+        return false;
+      }
+
+      if (leftKind === 'replace') {
+        const l = decoration as Extract<StaticDecoration, { kind: 'replace' }>;
+        const r = other as Extract<StaticDecoration, { kind: 'replace' }>;
+
+        if (Boolean(l.block) !== Boolean(r.block)) return false;
+        if (!areStaticAttributesEqual(l.attributes, r.attributes)) return false;
+        const sameRender =
+          l.value !== undefined || r.value !== undefined
+            ? Object.is(l.value, r.value)
+            : Object.is(l.render, r.render);
+
+        if (!sameRender) return false;
+        if (l.block && r.block) {
+          return (
+            PathApi.equals(l.from, r.from) &&
+            PathApi.equals(l.to ?? l.from, r.to ?? r.from) &&
+            (l.as ?? 'div') === (r.as ?? 'div')
+          );
+        }
+        if (!l.block && !r.block) {
+          return RangeApi.equals(l.range, r.range);
+        }
+
+        return false;
+      }
+
+      return true;
     }));
 
 const readSchema = (editor: Editor) => editor.read((state) => state.schema);
@@ -89,7 +312,7 @@ type ContentRootInput = Readonly<{
 type BlockInputs = Readonly<{
   authoredKey: string;
   contentRoots: readonly ContentRootInput[];
-  decorations: readonly Decoration[];
+  decorations: readonly StaticDecoration[];
   documentKeys: readonly string[];
   readsDocument: boolean;
 }>;
@@ -147,25 +370,93 @@ const areBlockInputsEqual = (left: BlockInputs, right: BlockInputs) => {
  * Output is relative to its reader: a range naming another root, or two
  * roots, cannot paint here.
  */
+const matchesStaticRoot = (
+  decorationRoot: string | undefined,
+  readerRoot: string
+) => decorationRoot === undefined || decorationRoot === readerRoot;
+
 const readDecorations = (
-  source: DecorationSource,
+  source: StaticDecorationSource,
   reader: Editor,
   root: string,
   entry: NodeEntry
-): readonly Decoration[] => {
+): readonly StaticDecoration[] => {
   const output = source.read({ editor: reader, entry });
-  let admitted: Decoration[] | undefined;
+  let admitted: StaticDecoration[] | undefined;
 
   output.forEach((decoration, index) => {
-    const range = getReaderRange(decoration.range, root);
+    const kind = decoration.kind ?? 'mark';
 
-    if (range === decoration.range) {
-      admitted?.push(decoration);
+    if (kind === 'atomic') {
+      admitted ??= output.slice(0, index);
       return;
     }
 
-    admitted ??= output.slice(0, index);
-    if (range) admitted.push({ ...decoration, range });
+    if (kind === 'mark') {
+      const mark = decoration as MarkDecoration;
+      const range = getReaderRange(mark.range, root);
+
+      if (range === mark.range) {
+        admitted?.push(mark);
+        return;
+      }
+      admitted ??= output.slice(0, index);
+      if (range) admitted.push({ ...mark, range });
+      return;
+    }
+
+    if (kind === 'widget') {
+      const widget = decoration as Extract<
+        StaticDecoration,
+        { kind: 'widget' }
+      >;
+
+      if (widget.block) {
+        if (matchesStaticRoot(widget.root, root)) {
+          admitted?.push(widget);
+        } else {
+          admitted ??= output.slice(0, index);
+        }
+        return;
+      }
+
+      if (matchesStaticRoot(widget.at.root, root)) {
+        if (widget.at.root === undefined) {
+          admitted?.push(widget);
+        } else {
+          admitted ??= output.slice(0, index);
+          admitted.push({
+            ...widget,
+            at: { offset: widget.at.offset, path: widget.at.path },
+          });
+        }
+      } else {
+        admitted ??= output.slice(0, index);
+      }
+      return;
+    }
+
+    if (kind === 'replace') {
+      const rep = decoration as Extract<StaticDecoration, { kind: 'replace' }>;
+
+      if (rep.block) {
+        if (matchesStaticRoot(rep.root, root)) {
+          admitted?.push(rep);
+        } else {
+          admitted ??= output.slice(0, index);
+        }
+        return;
+      }
+
+      const range = getReaderRange(rep.range, root);
+
+      if (range === rep.range) {
+        admitted?.push(rep);
+        return;
+      }
+      admitted ??= output.slice(0, index);
+      if (range) admitted.push({ ...rep, range });
+    }
   });
 
   return admitted ?? output;
@@ -178,15 +469,15 @@ const readDecorations = (
  * block skips all of it, so all of it is the block's memo input.
  */
 const readBlockInputs = (
-  sources: readonly DecorationSource[],
+  sources: readonly StaticDecorationSource[],
   editor: Editor,
   root: string,
   schema: ReturnType<typeof readSchema>,
   block: Element,
   path: Path,
-  own: readonly Decoration[]
+  own: readonly StaticDecoration[]
 ): BlockInputs => {
-  const decorations: Decoration[] = [...own];
+  const decorations: StaticDecoration[] = [...own];
   const contentRoots: ContentRootInput[] = [];
   const documentKeys: string[] = [];
   const authored = editor.plugin(AuthoredPlugin);
@@ -341,14 +632,16 @@ const readBlockInputs = (
 const getStaticDecorationSlices = (
   text: Text,
   path: Path,
-  decorations: readonly Decoration[]
+  decorations: readonly StaticDecoration[]
 ): readonly StaticDecorationSlice[] => {
   const leaf = {
     anchor: { offset: 0, path },
     focus: { offset: text.text.length, path },
   };
 
-  return decorations.flatMap(({ attributes, key, range }) => {
+  return decorations.flatMap((decoration) => {
+    if (decoration.kind && decoration.kind !== 'mark') return [];
+    const { attributes, key, range } = decoration;
     const slice = RangeApi.intersection(range, leaf);
 
     if (!slice) return [];
@@ -359,15 +652,89 @@ const getStaticDecorationSlices = (
   });
 };
 
+const getStaticInlineReplaceSlices = (
+  text: Text,
+  path: Path,
+  decorations: readonly StaticDecoration[]
+): readonly StaticInlineReplaceSlice[] => {
+  const leaf = {
+    anchor: { offset: 0, path },
+    focus: { offset: text.text.length, path },
+  };
+  const accepted: StaticInlineReplaceSlice[] = [];
+
+  for (const decoration of decorations) {
+    if (decoration.kind !== 'replace' || decoration.block) continue;
+    const slice = RangeApi.intersection(decoration.range, leaf);
+
+    if (!slice) continue;
+    const [start, end] = RangeApi.edges(slice);
+
+    if (end.offset <= start.offset) continue;
+    if (
+      accepted.some(
+        (existing) => start.offset < existing.end && end.offset > existing.start
+      )
+    ) {
+      continue;
+    }
+    const [origStart] = RangeApi.edges(decoration.range);
+
+    accepted.push({
+      attributes: decoration.attributes,
+      end: end.offset,
+      isContinuation: !PathApi.equals(origStart.path, path),
+      key: decoration.key,
+      render: decoration.render,
+      start: start.offset,
+    });
+  }
+
+  return accepted.sort((left, right) => left.start - right.start);
+};
+
+const getStaticInlineWidgets = (
+  text: Text,
+  path: Path,
+  decorations: readonly StaticDecoration[],
+  replaces: readonly StaticInlineReplaceSlice[]
+): ReadonlyArray<InlineWidgetDecoration<React.ReactNode>> => {
+  const widgets: Array<{
+    index: number;
+    widget: InlineWidgetDecoration<React.ReactNode>;
+  }> = [];
+
+  decorations.forEach((decoration, index) => {
+    if (decoration.kind !== 'widget' || decoration.block) return;
+    if (!PathApi.equals(decoration.at.path, path)) return;
+    const { offset } = decoration.at;
+
+    if (offset < 0 || offset > text.text.length) return;
+    if (replaces.some((rep) => offset > rep.start && offset < rep.end)) return;
+    widgets.push({ index, widget: decoration });
+  });
+
+  widgets.sort(
+    (left, right) =>
+      left.widget.at.offset - right.widget.at.offset ||
+      (left.widget.side ?? 1) - (right.widget.side ?? 1) ||
+      left.index - right.index
+  );
+
+  return widgets.map(({ widget }) => widget);
+};
+
 const splitStaticText = (
   text: Text,
   path: Path,
-  decorations: readonly Decoration[]
+  decorations: readonly StaticDecoration[],
+  replaces: readonly StaticInlineReplaceSlice[],
+  widgets: ReadonlyArray<InlineWidgetDecoration<React.ReactNode>>
 ) => {
   const slices = getStaticDecorationSlices(text, path, decorations);
 
   if (text.text.length === 0) {
-    return [{ decorations: [], end: 0, start: 0, text: '' }];
+    return [{ decorations: [], end: 0, replace: null, start: 0, text: '' }];
   }
 
   const boundaries = new Set<number>([0, text.text.length]);
@@ -376,21 +743,35 @@ const splitStaticText = (
     boundaries.add(start);
     boundaries.add(end);
   });
+  replaces.forEach(({ end, start }) => {
+    boundaries.add(start);
+    boundaries.add(end);
+  });
+  widgets.forEach(({ at }) => {
+    boundaries.add(at.offset);
+  });
   const sorted = [...boundaries].sort((left, right) => left - right);
 
   return sorted.slice(0, -1).flatMap((start, index) => {
     const end = sorted[index + 1];
 
     if (start === end) return [];
+    const replace =
+      replaces.find((rep) => rep.start <= start && rep.end >= end) ?? null;
+
+    if (replace && start > replace.start) return [];
 
     return [
       {
-        decorations: slices.filter(
-          (decoration) => decoration.start < end && decoration.end > start
-        ),
-        end,
+        decorations: replace
+          ? []
+          : slices.filter(
+              (decoration) => decoration.start < end && decoration.end > start
+            ),
+        end: replace ? replace.end : end,
+        replace,
         start,
-        text: text.text.slice(start, end),
+        text: replace ? '' : text.text.slice(start, end),
       },
     ];
   });
@@ -428,8 +809,8 @@ function BaseElementStatic({
   rootStack,
 }: {
   block: BlockInputs;
-  sources: readonly DecorationSource[];
-  decorations: readonly Decoration[];
+  sources: readonly StaticDecorationSource[];
+  decorations: readonly StaticDecoration[];
   documentNodes: readonly Descendant[];
   editor: Editor;
   element: Element;
@@ -846,7 +1227,7 @@ function BaseLeafStatic({
   text,
 }: {
   authoredKey: string;
-  decorations: readonly Decoration[];
+  decorations: readonly StaticDecoration[];
   editor: Editor;
   path: Path;
   rootStack: readonly string[];
@@ -855,8 +1236,63 @@ function BaseLeafStatic({
   const renderLeaf = pipeRenderLeafStatic(editor);
   const renderText = pipeRenderTextStatic(editor);
 
-  const segments = splitStaticText(text, path, decorations);
+  const replaces = getStaticInlineReplaceSlices(text, path, decorations);
+  const widgets = getStaticInlineWidgets(text, path, decorations, replaces);
+  const segments = splitStaticText(text, path, decorations, replaces, widgets);
+  const widgetsAt = (offset: number, predicate: (side: number) => boolean) =>
+    widgets
+      .filter((w) => w.at.offset === offset && predicate(w.side ?? 1))
+      .map((w) => (
+        <span
+          {...sanitizeStaticDecorationAttributes(w.attributes)}
+          contentEditable={false}
+          data-editor-decoration-key={w.key}
+          data-editor-decoration-offset={w.at.offset}
+          data-editor-decoration-side={w.side ?? 1}
+          data-editor-decoration-widget="true"
+          key={`iw:${w.key}`}
+        >
+          <StaticDecorationRenderer render={w.render} />
+        </span>
+      ));
+
   const leafElements = segments.map((segment, index) => {
+    const isEmptyOnly = segments.length === 1 && segment.start === segment.end;
+    const beforeStart = isEmptyOnly
+      ? widgetsAt(segment.start, (side) => side < 0)
+      : index === 0
+        ? widgetsAt(segment.start, () => true)
+        : widgetsAt(segment.start, (side) => side >= 0);
+    const afterEnd = isEmptyOnly
+      ? widgetsAt(segment.end, (side) => side >= 0)
+      : index === segments.length - 1
+        ? widgetsAt(segment.end, () => true)
+        : widgetsAt(segment.end, (side) => side < 0);
+
+    if (segment.replace) {
+      const rep = segment.replace;
+
+      return (
+        <React.Fragment key={`ir:${rep.key}:${segment.start}:${segment.end}`}>
+          {beforeStart}
+          <span
+            {...sanitizeStaticDecorationAttributes(rep.attributes)}
+            contentEditable={false}
+            data-editor-decoration-key={rep.key}
+            data-editor-decoration-replace="true"
+            data-editor-length={rep.end - rep.start}
+            data-editor-replace-end={rep.end}
+            data-editor-replace-start={rep.start}
+          >
+            {!rep.isContinuation && rep.render ? (
+              <StaticDecorationRenderer render={rep.render} />
+            ) : null}
+          </span>
+          {afterEnd}
+        </React.Fragment>
+      );
+    }
+
     const leaf = { ...text, text: segment.text };
     const position =
       segments.length > 1
@@ -869,7 +1305,10 @@ function BaseLeafStatic({
         : undefined;
     const content = segment.decorations.reduceRight(
       (children, decoration) => (
-        <span key={decoration.key} {...decoration.attributes}>
+        <span
+          key={decoration.key}
+          {...sanitizeStaticDecorationAttributes(decoration.attributes)}
+        >
           {children}
         </span>
       ),
@@ -896,7 +1335,9 @@ function BaseLeafStatic({
       <React.Fragment
         key={`${position?.start ?? 0}:${position?.end ?? leaf.text.length}:${segment.decorations.map(({ key }) => key).join(':')}`}
       >
+        {beforeStart}
         {leafElement}
+        {afterEnd}
       </React.Fragment>
     );
   });
@@ -941,8 +1382,8 @@ function Children({
   to,
 }: {
   block?: BlockInputs;
-  sources: readonly DecorationSource[];
-  decorations: readonly Decoration[];
+  sources: readonly StaticDecorationSource[];
+  decorations: readonly StaticDecoration[];
   documentNodes: readonly Descendant[];
   editor: Editor;
   from?: number;
@@ -960,47 +1401,273 @@ function Children({
   // Schema queries read the shared model, so one read serves every child.
   const schema = readSchema(editor);
 
+  const ownByIndex = nodes.map((child, i) => {
+    if (from !== undefined && (i < from || i > (to ?? from))) {
+      return EMPTY_DECORATIONS;
+    }
+    if (sources.length === 0) return EMPTY_DECORATIONS;
+
+    const p = [...parentPath, i];
+    const entry: NodeEntry = [child, p];
+    const read = sources.flatMap((source) =>
+      readDecorations(source, editor, readerRoot, entry)
+    );
+
+    return read.length === 0 ? EMPTY_DECORATIONS : read;
+  });
+
+  const acceptedInlineReplaces = arbitrateStaticInlineReplaces([
+    decorations,
+    ...ownByIndex,
+  ]);
+  const filterAcceptedInlineReplaces = (list: readonly StaticDecoration[]) => {
+    if (!acceptedInlineReplaces || list.length === 0) return list;
+
+    let changed = false;
+    const filtered: StaticDecoration[] = [];
+
+    for (const decoration of list) {
+      if (
+        decoration.kind === 'replace' &&
+        !decoration.block &&
+        !acceptedInlineReplaces.has(decoration)
+      ) {
+        changed = true;
+        continue;
+      }
+      filtered.push(decoration);
+    }
+
+    return changed ? filtered : list;
+  };
+  const activeDecorations = filterAcceptedInlineReplaces(decorations);
+  const activeOwnByIndex = ownByIndex.map(filterAcceptedInlineReplaces);
+
+  const blockWidgetsByIndex = new Map<
+    number,
+    {
+      after: Array<{
+        order: number;
+        widget: BlockWidgetDecoration<React.ReactNode>;
+      }>;
+      before: Array<{
+        order: number;
+        widget: BlockWidgetDecoration<React.ReactNode>;
+      }>;
+    }
+  >();
+  const rawBlockFolds: Array<{
+    fold: BlockReplaceDecoration<React.ReactNode>;
+    fromIndex: number;
+    order: number;
+    toIndex: number;
+  }> = [];
+  let containerOrder = 0;
+
+  const collectContainerStructural = (list: readonly StaticDecoration[]) => {
+    for (const decoration of list) {
+      const order = containerOrder;
+
+      containerOrder += 1;
+
+      if (decoration.kind === 'widget' && decoration.block) {
+        if (
+          decoration.at.length === parentPath.length + 1 &&
+          PathApi.equals(decoration.at.slice(0, -1), parentPath)
+        ) {
+          const targetIndex = decoration.at.at(-1) as number;
+
+          if (
+            targetIndex >= 0 &&
+            targetIndex < nodes.length &&
+            ElementApi.isElement(nodes[targetIndex])
+          ) {
+            let pair = blockWidgetsByIndex.get(targetIndex);
+
+            if (!pair) {
+              pair = { after: [], before: [] };
+              blockWidgetsByIndex.set(targetIndex, pair);
+            }
+            if ((decoration.side ?? 1) < 0) {
+              pair.before.push({ order, widget: decoration });
+            } else {
+              pair.after.push({ order, widget: decoration });
+            }
+          }
+        }
+      } else if (decoration.kind === 'replace' && decoration.block) {
+        const toPath = decoration.to ?? decoration.from;
+
+        if (
+          decoration.from.length === parentPath.length + 1 &&
+          toPath.length === parentPath.length + 1 &&
+          PathApi.equals(decoration.from.slice(0, -1), parentPath) &&
+          PathApi.equals(toPath.slice(0, -1), parentPath)
+        ) {
+          const fromIndex = decoration.from.at(-1) as number;
+          const toIndex = toPath.at(-1) as number;
+
+          if (
+            fromIndex >= 0 &&
+            toIndex >= fromIndex &&
+            toIndex < nodes.length
+          ) {
+            rawBlockFolds.push({ fold: decoration, fromIndex, order, toIndex });
+          }
+        }
+      }
+    }
+  };
+
+  collectContainerStructural(activeDecorations);
+  for (const own of activeOwnByIndex) {
+    if (own.length > 0) collectContainerStructural(own);
+  }
+
+  for (const pair of blockWidgetsByIndex.values()) {
+    pair.before.sort(compareStaticBlockWidgets);
+    pair.after.sort(compareStaticBlockWidgets);
+  }
+
+  rawBlockFolds.sort(
+    (left, right) =>
+      left.fromIndex - right.fromIndex ||
+      right.toIndex - left.toIndex ||
+      left.order - right.order ||
+      left.fold.key.localeCompare(right.fold.key)
+  );
+
+  const foldByStartIndex = new Map<
+    number,
+    BlockReplaceDecoration<React.ReactNode>
+  >();
+  const foldedIndices = new Set<number>();
+  const totalRootTextNodes =
+    rawBlockFolds.length > 0 ? countStaticTextNodes(rootNodes) : 0;
+  let foldedTextNodes = 0;
+  let maxAcceptedTo = -1;
+
+  for (const candidate of rawBlockFolds) {
+    if (candidate.fromIndex <= maxAcceptedTo) continue;
+    if (
+      parentPath.length === 0 &&
+      foldedIndices.size + (candidate.toIndex - candidate.fromIndex + 1) >=
+        nodes.length
+    ) {
+      continue;
+    }
+    const candidateTextNodes = countStaticTextNodes(
+      nodes.slice(candidate.fromIndex, candidate.toIndex + 1)
+    );
+
+    if (
+      totalRootTextNodes > 0 &&
+      foldedTextNodes + candidateTextNodes >= totalRootTextNodes
+    ) {
+      continue;
+    }
+    maxAcceptedTo = candidate.toIndex;
+    foldedTextNodes += candidateTextNodes;
+    foldByStartIndex.set(candidate.fromIndex, candidate.fold);
+    for (let idx = candidate.fromIndex; idx <= candidate.toIndex; idx++) {
+      foldedIndices.add(idx);
+    }
+  }
+
   return (
     <>
       {nodes.map((child, i) => {
         if (from !== undefined && (i < from || i > (to ?? from))) return null;
 
+        const fold = foldByStartIndex.get(i);
+
+        if (fold) {
+          const tag = VALID_STATIC_BLOCK_TAGS.has(fold.as ?? 'div')
+            ? (fold.as ?? 'div')
+            : 'div';
+          const Tag = tag;
+
+          return (
+            <Tag
+              {...sanitizeStaticDecorationAttributes(fold.attributes)}
+              contentEditable={false}
+              data-editor-decoration-block="true"
+              data-editor-decoration-key={fold.key}
+              data-editor-decoration-replace="true"
+              key={`bf:${fold.key}`}
+            >
+              {fold.render ? (
+                <StaticDecorationRenderer render={fold.render} />
+              ) : null}
+            </Tag>
+          );
+        }
+        if (foldedIndices.has(i)) return null;
+
         const p = [...parentPath, i];
-        const entry: NodeEntry = [child, p];
-        const read =
-          sources.length === 0
-            ? EMPTY_DECORATIONS
-            : sources.flatMap((source) =>
-                readDecorations(source, editor, readerRoot, entry)
-              );
-        const own = read.length === 0 ? EMPTY_DECORATIONS : read;
+        const own = activeOwnByIndex[i];
         let ds = own;
 
-        if (decorations.length > 0) {
+        if (activeDecorations.length > 0) {
           const [first, firstPath] = NodeApi.first(root, p);
           const [last, lastPath] = NodeApi.last(root, p);
+          const range =
+            TextApi.isText(first) && TextApi.isText(last)
+              ? {
+                  anchor: { offset: 0, path: firstPath },
+                  focus: { offset: last.text.length, path: lastPath },
+                }
+              : null;
+          const inherited = activeDecorations.flatMap<StaticDecoration>(
+            (decoration) => {
+              const kind = decoration.kind ?? 'mark';
 
-          if (TextApi.isText(first) && TextApi.isText(last)) {
-            const range = {
-              anchor: { offset: 0, path: firstPath },
-              focus: { offset: last.text.length, path: lastPath },
-            };
-            const inherited = decorations.flatMap((decoration) => {
-              const intersection = RangeApi.intersection(
-                decoration.range,
-                range
-              );
+              if (kind === 'mark') {
+                if (!range) return [];
+                const mark = decoration as MarkDecoration;
+                const intersection = RangeApi.intersection(mark.range, range);
 
-              return intersection
-                ? [{ ...decoration, range: intersection }]
-                : [];
-            });
+                return intersection ? [{ ...mark, range: intersection }] : [];
+              }
 
-            if (inherited.length > 0) ds = [...own, ...inherited];
-          }
+              if (kind === 'replace') {
+                const rep = decoration as Extract<
+                  StaticDecoration,
+                  { kind: 'replace' }
+                >;
+
+                if (rep.block) {
+                  return PathApi.isDescendant(rep.from, p) ? [rep] : [];
+                }
+                if (!range) return [];
+
+                return RangeApi.intersection(rep.range, range) ? [rep] : [];
+              }
+
+              if (kind === 'widget') {
+                const widget = decoration as Extract<
+                  StaticDecoration,
+                  { kind: 'widget' }
+                >;
+
+                if (widget.block) {
+                  return PathApi.isDescendant(widget.at, p) ? [widget] : [];
+                }
+
+                return PathApi.equals(widget.at.path, p) ||
+                  PathApi.isDescendant(widget.at.path, p)
+                  ? [widget]
+                  : [];
+              }
+
+              return [];
+            }
+          );
+
+          if (inherited.length > 0) ds = [...own, ...inherited];
         }
 
-        return ElementApi.isElement(child) ? (
+        const renderedChild = ElementApi.isElement(child) ? (
           <ElementStatic
             key={p.join('.')}
             block={
@@ -1049,6 +1716,45 @@ function Children({
             rootStack={rootStack}
             text={child}
           />
+        );
+
+        const pair = blockWidgetsByIndex.get(i);
+
+        if (!pair || (pair.before.length === 0 && pair.after.length === 0)) {
+          return renderedChild;
+        }
+
+        const renderBlockWidget = ({
+          widget,
+        }: {
+          order: number;
+          widget: BlockWidgetDecoration<React.ReactNode>;
+        }) => {
+          const Tag = VALID_STATIC_BLOCK_TAGS.has(widget.as ?? 'div')
+            ? (widget.as ?? 'div')
+            : 'div';
+
+          return (
+            <Tag
+              {...sanitizeStaticDecorationAttributes(widget.attributes)}
+              contentEditable={false}
+              data-editor-decoration-block="true"
+              data-editor-decoration-key={widget.key}
+              data-editor-decoration-side={widget.side ?? 1}
+              data-editor-decoration-widget="true"
+              key={`bw:${widget.key}`}
+            >
+              <StaticDecorationRenderer render={widget.render} />
+            </Tag>
+          );
+        };
+
+        return (
+          <React.Fragment key={p.join('.')}>
+            {pair.before.map(renderBlockWidget)}
+            {renderedChild}
+            {pair.after.map(renderBlockWidget)}
+          </React.Fragment>
         );
       })}
     </>
@@ -1111,18 +1817,20 @@ export function EditorStatic<E = Editor>(props: EditorStaticProps<E>) {
   );
 
   const peers = getStaticPresentationPeers(editor);
-  const sources = getPlateDecorationSources(editor).filter((source) => {
-    if (!source.static) return false;
-    if (peers === undefined) return true;
+  const sources = getPlateDecorationSources<React.ReactNode>(editor).filter(
+    (source) => {
+      if (!source.static) return false;
+      if (peers === undefined) return true;
 
-    const peer = peers[source.id];
+      const peer = peers[source.id];
 
-    return (
-      peer !== undefined &&
-      peer.decorate !== null &&
-      peer.decorate?.static !== false
-    );
-  });
+      return (
+        peer !== undefined &&
+        peer.decorate !== null &&
+        peer.decorate?.static !== false
+      );
+    }
+  );
   const readerRoot = editor.read.view.root();
 
   const content = (

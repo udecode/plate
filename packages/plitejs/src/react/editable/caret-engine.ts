@@ -23,6 +23,7 @@ import {
   getLineBoundaryKeyboardMove,
 } from '../../dom/internal';
 import { getFlatTreeParentElement } from '../../dom/utils/dom';
+import type { ResolvedAtomicInterval } from '../decoration-source';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import {
@@ -31,6 +32,10 @@ import {
   type PliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
+import {
+  findStrictlyContainingAtomicInterval,
+  snapSelectionOutOfAtomicRanges,
+} from './atomic-range-navigation';
 import {
   getPointAtCoordinates,
   hasUsableRect,
@@ -208,6 +213,7 @@ const getOwnerlessViewSelectionRange = (
 };
 
 const restoreSelectionIfMovementEnteredBoundary = ({
+  atomicIntervals = [],
   coverage,
   boundarySkipUnit,
   editor,
@@ -215,6 +221,7 @@ const restoreSelectionIfMovementEnteredBoundary = ({
   previousSelection,
   reverse,
 }: {
+  atomicIntervals?: readonly ResolvedAtomicInterval[];
   coverage: DOMCoverageSession | undefined;
   boundarySkipUnit?: MoveUnit;
   editor: ReactRuntimeEditor;
@@ -246,37 +253,56 @@ const restoreSelectionIfMovementEnteredBoundary = ({
             !previousBoundaryIds.has(boundary.boundaryId)
         );
 
-  if (!enteredBoundary) {
-    return;
+  if (enteredBoundary) {
+    const skipPoint = coverage?.getPointOutsideBoundary(
+      enteredBoundary,
+      nextSelection.focus,
+      { reverse }
+    );
+
+    const focusPoint =
+      skipPoint && preserveAnchorOnBoundarySkip && boundarySkipUnit
+        ? getPointPastBoundarySkip({
+            coverage,
+            editor,
+            point: skipPoint,
+            reverse,
+            unit: boundarySkipUnit,
+          })
+        : skipPoint;
+
+    dispatchCommand(editor, editorCommands.select, {
+      target: focusPoint
+        ? {
+            anchor: preserveAnchorOnBoundarySkip
+              ? previousSelection.anchor
+              : focusPoint,
+            focus: focusPoint,
+          }
+        : previousSelection,
+    });
   }
 
-  const skipPoint = coverage?.getPointOutsideBoundary(
-    enteredBoundary,
-    nextSelection.focus,
-    { reverse }
+  if (atomicIntervals.length === 0) return;
+
+  const afterBoundarySelection = editor.read((state) => state.selection());
+
+  if (!afterBoundarySelection) return;
+
+  const snapped = snapSelectionOutOfAtomicRanges(
+    afterBoundarySelection,
+    atomicIntervals,
+    {
+      direction: reverse ? 'backward' : 'forward',
+      previousSelection,
+    }
   );
 
-  const focusPoint =
-    skipPoint && preserveAnchorOnBoundarySkip && boundarySkipUnit
-      ? getPointPastBoundarySkip({
-          coverage,
-          editor,
-          point: skipPoint,
-          reverse,
-          unit: boundarySkipUnit,
-        })
-      : skipPoint;
-
-  dispatchCommand(editor, editorCommands.select, {
-    target: focusPoint
-      ? {
-          anchor: preserveAnchorOnBoundarySkip
-            ? previousSelection.anchor
-            : focusPoint,
-          focus: focusPoint,
-        }
-      : previousSelection,
-  });
+  if (snapped !== afterBoundarySelection) {
+    dispatchCommand(editor, editorCommands.select, {
+      target: snapped,
+    });
+  }
 };
 
 const getPointPastBoundarySkip = ({
@@ -324,6 +350,7 @@ const getPointPastBoundarySkip = ({
 };
 
 const moveSelectionAndRespectBoundaries = ({
+  atomicIntervals = [],
   coverage,
   boundarySkipUnit,
   domPhaseScheduler,
@@ -336,6 +363,7 @@ const moveSelectionAndRespectBoundaries = ({
   writeViewSelection = false,
   viewSelectionRootElement,
 }: {
+  atomicIntervals?: readonly ResolvedAtomicInterval[];
   coverage: DOMCoverageSession | undefined;
   boundarySkipUnit?: MoveUnit;
   domPhaseScheduler: DOMPhaseScheduler;
@@ -369,6 +397,7 @@ const moveSelectionAndRespectBoundaries = ({
     editor,
     () =>
       restoreSelectionIfMovementEnteredBoundary({
+        atomicIntervals,
         coverage,
         boundarySkipUnit,
         editor,
@@ -706,8 +735,9 @@ export const getSelectableOwnerVerticalNavigationTarget = ({
     const hidden = adjacent.point
       ? coverage?.getBoundaryForPoint(adjacent.point)
       : null;
+    const skippedBoundary = hidden?.selectionPolicy === 'skip';
     const shown =
-      adjacent.point && hidden?.selectionPolicy === 'skip'
+      adjacent.point && skippedBoundary
         ? coverage?.getPointOutsideBoundary(hidden, adjacent.point, {
             reverse,
           })
@@ -719,9 +749,14 @@ export const getSelectableOwnerVerticalNavigationTarget = ({
     const holderStep =
       isSetHolderPoint(editor, selection.focus) ||
       (!!shown && isSetHolderPoint(editor, shown));
-    const point = holderStep ? shown : adjacent.point;
+    const point = holderStep || skippedBoundary ? shown : adjacent.point;
 
-    if (holderStep && !point) return selection;
+    if ((holderStep || skippedBoundary) && !point) {
+      return holderStep ||
+        leavesBlock(adjacent.blockPath, adjacent.edge, reverse)
+        ? selection
+        : null;
+    }
     if (extend) {
       if (focusInModelSelectedText) {
         return point
@@ -739,7 +774,7 @@ export const getSelectableOwnerVerticalNavigationTarget = ({
           ?.getBoundariesForRange({ anchor: point, focus: point })
           .some(({ selectionPolicy }) => selectionPolicy === 'model');
 
-      return (holderStep || pointInModelSelectedText) &&
+      return (holderStep || skippedBoundary || pointInModelSelectedText) &&
         point &&
         leavesBlock(adjacent.blockPath, adjacent.edge, reverse)
         ? SelectionApi.text({ anchor: selection.anchor, focus: point })
@@ -772,7 +807,9 @@ export const getSelectableOwnerVerticalNavigationTarget = ({
         ?.getBoundariesForRange({ anchor: point, focus: point })
         .some(({ selectionPolicy }) => selectionPolicy === 'model');
 
-    if (!owner && !modelSelectedText && !holderStep) return null;
+    if (!owner && !modelSelectedText && !holderStep && !skippedBoundary) {
+      return null;
+    }
     if (!leavesBlock(adjacent.blockPath, adjacent.edge, reverse)) return null;
 
     if (!owner) return SelectionApi.text({ anchor: point, focus: point });
@@ -1045,6 +1082,7 @@ const moveEditableCaret = ({
   const { nativeEvent } = event;
   const runtime = getMountedEditableDOMRuntime(editor, event.currentTarget);
   const coverage = runtime?.domCoverage;
+  const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
   const selectableOwnerTarget =
     ownerNavigationTarget === undefined
       ? (getSelectableOwnerHorizontalNavigationTarget({
@@ -1105,17 +1143,30 @@ const moveEditableCaret = ({
           })
         : null;
     const landing = externalLanding ?? paragraphLanding;
+    const rawTarget =
+      landing && SelectionApi.isText(target)
+        ? SelectionApi.text({
+            anchor: nativeEvent.shiftKey ? target.anchor : landing,
+            focus: landing,
+          })
+        : target;
+    const finalTarget =
+      atomicIntervals.length > 0 && SelectionApi.isText(rawTarget)
+        ? snapSelectionOutOfAtomicRanges(rawTarget, atomicIntervals, {
+            direction:
+              nativeEvent.key === 'ArrowUp' ||
+              (nativeEvent.key !== 'ArrowDown' &&
+                getHorizontalModelReverse(editor, event, selection))
+                ? 'backward'
+                : 'forward',
+            previousSelection: RangeApi.isRange(selection) ? selection : null,
+          })
+        : rawTarget;
     writePliteViewSelection(editor, null, {
       place: () => {
         runtime?.clearModelSelectionDOMPreference();
         dispatchCommand(editor, editorCommands.select, {
-          target:
-            landing && SelectionApi.isText(target)
-              ? SelectionApi.text({
-                  anchor: nativeEvent.shiftKey ? target.anchor : landing,
-                  focus: landing,
-                })
-              : target,
+          target: finalTarget,
         });
       },
     });
@@ -1217,6 +1268,7 @@ const moveEditableCaret = ({
     // native-override: vertical arrow crosses an unrendered DOMCoverage materialize boundary so Plite updates selection in the model
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
+      atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
@@ -1242,6 +1294,7 @@ const moveEditableCaret = ({
     // native-override: Ctrl+Home/End and Cmd+ArrowUp/Down jump to document bounds in the model so virtualized, void, and skipped boundaries stay valid
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
+      atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
@@ -1275,6 +1328,7 @@ const moveEditableCaret = ({
     // native-override: Home/End and macOS Ctrl+A/E line-boundary moves use Plite visual line geometry and respect DOMCoverage skip boundaries
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
+      atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
@@ -1304,6 +1358,7 @@ const moveEditableCaret = ({
     // native-override: line-unit move and extend hotkeys diverge across browsers and must respect DOMCoverage boundaries in the model
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
+      atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
@@ -1376,6 +1431,7 @@ const moveEditableCaret = ({
     const isRTL = modelReverse !== reverse;
 
     moveSelectionAndRespectBoundaries({
+      atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
@@ -1484,7 +1540,11 @@ const moveEditableCaret = ({
 
                 return enteredNonSelectable ||
                   crossedInlineVoid ||
-                  coverage?.getBoundaryForPoint(logicalNext)
+                  coverage?.getBoundaryForPoint(logicalNext) ||
+                  findStrictlyContainingAtomicInterval(
+                    logicalNext,
+                    atomicIntervals
+                  )
                   ? { ...visualNext, point: logicalNext }
                   : visualNext;
               })

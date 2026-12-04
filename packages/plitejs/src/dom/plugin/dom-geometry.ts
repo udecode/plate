@@ -342,6 +342,24 @@ export const getPliteStringLength = (string: HTMLElement) => {
 export const PLITE_STRING_SELECTOR =
   '[data-editor-string], [data-editor-zero-width]';
 
+export const PLITE_TEXT_SEGMENT_SELECTOR =
+  '[data-editor-string], [data-editor-zero-width], [data-editor-decoration-replace]';
+
+const DECORATION_HOST_SELECTOR =
+  '[data-editor-decoration-widget], [data-editor-decoration-replace]';
+
+const isInsideNestedDecorationHost = (
+  element: Element,
+  textHost: Element | null
+) => {
+  const parent = element.parentElement;
+
+  if (!parent || parent === textHost) return false;
+  const host = parent.closest(DECORATION_HOST_SELECTOR);
+
+  return Boolean(host && host !== element && textHost?.contains(host));
+};
+
 export const getPliteTextHostStrings = (textHost: Element): HTMLElement[] => {
   if (isDOMHTMLElement(textHost) && textHost.matches(PLITE_STRING_SELECTOR)) {
     return [textHost];
@@ -349,18 +367,52 @@ export const getPliteTextHostStrings = (textHost: Element): HTMLElement[] => {
   const owner = textHost.closest('[data-editor-node="text"]');
   return Array.from(
     textHost.querySelectorAll<HTMLElement>(PLITE_STRING_SELECTOR)
-  ).filter((string) => string.closest('[data-editor-node="text"]') === owner);
+  ).filter(
+    (string) =>
+      string.closest('[data-editor-node="text"]') === owner &&
+      !isInsideNestedDecorationHost(string, owner)
+  );
+};
+
+export const getPliteTextHostSegments = (textHost: Element): HTMLElement[] => {
+  if (
+    isDOMHTMLElement(textHost) &&
+    textHost.matches(PLITE_TEXT_SEGMENT_SELECTOR)
+  ) {
+    return [textHost];
+  }
+  const owner = textHost.closest('[data-editor-node="text"]');
+  return Array.from(
+    textHost.querySelectorAll<HTMLElement>(PLITE_TEXT_SEGMENT_SELECTOR)
+  ).filter(
+    (segment) =>
+      segment.closest('[data-editor-node="text"]') === owner &&
+      !isInsideNestedDecorationHost(segment, owner)
+  );
 };
 
 export const getPliteTextHostBounds = (textHost: Element) => {
-  const leaves = [
-    ...textHost.querySelectorAll('[data-editor-leaf-start]'),
-  ].filter((leaf) => leaf.closest('[data-editor-node="text"]') === textHost);
-  return {
-    end: Number(
-      leaves.at(-1)?.getAttribute('data-editor-leaf-end') ?? Infinity
+  const segments = [
+    ...textHost.querySelectorAll(
+      '[data-editor-leaf-start], [data-editor-replace-start]'
     ),
-    start: Number(leaves[0]?.getAttribute('data-editor-leaf-start') ?? 0),
+  ].filter(
+    (segment) =>
+      segment.closest('[data-editor-node="text"]') === textHost &&
+      !isInsideNestedDecorationHost(segment, textHost)
+  );
+  const first = segments[0];
+  const last = segments.at(-1);
+  const startAttr =
+    first?.getAttribute('data-editor-leaf-start') ??
+    first?.getAttribute('data-editor-replace-start');
+  const endAttr =
+    last?.getAttribute('data-editor-leaf-end') ??
+    last?.getAttribute('data-editor-replace-end');
+
+  return {
+    end: Number(endAttr ?? Infinity),
+    start: Number(startAttr ?? 0),
   };
 };
 
@@ -1073,8 +1125,15 @@ const getOwnedPliteStrings = ({
 
   return candidates.filter((string) => {
     const owner = string.closest<HTMLElement>('[data-editor="true"]');
+    const decorationHost = string.parentElement?.closest<HTMLElement>(
+      DECORATION_HOST_SELECTOR
+    );
 
-    return root.contains(string) && (!owner || owner === root);
+    return (
+      root.contains(string) &&
+      (!owner || owner === root) &&
+      (!decorationHost || !root.contains(decorationHost))
+    );
   });
 };
 

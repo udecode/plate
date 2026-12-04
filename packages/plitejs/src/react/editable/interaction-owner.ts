@@ -309,6 +309,39 @@ export const classifyEditableTarget = (
     '[data-editor-root-chrome-ignore="true"]'
   );
   if (within(chromeIgnore)) {
+    const isDecorationHost =
+      chromeIgnore.hasAttribute('data-editor-decoration-widget') ||
+      chromeIgnore.hasAttribute('data-editor-decoration-replace');
+
+    if (isDecorationHost) {
+      const ariaWidget = findInteractiveMatch(
+        element,
+        CHROME_ARIA_WIDGET_SELECTOR,
+        withinElement
+      );
+
+      if (ariaWidget) {
+        const nodeFocus = isDOMHTMLElement(root)
+          ? findDOMRootRuntime(root)?.nodeSelectionFocus()
+          : null;
+
+        if (
+          ariaWidget !== nodeFocus &&
+          (!nodeFocus || !containsShadowAware(nodeFocus, ariaWidget))
+        ) {
+          return { element: ariaWidget, kind: 'control' };
+        }
+      }
+      // Passive clicks on non-interactive inline replace chips route through
+      // normal chrome snapping so caret moves to the nearest chip edge.
+      if (
+        chromeIgnore.hasAttribute('data-editor-decoration-replace') &&
+        !chromeIgnore.hasAttribute('data-editor-decoration-block')
+      ) {
+        return { element: chromeIgnore, kind: 'chrome' };
+      }
+    }
+
     return { element: chromeIgnore, kind: 'chrome-ignore' };
   }
 

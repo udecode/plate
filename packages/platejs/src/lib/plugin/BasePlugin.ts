@@ -25,6 +25,7 @@ import type {
   Decoration,
   DecorationAttributes,
   DecorationRefresh,
+  MarkDecoration,
   SchemaElementProperty,
   TxMethodDeclarations,
   Value,
@@ -155,7 +156,7 @@ type ErasedDecorate = Readonly<{
     | ErasedPluginCallable<DecorationAttributes>
     | null;
   observe?: ErasedPluginCallable<() => void>;
-  read: ErasedPluginCallable<readonly Decoration[]>;
+  read: ErasedPluginCallable<ReadonlyArray<Decoration<unknown>>>;
   static?: boolean;
 }>;
 type ErasedPluginOn = Record<
@@ -281,12 +282,12 @@ export type AnyBasePluginContext = Omit<AnyBasePluginPortal, 'schema'> & {
 
 export type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> =
   Readonly<{
-    /** Pure presentation applied after read. Observation remains owned by observe. */
+    /** Pure presentation applied to mark decorations after read. Observation remains owned by observe. */
     attributes?:
       | DecorationAttributes
       | ((
           ctx: BasePluginContext<C> & {
-            decoration: Decoration;
+            decoration: MarkDecoration;
             entry: NodeEntry;
           }
         ) => DecorationAttributes)

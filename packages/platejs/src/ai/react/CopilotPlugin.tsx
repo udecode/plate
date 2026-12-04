@@ -10,11 +10,14 @@ import {
   type Descendant,
   NodeApi,
   type NodeKey,
+  PathApi,
   PLUGINS,
+  type Point,
   PointApi,
   type Range,
   RangeApi,
   SelectionApi,
+  TextApi,
   defineStateField,
   defineUpdateAnnotation,
   editorCommands,
@@ -22,7 +25,6 @@ import {
   txLocate,
 } from '../../core';
 import { hasNonWritableAt, subscribeSharedEditorViewState } from '../../facade';
-import { markInnerWrapNodeChildren } from '../../internal/plugin/plateRuntime';
 import { MarkdownPlugin, type MarkdownStream } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
 import type { EditorVisibilityFilter } from '../lib/editorAgent';
@@ -96,12 +98,16 @@ export type CopilotPluginState = {
 type CopilotSuggestionState = Readonly<{
   nodeKey: NodeKey | null;
   nodes: readonly Descendant[];
+  point: Point | null;
+  textNodeKey: NodeKey | null;
 }>;
 
 const EMPTY_NODES: readonly Descendant[] = Object.freeze([]);
 const EMPTY_SUGGESTION_STATE: CopilotSuggestionState = Object.freeze({
   nodeKey: null,
   nodes: EMPTY_NODES,
+  point: null,
+  textNodeKey: null,
 });
 
 const COPILOT_SKIP_ABORT_TAG = 'skip-copilot-abort';
@@ -233,6 +239,7 @@ type ActiveStreamSession = {
   lastGoodNodes: readonly Descendant[];
   markdownStream: MarkdownStream;
   pendingPublish: readonly Descendant[] | null;
+  point: Point | null;
   poisoned: boolean;
   rawAccepted: string;
   truncated: boolean;
@@ -336,10 +343,23 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
       context.editor.update((tx) => {
         tx.tags.add('history-skip');
         tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+        const liveSelection = tx.selection();
+        const resolvedPoint =
+          liveSelection && RangeApi.isCollapsed(liveSelection)
+            ? liveSelection.anchor
+            : session.point;
+        const textNodeKey = resolvedPoint
+          ? (tx.key(resolvedPoint.path) ?? null)
+          : null;
         tx.setField(
           copilotSuggestionField,
           remaining.length > 0 && session.blockKey
-            ? Object.freeze({ nodeKey: session.blockKey, nodes: remaining })
+            ? Object.freeze({
+                nodeKey: session.blockKey,
+                nodes: remaining,
+                point: resolvedPoint,
+                textNodeKey,
+              })
             : EMPTY_SUGGESTION_STATE
         );
       });
@@ -598,6 +618,12 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           mode: 'inline',
         }),
         pendingPublish: null,
+        point:
+          selection && RangeApi.isCollapsed(selection)
+            ? selection.anchor
+            : block
+              ? (rootView.read.points.end(block[1]) ?? null)
+              : null,
         poisoned: false,
         rawAccepted: '',
         truncated: false,
@@ -846,16 +872,26 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           tx.tags.add('history-push');
           tx.tags.add(COPILOT_SKIP_ABORT_TAG);
           tx.annotations.set(copilotConsumedAnnotation, accepted);
+          tx.slice.replace(ContentSlice.closed(accepted));
+          const postSelection = tx.selection();
+          const nextPoint =
+            postSelection && RangeApi.isCollapsed(postSelection)
+              ? postSelection.anchor
+              : current.point;
+          const nextTextNodeKey = nextPoint
+            ? (tx.key(nextPoint.path) ?? null)
+            : null;
           tx.setField(
             copilotSuggestionField,
             remaining.length > 0
               ? Object.freeze({
                   nodeKey: current.nodeKey,
                   nodes: remaining,
+                  point: nextPoint,
+                  textNodeKey: nextTextNodeKey,
                 })
               : EMPTY_SUGGESTION_STATE
           );
-          tx.slice.replace(ContentSlice.closed(accepted));
 
           return undefined;
         },
@@ -893,11 +929,37 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
             if (!blockKey || hasNonWritableAt(editor, blockKey)) return;
 
             const nodes = parseInlineBlockText(editor, text);
+            const liveSelection = tx.selection();
+            const liveBlock = liveSelection
+              ? tx.nodes.block({ at: liveSelection })
+              : undefined;
+            const liveBlockKey = liveBlock ? tx.key(liveBlock[1]) : null;
+            const targetBlockPath =
+              liveBlockKey === blockKey && liveBlock
+                ? liveBlock[1]
+                : (tx.nodes.get(blockKey)?.[1] ?? block?.[1]);
+            const resolvedPoint =
+              liveSelection &&
+              RangeApi.isCollapsed(liveSelection) &&
+              liveBlockKey === blockKey
+                ? liveSelection.anchor
+                : targetBlockPath
+                  ? (tx.points.end(targetBlockPath) ?? null)
+                  : null;
+
+            const resolvedTextNodeKey = resolvedPoint
+              ? (tx.key(resolvedPoint.path) ?? null)
+              : null;
 
             tx.setField(
               copilotSuggestionField,
               nodes.length > 0
-                ? Object.freeze({ nodeKey: blockKey, nodes })
+                ? Object.freeze({
+                    nodeKey: blockKey,
+                    nodes,
+                    point: resolvedPoint,
+                    textNodeKey: resolvedTextNodeKey,
+                  })
                 : EMPTY_SUGGESTION_STATE
             );
           }
@@ -935,21 +997,130 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
   })
   .extend((context) => {
     let previousSelection: Range | null = null;
+    let cachedGhostValue: Readonly<{
+      nodes: readonly Descendant[];
+      render: () => React.ReactNode;
+    }> | null = null;
 
     return {
-      slots: {
-        wrapNodeChildren: markInnerWrapNodeChildren(() => {
-          const GhostText = context.store.get().renderGhostText;
+      decorate: {
+        observe: ({ editor, refresh, store }) => {
+          const getActiveTextKey = (
+            field: CopilotSuggestionState
+          ): NodeKey | null => {
+            if (field.nodes.length === 0 || !field.point) return null;
+            if (
+              (field.point.root ?? 'main') !==
+              (editor.read.view.root() ?? 'main')
+            ) {
+              return null;
+            }
 
-          if (!GhostText) return undefined;
+            return field.textNodeKey ?? editor.key(field.point.path) ?? null;
+          };
 
-          return ({ children }) => (
-            <>
-              {children}
-              <GhostText />
-            </>
+          let lastField = editor.read.getField(copilotSuggestionField);
+          let lastRenderer = store.get().renderGhostText;
+          let lastTextKey = getActiveTextKey(lastField);
+
+          const sync = () => {
+            const nextField = editor.read.getField(copilotSuggestionField);
+            const nextRenderer = store.get().renderGhostText;
+            const nextTextKey = getActiveTextKey(nextField);
+
+            if (
+              nextField === lastField &&
+              nextRenderer === lastRenderer &&
+              nextTextKey === lastTextKey
+            ) {
+              return;
+            }
+
+            const keys: NodeKey[] = [];
+
+            if (lastTextKey) keys.push(lastTextKey);
+            if (nextTextKey && nextTextKey !== lastTextKey) {
+              keys.push(nextTextKey);
+            }
+            lastField = nextField;
+            lastRenderer = nextRenderer;
+            lastTextKey = nextTextKey;
+            if (keys.length > 0) {
+              refresh({ nodeKeys: keys });
+            }
+          };
+
+          const unsubCommit = editor.subscribeCommit(() => {
+            sync();
+          });
+          const unsubStore = store.subscribe(() => {
+            sync();
+          });
+
+          return () => {
+            unsubCommit();
+            unsubStore();
+          };
+        },
+        read: ({ editor, entry: [node, path], store }) => {
+          if (!TextApi.isText(node)) return [];
+
+          const field = editor.read.getField(copilotSuggestionField);
+
+          if (field.nodes.length === 0 || !field.point) return [];
+          if (
+            (field.point.root ?? 'main') !== (editor.read.view.root() ?? 'main')
+          ) {
+            return [];
+          }
+          const entryKey = editor.key(path);
+
+          if (
+            field.textNodeKey
+              ? entryKey !== field.textNodeKey
+              : !PathApi.equals(field.point.path, path)
+          ) {
+            return [];
+          }
+
+          const GhostText = store.get().renderGhostText;
+
+          if (!GhostText) return [];
+
+          if (
+            !cachedGhostValue ||
+            cachedGhostValue.nodes !== field.nodes ||
+            cachedGhostValue.render !== GhostText
+          ) {
+            cachedGhostValue = Object.freeze({
+              nodes: field.nodes,
+              render: GhostText,
+            });
+          }
+
+          const offset = Math.max(
+            0,
+            Math.min(node.text.length, field.point.offset)
           );
-        }),
+
+          return [
+            {
+              at: {
+                offset,
+                path,
+                ...(field.point.root !== undefined
+                  ? { root: field.point.root }
+                  : {}),
+              },
+              key: 'copilot-ghost',
+              kind: 'widget',
+              render: () => <GhostText />,
+              side: 1,
+              value: cachedGhostValue,
+            },
+          ];
+        },
+        static: false,
       },
       selectors: {
         isSuggested: (state, key: NodeKey) =>
@@ -1095,6 +1266,12 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
                 ? Object.freeze({
                     nodeKey: current.nodeKey,
                     nodes: matched.remaining,
+                    point: {
+                      ...selection.anchor,
+                      offset: selection.anchor.offset + input.text.length,
+                    },
+                    textNodeKey:
+                      tx.key(selection.anchor.path) ?? current.textNodeKey,
                   })
                 : EMPTY_SUGGESTION_STATE
             );

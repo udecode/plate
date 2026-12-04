@@ -30,11 +30,7 @@ import {
 import type { ShortcutApiOwner } from './createPlateRuntimePlugins';
 import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
-import {
-  isInnerWrapNodeChildren,
-  type PlatePluginCache,
-  STRUCTURAL_RULE_KEYS,
-} from './plateRuntime';
+import { type PlatePluginCache, STRUCTURAL_RULE_KEYS } from './plateRuntime';
 import { publishPlatePluginDescriptors } from './pluginDescriptorSnapshot';
 
 type MutableDeep<T> = T extends (...args: never[]) => unknown
@@ -378,7 +374,6 @@ export const createPlateModelPublication = (
     return [];
   });
   const pluginCache = createMutablePlatePluginCache();
-  const innerWrapNodeChildren: string[] = [];
 
   let contentAttributes = EMPTY_RENDERED_ATTRIBUTES;
   let readOnlyContentAttributes = EMPTY_RENDERED_ATTRIBUTES;
@@ -468,11 +463,7 @@ export const createPlateModelPublication = (
       pluginCache.slots.caret.push(plugin.name);
     }
     if (plugin.slots.wrapNodeChildren) {
-      if (isInnerWrapNodeChildren(plugin.slots.wrapNodeChildren)) {
-        innerWrapNodeChildren.push(plugin.name);
-      } else {
-        pluginCache.slots.wrapNodeChildren.push(plugin.name);
-      }
+      pluginCache.slots.wrapNodeChildren.push(plugin.name);
     }
     if (plugin.slots.afterNodeChildren) {
       pluginCache.slots.afterNodeChildren.push(plugin.name);
@@ -561,10 +552,7 @@ export const createPlateModelPublication = (
       caret: freezeList(pluginCache.slots.caret),
       wrapContent: freezeList(pluginCache.slots.wrapContent),
       wrapNode: freezeList(pluginCache.slots.wrapNode),
-      wrapNodeChildren: freezeList([
-        ...innerWrapNodeChildren,
-        ...pluginCache.slots.wrapNodeChildren,
-      ]),
+      wrapNodeChildren: freezeList(pluginCache.slots.wrapNodeChildren),
       wrapRoot: freezeList(pluginCache.slots.wrapRoot),
     }),
     rules: Object.freeze(
