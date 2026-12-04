@@ -95,12 +95,12 @@ export const BlockSelectionAfterEditable: EditableSiblingComponent = () => {
   }, [isSelectingSome, setOption]);
 
   React.useEffect(() => {
-    if (isSelectingSome && inputRef.current) {
-      inputRef.current.focus({ preventScroll: true });
+    if (isSelectingSome) {
+      api.blockSelection.focus();
     } else if (inputRef.current) {
       inputRef.current.blur();
     }
-  }, [isSelectingSome]);
+  }, [api.blockSelection, isSelectingSome]);
 
   const handleKeyDown = React.useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {

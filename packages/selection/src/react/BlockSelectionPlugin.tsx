@@ -36,6 +36,8 @@ import {
   setBlockSelectionTexts,
 } from './transforms/setBlockSelectionNodes';
 
+const FOCUSING_SHADOW_INPUT = new WeakSet<SlateEditor>();
+
 export type BlockSelectionConfig = PluginConfig<
   'blockSelection',
   {
@@ -238,7 +240,13 @@ export const BlockSelectionPlugin = createTPlatePlugin<BlockSelectionConfig>({
         const shadowInputRef = getOption('shadowInputRef');
 
         if (shadowInputRef?.current) {
-          shadowInputRef.current.focus({ preventScroll: true });
+          FOCUSING_SHADOW_INPUT.add(editor);
+
+          try {
+            shadowInputRef.current.focus({ preventScroll: true });
+          } finally {
+            FOCUSING_SHADOW_INPUT.delete(editor);
+          }
         }
       },
       getNodes: (options) => {
@@ -459,6 +467,7 @@ export const BlockSelectionPlugin = createTPlatePlugin<BlockSelectionConfig>({
         },
         setSelection(props) {
           if (
+            !FOCUSING_SHADOW_INPUT.has(editor) &&
             getOptions().selectedIds!.size > 0 &&
             !editor.getOption(BlockMenuPlugin, 'openId')
           ) {

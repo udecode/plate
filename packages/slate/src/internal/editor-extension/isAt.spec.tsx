@@ -200,6 +200,58 @@ describe('isAt', () => {
           true
         );
       });
+
+      it('returns false when block, start, and end are combined on a partial single-block range', () => {
+        const input = createEditor(
+          (
+            <editor>
+              <hp>
+                text <anchor />
+                he
+                <focus />
+                re
+              </hp>
+            </editor>
+          ) as any
+        );
+
+        expect(input.api.isAt({ block: true, end: true, start: true })).toBe(
+          false
+        );
+      });
+
+      it('returns false when block, start, and end are combined on a collapsed cursor in non-empty text', () => {
+        const input = createEditor(
+          (
+            <editor>
+              <hp>
+                text <cursor />
+                here
+              </hp>
+            </editor>
+          ) as any
+        );
+
+        expect(input.api.isAt({ block: true, end: true, start: true })).toBe(
+          false
+        );
+      });
+
+      it('returns false when start and end are combined and only start matches', () => {
+        const input = createEditor(
+          (
+            <editor>
+              <hp>
+                <anchor />
+                text
+                <focus /> here
+              </hp>
+            </editor>
+          ) as any
+        );
+
+        expect(input.api.isAt({ end: true, start: true })).toBe(false);
+      });
     });
   });
 
