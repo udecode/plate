@@ -343,6 +343,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'voice-compliance-consent-pii-and-zero-audio':
     '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
+  'scoped-writer-lens-sync-redaction':
+    '单房间实时 suggest/edit EditorLens 线上级部分树与子块脱敏、光标坐标屏蔽与 WORM psl1. 回执',
   'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
     '工作区 AI 共享弹窗智能体访问授权、定时任务防提权、零泄露上下文/技能防火墙与 WORM pwa1. 回执',
   'ai-block-prompt-injection-and-cloudsafe-egress':

@@ -67,6 +67,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
   {
     canaries: [
       { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
+      {
+        id: 'scoped-writer-lens-sync-redaction',
+        title:
+          'Single-room live suggest/edit EditorLens wire redaction, text.mask, presence masking & psl1. receipts',
+      },
       { id: 'section-tab-redaction', title: 'Section and tab redaction' },
       { id: 'press-redaction', title: 'Published press redaction' },
       { id: 'deck-redaction', title: 'Slide deck redaction' },
@@ -1096,7 +1101,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
