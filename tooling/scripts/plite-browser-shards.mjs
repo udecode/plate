@@ -67,7 +67,11 @@ const PLATE_SHARED_RUNTIME_PREFIXES = [
 ];
 
 const matchesPrefix = (file, prefix) =>
-  prefix.endsWith('/') ? file.startsWith(prefix) : file === prefix;
+  prefix.endsWith('/')
+    ? file.startsWith(prefix)
+    : file === prefix ||
+      file.startsWith(`${prefix}.`) ||
+      file.startsWith(`${prefix}/`);
 
 const isTestOrProse = (file) =>
   /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file) ||
@@ -158,9 +162,11 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/www/src/app/(app)/examples/plite/_examples/search-highlighting',
       'apps/www/src/app/(app)/examples/plite/_examples/shadow-dom',
       'apps/www/src/app/(app)/examples/plite/_examples/styling',
+      'apps/www/src/app/(app)/examples/plite/_examples/widget-replace-decorations',
     ],
     specs: [
       'tests/plite-browser/inline-void-drag.spec.ts',
+      'tests/plite-browser/widget-replace-decorations.spec.ts',
       'tests/plite-browser/donor/examples/check-lists.test.ts',
       'tests/plite-browser/donor/examples/code-highlighting.test.ts',
       'tests/plite-browser/donor/examples/cross-editor-drag.test.ts',

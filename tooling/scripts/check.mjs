@@ -443,8 +443,11 @@ const lockfileReach = (pairs) => {
 };
 
 // ci-workflow.test.mjs lists tooling/scripts to find check scripts that no
-// step runs, so it reaches each one without naming it.
+// step runs, and plite-browser-shards.test.mjs lists apps/plite/tests/plite-browser
+// to verify shard coverage, so both reach those folders without naming each file.
 const CHECK_SCRIPT = /^tooling\/scripts\/(?:check-.*|.*-check)\.mjs$/u;
+const PLITE_BROWSER_SPEC =
+  /^apps\/plite\/tests\/plite-browser\/.*\.(?:spec|test)\.tsx?$/u;
 
 const packageDiff = () =>
   spawnSync(
@@ -597,6 +600,9 @@ const reachesTests = (files) => {
           ...(toolingReach(file)?.tests ?? []),
           ...(CHECK_SCRIPT.test(file)
             ? ['tooling/scripts/ci-workflow.test.mjs']
+            : []),
+          ...(PLITE_BROWSER_SPEC.test(file)
+            ? ['tooling/scripts/plite-browser-shards.test.mjs']
             : []),
         ].filter(inTestSuite)
       ),
