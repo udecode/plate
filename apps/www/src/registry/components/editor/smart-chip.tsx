@@ -1257,7 +1257,12 @@ export function SmartChipElement(
       <span className="flex items-center gap-1">
         {href && (
           <Button asChild size="xs" variant="ghost">
-            <a href={href} rel="noopener noreferrer" target="_blank">
+            <a
+              aria-label="Open link"
+              href={href}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
               <ExternalLinkIcon className="mr-1 size-3" />
               Open
             </a>

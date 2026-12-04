@@ -132,7 +132,8 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
           };
         },
         match: [{ attributes: { [HTML_SMART_CHIP_ATTR]: true }, tag: 'a' }],
-        priority: 11,
+        // Priority 14 avoids colliding with BaseInlineEquationPlugin (11) and BaseEquationPlugin (12).
+        priority: 14,
       },
       markdown: {
         encode: ({ encodePhrasing, node, preserve }) => {

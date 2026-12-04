@@ -57,6 +57,7 @@ export function ExportHtmlButton({
   return (
     <Button asChild className={className}>
       <a
+        aria-label="Export HTML"
         download="editor-export.html"
         href={url ?? undefined}
         rel="noopener noreferrer"

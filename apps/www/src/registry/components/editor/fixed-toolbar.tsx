@@ -37,7 +37,9 @@ export function FixedToolbar({
   className,
   ref,
   ...props
-}: React.ComponentProps<typeof Toolbar>) {
+}: Omit<React.ComponentProps<typeof Toolbar>, 'children'> & {
+  children?: React.ReactNode;
+}) {
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
   const toolbarRef = useComposedRef(ref, setToolbar);
   const [overflow, setOverflow] = React.useState({ end: false, start: false });

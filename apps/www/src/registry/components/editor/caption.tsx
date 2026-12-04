@@ -111,8 +111,9 @@ export function CaptionButton({
   return (
     <Button
       {...props}
-      onClick={(event) => {
-        onClick?.(event);
+      onClick={(...args) => {
+        onClick?.(...args);
+        const [event] = args;
 
         if (event.defaultPrevented) return;
 

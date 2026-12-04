@@ -3,6 +3,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   SearchIcon,
   XIcon,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ const LUCIDE_ICONS = {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   SearchIcon,
   XIcon,
 };

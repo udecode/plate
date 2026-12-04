@@ -225,7 +225,7 @@ export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 export function SettingsDialog({
   trigger,
 }: {
-  trigger?: React.ReactNode;
+  trigger?: React.ReactElement;
 } = {}) {
   const [tempModel, setTempModel] = React.useState(
     () => models.find((m) => m.value === getAIConfig().model) ?? DEFAULT_MODEL
@@ -278,6 +278,7 @@ export function SettingsDialog({
           className="absolute end-[28px] top-0 h-full"
         >
           <a
+            aria-label={`Get ${label}`}
             className="flex items-center"
             href="https://vercel.com/docs/ai-gateway"
             rel="noopener noreferrer"

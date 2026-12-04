@@ -130,6 +130,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-fix-ui-sdk-registry-types",
+      "href": "/registry/changelog/2026-12-04-fix-ui-sdk-registry-types.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix ui-sdk TypeScript compatibility and anchor labels in editor registry components",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "caption",
+        "fixed-toolbar",
+        "link",
+        "settings-dialog",
+        "html-export",
+        "smart-chip"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-fix-wave2-plugin-injection",
       "href": "/registry/changelog/2026-12-04-fix-wave2-plugin-injection.json",
       "status": "draft",

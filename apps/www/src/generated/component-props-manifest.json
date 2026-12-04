@@ -4149,7 +4149,7 @@
           }
         ],
         "extends": [
-          "React.ComponentProps<typeof Toolbar>"
+          "Omit<React.ComponentProps<typeof Toolbar>, 'children'>"
         ]
       }
     ],
@@ -7788,7 +7788,7 @@
           {
             "name": "trigger",
             "required": false,
-            "type": "React.ReactNode"
+            "type": "React.ReactElement"
           }
         ],
         "source": "apps/www/src/registry/components/editor/settings-dialog.tsx",

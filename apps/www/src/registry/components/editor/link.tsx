@@ -596,7 +596,7 @@ const preventFocusLoss = (event: React.MouseEvent) => {
 function FloatingLinkInput({
   field,
   ...props
-}: React.ComponentPropsWithRef<'input'> & { field: 'text' | 'url' }) {
+}: React.ComponentProps<typeof Input> & { field: 'text' | 'url' }) {
   const { store } = useEditor().plugin(linkPlugin);
 
   return (
