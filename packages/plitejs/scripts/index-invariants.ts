@@ -1895,8 +1895,20 @@ const curatedCases: ReadonlyArray<readonly [string, () => void]> = [
         tx.records.patch(cellsSet, 'k1', { set: { value: 200 } });
         secondDraftVal = tx.index(sumIdx);
       });
-      assert.equal(firstDraftVal, 122);
-      assert.equal(secondDraftVal, 222);
+      const assertIndexOracleValue = (
+        label: string,
+        actual: number,
+        expected: number
+      ) => {
+        if (actual !== expected) {
+          throw new Error(
+            `oracle-mismatch: ${label} served ${actual}, expected ${expected}`
+          );
+        }
+      };
+
+      assertIndexOracleValue('aborted-first-draft', firstDraftVal, 122);
+      assertIndexOracleValue('committed-second-draft', secondDraftVal, 222);
 
       // 3. Ancestor query on top-level block (`path.length === 1`) returns empty array (`index-engine.ts:2381`)
       const topAncestors = defineIndex('curated.oracle.topAncestors', {
@@ -1906,22 +1918,24 @@ const curatedCases: ReadonlyArray<readonly [string, () => void]> = [
           return first ? ctx.nodes.ancestors(first.key).length : -1;
         },
       });
+      const committedSum = editor.read.index(sumIdx);
 
+      assertIndexOracleValue('committed-read-sum', committedSum, 222);
       assert.equal(editor.read.index(topAncestors), 0);
       assertReached(
         'index-lru-self-keep-and-draft-txkey-isolation',
-        firstDraftVal === 122 && secondDraftVal === 222
+        firstDraftVal === 122 &&
+          secondDraftVal === 222 &&
+          committedSum === 222 &&
+          editor.read.index(topAncestors) === 0
       );
 
       assertCalibration('index-oracle-mismatch', 'oracle-mismatch', () => {
-        const corruptedCached = 122;
-        const oracleValue = 222;
-
-        if (corruptedCached !== oracleValue) {
-          throw new Error(
-            'oracle-mismatch: draft index served stale value from aborted txKey'
-          );
-        }
+        assertIndexOracleValue(
+          'stale-aborted-txKey',
+          firstDraftVal,
+          committedSum
+        );
       });
 
       editor.destroy();

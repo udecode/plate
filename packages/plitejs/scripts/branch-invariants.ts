@@ -954,11 +954,33 @@ const runCuratedOracleGapBoundaries = () => {
 
   assert.equal(afterReattachRebase.status, 'rebased');
   assert.deepEqual(textsOf(brReattach.read.value()), ['seed!']);
-  assertReached('branch-detached-unchanged-reattach', true);
+  assertReached(
+    'branch-detached-unchanged-reattach',
+    unchangedRes.status === 'unchanged' &&
+      afterReattachRebase.status === 'rebased' &&
+      textsOf(brReattach.read.value())[0] === 'seed!'
+  );
   brReattach.destroy();
   edReattach.destroy();
 
   // 2. Strategy 'parent' vs 'branch' insert tie-break & set_props resolution (`branch-merge.ts:1779,1889,2043,2407`)
+  const assertBranchStrategyWinner = (
+    strategy: 'branch' | 'parent',
+    mergedText: string | undefined,
+    mergedAlign: string | undefined
+  ) => {
+    const expectedText = strategy === 'parent' ? 'aPb' : 'aBb';
+    const expectedAlign = strategy === 'parent' ? 'right' : 'center';
+
+    if (mergedText !== expectedText || mergedAlign !== expectedAlign) {
+      throw new Error(
+        `strategy-winner: merge under ${strategy} produced (${String(mergedText)}, ${String(mergedAlign)}), expected (${expectedText}, ${expectedAlign})`
+      );
+    }
+  };
+  let observedParentText: string | undefined;
+  let observedParentAlign: string | undefined;
+
   for (const strategy of ['parent', 'branch'] as const) {
     const edStrat = createEditor({
       initialValue: [
@@ -985,8 +1007,11 @@ const runCuratedOracleGapBoundaries = () => {
     const mergedAlign = (edStrat.read.children()[0] as { align?: string })
       .align;
 
-    assert.equal(mergedText, strategy === 'parent' ? 'aPb' : 'aBb');
-    assert.equal(mergedAlign, strategy === 'parent' ? 'right' : 'center');
+    assertBranchStrategyWinner(strategy, mergedText, mergedAlign);
+    if (strategy === 'parent') {
+      observedParentText = mergedText;
+      observedParentAlign = mergedAlign;
+    }
     assert.equal(textsOf(edStrat.read.value())[1], 'tail!');
     brStrat.destroy();
     edStrat.destroy();
@@ -1087,17 +1112,20 @@ const runCuratedOracleGapBoundaries = () => {
     note: 'parent-only',
     status: 'closed',
   });
-  assertReached('branch-adjacent-delete-and-record-merge', true);
+  assertReached(
+    'branch-adjacent-delete-and-record-merge',
+    recMerge.status === 'merged' &&
+      textsOf(edRec.read.value())[0] === 'ef' &&
+      edRec.read.records.get(itemSet, 'r1')?.status === 'done' &&
+      edRec.read.records.get(itemSet, 'r2')?.status === 'closed'
+  );
 
   assertCalibration('branch-strategy-winner', 'strategy-winner', () => {
-    const corruptedWinner = 'parent';
-    const requestedStrategy = 'branch';
-
-    if (corruptedWinner !== requestedStrategy) {
-      throw new Error(
-        'strategy-winner: merge picked parent under branch strategy'
-      );
-    }
+    assertBranchStrategyWinner(
+      'branch',
+      observedParentText,
+      observedParentAlign
+    );
   });
 
   brRec.destroy();

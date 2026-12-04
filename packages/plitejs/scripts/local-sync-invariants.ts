@@ -990,7 +990,13 @@ const checkOracleGapBoundaries = async () => {
   assert.equal(oplogA.document().children.length, 3);
   assert.deepEqual(textsA, textsB);
   assert.ok(textsA.includes('from-A') && textsA.includes('from-B'));
-  assertReached('local-sync-id-remint-preserved-both', true);
+  assertReached(
+    'local-sync-id-remint-preserved-both',
+    oplogA.document().children.length === 3 &&
+      textsA.includes('from-A') &&
+      textsA.includes('from-B') &&
+      JSON.stringify(textsA) === JSON.stringify(textsB)
+  );
   oplogA.destroy();
   oplogB.destroy();
 
@@ -1023,7 +1029,10 @@ const checkOracleGapBoundaries = async () => {
 
   assert.equal(keepRes.status, 'conflict');
   assert.ok(keepRes.conflicts.length > 0);
-  assertReached('local-sync-merge-cold-keep-conflicts', true);
+  assertReached(
+    'local-sync-merge-cold-keep-conflicts',
+    keepRes.status === 'conflict' && keepRes.conflicts.length > 0
+  );
   oplogCold.destroy();
 
   // 3. Ciphertext 16-byte boundary (empty plaintext AES-GCM tag = 16 bytes) & oversized relay envelope (`crypto.ts:1567,1692`, `relay.ts:287`)
@@ -1061,19 +1070,35 @@ const checkOracleGapBoundaries = async () => {
     storage: memoryStorageAdapter(),
   });
 
+  const assertBlindRelaySizeCap = (
+    res: Readonly<{ ok: boolean; reason?: string }>,
+    envelopeBytes: number,
+    maxBytes: number
+  ) => {
+    if (envelopeBytes > maxBytes && (res.ok || res.reason !== 'size')) {
+      throw new Error(
+        `size-cap: BlindRelay accepted oversized envelope (${envelopeBytes} > ${maxBytes}, ok=${String(res.ok)}, reason=${String(res.reason)})`
+      );
+    }
+  };
+  const emptyEnvBytes = new TextEncoder().encode(
+    JSON.stringify(emptyEnv)
+  ).byteLength;
+
   await tinyRelay.publishEpoch(genesis.epochRecord);
   const bigRes = await tinyRelay.publishEnvelope(emptyEnv);
 
-  assert.equal(bigRes.ok, false);
-  assert.equal(bigRes.reason, 'size');
-  assertReached('local-sync-empty-ciphertext-and-size-cap', true);
+  assertBlindRelaySizeCap(bigRes, emptyEnvBytes, 128);
+  assertReached(
+    'local-sync-empty-ciphertext-and-size-cap',
+    emptyDec.ok &&
+      emptyDec.plaintext.byteLength === 0 &&
+      !bigRes.ok &&
+      bigRes.reason === 'size'
+  );
 
   assertCalibration('local-sync-size-cap', 'size-cap', () => {
-    const corruptedAccepted = { ok: true, reason: 'size' };
-
-    if (corruptedAccepted.ok) {
-      throw new Error('size-cap: BlindRelay accepted oversized envelope');
-    }
+    assertBlindRelaySizeCap({ ...bigRes, ok: true }, emptyEnvBytes, 128);
   });
 };
 

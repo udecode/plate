@@ -701,9 +701,29 @@ const checkOracleGapBoundaries = () => {
   );
   const beforeDeleteNotifications = shapeNotifications;
 
+  const assertShapeDeleteNotified = (
+    beforeCount: number,
+    afterCount: number,
+    matchedIds: readonly string[],
+    expectedIds: readonly string[]
+  ) => {
+    if (
+      afterCount <= beforeCount ||
+      JSON.stringify(matchedIds) !== JSON.stringify(expectedIds)
+    ) {
+      throw new Error(
+        `shape-notify: shape subscription missed document deletion (before=${beforeCount}, after=${afterCount}, matched=${JSON.stringify(matchedIds)})`
+      );
+    }
+  };
+
   ws.delete(dC);
-  assert.equal(shapeNotifications > beforeDeleteNotifications, true);
-  assert.deepEqual(lastMatchedIds, ['doc-a']);
+  assertShapeDeleteNotified(
+    beforeDeleteNotifications,
+    shapeNotifications,
+    lastMatchedIds,
+    ['doc-a']
+  );
   unsub();
   sub.close();
 
@@ -715,31 +735,46 @@ const checkOracleGapBoundaries = () => {
   });
 
   okSub.close();
-  assert.throws(() => {
+  let tooLongRejected = false;
+
+  try {
     ws.subscribeShape({
       where: { field: tooLongField, op: 'exists' },
     });
-  });
+  } catch {
+    tooLongRejected = true;
+  }
+  assert.equal(tooLongRejected, true);
 
   // Handle retain/release transitions (`workspace.ts:1069`)
   const handleA = ws.doc(dA);
 
   assert.equal(handleA.isRetained(), false);
   const release = handleA.retain();
+  const retainedBeforeRelease = handleA.isRetained();
 
-  assert.equal(handleA.isRetained(), true);
+  assert.equal(retainedBeforeRelease, true);
   release();
-  assert.equal(handleA.isRetained(), false);
+  const retainedAfterRelease = handleA.isRetained();
 
-  assertReached('workspace-nested-filter-cycle-depth-and-retention', true);
+  assert.equal(retainedAfterRelease, false);
+
+  assertReached(
+    'workspace-nested-filter-cycle-depth-and-retention',
+    !ws.graph.hasCycle(dA, { kind: 'link', maxDepth: 1 }) &&
+      ws.graph.hasCycle(dA, { kind: 'link', maxDepth: 2 }) &&
+      shapeNotifications > beforeDeleteNotifications &&
+      tooLongRejected &&
+      retainedBeforeRelease &&
+      !retainedAfterRelease
+  );
   assertCalibration('workspace-shape-delete-notify', 'shape-notify', () => {
-    const corruptedNotified = false;
-
-    if (!corruptedNotified) {
-      throw new Error(
-        'shape-notify: shape subscription missed document deletion'
-      );
-    }
+    assertShapeDeleteNotified(
+      beforeDeleteNotifications,
+      beforeDeleteNotifications,
+      lastMatchedIds,
+      ['doc-a']
+    );
   });
 
   ws.destroy();

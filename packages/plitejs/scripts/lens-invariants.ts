@@ -896,6 +896,18 @@ runCase('oracle-gap-boundaries', () => {
   const readOnlyInner = defineLens({ name: 'ro-inner', readOnly: true });
   const composedRo = composeLenses(writableOuter, readOnlyInner);
   const roView = createEditorView(edRo, { lens: composedRo });
+  const assertReadOnlyLensRejected = (
+    rejected: boolean,
+    beforeSnapshot: string,
+    afterSnapshot: string
+  ) => {
+    if (!rejected || beforeSnapshot !== afterSnapshot) {
+      throw new Error(
+        `lens-readonly-law: composed readOnly lens accepted write (rejected=${String(rejected)}, mutated=${String(beforeSnapshot !== afterSnapshot)})`
+      );
+    }
+  };
+  const roBeforeSnapshot = JSON.stringify(edRo.read.value());
   let roRejected = false;
 
   try {
@@ -905,6 +917,9 @@ runCase('oracle-gap-boundaries', () => {
   } catch (error) {
     roRejected = error instanceof Error && error.name === 'EditorReadOnlyError';
   }
+  const roAfterSnapshot = JSON.stringify(edRo.read.value());
+
+  assertReadOnlyLensRejected(roRejected, roBeforeSnapshot, roAfterSnapshot);
   assertReached('lens-composed-readonly', roRejected);
 
   // 2. Root allowCreate enforcement (`lens.ts:358`)
@@ -1012,13 +1027,11 @@ runCase('oracle-gap-boundaries', () => {
 
   // 5. Calibration: verify a corrupted read-only lens acceptance fails the named law
   assertCalibration('lens-readonly-bypass', 'lens-readonly-law', () => {
-    const corruptedAccepted = true;
-
-    if (corruptedAccepted) {
-      throw new Error(
-        'lens-readonly-law: composed readOnly lens accepted write'
-      );
-    }
+    assertReadOnlyLensRejected(
+      false,
+      roBeforeSnapshot,
+      JSON.stringify(edRo.read.value())
+    );
   });
 
   edRo.destroy();

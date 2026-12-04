@@ -473,8 +473,9 @@ export function minInteractionMode(
 
 /**
  * Partial order for revision receipt strictness:
- * `'none'` < `'ink-loop'` / `'comparison'` < `'any'`.
- * `'ink-loop'` and `'comparison'` are incomparable, so switching between them is not a tightening.
+ * `'none'` < `'any'` < `'ink-loop'` and `'none'` < `'any'` < `'comparison'`.
+ * `'ink-loop'` and `'comparison'` are incomparable, so switching between them is not a tightening,
+ * and merging `'ink-loop'` or `'comparison'` with `'any'` or the other specific kind never downgrades.
  */
 export function isRevisionReceiptTightening(
   base: RevisionReceiptRequirement,
@@ -482,7 +483,12 @@ export function isRevisionReceiptTightening(
 ): boolean {
   if (base === candidate) return true;
   if (base === 'none') return true;
-  if (candidate === 'any') return true;
+  if (
+    base === 'any' &&
+    (candidate === 'ink-loop' || candidate === 'comparison')
+  ) {
+    return true;
+  }
 
   return false;
 }
@@ -492,10 +498,10 @@ function mergeRevisionReceiptRequirement(
   right: RevisionReceiptRequirement | undefined
 ): RevisionReceiptRequirement {
   if (!right || right === 'none') return left;
-  if (left === 'none') return right;
+  if (left === 'none' || left === 'any') return right;
   if (left === right) return left;
 
-  return 'any';
+  return left;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1425,7 +1431,10 @@ export function resolveDelegatedAgentPolicy(
   }
 
   const deniedSet = new Set(managed.deniedTools);
-  const managedAllowed = managed.allowedTools;
+  const managedAllowed =
+    managed.allowManagedPermissionRulesOnly === true
+      ? (managed.allowedTools ?? [])
+      : managed.allowedTools;
   const parentTools =
     input.parentAllowedTools === undefined || input.parentAllowedTools === null
       ? (managedAllowed ?? null)

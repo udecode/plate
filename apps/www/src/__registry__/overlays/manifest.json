@@ -745,7 +745,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "4f6e3a6d5d296ae518a2588a6127e9a9d312e2c6a34f49fdbd0af41946b2ee84",
+  "generation": "02df5ff619e3668c19f332e6890b3610fe8f3345313db7b71815ae0c58826c6d",
   "itemCount": 310,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1384,7 +1384,7 @@
     "r/agent-chat.json": "91c4e9242657e1cd8ecf13155d0e8f221ca3e563e55bc7d0a3e61c183abf4abc",
     "r/agent-composer-demo.json": "0afb2708227e5cce6fe26fb424af113138e91b5e1b57f49e8c5363ae48c62f2f",
     "r/agent-composer.json": "720b9d4d0f8f8aa9645f85edad4da330235c0ec6b119286cffcd8bb06ca54cf7",
-    "r/agent-policy.json": "0f7ee53973d388705e077b9101b2024e9ef2e95ec09bae7409e3ad88bade37b0",
+    "r/agent-policy.json": "1c9e15b11e9873aad177437edb41e4435fa2df325bd5d3671b64c36d2eb2ebcf",
     "r/agent-starter-demo.json": "c54a9bdcc59144b1e72d4c11c7654a3f62ab2bb0076e49893f22e9e098d831d7",
     "r/agent-starter.json": "071090f4e70f3ecfa79715b06df368493fb7c20d485073956f4ade8fda27eaaa",
     "r/agent-trace-drawer.json": "930ef35cd18cf4dd80e3ab78c93afe02f10ea26bfa82f4ec7b306decfe40f438",
