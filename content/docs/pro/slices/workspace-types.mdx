@@ -1,0 +1,50 @@
+---
+title: Workspace Supertags
+description: Attach composable #supertags with C3 MRO inherited typed fields, live .base YAML query views over D1 JSON1, bounded /= formulas, and idempotent /button actions on Cloudflare Workers.
+---
+
+<ComponentPreview
+  name="supertags-demo"
+  height="720px"
+  caption="Attach composable #supertags with inherited typed properties, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= formulas, and trigger /button workspace actions."
+/>
+
+<ProSliceInfo name="workspace-types" />
+
+## What it solves
+
+- Resolves composable `#supertag` multiple inheritance using C3 MRO with monotonic security lattices (`locked`, `required`, `sensitivity`), rejecting cycles, inconsistent precedence orders, and field-type conflicts before saving.
+- Persists schemas and typed document properties in Cloudflare D1 using single-row atomic optimistic CAS (`supertag_docs` with `tags_json` and `properties_json`) so concurrent losing writes never desynchronize tag indexes.
+- Compiles `.base` YAML views into parameterized SQLite/D1 JSON1 queries with 2-valued predicate guards, NULL-safe keyset cursors bound to `(tenantId, spaceId, viewSpecHash, visibilityGeneration)`, and a hard 80-parameter limit.
+- Runs under strict Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker runtime overhead and pairs directly with `@plate-business/security-kernel` (`kernel.createBusinessWorkspaceTypesGuard()`) for server-authoritative admission locks, two-world field redaction, formula non-interference, and signed WORM action receipts.
+
+## Quickstart
+
+```ts
+import { D1WorkspaceTypesStore } from '@/lib/workspace-types/workspace-types-store';
+import { createWorkspaceTypesWorkerHandler } from '@/lib/workspace-types/workspace-types-worker';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const store = new D1WorkspaceTypesStore(env.DB);
+    return createWorkspaceTypesWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      businessGuard: securityKernel.createBusinessWorkspaceTypesGuard({
+        defaultSpaceId: 'default',
+      }),
+      store,
+    })(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/workspace-types` or `npx @platejs/cli sync @plate-pro/workspace-types` copies `@lib/workspace-types/README.md` into your repository with route specs, D1 schema SQL, and Business guard wiring notes.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

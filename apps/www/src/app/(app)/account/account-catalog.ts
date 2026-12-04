@@ -178,6 +178,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace query FTS5/JSON1 ACL, signed cursor isolation & zero-oracle aggregates',
       },
+      {
+        id: 'workspace-schemas-lock-redaction-and-formula-sandbox',
+        title:
+          'Workspace supertag schema locks, two-world field redaction, formula sandbox & pra1. WORM receipts',
+      },
     ],
     id: 'agents',
   },
@@ -878,6 +883,25 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     relatedPluginHref: '/docs/workspace',
     title: 'Multi-Vault MCP, ACP & CloudSafe Memory Router',
   },
+  {
+    category: 'workspace',
+    demoHref: '/blocks/supertags-demo',
+    description:
+      'Zero-platejs Cloudflare Worker, single-row atomic D1/Memory CAS store with tags_json, #9 SQLite/D1 JSON1 2-valued query & keyset cursor pack, bounded /= formulas, and Business-guard-ready /button actions.',
+    docHref: '/docs/pro/slices/workspace-types',
+    files: [
+      '@lib/workspace-types/supertags-engine.ts',
+      '@lib/workspace-types/workspace-types-store.ts',
+      '@lib/workspace-types/workspace-types-query.ts',
+      '@lib/workspace-types/workspace-types-worker.ts',
+      '@lib/workspace-types/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
+    name: 'workspace-types',
+    registryDependencies: ['@plate/supertags-engine', '@plate/supertags'],
+    relatedPluginHref: '/docs/records',
+    title: 'Workspace Supertags & .base D1/JSON1 Worker',
+  },
 ];
 
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
@@ -941,7 +965,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

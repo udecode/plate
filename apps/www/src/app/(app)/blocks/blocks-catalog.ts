@@ -52,6 +52,7 @@ const BUSINESS_SLICE_NAMES = new Set([
   'sources',
   'synced-block',
   'templates',
+  'workspace-types',
 ]);
 
 // Gallery copy per live `/blocks/<slug>` route. Every slug must be a registry
@@ -82,6 +83,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Review multi-doc agent WorkspaceBranch diffs across a folder tree, enforce write-set fences, run locked-clause-safe find/replace, and merge approved files atomically.',
       title: 'Branch review inbox',
+    },
+    'supertags-demo': {
+      description:
+        'Attach composable #supertags with inherited typed properties, edit live .base Table/Board/Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
+      title: 'Workspace supertags & .base',
     },
     'chat-doc-artifact-demo': {
       description:

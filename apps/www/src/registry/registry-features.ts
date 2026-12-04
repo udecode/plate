@@ -2148,4 +2148,68 @@ export const registryFeatures: Registry['items'] = [
     title: 'Meeting Notes Workspace Static',
     type: 'registry:component',
   },
+  {
+    description:
+      'Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.',
+    files: [
+      {
+        path: 'lib/supertags-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/supertags-plugin.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/supertags-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/supertags.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-types',
+          title: 'Workspace Supertags',
+        },
+      ],
+      examples: ['supertags-demo'],
+    },
+    name: 'supertags',
+    title: 'Workspace Supertags',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.',
+    files: [
+      {
+        path: 'lib/supertags-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/supertags-plugin.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/supertags-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-types',
+          title: 'Workspace Supertags',
+        },
+      ],
+      examples: ['supertags-demo'],
+    },
+    name: 'supertags-static',
+    title: 'Workspace Supertags Static',
+    type: 'registry:component',
+  },
 ];

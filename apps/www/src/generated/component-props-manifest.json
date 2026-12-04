@@ -7402,6 +7402,385 @@
         "description": "Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`), Accept/Reject and advance (`Mod+Shift+Y` / `Mod+Shift+U` and `Mod+Alt+Y/N`), author filtering, related-change resolution, undoable bulk decisions, and a `Markup | Final | Original` view toggle."
       }
     ],
+    "supertags": [
+      {
+        "name": "ActionButtonElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "action-button"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseActionButtonPlugin>"
+        ]
+      },
+      {
+        "name": "ActionButtonElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "action-button-chip"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseActionButtonPlugin>"
+        ]
+      },
+      {
+        "name": "InlineFormulaElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-formula"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseInlineFormulaPlugin>"
+        ]
+      },
+      {
+        "name": "InlineFormulaElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-formula-chip"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseInlineFormulaPlugin>"
+        ]
+      },
+      {
+        "name": "SupertagBaseView",
+        "props": [
+          {
+            "name": "docs",
+            "required": true,
+            "type": "readonly SupertagDocumentRecord[]"
+          },
+          {
+            "name": "onOpenDoc",
+            "required": true,
+            "type": "(docId: string) => void"
+          },
+          {
+            "name": "onPatchCell",
+            "required": true,
+            "type": "( docId: string, field: string, value: SupertagScalarValue ) => void"
+          },
+          {
+            "name": "registry",
+            "required": true,
+            "type": "SupertagSchemaRegistry"
+          },
+          {
+            "name": "spec",
+            "required": true,
+            "type": "SupertagBaseViewSpec"
+          },
+          {
+            "name": "activeDocId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "filterTag",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "generatedColumns",
+            "required": false,
+            "type": "readonly SupertagGeneratedColumnSpec[]",
+            "default": "NO_GENERATED_COLUMNS"
+          },
+          {
+            "name": "onFilterTagChange",
+            "required": false,
+            "type": "(tag: string) => void"
+          },
+          {
+            "name": "tags",
+            "required": false,
+            "type": "readonly string[]",
+            "default": "DEFAULT_FILTER_TAGS"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-base-view"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-view"
+          }
+        ]
+      },
+      {
+        "name": "SupertagBaseViewStatic",
+        "props": [
+          {
+            "name": "docs",
+            "required": true,
+            "type": "readonly SupertagDocumentRecord[]"
+          },
+          {
+            "name": "registry",
+            "required": true,
+            "type": "SupertagSchemaRegistry"
+          },
+          {
+            "name": "spec",
+            "required": true,
+            "type": "SupertagBaseViewSpec"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-base-view-static"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "SupertagElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-mro"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSupertagPlugin>"
+        ]
+      },
+      {
+        "name": "SupertagElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-pill"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSupertagPlugin>"
+        ]
+      },
+      {
+        "name": "SupertagPill",
+        "props": [
+          {
+            "name": "registry",
+            "required": true,
+            "type": "SupertagSchemaRegistry"
+          },
+          {
+            "name": "tag",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-pill"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<'span'>"
+        ]
+      },
+      {
+        "name": "SupertagPropertyBar",
+        "props": [
+          {
+            "name": "doc",
+            "required": true,
+            "type": "SupertagDocumentRecord"
+          },
+          {
+            "name": "onPatchProperty",
+            "required": true,
+            "type": "(field: string, value: SupertagScalarValue) => void"
+          },
+          {
+            "name": "onToggleTag",
+            "required": true,
+            "type": "(tag: string, present: boolean) => void"
+          },
+          {
+            "name": "registry",
+            "required": true,
+            "type": "SupertagSchemaRegistry"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-property-bar"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      },
+      {
+        "name": "SupertagsRuntimeProvider",
+        "props": [
+          {
+            "name": "value",
+            "required": true,
+            "type": "SupertagsRuntimeValue"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags.tsx"
+      }
+    ],
+    "supertags-static": [
+      {
+        "name": "ActionButtonElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "action-button-chip"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseActionButtonPlugin>"
+        ]
+      },
+      {
+        "name": "InlineFormulaElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-formula-chip"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseInlineFormulaPlugin>"
+        ]
+      },
+      {
+        "name": "SupertagBaseViewStatic",
+        "props": [
+          {
+            "name": "docs",
+            "required": true,
+            "type": "readonly SupertagDocumentRecord[]"
+          },
+          {
+            "name": "registry",
+            "required": true,
+            "type": "SupertagSchemaRegistry"
+          },
+          {
+            "name": "spec",
+            "required": true,
+            "type": "SupertagBaseViewSpec"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-base-view-static"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "SupertagElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/supertags-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "supertag-pill"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSupertagPlugin>"
+        ]
+      }
+    ],
     "sync-review": [
       {
         "name": "SyncReview",

@@ -76,4 +76,17 @@ export const registryLib: Registry['items'] = [
     name: 'meeting-docs-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.',
+    files: [
+      {
+        path: 'lib/supertags-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'supertags-engine',
+    type: 'registry:lib',
+  },
 ];

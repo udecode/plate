@@ -1,5 +1,5 @@
 {
-  "generation": "02df5ff619e3668c19f332e6890b3610fe8f3345313db7b71815ae0c58826c6d",
+  "generation": "0daafc6c26da1e5890e9b309a5e89bc299eacfc6e234a9d7f23702c9cc6a501a",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7728,6 +7728,92 @@
           ]
         },
         {
+          "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            },
+            {
+              "path": "components/editor/supertags.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags",
+          "title": "Workspace Supertags",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "popover",
+            "tooltip"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags-static",
+          "title": "Workspace Supertags Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8204,6 +8290,18 @@
             }
           ],
           "name": "meeting-docs-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "supertags-engine",
           "type": "registry:lib"
         },
         {
@@ -9693,6 +9791,41 @@
             "@plate/list",
             "@plate/workspace-query-bar",
             "button"
+          ]
+        },
+        {
+          "description": "Attach composable #supertags with C3 MRO inherited fields, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= rollups, and trigger /button workspace actions.",
+          "files": [
+            {
+              "path": "examples/supertags-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/supertags-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ]
+          },
+          "name": "supertags-demo",
+          "title": "Workspace Supertags",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/supertags",
+            "@plate/workspace-query-demo"
           ]
         },
         {
@@ -21061,6 +21194,92 @@
           ]
         },
         {
+          "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            },
+            {
+              "path": "components/editor/supertags.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags",
+          "title": "Workspace Supertags",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "popover",
+            "tooltip"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags-static",
+          "title": "Workspace Supertags Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -21537,6 +21756,18 @@
             }
           ],
           "name": "meeting-docs-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "supertags-engine",
           "type": "registry:lib"
         },
         {
@@ -23026,6 +23257,41 @@
             "@plate/list",
             "@plate/workspace-query-bar",
             "button"
+          ]
+        },
+        {
+          "description": "Attach composable #supertags with C3 MRO inherited fields, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= rollups, and trigger /button workspace actions.",
+          "files": [
+            {
+              "path": "examples/supertags-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/supertags-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ]
+          },
+          "name": "supertags-demo",
+          "title": "Workspace Supertags",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/supertags",
+            "@plate/workspace-query-demo"
           ]
         },
         {
@@ -34392,6 +34658,92 @@
           ]
         },
         {
+          "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            },
+            {
+              "path": "components/editor/supertags.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags",
+          "title": "Workspace Supertags",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "popover",
+            "tooltip"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/supertags-plugin.ts",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-plugin.ts"
+            },
+            {
+              "path": "components/editor/supertags-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/supertags-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ],
+            "examples": [
+              "supertags-demo"
+            ]
+          },
+          "name": "supertags-static",
+          "title": "Workspace Supertags Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -34868,6 +35220,18 @@
             }
           ],
           "name": "meeting-docs-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
+          "files": [
+            {
+              "path": "lib/supertags-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "supertags-engine",
           "type": "registry:lib"
         },
         {
@@ -36357,6 +36721,41 @@
             "@plate/list",
             "@plate/workspace-query-bar",
             "button"
+          ]
+        },
+        {
+          "description": "Attach composable #supertags with C3 MRO inherited fields, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= rollups, and trigger /button workspace actions.",
+          "files": [
+            {
+              "path": "examples/supertags-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/supertags-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/pro/slices/workspace-types",
+                "title": "Workspace Supertags"
+              }
+            ]
+          },
+          "name": "supertags-demo",
+          "title": "Workspace Supertags",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/supertags",
+            "@plate/workspace-query-demo"
           ]
         },
         {

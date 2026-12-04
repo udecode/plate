@@ -675,6 +675,31 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Attach composable #supertags with C3 MRO inherited fields, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= rollups, and trigger /button workspace actions.',
+    files: [
+      {
+        path: 'examples/supertags-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/supertags-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/pro/slices/workspace-types',
+          title: 'Workspace Supertags',
+        },
+      ],
+    },
+    name: 'supertags-demo',
+    title: 'Workspace Supertags',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes never reach the sync transport, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.',
     files: [
       {
