@@ -121,6 +121,21 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
+    "./workspace": {
+      "types": "./dist/workspace/index.d.ts",
+      "import": "./dist/workspace/index.js",
+      "default": "./dist/workspace/index.js"
+    },
+    "./workspace/server": {
+      "types": "./dist/workspace/server/index.d.ts",
+      "import": "./dist/workspace/server/index.js",
+      "default": "./dist/workspace/server/index.js"
+    },
+    "./workspace/react": {
+      "types": "./dist/workspace/react/index.d.ts",
+      "import": "./dist/workspace/react/index.js",
+      "default": "./dist/workspace/react/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -142,6 +157,7 @@
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
+    "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs workspace",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs plitejs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs plitejs test",
     "test:bun": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun test --timeout 30000 --preload ../../config/plite-source-test-setup.ts --path-ignore-patterns 'test/react/**' --path-ignore-patterns 'test/sync/cloudflare/**'",
@@ -155,6 +171,7 @@
     "test:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react-virtualized",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs sync",
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
+    "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs workspace",
     "test:react": "vitest run --config ./vitest.config.mjs",
     "test:workers": "vitest run --config ./vitest.config.workers.mjs",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs plitejs"

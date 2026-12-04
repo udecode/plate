@@ -1,0 +1,3398 @@
+import { isEditorBranch } from '../core/branch';
+import {
+  DocumentChange,
+  documentChangeBetween,
+  rebaseDocumentChange,
+} from '../core/change/document-change';
+import { cloneJson, jsonEqual } from '../core/change/json';
+import type { JsonEditorValue } from '../core/change/tokens';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntime,
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  setEditorRuntime,
+} from '../core/editor-runtime';
+import { composeLenses } from '../core/lens';
+import { runWithCohortObserverGuard } from '../core/transaction-runner';
+import { createEditorView } from '../editor-runtime-view';
+import type {
+  EditorBranch,
+  EditorBranchCheckpoint,
+  EditorBranchDiff,
+} from '../interfaces/branch';
+import type {
+  Editor,
+  EditorDocumentValue,
+  EditorView,
+  PluginsOf,
+  ValueOf,
+} from '../interfaces/editor';
+import type { EditorIndex } from '../interfaces/index-engine';
+import type { EditorLens } from '../interfaces/lens';
+import { SYNC_REBASE } from '../sync/wire/protocol';
+import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
+import { WorkspaceGraphStore } from './graph';
+import {
+  createEphemeralWorkspaceIndexReader,
+  WorkspaceIndexRuntime,
+} from './index-engine';
+import {
+  createDocSummaryIndex,
+  defaultDocProjection,
+  normalizeDocSummary,
+  summaryContentEqual,
+} from './projection';
+import { assertValidShapeFilter, evaluateShapeFilter } from './shape-filter';
+import type {
+  CreateWorkspaceOptions,
+  DocHandle,
+  DocHandleSnapshot,
+  DocHandleStatus,
+  DocId,
+  DocSummary,
+  DocSummaryInput,
+  DocUrl,
+  ShapeCursor,
+  ShapeSpec,
+  ShapeSubscriptionStatus,
+  StagedDoc,
+  Workspace,
+  WorkspaceBranch,
+  WorkspaceBranchCheckpoint,
+  WorkspaceBranchConflict,
+  WorkspaceBranchMergeResult,
+  WorkspaceCommit,
+  WorkspaceDocCohortOp,
+  WorkspaceLinkRef,
+  WorkspaceOpenOptions,
+  WorkspaceShapeSnapshot,
+  WorkspaceShapeSubscription,
+  WorkspaceSubmitCreateEntry,
+  WorkspaceSubmitDocEntry,
+  WorkspaceSubmitReceipt,
+  WorkspaceWireClientMessage,
+  WorkspaceWireServerMessage,
+} from './types';
+import {
+  formatDocUrl,
+  isValidDocId,
+  parseDocId,
+  resolveDocIdInput,
+} from './url';
+
+const DEFAULT_MAX_OPEN_DOCS = 64;
+const DEFAULT_RESOLVE_MAX_DOCS = 32;
+const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
+  'createEditor',
+  'createId',
+  'maxOpenDocs',
+  'projection',
+  'transport',
+]);
+const CREATE_DOC_ALLOWED_KEYS = new Set(['id', 'initialValue', 'summary']);
+const OPEN_DOC_ALLOWED_KEYS = new Set(['lens', 'resolve', 'signal']);
+const SHAPE_SPEC_ALLOWED_KEYS = new Set(['where']);
+const MERGE_ALLOWED_KEYS = new Set([
+  'dryRun',
+  'resolutions',
+  'strategy',
+  'validate',
+]);
+const REBASE_ALLOWED_KEYS = new Set(['dryRun', 'resolutions', 'strategy']);
+const BLOCKED_STAGED_DOC_KEYS = new Set<PropertyKey>([
+  'checkpoint',
+  'destroy',
+  'merge',
+  'rebase',
+  'restore',
+]);
+
+const toAbortError = (signal: AbortSignal, fallback: string): Error =>
+  signal.reason instanceof Error ? signal.reason : new Error(fallback);
+
+const createConfinedStagedDoc = <TEditor extends EditorRuntimeCarrier>(
+  branch: EditorBranch<TEditor>
+): StagedDoc<TEditor> => {
+  const proxy = new Proxy(branch, {
+    get(target, prop) {
+      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
+
+      return Reflect.get(target, prop, target);
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
+
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+    has(target, prop) {
+      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return false;
+
+      return Reflect.has(target, prop);
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target).filter(
+        (key) => !BLOCKED_STAGED_DOC_KEYS.has(key)
+      );
+    },
+  });
+
+  const rawBranch = branch as unknown as Editor;
+
+  setEditorRuntime(
+    proxy as unknown as Editor,
+    getEditorRuntime(rawBranch),
+    getEditorRuntimeOwner(rawBranch),
+    getEditorRuntimeRoot(rawBranch)
+  );
+
+  return proxy;
+};
+
+type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
+  baseSummaryMeta?: DocSummaryInput;
+  confirmedDoc?: EditorDocumentValue;
+  dirty: boolean;
+  editor: TEditor | null;
+  evictedDocument?: EditorDocumentValue;
+  generation: number;
+  grantGeneration: number;
+  handle: DocHandle<TEditor>;
+  id: DocId;
+  lens?: EditorLens;
+  listeners: Set<() => void>;
+  pendingWaiters: Array<
+    Readonly<{
+      reject: (error: unknown) => void;
+      resolve: (handle: DocHandle<TEditor>) => void;
+    }>
+  >;
+  retainCount: number;
+  serverVersion: number;
+  skipNextCommitCount: number;
+  snapshot: DocHandleSnapshot<TEditor>;
+  status: DocHandleStatus;
+  stopEditorSub: (() => void) | null;
+  summary: DocSummary | null;
+  summaryIndex: EditorIndex<DocSummaryInput> | null;
+  url: DocUrl;
+};
+
+type InternalShapeSub = {
+  closed: boolean;
+  cursor: ShapeCursor | null;
+  id: string;
+  listeners: Set<() => void>;
+  liveWaiters: Array<
+    Readonly<{ reject: (error: unknown) => void; resolve: () => void }>
+  >;
+  matchedSummaries: Map<DocId, DocSummary>;
+  snapshot: WorkspaceShapeSnapshot;
+  spec: ShapeSpec;
+  status: ShapeSubscriptionStatus;
+  subscription: WorkspaceShapeSubscription;
+};
+
+type QueuedSubmit = {
+  creates: readonly WorkspaceSubmitCreateEntry[];
+  deleteWasReady: ReadonlyMap<DocId, boolean>;
+  deletes: readonly DocId[];
+  docs: Array<{ change: DocumentChange; docId: DocId }>;
+  grantGeneration: number;
+  onRefused?: (
+    receipt: Extract<WorkspaceSubmitReceipt, { status: 'refused' }>
+  ) => void;
+  txid: string;
+};
+
+const makeInitialSnapshot = <TEditor extends EditorRuntimeCarrier>(
+  status: DocHandleStatus,
+  summary: DocSummary | null,
+  editor: TEditor | null
+): DocHandleSnapshot<TEditor> => {
+  if (status === 'ready' && editor !== null && summary !== null) {
+    return Object.freeze({ editor, status: 'ready', summary });
+  }
+  if (status === 'opening') {
+    return Object.freeze({ editor: null, status: 'opening', summary });
+  }
+  if (status === 'unavailable') {
+    return Object.freeze({
+      editor: null,
+      status: 'unavailable',
+      summary: null,
+    });
+  }
+
+  return Object.freeze({ editor: null, status: 'idle', summary });
+};
+
+const makeShapeSnapshot = (
+  status: ShapeSubscriptionStatus,
+  cursor: ShapeCursor | null,
+  matchedSummaries: ReadonlyMap<DocId, DocSummary>
+): WorkspaceShapeSnapshot => {
+  const docs = [...matchedSummaries.values()].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  );
+
+  return Object.freeze({
+    cursor,
+    docs: Object.freeze(docs),
+    status,
+  });
+};
+
+const linkIdentityKey = (link: WorkspaceLinkRef): string =>
+  link.resolved
+    ? `r|${link.targetId}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}`
+    : `u|${link.unresolvedTarget}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}|${link.label ?? ''}`;
+
+const mergeSummaryLinks = (
+  projectedLinks: readonly WorkspaceLinkRef[] | undefined,
+  baseLinks: readonly WorkspaceLinkRef[] | undefined
+): readonly WorkspaceLinkRef[] | undefined => {
+  if (!baseLinks || baseLinks.length === 0) return projectedLinks;
+  if (!projectedLinks || projectedLinks.length === 0) return baseLinks;
+
+  const seen = new Set<string>();
+  const merged: WorkspaceLinkRef[] = [];
+
+  for (const link of baseLinks) {
+    const key = linkIdentityKey(link);
+
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(link);
+    }
+  }
+  for (const link of projectedLinks) {
+    const key = linkIdentityKey(link);
+
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(link);
+    }
+  }
+
+  return merged;
+};
+
+const mergeSummaryMeta = (
+  projected: DocSummaryInput,
+  baseMeta?: DocSummaryInput
+): DocSummaryInput => {
+  if (!baseMeta) return projected;
+
+  return {
+    aliases:
+      projected.aliases !== undefined ? projected.aliases : baseMeta.aliases,
+    collection: projected.collection ?? baseMeta.collection,
+    links: mergeSummaryLinks(projected.links, baseMeta.links),
+    properties:
+      projected.properties !== undefined
+        ? { ...baseMeta.properties, ...projected.properties }
+        : baseMeta.properties,
+    tags: projected.tags !== undefined ? projected.tags : baseMeta.tags,
+    title: projected.title !== undefined ? projected.title : baseMeta.title,
+  };
+};
+
+/**
+ * Creates a neutral, pure-TypeScript multi-document `Workspace` managing lazy
+ * `DocHandle` lifecycles, bounded LRU editor eviction, early-cutoff `#2`
+ * summary projections, incremental backlink graphs, reactive cross-document
+ * indexes, Electric-style Shape partial sync, and atomic multi-document branches.
+ */
+export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
+  options: CreateWorkspaceOptions<TEditor>
+): Workspace<TEditor> => {
+  assertClosedWorkspaceOptions(
+    options,
+    CREATE_WORKSPACE_ALLOWED_KEYS,
+    'createWorkspace'
+  );
+  if (typeof options.createEditor !== 'function') {
+    throw new TypeError('createWorkspace requires a createEditor function.');
+  }
+
+  const projection = options.projection ?? defaultDocProjection;
+  const maxOpenDocs =
+    options.maxOpenDocs === undefined
+      ? DEFAULT_MAX_OPEN_DOCS
+      : options.maxOpenDocs === Number.POSITIVE_INFINITY
+        ? Number.POSITIVE_INFINITY
+        : Math.max(1, Math.floor(options.maxOpenDocs));
+
+  let idSeq = 0;
+  const mintDocId = (): DocId => {
+    if (options.createId) {
+      const candidate = options.createId();
+
+      if (!isValidDocId(candidate)) {
+        throw new WorkspaceError(
+          'invalid-doc-id',
+          `createId() returned invalid DocId "${String(candidate)}".`
+        );
+      }
+
+      return candidate;
+    }
+
+    let candidate: DocId | null = null;
+
+    while (candidate === null || handles.has(candidate)) {
+      idSeq += 1;
+      candidate = parseDocId(`doc-${idSeq}`);
+    }
+
+    return candidate;
+  };
+
+  const graph = new WorkspaceGraphStore();
+  const indexRuntime = new WorkspaceIndexRuntime(graph);
+  const handles = new Map<DocId, InternalHandle<TEditor>>();
+  const lruOrder = new Set<DocId>();
+  const coveringShapes = new Map<DocId, Set<string>>();
+  const shapeSubs = new Map<string, InternalShapeSub>();
+  const workspaceListeners = new Set<(commit: WorkspaceCommit) => void>();
+  const submitQueue: QueuedSubmit[] = [];
+  let inFlightSubmit: QueuedSubmit | null = null;
+
+  let destroyed = false;
+  let committing = false;
+  let applyingRemote = false;
+  let workspaceRevision = 0;
+  let shapeSubSeq = 0;
+  let txSeq = 0;
+  let latestGrantGeneration = 0;
+
+  const assertAlive = (): void => {
+    if (destroyed) {
+      throw new WorkspaceError('destroyed', 'Workspace has been destroyed.');
+    }
+  };
+
+  const updateHandleSnapshotOnly = (entry: InternalHandle<TEditor>): void => {
+    entry.snapshot = makeInitialSnapshot(
+      entry.status,
+      entry.summary,
+      entry.editor
+    );
+  };
+
+  const flushHandleNotifications = (
+    entries: Iterable<InternalHandle<TEditor>>
+  ): void => {
+    const seen = new Set<InternalHandle<TEditor>>();
+
+    for (const entry of entries) {
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      updateHandleSnapshotOnly(entry);
+      for (const listener of [...entry.listeners]) {
+        listener();
+      }
+      if (entry.status === 'ready' || entry.status === 'unavailable') {
+        const waiters = entry.pendingWaiters.splice(0);
+
+        for (const waiter of waiters) {
+          waiter.resolve(entry.handle);
+        }
+      }
+    }
+  };
+
+  const notifyHandle = (entry: InternalHandle<TEditor>): void => {
+    flushHandleNotifications([entry]);
+  };
+
+  const notifyShapeSub = (sub: InternalShapeSub): void => {
+    sub.snapshot = makeShapeSnapshot(
+      sub.status,
+      sub.cursor,
+      sub.matchedSummaries
+    );
+    for (const listener of [...sub.listeners]) {
+      listener();
+    }
+    if (sub.status === 'live') {
+      const waiters = sub.liveWaiters.splice(0);
+
+      for (const waiter of waiters) {
+        waiter.resolve();
+      }
+    }
+  };
+
+  type PreparedWorkspaceDispatch = Readonly<{
+    commit: WorkspaceCommit;
+    indexListeners: ReadonlyArray<() => void>;
+    updatedShapeSubs: readonly InternalShapeSub[];
+  }>;
+
+  const commitWorkspaceState = (params: {
+    added?: readonly DocId[];
+    removed?: readonly DocId[];
+    revoked?: readonly DocId[];
+    updated?: readonly DocId[];
+  }): PreparedWorkspaceDispatch | null => {
+    const added = Object.freeze([...(params.added ?? [])]);
+    const updated = Object.freeze([...(params.updated ?? [])]);
+    const removed = Object.freeze([...(params.removed ?? [])]);
+    const revoked = Object.freeze([...(params.revoked ?? [])]);
+    const changedSet = new Set<DocId>([
+      ...added,
+      ...updated,
+      ...removed,
+      ...revoked,
+    ]);
+
+    if (changedSet.size === 0) return null;
+
+    const upserts: DocSummary[] = [];
+    const deletes: DocId[] = [...removed, ...revoked];
+
+    for (const id of [...added, ...updated]) {
+      const entry = handles.get(id);
+
+      if (entry?.summary) {
+        upserts.push(entry.summary);
+      }
+    }
+
+    const delta = graph.applyBatch(upserts, deletes);
+    const indexListeners = indexRuntime.applyGraphDelta(delta);
+    const updatedShapeSubs: InternalShapeSub[] = [];
+
+    if (!transportConn && shapeSubs.size > 0) {
+      for (const sub of shapeSubs.values()) {
+        if (sub.closed) continue;
+        let subChanged = false;
+
+        for (const id of [...removed, ...revoked]) {
+          if (sub.matchedSummaries.delete(id)) subChanged = true;
+        }
+        for (const id of [...added, ...updated]) {
+          const summary = graph.getSummary(id);
+
+          if (
+            summary &&
+            (!sub.spec.where || evaluateShapeFilter(summary, sub.spec.where))
+          ) {
+            sub.matchedSummaries.set(id, summary);
+            subChanged = true;
+          } else if (sub.matchedSummaries.delete(id)) {
+            subChanged = true;
+          }
+        }
+        if (subChanged) {
+          sub.snapshot = makeShapeSnapshot(
+            sub.status,
+            sub.cursor,
+            sub.matchedSummaries
+          );
+          updatedShapeSubs.push(sub);
+        }
+      }
+    }
+
+    workspaceRevision += 1;
+    const commit: WorkspaceCommit = Object.freeze({
+      added,
+      changed: Object.freeze([...changedSet]),
+      removed,
+      revoked,
+      revision: workspaceRevision,
+      updated,
+    });
+
+    return { commit, indexListeners, updatedShapeSubs };
+  };
+
+  const dispatchWorkspaceCommit = (
+    prepared: PreparedWorkspaceDispatch | null
+  ): void => {
+    if (!prepared) return;
+    for (const sub of prepared.updatedShapeSubs) {
+      notifyShapeSub(sub);
+    }
+    for (const listener of prepared.indexListeners) {
+      listener();
+    }
+    for (const listener of [...workspaceListeners]) {
+      listener(prepared.commit);
+    }
+  };
+
+  const emitWorkspaceCommit = (params: {
+    added?: readonly DocId[];
+    removed?: readonly DocId[];
+    revoked?: readonly DocId[];
+    updated?: readonly DocId[];
+  }): void => {
+    dispatchWorkspaceCommit(commitWorkspaceState(params));
+  };
+
+  const clearShapeCoverage = (
+    sub: InternalShapeSub
+  ): Readonly<{
+    notifyHandles: Array<InternalHandle<TEditor>>;
+    removed: DocId[];
+  }> => {
+    const removed: DocId[] = [];
+    const notifyHandles: Array<InternalHandle<TEditor>> = [];
+
+    for (const id of [...sub.matchedSummaries.keys()]) {
+      const shapes = coveringShapes.get(id);
+
+      if (shapes) {
+        shapes.delete(sub.id);
+        if (shapes.size === 0) {
+          coveringShapes.delete(id);
+          const entry = handles.get(id);
+
+          if (entry && entry.status !== 'ready' && entry.retainCount === 0) {
+            entry.summary = null;
+            updateHandleSnapshotOnly(entry);
+            notifyHandles.push(entry);
+            removed.push(id);
+          }
+        }
+      }
+    }
+    sub.matchedSummaries.clear();
+
+    return { notifyHandles, removed };
+  };
+
+  const hasPendingSubmitFor = (docId: DocId): boolean => {
+    const check = (item: QueuedSubmit | null): boolean => {
+      if (!item) return false;
+      if (item.docs.some((d) => d.docId === docId)) return true;
+      if (item.creates.some((c) => c.docId === docId)) return true;
+      if (item.deletes.includes(docId)) return true;
+
+      return false;
+    };
+
+    if (check(inFlightSubmit)) return true;
+
+    return submitQueue.some((item) => check(item));
+  };
+
+  const touchLru = (id: DocId): void => {
+    lruOrder.delete(id);
+    lruOrder.add(id);
+  };
+
+  const evictHandleInternal = (
+    entry: InternalHandle<TEditor>,
+    force = false
+  ): boolean => {
+    if (entry.status !== 'ready' || entry.editor === null) return false;
+    if (!force && (entry.retainCount > 0 || entry.dirty || committing)) {
+      return false;
+    }
+    entry.stopEditorSub?.();
+    entry.stopEditorSub = null;
+    const oldEditor = entry.editor;
+
+    if (!transportConn) {
+      entry.evictedDocument = cloneJson(
+        (oldEditor as unknown as Editor).read.value()
+      );
+    }
+    entry.editor = null;
+    entry.summaryIndex = null;
+    entry.generation += 1;
+    lruOrder.delete(entry.id);
+    if (transportConn) {
+      transportConn.send({ docId: entry.id, type: 'doc-close' });
+    }
+    try {
+      (oldEditor as unknown as Editor).destroy();
+    } catch {
+      // Ignore editor teardown errors during eviction.
+    }
+    entry.status = 'idle';
+    notifyHandle(entry);
+
+    return true;
+  };
+
+  const enforceLruBudget = (protectId?: DocId): void => {
+    if (!Number.isFinite(maxOpenDocs)) return;
+    if (lruOrder.size <= maxOpenDocs) return;
+
+    for (const candidateId of [...lruOrder]) {
+      if (lruOrder.size <= maxOpenDocs) break;
+      if (candidateId === protectId) continue;
+      const candidate = handles.get(candidateId);
+
+      if (!candidate) {
+        lruOrder.delete(candidateId);
+        continue;
+      }
+      evictHandleInternal(candidate, false);
+    }
+  };
+
+  const computeSummaryFromEditor = (
+    entry: InternalHandle<TEditor>,
+    editor: TEditor
+  ): DocSummary => {
+    const summaryIndex =
+      entry.summaryIndex ?? createDocSummaryIndex(entry.id, projection);
+
+    entry.summaryIndex = summaryIndex;
+    const projectedInput = (editor as unknown as Editor).read.index(
+      summaryIndex
+    );
+    const merged = mergeSummaryMeta(projectedInput, entry.baseSummaryMeta);
+    const nextRev = (entry.summary?.summaryRevision ?? 0) + 1;
+    const candidate = normalizeDocSummary(entry.id, merged, nextRev);
+
+    if (entry.summary && summaryContentEqual(entry.summary, candidate)) {
+      return entry.summary;
+    }
+
+    return candidate;
+  };
+
+  const sendWire = (message: WorkspaceWireClientMessage): void => {
+    transportConn?.send(message);
+  };
+
+  const flushSubmitQueue = (): void => {
+    if (!transportConn || destroyed || inFlightSubmit !== null) return;
+    const next = submitQueue.shift();
+
+    if (!next) return;
+    inFlightSubmit = next;
+    const wireDocs: WorkspaceSubmitDocEntry[] = next.docs.map((item) => {
+      const entry = handles.get(item.docId);
+
+      return {
+        baseVersion: entry?.serverVersion ?? 1,
+        change: item.change.toJSON(),
+        docId: item.docId,
+      };
+    });
+
+    sendWire({
+      ...(next.creates.length > 0 ? { creates: next.creates } : {}),
+      ...(next.deletes.length > 0 ? { deletes: next.deletes } : {}),
+      docs: wireDocs,
+      ...(latestGrantGeneration > 0
+        ? { grantGeneration: latestGrantGeneration }
+        : {}),
+      txid: next.txid,
+      type: 'workspace-submit',
+    });
+  };
+
+  const enqueueSubmit = (params: {
+    creates?: readonly WorkspaceSubmitCreateEntry[];
+    deleteWasReady?: ReadonlyMap<DocId, boolean>;
+    deletes?: readonly DocId[];
+    docs?: Array<{ change: DocumentChange; docId: DocId }>;
+    onRefused?: (
+      receipt: Extract<WorkspaceSubmitReceipt, { status: 'refused' }>
+    ) => void;
+  }): void => {
+    if (!transportConn || destroyed) return;
+    txSeq += 1;
+    const txid = `tx-${txSeq}`;
+    const creates = params.creates ?? [];
+    const deletes = params.deletes ?? [];
+    const docs = params.docs ?? [];
+
+    for (const item of docs) {
+      const entry = handles.get(item.docId);
+
+      if (entry) entry.dirty = true;
+    }
+    for (const item of creates) {
+      if (item.docId) {
+        const entry = handles.get(item.docId);
+
+        if (entry) entry.dirty = true;
+      }
+    }
+
+    submitQueue.push({
+      creates,
+      deleteWasReady: params.deleteWasReady ?? new Map(),
+      deletes,
+      docs,
+      grantGeneration: latestGrantGeneration,
+      onRefused: params.onRefused,
+      txid,
+    });
+    flushSubmitQueue();
+  };
+
+  const bindHydratedEditor = (
+    entry: InternalHandle<TEditor>,
+    editor: TEditor,
+    optionsParam: Readonly<{
+      emitCommit: boolean;
+      notify?: boolean;
+      overrideSummary?: DocSummary;
+      serverVersion?: number;
+    }>
+  ): void => {
+    entry.stopEditorSub?.();
+    entry.skipNextCommitCount = 0;
+    entry.editor = editor;
+    entry.status = 'ready';
+    entry.generation += 1;
+    if (optionsParam.serverVersion !== undefined) {
+      entry.serverVersion = optionsParam.serverVersion;
+    }
+    entry.confirmedDoc = cloneJson((editor as unknown as Editor).read.value());
+
+    const hadSummary = graph.hasSummary(entry.id);
+    const prevSummary = entry.summary;
+    const nextSummary =
+      optionsParam.overrideSummary ?? computeSummaryFromEditor(entry, editor);
+
+    entry.summary = nextSummary;
+    touchLru(entry.id);
+
+    entry.stopEditorSub = (editor as unknown as Editor).subscribeCommit(
+      (commit) => {
+        if (entry.skipNextCommitCount > 0) {
+          entry.skipNextCommitCount -= 1;
+
+          return;
+        }
+        if (destroyed || applyingRemote || committing) return;
+        if (entry.editor !== editor) return;
+
+        const updatedSummary = computeSummaryFromEditor(entry, editor);
+        const summaryChanged = updatedSummary !== entry.summary;
+
+        if (summaryChanged) {
+          entry.summary = updatedSummary;
+          notifyHandle(entry);
+          emitWorkspaceCommit({ updated: [entry.id] });
+        }
+
+        if (transportConn && !commit.changes.empty) {
+          enqueueSubmit({
+            docs: [{ change: commit.changes, docId: entry.id }],
+          });
+        }
+      }
+    );
+
+    if (optionsParam.notify !== false) {
+      notifyHandle(entry);
+    } else {
+      updateHandleSnapshotOnly(entry);
+    }
+
+    if (optionsParam.emitCommit) {
+      if (!hadSummary) {
+        emitWorkspaceCommit({ added: [entry.id] });
+      } else if (
+        prevSummary === null ||
+        !summaryContentEqual(prevSummary, nextSummary)
+      ) {
+        emitWorkspaceCommit({ updated: [entry.id] });
+      }
+    }
+
+    enforceLruBudget(entry.id);
+  };
+
+  const ensureHandleEntry = (id: DocId): InternalHandle<TEditor> => {
+    const existing = handles.get(id);
+
+    if (existing) return existing;
+
+    const url = formatDocUrl(id);
+    const entry: InternalHandle<TEditor> = {
+      dirty: false,
+      editor: null,
+      generation: 0,
+      grantGeneration: latestGrantGeneration,
+      handle: null as unknown as DocHandle<TEditor>,
+      id,
+      listeners: new Set(),
+      pendingWaiters: [],
+      retainCount: 0,
+      serverVersion: 0,
+      skipNextCommitCount: 0,
+      snapshot: makeInitialSnapshot<TEditor>('idle', null, null),
+      status: 'idle',
+      stopEditorSub: null,
+      summary: null,
+      summaryIndex: null,
+      url,
+    };
+
+    const handle: DocHandle<TEditor> = Object.freeze({
+      editor: () => entry.editor,
+      id,
+      isDirty: () => entry.dirty,
+      isRetained: () => entry.retainCount > 0,
+      retain: () => {
+        entry.retainCount += 1;
+        let released = false;
+
+        return () => {
+          if (released) return;
+          released = true;
+          entry.retainCount = Math.max(0, entry.retainCount - 1);
+          if (!destroyed) {
+            enforceLruBudget();
+          }
+        };
+      },
+      snapshot: () => entry.snapshot,
+      status: () => entry.status,
+      subscribe: (listener) => {
+        entry.listeners.add(listener);
+
+        return () => {
+          entry.listeners.delete(listener);
+        };
+      },
+      summary: () => entry.summary,
+      url,
+      view: (lens?: EditorLens) => {
+        if (entry.status !== 'ready' || entry.editor === null) return null;
+        const combined =
+          entry.lens && lens
+            ? composeLenses(entry.lens, lens)
+            : (entry.lens ?? lens);
+
+        return createEditorView(
+          entry.editor as unknown as Editor,
+          combined ? { lens: combined } : {}
+        ) as unknown as EditorView<ValueOf<TEditor>, PluginsOf<TEditor>>;
+      },
+      whenReady: (waitOptions) => {
+        if (entry.status === 'ready' || entry.status === 'unavailable') {
+          return Promise.resolve(handle);
+        }
+        const signal = waitOptions?.signal;
+
+        if (signal?.aborted) {
+          return Promise.reject(
+            toAbortError(signal, 'DocHandle.whenReady aborted.')
+          );
+        }
+
+        return new Promise<DocHandle<TEditor>>((resolve, reject) => {
+          const waiter = { reject, resolve };
+
+          entry.pendingWaiters.push(waiter);
+          if (signal) {
+            const onAbort = () => {
+              const idx = entry.pendingWaiters.indexOf(waiter);
+
+              if (idx !== -1) entry.pendingWaiters.splice(idx, 1);
+              reject(toAbortError(signal, 'DocHandle.whenReady aborted.'));
+            };
+
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      },
+    });
+
+    entry.handle = handle;
+    handles.set(id, entry);
+
+    return entry;
+  };
+
+  const dropPendingSubmitsForDoc = (docId: DocId): void => {
+    if (inFlightSubmit) {
+      inFlightSubmit.docs = inFlightSubmit.docs.filter(
+        (d) => d.docId !== docId
+      );
+    }
+    for (let i = submitQueue.length - 1; i >= 0; i -= 1) {
+      const item = submitQueue[i];
+
+      if (!item) continue;
+      item.docs = item.docs.filter((d) => d.docId !== docId);
+      if (
+        item.docs.length === 0 &&
+        item.creates.length === 0 &&
+        item.deletes.length === 0
+      ) {
+        submitQueue.splice(i, 1);
+      }
+    }
+  };
+
+  const applySingleSnapshotOp = (
+    op: Readonly<{
+      docId: DocId;
+      document: EditorDocumentValue;
+      grantGeneration: number;
+      replace?: boolean;
+      summary: DocSummary;
+      version: number;
+    }>,
+    added: DocId[],
+    updated: DocId[],
+    touchedHandles: Array<InternalHandle<TEditor>>
+  ): void => {
+    const entry = ensureHandleEntry(op.docId);
+
+    if (op.grantGeneration < entry.grantGeneration) return;
+    entry.grantGeneration = op.grantGeneration;
+
+    const hadSummary = graph.hasSummary(entry.id);
+    const prevSummary = entry.summary;
+
+    if (entry.status === 'ready' && entry.editor !== null) {
+      const curEditor = entry.editor as unknown as Editor;
+
+      // Preserve live editor instance when content already matches and replacement was not requested.
+      if (!op.replace && jsonEqual(curEditor.read.value(), op.document)) {
+        entry.serverVersion = op.version;
+        entry.confirmedDoc = cloneJson(op.document);
+        entry.dirty = hasPendingSubmitFor(entry.id);
+        entry.summary = op.summary;
+        updateHandleSnapshotOnly(entry);
+        touchedHandles.push(entry);
+        if (!hadSummary) {
+          added.push(entry.id);
+        } else if (
+          prevSummary === null ||
+          !summaryContentEqual(prevSummary, op.summary)
+        ) {
+          updated.push(entry.id);
+        }
+
+        return;
+      }
+
+      // For a non-replace snapshot with local pending edits, apply as an OT delta instead of
+      // replacing the live editor and wiping queued edits.
+      if (!op.replace && hasPendingSubmitFor(entry.id) && entry.confirmedDoc) {
+        const delta = documentChangeBetween(
+          entry.confirmedDoc,
+          op.document,
+          {}
+        );
+
+        applySingleUpdateOp(
+          {
+            change: delta.toJSON(),
+            docId: op.docId,
+            op: 'update',
+            summary: op.summary,
+            version: op.version,
+          },
+          op.grantGeneration,
+          added,
+          updated,
+          touchedHandles
+        );
+
+        return;
+      }
+
+      if (op.replace) {
+        dropPendingSubmitsForDoc(entry.id);
+      }
+      entry.serverVersion = op.version;
+      entry.confirmedDoc = cloneJson(op.document);
+      entry.dirty = hasPendingSubmitFor(entry.id);
+
+      const prevEditor = entry.editor;
+
+      entry.stopEditorSub?.();
+      entry.stopEditorSub = null;
+      const nextEditor = options.createEditor({
+        docId: entry.id,
+        initialValue: cloneJson(op.document),
+        summary: op.summary,
+      });
+
+      try {
+        (prevEditor as unknown as Editor).destroy();
+      } catch {
+        // Ignore teardown error.
+      }
+      bindHydratedEditor(entry, nextEditor, {
+        emitCommit: false,
+        notify: false,
+        overrideSummary: op.summary,
+        serverVersion: op.version,
+      });
+    } else {
+      entry.serverVersion = op.version;
+      entry.confirmedDoc = cloneJson(op.document);
+      entry.dirty = hasPendingSubmitFor(entry.id);
+      const editor = options.createEditor({
+        docId: entry.id,
+        initialValue: cloneJson(op.document),
+        summary: op.summary,
+      });
+
+      bindHydratedEditor(entry, editor, {
+        emitCommit: false,
+        notify: false,
+        overrideSummary: op.summary,
+        serverVersion: op.version,
+      });
+    }
+
+    touchedHandles.push(entry);
+    if (!hadSummary) {
+      added.push(entry.id);
+    } else if (
+      prevSummary === null ||
+      !summaryContentEqual(prevSummary, op.summary)
+    ) {
+      updated.push(entry.id);
+    }
+  };
+
+  const applySingleUpdateOp = (
+    op: Extract<WorkspaceDocCohortOp, { op: 'update' }>,
+    grantGeneration: number,
+    added: DocId[],
+    updated: DocId[],
+    touchedHandles: Array<InternalHandle<TEditor>>
+  ): void => {
+    const entry = ensureHandleEntry(op.docId);
+
+    if (grantGeneration < entry.grantGeneration) return;
+    entry.grantGeneration = grantGeneration;
+
+    if (entry.status !== 'ready' || entry.editor === null) {
+      return;
+    }
+
+    const remoteChange = DocumentChange.fromJSON(op.change);
+
+    if (op.version < entry.serverVersion) {
+      return;
+    }
+
+    const editor = entry.editor as unknown as Editor;
+
+    if (!remoteChange.empty) {
+      const pendingRefs: Array<{ change: DocumentChange; docId: DocId }> = [];
+
+      if (inFlightSubmit) {
+        for (const item of inFlightSubmit.docs) {
+          if (item.docId === entry.id) {
+            pendingRefs.push(item);
+          }
+        }
+      }
+      for (const queued of submitQueue) {
+        for (const item of queued.docs) {
+          if (item.docId === entry.id) {
+            pendingRefs.push(item);
+          }
+        }
+      }
+
+      if (pendingRefs.length === 0 || !entry.confirmedDoc) {
+        try {
+          const revBefore = editor.read.revision();
+
+          editor.update((tx) => {
+            tx.changes.apply(remoteChange);
+          });
+          if (editor.read.revision() !== revBefore) {
+            entry.skipNextCommitCount += 1;
+          }
+          entry.confirmedDoc = cloneJson(editor.read.value());
+          entry.serverVersion = op.version;
+        } catch {
+          sendWire({ docId: entry.id, type: 'doc-open' });
+
+          return;
+        }
+      } else {
+        let curRemote = remoteChange;
+        let rebaseFailed = false;
+        let docBase = entry.confirmedDoc as unknown as JsonEditorValue;
+        const nextPendingChanges: DocumentChange[] = [];
+        let nextConfirmedDoc: JsonEditorValue | null = null;
+
+        try {
+          // Exact OT diamond matching server argument order: `a` = remote, `b` = local.
+          // Transform BOTH in-flight and queued local changes and advance `docBase` at each step.
+          for (const ref of pendingRefs) {
+            const rebased = rebaseDocumentChange(
+              curRemote,
+              ref.change,
+              docBase,
+              SYNC_REBASE
+            );
+
+            if (rebased.kind !== 'pair') {
+              rebaseFailed = true;
+              break;
+            }
+            docBase = ref.change.apply(docBase);
+            nextPendingChanges.push(rebased.b);
+            curRemote = rebased.a;
+          }
+
+          if (!rebaseFailed) {
+            nextConfirmedDoc = remoteChange.apply(entry.confirmedDoc);
+          }
+        } catch {
+          rebaseFailed = true;
+        }
+
+        if (rebaseFailed || nextConfirmedDoc === null) {
+          sendWire({ docId: entry.id, type: 'doc-open' });
+
+          return;
+        }
+
+        try {
+          if (!curRemote.empty) {
+            const revBefore = editor.read.revision();
+
+            editor.update((tx) => {
+              tx.changes.apply(curRemote);
+            });
+            if (editor.read.revision() !== revBefore) {
+              entry.skipNextCommitCount += 1;
+            }
+          }
+        } catch {
+          sendWire({ docId: entry.id, type: 'doc-open' });
+
+          return;
+        }
+
+        for (let i = 0; i < pendingRefs.length; i += 1) {
+          const ref = pendingRefs[i];
+          const nextChange = nextPendingChanges[i];
+
+          if (ref && nextChange) {
+            ref.change = nextChange;
+          }
+        }
+        entry.confirmedDoc = cloneJson(
+          nextConfirmedDoc as unknown as EditorDocumentValue
+        );
+        entry.serverVersion = op.version;
+      }
+    } else {
+      entry.serverVersion = op.version;
+    }
+
+    const hadSummary = graph.hasSummary(entry.id);
+    const prevSummary = entry.summary;
+
+    entry.summary = op.summary;
+    updateHandleSnapshotOnly(entry);
+    touchedHandles.push(entry);
+    if (!hadSummary) {
+      added.push(entry.id);
+    } else if (
+      prevSummary === null ||
+      !summaryContentEqual(prevSummary, op.summary)
+    ) {
+      updated.push(entry.id);
+    }
+  };
+
+  const applySingleRevokedOp = (
+    docId: DocId,
+    grantGeneration: number,
+    revoked: DocId[],
+    touchedHandles: Array<InternalHandle<TEditor>>,
+    touchedShapes: Set<InternalShapeSub>
+  ): void => {
+    const entry = ensureHandleEntry(docId);
+
+    entry.grantGeneration = Math.max(entry.grantGeneration, grantGeneration);
+    entry.dirty = false;
+    entry.confirmedDoc = undefined;
+    dropPendingSubmitsForDoc(docId);
+
+    for (const sub of shapeSubs.values()) {
+      if (sub.matchedSummaries.delete(docId)) {
+        touchedShapes.add(sub);
+      }
+    }
+    coveringShapes.delete(docId);
+
+    if (entry.editor !== null) {
+      entry.stopEditorSub?.();
+      entry.stopEditorSub = null;
+      const oldEditor = entry.editor;
+
+      entry.editor = null;
+      entry.summaryIndex = null;
+      entry.generation += 1;
+      lruOrder.delete(entry.id);
+      try {
+        (oldEditor as unknown as Editor).destroy();
+      } catch {
+        // Ignore teardown errors during revocation.
+      }
+    }
+
+    const hadSummary = graph.hasSummary(docId);
+
+    entry.summary = null;
+    entry.status = 'unavailable';
+    updateHandleSnapshotOnly(entry);
+    touchedHandles.push(entry);
+    if (hadSummary) {
+      revoked.push(docId);
+    }
+  };
+
+  const handleServerMessage = (message: WorkspaceWireServerMessage): void => {
+    if (destroyed) return;
+
+    switch (message.type) {
+      case 'shape-data': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const sub = shapeSubs.get(message.subscriptionId);
+
+        if (!sub || sub.closed) return;
+        sub.cursor = Object.freeze({
+          handle: message.handle,
+          offset: message.offset,
+        });
+
+        const added: DocId[] = [];
+        const updated: DocId[] = [];
+        const removed: DocId[] = [];
+        const touchedHandles: Array<InternalHandle<TEditor>> = [];
+
+        for (const op of message.ops) {
+          if (op.op === 'upsert') {
+            const { summary } = op;
+            const { id } = summary;
+
+            sub.matchedSummaries.set(id, summary);
+            let shapes = coveringShapes.get(id);
+
+            if (!shapes) {
+              shapes = new Set();
+              coveringShapes.set(id, shapes);
+            }
+            shapes.add(sub.id);
+
+            const entry = ensureHandleEntry(id);
+            const hadGraphSummary = graph.hasSummary(id);
+
+            if (entry.status === 'unavailable') {
+              entry.status = 'idle';
+            }
+            entry.grantGeneration = message.grantGeneration;
+            const prevSummary = entry.summary;
+
+            entry.summary = summary;
+            updateHandleSnapshotOnly(entry);
+            if (!hadGraphSummary) {
+              added.push(id);
+              touchedHandles.push(entry);
+            } else if (
+              prevSummary === null ||
+              !summaryContentEqual(prevSummary, summary)
+            ) {
+              updated.push(id);
+              touchedHandles.push(entry);
+            }
+          } else {
+            const id = op.docId;
+
+            sub.matchedSummaries.delete(id);
+            const shapes = coveringShapes.get(id);
+
+            if (shapes) {
+              shapes.delete(sub.id);
+              if (shapes.size === 0) {
+                coveringShapes.delete(id);
+                const entry = handles.get(id);
+
+                // Only remove summary from client graph if no other shape covers it
+                // and the handle is not hydrated or retained.
+                if (
+                  entry &&
+                  entry.status !== 'ready' &&
+                  entry.retainCount === 0
+                ) {
+                  entry.summary = null;
+                  updateHandleSnapshotOnly(entry);
+                  touchedHandles.push(entry);
+                  removed.push(id);
+                }
+              }
+            }
+          }
+        }
+
+        const prepared =
+          added.length > 0 || updated.length > 0 || removed.length > 0
+            ? commitWorkspaceState({ added, removed, updated })
+            : null;
+
+        flushHandleNotifications(touchedHandles);
+        dispatchWorkspaceCommit(prepared);
+        notifyShapeSub(sub);
+        break;
+      }
+      case 'shape-control': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const sub = shapeSubs.get(message.subscriptionId);
+
+        if (!sub || sub.closed) return;
+
+        if (message.kind === 'up-to-date') {
+          sub.cursor = Object.freeze({
+            handle: message.handle,
+            offset: message.offset,
+          });
+          sub.status = 'live';
+          notifyShapeSub(sub);
+        } else {
+          // must-refetch: reset ONLY this shape's membership & summaries;
+          // NEVER destroy dirty hydrated editors!
+          const { notifyHandles, removed } = clearShapeCoverage(sub);
+
+          sub.cursor = null;
+          sub.status = 'refetching';
+          const prepared =
+            removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+
+          flushHandleNotifications(notifyHandles);
+          dispatchWorkspaceCommit(prepared);
+          notifyShapeSub(sub);
+          sendWire({
+            spec: sub.spec,
+            subscriptionId: sub.id,
+            type: 'shape-subscribe',
+          });
+        }
+        break;
+      }
+      case 'doc-snapshot': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const added: DocId[] = [];
+        const updated: DocId[] = [];
+        const touchedHandles: Array<InternalHandle<TEditor>> = [];
+
+        applyingRemote = true;
+        try {
+          applySingleSnapshotOp(message, added, updated, touchedHandles);
+        } finally {
+          applyingRemote = false;
+        }
+        const prepared = commitWorkspaceState({ added, updated });
+
+        flushHandleNotifications(touchedHandles);
+        dispatchWorkspaceCommit(prepared);
+        break;
+      }
+      case 'doc-cohort': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+
+        const targetEditors: Editor[] = [];
+
+        for (const op of message.ops) {
+          if (op.op === 'update') {
+            const entry = handles.get(op.docId);
+
+            if (entry?.status === 'ready' && entry.editor !== null) {
+              targetEditors.push(entry.editor as unknown as Editor);
+            }
+          }
+        }
+
+        const added: DocId[] = [];
+        const updated: DocId[] = [];
+        const revoked: DocId[] = [];
+        const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        const touchedShapes = new Set<InternalShapeSub>();
+        let prepared: PreparedWorkspaceDispatch | null = null;
+
+        try {
+          runWithCohortObserverGuard(targetEditors, () => {
+            applyingRemote = true;
+            try {
+              for (const op of message.ops) {
+                if (op.op === 'update') {
+                  applySingleUpdateOp(
+                    op,
+                    message.grantGeneration,
+                    added,
+                    updated,
+                    touchedHandles
+                  );
+                } else if (op.op === 'snapshot') {
+                  applySingleSnapshotOp(
+                    {
+                      docId: op.docId,
+                      document: op.document,
+                      grantGeneration: message.grantGeneration,
+                      replace: op.replace,
+                      summary: op.summary,
+                      version: op.version,
+                    },
+                    added,
+                    updated,
+                    touchedHandles
+                  );
+                } else {
+                  applySingleRevokedOp(
+                    op.docId,
+                    message.grantGeneration,
+                    revoked,
+                    touchedHandles,
+                    touchedShapes
+                  );
+                }
+              }
+              prepared = commitWorkspaceState({ added, revoked, updated });
+            } finally {
+              applyingRemote = false;
+            }
+          });
+        } finally {
+          flushHandleNotifications(touchedHandles);
+          for (const sub of touchedShapes) {
+            notifyShapeSub(sub);
+          }
+          dispatchWorkspaceCommit(prepared);
+        }
+        break;
+      }
+      case 'doc-unavailable': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const entry = ensureHandleEntry(message.docId);
+
+        if (entry.editor !== null) {
+          evictHandleInternal(entry, true);
+        }
+        coveringShapes.delete(message.docId);
+        for (const sub of shapeSubs.values()) {
+          if (sub.matchedSummaries.delete(message.docId)) {
+            notifyShapeSub(sub);
+          }
+        }
+        const hadSummary = graph.hasSummary(message.docId);
+
+        entry.summary = null;
+        entry.status = 'unavailable';
+        entry.dirty = false;
+        entry.confirmedDoc = undefined;
+        entry.grantGeneration = message.grantGeneration;
+        const prepared = hadSummary
+          ? commitWorkspaceState({ removed: [message.docId] })
+          : null;
+
+        notifyHandle(entry);
+        dispatchWorkspaceCommit(prepared);
+        break;
+      }
+      case 'doc-revoked': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const revoked: DocId[] = [];
+        const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        const touchedShapes = new Set<InternalShapeSub>();
+
+        applySingleRevokedOp(
+          message.docId,
+          message.grantGeneration,
+          revoked,
+          touchedHandles,
+          touchedShapes
+        );
+        const prepared =
+          revoked.length > 0 ? commitWorkspaceState({ revoked }) : null;
+
+        flushHandleNotifications(touchedHandles);
+        for (const sub of touchedShapes) {
+          notifyShapeSub(sub);
+        }
+        dispatchWorkspaceCommit(prepared);
+        break;
+      }
+      case 'workspace-receipt': {
+        const { receipt } = message;
+
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          receipt.grantGeneration
+        );
+        if (!inFlightSubmit || inFlightSubmit.txid !== receipt.txid) return;
+
+        const finished = inFlightSubmit;
+
+        inFlightSubmit = null;
+
+        if (receipt.status !== 'refused') {
+          const acceptedChangesByDoc = new Map<DocId, DocumentChange[]>();
+
+          for (const docItem of finished.docs) {
+            const list = acceptedChangesByDoc.get(docItem.docId) ?? [];
+
+            list.push(docItem.change);
+            acceptedChangesByDoc.set(docItem.docId, list);
+          }
+
+          for (const [rawId, version] of Object.entries(receipt.docVersions)) {
+            const docId = parseDocId(rawId);
+
+            if (!docId) continue;
+            const entry = handles.get(docId);
+
+            if (entry) {
+              entry.serverVersion = Math.max(entry.serverVersion, version);
+              entry.dirty = hasPendingSubmitFor(docId);
+
+              const appliedChanges = acceptedChangesByDoc.get(docId);
+
+              if (!entry.dirty && entry.editor !== null) {
+                entry.confirmedDoc = cloneJson(
+                  (entry.editor as unknown as Editor).read.value()
+                );
+              } else if (
+                appliedChanges &&
+                appliedChanges.length > 0 &&
+                entry.confirmedDoc
+              ) {
+                try {
+                  let nextConfirmed =
+                    entry.confirmedDoc as unknown as JsonEditorValue;
+
+                  for (const ch of appliedChanges) {
+                    if (!ch.empty) {
+                      nextConfirmed = ch.apply(nextConfirmed);
+                    }
+                  }
+                  entry.confirmedDoc = cloneJson(
+                    nextConfirmed as unknown as EditorDocumentValue
+                  );
+                } catch {
+                  // Will resync on next update if needed.
+                }
+              }
+            }
+          }
+        } else {
+          finished.onRefused?.(receipt);
+
+          const removed: DocId[] = [];
+          const touchedHandles: Array<InternalHandle<TEditor>> = [];
+
+          for (const createEntry of finished.creates) {
+            const { docId } = createEntry;
+
+            if (!docId) continue;
+            dropPendingSubmitsForDoc(docId);
+            const entry = handles.get(docId);
+
+            if (entry) {
+              if (entry.editor !== null) {
+                entry.stopEditorSub?.();
+                entry.stopEditorSub = null;
+                const oldEd = entry.editor;
+
+                entry.editor = null;
+                entry.summaryIndex = null;
+                lruOrder.delete(docId);
+                try {
+                  (oldEd as unknown as Editor).destroy();
+                } catch {
+                  // Ignore teardown errors.
+                }
+              }
+              entry.dirty = false;
+              entry.confirmedDoc = undefined;
+              entry.summary = null;
+              entry.status = 'unavailable';
+              updateHandleSnapshotOnly(entry);
+              touchedHandles.push(entry);
+            }
+            coveringShapes.delete(docId);
+            if (graph.hasSummary(docId)) {
+              removed.push(docId);
+            }
+          }
+
+          if (removed.length > 0) {
+            const prepared = commitWorkspaceState({ removed });
+
+            flushHandleNotifications(touchedHandles);
+            dispatchWorkspaceCommit(prepared);
+          } else if (touchedHandles.length > 0) {
+            flushHandleNotifications(touchedHandles);
+          }
+
+          const toReopen = new Set<DocId>();
+
+          for (const docEntry of finished.docs) {
+            dropPendingSubmitsForDoc(docEntry.docId);
+            const entry = handles.get(docEntry.docId);
+
+            if (entry) {
+              entry.dirty = false;
+              if (entry.status === 'ready') {
+                toReopen.add(docEntry.docId);
+              }
+            }
+          }
+
+          let needShapeRefetch = false;
+
+          for (const docId of finished.deletes) {
+            const entry = handles.get(docId);
+
+            if (entry) {
+              entry.dirty = false;
+              if (finished.deleteWasReady.get(docId)) {
+                entry.status = 'opening';
+                notifyHandle(entry);
+                toReopen.add(docId);
+              } else {
+                entry.status = 'idle';
+                notifyHandle(entry);
+                needShapeRefetch = true;
+              }
+            }
+          }
+
+          for (const docId of toReopen) {
+            sendWire({ docId, type: 'doc-open' });
+          }
+          if (needShapeRefetch) {
+            for (const sub of shapeSubs.values()) {
+              if (!sub.closed) {
+                sub.subscription.refetch();
+              }
+            }
+          }
+        }
+        flushSubmitQueue();
+        break;
+      }
+    }
+  };
+
+  const transportConn = options.transport
+    ? options.transport.connect({
+        onClose: (reason) => {
+          const isRevoked =
+            reason === 'grant-revoked' || reason === 'unauthorized';
+          const removed: DocId[] = [];
+          const touchedHandles: Array<InternalHandle<TEditor>> = [];
+
+          for (const entry of handles.values()) {
+            if (isRevoked) {
+              dropPendingSubmitsForDoc(entry.id);
+              if (entry.editor !== null) {
+                entry.stopEditorSub?.();
+                entry.stopEditorSub = null;
+                const oldEd = entry.editor;
+
+                entry.editor = null;
+                entry.summaryIndex = null;
+                entry.generation += 1;
+                lruOrder.delete(entry.id);
+                try {
+                  (oldEd as unknown as Editor).destroy();
+                } catch {
+                  // Ignore teardown errors.
+                }
+              }
+              entry.evictedDocument = undefined;
+              entry.confirmedDoc = undefined;
+              entry.dirty = false;
+              const hadAnyState =
+                entry.status !== 'unavailable' ||
+                entry.summary !== null ||
+                graph.hasSummary(entry.id);
+
+              entry.status = 'unavailable';
+              entry.summary = null;
+              if (graph.hasSummary(entry.id)) {
+                removed.push(entry.id);
+              }
+              if (hadAnyState) {
+                updateHandleSnapshotOnly(entry);
+                touchedHandles.push(entry);
+              }
+            } else if (entry.status === 'opening') {
+              entry.status = 'unavailable';
+              entry.summary = null;
+              updateHandleSnapshotOnly(entry);
+              touchedHandles.push(entry);
+            }
+          }
+
+          if (isRevoked) {
+            coveringShapes.clear();
+          }
+
+          for (const sub of shapeSubs.values()) {
+            if (!sub.closed && sub.status !== 'closed') {
+              if (isRevoked) {
+                const cleared = clearShapeCoverage(sub);
+
+                removed.push(...cleared.removed);
+                touchedHandles.push(...cleared.notifyHandles);
+              }
+              sub.status = 'connecting';
+              notifyShapeSub(sub);
+            }
+          }
+
+          const prepared =
+            removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+
+          flushHandleNotifications(touchedHandles);
+          dispatchWorkspaceCommit(prepared);
+        },
+        onMessage: handleServerMessage,
+      })
+    : null;
+
+  const openSingleDoc = async (
+    id: DocId,
+    openOptions?: WorkspaceOpenOptions
+  ): Promise<DocHandle<TEditor>> => {
+    assertAlive();
+    const entry = ensureHandleEntry(id);
+
+    if (openOptions?.lens && entry.lens !== openOptions.lens) {
+      entry.lens = entry.lens
+        ? composeLenses(entry.lens, openOptions.lens)
+        : openOptions.lens;
+    }
+
+    if (entry.status === 'ready' && entry.editor !== null) {
+      touchLru(id);
+
+      return entry.handle;
+    }
+
+    if (transportConn) {
+      if (entry.status !== 'opening') {
+        entry.status = 'opening';
+        notifyHandle(entry);
+        sendWire({ docId: id, type: 'doc-open' });
+      }
+
+      return entry.handle.whenReady({ signal: openOptions?.signal });
+    }
+
+    if (entry.summary !== null) {
+      const editor = options.createEditor({
+        docId: id,
+        initialValue: entry.evictedDocument
+          ? cloneJson(entry.evictedDocument)
+          : undefined,
+        summary: entry.summary,
+      });
+
+      entry.evictedDocument = undefined;
+      bindHydratedEditor(entry, editor, { emitCommit: false });
+
+      return entry.handle;
+    }
+
+    entry.status = 'unavailable';
+    notifyHandle(entry);
+
+    return entry.handle;
+  };
+
+  const createWorkspaceBranch = (): WorkspaceBranch<TEditor> => {
+    assertAlive();
+
+    type ForkRecord = {
+      baseEditorRef: TEditor;
+      baseRevision: string;
+      branch: EditorBranch<TEditor>;
+      handleEntry: InternalHandle<TEditor>;
+      releasePin: () => void;
+      stagedDoc: StagedDoc<TEditor>;
+      stopBranchSub: () => void;
+      summaryIndex: EditorIndex<DocSummaryInput>;
+    };
+
+    type CreatedRecord = {
+      baseSummaryMeta?: DocSummaryInput;
+      editor: EditorBranch<TEditor>;
+      id: DocId;
+      stagedDoc: StagedDoc<TEditor>;
+      stopBranchSub: () => void;
+      summaryIndex: EditorIndex<DocSummaryInput>;
+    };
+
+    type BranchCheckpointPayload = Readonly<{
+      createdSnapshots: ReadonlyMap<
+        DocId,
+        Readonly<{
+          baseSummaryMeta?: DocSummaryInput;
+          checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
+          record: CreatedRecord;
+          value: EditorDocumentValue;
+        }>
+      >;
+      deletedEntries: ReadonlyMap<DocId, string>;
+      forkCheckpoints: ReadonlyMap<
+        DocId,
+        Readonly<{
+          baseEditorRef: TEditor;
+          checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
+          handleEntry: InternalHandle<TEditor>;
+          record: ForkRecord;
+        }>
+      >;
+    }>;
+
+    const destroyBranchEditor = (branch: EditorBranch<TEditor>): void => {
+      (branch as unknown as Editor).destroy();
+    };
+
+    const forks = new Map<DocId, ForkRecord>();
+    const stashedForks = new Set<ForkRecord>();
+    const created = new Map<DocId, CreatedRecord>();
+    const stashedCreated = new Set<CreatedRecord>();
+    const deleted = new Map<DocId, string>();
+    const checkpoints = new WeakMap<
+      WorkspaceBranchCheckpoint,
+      BranchCheckpointPayload
+    >();
+    let branchClosed = false;
+    let branchVersion = 0;
+    let cachedStagedGraph: {
+      branchVersion: number;
+      graph: WorkspaceGraphStore;
+      workspaceRevision: number;
+    } | null = null;
+
+    const bumpBranchVersion = (): void => {
+      branchVersion += 1;
+      cachedStagedGraph = null;
+    };
+
+    const assertBranchOpen = (): void => {
+      assertAlive();
+      if (branchClosed) {
+        throw new WorkspaceError(
+          'branch-closed',
+          'WorkspaceBranch has been destroyed.'
+        );
+      }
+    };
+
+    const buildStagedGraph = (): WorkspaceGraphStore => {
+      if (
+        cachedStagedGraph !== null &&
+        cachedStagedGraph.workspaceRevision === workspaceRevision &&
+        cachedStagedGraph.branchVersion === branchVersion
+      ) {
+        return cachedStagedGraph.graph;
+      }
+
+      const staged = graph.clone();
+      const upserts: DocSummary[] = [];
+      const deletes: DocId[] = [...deleted.keys()];
+
+      for (const [docId, fork] of forks) {
+        if (deleted.has(docId)) continue;
+        const projected = (fork.branch as unknown as Editor).read.index(
+          fork.summaryIndex
+        );
+        const merged = mergeSummaryMeta(
+          projected,
+          fork.handleEntry.baseSummaryMeta
+        );
+        const rev = (fork.handleEntry.summary?.summaryRevision ?? 0) + 1;
+
+        upserts.push(normalizeDocSummary(docId, merged, rev));
+      }
+
+      for (const [docId, rec] of created) {
+        if (deleted.has(docId)) continue;
+        const projected = (rec.editor as unknown as Editor).read.index(
+          rec.summaryIndex
+        );
+        const merged = mergeSummaryMeta(projected, rec.baseSummaryMeta);
+
+        upserts.push(normalizeDocSummary(docId, merged, 1));
+      }
+
+      staged.applyBatch(upserts, deletes);
+      cachedStagedGraph = {
+        branchVersion,
+        graph: staged,
+        workspaceRevision,
+      };
+
+      return staged;
+    };
+
+    const forkReadyHandle = (
+      entry: InternalHandle<TEditor>
+    ): StagedDoc<TEditor> => {
+      if (deleted.has(entry.id)) {
+        throw new WorkspaceError(
+          'doc-not-found',
+          `Document "${entry.id}" is marked deleted in this branch.`,
+          { docId: entry.id }
+        );
+      }
+
+      const existingFork = forks.get(entry.id);
+
+      if (existingFork) return existingFork.stagedDoc;
+
+      if (entry.status !== 'ready' || entry.editor === null) {
+        throw new WorkspaceError(
+          entry.status === 'unavailable' ? 'doc-unavailable' : 'doc-not-ready',
+          `Document "${entry.id}" is not hydrated (status: ${entry.status}). Call await branch.open("${entry.id}") first.`,
+          { docId: entry.id }
+        );
+      }
+
+      const releasePin = entry.handle.retain();
+      const liveEditor = entry.editor;
+      const docBranch = (
+        liveEditor as unknown as Editor
+      ).branch() as unknown as EditorBranch<TEditor>;
+      const stagedDoc = createConfinedStagedDoc(docBranch);
+      const stopBranchSub = (docBranch as unknown as Editor).subscribeCommit(
+        () => {
+          bumpBranchVersion();
+        }
+      );
+
+      forks.set(entry.id, {
+        baseEditorRef: liveEditor,
+        baseRevision: (liveEditor as unknown as Editor).read.revision(),
+        branch: docBranch,
+        handleEntry: entry,
+        releasePin,
+        stagedDoc,
+        stopBranchSub,
+        summaryIndex: createDocSummaryIndex(entry.id, projection),
+      });
+      bumpBranchVersion();
+
+      return stagedDoc;
+    };
+
+    const stagedGraphReader = Object.freeze({
+      backlinks: (
+        id: DocId,
+        opts?: Readonly<{ kind?: 'embed' | 'link' | 'relation' }>
+      ) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().backlinks(id, opts);
+      },
+      hasCycle: (
+        fromId: DocId,
+        opts?: Readonly<{
+          kind?: 'embed' | 'link' | 'relation';
+          maxDepth?: number;
+        }>
+      ) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().hasCycle(fromId, opts);
+      },
+      outgoing: (
+        id: DocId,
+        opts?: Readonly<{ kind?: 'embed' | 'link' | 'relation' }>
+      ) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().outgoing(id, opts);
+      },
+      reachable: (
+        fromId: DocId,
+        opts?: Readonly<{
+          direction?: 'incoming' | 'outgoing';
+          kind?: 'embed' | 'link' | 'relation';
+          maxDepth?: number;
+        }>
+      ) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().reachable(fromId, opts);
+      },
+      resolveAlias: (target: string) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().resolveAlias(target);
+      },
+      unresolved: (fromId?: DocId) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().unresolved(fromId);
+      },
+      wouldCreateCycle: (
+        fromId: DocId,
+        toId: DocId,
+        opts?: Readonly<{
+          kind?: 'embed' | 'link' | 'relation';
+          maxDepth?: number;
+        }>
+      ) => {
+        assertBranchOpen();
+
+        return buildStagedGraph().wouldCreateCycle(fromId, toId, opts);
+      },
+    });
+
+    const branchApi: WorkspaceBranch<TEditor> = Object.freeze({
+      checkpoint: () => {
+        assertBranchOpen();
+        const forkCheckpoints = new Map<
+          DocId,
+          Readonly<{
+            baseEditorRef: TEditor;
+            checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
+            handleEntry: InternalHandle<TEditor>;
+            record: ForkRecord;
+          }>
+        >();
+
+        for (const [docId, fork] of forks) {
+          forkCheckpoints.set(docId, {
+            baseEditorRef: fork.baseEditorRef,
+            checkpoint: fork.branch.checkpoint(),
+            handleEntry: fork.handleEntry,
+            record: fork,
+          });
+        }
+        const createdSnapshots = new Map<
+          DocId,
+          Readonly<{
+            baseSummaryMeta?: DocSummaryInput;
+            checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
+            record: CreatedRecord;
+            value: EditorDocumentValue;
+          }>
+        >();
+
+        for (const [docId, rec] of created) {
+          createdSnapshots.set(docId, {
+            baseSummaryMeta: rec.baseSummaryMeta,
+            checkpoint: rec.editor.checkpoint(),
+            record: rec,
+            value: cloneJson((rec.editor as unknown as Editor).read.value()),
+          });
+        }
+        const handle = Object.freeze({
+          createdCount: created.size,
+          deletedCount: deleted.size,
+          modifiedCount: forks.size,
+        }) as WorkspaceBranchCheckpoint;
+
+        checkpoints.set(handle, {
+          createdSnapshots,
+          deletedEntries: new Map(deleted),
+          forkCheckpoints,
+        });
+
+        return handle;
+      },
+      create: (createOpts) => {
+        assertBranchOpen();
+        assertClosedWorkspaceOptions(
+          createOpts,
+          CREATE_DOC_ALLOWED_KEYS,
+          'WorkspaceBranch.create'
+        );
+        const docId = createOpts?.id ?? mintDocId();
+
+        if (!isValidDocId(docId)) {
+          throw new WorkspaceError(
+            'invalid-doc-id',
+            `Invalid workspace document ID: "${String(docId)}".`
+          );
+        }
+        if (
+          created.has(docId) ||
+          (handles.has(docId) && !deleted.has(docId) && graph.hasSummary(docId))
+        ) {
+          throw new WorkspaceError(
+            'doc-exists',
+            `Document "${docId}" already exists.`,
+            { docId }
+          );
+        }
+        deleted.delete(docId);
+
+        const initialSummary = createOpts?.summary
+          ? normalizeDocSummary(docId, createOpts.summary, 1)
+          : undefined;
+        const rawEditor = options.createEditor({
+          docId,
+          initialValue: createOpts?.initialValue,
+          summary: initialSummary,
+        });
+        const branchEditor = (
+          rawEditor as unknown as Editor
+        ).branch() as unknown as EditorBranch<TEditor>;
+
+        // Destroy temporary seed editor; branchEditor holds its own copy-on-write state.
+        (rawEditor as unknown as Editor).destroy();
+
+        const stagedDoc = createConfinedStagedDoc(branchEditor);
+        const stopBranchSub = (
+          branchEditor as unknown as Editor
+        ).subscribeCommit(() => {
+          bumpBranchVersion();
+        });
+
+        created.set(docId, {
+          baseSummaryMeta: createOpts?.summary,
+          editor: branchEditor,
+          id: docId,
+          stagedDoc,
+          stopBranchSub,
+          summaryIndex: createDocSummaryIndex(docId, projection),
+        });
+        bumpBranchVersion();
+
+        return Object.freeze({ doc: stagedDoc, id: docId });
+      },
+      delete: (idOrUrl) => {
+        assertBranchOpen();
+        const id = resolveDocIdInput(idOrUrl);
+
+        const createdRec = created.get(id);
+
+        if (createdRec) {
+          created.delete(id);
+          // Stash instead of destroying so `restore(checkpoint)` can revive the exact EditorBranch.
+          stashedCreated.add(createdRec);
+          bumpBranchVersion();
+
+          return;
+        }
+        const entry = handles.get(id);
+
+        if (!entry || (!graph.hasSummary(id) && entry.status !== 'ready')) {
+          throw new WorkspaceError(
+            'doc-not-found',
+            `Document "${id}" does not exist.`,
+            { docId: id }
+          );
+        }
+        const existingFork = forks.get(id);
+
+        if (existingFork) {
+          forks.delete(id);
+          stashedForks.add(existingFork);
+        }
+        const baseRev =
+          entry.status === 'ready' && entry.editor !== null
+            ? (entry.editor as unknown as Editor).read.revision()
+            : `summary:${entry.summary?.summaryRevision ?? 0}`;
+
+        deleted.set(id, baseRev);
+        bumpBranchVersion();
+      },
+      destroy: () => {
+        if (branchClosed) return;
+        branchClosed = true;
+        cachedStagedGraph = null;
+        const allForks = new Set<ForkRecord>([
+          ...forks.values(),
+          ...stashedForks,
+        ]);
+
+        for (const fork of allForks) {
+          fork.stopBranchSub();
+          try {
+            destroyBranchEditor(fork.branch);
+          } catch {
+            // Ignore teardown errors.
+          }
+          fork.releasePin();
+        }
+        forks.clear();
+        stashedForks.clear();
+        const allCreated = new Set<CreatedRecord>([
+          ...created.values(),
+          ...stashedCreated,
+        ]);
+
+        for (const rec of allCreated) {
+          rec.stopBranchSub();
+          try {
+            destroyBranchEditor(rec.editor);
+          } catch {
+            // Ignore teardown errors.
+          }
+        }
+        created.clear();
+        stashedCreated.clear();
+        deleted.clear();
+      },
+      diff: () => {
+        assertBranchOpen();
+        const modified = new Map<DocId, EditorBranchDiff>();
+        let parentChanged = false;
+
+        for (const [docId, fork] of forks) {
+          if (deleted.has(docId)) continue;
+          const d = fork.branch.diff();
+
+          if (d.parentChanged) parentChanged = true;
+          if (!d.empty) {
+            modified.set(docId, d);
+          }
+        }
+
+        const createdIds = Object.freeze([...created.keys()]);
+        const deletedIds = Object.freeze([...deleted.keys()]);
+
+        return Object.freeze({
+          created: createdIds,
+          deleted: deletedIds,
+          empty:
+            createdIds.length === 0 &&
+            deletedIds.length === 0 &&
+            modified.size === 0,
+          modified,
+          parentChanged,
+        });
+      },
+      doc: (idOrUrl) => {
+        assertBranchOpen();
+        const id = resolveDocIdInput(idOrUrl);
+        const createdRec = created.get(id);
+
+        if (createdRec) return createdRec.stagedDoc;
+
+        const entry = ensureHandleEntry(id);
+
+        return forkReadyHandle(entry);
+      },
+      graph: stagedGraphReader,
+      merge: (mergeOpts) => {
+        assertClosedWorkspaceOptions(
+          mergeOpts,
+          MERGE_ALLOWED_KEYS,
+          'WorkspaceBranch.merge'
+        );
+        if (branchClosed) {
+          return Object.freeze({
+            message: 'WorkspaceBranch has been destroyed.',
+            reason: 'branch-closed',
+            status: 'blocked',
+          });
+        }
+        if (committing) {
+          return Object.freeze({
+            message: 'Cannot merge while another workspace commit is active.',
+            reason: 'reentrant-commit',
+            status: 'blocked',
+          });
+        }
+
+        const strategy = mergeOpts?.strategy ?? 'abort';
+
+        const runPhase1Prepare = ():
+          | Readonly<{
+              dirtyForks: ForkRecord[];
+              preCommitRevisions: Map<DocId, string>;
+              status: 'ready';
+            }>
+          | Readonly<{
+              result: WorkspaceBranchMergeResult;
+              status: 'early';
+            }> => {
+          const conflicts: WorkspaceBranchConflict[] = [];
+
+          for (const docId of created.keys()) {
+            const existing = handles.get(docId);
+
+            if (
+              existing &&
+              (graph.hasSummary(docId) || existing.status === 'ready')
+            ) {
+              conflicts.push(
+                Object.freeze({
+                  docId,
+                  kind: 'doc-exists',
+                  reason: `Document "${docId}" already exists in the live workspace.`,
+                })
+              );
+            }
+          }
+
+          for (const [docId, baseRev] of deleted) {
+            const entry = handles.get(docId);
+
+            if (
+              !entry ||
+              (!graph.hasSummary(docId) && entry.status !== 'ready')
+            ) {
+              conflicts.push(
+                Object.freeze({
+                  docId,
+                  kind: 'doc-deleted-conflict',
+                  reason: `Document "${docId}" was already deleted concurrently.`,
+                })
+              );
+              continue;
+            }
+            const currentRev =
+              entry.status === 'ready' && entry.editor !== null
+                ? (entry.editor as unknown as Editor).read.revision()
+                : `summary:${entry.summary?.summaryRevision ?? 0}`;
+
+            if (currentRev !== baseRev && strategy === 'abort') {
+              conflicts.push(
+                Object.freeze({
+                  docId,
+                  kind: 'doc-deleted-conflict',
+                  reason: `Document "${docId}" was modified concurrently before deletion.`,
+                })
+              );
+            }
+          }
+
+          const dirtyForks: ForkRecord[] = [];
+          const preCommitRevisions = new Map<DocId, string>();
+
+          for (const [docId, fork] of forks) {
+            if (deleted.has(docId)) continue;
+            const d = fork.branch.diff();
+
+            if (d.empty) continue;
+
+            if (
+              fork.handleEntry.status !== 'ready' ||
+              fork.handleEntry.editor !== fork.baseEditorRef
+            ) {
+              return {
+                result: Object.freeze({
+                  docId,
+                  message: `Parent handle for "${docId}" is no longer available.`,
+                  reason: 'doc-unavailable',
+                  status: 'blocked',
+                }),
+                status: 'early',
+              };
+            }
+
+            preCommitRevisions.set(
+              docId,
+              (fork.baseEditorRef as unknown as Editor).read.revision()
+            );
+
+            const dryResult = fork.branch.merge({
+              dryRun: true,
+              resolutions: mergeOpts?.resolutions?.[docId],
+              strategy,
+            });
+
+            if (dryResult.status === 'conflict') {
+              conflicts.push(
+                Object.freeze({
+                  conflicts: dryResult.conflicts,
+                  docId,
+                  kind: 'doc-conflict',
+                })
+              );
+            } else if (dryResult.status === 'blocked') {
+              return {
+                result: Object.freeze({
+                  docId,
+                  message: dryResult.message,
+                  reason: dryResult.reason,
+                  status: 'blocked',
+                }),
+                status: 'early',
+              };
+            } else if (dryResult.status === 'merged') {
+              dirtyForks.push(fork);
+            }
+          }
+
+          if (conflicts.length > 0) {
+            return {
+              result: Object.freeze({
+                conflicts: Object.freeze(conflicts) as readonly [
+                  WorkspaceBranchConflict,
+                  ...WorkspaceBranchConflict[],
+                ],
+                status: 'conflict',
+              }),
+              status: 'early',
+            };
+          }
+
+          if (
+            created.size === 0 &&
+            deleted.size === 0 &&
+            dirtyForks.length === 0
+          ) {
+            return {
+              result: Object.freeze({ status: 'unchanged' }),
+              status: 'early',
+            };
+          }
+
+          return { dirtyForks, preCommitRevisions, status: 'ready' };
+        };
+
+        let prepared = runPhase1Prepare();
+
+        if (prepared.status === 'early') return prepared.result;
+
+        if (mergeOpts?.validate) {
+          const verdict = mergeOpts.validate(branchApi);
+
+          if (!verdict.ok) {
+            return Object.freeze({
+              message:
+                verdict.message ??
+                'Workspace branch validation predicate declined commit.',
+              reason: 'validation-failed',
+              status: 'blocked',
+            });
+          }
+          // Re-verify after `validate()` in case the callback mutated staged or live docs.
+          prepared = runPhase1Prepare();
+          if (prepared.status === 'early') return prepared.result;
+        }
+
+        const { dirtyForks, preCommitRevisions } = prepared;
+        const createdIds = Object.freeze([...created.keys()]);
+        const deletedIds = Object.freeze([...deleted.keys()]);
+        const modifiedIds = Object.freeze(
+          dirtyForks.map((fork) => fork.handleEntry.id)
+        );
+
+        if (mergeOpts?.dryRun) {
+          return Object.freeze({
+            created: createdIds,
+            deleted: deletedIds,
+            modified: modifiedIds,
+            status: 'merged',
+          });
+        }
+
+        // Pre-build EVERY live created editor BEFORE mutating any live doc so factory throws leave zero torn state.
+        const preparedCreates: Array<
+          Readonly<{
+            baseSummaryMeta?: DocSummaryInput;
+            docId: DocId;
+            liveEditor: TEditor;
+            rec: CreatedRecord;
+            stagedValue: EditorDocumentValue;
+          }>
+        > = [];
+
+        try {
+          for (const [docId, rec] of created) {
+            const stagedValue = cloneJson(
+              (rec.editor as unknown as Editor).read.value()
+            );
+            const liveEditor = options.createEditor({
+              docId,
+              initialValue: cloneJson(stagedValue),
+            });
+
+            preparedCreates.push({
+              baseSummaryMeta: rec.baseSummaryMeta,
+              docId,
+              liveEditor,
+              rec,
+              stagedValue,
+            });
+          }
+        } catch (error) {
+          for (const item of preparedCreates) {
+            try {
+              (item.liveEditor as unknown as Editor).destroy();
+            } catch {
+              // Ignore teardown error during rollback.
+            }
+          }
+          throw error;
+        }
+
+        // Re-verify revisions immediately prior to entering commit lock.
+        for (const fork of dirtyForks) {
+          const { id } = fork.handleEntry;
+
+          if (
+            fork.handleEntry.status !== 'ready' ||
+            fork.handleEntry.editor !== fork.baseEditorRef ||
+            (fork.baseEditorRef as unknown as Editor).read.revision() !==
+              preCommitRevisions.get(id)
+          ) {
+            for (const item of preparedCreates) {
+              try {
+                (item.liveEditor as unknown as Editor).destroy();
+              } catch {
+                // Ignore teardown error during rollback.
+              }
+            }
+
+            return Object.freeze({
+              docId: id,
+              message: `Document "${id}" changed between prepare and commit.`,
+              reason: 'reentrant-commit',
+              status: 'blocked',
+            });
+          }
+        }
+
+        const targetEditors = dirtyForks.map(
+          (fork) => fork.baseEditorRef as unknown as Editor
+        );
+        const wireDocs: Array<{ change: DocumentChange; docId: DocId }> = [];
+        const wireCreates: WorkspaceSubmitCreateEntry[] = [];
+        const wireDeletes: DocId[] = [...deletedIds];
+        const deleteWasReady = new Map<DocId, boolean>();
+        const addedSummaries: DocId[] = [];
+        const updatedSummaries: DocId[] = [];
+        const removedSummaries: DocId[] = [];
+        const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        let preparedDispatch: PreparedWorkspaceDispatch | null = null;
+        let syncRefusal: Extract<
+          WorkspaceSubmitReceipt,
+          { status: 'refused' }
+        > | null = null;
+
+        let dispatched = false;
+        const dispatchOnce = (): void => {
+          if (dispatched) return;
+          dispatched = true;
+          flushHandleNotifications(touchedHandles);
+          dispatchWorkspaceCommit(preparedDispatch);
+        };
+
+        try {
+          runWithCohortObserverGuard(targetEditors, () => {
+            committing = true;
+            try {
+              for (const fork of dirtyForks) {
+                const docId = fork.handleEntry.id;
+                const revBefore = (
+                  fork.baseEditorRef as unknown as Editor
+                ).read.revision();
+                const res = fork.branch.merge({
+                  resolutions: mergeOpts?.resolutions?.[docId],
+                  strategy,
+                });
+
+                if (res.status !== 'merged') {
+                  throw new WorkspaceError(
+                    'committing',
+                    `Prepared branch merge for "${docId}" unexpectedly returned "${res.status}".`,
+                    { docId }
+                  );
+                }
+                if (
+                  (fork.baseEditorRef as unknown as Editor).read.revision() !==
+                  revBefore
+                ) {
+                  fork.handleEntry.skipNextCommitCount += 1;
+                }
+                const updatedSummary = computeSummaryFromEditor(
+                  fork.handleEntry,
+                  fork.baseEditorRef
+                );
+
+                if (updatedSummary !== fork.handleEntry.summary) {
+                  fork.handleEntry.summary = updatedSummary;
+                  updateHandleSnapshotOnly(fork.handleEntry);
+                  touchedHandles.push(fork.handleEntry);
+                  updatedSummaries.push(docId);
+                }
+                if (transportConn && !res.change.empty) {
+                  wireDocs.push({ change: res.change, docId });
+                }
+              }
+
+              for (const item of preparedCreates) {
+                const entry = ensureHandleEntry(item.docId);
+
+                entry.baseSummaryMeta = item.baseSummaryMeta;
+                bindHydratedEditor(entry, item.liveEditor, {
+                  emitCommit: false,
+                  notify: false,
+                });
+                touchedHandles.push(entry);
+                addedSummaries.push(item.docId);
+                if (transportConn) {
+                  wireCreates.push({
+                    docId: item.docId,
+                    initialValue: cloneJson(item.stagedValue),
+                    summary: item.baseSummaryMeta,
+                  });
+                }
+                item.rec.stopBranchSub();
+                destroyBranchEditor(item.rec.editor);
+              }
+              created.clear();
+
+              for (const docId of deletedIds) {
+                const entry = handles.get(docId);
+
+                if (entry) {
+                  deleteWasReady.set(docId, entry.status === 'ready');
+                  if (entry.editor !== null) {
+                    entry.stopEditorSub?.();
+                    entry.stopEditorSub = null;
+                    const oldEditor = entry.editor;
+
+                    entry.editor = null;
+                    entry.summaryIndex = null;
+                    entry.generation += 1;
+                    lruOrder.delete(docId);
+                    if (transportConn) {
+                      sendWire({ docId, type: 'doc-close' });
+                    }
+                    try {
+                      (oldEditor as unknown as Editor).destroy();
+                    } catch {
+                      // Ignore teardown errors.
+                    }
+                  }
+                  entry.evictedDocument = undefined;
+                  entry.baseSummaryMeta = undefined;
+                  entry.lens = undefined;
+                  entry.confirmedDoc = undefined;
+                  entry.dirty = false;
+                  entry.summary = null;
+                  entry.status = 'unavailable';
+                  updateHandleSnapshotOnly(entry);
+                  touchedHandles.push(entry);
+                }
+                coveringShapes.delete(docId);
+                removedSummaries.push(docId);
+              }
+              deleted.clear();
+              bumpBranchVersion();
+
+              // Publish graph, indexes, and revision BEFORE per-editor commit observers drain.
+              preparedDispatch = commitWorkspaceState({
+                added: addedSummaries,
+                removed: removedSummaries,
+                updated: updatedSummaries,
+              });
+            } finally {
+              committing = false;
+            }
+
+            // Dispatch optimistic revision BEFORE synchronous transport refusal so commit revisions stay monotonic.
+            dispatchOnce();
+
+            // Enqueue cohort submit BEFORE per-editor commit observers run so any observer edit queues after it.
+            if (
+              transportConn &&
+              (wireDocs.length > 0 ||
+                wireCreates.length > 0 ||
+                wireDeletes.length > 0)
+            ) {
+              enqueueSubmit({
+                creates: wireCreates,
+                deleteWasReady,
+                deletes: wireDeletes,
+                docs: wireDocs,
+                onRefused: (receipt) => {
+                  syncRefusal = receipt;
+                },
+              });
+            }
+          });
+        } finally {
+          dispatchOnce();
+        }
+
+        if (syncRefusal !== null) {
+          const refused: Extract<
+            WorkspaceSubmitReceipt,
+            { status: 'refused' }
+          > = syncRefusal;
+
+          return Object.freeze({
+            ...(refused.docId !== undefined ? { docId: refused.docId } : {}),
+            message: refused.message,
+            reason: 'remote-refused',
+            status: 'blocked',
+          });
+        }
+
+        return Object.freeze({
+          created: createdIds,
+          deleted: deletedIds,
+          modified: modifiedIds,
+          status: 'merged',
+        });
+      },
+      open: async (idOrUrl, openOpts) => {
+        assertBranchOpen();
+        const id = resolveDocIdInput(idOrUrl);
+        const createdRec = created.get(id);
+
+        if (createdRec) return createdRec.stagedDoc;
+
+        await openSingleDoc(id, { signal: openOpts?.signal });
+        assertBranchOpen();
+        const entry = ensureHandleEntry(id);
+
+        return forkReadyHandle(entry);
+      },
+      readIndex: ((handle: object, key?: string | number) => {
+        assertBranchOpen();
+        const stagedGraph = buildStagedGraph();
+        const ephemeral = createEphemeralWorkspaceIndexReader(stagedGraph);
+
+        return (ephemeral as (h: object, k?: string | number) => unknown)(
+          handle,
+          key
+        );
+      }) as WorkspaceBranch<TEditor>['readIndex'],
+      rebase: (rebaseOpts) => {
+        assertClosedWorkspaceOptions(
+          rebaseOpts,
+          REBASE_ALLOWED_KEYS,
+          'WorkspaceBranch.rebase'
+        );
+        if (branchClosed) {
+          return Object.freeze({
+            message: 'WorkspaceBranch has been destroyed.',
+            reason: 'branch-closed',
+            status: 'blocked',
+          });
+        }
+
+        const strategy = rebaseOpts?.strategy ?? 'abort';
+        const conflicts: WorkspaceBranchConflict[] = [];
+        const toRebase: ForkRecord[] = [];
+
+        // Phase 1: dry-run rebase every forked doc first so conflicts never half-rebase.
+        for (const [docId, fork] of forks) {
+          if (deleted.has(docId)) continue;
+          const dryRes = fork.branch.rebase({
+            dryRun: true,
+            resolutions: rebaseOpts?.resolutions?.[docId],
+            strategy,
+          });
+
+          if (dryRes.status === 'conflict') {
+            conflicts.push(
+              Object.freeze({
+                conflicts: dryRes.conflicts,
+                docId,
+                kind: 'doc-conflict',
+              })
+            );
+          } else if (dryRes.status === 'blocked') {
+            return Object.freeze({
+              docId,
+              message: dryRes.message,
+              reason: dryRes.reason,
+              status: 'blocked',
+            });
+          } else if (dryRes.status === 'rebased') {
+            toRebase.push(fork);
+          }
+        }
+
+        if (conflicts.length > 0) {
+          return Object.freeze({
+            conflicts: Object.freeze(conflicts) as readonly [
+              WorkspaceBranchConflict,
+              ...WorkspaceBranchConflict[],
+            ],
+            status: 'conflict',
+          });
+        }
+
+        if (toRebase.length === 0) {
+          return Object.freeze({
+            rebased: Object.freeze([]),
+            status: 'unchanged',
+          });
+        }
+
+        const rebasedIds = Object.freeze(
+          toRebase.map((fork) => fork.handleEntry.id)
+        );
+
+        if (rebaseOpts?.dryRun) {
+          return Object.freeze({
+            rebased: rebasedIds,
+            status: 'rebased',
+          });
+        }
+
+        for (const fork of toRebase) {
+          const docId = fork.handleEntry.id;
+
+          fork.branch.rebase({
+            resolutions: rebaseOpts?.resolutions?.[docId],
+            strategy,
+          });
+        }
+        bumpBranchVersion();
+
+        return Object.freeze({
+          rebased: rebasedIds,
+          status: 'rebased',
+        });
+      },
+      restore: (checkpoint) => {
+        assertBranchOpen();
+        const payload = checkpoints.get(checkpoint);
+
+        if (!payload) {
+          throw new WorkspaceError(
+            'branch-closed',
+            'Invalid or foreign WorkspaceBranchCheckpoint.'
+          );
+        }
+
+        deleted.clear();
+        for (const [docId, baseRev] of payload.deletedEntries) {
+          deleted.set(docId, baseRev);
+        }
+
+        for (const [docId, fork] of [...forks.entries()]) {
+          const saved = payload.forkCheckpoints.get(docId);
+
+          if (!saved || saved.record !== fork) {
+            forks.delete(docId);
+            stashedForks.add(fork);
+          }
+        }
+        for (const [docId, saved] of payload.forkCheckpoints) {
+          stashedForks.delete(saved.record);
+          saved.record.branch.restore(saved.checkpoint);
+          forks.set(docId, saved.record);
+        }
+
+        for (const [docId, rec] of [...created.entries()]) {
+          const saved = payload.createdSnapshots.get(docId);
+
+          if (!saved || saved.record !== rec) {
+            created.delete(docId);
+            stashedCreated.add(rec);
+          }
+        }
+        for (const [docId, saved] of payload.createdSnapshots) {
+          stashedCreated.delete(saved.record);
+          saved.record.editor.restore(saved.checkpoint);
+          created.set(docId, saved.record);
+        }
+        bumpBranchVersion();
+      },
+    });
+
+    return branchApi;
+  };
+
+  const graphReader = graph.asReader();
+
+  const workspaceObj: Workspace<TEditor> = {
+    branch: createWorkspaceBranch,
+    create: (createOpts) => {
+      assertAlive();
+      assertClosedWorkspaceOptions(
+        createOpts,
+        CREATE_DOC_ALLOWED_KEYS,
+        'Workspace.create'
+      );
+      if (committing) {
+        throw new WorkspaceError(
+          'committing',
+          'Cannot call workspace.create() during an active cohort commit.'
+        );
+      }
+
+      const id = createOpts?.id ?? mintDocId();
+
+      if (!isValidDocId(id)) {
+        throw new WorkspaceError(
+          'invalid-doc-id',
+          `Invalid workspace document ID: "${String(id)}".`
+        );
+      }
+      const existing = handles.get(id);
+
+      if (existing && (graph.hasSummary(id) || existing.status === 'ready')) {
+        throw new WorkspaceError(
+          'doc-exists',
+          `Document "${id}" already exists in this workspace.`,
+          { docId: id }
+        );
+      }
+
+      const entry = ensureHandleEntry(id);
+
+      entry.baseSummaryMeta = createOpts?.summary;
+      const initialSummary = createOpts?.summary
+        ? normalizeDocSummary(id, createOpts.summary, 1)
+        : undefined;
+      const editor = options.createEditor({
+        docId: id,
+        initialValue: createOpts?.initialValue,
+        summary: initialSummary,
+      });
+
+      bindHydratedEditor(entry, editor, { emitCommit: true });
+
+      if (transportConn) {
+        enqueueSubmit({
+          creates: [
+            {
+              docId: id,
+              initialValue: cloneJson(
+                (editor as unknown as Editor).read.value()
+              ),
+              summary: createOpts?.summary,
+            },
+          ],
+        });
+      }
+
+      return entry.handle;
+    },
+    delete: (idOrUrl) => {
+      assertAlive();
+      if (committing) {
+        throw new WorkspaceError(
+          'committing',
+          'Cannot call workspace.delete() during an active cohort commit.'
+        );
+      }
+      const id = resolveDocIdInput(idOrUrl);
+      const entry = handles.get(id);
+
+      if (!entry || (!graph.hasSummary(id) && entry.status !== 'ready')) {
+        return false;
+      }
+
+      const wasReady = entry.status === 'ready';
+
+      if (entry.editor !== null) {
+        evictHandleInternal(entry, true);
+      }
+      entry.evictedDocument = undefined;
+      entry.baseSummaryMeta = undefined;
+      entry.lens = undefined;
+      entry.confirmedDoc = undefined;
+      entry.dirty = false;
+      entry.summary = null;
+      entry.status = 'unavailable';
+      coveringShapes.delete(id);
+      notifyHandle(entry);
+      emitWorkspaceCommit({ removed: [id] });
+
+      if (transportConn) {
+        enqueueSubmit({
+          deleteWasReady: new Map([[id, wasReady]]),
+          deletes: [id],
+        });
+      }
+
+      return true;
+    },
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      for (const sub of shapeSubs.values()) {
+        sub.closed = true;
+        sub.status = 'closed';
+        const waiters = sub.liveWaiters.splice(0);
+
+        for (const waiter of waiters) {
+          waiter.reject(
+            new WorkspaceError('destroyed', 'Workspace destroyed.')
+          );
+        }
+      }
+      shapeSubs.clear();
+      transportConn?.close();
+      for (const entry of handles.values()) {
+        entry.stopEditorSub?.();
+        entry.stopEditorSub = null;
+        if (entry.editor !== null) {
+          try {
+            (entry.editor as unknown as Editor).destroy();
+          } catch {
+            // Ignore teardown errors.
+          }
+          entry.editor = null;
+        }
+        const waiters = entry.pendingWaiters.splice(0);
+
+        for (const waiter of waiters) {
+          waiter.reject(
+            new WorkspaceError('destroyed', 'Workspace destroyed.')
+          );
+        }
+        entry.listeners.clear();
+      }
+      handles.clear();
+      lruOrder.clear();
+      coveringShapes.clear();
+      workspaceListeners.clear();
+      submitQueue.length = 0;
+      inFlightSubmit = null;
+    },
+    doc: (idOrUrl) => {
+      assertAlive();
+      const id = resolveDocIdInput(idOrUrl);
+
+      return ensureHandleEntry(id).handle;
+    },
+    evict: (idOrUrl) => {
+      assertAlive();
+      const id = resolveDocIdInput(idOrUrl);
+      const entry = handles.get(id);
+
+      if (!entry) return false;
+
+      return evictHandleInternal(entry, false);
+    },
+    graph: graphReader,
+    list: () => {
+      assertAlive();
+
+      return graph.listSummaries();
+    },
+    open: async (idOrUrl, openOpts) => {
+      assertAlive();
+      assertClosedWorkspaceOptions(
+        openOpts,
+        OPEN_DOC_ALLOWED_KEYS,
+        'Workspace.open'
+      );
+      const rootId = resolveDocIdInput(idOrUrl);
+      const rootHandle = await openSingleDoc(rootId, openOpts);
+
+      const resolveSpec = openOpts?.resolve;
+
+      if (!resolveSpec || rootHandle.status() !== 'ready') {
+        return rootHandle;
+      }
+
+      const maxLinkDepth =
+        typeof resolveSpec.links === 'number'
+          ? Math.max(0, resolveSpec.links)
+          : resolveSpec.links
+            ? 1
+            : 0;
+      const maxEmbedDepth =
+        typeof resolveSpec.embeds === 'number'
+          ? Math.max(0, resolveSpec.embeds)
+          : resolveSpec.embeds
+            ? 1
+            : 0;
+      const maxDocs = Math.max(
+        1,
+        resolveSpec.maxDocs ?? DEFAULT_RESOLVE_MAX_DOCS
+      );
+
+      if (maxLinkDepth === 0 && maxEmbedDepth === 0) {
+        return rootHandle;
+      }
+
+      const releaseRootPin = rootHandle.retain();
+
+      try {
+        const visited = new Set<DocId>([rootId]);
+        const queue: Array<Readonly<{ depth: number; id: DocId }>> = [
+          { depth: 0, id: rootId },
+        ];
+
+        for (let i = 0; i < queue.length && visited.size < maxDocs; i += 1) {
+          if (openOpts?.signal?.aborted) break;
+          const current = queue[i];
+
+          if (!current) continue;
+          const edges = graph.outgoing(current.id);
+
+          for (const edge of edges) {
+            if (visited.size >= maxDocs) break;
+            const limit = edge.kind === 'embed' ? maxEmbedDepth : maxLinkDepth;
+
+            if (current.depth + 1 > limit) continue;
+            if (visited.has(edge.to)) continue;
+            visited.add(edge.to);
+            const childHandle = await openSingleDoc(edge.to, {
+              signal: openOpts?.signal,
+            });
+
+            if (childHandle.status() === 'ready') {
+              queue.push({ depth: current.depth + 1, id: edge.to });
+            }
+          }
+        }
+      } finally {
+        releaseRootPin();
+      }
+
+      return rootHandle;
+    },
+    readIndex: indexRuntime.read,
+    revision: () => workspaceRevision,
+    subscribe: (listener) => {
+      assertAlive();
+      workspaceListeners.add(listener);
+
+      return () => {
+        workspaceListeners.delete(listener);
+      };
+    },
+    subscribeIndex: (
+      handle: object,
+      keyOrListener: string | number | (() => void),
+      maybeListener?: () => void
+    ) => {
+      assertAlive();
+
+      return indexRuntime.subscribe(handle, keyOrListener, maybeListener);
+    },
+    subscribeShape: (spec) => {
+      assertAlive();
+      assertClosedWorkspaceOptions(
+        spec,
+        SHAPE_SPEC_ALLOWED_KEYS,
+        'Workspace.subscribeShape'
+      );
+      if (spec.where !== undefined) {
+        assertValidShapeFilter(spec.where);
+      }
+
+      shapeSubSeq += 1;
+      const id = `shape-${shapeSubSeq}`;
+      const matchedSummaries = new Map<DocId, DocSummary>();
+      const initialStatus: ShapeSubscriptionStatus = transportConn
+        ? 'connecting'
+        : 'live';
+
+      if (!transportConn) {
+        for (const summary of graph.listSummaries()) {
+          if (!spec.where || evaluateShapeFilter(summary, spec.where)) {
+            matchedSummaries.set(summary.id, summary);
+          }
+        }
+      }
+
+      const sub: InternalShapeSub = {
+        closed: false,
+        cursor: null,
+        id,
+        listeners: new Set(),
+        liveWaiters: [],
+        matchedSummaries,
+        snapshot: makeShapeSnapshot(initialStatus, null, matchedSummaries),
+        spec: Object.freeze({ ...spec }),
+        status: initialStatus,
+        subscription: null as unknown as WorkspaceShapeSubscription,
+      };
+
+      const subscription: WorkspaceShapeSubscription = Object.freeze({
+        close: () => {
+          if (sub.closed) return;
+          sub.closed = true;
+          sub.status = 'closed';
+          shapeSubs.delete(id);
+          const { notifyHandles, removed } = clearShapeCoverage(sub);
+
+          if (transportConn) {
+            sendWire({ subscriptionId: id, type: 'shape-unsubscribe' });
+          }
+          const waiters = sub.liveWaiters.splice(0);
+
+          for (const waiter of waiters) {
+            waiter.reject(
+              new WorkspaceError('destroyed', 'Shape subscription closed.')
+            );
+          }
+          const prepared =
+            removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+
+          flushHandleNotifications(notifyHandles);
+          dispatchWorkspaceCommit(prepared);
+          notifyShapeSub(sub);
+        },
+        cursor: () => sub.cursor,
+        docs: () => sub.snapshot.docs,
+        id,
+        refetch: () => {
+          if (sub.closed) return;
+          if (!transportConn) {
+            sub.matchedSummaries.clear();
+            for (const summary of graph.listSummaries()) {
+              if (!spec.where || evaluateShapeFilter(summary, spec.where)) {
+                sub.matchedSummaries.set(summary.id, summary);
+              }
+            }
+            sub.status = 'live';
+            notifyShapeSub(sub);
+
+            return;
+          }
+          const { notifyHandles, removed } = clearShapeCoverage(sub);
+
+          sub.cursor = null;
+          sub.status = 'refetching';
+          const prepared =
+            removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+
+          flushHandleNotifications(notifyHandles);
+          dispatchWorkspaceCommit(prepared);
+          notifyShapeSub(sub);
+          sendWire({
+            spec: sub.spec,
+            subscriptionId: id,
+            type: 'shape-subscribe',
+          });
+        },
+        snapshot: () => sub.snapshot,
+        spec: sub.spec,
+        status: () => sub.status,
+        subscribe: (listener) => {
+          sub.listeners.add(listener);
+
+          return () => {
+            sub.listeners.delete(listener);
+          };
+        },
+        whenLive: (waitOptions) => {
+          if (sub.closed) {
+            return Promise.reject(
+              new WorkspaceError('destroyed', 'Shape subscription closed.')
+            );
+          }
+          if (sub.status === 'live') return Promise.resolve();
+          const signal = waitOptions?.signal;
+
+          if (signal?.aborted) {
+            return Promise.reject(
+              toAbortError(signal, 'Shape whenLive aborted.')
+            );
+          }
+
+          return new Promise<void>((resolve, reject) => {
+            const waiter = { reject, resolve };
+
+            sub.liveWaiters.push(waiter);
+            if (signal) {
+              signal.addEventListener(
+                'abort',
+                () => {
+                  const idx = sub.liveWaiters.indexOf(waiter);
+
+                  if (idx !== -1) sub.liveWaiters.splice(idx, 1);
+                  reject(toAbortError(signal, 'Shape whenLive aborted.'));
+                },
+                { once: true }
+              );
+            }
+          });
+        },
+      });
+
+      sub.subscription = subscription;
+      shapeSubs.set(id, sub);
+
+      if (transportConn) {
+        sub.status = 'catching-up';
+        notifyShapeSub(sub);
+        sendWire({
+          spec: sub.spec,
+          subscriptionId: id,
+          type: 'shape-subscribe',
+        });
+      }
+
+      return subscription;
+    },
+    transaction: (fn, mergeOpts) => {
+      assertAlive();
+      const wb = createWorkspaceBranch();
+
+      try {
+        const result = fn(wb);
+        const merged = wb.merge(mergeOpts);
+
+        if (merged.status === 'conflict') {
+          throw new WorkspaceError(
+            'transaction-aborted',
+            `Workspace transaction aborted with ${merged.conflicts.length} conflict(s).`,
+            { docId: merged.conflicts[0].docId }
+          );
+        }
+        if (merged.status === 'blocked') {
+          throw new WorkspaceError(
+            'transaction-aborted',
+            `Workspace transaction blocked (${merged.reason}): ${merged.message}`,
+            merged.docId !== undefined ? { docId: merged.docId } : undefined
+          );
+        }
+
+        return result;
+      } finally {
+        wb.destroy();
+      }
+    },
+  };
+
+  Object.defineProperty(workspaceObj, '__workStats', {
+    enumerable: false,
+    value: () =>
+      Object.freeze({
+        graphRecomputes: graph.recomputeCount,
+        indexComputes: indexRuntime.computeCount,
+      }),
+  });
+
+  return Object.freeze(workspaceObj);
+};
+
+/** Re-export branch predicate check used internally by workspace tests. */
+export const isStagedBranchEditor = (value: unknown): boolean =>
+  isEditorBranch(value);

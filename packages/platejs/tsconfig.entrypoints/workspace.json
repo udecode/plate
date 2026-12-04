@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/workspace",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/workspace/server/**/*",
+    "../src/workspace/react/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/workspace/**/*"],
+  "references": [
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
+    },
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./reference.json"
+    }
+  ]
+}

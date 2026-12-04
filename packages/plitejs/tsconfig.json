@@ -90,6 +90,9 @@
       "platejs/toc/react": ["../platejs/src/react/features/toc/index.ts"],
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
       "platejs/upload/react": ["../platejs/src/react/features/upload/index.ts"],
+      "platejs/workspace": ["../platejs/src/workspace/index.ts"],
+      "platejs/workspace/react": ["../platejs/src/workspace/react/index.ts"],
+      "platejs/workspace/server": ["../platejs/src/workspace/server/index.ts"],
       "plitejs": ["./src/index.ts"],
       "plitejs/authored": ["./src/authored/index.ts"],
       "plitejs/compiler": ["./src/compiler/index.ts"],
@@ -107,7 +110,10 @@
       "plitejs/sync/postgres": ["./src/sync/postgres/index.ts"],
       "plitejs/sync/react": ["./src/sync/react/index.ts"],
       "plitejs/sync/server": ["./src/sync/server/index.ts"],
-      "plitejs/testing": ["./src/testing/index.ts"]
+      "plitejs/testing": ["./src/testing/index.ts"],
+      "plitejs/workspace": ["./src/workspace/index.ts"],
+      "plitejs/workspace/react": ["./src/workspace/react/index.ts"],
+      "plitejs/workspace/server": ["./src/workspace/server/index.ts"]
     },
     "types": ["node", "react", "react-dom"],
     "jsx": "react-jsx"

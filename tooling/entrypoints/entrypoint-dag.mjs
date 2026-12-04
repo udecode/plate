@@ -474,6 +474,17 @@ export const entrypointDags = {
         )
       ),
       testing: headless(directory('testing', [], ['plitejs/testing'])),
+      workspace: headless(
+        directory('workspace', ['core', 'reference'], ['plitejs/workspace'])
+      ),
+      'workspace/server': headless(
+        directory('workspace/server', [], ['plitejs/workspace/server'])
+      ),
+      'workspace/react': client(
+        directory('workspace/react', [], ['plitejs/workspace/react'], {
+          peerDependencies: ['react'],
+        })
+      ),
       ...rootFeatureEntrypoints,
       ...publicFeatureEntrypoints,
       'tabbable/react': client(
@@ -529,6 +540,9 @@ export const entrypointDags = {
         'sync/server',
         'tabbable/react',
         'testing',
+        'workspace',
+        'workspace/react',
+        'workspace/server',
       ]),
     },
   },
@@ -589,6 +603,15 @@ export const entrypointDags = {
       testing: headless(
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
+      workspace: headless(directory('workspace', ['root', 'sync-wire'])),
+      'workspace/server': headless(
+        directory('workspace/server', ['root', 'workspace', 'sync-wire'])
+      ),
+      'workspace/react': client(
+        directory('workspace/react', ['root', 'react', 'workspace'], [], {
+          peerDependencies: ['react'],
+        })
+      ),
     },
     packageRoot: 'packages/plitejs',
     sourceMarker: '/packages/plitejs/src/',
@@ -610,6 +633,7 @@ export const entrypointDags = {
         'sync/react',
       ],
       testing: ['hyperscript', 'testing'],
+      workspace: ['workspace', 'workspace/server', 'workspace/react'],
     },
   },
   '@platejs/test': {

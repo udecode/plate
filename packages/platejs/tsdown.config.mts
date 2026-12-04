@@ -66,6 +66,9 @@ export const plateAdditionalEntries = [
   'src/sync/react/index.tsx',
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
+  'src/workspace/index.ts',
+  'src/workspace/server/index.ts',
+  'src/workspace/react/index.ts',
 ] as const;
 
 export default createPlatePackageConfig({
@@ -127,6 +130,14 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/sync/postgres/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/server/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
   ],

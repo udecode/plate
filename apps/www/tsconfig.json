@@ -166,6 +166,13 @@
       "platejs/upload/react": [
         "../../packages/platejs/src/react/features/upload/index.ts"
       ],
+      "platejs/workspace": ["../../packages/platejs/src/workspace/index.ts"],
+      "platejs/workspace/react": [
+        "../../packages/platejs/src/workspace/react/index.ts"
+      ],
+      "platejs/workspace/server": [
+        "../../packages/platejs/src/workspace/server/index.ts"
+      ],
       "plitejs": ["../../packages/plitejs/src/index.ts"],
       "plitejs/authored": ["../../packages/plitejs/src/authored/index.ts"],
       "plitejs/compiler": ["../../packages/plitejs/src/compiler/index.ts"],
@@ -196,6 +203,13 @@
         "../../packages/plitejs/src/sync/server/index.ts"
       ],
       "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
+      "plitejs/workspace": ["../../packages/plitejs/src/workspace/index.ts"],
+      "plitejs/workspace/react": [
+        "../../packages/plitejs/src/workspace/react/index.ts"
+      ],
+      "plitejs/workspace/server": [
+        "../../packages/plitejs/src/workspace/server/index.ts"
+      ],
       "@platejs/test": ["../../packages/test/src/index.ts"],
       "registry": ["./public/r/registry.json"],
       "registry-shadcn": ["./registry-shadcn.json"]

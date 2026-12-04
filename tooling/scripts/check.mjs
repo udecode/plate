@@ -1202,6 +1202,21 @@ export const steps = [
     key: [],
   },
   {
+    name: 'workspace-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:workspace-invariants',
+    light: 'pnpm check:workspace-invariants --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/workspace-invariants.ts',
+      'packages/plitejs/src/workspace/',
+      'packages/plitejs/src/core/lens-change-lift.ts',
+      'packages/plitejs/src/core/transaction-runner.ts',
+      'packages/plitejs/src/core/branch.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'sync-simulation',
     cores: 4,
     private: true,

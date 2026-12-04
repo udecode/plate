@@ -143,7 +143,58 @@ const findChildIndexContainingId = (
   return -1;
 };
 
+let globalLensWriteIdSeed = 0;
+
 const makeWriteId = (seed: number) => `lens-lift:${seed}`;
+
+const remintCollidingHiddenIds = (
+  node: Descendant,
+  curCanonicalDoc: EditorDocumentValue,
+  visibleIds: ReadonlySet<string>,
+  introducedIds: ReadonlySet<string>,
+  mintId: () => string,
+  idRemap: Map<string, string>
+): Descendant => {
+  if (!ElementApi.isElement(node)) return node;
+
+  const rawId = (node as Readonly<{ id?: unknown }>).id;
+  let nextId = rawId;
+
+  if (typeof rawId === 'string' && !introducedIds.has(rawId)) {
+    const existing = findElementByIdInDoc(curCanonicalDoc, rawId);
+
+    if (existing && !visibleIds.has(rawId)) {
+      const minted = mintId();
+
+      nextId = minted;
+      idRemap.set(rawId, minted);
+    }
+  }
+
+  let childrenChanged = false;
+  const nextChildren = node.children.map((child) => {
+    const reminted = remintCollidingHiddenIds(
+      child,
+      curCanonicalDoc,
+      visibleIds,
+      introducedIds,
+      mintId,
+      idRemap
+    );
+
+    if (reminted !== child) childrenChanged = true;
+
+    return reminted;
+  });
+
+  if (nextId === rawId && !childrenChanged) return node;
+
+  return {
+    ...node,
+    ...(typeof nextId === 'string' ? { id: nextId } : {}),
+    children: nextChildren,
+  };
+};
 
 /**
  * Lift a projected-space `DocumentChange` (recorded in lens-projected coordinates,
@@ -186,7 +237,21 @@ export const liftProjectedDocumentChange = (
   let curSnap: LensProjectionSnapshot = baseSnap;
   const liftedTreeSteps: V4Step[] = [];
   const liftedRecordSteps: V4RecordStep[] = [];
-  let writeIdCounter = 0;
+  let hiddenCollisionSeq = 0;
+
+  const nextWriteId = () => makeWriteId((globalLensWriteIdSeed += 1));
+  const mintNonCollidingId = () => {
+    let candidate = `lens-node-${(globalLensWriteIdSeed += 1)}-${(hiddenCollisionSeq += 1)}`;
+
+    while (
+      findElementByIdInDoc(curCanonicalDoc, candidate) !== null ||
+      introducedIds.has(candidate)
+    ) {
+      candidate = `lens-node-${(globalLensWriteIdSeed += 1)}-${(hiddenCollisionSeq += 1)}`;
+    }
+
+    return candidate;
+  };
 
   const refreshSnap = (nextDoc: EditorDocumentValue) => {
     curCanonicalDoc = nextDoc;
@@ -278,11 +343,16 @@ export const liftProjectedDocumentChange = (
       };
     }
 
-    assertVisibleTargetId(place.id, introducedIds);
-    return place;
+    const mappedId = idRemap.get(place.id) ?? place.id;
+
+    assertVisibleTargetId(mappedId, introducedIds);
+
+    return mappedId === place.id ? place : { ...place, id: mappedId };
   };
 
   const introducedIds = new Set<string>();
+  const idRemap = new Map<string, string>();
+  const remapId = (id: string): string => idRemap.get(id) ?? id;
 
   for (const step of rawSteps) {
     if (step.op === 'patch_record') {
@@ -338,9 +408,21 @@ export const liftProjectedDocumentChange = (
       }
       case 'insert_node': {
         const to = liftPlace(step.to, introducedIds);
-        const root = 'root' in step.to ? step.to.root : MAIN_ROOT_KEY;
+        const root =
+          'root' in to
+            ? to.root
+            : (findElementByIdInDoc(curCanonicalDoc, to.id)?.root ??
+              MAIN_ROOT_KEY);
+        const safeNode = remintCollidingHiddenIds(
+          step.node as unknown as Descendant,
+          curCanonicalDoc,
+          collectVisibleElementIds(curSnap),
+          introducedIds,
+          mintNonCollidingId,
+          idRemap
+        ) as unknown as Element;
         const [prepared] = session.prepareInsertedBlocks(
-          [step.node as unknown as Element],
+          [safeNode],
           root,
           curSnap
         );
@@ -356,10 +438,12 @@ export const liftProjectedDocumentChange = (
         break;
       }
       case 'move_node': {
-        assertVisibleTargetId(step.id, introducedIds);
+        const mappedId = remapId(step.id);
+
+        assertVisibleTargetId(mappedId, introducedIds);
         const to = liftPlace(step.to, introducedIds);
         const lifted: V4Step = {
-          id: step.id,
+          id: mappedId,
           op: 'move_node',
           to,
         };
@@ -369,8 +453,10 @@ export const liftProjectedDocumentChange = (
         break;
       }
       case 'remove_node': {
-        assertVisibleTargetId(step.id, introducedIds);
-        const located = findElementByIdInDoc(curCanonicalDoc, step.id);
+        const mappedId = remapId(step.id);
+
+        assertVisibleTargetId(mappedId, introducedIds);
+        const located = findElementByIdInDoc(curCanonicalDoc, mappedId);
 
         if (located) {
           const mapping = curSnap.rootMappings.get(located.root);
@@ -378,7 +464,7 @@ export const liftProjectedDocumentChange = (
           if (mapping) {
             const topCanonical = findTopLevelElementIdIndex(
               mapping.canonicalChildren,
-              step.id
+              mappedId
             );
 
             if (topCanonical !== -1) {
@@ -390,26 +476,38 @@ export const liftProjectedDocumentChange = (
             }
           }
         }
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const liftedRemove: V4Step =
+          mappedId === step.id ? step : { ...step, id: mappedId };
+
+        liftedTreeSteps.push(liftedRemove);
+        applyTreeStepToCursor(liftedRemove);
         break;
       }
       case 'join_nodes': {
-        assertVisibleTargetId(step.source, introducedIds);
-        assertVisibleTargetId(step.target, introducedIds);
+        const mappedSource = remapId(step.source);
+        const mappedTarget = remapId(step.target);
+
+        assertVisibleTargetId(mappedSource, introducedIds);
+        assertVisibleTargetId(mappedTarget, introducedIds);
 
         // Verify adjacency in canonical tree (cannot join across a hidden block gap,
         // both at root level and directly inside a focused subtree container).
-        const locA = findElementByIdInDoc(curCanonicalDoc, step.target);
-        const locB = findElementByIdInDoc(curCanonicalDoc, step.source);
+        const locA = findElementByIdInDoc(curCanonicalDoc, mappedTarget);
+        const locB = findElementByIdInDoc(curCanonicalDoc, mappedSource);
 
         if (locA && locB && locA.root === locB.root) {
           const mapping = curSnap.rootMappings.get(locA.root);
           const idxA = mapping
-            ? findChildIndexContainingId(mapping.canonicalChildren, step.target)
+            ? findChildIndexContainingId(
+                mapping.canonicalChildren,
+                mappedTarget
+              )
             : locA.topIndex;
           const idxB = mapping
-            ? findChildIndexContainingId(mapping.canonicalChildren, step.source)
+            ? findChildIndexContainingId(
+                mapping.canonicalChildren,
+                mappedSource
+              )
             : locB.topIndex;
 
           if (idxA !== -1 && idxB !== -1 && Math.abs(idxA - idxB) > 1) {
@@ -419,43 +517,193 @@ export const liftProjectedDocumentChange = (
             );
           }
         }
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const liftedJoin: V4Step =
+          mappedSource === step.source && mappedTarget === step.target
+            ? step
+            : { ...step, source: mappedSource, target: mappedTarget };
+
+        liftedTreeSteps.push(liftedJoin);
+        applyTreeStepToCursor(liftedJoin);
         break;
       }
       case 'split_node': {
-        assertVisibleTargetId(step.id, introducedIds);
-        introducedIds.add(step.newId);
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const mappedId = remapId(step.id);
+
+        assertVisibleTargetId(mappedId, introducedIds);
+        const located = findElementByIdInDoc(curCanonicalDoc, mappedId);
+        let safeNewId = step.newId;
+
+        if (
+          !introducedIds.has(safeNewId) &&
+          findElementByIdInDoc(curCanonicalDoc, safeNewId) !== null &&
+          !collectVisibleElementIds(curSnap).has(safeNewId)
+        ) {
+          safeNewId = mintNonCollidingId();
+          idRemap.set(step.newId, safeNewId);
+        }
+        let preparedSplitSet: Record<string, EditorJsonValue> | null = null;
+        let preparedSplitUnset: string[] | null = null;
+
+        if (located) {
+          const mapping = curSnap.rootMappings.get(located.root);
+          const topIdx = mapping
+            ? findTopLevelElementIdIndex(mapping.canonicalChildren, mappedId)
+            : -1;
+
+          if (mapping && topIdx !== -1) {
+            const sourceBlock = mapping.canonicalChildren[topIdx];
+            const sourceProps: Record<string, unknown> = {};
+
+            if (ElementApi.isElement(sourceBlock)) {
+              for (const [key, val] of Object.entries(sourceBlock)) {
+                if (key !== 'children' && key !== 'id') {
+                  sourceProps[key] = cloneJson(val);
+                }
+              }
+            }
+            const candidateBlock = {
+              type: 'p',
+              ...sourceProps,
+              children: [{ text: '' }],
+              id: safeNewId,
+            } as unknown as Element;
+            const [prepared] = session.prepareInsertedBlocks(
+              [candidateBlock],
+              located.root,
+              curSnap
+            );
+
+            if (ElementApi.isElement(prepared)) {
+              const setMap: Record<string, EditorJsonValue> = {};
+              const unsetList: string[] = [];
+              const candidateRecord = candidateBlock as Readonly<
+                Record<string, unknown>
+              >;
+              const preparedRecord = prepared as Readonly<
+                Record<string, unknown>
+              >;
+              const allKeys = new Set([
+                ...Object.keys(candidateRecord),
+                ...Object.keys(preparedRecord),
+              ]);
+
+              for (const key of allKeys) {
+                if (key === 'children' || key === 'id') continue;
+                const beforeVal = candidateRecord[key];
+                const afterVal = preparedRecord[key];
+
+                const propChanged =
+                  (beforeVal === undefined) !== (afterVal === undefined) ||
+                  (beforeVal !== undefined &&
+                    afterVal !== undefined &&
+                    !jsonEqual(beforeVal, afterVal));
+
+                if (propChanged) {
+                  if (afterVal === undefined) {
+                    unsetList.push(key);
+                  } else {
+                    setMap[key] = cloneJson(afterVal) as EditorJsonValue;
+                  }
+                }
+              }
+              if (Object.keys(setMap).length > 0) {
+                preparedSplitSet = setMap;
+              }
+              if (unsetList.length > 0) {
+                preparedSplitUnset = unsetList;
+              }
+            }
+          }
+        }
+        const liftedSplit: V4Step =
+          mappedId === step.id && safeNewId === step.newId
+            ? step
+            : { ...step, id: mappedId, newId: safeNewId };
+
+        introducedIds.add(safeNewId);
+        liftedTreeSteps.push(liftedSplit);
+        applyTreeStepToCursor(liftedSplit);
+        if (preparedSplitSet !== null || preparedSplitUnset !== null) {
+          const propStep: V4Step = {
+            id: safeNewId,
+            op: 'set_props',
+            ...(preparedSplitSet !== null ? { set: preparedSplitSet } : {}),
+            ...(preparedSplitUnset !== null
+              ? { unset: preparedSplitUnset }
+              : {}),
+          };
+
+          liftedTreeSteps.push(propStep);
+          applyTreeStepToCursor(propStep);
+        }
         break;
       }
       case 'insert_text':
       case 'delete_text':
       case 'format_text': {
-        assertVisibleTargetId(step.target, introducedIds);
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const mappedTarget = remapId(step.target);
+
+        assertVisibleTargetId(mappedTarget, introducedIds);
+        const liftedText: V4Step =
+          mappedTarget === step.target
+            ? step
+            : { ...step, target: mappedTarget };
+
+        liftedTreeSteps.push(liftedText);
+        applyTreeStepToCursor(liftedText);
         break;
       }
       case 'set_props': {
-        assertVisibleTargetId(step.id, introducedIds);
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const mappedId = remapId(step.id);
+
+        assertVisibleTargetId(mappedId, introducedIds);
+        const liftedProps: V4Step =
+          mappedId === step.id ? step : { ...step, id: mappedId };
+
+        liftedTreeSteps.push(liftedProps);
+        applyTreeStepToCursor(liftedProps);
         break;
       }
       case 'wrap_inline': {
-        assertVisibleTargetId(step.target, introducedIds);
-        collectElementIds([step.node as unknown as Descendant], introducedIds);
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const mappedTarget = remapId(step.target);
+
+        assertVisibleTargetId(mappedTarget, introducedIds);
+        const safeInline = remintCollidingHiddenIds(
+          step.node as unknown as Descendant,
+          curCanonicalDoc,
+          collectVisibleElementIds(curSnap),
+          introducedIds,
+          mintNonCollidingId,
+          idRemap
+        );
+        const liftedWrap: V4Step =
+          mappedTarget === step.target &&
+          safeInline === (step.node as unknown as Descendant)
+            ? step
+            : {
+                ...step,
+                node: safeInline as unknown as JsonElementNode,
+                target: mappedTarget,
+              };
+
+        collectElementIds([safeInline], introducedIds);
+        liftedTreeSteps.push(liftedWrap);
+        applyTreeStepToCursor(liftedWrap);
         break;
       }
       case 'unwrap_inline': {
-        assertVisibleTargetId(step.id, introducedIds);
-        assertVisibleTargetId(step.parent, introducedIds);
-        liftedTreeSteps.push(step);
-        applyTreeStepToCursor(step);
+        const mappedId = remapId(step.id);
+        const mappedParent = remapId(step.parent);
+
+        assertVisibleTargetId(mappedId, introducedIds);
+        assertVisibleTargetId(mappedParent, introducedIds);
+        const liftedUnwrap: V4Step =
+          mappedId === step.id && mappedParent === step.parent
+            ? step
+            : { ...step, id: mappedId, parent: mappedParent };
+
+        liftedTreeSteps.push(liftedUnwrap);
+        applyTreeStepToCursor(liftedUnwrap);
         break;
       }
     }
@@ -622,7 +870,7 @@ export const liftProjectedDocumentChange = (
         id: step.id,
         op: 'patch_record',
         recordSet: setName,
-        writeId: makeWriteId((writeIdCounter += 1)),
+        writeId: nextWriteId(),
       });
       continue;
     }
@@ -665,10 +913,13 @@ export const liftProjectedDocumentChange = (
       liftedRecordSteps.push({
         action: 'patch',
         delta: step.delta,
+        ...(step.expectedWriteIds
+          ? { expectedWriteIds: step.expectedWriteIds }
+          : {}),
         id: step.id,
         op: 'patch_record',
         recordSet: setName,
-        writeId: makeWriteId((writeIdCounter += 1)),
+        writeId: nextWriteId(),
       });
       continue;
     }
@@ -741,7 +992,7 @@ export const liftProjectedDocumentChange = (
           id: step.id,
           op: 'patch_record',
           recordSet: setName,
-          writeId: makeWriteId((writeIdCounter += 1)),
+          writeId: nextWriteId(),
         });
       }
       continue;
@@ -786,7 +1037,7 @@ export const liftProjectedDocumentChange = (
       op: 'patch_record',
       record: finalPrepared,
       recordSet: setName,
-      writeId: makeWriteId((writeIdCounter += 1)),
+      writeId: nextWriteId(),
     });
   }
 

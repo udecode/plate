@@ -33923,6 +33923,938 @@
           "signature": "UploadPlugin: Plugin<Readonly<{\n  readonly initialState: {\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  };\n  readonly selectors: NormalizePluginSelectors<{\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  }, PluginSelectorMethods<{\n    readonly accept: (state: Readonly<NoInfer<UploadPluginState>>, kind: UploadKind) => readonly string[] | null;\n    readonly task: (state: Readonly<NoInfer<UploadPluginState>>, key: NodeKey) => Readonly<{\n      file: File;\n      getSnapshot: () => UploadTaskState;\n      subscribe: (listener: () => void) => () => void;\n    }> | undefined;\n  }>>;\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n      readonly required: true;\n    }>;\n    key: \"kind\";\n    localId: \"kind\";\n    ownerName: \"upload\";\n    placement: \"element\";\n    unaliased: true;\n    value: \"audio\" | \"file\" | \"image\" | \"video\";\n  }>;\n  readonly schema: {\n    readonly element: {\n      readonly type: \"upload\";\n      readonly properties: {\n        kind: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n          readonly required: true;\n        }>;\n      };\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"upload\";\n  readonly activate: true;\n  readonly api: {\n    readonly cancel: (key: NodeKey) => void;\n    readonly fitsAfter: (key: NodeKey) => boolean;\n  };\n  readonly commands: true;\n  readonly contributions: true;\n  readonly effectTypes: true;\n  readonly formats: true;\n  readonly on: true;\n  readonly update: {\n    readonly admit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadAdmitOptions) => UploadAdmission | UploadRefusal | undefined>;\n    readonly retry: TxDeclaredMethod<(key: NodeKey) => boolean>;\n    readonly submit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadSubmitOptions) => boolean>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/workspace:createPlateDocProjection": {
+          "aliases": [],
+          "documentation": "Creates an index-backed `DocProjectionSpec` for Plate workspaces that extracts\n`doc://`, `ref:`, and `mention` `/<docId>` links, level-1 heading titles, and tags.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "createPlateDocProjection",
+          "runtime": true,
+          "signature": "createPlateDocProjection: () => DocProjectionSpec",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:createWorkspace": {
+          "aliases": [],
+          "documentation": "Creates a neutral, pure-TypeScript multi-document `Workspace` managing lazy\n`DocHandle` lifecycles, bounded LRU editor eviction, early-cutoff `#2`\nsummary projections, incremental backlink graphs, reactive cross-document\nindexes, Electric-style Shape partial sync, and atomic multi-document branches.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "createWorkspace",
+          "runtime": true,
+          "signature": "createWorkspace: <TEditor extends EditorRuntimeCarrier = Editor>(options: CreateWorkspaceOptions<TEditor>) => Workspace<TEditor>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CreateWorkspaceOptions": {
+          "aliases": [],
+          "documentation": "Options passed to `createWorkspace`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CreateWorkspaceOptions",
+          "runtime": false,
+          "signature": "type CreateWorkspaceOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Factory creating an `Editor` instance when hydrating a document. */\n  createEditor: (context: WorkspaceCreateEditorContext) => TEditor;\n  /** Optional custom `DocId` generator for `create()`. */\n  createId?: () => DocId;\n  /** Maximum number of simultaneously hydrated unretained editors before LRU eviction (default `64`). */\n  maxOpenDocs?: number;\n  /** Optional `#2` early-cutoff summary projection spec (defaults to `defaultDocProjection`). */\n  projection?: DocProjectionSpec;\n  /** Optional multiplexed transport connecting this workspace to a `WorkspaceSyncServer`. */\n  transport?: WorkspaceTransport;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:defaultDocProjection": {
+          "aliases": [],
+          "documentation": "Neutral default `DocProjectionSpec` for headless documents.\nExtracts `doc://...` links and embeds from elements and text marks.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "defaultDocProjection",
+          "runtime": true,
+          "signature": "defaultDocProjection: DocProjectionSpec",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:defineWorkspaceIndex": {
+          "aliases": [],
+          "documentation": "Declares a reactive cross-document workspace index in one of three modes:\n- **Singleton**: derived value over summaries and graph edges with Salsa early cutoff.\n- **Keyed Salsa DAG**: memoized per `(string | number)` key with cycle detection and bounded LRU cache.\n- **O(delta) Bucket**: inverted index mapping `DocSummary` keys to sorted `DocId[]` buckets incrementally.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "defineWorkspaceIndex",
+          "runtime": true,
+          "signature": "declare function defineWorkspaceIndex<TValue>(name: string, spec: Readonly<{\n  compute: (ctx: WorkspaceIndexContext) => TValue;\n  equals?: (a: NoInfer<TValue>, b: NoInfer<TValue>) => boolean;\n  from?: never;\n  keyed?: never;\n}>): WorkspaceIndex<TValue>;\ndeclare function defineWorkspaceIndex<TKey extends WorkspaceIndexKey, TValue>(name: string, spec: Readonly<{\n  compute: (ctx: WorkspaceIndexContext, key: TKey) => TValue;\n  equals?: (a: NoInfer<TValue>, b: NoInfer<TValue>) => boolean;\n  from?: never;\n  keyed: true;\n  maxEntries?: number;\n  onCycle?: (ctx: WorkspaceIndexContext, key: NoInfer<TKey>, cycle: readonly string[]) => NoInfer<TValue>;\n}>): WorkspaceKeyedIndex<TKey, TValue>;\ndeclare function defineWorkspaceIndex<TKey extends WorkspaceIndexKey>(name: string, spec: Readonly<{\n  from: 'docs';\n  keyed?: never;\n  keys: (summary: DocSummary) => readonly TKey[];\n}>): WorkspaceBucketIndex<TKey>;",
+          "source": null,
+          "typeParameters": [
+            "TValue"
+          ]
+        },
+        "platejs/workspace:DocHandle": {
+          "aliases": [],
+          "documentation": "Lazy handle wrapping one document in a `Workspace`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocHandle",
+          "runtime": false,
+          "signature": "type DocHandle<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Returns the hydrated `Editor` when `status === 'ready'`, otherwise `null`. */\n  editor: () => TEditor | null;\n  /** Canonical document ID. */\n  readonly id: DocId;\n  /** True when the hydrated editor has unacknowledged local mutations. */\n  isDirty: () => boolean;\n  /** True while at least one caller or active branch holds a `retain()` pin. */\n  isRetained: () => boolean;\n  /** Pins this handle against LRU eviction until the returned release callback runs. */\n  retain: () => () => void;\n  /** Reads the current discriminated handle snapshot (stable reference for `useSyncExternalStore`). */\n  snapshot: () => DocHandleSnapshot<TEditor>;\n  /** Reads the current lifecycle status. */\n  status: () => DocHandleStatus;\n  /** Subscribes to handle status, summary, or editor transitions. */\n  subscribe: (listener: () => void) => () => void;\n  /** Reads the latest lightweight summary projection (available even while `'idle'`). */\n  summary: () => DocSummary | null;\n  /** Canonical `doc://<id>` URL for this handle. */\n  readonly url: DocUrl;\n  /** Returns a `#4` writable lens view over this handle's hydrated editor, or `null` when not ready. */\n  view: (lens?: EditorLens) => EditorView<ValueOf<TEditor>, PluginsOf<TEditor>> | null;\n  /** Resolves once the handle reaches `'ready'` or `'unavailable'`. */\n  whenReady: (options?: Readonly<{\n    signal?: AbortSignal;\n  }>) => Promise<DocHandle<TEditor>>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:DocHandleSnapshot": {
+          "aliases": [],
+          "documentation": "Discriminated snapshot returned by `DocHandle.snapshot()`, eliminating illegal states.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocHandleSnapshot",
+          "runtime": false,
+          "signature": "type DocHandleSnapshot<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  editor: null;\n  status: 'idle';\n  summary: DocSummary | null;\n}> | Readonly<{\n  editor: null;\n  status: 'opening';\n  summary: DocSummary | null;\n}> | Readonly<{\n  editor: TEditor;\n  status: 'ready';\n  summary: DocSummary;\n}> | Readonly<{\n  editor: null;\n  status: 'unavailable';\n  summary: null;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:DocHandleStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle state of a `DocHandle`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocHandleStatus",
+          "runtime": false,
+          "signature": "type DocHandleStatus = 'idle' | 'opening' | 'ready' | 'unavailable';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DocId": {
+          "aliases": [],
+          "documentation": "Validated canonical identifier for a document inside a `Workspace`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocId",
+          "runtime": false,
+          "signature": "type DocId = string & {\n  readonly [docIdBrand]: true;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DocProjectionSpec": {
+          "aliases": [],
+          "documentation": "Pure `#2 defineIndex`-compatible projection mapping a hydrated doc into `DocSummaryInput`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocProjectionSpec",
+          "runtime": false,
+          "signature": "type DocProjectionSpec = Readonly<{\n  /** Computes summary metadata from tracked `#2` index reads. */\n  compute: (ctx: IndexReadContext, docId: DocId) => DocSummaryInput;\n  /** Optional structural equality gate for Salsa early cutoff (defaults to JSON equality). */\n  equals?: (a: DocSummaryInput, b: DocSummaryInput) => boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DocSummary": {
+          "aliases": [],
+          "documentation": "Normalized lightweight projection cached on handles and streamed over Shapes.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocSummary",
+          "runtime": false,
+          "signature": "type DocSummary = Readonly<{\n  aliases: readonly string[];\n  collection?: string;\n  id: DocId;\n  links: readonly WorkspaceLinkRef[];\n  properties: Readonly<Record<string, EditorJsonValue>>;\n  /** Monotonic summary-content revision; advances only when summary content changes. */\n  summaryRevision: number;\n  tags: readonly string[];\n  title: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DocSummaryInput": {
+          "aliases": [],
+          "documentation": "Author-supplied or projected summary metadata before canonical normalization.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocSummaryInput",
+          "runtime": false,
+          "signature": "type DocSummaryInput = Readonly<{\n  aliases?: readonly string[];\n  collection?: string;\n  links?: readonly WorkspaceLinkRef[];\n  properties?: Readonly<Record<string, EditorJsonValue>>;\n  tags?: readonly string[];\n  title?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DocUrl": {
+          "aliases": [],
+          "documentation": "Canonical `doc://<id>[?root=<root>][#<blockId>]` document URL.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DocUrl",
+          "runtime": false,
+          "signature": "type DocUrl = `doc://${string}`;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:evaluateShapeFilter": {
+          "aliases": [],
+          "documentation": "Evaluates a neutral `ShapeFilter` predicate over an authorized `DocSummary`.\nMissing/redacted fields evaluate deterministically as absent, and ordered\ncomparisons (`gt`/`gte`/`lt`/`lte`) require matching string or finite number types.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "evaluateShapeFilter",
+          "runtime": true,
+          "signature": "evaluateShapeFilter: (summary: DocSummary, filter: ShapeFilter) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:extractPlateDocProjection": {
+          "aliases": [],
+          "documentation": "Extracts a normalized workspace `DocSummaryInput` from a Plate `EditorDocumentValue`,\ncapturing `doc://` links and embeds, `ref:` document references (`BaseReferencePlugin`),\n`mention` `/<docId>` links, level-1 heading titles, and inline tags.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "extractPlateDocProjection",
+          "runtime": true,
+          "signature": "extractPlateDocProjection: (document: EditorDocumentValue, _docId?: DocId) => DocSummaryInput",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:formatDocUrl": {
+          "aliases": [],
+          "documentation": "Formats a `DocId`, existing `DocUrl`, or `ParsedDocUrl` into a canonical\n`doc://<id>[?root=<root>][#<blockId>]` URL.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "formatDocUrl",
+          "runtime": true,
+          "signature": "formatDocUrl: (target: DocId | DocUrl | ParsedDocUrl) => DocUrl",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isDocUrl": {
+          "aliases": [],
+          "documentation": "Type guard verifying that `value` is a valid canonical `doc://...` `DocUrl`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "isDocUrl",
+          "runtime": true,
+          "signature": "isDocUrl: (value: unknown) => value is DocUrl",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isValidDocId": {
+          "aliases": [],
+          "documentation": "Type guard verifying that `value` is a valid canonical workspace `DocId`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "isValidDocId",
+          "runtime": true,
+          "signature": "isValidDocId: (value: unknown) => value is DocId",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ParsedDocUrl": {
+          "aliases": [],
+          "documentation": "Parsed components of a canonical `DocUrl`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ParsedDocUrl",
+          "runtime": false,
+          "signature": "type ParsedDocUrl = Readonly<{\n  /** Optional target block or heading anchor ID. */\n  blockId?: string;\n  /** Canonical document ID. */\n  id: DocId;\n  /** Optional target named root key. */\n  root?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:parseDocId": {
+          "aliases": [],
+          "documentation": "Parses and validates a raw string into a branded `DocId`, or returns `null`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "parseDocId",
+          "runtime": true,
+          "signature": "parseDocId: (value: string) => DocId | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:parseDocUrl": {
+          "aliases": [],
+          "documentation": "Parses a canonical `doc://<id>[?root=<root>][#<blockId>]` URL.\nReturns `null` for any non-canonical, malformed, or path-traversing input.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "parseDocUrl",
+          "runtime": true,
+          "signature": "parseDocUrl: (input: string) => ParsedDocUrl | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ShapeCursor": {
+          "aliases": [],
+          "documentation": "Resumable Electric-style cursor bound to a server shape handle and log offset.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ShapeCursor",
+          "runtime": false,
+          "signature": "type ShapeCursor = Readonly<{\n  handle: string;\n  offset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ShapeFilter": {
+          "aliases": [],
+          "documentation": "Neutral structured predicate AST for Electric-style Shape partial sync.\nEvaluated strictly AFTER grant/lens projection on the server and identically on the client.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ShapeFilter",
+          "runtime": false,
+          "signature": "type ShapeFilter = Readonly<{\n  field: string;\n  op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq';\n  value: EditorJsonValue;\n}> | Readonly<{\n  field: string;\n  op: 'in';\n  values: readonly EditorJsonValue[];\n}> | Readonly<{\n  field: string;\n  op: 'contains';\n  value: EditorJsonValue;\n}> | Readonly<{\n  field: string;\n  op: 'exists';\n  value?: boolean;\n}> | Readonly<{\n  kind?: WorkspaceLinkKind;\n  op: 'linksTo';\n  targetId: DocId;\n}> | Readonly<{\n  filters: readonly ShapeFilter[];\n  op: 'and' | 'or';\n}> | Readonly<{\n  filter: ShapeFilter;\n  op: 'not';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ShapeSpec": {
+          "aliases": [],
+          "documentation": "Pure query specification for a Shape summary subscription.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ShapeSpec",
+          "runtime": false,
+          "signature": "type ShapeSpec = Readonly<{\n  /** Optional structured predicate evaluated on authorized `DocSummary` entries. */\n  where?: ShapeFilter;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ShapeSubscriptionStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle state of a `WorkspaceShapeSubscription`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ShapeSubscriptionStatus",
+          "runtime": false,
+          "signature": "type ShapeSubscriptionStatus = 'catching-up' | 'closed' | 'connecting' | 'live' | 'refetching';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:StagedDoc": {
+          "aliases": [],
+          "documentation": "Confined staging editor returned by `WorkspaceBranch.doc()` and `WorkspaceBranch.create()`.\nOmits direct `merge`, `rebase`, `checkpoint`, `restore`, and `destroy` controls so callers\ncan only settle the entire multi-document cohort atomically through `WorkspaceBranch`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "StagedDoc",
+          "runtime": false,
+          "signature": "type StagedDoc<TEditor extends EditorRuntimeCarrier = Editor> = Omit<EditorBranch<TEditor>, 'checkpoint' | 'destroy' | 'merge' | 'rebase' | 'restore'>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:Workspace": {
+          "aliases": [],
+          "documentation": "Multi-document workspace graph, partial-sync, and atomic transaction runtime.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "Workspace",
+          "runtime": false,
+          "signature": "type Workspace<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Creates a copy-on-write multi-document branch sharing untouched documents at O(1) cost. */\n  branch: () => WorkspaceBranch<TEditor>;\n  /** Creates and hydrates a new local document immediately. */\n  create: (options?: WorkspaceCreateDocOptions) => DocHandle<TEditor>;\n  /** Deletes a document from the workspace, clearing its summary, graph edges, and editor. */\n  delete: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Destroys all hydrated editors, closes shapes/transport, and releases resources. */\n  destroy: () => void;\n  /** Returns or registers the lazy `DocHandle` for `idOrUrl` synchronously. */\n  doc: (idOrUrl: DocId | DocUrl) => DocHandle<TEditor>;\n  /**\n   * Evicts a hydrated editor back to `'idle'` (preserving its `DocSummary`) if unretained and clean.\n   * Returns `false` if the handle is not hydrated, retained, dirty, or currently committing.\n   */\n  evict: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Incremental backlink, unresolved-link, alias, and cycle-check reader. */\n  readonly graph: WorkspaceGraphReader;\n  /** Lists all known authorized `DocSummary` entries sorted by `DocId`. */\n  list: () => readonly DocSummary[];\n  /** Hydrates `idOrUrl` (and optional `resolve` neighbors) to `'ready'` or `'unavailable'`. */\n  open: (idOrUrl: DocId | DocUrl, options?: WorkspaceOpenOptions) => Promise<DocHandle<TEditor>>;\n  /** Evaluates a singleton, keyed, or O(delta) bucket index created by `defineWorkspaceIndex`. */\n  readIndex: WorkspaceIndexReader;\n  /** Monotonic workspace commit revision incremented after each atomic consistency barrier. */\n  revision: () => number;\n  /** Subscribes to atomic `WorkspaceCommit` deltas emitted after each consistency barrier. */\n  subscribe: (listener: (commit: WorkspaceCommit) => void) => () => void;\n  /** Subscribes to invalidations of a specific workspace index (and key for keyed/bucket indexes). */\n  subscribeIndex: {\n    <TValue>(index: WorkspaceIndex<TValue>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey, TValue>(index: WorkspaceKeyedIndex<TKey, TValue>, key: NoInfer<TKey>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey>(index: WorkspaceBucketIndex<TKey>, key: NoInfer<TKey>, listener: () => void): () => void;\n  };\n  /** Subscribes to an Electric-style partial Shape stream of authorized summaries. */\n  subscribeShape: (spec: ShapeSpec) => WorkspaceShapeSubscription;\n  /**\n   * Runs a synchronous atomic multi-document transaction backed by `workspace.branch()`.\n   * Throws `WorkspaceError('transaction-aborted')` with zero live mutations on conflict or block.\n   */\n  transaction: <TResult>(fn: (branch: WorkspaceBranch<TEditor>) => TResult, options?: WorkspaceBranchMergeOptions<TEditor>) => TResult;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:WorkspaceAliasResolution": {
+          "aliases": [],
+          "documentation": "Deterministic result of resolving a normalized title or alias string.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceAliasResolution",
+          "runtime": false,
+          "signature": "type WorkspaceAliasResolution = Readonly<{\n  id: DocId;\n  status: 'resolved';\n}> | Readonly<{\n  ids: readonly [DocId, DocId, ...DocId[]];\n  status: 'ambiguous';\n}> | Readonly<{\n  status: 'unresolved';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranch": {
+          "aliases": [],
+          "documentation": "Isolated copy-on-write multi-document branch supporting atomic cohort settlement.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranch",
+          "runtime": false,
+          "signature": "type WorkspaceBranch<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Captures an atomic checkpoint across all staged creates, deletes, and modified docs. */\n  checkpoint: () => WorkspaceBranchCheckpoint;\n  /** Stages a new document inside this branch (invisible to live workspace until `merge()`). */\n  create: (options?: WorkspaceCreateDocOptions) => Readonly<{\n    doc: StagedDoc<TEditor>;\n    id: DocId;\n  }>;\n  /** Stages deletion of a document inside this branch. */\n  delete: (idOrUrl: DocId | DocUrl) => void;\n  /** Releases all retained parent handle pins and destroys all staged branch editors. */\n  destroy: () => void;\n  /** Inspects all staged creates, deletes, and per-document diffs. */\n  diff: () => WorkspaceBranchDiff;\n  /** Returns a confined `StagedDoc` for an already-ready or branch-created document. */\n  doc: (idOrUrl: DocId | DocUrl) => StagedDoc<TEditor>;\n  /** Live graph reader evaluated over the branch's staged overlay. */\n  readonly graph: WorkspaceGraphReader;\n  /**\n   * Atomically validates and commits all staged creates, deletes, and modified docs\n   * into the live workspace under one commit-group observer barrier.\n   */\n  merge: (options?: WorkspaceBranchMergeOptions<TEditor>) => WorkspaceBranchMergeResult;\n  /** Hydrates a cold document if needed, pins its handle, and returns its confined `StagedDoc`. */\n  open: (idOrUrl: DocId | DocUrl, options?: Readonly<{\n    signal?: AbortSignal;\n  }>) => Promise<StagedDoc<TEditor>>;\n  /** Evaluates any `defineWorkspaceIndex` inside an isolated branch-local cache. */\n  readIndex: WorkspaceIndexReader;\n  /** Two-phase rebase across all staged docs (`dryRun`-first so conflicts never half-rebase). */\n  rebase: (options?: WorkspaceBranchRebaseOptions) => WorkspaceBranchRebaseResult;\n  /** Restores this branch to an earlier checkpoint atomically. */\n  restore: (checkpoint: WorkspaceBranchCheckpoint) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:WorkspaceBranchBlockedReason": {
+          "aliases": [],
+          "documentation": "Machine-readable reason a `WorkspaceBranch` merge or rebase was blocked.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchBlockedReason",
+          "runtime": false,
+          "signature": "type WorkspaceBranchBlockedReason = EditorBranchBlockedReason | 'branch-closed' | 'doc-unavailable' | 'reentrant-commit' | 'remote-refused' | 'validation-failed';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchCheckpoint": {
+          "aliases": [],
+          "documentation": "Opaque multi-document checkpoint captured by `WorkspaceBranch.checkpoint()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "interface",
+          "name": "WorkspaceBranchCheckpoint",
+          "runtime": false,
+          "signature": "interface WorkspaceBranchCheckpoint {\n  readonly [workspaceBranchCheckpointBrand]: true;\n  readonly createdCount: number;\n  readonly deletedCount: number;\n  readonly modifiedCount: number;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchConflict": {
+          "aliases": [],
+          "documentation": "Conflict reported when `WorkspaceBranch.merge()` or `rebase()` detects divergence.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchConflict",
+          "runtime": false,
+          "signature": "type WorkspaceBranchConflict = Readonly<{\n  conflicts: readonly EditorBranchConflict[];\n  docId: DocId;\n  kind: 'doc-conflict';\n}> | Readonly<{\n  docId: DocId;\n  kind: 'doc-deleted-conflict';\n  reason: string;\n}> | Readonly<{\n  docId: DocId;\n  kind: 'doc-exists';\n  reason: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchDiff": {
+          "aliases": [],
+          "documentation": "Summary of all staged changes held inside a `WorkspaceBranch`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchDiff",
+          "runtime": false,
+          "signature": "type WorkspaceBranchDiff = Readonly<{\n  created: readonly DocId[];\n  deleted: readonly DocId[];\n  empty: boolean;\n  modified: ReadonlyMap<DocId, EditorBranchDiff>;\n  parentChanged: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchMergeOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `WorkspaceBranch.merge()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchMergeOptions",
+          "runtime": false,
+          "signature": "type WorkspaceBranchMergeOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Validate and compute the merge outcome without mutating live workspace state. */\n  dryRun?: boolean;\n  /** Per-document conflict overrides keyed by `docId` then `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, Readonly<Record<string, EditorBranchConflictChoice>>>>;\n  /** Default conflict resolution strategy (`'abort'`, `'branch'`, or `'parent'`). */\n  strategy?: EditorBranchConflictStrategy;\n  /** Cross-document invariant check run against the prepared staged workspace before commit. */\n  validate?: (staged: WorkspaceBranch<TEditor>) => Readonly<{\n    message?: string;\n    ok: boolean;\n  }>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:WorkspaceBranchMergeResult": {
+          "aliases": [],
+          "documentation": "Outcome returned by `WorkspaceBranch.merge()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchMergeResult",
+          "runtime": false,
+          "signature": "type WorkspaceBranchMergeResult = Readonly<{\n  created: readonly DocId[];\n  deleted: readonly DocId[];\n  modified: readonly DocId[];\n  status: 'merged';\n}> | Readonly<{\n  status: 'unchanged';\n}> | Readonly<{\n  conflicts: readonly [WorkspaceBranchConflict, ...WorkspaceBranchConflict[]];\n  status: 'conflict';\n}> | Readonly<{\n  docId?: DocId;\n  message: string;\n  reason: WorkspaceBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchRebaseOptions": {
+          "aliases": [],
+          "documentation": "Options controlling two-phase `WorkspaceBranch.rebase()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchRebaseOptions",
+          "runtime": false,
+          "signature": "type WorkspaceBranchRebaseOptions = Readonly<{\n  /** Preview rebase conflicts without mutating staged docs. */\n  dryRun?: boolean;\n  /** Per-document conflict overrides keyed by `docId` then `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, Readonly<Record<string, EditorBranchConflictChoice>>>>;\n  /** Default conflict resolution strategy (`'abort'`, `'branch'`, or `'parent'`). */\n  strategy?: EditorBranchConflictStrategy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBranchRebaseResult": {
+          "aliases": [],
+          "documentation": "Outcome returned by two-phase `WorkspaceBranch.rebase()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBranchRebaseResult",
+          "runtime": false,
+          "signature": "type WorkspaceBranchRebaseResult = Readonly<{\n  rebased: readonly DocId[];\n  status: 'rebased' | 'unchanged';\n}> | Readonly<{\n  conflicts: readonly [WorkspaceBranchConflict, ...WorkspaceBranchConflict[]];\n  status: 'conflict';\n}> | Readonly<{\n  docId?: DocId;\n  message: string;\n  reason: WorkspaceBranchBlockedReason;\n  status: 'blocked';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBucketIndex": {
+          "aliases": [],
+          "documentation": "Nominal handle for an O(delta) inverted bucket index created by `defineWorkspaceIndex`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "interface",
+          "name": "WorkspaceBucketIndex",
+          "runtime": false,
+          "signature": "interface WorkspaceBucketIndex<TKey extends WorkspaceIndexKey> {\n  readonly [workspaceBucketIndexBrand]: 'bucket';\n  readonly name: string;\n  readonly '~key'?: (key: TKey) => void;\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends WorkspaceIndexKey"
+          ]
+        },
+        "platejs/workspace:WorkspaceCommit": {
+          "aliases": [],
+          "documentation": "Atomic delta emitted to `workspace.subscribe` listeners after each consistency barrier.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCommit",
+          "runtime": false,
+          "signature": "type WorkspaceCommit = Readonly<{\n  added: readonly DocId[];\n  changed: readonly DocId[];\n  removed: readonly DocId[];\n  revoked: readonly DocId[];\n  revision: number;\n  updated: readonly DocId[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceCreateDocOptions": {
+          "aliases": [],
+          "documentation": "Options for creating a new document in a workspace or workspace branch.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCreateDocOptions",
+          "runtime": false,
+          "signature": "type WorkspaceCreateDocOptions = Readonly<{\n  id?: DocId;\n  initialValue?: EditorDocumentValue;\n  summary?: DocSummaryInput;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceCreateEditorContext": {
+          "aliases": [],
+          "documentation": "Factory context supplied to `CreateWorkspaceOptions.createEditor`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCreateEditorContext",
+          "runtime": false,
+          "signature": "type WorkspaceCreateEditorContext = Readonly<{\n  docId: DocId;\n  initialValue?: EditorDocumentValue;\n  summary?: DocSummary;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceDocCohortOp": {
+          "aliases": [],
+          "documentation": "Single document operation inside an atomic `doc-cohort` wire message.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceDocCohortOp",
+          "runtime": false,
+          "signature": "type WorkspaceDocCohortOp = Readonly<{\n  change: DocumentChangeJson;\n  docId: DocId;\n  op: 'update';\n  summary: DocSummary;\n  version: number;\n}> | Readonly<{\n  access: 'edit' | 'read' | 'suggest';\n  docId: DocId;\n  document: EditorDocumentValue;\n  op: 'snapshot';\n  projected: boolean;\n  replace?: boolean;\n  summary: DocSummary;\n  version: number;\n}> | Readonly<{\n  docId: DocId;\n  op: 'revoked';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceError": {
+          "aliases": [],
+          "documentation": "Structured error thrown by workspace operations for addressing,\nlifecycle, authorization, cycle, or transaction failures.",
+          "entrypoint": "platejs/workspace",
+          "kind": "class",
+          "name": "WorkspaceError",
+          "runtime": true,
+          "signature": "declare class WorkspaceError extends Error {\n  readonly name = \"WorkspaceError\";\n  /** Machine-readable failure classification. */\n  readonly code: WorkspaceErrorCode;\n  /** Cycle path when `code === 'index-cycle'`. */\n  readonly cycle?: readonly string[];\n  /** Related document ID when the failure applies to one document. */\n  readonly docId?: DocId;\n  constructor(code: WorkspaceErrorCode, message: string, options?: Readonly<{\n    cycle?: readonly string[];\n    docId?: DocId;\n  }>);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceErrorCode": {
+          "aliases": [],
+          "documentation": "Machine-readable error code carried by `WorkspaceError`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceErrorCode",
+          "runtime": false,
+          "signature": "type WorkspaceErrorCode = 'branch-closed' | 'committing' | 'destroyed' | 'doc-exists' | 'doc-not-found' | 'doc-not-ready' | 'doc-unavailable' | 'index-cycle' | 'invalid-doc-id' | 'invalid-shape' | 'invalid-url' | 'transaction-aborted' | 'transport-error' | 'write-denied';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceGraphEdge": {
+          "aliases": [],
+          "documentation": "Resolved directed edge in the workspace link graph.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceGraphEdge",
+          "runtime": false,
+          "signature": "type WorkspaceGraphEdge = Readonly<{\n  blockId?: string;\n  from: DocId;\n  kind: WorkspaceLinkKind;\n  label?: string;\n  root?: string;\n  sourceBlockId?: string;\n  to: DocId;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceGraphReader": {
+          "aliases": [],
+          "documentation": "Incremental graph query surface over all known workspace summaries.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceGraphReader",
+          "runtime": false,
+          "signature": "type WorkspaceGraphReader = Readonly<{\n  /** Incoming resolved edges pointing to `id`. */\n  backlinks: (id: DocId, options?: Readonly<{\n    kind?: WorkspaceLinkKind;\n  }>) => readonly WorkspaceGraphEdge[];\n  /** True when a directed cycle is reachable from `fromId` within `maxDepth`. */\n  hasCycle: (fromId: DocId, options?: Readonly<{\n    kind?: WorkspaceLinkKind;\n    maxDepth?: number;\n  }>) => boolean;\n  /** Outgoing resolved edges from `id`. */\n  outgoing: (id: DocId, options?: Readonly<{\n    kind?: WorkspaceLinkKind;\n  }>) => readonly WorkspaceGraphEdge[];\n  /** Bounded BFS traversal over outgoing or incoming edges with cycle tagging. */\n  reachable: (fromId: DocId, options?: Readonly<{\n    direction?: 'incoming' | 'outgoing';\n    kind?: WorkspaceLinkKind;\n    maxDepth?: number;\n  }>) => readonly WorkspaceReachableNode[];\n  /** Deterministically resolves a document ID, title, or alias. */\n  resolveAlias: (target: string) => WorkspaceAliasResolution;\n  /** Lists unresolved outgoing links for one document or the entire workspace. */\n  unresolved: (fromId?: DocId) => readonly WorkspaceUnresolvedLink[];\n  /** True when adding a directed edge `fromId -> toId` would introduce a cycle. */\n  wouldCreateCycle: (fromId: DocId, toId: DocId, options?: Readonly<{\n    kind?: WorkspaceLinkKind;\n    maxDepth?: number;\n  }>) => boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceIndex": {
+          "aliases": [],
+          "documentation": "Nominal handle for a singleton workspace index created by `defineWorkspaceIndex`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "interface",
+          "name": "WorkspaceIndex",
+          "runtime": false,
+          "signature": "interface WorkspaceIndex<out TValue> {\n  readonly [workspaceIndexBrand]: 'singleton';\n  readonly name: string;\n  readonly '~value'?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "out TValue"
+          ]
+        },
+        "platejs/workspace:WorkspaceIndexContext": {
+          "aliases": [],
+          "documentation": "Dependency-tracked read context passed to `defineWorkspaceIndex` compute functions.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceIndexContext",
+          "runtime": false,
+          "signature": "type WorkspaceIndexContext = Readonly<{\n  backlinks: WorkspaceGraphReader['backlinks'];\n  doc: (id: DocId) => DocSummary | null;\n  docs: () => readonly DocSummary[];\n  index: WorkspaceIndexReader;\n  outgoing: WorkspaceGraphReader['outgoing'];\n  resolveAlias: WorkspaceGraphReader['resolveAlias'];\n  unresolved: WorkspaceGraphReader['unresolved'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceIndexKey": {
+          "aliases": [],
+          "documentation": "Valid key domain for keyed and bucketed workspace indexes.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceIndexKey",
+          "runtime": false,
+          "signature": "type WorkspaceIndexKey = string | number;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceIndexReader": {
+          "aliases": [],
+          "documentation": "Overloaded reader evaluating singleton, keyed, and bucketed workspace indexes.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceIndexReader",
+          "runtime": false,
+          "signature": "type WorkspaceIndexReader = {\n  <TValue>(index: WorkspaceIndex<TValue>): TValue;\n  <TKey extends WorkspaceIndexKey, TValue>(index: WorkspaceKeyedIndex<TKey, TValue>, key: NoInfer<TKey>): TValue;\n  <TKey extends WorkspaceIndexKey>(index: WorkspaceBucketIndex<TKey>, key: NoInfer<TKey>): readonly DocId[];\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceKeyedIndex": {
+          "aliases": [],
+          "documentation": "Nominal handle for a keyed Salsa DAG workspace index created by `defineWorkspaceIndex`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "interface",
+          "name": "WorkspaceKeyedIndex",
+          "runtime": false,
+          "signature": "interface WorkspaceKeyedIndex<TKey extends WorkspaceIndexKey, out TValue> {\n  readonly [workspaceKeyedIndexBrand]: 'keyed';\n  readonly name: string;\n  readonly '~key'?: (key: TKey) => void;\n  readonly '~value'?: TValue;\n}",
+          "source": null,
+          "typeParameters": [
+            "TKey extends WorkspaceIndexKey",
+            "out TValue"
+          ]
+        },
+        "platejs/workspace:WorkspaceLinkKind": {
+          "aliases": [],
+          "documentation": "Edge classification in a workspace document graph.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceLinkKind",
+          "runtime": false,
+          "signature": "type WorkspaceLinkKind = 'embed' | 'link' | 'relation';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceLinkRef": {
+          "aliases": [],
+          "documentation": "Discriminated outgoing reference extracted from a document.\nEither points to a canonical `DocId` (`resolved: true`) or carries a raw\nalias/path target (`resolved: false`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceLinkRef",
+          "runtime": false,
+          "signature": "type WorkspaceLinkRef = Readonly<{\n  blockId?: string;\n  kind: WorkspaceLinkKind;\n  label?: string;\n  resolved: true;\n  root?: string;\n  sourceBlockId?: string;\n  targetId: DocId;\n}> | Readonly<{\n  blockId?: string;\n  kind: WorkspaceLinkKind;\n  label?: string;\n  resolved: false;\n  root?: string;\n  sourceBlockId?: string;\n  unresolvedTarget: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceOpenOptions": {
+          "aliases": [],
+          "documentation": "Options for hydrating a document (and optionally its linked neighbors) via `workspace.open()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceOpenOptions",
+          "runtime": false,
+          "signature": "type WorkspaceOpenOptions = Readonly<{\n  /** Optional `#4` lens composed on reads via `handle.view(lens)`. */\n  lens?: EditorLens;\n  /** Optional Jazz-style bounded-depth eager hydration for linked/embedded targets. */\n  resolve?: Readonly<{\n    embeds?: boolean | number;\n    links?: boolean | number;\n    maxDocs?: number;\n  }>;\n  /** Optional abort signal cancelling hydration wait. */\n  signal?: AbortSignal;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceReachableNode": {
+          "aliases": [],
+          "documentation": "Reachable node entry returned by bounded graph traversals.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceReachableNode",
+          "runtime": false,
+          "signature": "type WorkspaceReachableNode = Readonly<{\n  cycle: boolean;\n  depth: number;\n  id: DocId;\n  via: WorkspaceLinkKind;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceShapeOp": {
+          "aliases": [],
+          "documentation": "Single membership or update entry inside a `shape-data` frame.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceShapeOp",
+          "runtime": false,
+          "signature": "type WorkspaceShapeOp = Readonly<{\n  op: 'upsert';\n  summary: DocSummary;\n}> | Readonly<{\n  docId: DocId;\n  op: 'remove';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceShapeSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot exposed by `WorkspaceShapeSubscription.snapshot()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceShapeSnapshot",
+          "runtime": false,
+          "signature": "type WorkspaceShapeSnapshot = Readonly<{\n  cursor: ShapeCursor | null;\n  docs: readonly DocSummary[];\n  status: ShapeSubscriptionStatus;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceShapeSubscription": {
+          "aliases": [],
+          "documentation": "Live subscription syncing a Shape-filtered subset of workspace summaries.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceShapeSubscription",
+          "runtime": false,
+          "signature": "type WorkspaceShapeSubscription = Readonly<{\n  /** Unsubscribes from this Shape and releases its summary coverage claims. */\n  close: () => void;\n  /** Current resumable `(handle, offset)` cursor, or `null` before initial catch-up. */\n  cursor: () => ShapeCursor | null;\n  /** Sorted array of authorized summaries currently matching this Shape. */\n  docs: () => readonly DocSummary[];\n  /** Client-local subscription ID. */\n  readonly id: string;\n  /** Forces a clean reset and re-bootstrap of this Shape subscription. */\n  refetch: () => void;\n  /** Snapshot for `useSyncExternalStore`. */\n  snapshot: () => WorkspaceShapeSnapshot;\n  /** Normalized `ShapeSpec` governing this subscription. */\n  readonly spec: ShapeSpec;\n  /** Current subscription lifecycle status. */\n  status: () => ShapeSubscriptionStatus;\n  /** Subscribes to status, cursor, or matched-summary changes. */\n  subscribe: (listener: () => void) => () => void;\n  /** Resolves once the Shape catches up to `'live'` (or rejects on close/abort). */\n  whenLive: (options?: Readonly<{\n    signal?: AbortSignal;\n  }>) => Promise<void>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceSubmitCreateEntry": {
+          "aliases": [],
+          "documentation": "Document creation entry inside an atomic `workspace-submit` wire frame.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceSubmitCreateEntry",
+          "runtime": false,
+          "signature": "type WorkspaceSubmitCreateEntry = Readonly<{\n  docId?: DocId;\n  initialValue?: EditorDocumentValue;\n  summary?: DocSummaryInput;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceSubmitDocEntry": {
+          "aliases": [],
+          "documentation": "Per-document change entry inside an atomic `workspace-submit` wire frame.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceSubmitDocEntry",
+          "runtime": false,
+          "signature": "type WorkspaceSubmitDocEntry = Readonly<{\n  baseVersion: number;\n  change: DocumentChangeJson;\n  docId: DocId;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceSubmitReceipt": {
+          "aliases": [],
+          "documentation": "Independent server settlement receipt for a `workspace-submit` frame.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceSubmitReceipt",
+          "runtime": false,
+          "signature": "type WorkspaceSubmitReceipt = Readonly<{\n  created: Readonly<Record<string, DocId>>;\n  docVersions: Readonly<Record<string, number>>;\n  grantGeneration: number;\n  status: 'accepted' | 'duplicate' | 'satisfied';\n  txid: string;\n}> | Readonly<{\n  docId?: DocId;\n  grantGeneration: number;\n  message: string;\n  reason: 'conflict' | 'doc-exists' | 'stale-base' | 'unauthorized' | 'validation-failed' | 'write-denied';\n  status: 'refused';\n  txid: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceTransport": {
+          "aliases": [],
+          "documentation": "Single multiplexed transport connecting a `Workspace` to a workspace sync server.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransport",
+          "runtime": false,
+          "signature": "type WorkspaceTransport = Readonly<{\n  connect: (handlers: Readonly<{\n    onClose: (reason?: string) => void;\n    onMessage: (message: WorkspaceWireServerMessage) => void;\n  }>) => Readonly<{\n    close: () => void;\n    send: (message: WorkspaceWireClientMessage) => void;\n  }>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUnresolvedLink": {
+          "aliases": [],
+          "documentation": "Unresolved outgoing link awaiting a matching document title or alias.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUnresolvedLink",
+          "runtime": false,
+          "signature": "type WorkspaceUnresolvedLink = Readonly<{\n  blockId?: string;\n  from: DocId;\n  kind: WorkspaceLinkKind;\n  label?: string;\n  root?: string;\n  sourceBlockId?: string;\n  target: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceWireClientMessage": {
+          "aliases": [],
+          "documentation": "Multiplexed client-to-server wire message carried over `WorkspaceTransport`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceWireClientMessage",
+          "runtime": false,
+          "signature": "type WorkspaceWireClientMessage = Readonly<{\n  cursor?: ShapeCursor;\n  spec: ShapeSpec;\n  subscriptionId: string;\n  type: 'shape-subscribe';\n}> | Readonly<{\n  subscriptionId: string;\n  type: 'shape-unsubscribe';\n}> | Readonly<{\n  docId: DocId;\n  type: 'doc-open';\n}> | Readonly<{\n  docId: DocId;\n  type: 'doc-close';\n}> | Readonly<{\n  creates?: readonly WorkspaceSubmitCreateEntry[];\n  deletes?: readonly DocId[];\n  docs: readonly WorkspaceSubmitDocEntry[];\n  grantGeneration?: number;\n  txid: string;\n  type: 'workspace-submit';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceWireServerMessage": {
+          "aliases": [],
+          "documentation": "Multiplexed server-to-client wire message carried over `WorkspaceTransport`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceWireServerMessage",
+          "runtime": false,
+          "signature": "type WorkspaceWireServerMessage = Readonly<{\n  grantGeneration: number;\n  handle: string;\n  offset: number;\n  ops: readonly WorkspaceShapeOp[];\n  subscriptionId: string;\n  txid?: string;\n  type: 'shape-data';\n}> | Readonly<{\n  grantGeneration: number;\n  handle: string;\n  kind: 'up-to-date';\n  offset: number;\n  subscriptionId: string;\n  type: 'shape-control';\n}> | Readonly<{\n  grantGeneration: number;\n  handle: string;\n  kind: 'must-refetch';\n  reason: 'acl-changed' | 'compacted' | 'shape-changed';\n  subscriptionId: string;\n  type: 'shape-control';\n}> | Readonly<{\n  access: 'edit' | 'read' | 'suggest';\n  docId: DocId;\n  document: EditorDocumentValue;\n  grantGeneration: number;\n  projected: boolean;\n  replace?: boolean;\n  summary: DocSummary;\n  type: 'doc-snapshot';\n  version: number;\n}> | Readonly<{\n  grantGeneration: number;\n  ops: readonly WorkspaceDocCohortOp[];\n  txid?: string;\n  type: 'doc-cohort';\n}> | Readonly<{\n  docId: DocId;\n  grantGeneration: number;\n  type: 'doc-unavailable';\n}> | Readonly<{\n  docId: DocId;\n  grantGeneration: number;\n  type: 'doc-revoked';\n}> | Readonly<{\n  receipt: WorkspaceSubmitReceipt;\n  type: 'workspace-receipt';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useDocHandle": {
+          "aliases": [],
+          "documentation": "Subscribes to a `DocHandle` snapshot via `useSyncExternalStore`, retaining the\nhandle for the lifetime of the mounted component and releasing it on unmount.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useDocHandle",
+          "runtime": true,
+          "signature": "useDocHandle: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, idOrUrl: DocId | DocUrl | null | undefined, options?: Readonly<{\n  autoOpen?: boolean;\n  resolve?: WorkspaceOpenOptions['resolve'];\n}>) => DocHandleSnapshot<TEditor> | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useWorkspace": {
+          "aliases": [],
+          "documentation": "Returns the nearest `Workspace` from `WorkspaceProvider`, throwing if absent.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useWorkspace",
+          "runtime": true,
+          "signature": "useWorkspace: () => Workspace",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useWorkspaceGraph": {
+          "aliases": [],
+          "documentation": "Subscribes a React component to workspace graph updates and returns `workspace.graph`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useWorkspaceGraph",
+          "runtime": true,
+          "signature": "useWorkspaceGraph: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>) => WorkspaceGraphReader",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useWorkspaceIndex": {
+          "aliases": [],
+          "documentation": "Subscribes to a singleton, keyed, or O(delta) bucket index created by `defineWorkspaceIndex`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "function",
+          "name": "useWorkspaceIndex",
+          "runtime": true,
+          "signature": "declare function useWorkspaceIndex<TValue, TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, index: WorkspaceIndex<TValue>): TValue;\ndeclare function useWorkspaceIndex<TKey extends WorkspaceIndexKey, TValue, TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, index: WorkspaceKeyedIndex<TKey, TValue>, key: NoInfer<TKey>): TValue;\ndeclare function useWorkspaceIndex<TKey extends WorkspaceIndexKey, TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, index: WorkspaceBucketIndex<TKey>, key: NoInfer<TKey>): readonly DocId[];",
+          "source": null,
+          "typeParameters": [
+            "TValue",
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace/react:useWorkspaceShape": {
+          "aliases": [],
+          "documentation": "Subscribes to an Electric-style partial Shape stream for the lifetime of this component.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useWorkspaceShape",
+          "runtime": true,
+          "signature": "useWorkspaceShape: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, spec: ShapeSpec) => WorkspaceShapeSnapshot",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:WorkspaceProvider": {
+          "aliases": [],
+          "documentation": "Provides a `Workspace` instance to descendant React components.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "WorkspaceProvider",
+          "runtime": true,
+          "signature": "WorkspaceProvider: <TEditor extends EditorRuntimeCarrier = Editor>(props: Readonly<{\n  children?: ReactNode;\n  workspace: Workspace<TEditor>;\n}>) => ReactElement",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:createWorkspaceSyncServer": {
+          "aliases": [],
+          "documentation": "Creates a pure-TypeScript server authority enforcing project-before-filter\nShape ACLs, historical-base `#4 EditorLens` wire write confinement,\ngrant-bound resumable cursors, and all-or-nothing multi-doc `workspace-submit`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "const",
+          "name": "createWorkspaceSyncServer",
+          "runtime": true,
+          "signature": "createWorkspaceSyncServer: <TEditor extends EditorRuntimeCarrier = Editor>(options: CreateWorkspaceSyncServerOptions<TEditor>) => WorkspaceSyncServer<TEditor>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:CreateWorkspaceSyncServerOptions": {
+          "aliases": [],
+          "documentation": "Options for `createWorkspaceSyncServer`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "CreateWorkspaceSyncServerOptions",
+          "runtime": false,
+          "signature": "type CreateWorkspaceSyncServerOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Authenticates a connecting peer and returns its `WorkspaceGrant` or `null`. */\n  authorize: (request: WorkspaceAuthRequest) => WorkspaceGrant | null;\n  /** Factory constructing a headless server editor for each document. */\n  createEditor: (options: Readonly<{\n    docId: DocId;\n    initialValue?: EditorDocumentValue;\n  }>) => TEditor;\n  /** Optional custom `DocId` generator for server-minted creates. */\n  createId?: () => DocId;\n  /** Maximum shape and document history entries retained before compaction (default `10_000`). */\n  maxLogEntries?: number;\n  /** Optional server-side admission guard evaluated after lens/rebase checks. */\n  onAdmit?: (context: Readonly<{\n    docId: DocId;\n    document: EditorDocumentValue;\n    grant: WorkspaceGrant;\n  }>) => Readonly<{\n    message?: string;\n    ok: boolean;\n  }>;\n  /** Optional `#2` summary projection spec (defaults to `defaultDocProjection`). */\n  projection?: DocProjectionSpec;\n  /** Optional durable snapshot storage adapter (defaults to `memoryWorkspaceStorage()`). */\n  storage?: WorkspaceServerStorage;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace/server:loopbackWorkspaceTransport": {
+          "aliases": [],
+          "documentation": "In-process synchronous loopback `WorkspaceTransport` binding a client\n`createWorkspace` directly to a `WorkspaceSyncServer` without network serialization.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "const",
+          "name": "loopbackWorkspaceTransport",
+          "runtime": true,
+          "signature": "loopbackWorkspaceTransport: <TEditor extends EditorRuntimeCarrier = Editor>(server: WorkspaceSyncServer<TEditor>, request: WorkspaceAuthRequest) => WorkspaceTransport",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:memoryWorkspaceStorage": {
+          "aliases": [],
+          "documentation": "Creates an in-memory `WorkspaceServerStorage` adapter for tests and local hosts.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "const",
+          "name": "memoryWorkspaceStorage",
+          "runtime": true,
+          "signature": "memoryWorkspaceStorage: () => WorkspaceServerStorage",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceAccessLevel": {
+          "aliases": [],
+          "documentation": "Authorization level granted to a peer for one document.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceAccessLevel",
+          "runtime": false,
+          "signature": "type WorkspaceAccessLevel = 'edit' | 'none' | 'read' | 'suggest';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceAuthRequest": {
+          "aliases": [],
+          "documentation": "Authentication payload presented when connecting a peer to a `WorkspaceSyncServer`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceAuthRequest",
+          "runtime": false,
+          "signature": "type WorkspaceAuthRequest = Readonly<{\n  actor: string;\n  meta?: Readonly<Record<string, EditorJsonValue>>;\n  token?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceGrant": {
+          "aliases": [],
+          "documentation": "Server-side authorization grant evaluated for every shape read and document operation.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceGrant",
+          "runtime": false,
+          "signature": "type WorkspaceGrant = Readonly<{\n  /** Returns the peer's access level for `docId`. `'none'` hides existence completely. */\n  access: (docId: DocId, summary: DocSummary | null) => WorkspaceAccessLevel;\n  /** Authenticated actor identity. */\n  actor: string;\n  /** Optional `#4 EditorLens` enforced on both wire reads and wire writes. */\n  lens?: (docId: DocId, summary: DocSummary | null) => EditorLens | null;\n  /** Optional grant-level summary redaction applied before evaluating any Shape `where` filter. */\n  projectSummary?: (summary: DocSummary) => DocSummary;\n  /** Stable cache/cursor key identifying this grant's effective visibility class. */\n  projectionKey: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceServerStorage": {
+          "aliases": [],
+          "documentation": "Minimal server-side durable snapshot storage port.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceServerStorage",
+          "runtime": false,
+          "signature": "type WorkspaceServerStorage = Readonly<{\n  commitBatch?: (ops: readonly WorkspaceServerStorageBatchOp[]) => void;\n  delete: (docId: DocId) => void;\n  get: (docId: DocId) => WorkspaceServerStorageEntry | null;\n  listIds: () => readonly DocId[];\n  put: (docId: DocId, entry: WorkspaceServerStorageEntry) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceServerStorageBatchOp": {
+          "aliases": [],
+          "documentation": "Atomic storage batch operation passed to `WorkspaceServerStorage.commitBatch`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceServerStorageBatchOp",
+          "runtime": false,
+          "signature": "type WorkspaceServerStorageBatchOp = Readonly<{\n  docId: DocId;\n  entry: WorkspaceServerStorageEntry;\n  op: 'put';\n}> | Readonly<{\n  docId: DocId;\n  op: 'delete';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceServerStorageEntry": {
+          "aliases": [],
+          "documentation": "Durable snapshot entry stored per document in `WorkspaceServerStorage`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceServerStorageEntry",
+          "runtime": false,
+          "signature": "type WorkspaceServerStorageEntry = Readonly<{\n  document: EditorDocumentValue;\n  summary?: DocSummaryInput;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceSyncServer": {
+          "aliases": [],
+          "documentation": "Headless server authority for multi-document Shape partial sync and atomic cohort settlement.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceSyncServer",
+          "runtime": false,
+          "signature": "type WorkspaceSyncServer<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Compacts the shape log, advancing the compaction floor so stale cursors receive `must-refetch`. */\n  compactLog: (keepLast?: number) => void;\n  /** Connects one multiplexed peer session. */\n  connect: (request: WorkspaceAuthRequest, handlers: Readonly<{\n    onClose: (reason?: string) => void;\n    onMessage: (message: WorkspaceWireServerMessage) => void;\n  }>) => Readonly<{\n    close: () => void;\n    peerId: string;\n    send: (message: WorkspaceWireClientMessage) => void;\n  }>;\n  /** Creates a document directly on the server and fans out matching Shape ops. */\n  createDoc: (options: WorkspaceCreateDocOptions) => Readonly<{\n    docId: DocId;\n    version: number;\n  }>;\n  /** Deletes a document directly on the server and fans out removals/revocations. */\n  deleteDoc: (docId: DocId) => boolean;\n  /** Destroys all server editors and disconnects all peers. */\n  destroy: () => void;\n  /** Reads the authoritative canonical document snapshot and version. */\n  getDocument: (docId: DocId) => Readonly<{\n    document: EditorDocumentValue;\n    version: number;\n  }> | null;\n  /** Lists currently connected peer IDs. */\n  listPeerIds: () => readonly string[];\n  /** Applies an authoritative server-side edit to one document and fans out projected updates. */\n  updateDoc: (docId: DocId, updater: (editor: TEditor) => void) => number;\n  /**\n   * Updates a connected peer's authorization grant atomically, bumping its\n   * `grantGeneration`, revoking inaccessible open/cached docs, re-snapshotting narrowed\n   * lens docs, and emitting `must-refetch (reason: 'acl-changed')` on active Shapes.\n   */\n  updateGrant: (peerId: string, nextGrant: WorkspaceGrant | null) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
         }
       }
     }

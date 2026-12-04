@@ -90,6 +90,9 @@
       "platejs/toc/react": ["../platejs/src/react/features/toc/index.ts"],
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
       "platejs/upload/react": ["../platejs/src/react/features/upload/index.ts"],
+      "platejs/workspace": ["../platejs/src/workspace/index.ts"],
+      "platejs/workspace/react": ["../platejs/src/workspace/react/index.ts"],
+      "platejs/workspace/server": ["../platejs/src/workspace/server/index.ts"],
       "plitejs": ["../plitejs/src/index.ts"],
       "plitejs/authored": ["../plitejs/src/authored/index.ts"],
       "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
@@ -107,7 +110,10 @@
       "plitejs/sync/postgres": ["../plitejs/src/sync/postgres/index.ts"],
       "plitejs/sync/react": ["../plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": ["../plitejs/src/sync/server/index.ts"],
-      "plitejs/testing": ["../plitejs/src/testing/index.ts"]
+      "plitejs/testing": ["../plitejs/src/testing/index.ts"],
+      "plitejs/workspace": ["../plitejs/src/workspace/index.ts"],
+      "plitejs/workspace/react": ["../plitejs/src/workspace/react/index.ts"],
+      "plitejs/workspace/server": ["../plitejs/src/workspace/server/index.ts"]
     },
     "types": ["bun", "node"]
   }

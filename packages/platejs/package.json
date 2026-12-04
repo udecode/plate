@@ -372,6 +372,21 @@
       "types": "./dist/react/features/toc/index.d.ts",
       "import": "./dist/react/features/toc/index.js",
       "default": "./dist/react/features/toc/index.js"
+    },
+    "./workspace": {
+      "types": "./dist/workspace/index.d.ts",
+      "import": "./dist/workspace/index.js",
+      "default": "./dist/workspace/index.js"
+    },
+    "./workspace/server": {
+      "types": "./dist/workspace/server/index.d.ts",
+      "import": "./dist/workspace/server/index.js",
+      "default": "./dist/workspace/server/index.js"
+    },
+    "./workspace/react": {
+      "types": "./dist/workspace/react/index.d.ts",
+      "import": "./dist/workspace/react/index.js",
+      "default": "./dist/workspace/react/index.js"
     }
   },
   "publishConfig": {
@@ -465,6 +480,9 @@
     "lint:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc-react",
     "lint:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload",
     "lint:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload-react",
+    "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace",
+    "lint:partition:workspace-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-react",
+    "lint:partition:workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-server",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
     "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
@@ -532,6 +550,7 @@
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
+    "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },

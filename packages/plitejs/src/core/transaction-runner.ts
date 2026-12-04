@@ -1207,6 +1207,83 @@ export const runWithObserverDrainGuard = (editor: Editor, fn: () => void) => {
   }
 };
 
+/**
+ * Defers commit-observer drains across a cohort of editors until `fn` finishes
+ * installing every editor's commit, then drains all queued observers together.
+ * Prevents any single editor's listener from observing torn multi-document state
+ * or mutating/evicting a sibling editor mid-commit.
+ */
+export const runWithCohortObserverGuard = <T>(
+  editors: readonly Editor[],
+  fn: () => T
+): T => {
+  const uniqueOwners: Editor[] = [];
+  const seen = new Set<Editor>();
+
+  for (const editor of editors) {
+    const owner = getEditorRuntimeOwner(editor);
+
+    if (!seen.has(owner)) {
+      seen.add(owner);
+      uniqueOwners.push(owner);
+    }
+  }
+
+  const entered: Editor[] = [];
+
+  for (const owner of uniqueOwners) {
+    const store = getOwnerStore(owner);
+
+    if (
+      !store.commits.drainingObservers &&
+      store.commits.publishingCommits === 0
+    ) {
+      store.commits.drainingObservers = true;
+      entered.push(owner);
+    }
+  }
+
+  let fnThrew = false;
+  let pendingDrainError: Readonly<{ value: unknown }> | null = null;
+  let result: T;
+
+  try {
+    result = fn();
+  } catch (error) {
+    fnThrew = true;
+    throw error;
+  } finally {
+    for (const owner of entered) {
+      getOwnerStore(owner).commits.drainingObservers = false;
+    }
+
+    for (const owner of entered) {
+      try {
+        drainCommitObservers(owner);
+      } catch (drainError) {
+        if (fnThrew || pendingDrainError !== null) {
+          reportEditorLifecycleError(
+            Object.freeze({
+              cause: drainError,
+              editor: owner,
+              phase: 'after-commit',
+              pluginName: '$editor',
+            })
+          );
+        } else {
+          pendingDrainError = { value: drainError };
+        }
+      }
+    }
+  }
+
+  if (pendingDrainError) {
+    throw pendingDrainError.value;
+  }
+
+  return result;
+};
+
 export const scheduleAfterCommitNotification = (
   editor: Editor,
   callback: () => void
