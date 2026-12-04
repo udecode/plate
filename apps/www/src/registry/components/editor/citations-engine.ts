@@ -1939,7 +1939,7 @@ export function formatBibliography(
   return out;
 }
 
-const SCALE_MICRO = 1_000_000n;
+const SCALE_MICRO = BigInt(1_000_000);
 
 function parseDecimalToScaled(
   rawNum: string,
@@ -1962,15 +1962,17 @@ function parseDecimalToScaled(
 }
 
 function suffixMultiplier(suffix: string | undefined): bigint {
-  if (!suffix) return 1n;
+  if (!suffix) return BigInt(1);
   const s = suffix.toLowerCase();
-  if (s === 'k' || s === 'thousand') return 1000n;
+  if (s === 'k' || s === 'thousand') return BigInt(1000);
   if (s === 'm' || s === 'mm' || s === 'mn' || s === 'million') {
-    return 1_000_000n;
+    return BigInt(1_000_000);
   }
-  if (s === 'b' || s === 'bn' || s === 'billion') return 1_000_000_000n;
-  if (s === 't' || s === 'tn' || s === 'trillion') return 1_000_000_000_000n;
-  return 1n;
+  if (s === 'b' || s === 'bn' || s === 'billion') return BigInt(1_000_000_000);
+  if (s === 't' || s === 'tn' || s === 'trillion') {
+    return BigInt(1_000_000_000_000);
+  }
+  return BigInt(1);
 }
 
 function currencySymbolToCode(sym: string): string {
@@ -2059,12 +2061,12 @@ export function extractQuantitativeTokens(
     ) => {
       const negative =
         sign === '-' || (openParen === '(' && closeParen === ')');
-      const base = parseDecimalToScaled(num, negative, 1n);
+      const base = parseDecimalToScaled(num, negative, BigInt(1));
       if (base !== null) {
         const lowerUnit = unit.toLowerCase();
         const scaled =
           lowerUnit === 'bps' || lowerUnit.startsWith('basis')
-            ? base / 100n
+            ? base / BigInt(100)
             : base;
         tokens.push({
           raw: raw.trim(),
@@ -2088,7 +2090,7 @@ export function extractQuantitativeTokens(
     ) => {
       const negative =
         sign === '-' || (openParen === '(' && closeParen === ')');
-      const scaled = parseDecimalToScaled(num, negative, 1n);
+      const scaled = parseDecimalToScaled(num, negative, BigInt(1));
       if (scaled !== null) {
         tokens.push({
           raw: raw.trim(),
@@ -2104,7 +2106,7 @@ export function extractQuantitativeTokens(
   const withoutMult = withoutPctSymbol.replace(
     /([+-])?(\d[\d,]*(?:\.\d+)?)x\b/gi,
     (raw, sign: string | undefined, num: string) => {
-      const scaled = parseDecimalToScaled(num, sign === '-', 1n);
+      const scaled = parseDecimalToScaled(num, sign === '-', BigInt(1));
       if (scaled !== null) {
         tokens.push({
           raw: raw.trim(),

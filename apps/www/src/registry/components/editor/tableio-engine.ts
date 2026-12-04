@@ -5138,7 +5138,7 @@ export function exportEvaluatedXlsxWorkbook(
             ? val.value
             : formatScaledDecimal(scaled);
 
-          numericColSums.set(c, (numericColSums.get(c) ?? 0n) + scaled);
+          numericColSums.set(c, (numericColSums.get(c) ?? BigInt(0)) + scaled);
           numericColHasValue.add(c);
           colWidths[c] = Math.min(
             48,
@@ -5217,7 +5217,9 @@ export function exportEvaluatedXlsxWorkbook(
           const cell = emitStringCellXml(ref, 'Total', 8, false);
           totalCells.push(cell.xml);
         } else if (numericColHasValue.has(c)) {
-          const sumVal = formatScaledDecimal(numericColSums.get(c) ?? 0n);
+          const sumVal = formatScaledDecimal(
+            numericColSums.get(c) ?? BigInt(0)
+          );
           if (formulaMode === 'compiled-formulas') {
             const sumFormula = `SUM(${letter}2:${letter}${String(lastDataRowNum)})`;
             compiledFormulaCount += 1;

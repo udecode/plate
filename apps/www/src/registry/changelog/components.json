@@ -6,7 +6,70 @@
       "2026-12-02-add-deck-presenter",
       "2026-12-02-export-shell-and-popover-craft"
     ],
+    "live-block": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-live-block",
+      "2026-12-03-live-explainers"
+    ],
+    "table": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-records-dataviz",
+      "2026-12-03-table-ux-craft",
+      "2026-12-01-table-toolbar-and-static-guards",
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-30-styles-toolbar-ergonomics",
+      "2026-11-29-table-active-resize-and-column-handles",
+      "2026-11-29-table-ux-controls",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-28-pagination-native-dom",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-27-use-no-scrollbar",
+      "2026-11-24-editor-primary-color",
+      "2026-11-24-install-plate-ui-color",
+      "2026-11-23-table-suggestion-columns",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-table-toolbar-single-cell-selection",
+      "2026-10-13-table-block-selection",
+      "2026-10-12-toolbar-button-names",
+      "2026-10-01-block-move-actions",
+      "2026-10-01-native-block-drag",
+      "2026-09-10-table-selection-rendering",
+      "2026-09-08-drag-preparation",
+      "2026-09-05-bound-editor-selection-styles",
+      "2026-08-26-hide-block-drag-handles-during-table-selection",
+      "2026-08-26-hide-table-selection-highlight",
+      "2026-08-26-schema-driven-block-selection",
+      "2026-08-25-base-first-registry",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-24-single-selection-authority",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "records": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-reactive-index-components",
+      "2026-12-03-records-dataviz",
+      "2026-12-03-records-relations-workbook",
+      "2026-12-03-records-table-craft",
+      "2026-12-02-simplify-workflow-demos"
+    ],
+    "records-static": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-records-dataviz",
+      "2026-12-03-records-relations-workbook",
+      "2026-12-03-records-table-craft"
+    ],
+    "records-tableio": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-table-io"
+    ],
     "citation": [
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
       "2026-12-04-fix-wave2-plugin-injection",
       "2026-12-03-reactive-index-components"
     ],
@@ -334,7 +397,6 @@
     ],
     "ink-steer-chat": ["2026-12-03-ink-steer-chat-demo"],
     "ink-steer-chat-demo": ["2026-12-03-ink-steer-chat-demo"],
-    "live-block": ["2026-12-03-live-block", "2026-12-03-live-explainers"],
     "live-block-demo": ["2026-12-03-live-block"],
     "code-block-diagram": [
       "2026-12-03-live-explainers",
@@ -525,59 +587,9 @@
       "2026-08-29-fix-toc-scroll-navigation",
       "2026-08-17-flat-editor-registry"
     ],
-    "records": [
-      "2026-12-03-reactive-index-components",
-      "2026-12-03-records-dataviz",
-      "2026-12-03-records-relations-workbook",
-      "2026-12-03-records-table-craft",
-      "2026-12-02-simplify-workflow-demos"
-    ],
     "guardrails": [
       "2026-12-03-reactive-index-components",
       "2026-12-02-simplify-guardrails-playbook-demos"
-    ],
-    "records-static": [
-      "2026-12-03-records-dataviz",
-      "2026-12-03-records-relations-workbook",
-      "2026-12-03-records-table-craft"
-    ],
-    "table": [
-      "2026-12-03-records-dataviz",
-      "2026-12-03-table-ux-craft",
-      "2026-12-01-table-toolbar-and-static-guards",
-      "2026-11-30-menu-focus-and-overlay-portals",
-      "2026-11-30-styles-toolbar-ergonomics",
-      "2026-11-29-table-active-resize-and-column-handles",
-      "2026-11-29-table-ux-controls",
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-28-pagination-native-dom",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-27-use-no-scrollbar",
-      "2026-11-24-editor-primary-color",
-      "2026-11-24-install-plate-ui-color",
-      "2026-11-23-table-suggestion-columns",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-table-toolbar-single-cell-selection",
-      "2026-10-13-table-block-selection",
-      "2026-10-12-toolbar-button-names",
-      "2026-10-01-block-move-actions",
-      "2026-10-01-native-block-drag",
-      "2026-09-10-table-selection-rendering",
-      "2026-09-08-drag-preparation",
-      "2026-09-05-bound-editor-selection-styles",
-      "2026-08-26-hide-block-drag-handles-during-table-selection",
-      "2026-08-26-hide-table-selection-highlight",
-      "2026-08-26-schema-driven-block-selection",
-      "2026-08-25-base-first-registry",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-24-single-selection-authority",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-finalize-v54-ast-profile",
-      "2026-08-17-flat-editor-registry"
     ],
     "row-automations": ["2026-12-03-row-automations"],
     "row-automations-static": ["2026-12-03-row-automations"],
@@ -811,7 +823,6 @@
       "2026-09-18-comment-discovery",
       "2026-09-12-suggestions-docs-demo"
     ],
-    "records-tableio": ["2026-12-03-table-io"],
     "records-tableio-static": ["2026-12-03-table-io"],
     "table-io-demo": ["2026-12-03-table-io"],
     "table-toolbar-button": [

@@ -838,6 +838,18 @@ const config = defineConfig({
       },
     },
     {
+      files: [
+        'apps/www/src/registry/components/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'apps/www/src/registry/hooks/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'apps/www/src/registry/lib/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+      ],
+      excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
+      rules: {
+        // [P0 structural false-positive] Copied registry files compile inside consumer Next.js apps whose default tsconfig target is ES2017, where BigInt literals fail with TS2737.
+        'unicorn/prefer-bigint-literals': 'off',
+      },
+    },
+    {
       files: ['**/benchmarks/**', '**/editor-perf/**'],
       rules: {
         // [P0 benchmark-semantics] Context allocation is the measured subject in raw-provider benchmark modes; memoizing it would invalidate the comparison.

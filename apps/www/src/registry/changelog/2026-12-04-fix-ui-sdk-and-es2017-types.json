@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-fix-ui-sdk-and-es2017-types",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-fix-ui-sdk-and-es2017-types.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix ui-sdk component prop types and ES2017 BigInt compatibility across copied editor blocks",
+  "targets": [
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/live-explainer-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-tableio",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "apps/www/src/registry/components/editor/records-tableio.tsx",
+        "apps/www/src/registry/components/editor/tableio-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citation",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citation.tsx",
+        "apps/www/src/registry/components/editor/citations-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-live-block-fix-ui-sdk-prop-6b1e4108",
+      "kind": "fix",
+      "summary": "Fix ui-sdk component prop types and ES2017 BigInt compatibility across copied editor blocks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "live-block",
+        "table",
+        "records",
+        "records-static",
+        "records-tableio",
+        "citation"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-fix-ui-sdk-and-es2017-types",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

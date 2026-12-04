@@ -480,9 +480,8 @@ export function transformRegistryFileContent(
     /(['"])@\/registry\/hooks\//g,
     `$1${aliases.hooksImport}/`
   );
-  // Anchor `cn` rewrite to import/export specifiers so literals like `locale === 'cn'` stay untouched.
   out = out.replaceAll(
-    /(\bfrom\s+)(['"])cn\2/g,
+    /(\bfrom\s+)(['"])@\/(?:registry\/)?lib\/utils\2/g,
     `$1$2${aliases.utilsImport}$2`
   );
 
@@ -630,7 +629,8 @@ function buildItemRequest(
     tokenEnv?: string;
   }>
 ): { headers: Record<string, string>; itemName: string; url: string } {
-  const style = options.style ?? options.componentsConfig?.style ?? 'base-nova';
+  const style =
+    options.style ?? options.componentsConfig?.style ?? 'ui-sdk-nova';
   const namespaceMatch = /^(@[a-z0-9-]+)\/([a-z0-9-]+)$/.exec(itemSpecifier);
 
   if (options.registry) {

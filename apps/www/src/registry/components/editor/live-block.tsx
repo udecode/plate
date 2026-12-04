@@ -1242,7 +1242,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             inputMode={props.type === 'number' ? 'numeric' : undefined}
             placeholder={props.placeholder}
             type={props.type ?? 'text'}
-            value={props.value ?? ''}
+            value={props.value === undefined ? '' : String(props.value)}
             onChange={(event) => {
               if (!path || !store) return;
 
@@ -1387,6 +1387,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         <Tabs
           value={value ?? props.options[0]?.value}
           onValueChange={(next) => {
+            if (next === null) return;
             setValue(next);
             emit('change');
           }}

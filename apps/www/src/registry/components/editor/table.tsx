@@ -72,7 +72,7 @@ import {
 } from 'platejs/table/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { startBlockDrag } from '@/registry/components/editor/dnd';
 import {
   DropdownMenu,
@@ -804,21 +804,22 @@ function TableControls({
           {...controls.columnHandleContainerProps}
           className="pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-1/2"
         >
-          <Button
+          <button
             {...controls.columnHandleProps}
             aria-expanded={columnMenu !== null}
             aria-haspopup="menu"
             aria-label="Drag column or open column actions"
             data-table-column-handle="true"
-            variant="outline"
+            type="button"
             className={cn(
+              buttonVariants({ variant: 'outline' }),
               'absolute inset-0 h-4 w-6 p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
               'cursor-grab touch-none active:cursor-grabbing',
               'opacity-0 transition-opacity duration-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100'
             )}
           >
             <GripHorizontal className="text-muted-foreground" />
-          </Button>
+          </button>
           <DropdownMenu
             modal={false}
             open={columnMenu !== null}

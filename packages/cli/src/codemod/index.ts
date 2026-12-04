@@ -575,7 +575,7 @@ const formatSummary = (
   }
 
   lines.push(
-    '\nNext step: run `npx @platejs/cli generate` once your Plate plugins are wired.'
+    '\nNext step: run `npx @platejs/cli@beta generate` once your Plate plugins are wired.'
   );
 
   return `${lines.join('\n')}\n`;

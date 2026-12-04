@@ -2422,14 +2422,14 @@ export const explainerChartPointsToProjection = (
   const buckets: ChartBucket[] = [];
   let minScaled: bigint | null = null;
   let maxScaled: bigint | null = null;
-  let totalScaled = 0n;
+  let totalScaled = BigInt(0);
 
   for (let i = 0; i < rawPoints.length; i += 1) {
     const pt = rawPoints[i];
     if (!Number.isFinite(pt.value)) continue;
     const scaled =
       parseDecimalToScaled(String(pt.value)) ??
-      BigInt(Math.round(pt.value * 1_000_000)) * 1_000_000n;
+      BigInt(Math.round(pt.value * 1_000_000)) * BigInt(1_000_000);
     const dec: DecimalValue = {
       kind: 'decimal',
       value: formatScaledDecimal(scaled),
@@ -2448,14 +2448,16 @@ export const explainerChartPointsToProjection = (
     });
   }
 
-  const totalAbs = totalScaled < 0n ? -totalScaled : totalScaled;
+  const totalAbs = totalScaled < BigInt(0) ? -totalScaled : totalScaled;
   const enrichedBuckets: ChartBucket[] = buckets.map((b) => {
     const valScaled = isDecimalValue(b.value)
-      ? (scalarToScaled(b.value) ?? 0n)
-      : 0n;
-    const absVal = valScaled < 0n ? -valScaled : valScaled;
+      ? (scalarToScaled(b.value) ?? BigInt(0))
+      : BigInt(0);
+    const absVal = valScaled < BigInt(0) ? -valScaled : valScaled;
     const sharePercent =
-      totalAbs > 0n ? Number((absVal * 10_000n) / totalAbs) / 100 : null;
+      totalAbs > BigInt(0)
+        ? Number((absVal * BigInt(10_000)) / totalAbs) / 100
+        : null;
     return { ...b, sharePercent };
   });
 

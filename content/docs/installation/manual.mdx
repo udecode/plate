@@ -367,8 +367,8 @@ export default function App() {
   The example above demonstrates a basic pattern for managing editor value:
   - Initial value is set through the `initialValue` option in `useCreateEditor`
   - Value changes can be handled via the `onValueChange` prop on `<EditorRoot>`
-  - The reset button uses `editor.update(...)` with `tx.value.replace(...)` to
-    restore the initial value
+  - The reset button uses `editor.update.value.replace({ children: initialValue })`
+    to restore the initial value
   - To control the value, see [Controlled Value](/docs/controlled)
 </Callout>
 

@@ -24,6 +24,8 @@ npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-basic.jso
 
 Supported templates: `next`, `vite`, `start`, `react-router`.
 
+`shadcn create` writes an empty `"registries": {}` in `components.json`. Before adding more `@plate/*` items (such as `@plate/prompt-editor` or `@plate/live-block`), add the `@plate` entry below to `components.json` so shadcn resolves `{style}` and your release channel.
+
 2. For an existing project, keep the already-installed `platejs` version if present (for a new Plate beta project, install `platejs@beta`). Configure `@plate` in `components.json`:
 
 ```json

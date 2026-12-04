@@ -13,6 +13,20 @@ This is the fastest way to integrate Plate UI's core dependencies and base style
 
 <Steps>
 
+### Configure the `@plate` registry
+
+Add `@plate` with `{style}` to your `components.json` so shadcn resolves your UI base (`ui-sdk`, `base`, or `radix`) and icon library:
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+Use `https://beta.platejs.org/r/{style}/{name}.json` when targeting `platejs@beta`.
+
 ### Install Plate UI
 
 <Callout type="info">

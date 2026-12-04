@@ -182,11 +182,13 @@ export const RECORDS_CHART_PALETTE = [
   '#f97316',
 ] as const;
 
-const MICRO = 1_000_000n;
+const MICRO = BigInt(1_000_000);
 
 // Exact BigInt ratio so values like 10^25 and 10^25 + 1 never collapse.
 const ratioOf = (numerator: bigint, denominator: bigint) =>
-  denominator === 0n ? 0 : Number((numerator * MICRO) / denominator) / 1e6;
+  denominator === BigInt(0)
+    ? 0
+    : Number((numerator * MICRO) / denominator) / 1e6;
 
 const coord = (n: number) => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
 
@@ -218,7 +220,7 @@ export function RecordsChartSvg({
     .map((bucket, index) => ({
       bucket,
       index,
-      scaled: scalarToScaled(bucket.value) ?? 0n,
+      scaled: scalarToScaled(bucket.value) ?? BigInt(0),
     }))
     .filter((entry) => !isFormulaError(entry.bucket.value));
   const hasActive = activeIndex !== undefined && activeIndex !== null;
@@ -257,8 +259,11 @@ export function RecordsChartSvg({
       </text>
     );
   } else if (projection.chartType === 'donut') {
-    const positive = entries.filter((entry) => entry.scaled > 0n);
-    const total = positive.reduce((acc, entry) => acc + entry.scaled, 0n);
+    const positive = entries.filter((entry) => entry.scaled > BigInt(0));
+    const total = positive.reduce(
+      (acc, entry) => acc + entry.scaled,
+      BigInt(0)
+    );
     const cx = coord(height / 2);
     const cy = coord(height / 2);
     const outer = height / 2 - 12;
@@ -267,7 +272,7 @@ export function RecordsChartSvg({
     let angle = -Math.PI / 2;
     body = (
       <>
-        {positive.length === 0 || total === 0n ? (
+        {positive.length === 0 || total === BigInt(0) ? (
           <circle
             cx={cx}
             cy={cy}
@@ -384,17 +389,17 @@ export function RecordsChartSvg({
     const padBottom = 32;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
-    let min = 0n;
-    let max = 0n;
+    let min = BigInt(0);
+    let max = BigInt(0);
     for (const entry of entries) {
       if (entry.scaled < min) min = entry.scaled;
       if (entry.scaled > max) max = entry.scaled;
     }
-    if (max === min) max = min + 1_000_000_000_000n;
+    if (max === min) max = min + BigInt(1_000_000_000_000);
     const span = max - min;
     const xOf = (scaled: bigint) =>
       padLeft + ratioOf(scaled - min, span) * plotW;
-    const zeroX = coord(xOf(0n));
+    const zeroX = coord(xOf(BigInt(0)));
     const step = plotH / entries.length;
     const barH = coord(Math.max(8, Math.min(32, step * 0.62)));
     body = (
@@ -474,24 +479,26 @@ export function RecordsChartSvg({
     const padBottom = 36;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
-    let min = 0n;
-    let max = 0n;
+    let min = BigInt(0);
+    let max = BigInt(0);
     for (const entry of entries) {
       if (entry.scaled < min) min = entry.scaled;
       if (entry.scaled > max) max = entry.scaled;
     }
     // All-zero data still gets a 0..1 domain instead of dividing by zero.
-    if (max === min) max = min + 1_000_000_000_000n;
+    if (max === min) max = min + BigInt(1_000_000_000_000);
     const span = max - min;
     const yOf = (scaled: bigint) =>
       padTop + ratioOf(max - scaled, span) * plotH;
-    const zeroY = coord(yOf(0n));
+    const zeroY = coord(yOf(BigInt(0)));
     const step = plotW / entries.length;
     const xOf = (i: number) => coord(padLeft + step * i + step / 2);
     const barW = coord(Math.max(6, Math.min(44, step * 0.62)));
     const axisLabels = [
       { scaled: max, y: padTop },
-      ...(min < 0n && max > 0n ? [{ scaled: 0n, y: zeroY }] : []),
+      ...(min < BigInt(0) && max > BigInt(0)
+        ? [{ scaled: BigInt(0), y: zeroY }]
+        : []),
       { scaled: min, y: padTop + plotH },
     ];
     body = (

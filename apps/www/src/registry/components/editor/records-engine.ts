@@ -410,9 +410,9 @@ export type BasesQueryResult = Readonly<{
 }>;
 
 const DECIMAL_SCALE = 12;
-const SCALE_FACTOR = 1_000_000_000_000n;
+const SCALE_FACTOR = BigInt(1_000_000_000_000);
 // 26 integer digits + 12 fractional digits = DECIMAL(38, 12), blocking BigInt bit-blowup DoS.
-const MAX_ABS_SCALED = 10n ** 38n;
+const MAX_ABS_SCALED = BigInt(`1${'0'.repeat(38)}`);
 
 const DEFAULT_MAX_EXPRESSION_LENGTH = 2048;
 const DEFAULT_MAX_AST_DEPTH = 32;
@@ -423,8 +423,10 @@ const MAX_YAML_BYTES = 65_536;
 const MAX_YAML_DEPTH = 16;
 const MAX_PMT_PERIODS = 1200;
 const PMT_GUARD_SCALE = 48;
-const PMT_ONE_GUARD = 10n ** BigInt(PMT_GUARD_SCALE);
-const PMT_SCALE_DIFF = 10n ** BigInt(PMT_GUARD_SCALE - DECIMAL_SCALE);
+const PMT_ONE_GUARD = BigInt(`1${'0'.repeat(PMT_GUARD_SCALE)}`);
+const PMT_SCALE_DIFF = BigInt(
+  `1${'0'.repeat(PMT_GUARD_SCALE - DECIMAL_SCALE)}`
+);
 const MAX_ARRAY_RESULT_LENGTH = 2000;
 
 const BLOCKED_KEYS = new Set([
@@ -498,23 +500,24 @@ function assertScaledMagnitude(scaled: bigint): bigint {
 }
 
 function pow10(exp: number): bigint {
-  let result = 1n;
+  let result = BigInt(1);
   for (let i = 0; i < exp; i += 1) {
-    result *= 10n;
+    result *= BigInt(10);
   }
   return result;
 }
 
 function divRoundHalfAwayFromZero(numerator: bigint, divisor: bigint): bigint {
-  if (divisor === 0n) {
+  if (divisor === BigInt(0)) {
     throw new Error('Division by zero');
   }
-  const negative = numerator < 0n !== divisor < 0n;
-  const absNum = numerator < 0n ? -numerator : numerator;
-  const absDiv = divisor < 0n ? -divisor : divisor;
+  const negative = numerator < BigInt(0) !== divisor < BigInt(0);
+  const absNum = numerator < BigInt(0) ? -numerator : numerator;
+  const absDiv = divisor < BigInt(0) ? -divisor : divisor;
   const quotient = absNum / absDiv;
   const remainder = absNum % absDiv;
-  const rounded = remainder * 2n >= absDiv ? quotient + 1n : quotient;
+  const rounded =
+    remainder * BigInt(2) >= absDiv ? quotient + BigInt(1) : quotient;
   return negative ? -rounded : rounded;
 }
 
@@ -599,10 +602,10 @@ export function parseDecimalToScaled(raw: string): bigint | null {
     const nextDigit = fracPart.charCodeAt(DECIMAL_SCALE) - 48;
     scaled = BigInt(intPart) * SCALE_FACTOR + BigInt(kept);
     if (nextDigit >= 5) {
-      scaled += 1n;
+      scaled += BigInt(1);
     }
   }
-  const signed = negative && scaled !== 0n ? -scaled : scaled;
+  const signed = negative && scaled !== BigInt(0) ? -scaled : scaled;
   return assertScaledMagnitude(signed);
 }
 
@@ -610,7 +613,7 @@ export function formatScaledDecimal(
   scaled: bigint,
   fixedDigits?: number
 ): string {
-  const negative = scaled < 0n;
+  const negative = scaled < BigInt(0);
   const abs = negative ? -scaled : scaled;
   let target = abs;
 
@@ -625,19 +628,19 @@ export function formatScaledDecimal(
     }
     const intPart = target / SCALE_FACTOR;
     if (clamped === 0) {
-      return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}`;
+      return `${negative && target !== BigInt(0) ? '-' : ''}${intPart.toString()}`;
     }
     const fracStr = (target % SCALE_FACTOR)
       .toString()
       .padStart(DECIMAL_SCALE, '0')
       .slice(0, clamped);
-    return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}.${fracStr}`;
+    return `${negative && target !== BigInt(0) ? '-' : ''}${intPart.toString()}.${fracStr}`;
   }
 
   const intPart = target / SCALE_FACTOR;
   const fracPart = target % SCALE_FACTOR;
-  if (fracPart === 0n) {
-    return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}`;
+  if (fracPart === BigInt(0)) {
+    return `${negative && target !== BigInt(0) ? '-' : ''}${intPart.toString()}`;
   }
   const fracStr = fracPart
     .toString()
@@ -660,7 +663,7 @@ function mulScaled(a: bigint, b: bigint): bigint {
 }
 
 function divScaled(a: bigint, b: bigint): bigint | null {
-  if (b === 0n) return null;
+  if (b === BigInt(0)) return null;
   const scaledNum = a * SCALE_FACTOR;
   return assertScaledMagnitude(divRoundHalfAwayFromZero(scaledNum, b));
 }
@@ -682,7 +685,7 @@ export function scalarToScaled(value: FormulaScalar): bigint | null {
     return parseDecimalToScaled(cleaned);
   }
   if (typeof value === 'boolean') {
-    return value ? SCALE_FACTOR : 0n;
+    return value ? SCALE_FACTOR : BigInt(0);
   }
   return null;
 }
@@ -1451,7 +1454,7 @@ function toBoolean(value: FormulaScalar): boolean {
   if (isFormulaError(value)) return false;
   if (isDecimalValue(value)) {
     const s = parseDecimalToScaled(value.value);
-    return s !== null && s !== 0n;
+    return s !== null && s !== BigInt(0);
   }
   if (typeof value === 'string') return value.length > 0;
   if (Array.isArray(value)) return value.length > 0;
@@ -1691,26 +1694,26 @@ function computePmtScaled(
   typeScaled: bigint,
   tick: () => void
 ): FormulaScalar {
-  if (nperScaled % SCALE_FACTOR !== 0n) {
+  if (nperScaled % SCALE_FACTOR !== BigInt(0)) {
     return { error: '#VALUE!' };
   }
   const nperInt = nperScaled / SCALE_FACTOR;
-  if (nperInt === 0n) {
+  if (nperInt === BigInt(0)) {
     return { error: '#DIV/0!' };
   }
-  const absNper = nperInt < 0n ? -nperInt : nperInt;
+  const absNper = nperInt < BigInt(0) ? -nperInt : nperInt;
   if (absNper > BigInt(MAX_PMT_PERIODS)) {
     return { error: '#BUDGET!' };
   }
   if (rateScaled <= -SCALE_FACTOR) {
     return { error: '#VALUE!' };
   }
-  if (typeScaled !== 0n && typeScaled !== SCALE_FACTOR) {
+  if (typeScaled !== BigInt(0) && typeScaled !== SCALE_FACTOR) {
     return { error: '#VALUE!' };
   }
-  const typeBit = typeScaled === SCALE_FACTOR ? 1n : 0n;
+  const typeBit = typeScaled === SCALE_FACTOR ? BigInt(1) : BigInt(0);
 
-  if (rateScaled === 0n) {
+  if (rateScaled === BigInt(0)) {
     const res = assertScaledMagnitude(
       divRoundHalfAwayFromZero(-(pvScaled + fvScaled), nperInt)
     );
@@ -1723,13 +1726,13 @@ function computePmtScaled(
   let factor = PMT_ONE_GUARD;
   let cur = base;
   let exp = absNper;
-  while (exp > 0n) {
+  while (exp > BigInt(0)) {
     tick();
-    if ((exp & 1n) === 1n) {
+    if ((exp & BigInt(1)) === BigInt(1)) {
       factor = divRoundHalfAwayFromZero(factor * cur, PMT_ONE_GUARD);
     }
-    exp >>= 1n;
-    if (exp > 0n) {
+    exp >>= BigInt(1);
+    if (exp > BigInt(0)) {
       cur = divRoundHalfAwayFromZero(cur * cur, PMT_ONE_GUARD);
     }
   }
@@ -1737,14 +1740,14 @@ function computePmtScaled(
   const rateAdj = SCALE_FACTOR + rateScaled * typeBit;
   let num: bigint;
   let den: bigint;
-  if (nperInt > 0n) {
+  if (nperInt > BigInt(0)) {
     num = -(pvScaled * factor + fvScaled * PMT_ONE_GUARD) * rateScaled;
     den = (factor - PMT_ONE_GUARD) * rateAdj;
   } else {
     num = -(pvScaled * PMT_ONE_GUARD + fvScaled * factor) * rateScaled;
     den = (PMT_ONE_GUARD - factor) * rateAdj;
   }
-  if (den === 0n) {
+  if (den === BigInt(0)) {
     return { error: '#DIV/0!' };
   }
   const pmtScaled = assertScaledMagnitude(divRoundHalfAwayFromZero(num, den));
@@ -2171,7 +2174,9 @@ export function evaluateFormulaAst(
           case 'toFixed': {
             const scaled = scalarToScaled(target);
             if (scaled === null) return { error: '#VALUE!' };
-            const digitsScaled = argVals[0] ? scalarToScaled(argVals[0]) : 0n;
+            const digitsScaled = argVals[0]
+              ? scalarToScaled(argVals[0])
+              : BigInt(0);
             const digits =
               digitsScaled === null ? 0 : Number(digitsScaled / SCALE_FACTOR);
             return formatScaledDecimal(scaled, digits);
@@ -2179,7 +2184,9 @@ export function evaluateFormulaAst(
           case 'round': {
             const scaled = scalarToScaled(target);
             if (scaled === null) return { error: '#VALUE!' };
-            const digitsScaled = argVals[0] ? scalarToScaled(argVals[0]) : 0n;
+            const digitsScaled = argVals[0]
+              ? scalarToScaled(argVals[0])
+              : BigInt(0);
             const digits =
               digitsScaled === null ? 0 : Number(digitsScaled / SCALE_FACTOR);
             return {
@@ -2192,7 +2199,7 @@ export function evaluateFormulaAst(
             if (scaled === null) return { error: '#VALUE!' };
             return {
               kind: 'decimal',
-              value: formatScaledDecimal(scaled < 0n ? -scaled : scaled),
+              value: formatScaledDecimal(scaled < BigInt(0) ? -scaled : scaled),
             };
           }
           case 'toString': {
@@ -2361,7 +2368,7 @@ export function evaluateFormulaAst(
             const mv = toScalar(evaluateRaw(matchArg, 'scalar', depth + 1));
             if (isFormulaError(mv)) return mv;
             const ms = scalarToScaled(mv);
-            if (ms === null || ms % SCALE_FACTOR !== 0n) {
+            if (ms === null || ms % SCALE_FACTOR !== BigInt(0)) {
               return { error: '#VALUE!' };
             }
             matchMode = Number(ms / SCALE_FACTOR);
@@ -2381,7 +2388,7 @@ export function evaluateFormulaAst(
             const sv = toScalar(evaluateRaw(searchArg, 'scalar', depth + 1));
             if (isFormulaError(sv)) return sv;
             const ss = scalarToScaled(sv);
-            if (ss === null || ss % SCALE_FACTOR !== 0n) {
+            if (ss === null || ss % SCALE_FACTOR !== BigInt(0)) {
               return { error: '#VALUE!' };
             }
             searchMode = Number(ss / SCALE_FACTOR);
@@ -2494,7 +2501,7 @@ export function evaluateFormulaAst(
             const tv = toScalar(evaluateRaw(typeArg, 'scalar', depth + 1));
             if (isFormulaError(tv)) return tv;
             const ts = scalarToScaled(tv);
-            if (ts === null || ts % SCALE_FACTOR !== 0n) {
+            if (ts === null || ts % SCALE_FACTOR !== BigInt(0)) {
               return { error: '#VALUE!' };
             }
             matchType = Number(ts / SCALE_FACTOR);
@@ -2571,7 +2578,7 @@ export function evaluateFormulaAst(
           );
           if (isFormulaError(rowVal)) return rowVal;
           const rowScaled = scalarToScaled(rowVal);
-          if (rowScaled === null || rowScaled % SCALE_FACTOR !== 0n) {
+          if (rowScaled === null || rowScaled % SCALE_FACTOR !== BigInt(0)) {
             return { error: '#VALUE!' };
           }
           const rowNum = Number(rowScaled / SCALE_FACTOR);
@@ -2582,7 +2589,7 @@ export function evaluateFormulaAst(
             const colVal = toScalar(evaluateRaw(colArg, 'scalar', depth + 1));
             if (isFormulaError(colVal)) return colVal;
             const colScaled = scalarToScaled(colVal);
-            if (colScaled === null || colScaled % SCALE_FACTOR !== 0n) {
+            if (colScaled === null || colScaled % SCALE_FACTOR !== BigInt(0)) {
               return { error: '#VALUE!' };
             }
             colNum = Number(colScaled / SCALE_FACTOR);
@@ -2637,7 +2644,7 @@ export function evaluateFormulaAst(
           );
           if (isFormulaError(pvVal)) return pvVal;
 
-          let fvScaled = 0n;
+          let fvScaled = BigInt(0);
           const fvArg = node.args[3];
           if (fvArg && fvArg.kind !== 'omitted') {
             const fvVal = toScalar(evaluateRaw(fvArg, 'scalar', depth + 1));
@@ -2647,7 +2654,7 @@ export function evaluateFormulaAst(
             fvScaled = parsedFv;
           }
 
-          let typeScaled = 0n;
+          let typeScaled = BigInt(0);
           const typeArg = node.args[4];
           if (typeArg && typeArg.kind !== 'omitted') {
             const typeVal = toScalar(evaluateRaw(typeArg, 'scalar', depth + 1));
@@ -2739,7 +2746,7 @@ export function evaluateFormulaAst(
             return { kind: 'decimal', value: String(count) };
           }
 
-          let total = 0n;
+          let total = BigInt(0);
           for (let i = 0; i < rangeList.length; i += 1) {
             tick();
             if (!matchesCriteria(rangeList[i], criteriaSpec)) continue;
@@ -2778,7 +2785,9 @@ export function evaluateFormulaAst(
             const scaled = scalarToScaled(target);
             if (scaled === null) return { error: '#VALUE!' };
             const digitsScaled =
-              evalArgs[1] !== undefined ? scalarToScaled(evalArgs[1]) : 0n;
+              evalArgs[1] !== undefined
+                ? scalarToScaled(evalArgs[1])
+                : BigInt(0);
             if (digitsScaled === null) return { error: '#VALUE!' };
             const digits = Number(digitsScaled / SCALE_FACTOR);
             return {
@@ -2793,7 +2802,7 @@ export function evaluateFormulaAst(
             if (scaled === null) return { error: '#VALUE!' };
             return {
               kind: 'decimal',
-              value: formatScaledDecimal(scaled < 0n ? -scaled : scaled),
+              value: formatScaledDecimal(scaled < BigInt(0) ? -scaled : scaled),
             };
           }
           case 'CONCAT': {
@@ -2883,12 +2892,12 @@ export function evaluateFormulaAst(
       return fn === 'SUM' ? { kind: 'decimal', value: '0' } : null;
     }
     if (fn === 'SUM') {
-      let total = 0n;
+      let total = BigInt(0);
       for (const n of nums) total = addScaled(total, n);
       return { kind: 'decimal', value: formatScaledDecimal(total) };
     }
     if (fn === 'AVG' || fn === 'MEAN') {
-      let total = 0n;
+      let total = BigInt(0);
       for (const n of nums) total = addScaled(total, n);
       const avg = divScaled(total, BigInt(nums.length) * SCALE_FACTOR);
       return avg === null
@@ -3638,7 +3647,7 @@ export function evaluateLedgerTable(
 
     if (numericVals.length > 0) {
       try {
-        let total = 0n;
+        let total = BigInt(0);
         let min = numericVals[0];
         let max = numericVals[0];
         for (const n of numericVals) {
@@ -6741,12 +6750,12 @@ export function evaluateRelationalWorkspace(
     }
     try {
       if (agg === 'sum') {
-        let total = 0n;
+        let total = BigInt(0);
         for (const n of nums) total = addScaled(total, n);
         return { kind: 'decimal', value: formatScaledDecimal(total) };
       }
       if (agg === 'avg') {
-        let total = 0n;
+        let total = BigInt(0);
         for (const n of nums) total = addScaled(total, n);
         const avg = divScaled(total, BigInt(nums.length) * SCALE_FACTOR);
         return avg === null
@@ -7953,7 +7962,7 @@ export function evaluateWorkbook(
       let maxVal: DecimalValue | null = null;
       if (numericVals.length > 0) {
         try {
-          let total = 0n;
+          let total = BigInt(0);
           let min = numericVals[0];
           let max = numericVals[0];
           for (const n of numericVals) {
@@ -9454,7 +9463,7 @@ function createAccumulator(): AggregateAccumulator {
     maxScaled: null,
     minScaled: null,
     numericCount: 0,
-    sumScaled: 0n,
+    sumScaled: BigInt(0),
   };
 }
 
@@ -9850,7 +9859,7 @@ export function projectChartView(
     value: FormulaScalar;
   }> = [];
 
-  let runningSum = 0n;
+  let runningSum = BigInt(0);
   let runningBudgetExceeded = false;
 
   for (const key of sortedKeys) {
@@ -9877,7 +9886,7 @@ export function projectChartView(
       }
     }
 
-    if (chartType === 'donut' && scaled !== null && scaled < 0n) {
+    if (chartType === 'donut' && scaled !== null && scaled < BigInt(0)) {
       diagnostics.push(
         `Excluded negative bucket "${key}" (${formatScaledDecimal(scaled)}) from donut chart`
       );
@@ -9897,7 +9906,7 @@ export function projectChartView(
 
   let minScaled: bigint | null = null;
   let maxScaled: bigint | null = null;
-  let additiveSumScaled = 0n;
+  let additiveSumScaled = BigInt(0);
   let additiveSumValid = true;
   let numericBucketCount = 0;
 
@@ -9923,10 +9932,10 @@ export function projectChartView(
       isAdditiveShare &&
       b.scaled !== null &&
       additiveSumValid &&
-      additiveSumScaled > 0n &&
-      b.scaled >= 0n
+      additiveSumScaled > BigInt(0) &&
+      b.scaled >= BigInt(0)
     ) {
-      const bps = Number((b.scaled * 10_000n) / additiveSumScaled);
+      const bps = Number((b.scaled * BigInt(10_000)) / additiveSumScaled);
       sharePercent = Number((bps / 100).toFixed(2));
     }
     return {
@@ -10014,9 +10023,9 @@ function sanitizeXmlText(input: string): string {
 }
 
 function bigIntRatio(numerator: bigint, denominator: bigint): number {
-  if (denominator === 0n) return 0;
+  if (denominator === BigInt(0)) return 0;
   // Scale to 10^6 fixed precision in BigInt so huge values like 10^25 vs 10^25+1 stay exact.
-  const MICRO = 1_000_000n;
+  const MICRO = BigInt(1_000_000);
   const scaled = (numerator * MICRO) / denominator;
   return Number(scaled) / 1_000_000;
 }
@@ -10062,7 +10071,7 @@ export function renderChartSvg(
     .map((b, idx) => ({
       bucket: b,
       color: palette[idx % palette.length],
-      scaled: scalarToScaled(b.value) ?? 0n,
+      scaled: scalarToScaled(b.value) ?? BigInt(0),
     }))
     .filter((entry) => !isFormulaError(entry.bucket.value));
 
@@ -10073,15 +10082,15 @@ export function renderChartSvg(
   }
 
   if (projection.chartType === 'donut') {
-    const positive = numericEntries.filter((e) => e.scaled > 0n);
-    const total = positive.reduce((acc, e) => acc + e.scaled, 0n);
+    const positive = numericEntries.filter((e) => e.scaled > BigInt(0));
+    const total = positive.reduce((acc, e) => acc + e.scaled, BigInt(0));
     const cx = width * 0.36;
     const cy = height * 0.5;
     const outerR = Math.min(cx - 24, cy - 24);
     const innerR = outerR * 0.58;
     const parts: string[] = [header];
 
-    if (positive.length === 0 || total === 0n) {
+    if (positive.length === 0 || total === BigInt(0)) {
       parts.push(
         `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="#cbd5e1" stroke-width="${fmtCoord(outerR - innerR)}" />`
       );
@@ -10154,19 +10163,19 @@ export function renderChartSvg(
     const hPlotW = Math.max(100, width - hPadLeft - hPadRight);
     const hPlotH = Math.max(80, height - hPadTop - hPadBottom);
 
-    let hMin = 0n;
-    let hMax = 0n;
+    let hMin = BigInt(0);
+    let hMax = BigInt(0);
     for (const e of numericEntries) {
       if (e.scaled < hMin) hMin = e.scaled;
       if (e.scaled > hMax) hMax = e.scaled;
     }
     const hSpan = hMax - hMin;
     const xForScaled = (s: bigint): number => {
-      if (hSpan === 0n) return hPadLeft + hPlotW / 2;
+      if (hSpan === BigInt(0)) return hPadLeft + hPlotW / 2;
       const ratio = bigIntRatio(s - hMin, hSpan);
       return hPadLeft + ratio * hPlotW;
     };
-    const zeroX = xForScaled(0n);
+    const zeroX = xForScaled(BigInt(0));
     const hParts: string[] = [header];
     hParts.push(
       `<line x1="${fmtCoord(zeroX)}" y1="${hPadTop}" x2="${fmtCoord(zeroX)}" y2="${hPadTop + hPlotH}" stroke="#94a3b8" stroke-width="1" />`
@@ -10207,19 +10216,19 @@ export function renderChartSvg(
   const plotW = Math.max(100, width - padLeft - padRight);
   const plotH = Math.max(80, height - padTop - padBottom);
 
-  let domainMin = 0n;
-  let domainMax = 0n;
+  let domainMin = BigInt(0);
+  let domainMax = BigInt(0);
   for (const e of numericEntries) {
     if (e.scaled < domainMin) domainMin = e.scaled;
     if (e.scaled > domainMax) domainMax = e.scaled;
   }
   const span = domainMax - domainMin;
   const yForScaled = (s: bigint): number => {
-    if (span === 0n) return padTop + plotH / 2;
+    if (span === BigInt(0)) return padTop + plotH / 2;
     const ratio = bigIntRatio(domainMax - s, span);
     return padTop + ratio * plotH;
   };
-  const zeroY = yForScaled(0n);
+  const zeroY = yForScaled(BigInt(0));
 
   const parts: string[] = [header];
   // Baseline & gridlines

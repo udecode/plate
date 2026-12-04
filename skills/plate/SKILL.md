@@ -29,8 +29,8 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 
 - **Install and import `platejs`, never `plitejs`.** Plate apps import `platejs` and its subpaths (`platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx/export`, `platejs/docx/import`, `platejs/docx/paste`, `platejs/table`, `platejs/reference`, `platejs/sync`, `platejs/field`, `platejs/lock`, `platejs/ai`, `platejs/authored`).
 - **Ignore legacy v53 patterns.** Do not install `@udecode/plate-*` packages, call removed `.withComponent()`, or use raw Slate 0.x transforms.
-- **Keep UI in copied registry components.** Packages provide headless behavior and neutral defaults; toolbars, slash menus, floating bars, and styles live in copied code installed via `npx shadcn@latest add @plate/<name>` and updated via `npx @platejs/cli sync @plate/<name>`.
-- **Sync Pro and Business skill bundles through the CLI.** Run `npx @platejs/cli skills sync` to install or update Bearer-authenticated skill packs instead of copying prompts manually.
+- **Keep UI in copied registry components.** Packages provide headless behavior and neutral defaults; toolbars, slash menus, floating bars, and styles live in copied code installed via `npx shadcn@latest add @plate/<name>` and updated via `npx @platejs/cli@beta sync @plate/<name>`.
+- **Sync Pro and Business skill bundles through the CLI.** Run `npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY` (or `/skills/business`) to install or update Bearer-authenticated skill packs instead of copying prompts manually.
 - **Check the registry changelog before modifying copied UI.** Fetch `/registry/changelog/index.json` or `/registry/changelog/components.json` before syncing upstream UI changes so local app edits stay intact.
 - **Prefer official codecs over custom converters.** Use `platejs/markdown`, `platejs/html`, `platejs/docx/export`, `platejs/docx/import`, `platejs/docx/paste`, and `platejs/static` instead of hand-rolling AST traversals.
 

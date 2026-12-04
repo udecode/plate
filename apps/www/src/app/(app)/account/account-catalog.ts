@@ -865,32 +865,32 @@ export function getProSliceInstallCommand(slug: string): string {
 }
 
 export function getProSliceSyncCommand(slug: string): string {
-  return `npx @platejs/cli sync @plate-pro/${slug}`;
+  return `npx @platejs/cli@beta sync @plate-pro/${slug}`;
 }
 
 export function getProSkillSyncCommand(
   apiUrl: string,
   skillName?: string
 ): string {
-  const base = `npx @platejs/cli skills sync --registry ${apiUrl}/skills/pro --token-env PLATE_API_KEY`;
+  const base = `npx @platejs/cli@beta skills sync --registry ${apiUrl}/skills/pro --token-env PLATE_API_KEY`;
 
   return skillName ? `${base} --skills ${skillName}` : base;
 }
 
 export function getBusinessModuleInstallCommand(slug: string): string {
-  return `npx @platejs/cli sync @plate-business/${slug}`;
+  return `npx @platejs/cli@beta sync @plate-business/${slug}`;
 }
 
 export function getBusinessAllModulesInstallCommand(): string {
-  return `npx @platejs/cli sync ${BUSINESS_MODULES.map((item) => `@plate-business/${item.name}`).join(' ')}`;
+  return `npx @platejs/cli@beta sync ${BUSINESS_MODULES.map((item) => `@plate-business/${item.name}`).join(' ')}`;
 }
 
 export function getBusinessSkillSyncCommand(apiUrl: string): string {
-  return `npx @platejs/cli skills sync --registry ${apiUrl}/skills/business --token-env PLATE_API_KEY`;
+  return `npx @platejs/cli@beta skills sync --registry ${apiUrl}/skills/business --token-env PLATE_API_KEY`;
 }
 
 export function getPlateVerifyCommand(): string {
-  return 'PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox';
+  return 'PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox';
 }
 
 export function getWhoamiCommand(apiUrl: string): string {

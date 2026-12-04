@@ -20,6 +20,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "href": "/registry/changelog/2026-12-04-fix-ui-sdk-and-es2017-types.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix ui-sdk component prop types and ES2017 BigInt compatibility across copied editor blocks",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "live-block",
+        "table",
+        "records",
+        "records-static",
+        "records-tableio",
+        "citation"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-fix-wave2-plugin-injection",
       "href": "/registry/changelog/2026-12-04-fix-wave2-plugin-injection.json",
       "status": "draft",
