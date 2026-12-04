@@ -20,3 +20,11 @@ Read `node_modules/platejs/dist/docs/plugin.md`, `plugin-methods.md`, and `plugi
 ## Schema and migrations
 
 If the app persists documents across schema versions, read `node_modules/platejs/dist/docs/schema.md` and use `platejs/migrations` (`defineDocumentMigrations`, `migrateDocument`) at the storage boundary rather than normalizing historical shapes inside editor normalizers.
+
+## Timelines and layout-stable anchors (`platejs/timeline`, `platejs/react`)
+
+Read `node_modules/platejs/dist/docs/timeline.md` before building animated editor overlays, guided tours, or node-pinned chrome.
+
+- **Headless keyframe timelines (`platejs/timeline`):** create scrubbable clocks with `createTimeline` (`fps` defaults to `60`, pass `editor` for automatic disposal), compute frame math and easing with `frameToTimeMs`, `timeMsToFrame`, `evaluateEasing`, and `evaluateTimelineTrack`, and store declarative keyframes in typed editor records with `defineTimelineKeyframeRecordSet` (defaults to `scope: 'session'`; pass `scope: 'document'` to persist or sync) plus `bindTimelineRecordTrack` (reads and subscribes through the supplied editor view without writing document history).
+- **React 60-fps timeline hooks (`platejs/react`):** own a clock safely across StrictMode remounts with `useTimeline`, update overlay DOM directly at 60 fps with zero React re-renders via `useTimelineFrame`, and subscribe to discrete playback or track state with `useTimelineSelector` and `useTimelineTrack`.
+- **Layout-stable node and toolbar anchors (`platejs/react`):** register toolbar buttons or chrome slots with `useRegisterAnchor` or `registerNamedAnchor` (inspect or subscribe via `getNamedAnchorElement`, `subscribeNamedAnchors`), track any `NodeAnchorTarget` (`node-key`, `node-id`, `node-path`, `anchor`, `element`, `named`) with `useAnchorGeometry` (reactive) or `useAnchorGeometryFrame` (imperative, zero re-renders), and use `createAnchorGeometryOwner`, `measureElementAnchorGeometry`, `resolveAnchorElement`, and `resolveAnchorPoint` outside hooks. Read `layoutRect` for CSSOM padding-box coordinates unaffected by CSS transforms, and `relativeRect` for scale-normalized coordinates across scroll and zoom.

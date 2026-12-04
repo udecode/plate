@@ -12,6 +12,8 @@ npx shadcn@latest add @plate/basic-nodes @plate/table
 
 2. When the shadcn MCP server (`npx shadcn@latest mcp`) is configured in the workspace, use its registry tools to search items, inspect source, and check dependencies before adding files.
 3. For component Markdown docs on the web, fetch `https://platejs.org/docs/components/<name>.md` (or `https://beta.platejs.org/docs/components/<name>.md` for beta).
+4. For copied toolbar callouts, overlays, or node-pinned UI chrome, register buttons with `useRegisterAnchor` and measure live targets with `useAnchorGeometry` or `useAnchorGeometryFrame` (`platejs/react`) instead of manual `getBoundingClientRect` listeners (see `references/plugins.md` and `node_modules/platejs/dist/docs/timeline.md`).
+5. For reactive BYOK AI Autofill columns and multi-source Linked Views (`table`, `board`, `feed`, `map`, 12-column `dashboard`, Conditional color, and monotonic Auto-IDs; live demo at `/blocks/ai-autofill-views-demo`), install `@plate/records-autofill-views` (or `@plate/records-autofill-views-static` for zero-JS SSR). Wrap the editor in `<DataSourcesProvider sources={sources} onSourcesChange={setSources}>`, include `...LinkedViewKit` in `useCreateEditor({ plugins })`, sync `editor.plugin(LinkedViewPlugin).store.set({ sources })`, and insert blocks with `createLinkedViewNode(spec)` (full export list in `references/sync-and-workspace.md`).
 
 ## Syncing copied files without losing local edits
 
