@@ -2956,6 +2956,193 @@ const noUnjustifiedPreventDefault = {
   },
 };
 
+const TEST_RUNNER_NAMES = new Set(['describe', 'it', 'test']);
+
+const isTestRunnerReceiver = (node) => {
+  if (!node) return false;
+  if (node.type === 'Identifier') return TEST_RUNNER_NAMES.has(node.name);
+  if (
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    node.object.type === 'Identifier' &&
+    node.object.name === 'test' &&
+    node.property.type === 'Identifier' &&
+    node.property.name === 'describe'
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const isUnconditionalSkipCall = (args) => {
+  if (args.length === 0) return true;
+  const [first, second] = args;
+  if (
+    first?.type === 'Literal' &&
+    (typeof first.value === 'string' || first.value === true)
+  ) {
+    return true;
+  }
+  if (first?.type === 'TemplateLiteral') return true;
+  if (
+    second?.type === 'FunctionExpression' ||
+    second?.type === 'ArrowFunctionExpression'
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const noOnlyOrUnconditionalSkip = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type !== 'MemberExpression' || callee.computed) return;
+        const prop = callee.property.name;
+        if (
+          (prop === 'only' || prop === 'skip') &&
+          isTestRunnerReceiver(callee.object)
+        ) {
+          if (prop === 'only') {
+            context.report({ messageId: 'only', node });
+          } else if (isUnconditionalSkipCall(node.arguments)) {
+            context.report({ messageId: 'unconditionalSkip', node });
+          }
+          return;
+        }
+        if (
+          prop === 'each' &&
+          callee.object.type === 'MemberExpression' &&
+          !callee.object.computed &&
+          (callee.object.property.name === 'only' ||
+            callee.object.property.name === 'skip') &&
+          isTestRunnerReceiver(callee.object.object)
+        ) {
+          context.report({
+            messageId:
+              callee.object.property.name === 'only'
+                ? 'only'
+                : 'unconditionalSkip',
+            node,
+          });
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow .only and unconditional .skip calls in test files; runtime capability skips must pass a dynamic condition.',
+    },
+    messages: {
+      only: 'Remove `.only` from test/describe before committing; focused test runs silently skip the rest of the suite.',
+      unconditionalSkip:
+        'Unconditional `.skip` silently disables coverage. Delete obsolete tests or guard runtime capability skips with a dynamic condition (for example `test.skip(browserName !== "chromium", reason)` or `test.skipIf(cond)`).',
+    },
+    type: 'problem',
+  },
+};
+
+const BUILDER_CALLEES = new Set([
+  'createEditor',
+  'createPlatePlugin',
+  'createPliteEditor',
+  'createSlatePlugin',
+  'createTSlatePlugin',
+  'definePlugin',
+]);
+
+const BUILDER_CHAIN_METHODS = new Set([
+  'configure',
+  'extend',
+  'extendApi',
+  'extendEditorApi',
+  'extendEditorTransforms',
+  'extendTransforms',
+  'overrideEditor',
+  'withComponent',
+]);
+
+const isPluginOrEditorBuilderCall = (expr) => {
+  let current = expr;
+  while (current?.type === 'CallExpression') {
+    const { callee } = current;
+    if (callee.type === 'Identifier' && BUILDER_CALLEES.has(callee.name)) {
+      return true;
+    }
+    if (
+      callee.type === 'MemberExpression' &&
+      !callee.computed &&
+      callee.property.type === 'Identifier' &&
+      BUILDER_CHAIN_METHODS.has(callee.property.name)
+    ) {
+      if (
+        callee.object.type === 'Identifier' &&
+        callee.object.name.endsWith('Plugin')
+      ) {
+        return true;
+      }
+      current = callee.object;
+      continue;
+    }
+    break;
+  }
+  return false;
+};
+
+const noBuilderSatisfies = {
+  create(context) {
+    return {
+      TSSatisfiesExpression(node) {
+        if (!isPluginOrEditorBuilderCall(node.expression)) return;
+        context.report({ messageId: 'builderSatisfies', node });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow `satisfies` on Plate/Plite plugin or editor builder calls; fix the owning generic or API type instead.',
+    },
+    messages: {
+      builderSatisfies:
+        'Do not attach `satisfies` to a Plate/Plite plugin or editor builder call. Fix the owning generic or API type instead of widening or checking the builder result externally.',
+    },
+    type: 'problem',
+  },
+};
+
+const noParametersTypeof = {
+  create(context) {
+    return {
+      TSTypeReference(node) {
+        if (
+          node.typeName?.type !== 'Identifier' ||
+          node.typeName.name !== 'Parameters'
+        ) {
+          return;
+        }
+        const params =
+          node.typeArguments?.params ?? node.typeParameters?.params;
+        if (params?.[0]?.type !== 'TSTypeQuery') return;
+        context.report({ messageId: 'parametersTypeof', node });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow local `Parameters<typeof fn>` plumbing in package source; import or define the owning parameter type directly.',
+    },
+    messages: {
+      parametersTypeof:
+        'Avoid local `Parameters<typeof fn>` plumbing in package source. Import or export the owning parameter type directly instead.',
+    },
+    type: 'problem',
+  },
+};
+
 export { noAsNever };
 
 export default {
@@ -2979,6 +3166,10 @@ export default {
       noBarePeerDelivery
     ),
     'no-branded-value': withBaseline('no-branded-value', noBrandedValue),
+    'no-builder-satisfies': withBaseline(
+      'no-builder-satisfies',
+      noBuilderSatisfies
+    ),
     'no-dom-window-timer': noDOMWindowTimer,
     'no-editor-pick': withBaseline('no-editor-pick', noEditorPick),
     'no-existence-only-test': withBaseline(
@@ -2994,6 +3185,14 @@ export default {
     'no-one-off-editor-type': withBaseline(
       'no-one-off-editor-type',
       noOneOffEditorType
+    ),
+    'no-only-or-unconditional-skip': withBaseline(
+      'no-only-or-unconditional-skip',
+      noOnlyOrUnconditionalSkip
+    ),
+    'no-parameters-typeof': withBaseline(
+      'no-parameters-typeof',
+      noParametersTypeof
     ),
     'no-plite-jsdoc': withBaseline('no-plite-jsdoc', noPliteJsdoc),
     'no-raised-test-timeout': withBaseline(

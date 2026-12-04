@@ -153,6 +153,7 @@
   },
   "plate/no-bare-peer-delivery": {},
   "plate/no-branded-value": {},
+  "plate/no-builder-satisfies": {},
   "plate/no-editor-pick": {
     "packages/platejs/src/ai/lib/aiDraftSession.ts": [
       "nodesApi: Pick<Editor['read']['nodes'], 'get'> = proposeView.read.nodes",
@@ -331,6 +332,150 @@
     ],
     "packages/plitejs/src/react/plugin/with-react.ts": ["export type Editor<"],
     "packages/test/src/device/lane.ts": ["export type DeviceEditor = Pick<"]
+  },
+  "plate/no-only-or-unconditional-skip": {},
+  "plate/no-parameters-typeof": {
+    "packages/cli/src/generate.ts": [
+      "...args: Parameters<typeof replaceArtifactsWithResult>"
+    ],
+    "packages/platejs/src/ai/lib/editorAgentPresence.internal.ts": [
+      "type JsonValueSnapshot = Parameters<typeof readDocumentRootChildren>[0];"
+    ],
+    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
+      "reader: Parameters<typeof boardShapesRootOf>[0],"
+    ],
+    "packages/platejs/src/features/ink/lib/BaseInkPlugin.ts": [
+      "const cleanupFor = (editor: Parameters<typeof getActiveEditorUpdateId>[0]) => {",
+      "editor: Parameters<typeof getActiveEditorUpdateId>[0]",
+      "editor: Parameters<typeof getActiveEditorUpdateId>[0],",
+      "editor: Parameters<typeof readAuthoredChangeBridge>[0],",
+      "editor: Parameters<typeof readEditorAuthor>[0]",
+      "editor: Parameters<typeof readEditorAuthor>[0],",
+      "schema: Parameters<typeof inkText>[0] &",
+      "value: () => Parameters<typeof getValueRecords>[0];"
+    ],
+    "packages/platejs/src/features/table/lib/BaseTablePlugin.ts": [
+      "state: Parameters<typeof readTableSelection>[0]"
+    ],
+    "packages/platejs/src/internal/plugin/blockInsertion.ts": [
+      "editor: Parameters<typeof getPlateModelPublication>[0];"
+    ],
+    "packages/platejs/src/internal/plugin/compilePlainTextMappings.ts": [
+      "input: Parameters<typeof serializeStructuralPlainText>[0],"
+    ],
+    "packages/platejs/src/internal/utils/trustedContentSlice.ts": [
+      "content: Parameters<typeof createDetachedContentSlice>[0],"
+    ],
+    "packages/platejs/src/lib/editor/withPlite.ts": [
+      "descriptor as Parameters<typeof rawSchema.create>[0],",
+      "return (node: Parameters<typeof rawSchema.isBlock>[0]) =>",
+      "sources: Parameters<typeof collectPlatePluginSourceCandidates>[0],"
+    ],
+    "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
+      "editor as Parameters<typeof resolveInstalledPlugin>[0],"
+    ],
+    "packages/platejs/src/lib/plugins/dom/DOMPlugin.ts": [
+      "getEditorRuntimeOwner(editor as Parameters<typeof getEditorRuntimeOwner>[0]);"
+    ],
+    "packages/platejs/src/math/lib/BaseEquationPlugin.ts": [
+      "| (NonNullable<Parameters<typeof inline>[0]> & { variant: '$' })",
+      "| (Parameters<typeof blockRule>[0] & { variant: '$$' })"
+    ],
+    "packages/platejs/src/react/components/Plate.tsx": [
+      "rawEditor as unknown as Parameters<typeof createEditorView>[0],"
+    ],
+    "packages/platejs/src/react/features/table/TablePlugin.tsx": [
+      "at?: Parameters<typeof readTableSelection>[1]['at']",
+      "at?: Parameters<typeof readTableSelection>[1]['at'];"
+    ],
+    "packages/platejs/src/react/utils/pipeRenderLeaf.internal.tsx": [
+      "const resolveDOMTextSync: Parameters<"
+    ],
+    "packages/platejs/src/react/utils/pipeRenderText.internal.tsx": [
+      "const resolveDOMTextSync: Parameters<"
+    ],
+    "packages/platejs/src/static/components/EditorStatic.tsx": [
+      "next: Parameters<typeof BaseElementStatic>[0]",
+      "prev: Parameters<typeof BaseElementStatic>[0],"
+    ],
+    "packages/plitejs/src/core/change/join.ts": [
+      "type TransformOptions = Parameters<typeof RootChange.transformInDocument>[3];"
+    ],
+    "packages/plitejs/src/core/change/root-change.ts": [
+      "options: Parameters<typeof RootChange.transformInDocument>[3]",
+      "options: Parameters<typeof RootChange.transformInDocument>[3],",
+      "options: Parameters<typeof RootChange.transformInDocument>[3],"
+    ],
+    "packages/plitejs/src/core/document-admission.ts": [
+      "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
+      "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
+    ],
+    "packages/plitejs/src/core/lens-transaction.ts": [
+      "(...args: Parameters<typeof baseTx.marks>) =>",
+      "field: Parameters<typeof viewTx.setField>[0],",
+      "value: Parameters<typeof viewTx.setField>[1]",
+      "wrapped.getField = (field: Parameters<typeof viewTx.getField>[0]) => {"
+    ],
+    "packages/plitejs/src/core/transaction-spec.ts": [
+      "options?: Parameters<typeof createTransactionSpecContext>[1]"
+    ],
+    "packages/plitejs/src/editor-runtime-view.ts": [
+      "((...args: Parameters<typeof base>) =>",
+      "((...args: Parameters<typeof base>) =>",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "((...args: Parameters<typeof base>) => {",
+      "insert: customPolicy((base) => (...args: Parameters<typeof base>) => {"
+    ],
+    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
+      "}: Parameters<typeof EditableDescendantNodeInner<TElement>>[0] & {"
+    ],
+    "packages/plitejs/src/react/components/editable-text.tsx": [
+      "} satisfies Parameters<typeof RenderEditableText>[0];",
+      "}: Parameters<typeof RenderEditableText>[0] & {",
+      "left: Parameters<typeof EditableTextInner>[0],",
+      "right: Parameters<typeof EditableTextInner>[0]"
+    ],
+    "packages/plitejs/src/react/editable/caret-engine.ts": [
+      "options?: Parameters<typeof selectionSyncRepair>[0]"
+    ],
+    "packages/plitejs/src/react/editable/composition-lease.ts": [
+      "input: Parameters<typeof settleCompositionLease>[0]"
+    ],
+    "packages/plitejs/src/react/editable/composition-state.ts": [
+      "const insertCompositionText: Parameters<"
+    ],
+    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
+      "action: Parameters<typeof selectDOMInputDefaultActionPhase>[0]['action'],",
+      "input: Parameters<typeof selectDOMInputDefaultActionPhase>[0]"
+    ],
+    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
+      "type PliteFocusableEditor = Parameters<typeof focusPliteEditable>[0];"
+    ],
+    "packages/plitejs/src/react/editable/runtime-repair-engine.ts": [
+      "scrollSelectionIntoView: Parameters<"
+    ],
+    "packages/plitejs/src/react/editable/selection-export.ts": [
+      "state: Parameters<typeof endEditableSelectionUpdate>[0];"
+    ],
+    "packages/plitejs/src/sync/client/client.ts": [
+      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
+      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
+      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
+      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]"
+    ],
+    "packages/plitejs/src/sync/server/v4-take-back.ts": [
+      "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
+      "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
+    ],
+    "packages/plitejs/src/testing/jsx.ts": [
+      "type HyperscriptTag = Parameters<typeof plateHyperscript>[0];"
+    ]
   },
   "plate/no-plite-jsdoc": {},
   "plate/no-raised-test-timeout": {},

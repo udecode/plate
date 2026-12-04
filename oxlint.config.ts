@@ -661,6 +661,7 @@ const config = defineConfig({
       ],
       rules: {
         'plate/no-existence-only-test': 'error',
+        'plate/no-only-or-unconditional-skip': 'error',
         'plate/no-snapshot': 'error',
       },
     },
@@ -689,8 +690,10 @@ const config = defineConfig({
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
         'plate/no-as-never': 'error',
+        'plate/no-builder-satisfies': 'error',
         'plate/no-editor-pick': 'error',
         'plate/no-one-off-editor-type': 'error',
+        'plate/no-parameters-typeof': 'error',
         'plate/no-second-name': 'error',
         'plate/no-ts-suppression': 'error',
       },
