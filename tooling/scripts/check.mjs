@@ -2286,7 +2286,8 @@ export const steps = [
     affected: touches(
       'private-apps/paper/',
       'api/pro/registry/floating-discussion/',
-      'api/pro/registry/change-requests/'
+      'api/pro/registry/change-requests/',
+      'business/src/registry/security-kernel/'
     ),
     key: [],
     filesOnly: true,
@@ -2304,7 +2305,11 @@ export const steps = [
     affected: touches(
       'private-apps/agent/',
       'api/pro/registry/agent-starter/',
-      'api/pro/registry/collab-do/'
+      'api/pro/registry/collab-do/',
+      'api/pro/registry/live-blocks/',
+      'api/pro/registry/mcp-apps/',
+      'api/pro/registry/agent-workspace/',
+      'business/src/registry/security-kernel/'
     ),
     key: [],
     filesOnly: true,
