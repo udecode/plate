@@ -132,6 +132,16 @@
       "2026-12-04-synced-transclusion-unlinked-mentions",
       "2026-12-02-polish-synced-block-demo"
     ],
+    "voice-suggestions": [
+      "2026-12-04-wave4-voice-branch-and-gitsync-spans",
+      "2026-12-02-voice-suggestions-demo"
+    ],
+    "voice-suggestions-demo": [
+      "2026-12-04-wave4-voice-branch-and-gitsync-spans",
+      "2026-12-02-voice-suggestions-demo"
+    ],
+    "gitsync": ["2026-12-04-wave4-voice-branch-and-gitsync-spans"],
+    "gitsync-demo": ["2026-12-04-wave4-voice-branch-and-gitsync-spans"],
     "workspace-query-bar": ["2026-12-04-workspace-query-bar"],
     "workspace-query-demo": ["2026-12-04-workspace-query-bar"],
     "agent-canvas": [
@@ -1490,8 +1500,6 @@
       "2026-12-02-ui-toolbar-escape-and-parity",
       "2026-11-29-editor-can-menus-and-shortcut-labels"
     ],
-    "voice-suggestions": ["2026-12-02-voice-suggestions-demo"],
-    "voice-suggestions-demo": ["2026-12-02-voice-suggestions-demo"],
     "approvals": ["2026-12-02-wave-2a-product-demos"],
     "writing-replay": ["2026-12-02-writing-replay-demo"],
     "writing-replay-demo": ["2026-12-02-writing-replay-demo"],

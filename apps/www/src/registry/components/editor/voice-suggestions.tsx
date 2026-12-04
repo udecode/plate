@@ -4,22 +4,28 @@ import { cn } from 'cn';
 import {
   AudioLinesIcon,
   CheckIcon,
+  ChevronDownIcon,
+  FileTextIcon,
   FrameIcon,
+  GitBranchIcon,
   KeyboardIcon,
   PauseIcon,
   PlayIcon,
-  SparklesIcon,
   SquareIcon,
   TypeIcon,
   XIcon,
 } from 'lucide-react';
+import type { EditorDocumentValue } from 'platejs';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
 import { BaseBoardPlugin } from 'platejs/board';
 import {
+  type Editor,
+  EditorRoot,
   useEditor,
   useEditorScrollElement,
   useEditorSelector,
 } from 'platejs/react';
+import type { DocId, Workspace, WorkspaceBranch } from 'platejs/workspace';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -33,13 +39,19 @@ import {
   formatVoiceDuration,
   generateSpeechWaveform,
   hasPendingVoiceChanges,
+  mergeVoiceBranch,
+  planCrossDocVoiceEdits,
   readVoiceTargets,
   resampleWaveform,
+  stageVoiceBranch,
+  type VoiceBranchDoc,
+  type VoiceCrossDocTake,
   type VoiceDemoTake,
   type VoiceLinkedSuggestion,
   type VoiceNoteRecord,
   type VoiceSuggestionStatus,
   type VoiceTarget,
+  type VoiceVaultFile,
 } from '@/registry/components/editor/voice-suggestions-engine';
 
 type SpeechRecognitionEventLike = Readonly<{
@@ -73,6 +85,8 @@ type SpeechRecognitionConstructorLike = new () => SpeechRecognitionLike;
 type RecorderPhase =
   | Readonly<{ kind: 'idle' }>
   | Readonly<{
+      /** Set while a take addresses several vault docs; `hold` waits for Space release. */
+      crossDoc?: 'hold' | 'tap';
       elapsedMs: number;
       kind: 'recording';
       levels: readonly number[];
@@ -93,8 +107,21 @@ type MeasuredPin = Readonly<{
   top: number;
 }>;
 
+/** Cross-doc voice take wiring supplied by a multi-document host. */
+type VoiceCrossDocOptions = Readonly<{
+  onStage: (transcript: string) => boolean;
+  scope: string;
+  take: VoiceCrossDocTake;
+}>;
+
 const LIVE_BAR_COUNT = 22;
 const EMPTY_DEMO_TAKES: readonly VoiceDemoTake[] = [];
+
+const isTypingTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    target.closest('input, textarea, select, [contenteditable="true"]') !==
+      null);
 
 function VoiceMicIcon({ className }: { className?: string }) {
   return (
@@ -180,11 +207,21 @@ const createSpeechRecognitionSession = (
  * playback word-by-word with inline Accept/Reject controls.
  */
 export function VoiceSuggestionsWorkspace({
+  active = true,
+  branchOpen = false,
   children,
+  crossDoc,
   demoTakes = EMPTY_DEMO_TAKES,
+  railHeader,
 }: {
+  /** Whether this workspace is the visible one and owns the Hold Space shortcut. */
+  active?: boolean;
+  /** Locks single-doc takes while a cross-doc voice branch waits for review. */
+  branchOpen?: boolean;
   children: React.ReactNode;
+  crossDoc?: VoiceCrossDocOptions;
   demoTakes?: readonly VoiceDemoTake[];
+  railHeader?: React.ReactNode;
 }) {
   const editor = useEditor();
   const scrollElement = useEditorScrollElement(editor);
@@ -652,6 +689,13 @@ export function VoiceSuggestionsWorkspace({
 
     setManualTranscript('');
     setManualComposerOpen(false);
+
+    if (crossDoc?.onStage(finalTranscript)) {
+      setPhase({ kind: 'idle' });
+      setStatusMessage('Staged a cross-doc voice branch');
+      return;
+    }
+
     await commitVoiceNote({
       audioBlob: recordedBlob,
       durationMs: elapsedMs,
@@ -662,6 +706,7 @@ export function VoiceSuggestionsWorkspace({
   }, [
     cleanupTimers,
     commitVoiceNote,
+    crossDoc,
     manualTranscript,
     phase,
     stopLiveHardware,
@@ -675,36 +720,42 @@ export function VoiceSuggestionsWorkspace({
   }, [cleanupTimers, stopLiveHardware]);
 
   /**
-   * Run a realistic spoken take through the exact same live waveform,
-   * word-by-word transcript streaming, and Plate suggestion lowering flow.
+   * Stream a pre-authored take through the same live waveform and word-by-word
+   * transcript as a real recording. `onDone` runs when the take finishes on
+   * its own; without it the take keeps listening until the caller stops it.
    */
-  const runDemoTake = React.useCallback(
-    (take: VoiceDemoTake) => {
-      if (phase.kind !== 'idle') return;
-
-      const resolvedTarget =
-        targets.find(
-          (item) => targetKeyOf(item) === targetKeyOf(take.target)
-        ) ?? take.target;
-      const waveform = generateSpeechWaveform(take.transcript);
-      const words = buildWordTimings(take.transcript, take.durationMs);
+  const streamTake = React.useCallback(
+    ({
+      crossDocMode,
+      durationMs,
+      onDone,
+      target,
+      transcript,
+    }: Readonly<{
+      crossDocMode?: 'hold' | 'tap';
+      durationMs: number;
+      onDone?: (waveform: readonly number[]) => void;
+      target: VoiceTarget;
+      transcript: string;
+    }>) => {
+      const waveform = generateSpeechWaveform(transcript);
+      const words = buildWordTimings(transcript, durationMs);
       const streamStepMs = Math.max(
         95,
         Math.min(165, Math.round(1350 / Math.max(1, words.length)))
       );
 
-      setSelectedTargetKey(targetKeyOf(resolvedTarget));
       setStatusMessage(null);
       setManualComposerOpen(false);
       recordingStartRef.current = performance.now();
-
       setPhase({
+        crossDoc: crossDocMode,
         elapsedMs: 0,
         kind: 'recording',
         levels: Array.from({ length: LIVE_BAR_COUNT }, () => 0.16),
         mode: 'simulated',
         notice: null,
-        target: resolvedTarget,
+        target,
         transcript: '',
       });
 
@@ -745,24 +796,134 @@ export function VoiceSuggestionsWorkspace({
         simTimersRef.current.push(timeoutId);
       });
 
+      if (!onDone) return;
+
       const finishId = window.setTimeout(
         () => {
           cleanupTimers();
-          void commitVoiceNote({
-            audioBlob: null,
-            durationMs: take.durationMs,
-            target: resolvedTarget,
-            transcript: take.transcript,
-            waveform,
-          });
+          onDone(waveform);
         },
         (words.length + 2) * streamStepMs
       );
 
       simTimersRef.current.push(finishId);
     },
-    [cleanupTimers, commitVoiceNote, phase.kind, targets]
+    [cleanupTimers]
   );
+
+  const runDemoTake = React.useCallback(
+    (take: VoiceDemoTake) => {
+      if (phase.kind !== 'idle' || branchOpen) return;
+
+      const resolvedTarget =
+        targets.find(
+          (item) => targetKeyOf(item) === targetKeyOf(take.target)
+        ) ?? take.target;
+
+      setSelectedTargetKey(targetKeyOf(resolvedTarget));
+      streamTake({
+        durationMs: take.durationMs,
+        onDone: (waveform) =>
+          void commitVoiceNote({
+            audioBlob: null,
+            durationMs: take.durationMs,
+            target: resolvedTarget,
+            transcript: take.transcript,
+            waveform,
+          }),
+        target: resolvedTarget,
+        transcript: take.transcript,
+      });
+    },
+    [branchOpen, commitVoiceNote, phase.kind, streamTake, targets]
+  );
+
+  const holdingSpaceRef = React.useRef(false);
+
+  const finishCrossDocTake = React.useCallback(
+    (transcript: string) => {
+      cleanupTimers();
+      holdingSpaceRef.current = false;
+      setPhase({ kind: 'idle' });
+
+      if (!crossDoc) return;
+
+      setStatusMessage(
+        crossDoc.onStage(transcript)
+          ? 'Staged a cross-doc voice branch'
+          : 'No cross-doc edits matched that take'
+      );
+    },
+    [cleanupTimers, crossDoc]
+  );
+
+  const runCrossDocTake = React.useCallback(
+    (mode: 'hold' | 'tap'): boolean => {
+      if (!crossDoc || !activeTarget || phase.kind !== 'idle' || branchOpen) {
+        return false;
+      }
+
+      const { take } = crossDoc;
+
+      streamTake({
+        crossDocMode: mode,
+        durationMs: take.durationMs,
+        onDone:
+          mode === 'tap'
+            ? () => finishCrossDocTake(take.transcript)
+            : undefined,
+        target: activeTarget,
+        transcript: take.transcript,
+      });
+
+      return true;
+    },
+    [
+      activeTarget,
+      branchOpen,
+      crossDoc,
+      finishCrossDocTake,
+      phase.kind,
+      streamTake,
+    ]
+  );
+
+  const onSpaceDown = React.useEffectEvent((event: KeyboardEvent) => {
+    if (event.code !== 'Space' || isTypingTarget(event.target)) return;
+    if (holdingSpaceRef.current) {
+      event.preventDefault();
+      return;
+    }
+    if (event.repeat || !runCrossDocTake('hold')) return;
+
+    holdingSpaceRef.current = true;
+    event.preventDefault();
+  });
+
+  const onSpaceUp = React.useEffectEvent((event: KeyboardEvent) => {
+    if (event.code !== 'Space' || !holdingSpaceRef.current || !crossDoc) {
+      return;
+    }
+
+    event.preventDefault();
+    finishCrossDocTake(crossDoc.take.transcript);
+  });
+
+  const holdSpaceEnabled = active && crossDoc !== undefined;
+
+  // Hold Space anywhere outside a text surface to speak the cross-doc take;
+  // releasing Space stages it in a workspace branch.
+  React.useEffect(() => {
+    if (!holdSpaceEnabled) return undefined;
+
+    window.addEventListener('keydown', onSpaceDown);
+    window.addEventListener('keyup', onSpaceUp);
+
+    return () => {
+      window.removeEventListener('keydown', onSpaceDown);
+      window.removeEventListener('keyup', onSpaceUp);
+    };
+  }, [holdSpaceEnabled]);
 
   const handleManualSubmit = React.useCallback(
     async (event: React.FormEvent) => {
@@ -776,6 +937,13 @@ export function VoiceSuggestionsWorkspace({
       if (phase.kind === 'recording') {
         liveTranscriptRef.current = text;
         await stopLiveRecording();
+        return;
+      }
+
+      if (crossDoc && !branchOpen && crossDoc.onStage(text)) {
+        setManualTranscript('');
+        setManualComposerOpen(false);
+        setStatusMessage('Staged a cross-doc voice branch');
         return;
       }
 
@@ -793,7 +961,15 @@ export function VoiceSuggestionsWorkspace({
         waveform,
       });
     },
-    [activeTarget, commitVoiceNote, manualTranscript, phase, stopLiveRecording]
+    [
+      activeTarget,
+      branchOpen,
+      commitVoiceNote,
+      crossDoc,
+      manualTranscript,
+      phase,
+      stopLiveRecording,
+    ]
   );
 
   const handleDecide = React.useCallback(
@@ -836,6 +1012,13 @@ export function VoiceSuggestionsWorkspace({
     [authoredGroups.length, editor, resolvedStatusOverrides]
   );
 
+  const selectableTargets = targets.filter(
+    (target) => target.label !== 'Title'
+  );
+  const takes = demoTakes.filter((take) =>
+    targets.some((target) => sameTarget(target, take.target))
+  );
+
   const notesByTarget = React.useMemo(() => {
     const grouped = new Map<string, VoiceNoteRecord[]>();
 
@@ -856,157 +1039,199 @@ export function VoiceSuggestionsWorkspace({
       data-slot="voice-suggestions-workspace"
     >
       <div
-        className="flex flex-col gap-2 border-b bg-muted/30 px-3 py-2 text-xs sm:px-4"
+        className="flex flex-col gap-1.5 border-b bg-muted/30 px-2 py-1.5 text-xs sm:px-3"
         data-slot="voice-recorder-dock"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          {phase.kind === 'recording' ? (
-            <div
-              className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-lg border border-red-500/35 bg-red-500/[0.06] px-2.5 py-1.5"
-              data-slot="voice-live-bar"
-            >
-              <span className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
-                <span className="size-2 animate-pulse rounded-full bg-red-500" />
-                <span>{formatVoiceDuration(phase.elapsedMs)}</span>
-              </span>
+        {phase.kind === 'recording' ? (
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-2 rounded-full border border-red-500/35 bg-red-500/5 px-2.5 py-1"
+            data-slot="voice-live-bar"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-red-600 tabular-nums dark:text-red-400">
+              <span className="size-2 animate-pulse rounded-full bg-red-500" />
+              <span>{formatVoiceDuration(phase.elapsedMs)}</span>
+            </span>
 
-              <span className="inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium text-foreground shadow-xs">
-                {phase.target.kind === 'board-frame' ? (
-                  <FrameIcon className="size-3 text-amber-600" />
-                ) : (
-                  <TypeIcon className="size-3 text-muted-foreground" />
-                )}
-                {phase.target.label}
-              </span>
-
-              <div
-                aria-hidden
-                className="flex h-5 items-center gap-[2px]"
-                data-slot="voice-live-waveform"
-              >
-                {phase.levels.map((level, index) => (
-                  <span
-                    className="w-[2.5px] rounded-full bg-red-500/80 transition-[height] duration-75"
-                    key={index}
-                    style={{ height: `${Math.round(4 + level * 14)}px` }}
-                  />
-                ))}
-              </div>
-
-              <span
-                aria-live="polite"
-                className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
-                data-slot="voice-live-transcript"
-              >
-                {phase.transcript ? (
-                  `“${phase.transcript}”`
-                ) : (
-                  <span className="text-muted-foreground">
-                    Listening… try “cut completely manual”
-                  </span>
-                )}
-              </span>
-
-              <div className="ms-auto flex items-center gap-1">
-                {phase.mode === 'live' && (
-                  <Button
-                    className="h-6 gap-1 rounded-full px-2.5 text-xs"
-                    data-slot="voice-stop-button"
-                    onClick={() => void stopLiveRecording()}
-                    size="xs"
-                    type="button"
-                    variant="destructive"
-                  >
-                    <SquareIcon className="size-2.5 fill-current" />
-                    Stop & Suggest
-                  </Button>
-                )}
-                <Button
-                  aria-label="Cancel voice recording"
-                  className="size-6 rounded-full"
-                  onClick={cancelRecording}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <Button
-                className="h-7 gap-1.5 rounded-full bg-red-600 px-3 text-xs font-medium text-white shadow-xs hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600"
-                data-slot="voice-record-button"
-                disabled={!activeTarget || phase.kind === 'processing'}
-                onClick={() => void startLiveRecording()}
-                size="xs"
-                type="button"
-              >
-                <VoiceMicIcon className="size-3.5" />
-                <span>
-                  {phase.kind === 'processing'
-                    ? 'Applying…'
-                    : 'Record voice note'}
-                </span>
-              </Button>
-
-              {targets.length > 0 && (
-                <div
-                  className="flex flex-wrap items-center gap-1"
-                  data-slot="voice-target-pills"
-                >
-                  <span className="text-xs text-muted-foreground">Pin to:</span>
-                  {targets
-                    .filter((target) => target.label !== 'Title')
-                    .map((target) => {
-                      const active = sameTarget(target, activeTarget);
-                      const count =
-                        notesByTarget.get(targetKeyOf(target))?.length ?? 0;
-
-                      return (
-                        <button
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition-colors',
-                            active
-                              ? 'border-foreground/25 bg-foreground text-background'
-                              : 'border-border/70 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
-                          )}
-                          data-active={active ? 'true' : undefined}
-                          data-voice-target={targetKeyOf(target)}
-                          key={targetKeyOf(target)}
-                          onClick={() =>
-                            setSelectedTargetKey(targetKeyOf(target))
-                          }
-                          type="button"
-                        >
-                          {target.kind === 'board-frame' ? (
-                            <FrameIcon className="size-3" />
-                          ) : (
-                            <TypeIcon className="size-3" />
-                          )}
-                          <span>{target.label}</span>
-                          {count > 0 && (
-                            <span
-                              className={cn(
-                                'rounded-full px-1 text-xs',
-                                active
-                                  ? 'bg-background/20 text-background'
-                                  : 'bg-red-500/12 text-red-600 dark:text-red-400'
-                              )}
-                            >
-                              {count}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium text-foreground shadow-xs">
+              {phase.crossDoc ? (
+                <GitBranchIcon className="size-3 text-amber-600 dark:text-amber-400" />
+              ) : phase.target.kind === 'board-frame' ? (
+                <FrameIcon className="size-3 text-amber-600" />
+              ) : (
+                <TypeIcon className="size-3 text-muted-foreground" />
               )}
+              {phase.crossDoc && crossDoc ? crossDoc.scope : phase.target.label}
+            </span>
 
+            <div
+              aria-hidden
+              className="flex h-5 items-center gap-0.5"
+              data-slot="voice-live-waveform"
+            >
+              {phase.levels.map((level, index) => (
+                <span
+                  className="w-0.5 rounded-full bg-red-500/80 transition-[height] duration-75"
+                  key={index}
+                  style={{ height: `${Math.round(4 + level * 14)}px` }}
+                />
+              ))}
+            </div>
+
+            <span
+              aria-live="polite"
+              className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+              data-slot="voice-live-transcript"
+            >
+              {phase.transcript ? (
+                `"${phase.transcript}"`
+              ) : (
+                <span className="text-muted-foreground">
+                  Listening... try "cut completely manual"
+                </span>
+              )}
+            </span>
+
+            <div className="ms-auto flex items-center gap-1">
+              {phase.crossDoc === 'hold' && (
+                <span className="hidden text-xs text-muted-foreground sm:inline">
+                  Release Space to stage
+                </span>
+              )}
+              {phase.mode === 'live' && (
+                <Button
+                  className="h-6 gap-1 rounded-full px-2.5 text-xs"
+                  data-slot="voice-stop-button"
+                  onClick={() => void stopLiveRecording()}
+                  size="xs"
+                  type="button"
+                  variant="destructive"
+                >
+                  <SquareIcon className="size-2.5 fill-current" />
+                  Stop & Suggest
+                </Button>
+              )}
+              <Button
+                aria-label="Cancel voice recording"
+                className="size-6 rounded-full"
+                onClick={() => {
+                  holdingSpaceRef.current = false;
+                  cancelRecording();
+                }}
+                size="icon"
+                type="button"
+                variant="ghost"
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            data-slot="voice-action-strip"
+          >
+            <Button
+              className="h-8 gap-1.5 rounded-full bg-red-600 ps-2.5 pe-2 text-xs font-medium text-white shadow-xs hover:bg-red-700 sm:h-7 dark:bg-red-500 dark:hover:bg-red-600"
+              data-slot="voice-record-button"
+              disabled={
+                !activeTarget || phase.kind === 'processing' || branchOpen
+              }
+              onClick={() => void startLiveRecording()}
+              size="xs"
+              type="button"
+            >
+              <VoiceMicIcon className="size-3.5" />
+              <span>
+                {phase.kind === 'processing' ? 'Applying...' : 'Record'}
+              </span>
+              {crossDoc && (
+                <kbd className="hidden rounded-full bg-white/20 px-1.5 font-sans text-xs font-medium sm:inline">
+                  Hold Space
+                </kbd>
+              )}
+            </Button>
+
+            {selectableTargets.length > 0 && (
+              <span className="relative hidden items-center sm:inline-flex">
+                <select
+                  aria-label="Voice note target"
+                  className="h-8 max-w-36 appearance-none truncate rounded-full border border-border bg-background ps-2.5 pe-6 text-xs font-medium text-foreground disabled:opacity-50 sm:h-7"
+                  data-slot="voice-target-select"
+                  disabled={branchOpen || phase.kind !== 'idle'}
+                  onChange={(event) => setSelectedTargetKey(event.target.value)}
+                  value={activeTarget ? targetKeyOf(activeTarget) : ''}
+                >
+                  {selectableTargets.map((target) => (
+                    <option
+                      key={targetKeyOf(target)}
+                      value={targetKeyOf(target)}
+                    >
+                      {target.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDownIcon className="pointer-events-none absolute end-2 size-3 text-muted-foreground" />
+              </span>
+            )}
+
+            <span
+              aria-hidden
+              className="mx-0.5 hidden h-4 w-px bg-border sm:block"
+            />
+
+            {branchOpen ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                data-slot="voice-branch-hint"
+              >
+                <GitBranchIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
+                Review both files, then merge or discard the branch.
+              </span>
+            ) : (
+              <>
+                {crossDoc && (
+                  <button
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-amber-500/45 bg-amber-500/10 px-3 text-xs font-semibold text-amber-900 shadow-2xs transition-colors hover:bg-amber-500/20 disabled:opacity-50 sm:h-7 dark:text-amber-200"
+                    data-voice-take={crossDoc.take.id}
+                    disabled={phase.kind !== 'idle'}
+                    onClick={() => runCrossDocTake('tap')}
+                    title={crossDoc.take.transcript}
+                    type="button"
+                  >
+                    <GitBranchIcon className="size-3.5" />
+                    {crossDoc.take.label}
+                  </button>
+                )}
+                {takes.map((take) => (
+                  <button
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-red-500/40 hover:bg-red-500/5 disabled:opacity-50 sm:h-7"
+                    data-voice-take={take.id}
+                    disabled={phase.kind !== 'idle'}
+                    key={take.id}
+                    onClick={() => runDemoTake(take)}
+                    title={take.transcript}
+                    type="button"
+                  >
+                    <AudioLinesIcon className="size-3.5 text-red-500" />
+                    {take.label}
+                  </button>
+                ))}
+              </>
+            )}
+
+            <div className="ms-auto flex items-center gap-1">
+              {statusMessage && (
+                <span
+                  aria-live="polite"
+                  className="hidden max-w-64 truncate rounded-full bg-foreground/5 px-2.5 py-0.5 text-xs font-medium text-foreground lg:inline"
+                  data-slot="voice-status"
+                >
+                  {statusMessage}
+                </span>
+              )}
               <Button
                 aria-label="Type spoken command"
-                className="ms-auto h-7 gap-1 px-2 text-xs text-muted-foreground"
+                className="h-8 gap-1 px-2 text-xs text-muted-foreground sm:h-7"
                 data-slot="voice-type-toggle"
                 onClick={() => setManualComposerOpen((current) => !current)}
                 size="xs"
@@ -1014,43 +1239,9 @@ export function VoiceSuggestionsWorkspace({
                 variant="ghost"
               >
                 <KeyboardIcon className="size-3.5" />
-                <span className="hidden sm:inline">Type command</span>
+                <span className="hidden xl:inline">Type</span>
               </Button>
-            </>
-          )}
-        </div>
-
-        {demoTakes.length > 0 && phase.kind === 'idle' && (
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            data-slot="voice-demo-takes"
-          >
-            <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
-              <SparklesIcon className="size-3 text-amber-500" />
-              Try voice takes:
-            </span>
-            {demoTakes.map((take) => (
-              <button
-                className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-base font-medium text-foreground shadow-2xs transition-colors hover:border-red-500/40 hover:bg-red-500/[0.05] sm:text-xs"
-                data-voice-take={take.id}
-                key={take.id}
-                onClick={() => runDemoTake(take)}
-                type="button"
-              >
-                <AudioLinesIcon className="size-3.5 text-red-500" />
-                <span>{take.label}</span>
-              </button>
-            ))}
-
-            {statusMessage && (
-              <span
-                aria-live="polite"
-                className="ms-auto hidden items-center rounded-full bg-foreground/8 px-2.5 py-0.5 text-xs font-medium text-foreground sm:inline-flex"
-                data-slot="voice-status"
-              >
-                {statusMessage}
-              </span>
-            )}
+            </div>
           </div>
         )}
 
@@ -1060,23 +1251,25 @@ export function VoiceSuggestionsWorkspace({
 
         {manualComposerOpen && (
           <form
-            className="flex items-center gap-1.5 pt-0.5"
+            className="flex items-center gap-1.5"
             data-slot="voice-manual-form"
             onSubmit={(event) => void handleManualSubmit(event)}
           >
             <Input
               aria-label="Spoken voice command"
-              className="h-7 flex-1 bg-background text-xs"
+              className="h-8 flex-1 bg-background text-base sm:h-7 sm:text-xs"
               onChange={(event) => setManualTranscript(event.target.value)}
               placeholder={
-                activeTarget?.kind === 'board-frame'
-                  ? 'e.g. Add a note saying Record 30s iPhone clip'
-                  : 'e.g. Cut completely manual and change next month to this Friday'
+                crossDoc
+                  ? `e.g. ${crossDoc.take.transcript}`
+                  : activeTarget?.kind === 'board-frame'
+                    ? 'e.g. Add a note saying Record 30s iPhone clip'
+                    : 'e.g. Cut completely manual and change next month to this Friday'
               }
               value={manualTranscript}
             />
             <Button
-              className="h-7 px-2.5 text-xs"
+              className="h-8 px-2.5 text-xs sm:h-7"
               disabled={!manualTranscript.trim()}
               size="xs"
               type="submit"
@@ -1162,7 +1355,7 @@ export function VoiceSuggestionsWorkspace({
 
         <aside
           aria-label="Voice notes and synced transcripts"
-          className="flex max-h-[36%] shrink-0 flex-col border-t bg-muted/20 lg:max-h-none lg:w-[336px] lg:border-s lg:border-t-0"
+          className="flex max-h-[38%] shrink-0 flex-col border-t bg-muted/20 lg:max-h-none lg:w-80 lg:border-s lg:border-t-0"
           data-slot="voice-notes-rail"
         >
           <div className="flex items-center justify-between border-b px-3 py-2">
@@ -1182,7 +1375,8 @@ export function VoiceSuggestionsWorkspace({
             className="flex-1 space-y-2.5 overflow-y-auto p-2.5 sm:p-3"
             ref={notesListRef}
           >
-            {notes.length === 0 ? (
+            {railHeader}
+            {notes.length === 0 && railHeader ? null : notes.length === 0 ? (
               <div
                 className="rounded-xl border border-dashed border-border/80 bg-background/60 p-3 text-xs text-muted-foreground"
                 data-slot="voice-notes-empty"
@@ -1192,11 +1386,9 @@ export function VoiceSuggestionsWorkspace({
                 </p>
                 <p className="mt-1 leading-relaxed">
                   Tap{' '}
-                  <span className="font-medium text-foreground">
-                    Record voice note
-                  </span>{' '}
-                  or trigger a sample take above to watch spoken instructions
-                  turn into anchored Plate tracked suggestions with karaoke
+                  <span className="font-medium text-foreground">Record</span>
+                  {crossDoc ? ', hold Space,' : ''} or try a take above to turn
+                  spoken instructions into tracked suggestions with karaoke
                   playback.
                 </p>
               </div>
@@ -1224,6 +1416,371 @@ export function VoiceSuggestionsWorkspace({
         </aside>
       </div>
     </div>
+  );
+}
+
+/** Vault editor with `AuthoredPlugin` installed, so views can open in propose mode. */
+type VoiceVaultEditor = Editor & Readonly<{ read: { authored: unknown } }>;
+
+type VoiceBranchSession = Readonly<{
+  branch: WorkspaceBranch<VoiceVaultEditor>;
+  docs: ReadonlyArray<VoiceBranchDoc & Readonly<{ review: VoiceVaultEditor }>>;
+  id: number;
+  transcript: string;
+}>;
+
+type VoiceMergeOutcome = Readonly<{
+  docIds: readonly DocId[];
+  message: string;
+  ok: boolean;
+}>;
+
+/**
+ * Multi-document voice vault: one live Plate editor per workspace file, plus a
+ * cross-doc take that stages tracked edits in every named file inside one
+ * `workspace.branch()` and lands them with a single atomic `branch.merge()`.
+ */
+export function VoiceVaultWorkspace({
+  children,
+  createEditor,
+  crossDocTake,
+  demoTakes,
+  files,
+  toolbar,
+  workspace,
+}: {
+  children: React.ReactNode;
+  /** Builds the read-only review editor that shows one staged branch doc. */
+  createEditor: (initialValue: EditorDocumentValue) => VoiceVaultEditor;
+  crossDocTake: VoiceCrossDocTake;
+  demoTakes: readonly VoiceDemoTake[];
+  files: readonly VoiceVaultFile[];
+  toolbar?: React.ReactNode;
+  workspace: Workspace<VoiceVaultEditor>;
+}) {
+  const [activeId, setActiveId] = React.useState(files[0]?.id ?? null);
+  const [session, setSession] = React.useState<VoiceBranchSession | null>(null);
+  const [outcome, setOutcome] = React.useState<VoiceMergeOutcome | null>(null);
+  const sessionSeqRef = React.useRef(0);
+
+  const stage = (transcript: string) => {
+    const plans = planCrossDocVoiceEdits(transcript, files);
+
+    if (plans.length < 2) return false;
+
+    session?.branch.destroy();
+
+    const branch = workspace.branch();
+    const docs = stageVoiceBranch(branch, plans).map((doc) => ({
+      ...doc,
+      review: createEditor(branch.doc(doc.docId).read.value()),
+    }));
+
+    if (docs.length < 2) {
+      branch.destroy();
+      setSession(null);
+      return false;
+    }
+
+    sessionSeqRef.current += 1;
+    setSession({ branch, docs, id: sessionSeqRef.current, transcript });
+    setOutcome(null);
+    return true;
+  };
+
+  const merge = () => {
+    if (!session) return;
+
+    const result = mergeVoiceBranch(
+      session.branch,
+      session.docs.map((doc) => doc.docId)
+    );
+
+    if (result.status !== 'merged') {
+      setOutcome({
+        docIds: [],
+        message:
+          result.status === 'blocked'
+            ? result.message
+            : 'Branch conflicts with live edits',
+        ok: false,
+      });
+      return;
+    }
+
+    session.branch.destroy();
+    setSession(null);
+    setOutcome({
+      docIds: result.modified,
+      message: `Merged ${result.modified.length} docs atomically`,
+      ok: true,
+    });
+  };
+
+  const discard = () => {
+    session?.branch.destroy();
+    setSession(null);
+    setOutcome(null);
+  };
+
+  const crossDoc: VoiceCrossDocOptions = {
+    onStage: stage,
+    scope: files.map((file) => file.name).join(' + '),
+    take: crossDocTake,
+  };
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col bg-background"
+      data-slot="voice-vault"
+    >
+      {files.map((file) => {
+        const live = workspace.doc(file.id).editor();
+
+        if (!live) return null;
+
+        const active = file.id === activeId;
+        const review = session?.docs.find(
+          (doc) => doc.docId === file.id
+        )?.review;
+
+        return (
+          <div
+            className={cn(
+              'min-h-0 flex-1 flex-col',
+              active ? 'flex' : 'hidden'
+            )}
+            data-slot="voice-vault-panel"
+            key={file.id}
+          >
+            <EditorRoot authored={{ intent: 'propose' }} editor={live}>
+              <div
+                className="flex min-w-0 flex-wrap items-center gap-x-1 border-b bg-background px-1.5 sm:flex-nowrap sm:px-2"
+                data-slot="voice-vault-bar"
+              >
+                <div
+                  aria-label="Vault files"
+                  className="flex min-w-0 items-center gap-0.5 py-1 max-sm:w-full"
+                  role="tablist"
+                >
+                  {files.map((tab) => {
+                    const staged = session?.docs.find(
+                      (doc) => doc.docId === tab.id
+                    );
+                    const merged =
+                      outcome?.ok === true && outcome.docIds.includes(tab.id);
+
+                    return (
+                      <button
+                        aria-selected={tab.id === activeId}
+                        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-selected:bg-muted aria-selected:text-foreground max-sm:min-w-0 max-sm:flex-1 sm:px-2.5"
+                        data-state={
+                          staged ? 'staged' : merged ? 'merged' : undefined
+                        }
+                        data-voice-file={tab.id}
+                        key={tab.id}
+                        onClick={() => setActiveId(tab.id)}
+                        role="tab"
+                        type="button"
+                      >
+                        <FileTextIcon className="size-3.5 shrink-0" />
+                        <span className="truncate">{tab.name}</span>
+                        {staged && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 text-xs font-semibold text-amber-700 tabular-nums dark:text-amber-300">
+                            <span className="size-1.5 rounded-full bg-amber-500" />
+                            {staged.labels.length}
+                          </span>
+                        )}
+                        {merged && (
+                          <span
+                            aria-label="Merged"
+                            className="size-1.5 rounded-full bg-emerald-500"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {outcome && (
+                  <span
+                    aria-live="polite"
+                    className={cn(
+                      'inline-flex min-w-0 items-center gap-1 truncate rounded-full px-2 py-0.5 text-xs font-medium max-sm:mb-1',
+                      outcome.ok
+                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-destructive/10 text-destructive'
+                    )}
+                    data-slot="voice-merge-outcome"
+                  >
+                    {outcome.ok ? (
+                      <GitBranchIcon className="size-3.5" />
+                    ) : (
+                      <XIcon className="size-3.5" />
+                    )}
+                    {outcome.message}
+                  </span>
+                )}
+
+                <div className="ms-auto flex shrink-0 items-center">
+                  {toolbar}
+                </div>
+              </div>
+
+              <VoiceSuggestionsWorkspace
+                active={active}
+                branchOpen={session !== null}
+                crossDoc={crossDoc}
+                demoTakes={demoTakes}
+                railHeader={
+                  session ? (
+                    <VoiceBranchCard
+                      activeId={activeId}
+                      files={files}
+                      onDiscard={discard}
+                      onMerge={merge}
+                      onOpen={setActiveId}
+                      session={session}
+                    />
+                  ) : outcome ? (
+                    <p
+                      className={cn(
+                        'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium',
+                        outcome.ok
+                          ? 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300'
+                          : 'border-destructive/30 bg-destructive/5 text-destructive'
+                      )}
+                      data-slot="voice-merge-receipt"
+                    >
+                      {outcome.ok ? (
+                        <CheckIcon className="size-3.5" />
+                      ) : (
+                        <XIcon className="size-3.5" />
+                      )}
+                      {outcome.message}
+                    </p>
+                  ) : null
+                }
+              >
+                {review && session ? (
+                  <EditorRoot
+                    authored={{ intent: 'propose' }}
+                    editor={review}
+                    key={`${session.id}:${file.id}`}
+                    readOnly
+                  >
+                    {children}
+                  </EditorRoot>
+                ) : (
+                  children
+                )}
+              </VoiceSuggestionsWorkspace>
+            </EditorRoot>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function VoiceBranchCard({
+  activeId,
+  files,
+  onDiscard,
+  onMerge,
+  onOpen,
+  session,
+}: {
+  activeId: DocId | null;
+  files: readonly VoiceVaultFile[];
+  onDiscard: () => void;
+  onMerge: () => void;
+  onOpen: (docId: DocId) => void;
+  session: VoiceBranchSession;
+}) {
+  const editCount = session.docs.reduce(
+    (total, doc) => total + doc.labels.length,
+    0
+  );
+
+  return (
+    <section
+      aria-label="Voice branch review"
+      className="rounded-xl border border-amber-500/35 bg-card p-3 text-xs shadow-xs"
+      data-slot="voice-branch-card"
+    >
+      <header className="flex items-center gap-1.5">
+        <GitBranchIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
+        <span className="font-semibold text-foreground">Voice branch</span>
+        <span className="ms-auto text-muted-foreground tabular-nums">
+          {session.docs.length} docs · {editCount}{' '}
+          {editCount === 1 ? 'edit' : 'edits'}
+        </span>
+      </header>
+
+      <p className="mt-1.5 leading-relaxed text-muted-foreground">
+        {`"${session.transcript}"`}
+      </p>
+
+      <ul className="mt-2.5 space-y-1.5">
+        {session.docs.map((doc) => {
+          const name =
+            files.find((file) => file.id === doc.docId)?.name ?? doc.docId;
+
+          return (
+            <li key={doc.docId}>
+              <button
+                aria-current={doc.docId === activeId ? 'page' : undefined}
+                className="flex w-full flex-col gap-1 rounded-lg border border-border bg-background px-2.5 py-2 text-start transition-colors hover:border-amber-500/50 aria-[current=page]:border-amber-500/60 aria-[current=page]:bg-amber-500/5"
+                data-voice-branch-doc={doc.docId}
+                onClick={() => onOpen(doc.docId)}
+                type="button"
+              >
+                <span className="flex items-center gap-1.5 font-medium text-foreground">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  {name}
+                  <span className="ms-auto text-muted-foreground tabular-nums">
+                    {doc.labels.length}{' '}
+                    {doc.labels.length === 1 ? 'edit' : 'edits'}
+                  </span>
+                </span>
+                {doc.labels.map((label) => (
+                  <span
+                    className="truncate ps-3 text-muted-foreground"
+                    key={label}
+                  >
+                    {label}
+                  </span>
+                ))}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="mt-3 flex items-center gap-1.5">
+        <Button
+          className="h-8 text-xs text-muted-foreground"
+          data-slot="voice-branch-discard"
+          onClick={onDiscard}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          Discard
+        </Button>
+        <Button
+          className="ms-auto h-8 gap-1.5 text-xs"
+          data-slot="voice-branch-merge"
+          onClick={onMerge}
+          size="sm"
+          type="button"
+        >
+          <GitBranchIcon className="size-3.5" />
+          Merge branch
+        </Button>
+      </div>
+    </section>
   );
 }
 

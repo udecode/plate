@@ -4256,6 +4256,12 @@
         "source": "apps/www/src/registry/components/editor/gitsync.tsx",
         "dataAttributes": [
           {
+            "name": "data-gitsync-action",
+            "values": [
+              "toggle-raw"
+            ]
+          },
+          {
             "name": "data-slot",
             "values": [
               "gitsync-check-diagnostics",
@@ -4274,7 +4280,7 @@
           }
         ],
         "extends": [
-          "Readonly<{ branch?: string; defaultBranch?: string; filePath?: string; initialSource: string; onSourceChange?: (nextSource: string) => void; onSubmitPr?: (payload: GitSyncSubmitPrPayload) => void; repoFiles?: Readonly<Record<string, string>>; repoName?: string; }>"
+          "Readonly<{ branch?: string; defaultBranch?: string; filePath?: string; initialSource: string; onSourceChange?: (nextSource: string) => void; onSubmitPr?: (payload: GitSyncSubmitPrPayload) => void; rawEditPreset?: GitSyncRawEditPreset; repoFiles?: Readonly<Record<string, string>>; repoName?: string; review?: GitSyncReviewComment; }>"
         ]
       }
     ],
@@ -7775,21 +7781,43 @@
         "name": "VoiceSuggestionsWorkspace",
         "props": [
           {
+            "name": "active",
+            "required": false,
+            "type": "boolean",
+            "default": "true",
+            "description": "Whether this workspace is the visible one and owns the Hold Space shortcut."
+          },
+          {
+            "name": "branchOpen",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "Locks single-doc takes while a cross-doc voice branch waits for review."
+          },
+          {
+            "name": "crossDoc",
+            "required": false,
+            "type": "VoiceCrossDocOptions"
+          },
+          {
             "name": "demoTakes",
             "required": false,
             "type": "readonly VoiceDemoTake[]",
             "default": "EMPTY_DEMO_TAKES"
+          },
+          {
+            "name": "railHeader",
+            "required": false,
+            "type": "React.ReactNode"
           }
         ],
         "source": "apps/www/src/registry/components/editor/voice-suggestions.tsx",
         "dataAttributes": [
           {
-            "name": "data-active"
-          },
-          {
             "name": "data-slot",
             "values": [
-              "voice-demo-takes",
+              "voice-action-strip",
+              "voice-branch-hint",
               "voice-live-bar",
               "voice-live-transcript",
               "voice-live-waveform",
@@ -7802,7 +7830,7 @@
               "voice-status",
               "voice-stop-button",
               "voice-suggestions-workspace",
-              "voice-target-pills",
+              "voice-target-select",
               "voice-type-toggle"
             ]
           },
@@ -7811,12 +7839,65 @@
           },
           {
             "name": "data-voice-take"
-          },
-          {
-            "name": "data-voice-target"
           }
         ],
         "description": "Interactive Voice-to-Suggestions workspace: pins voice recordings to any document block or embedded board frame, streams live transcripts, lowers spoken instructions into native Plate tracked suggestions, and syncs audio playback word-by-word with inline Accept/Reject controls."
+      },
+      {
+        "name": "VoiceVaultWorkspace",
+        "props": [
+          {
+            "name": "createEditor",
+            "required": true,
+            "type": "(initialValue: EditorDocumentValue) => VoiceVaultEditor",
+            "description": "Builds the read-only review editor that shows one staged branch doc."
+          },
+          {
+            "name": "crossDocTake",
+            "required": true,
+            "type": "VoiceCrossDocTake"
+          },
+          {
+            "name": "demoTakes",
+            "required": true,
+            "type": "readonly VoiceDemoTake[]"
+          },
+          {
+            "name": "files",
+            "required": true,
+            "type": "readonly VoiceVaultFile[]"
+          },
+          {
+            "name": "workspace",
+            "required": true,
+            "type": "Workspace<VoiceVaultEditor>"
+          },
+          {
+            "name": "toolbar",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/voice-suggestions.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "voice-merge-outcome",
+              "voice-merge-receipt",
+              "voice-vault",
+              "voice-vault-bar",
+              "voice-vault-panel"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-voice-file"
+          }
+        ],
+        "description": "Multi-document voice vault: one live Plate editor per workspace file, plus a cross-doc take that stages tracked edits in every named file inside one `workspace.branch()` and lands them with a single atomic `branch.merge()`."
       }
     ],
     "workspace-branch-inbox": [

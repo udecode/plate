@@ -1,22 +1,44 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   CheckCheckIcon,
   CheckIcon,
+  ChevronRightIcon,
   Code2Icon,
   EyeIcon,
   FileCodeIcon,
+  FileTextIcon,
   LockIcon,
+  PencilLineIcon,
   SquareSplitHorizontalIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { TrailingBlockPlugin } from 'platejs';
+import {
+  createEditor,
+  type EditorDocumentValue,
+  ElementApi,
+  TextApi,
+  TrailingBlockPlugin,
+} from 'platejs';
+import {
+  type CommentThread,
+  encodeCommentAnchor,
+  type SavedComments,
+} from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
   EditorContainer,
@@ -39,6 +61,10 @@ import {
   validateRepoLinks,
 } from '@/registry/components/editor/gitsync-engine';
 import { EditorKit } from '@/registry/components/editor/plugins';
+import {
+  UserDirectoryProvider,
+  type UserProfile,
+} from '@/registry/components/editor/user-directory';
 
 const EMPTY_REPO_FILES: Readonly<Record<string, string>> = {};
 
@@ -59,6 +85,21 @@ export type GitSyncSubmitPrPayload = Readonly<{
   repoName: string;
 }>;
 
+/** A review thread anchored to the first editable block containing `phrase`. */
+export type GitSyncReviewComment = Readonly<{
+  phrase: string;
+  thread: Omit<CommentThread, 'excerpt' | 'target'>;
+  users: Readonly<Record<string, UserProfile>>;
+  viewerId: string;
+}>;
+
+/** One-click Raw .md edit that swaps `from` and `to` in the file. */
+export type GitSyncRawEditPreset = Readonly<{
+  from: string;
+  label: string;
+  to: string;
+}>;
+
 export type GitSyncWorkbenchProps = Readonly<{
   branch?: string;
   defaultBranch?: string;
@@ -66,9 +107,205 @@ export type GitSyncWorkbenchProps = Readonly<{
   initialSource: string;
   onSourceChange?: (nextSource: string) => void;
   onSubmitPr?: (payload: GitSyncSubmitPrPayload) => void;
+  rawEditPreset?: GitSyncRawEditPreset;
   repoFiles?: Readonly<Record<string, string>>;
   repoName?: string;
+  review?: GitSyncReviewComment;
 }>;
+
+type SpanBase = Readonly<{
+  doc: EditorDocumentValue;
+  spans: BlockIdSpanMap;
+  text: string;
+}>;
+
+const EMPTY_DOC: EditorDocumentValue = { children: [] };
+const BLOCK_ID_TAG = /<block\b[^>]*\bid=/g;
+const utf8 = new TextEncoder();
+
+const parseWithStableIds = (
+  text: string,
+  idPrefix: string,
+  previous?: Readonly<{ doc: EditorDocumentValue; spans?: BlockIdSpanMap }>
+): SpanBase | null => {
+  const parsed = parseMarkdownWithSpans(text, {
+    lossPolicy: 'allow',
+    plugins: GITSYNC_UNIT_PLUGINS,
+  });
+  if (!parsed.ok) return null;
+  // Deterministic ids keep server and client renders identical and give comment anchors a stable elementId.
+  const rebound = rebindDocumentIds({
+    baseDoc: previous?.doc ?? EMPTY_DOC,
+    ...(previous?.spans ? { baseSpans: previous.spans } : {}),
+    mintId: (index, _block, occupied) => {
+      let id = `${idPrefix}-${index}`;
+      for (let n = 1; occupied.has(id); n += 1) {
+        id = `${idPrefix}-${index}-${n}`;
+      }
+      return id;
+    },
+    nextDoc: parsed.document,
+    nextSpans: parsed.blockSpans,
+  });
+  const listIdMap = new Map<string, string>();
+  const children = rebound.document.children.map((node) => {
+    if (!('listId' in node) || typeof node.listId !== 'string') return node;
+    let stable = listIdMap.get(node.listId);
+    if (!stable) {
+      stable = `${idPrefix}-list-${listIdMap.size}`;
+      listIdMap.set(node.listId, stable);
+    }
+    return { ...node, listId: stable };
+  });
+  return {
+    doc: { ...rebound.document, children },
+    spans: rebound.blockIdSpanMap,
+    text,
+  };
+};
+
+/** Parses a Markdown file into a span-mapped base with stable block ids. */
+export const createGitSyncSpanBase = (text: string) =>
+  parseWithStableIds(text, 'span');
+
+export type GitSyncSpanReport = Readonly<{
+  blockIdTags: number;
+  lossless: boolean;
+  patched: Readonly<{
+    byteEnd: number;
+    byteStart: number;
+    end: number;
+    start: number;
+  }> | null;
+  preservedSpanCount: number;
+  rewrittenSpanCount: number;
+}>;
+
+/**
+ * Reparses `nextText`, rebinds its block ids onto `base`, and re-serializes it
+ * with `serializeMarkdownPreservingSpans` so only changed block spans are rewritten.
+ */
+export const computeGitSyncSpanReport = (
+  base: SpanBase,
+  nextText: string
+): GitSyncSpanReport | null => {
+  const blockCount = Object.keys(base.spans).length;
+  if (nextText === base.text) {
+    return {
+      blockIdTags: nextText.match(BLOCK_ID_TAG)?.length ?? 0,
+      lossless: true,
+      patched: null,
+      preservedSpanCount: blockCount,
+      rewrittenSpanCount: 0,
+    };
+  }
+  const next = parseWithStableIds(nextText, 'span', base);
+  if (!next) return null;
+  const out = serializeMarkdownPreservingSpans({
+    baseDoc: base.doc,
+    baseSpans: base.spans,
+    baseText: base.text,
+    nextDoc: next.doc,
+    options: { lossPolicy: 'allow', plugins: GITSYNC_UNIT_PLUGINS },
+  });
+  if (!out.ok) return null;
+  const a = base.text;
+  const b = out.text;
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) {
+    start += 1;
+  }
+  let tail = 0;
+  while (
+    tail < a.length - start &&
+    tail < b.length - start &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const end = b.length - tail;
+  const byteStart = utf8.encode(b.slice(0, start)).length;
+  return {
+    blockIdTags: b.match(BLOCK_ID_TAG)?.length ?? 0,
+    lossless: b === nextText,
+    patched: {
+      byteEnd: byteStart + utf8.encode(b.slice(start, end)).length,
+      byteStart,
+      end,
+      start,
+    },
+    preservedSpanCount: out.preservedSpanCount,
+    rewrittenSpanCount: out.rewrittenSpanCount,
+  };
+};
+
+/**
+ * Maps a Raw .md edit onto per-unit edits so mounted unit editors rehydrate in
+ * place. Returns `null` when the edit changes the unit layout or an opaque island.
+ */
+export const mapRawSourceToUnitEdits = (
+  visualParsed: GitSourceDocument,
+  text: string,
+  frontmatterEdits: Readonly<Record<string, string>>,
+  filePath: string
+): Record<string, string> | null => {
+  const next = parseGitSourceDocument(text, { filePath });
+  if (next.units.length !== visualParsed.units.length) return null;
+  const unitEdits: Record<string, string> = {};
+  for (const [index, unit] of visualParsed.units.entries()) {
+    const nextUnit = next.units[index];
+    if (unit.kind !== nextUnit.kind) return null;
+    if (unit.raw === nextUnit.raw || unit.kind === 'frontmatter') continue;
+    if (!unit.editable) return null;
+    unitEdits[unit.id] = nextUnit.raw;
+  }
+  const operations = Object.entries(unitEdits).map(([unitId, content]) => ({
+    content,
+    op: 'replace' as const,
+    unitId,
+  }));
+  const fmEntries = Object.keys(frontmatterEdits).length > 0;
+  const res = patchGitSourceDocument(visualParsed, {
+    expectedBaseSha256: visualParsed.baseSourceSha256,
+    filePath,
+    ...(fmEntries ? { frontmatterPatch: { set: frontmatterEdits } } : {}),
+    ...(operations.length > 0 ? { operations } : {}),
+  });
+  return res.ok && res.content === text ? unitEdits : null;
+};
+
+const anchorReviewComment = (
+  doc: EditorDocumentValue,
+  review: GitSyncReviewComment
+): SavedComments | null => {
+  for (const [blockIndex, block] of doc.children.entries()) {
+    if (!ElementApi.isElement(block)) continue;
+    for (const [leafIndex, leaf] of block.children.entries()) {
+      if (!TextApi.isText(leaf)) continue;
+      const offset = leaf.text.indexOf(review.phrase);
+      if (offset === -1) continue;
+      const anchor = encodeCommentAnchor(createEditor({ initialValue: doc }), {
+        anchor: { offset, path: [blockIndex, leafIndex] },
+        focus: {
+          offset: offset + review.phrase.length,
+          path: [blockIndex, leafIndex],
+        },
+      });
+      if (!anchor) return null;
+      return {
+        anchors: { [review.thread.id]: anchor },
+        threads: [
+          {
+            ...review.thread,
+            excerpt: review.phrase,
+            target: { type: 'range' },
+          },
+        ],
+      };
+    }
+  }
+  return null;
+};
 
 export function escapeMdxCurlyBraces(markdown: string): string {
   const lines = markdown.split('\n');
@@ -225,6 +462,7 @@ function EditableMarkdownUnitEditor({
   referenceDefSuffix,
   referenceDefs,
   remarkStringifyOptions,
+  review,
   unit,
 }: Readonly<{
   currentValue: string;
@@ -239,11 +477,22 @@ function EditableMarkdownUnitEditor({
     rule: '*' | '-' | '_';
     strong: '*' | '_';
   }>;
+  review?: GitSyncReviewComment;
   unit: GitSourceUnit;
 }>) {
-  const baselineRef = React.useRef<string | null>(null);
+  // Reference definitions ride along so `[text][label]` parses as a link; they are stripped on the way out.
+  const [setup] = React.useState(() => {
+    const base = parseWithStableIds(
+      `${currentValue}${referenceDefSuffix}\n`,
+      unit.id
+    );
+    const comments =
+      base && review ? anchorReviewComment(base.doc, review) : null;
+    return { base, comments };
+  });
+  const baseRef = React.useRef<SpanBase | null>(setup.base);
   const originalRawRef = React.useRef<string>(unit.raw);
-  const lastEmittedRef = React.useRef<string | null>(null);
+  const lastEmittedRef = React.useRef<string | null>(currentValue);
   const hydratingRef = React.useRef(false);
 
   const unitStringifyOptions = React.useMemo(() => {
@@ -259,11 +508,22 @@ function EditableMarkdownUnitEditor({
 
   const editor = useCreateEditor(
     {
-      plugins: GITSYNC_UNIT_PLUGINS,
+      plugins: setup.comments
+        ? [
+            ...GITSYNC_UNIT_PLUGINS,
+            ...DiscussionKit,
+            CommentsPlugin.configure({
+              initialState: { initialComments: setup.comments },
+            }),
+          ]
+        : GITSYNC_UNIT_PLUGINS,
+      ...(setup.base ? { initialValue: setup.base.doc } : {}),
+      ...(review ? { userId: review.viewerId } : {}),
     },
     []
   );
 
+  // External edits (Raw .md, checklist toggles) rebind onto the live block ids so untouched blocks and their comment anchors survive.
   React.useEffect(() => {
     const normalizeEol = (s: string) => s.replace(/\r\n/g, '\n');
     // Skip re-parsing when this unit change originated from our own visual edit so focus, caret, and undo stay intact.
@@ -273,67 +533,58 @@ function EditableMarkdownUnitEditor({
     ) {
       return;
     }
-    const parseInput = referenceDefSuffix
-      ? `${currentValue}${referenceDefSuffix}`
-      : currentValue;
-    const parsed = editor.api.markdown.parse(parseInput, {
-      lossPolicy: 'allow',
-    });
-    if (parsed.ok) {
+    const next = parseWithStableIds(
+      `${currentValue}${referenceDefSuffix}\n`,
+      unit.id,
+      {
+        doc: editor.read.value(),
+        ...(baseRef.current ? { spans: baseRef.current.spans } : {}),
+      }
+    );
+    if (next) {
       hydratingRef.current = true;
       try {
         editor.update((tx) => {
-          tx.value.replace(parsed.document);
+          tx.value.replace(next.doc);
         });
       } finally {
         hydratingRef.current = false;
       }
-      const serialized = editor.api.markdown.serialize({
-        lossPolicy: 'allow',
-        projection: 'accepted',
-        remarkStringifyOptions: unitStringifyOptions,
-      });
-      if (serialized.ok) {
-        baselineRef.current = restoreReferenceLinks(
-          serialized.data.trimEnd(),
-          unit.raw,
-          referenceDefs
-        );
-      }
+      baseRef.current = next;
     }
     originalRawRef.current = unit.raw;
     lastEmittedRef.current = currentValue;
-  }, [
-    currentValue,
-    editor,
-    referenceDefSuffix,
-    referenceDefs,
-    unit.raw,
-    unitStringifyOptions,
-  ]);
+  }, [currentValue, editor, referenceDefSuffix, unit.id, unit.raw]);
 
   const handleChange = React.useCallback(() => {
-    if (hydratingRef.current) return;
-    const serialized = editor.api.markdown.serialize({
-      lossPolicy: 'allow',
-      projection: 'accepted',
-      remarkStringifyOptions: unitStringifyOptions,
+    const base = baseRef.current;
+    if (hydratingRef.current || !base) return;
+    const out = serializeMarkdownPreservingSpans({
+      baseDoc: base.doc,
+      baseSpans: base.spans,
+      baseText: base.text,
+      nextDoc: editor.read.value(),
+      options: {
+        lossPolicy: 'allow',
+        plugins: GITSYNC_UNIT_PLUGINS,
+        projection: 'accepted',
+        remarkStringifyOptions: unitStringifyOptions,
+      },
     });
-    if (!serialized.ok) return;
-    const restored = restoreReferenceLinks(
-      serialized.data.trimEnd(),
-      originalRawRef.current,
-      referenceDefs
-    );
-    if (baselineRef.current !== null && restored === baselineRef.current) {
-      if (lastEmittedRef.current !== originalRawRef.current) {
-        lastEmittedRef.current = originalRawRef.current;
-        onUnitChange(unit.id, originalRawRef.current);
-      }
-      return;
+    if (!out.ok) return;
+    let body = out.text.trimEnd();
+    if (referenceDefSuffix && body.endsWith(referenceDefSuffix)) {
+      body = body.slice(0, -referenceDefSuffix.length).trimEnd();
     }
-    const finalText =
-      dialect === 'mdx' ? escapeMdxCurlyBraces(restored) : restored;
+    let finalText = body;
+    if (out.rewrittenSpanCount > 0) {
+      const restored = restoreReferenceLinks(
+        body,
+        originalRawRef.current,
+        referenceDefs
+      );
+      finalText = dialect === 'mdx' ? escapeMdxCurlyBraces(restored) : restored;
+    }
     if (finalText !== lastEmittedRef.current) {
       lastEmittedRef.current = finalText;
       onUnitChange(unit.id, finalText);
@@ -342,6 +593,7 @@ function EditableMarkdownUnitEditor({
     dialect,
     editor,
     onUnitChange,
+    referenceDefSuffix,
     referenceDefs,
     unit.id,
     unitStringifyOptions,
@@ -365,6 +617,160 @@ function EditableMarkdownUnitEditor({
         </EditorFrame>
       </EditorRoot>
     </div>
+  );
+}
+
+function RawSpanPane({
+  fileName,
+  onChange,
+  preset,
+  report,
+  value,
+}: Readonly<{
+  fileName: string;
+  onChange: (nextText: string) => void;
+  preset: Readonly<{ label: string; nextText: string }> | null;
+  report: GitSyncSpanReport | null;
+  value: string;
+}>) {
+  const backdropRef = React.useRef<HTMLDivElement>(null);
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const markRef = React.useRef<HTMLElement>(null);
+  const patched =
+    report?.lossless &&
+    report.patched &&
+    report.patched.end > report.patched.start
+      ? report.patched
+      : null;
+  const rewritten = report?.rewrittenSpanCount ?? 0;
+
+  const patchedStart = patched?.start;
+  const patchedEnd = patched?.end;
+
+  React.useEffect(() => {
+    if (patchedStart === undefined || patchedEnd === undefined) return;
+    const textarea = textareaRef.current;
+    const mark = markRef.current;
+    if (!textarea || !mark) return;
+    const targetTop = Math.max(
+      0,
+      mark.offsetTop - Math.floor(textarea.clientHeight * 0.45)
+    );
+    textarea.scrollTop = targetTop;
+    if (backdropRef.current) {
+      backdropRef.current.scrollTop = targetTop;
+    }
+  }, [patchedStart, patchedEnd]);
+
+  return (
+    <section
+      className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card lg:sticky lg:top-4"
+      data-slot="gitsync-raw-pane"
+    >
+      <header className="flex min-h-10 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+        <b className="font-medium text-foreground">Raw .md</b>
+        <span className="truncate font-mono">{fileName}</span>
+        {preset && (
+          <Button
+            className="ms-auto"
+            data-gitsync-action="raw-preset"
+            onClick={() => onChange(preset.nextText)}
+            size="xs"
+            type="button"
+            variant="outline"
+          >
+            <PencilLineIcon />
+            {preset.label}
+          </Button>
+        )}
+      </header>
+      <div className="relative h-[min(60vh,520px)] min-h-72">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 overflow-hidden p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-transparent [scrollbar-gutter:stable]"
+          ref={backdropRef}
+        >
+          {patched ? (
+            <>
+              {value.slice(0, patched.start)}
+              <mark
+                className="rounded-sm bg-amber-400/25 text-transparent ring-1 ring-amber-500/40"
+                data-patched-span=""
+                ref={markRef}
+              >
+                {value.slice(patched.start, patched.end)}
+              </mark>
+              {value.slice(patched.end)}
+            </>
+          ) : (
+            value
+          )}
+          {'\n'}
+        </div>
+        <textarea
+          aria-label="Raw Markdown file"
+          className="absolute inset-0 size-full resize-none overflow-y-auto bg-transparent p-3 font-mono text-xs leading-5 text-foreground outline-none [scrollbar-gutter:stable] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset"
+          onChange={(event) => onChange(event.target.value)}
+          onScroll={(event) => {
+            if (backdropRef.current) {
+              backdropRef.current.scrollTop = event.currentTarget.scrollTop;
+            }
+          }}
+          ref={textareaRef}
+          spellCheck={false}
+          value={value}
+        />
+      </div>
+      <div aria-hidden className="relative h-1 bg-muted">
+        {patched && (
+          <span
+            className="absolute inset-y-0 min-w-1 bg-amber-500"
+            style={{
+              left: `${(patched.start / Math.max(value.length, 1)) * 100}%`,
+              width: `${((patched.end - patched.start) / Math.max(value.length, 1)) * 100}%`,
+            }}
+          />
+        )}
+      </div>
+      <footer
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 font-mono text-xs text-muted-foreground"
+        data-block-id-tags={report?.blockIdTags}
+        data-preserved-spans={report?.preservedSpanCount}
+        data-rewritten-spans={rewritten}
+        data-slot="gitsync-span-report"
+      >
+        {report ? (
+          <>
+            <span
+              className={cn(
+                rewritten > 0 && 'text-amber-700 dark:text-amber-300'
+              )}
+            >
+              {rewritten} span{rewritten === 1 ? '' : 's'} patched
+            </span>
+            <span>{report.preservedSpanCount} preserved</span>
+            <span
+              className={
+                report.blockIdTags === 0
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-destructive'
+              }
+            >
+              {report.blockIdTags} {'<block id>'} tags
+            </span>
+            <span className="ms-auto">
+              {report.lossless
+                ? patched
+                  ? `bytes ${patched.byteStart}..${patched.byteEnd}`
+                  : 'byte-identical to main'
+                : 'fresh serialize fallback'}
+            </span>
+          </>
+        ) : (
+          <span>Span map unavailable for this file</span>
+        )}
+      </footer>
+    </section>
   );
 }
 
@@ -402,8 +808,10 @@ export function GitSyncWorkbench({
   initialSource,
   onSourceChange,
   onSubmitPr,
+  rawEditPreset,
   repoFiles = EMPTY_REPO_FILES,
   repoName = 'acme/engineering-rfcs',
+  review,
 }: GitSyncWorkbenchProps) {
   const baseSource = initialSource;
   // Visual edits stay anchored to visualBaseSource so pressing Enter inside a paragraph never splits or unmounts the focused editor.
@@ -411,7 +819,8 @@ export function GitSyncWorkbench({
     () => createEmptySession(initialSource)
   );
   const [viewMode, setViewMode] = React.useState<GitSyncViewMode>('visual');
-  const [showFrontmatter, setShowFrontmatter] = React.useState(true);
+  const [showFrontmatter, setShowFrontmatter] = React.useState(false);
+  const [showRaw, setShowRaw] = React.useState(false);
 
   const session =
     sessionState.sourceKey === initialSource
@@ -502,6 +911,7 @@ export function GitSyncWorkbench({
 
   const switchViewMode = React.useCallback(
     (nextMode: GitSyncViewMode) => {
+      if (nextMode !== 'visual') setShowRaw(false);
       if (nextMode !== 'source' && rawSourceOverride !== null) {
         updateSession((prev) => ({
           ...createEmptySession(prev.sourceKey),
@@ -562,9 +972,68 @@ export function GitSyncWorkbench({
   );
 
   const visibleUnits = React.useMemo(
-    () => visualParsed.units.filter((unit) => unit.kind !== 'frontmatter'),
+    () => visualParsed.units.filter((unit) => unit.editable),
     [visualParsed.units]
   );
+
+  const preservedIslands = React.useMemo(
+    () =>
+      visualParsed.units.filter(
+        (unit) => !unit.editable && unit.kind !== 'frontmatter'
+      ),
+    [visualParsed.units]
+  );
+
+  const mdxIslandCount = preservedIslands.filter(
+    (unit) => unit.kind === 'mdx-esm' || unit.kind === 'mdx-jsx'
+  ).length;
+
+  const reviewUnitId = review
+    ? visibleUnits.find((unit) => unit.raw.includes(review.phrase))?.id
+    : undefined;
+
+  const spanBase = React.useMemo(
+    () => (showRaw ? createGitSyncSpanBase(baseSource) : null),
+    [baseSource, showRaw]
+  );
+
+  const spanReport = React.useMemo(
+    () => (spanBase ? computeGitSyncSpanReport(spanBase, currentSource) : null),
+    [currentSource, spanBase]
+  );
+
+  const handleRawEdit = React.useCallback(
+    (text: string) => {
+      const mapped = mapRawSourceToUnitEdits(
+        visualParsed,
+        text,
+        frontmatterEdits,
+        filePath
+      );
+      updateSession((prev) =>
+        mapped
+          ? {
+              ...prev,
+              checklistEdits: {},
+              rawSourceOverride: null,
+              unitEdits: mapped,
+            }
+          : {
+              ...createEmptySession(prev.sourceKey),
+              submittedForSource: prev.submittedForSource,
+              visualBaseSource: text,
+            }
+      );
+    },
+    [filePath, frontmatterEdits, updateSession, visualParsed]
+  );
+
+  const presetTarget =
+    rawEditPreset && currentSource.includes(rawEditPreset.from)
+      ? currentSource.replace(rawEditPreset.from, rawEditPreset.to)
+      : rawEditPreset && currentSource.includes(rawEditPreset.to)
+        ? currentSource.replace(rawEditPreset.to, rawEditPreset.from)
+        : null;
 
   const frontmatterFields = React.useMemo(
     () =>
@@ -840,12 +1309,12 @@ export function GitSyncWorkbench({
 
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="inline-flex rounded-lg border bg-muted/40 p-1"
+            className="inline-flex max-w-full flex-wrap rounded-lg border bg-muted/40 p-1"
             role="tablist"
           >
             <Button
               aria-selected={viewMode === 'visual'}
-              className="h-7 gap-1.5 px-2.5 text-xs"
+              className="h-7 gap-1 px-2 text-xs sm:gap-1.5 sm:px-2.5"
               onClick={() => switchViewMode('visual')}
               role="tab"
               size="sm"
@@ -857,7 +1326,7 @@ export function GitSyncWorkbench({
             </Button>
             <Button
               aria-selected={viewMode === 'diff'}
-              className="h-7 gap-1.5 px-2.5 text-xs"
+              className="h-7 gap-1 px-2 text-xs sm:gap-1.5 sm:px-2.5"
               onClick={() => switchViewMode('diff')}
               role="tab"
               size="sm"
@@ -874,7 +1343,7 @@ export function GitSyncWorkbench({
             </Button>
             <Button
               aria-selected={viewMode === 'source'}
-              className="h-7 gap-1.5 px-2.5 text-xs"
+              className="h-7 gap-1 px-2 text-xs sm:gap-1.5 sm:px-2.5"
               onClick={() => switchViewMode('source')}
               role="tab"
               size="sm"
@@ -885,6 +1354,22 @@ export function GitSyncWorkbench({
               Source
             </Button>
           </div>
+
+          <Button
+            aria-pressed={showRaw}
+            className="h-8 gap-1.5 text-xs"
+            data-gitsync-action="toggle-raw"
+            onClick={() => {
+              switchViewMode('visual');
+              setShowRaw((open) => !open);
+            }}
+            size="sm"
+            type="button"
+            variant={showRaw ? 'secondary' : 'outline'}
+          >
+            <FileTextIcon className="size-3.5" />
+            {showRaw ? 'Hide Raw .md' : 'Show Raw .md'}
+          </Button>
 
           <Button
             className="h-8 gap-1.5 text-xs"
@@ -898,174 +1383,218 @@ export function GitSyncWorkbench({
         </div>
       </div>
 
-      {/* Main workspace: >= 68% canvas for document, slim 300px rail for checklist & checks */}
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex min-w-0 flex-col gap-3">
-          {viewMode === 'visual' && (
-            <>
-              {frontmatterFields.length > 0 && (
-                <div
-                  className="rounded-lg border bg-muted/20 p-3"
-                  data-slot="gitsync-frontmatter"
-                >
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      Frontmatter ({parsed.frontmatter?.format.toUpperCase()}) ·
-                      comments preserved
-                    </span>
-                    <Button
-                      className="h-6 px-2 text-xs"
+      {/* Main workspace: the document canvas leads; the checklist rail drops below while Raw .md is open */}
+      <div
+        className={cn(
+          'grid gap-5',
+          !showRaw && 'lg:grid-cols-[minmax(0,1fr)_280px]'
+        )}
+      >
+        <div
+          className={cn(
+            'grid min-w-0 gap-4',
+            showRaw && 'lg:grid-cols-2 lg:items-start'
+          )}
+        >
+          <div className="flex min-w-0 flex-col gap-3">
+            {viewMode === 'visual' && (
+              <>
+                {(frontmatterFields.length > 0 ||
+                  preservedIslands.length > 0) && (
+                  <div
+                    className="rounded-lg border bg-muted/20 p-1"
+                    data-slot="gitsync-frontmatter"
+                  >
+                    <button
+                      aria-expanded={showFrontmatter}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/40"
                       onClick={() => setShowFrontmatter((v) => !v)}
-                      size="sm"
                       type="button"
-                      variant="ghost"
                     >
-                      {showFrontmatter ? 'Hide' : 'Show'}
-                    </Button>
+                      <ChevronRightIcon
+                        className={cn(
+                          'size-3.5 shrink-0 transition-transform',
+                          showFrontmatter && 'rotate-90'
+                        )}
+                      />
+                      <span className="truncate font-medium text-foreground">
+                        {frontmatterFields.length > 0 ? 'Frontmatter & ' : ''}
+                        {mdxIslandCount} MDX island
+                        {mdxIslandCount === 1 ? '' : 's'} preserved
+                      </span>
+                      <span className="ms-auto hidden shrink-0 sm:inline">
+                        YAML comments · exact bytes
+                      </span>
+                    </button>
+                    {showFrontmatter && (
+                      <div className="flex flex-col gap-3 border-t p-3">
+                        {frontmatterFields.length > 0 && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {frontmatterFields.map((field) => (
+                              <label
+                                className="flex flex-col gap-1 text-xs"
+                                key={`${field.key}:${field.startLine}`}
+                              >
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {field.key}
+                                </span>
+                                <Input
+                                  aria-label={`Frontmatter ${field.key}`}
+                                  className="h-8 bg-background text-xs"
+                                  disabled={!field.editable}
+                                  onChange={(e) =>
+                                    handleFrontmatterUpdate(
+                                      field.key,
+                                      e.target.value
+                                    )
+                                  }
+                                  value={field.value}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        {preservedIslands.map((unit) => (
+                          <div
+                            className="rounded-md border border-dashed bg-background px-3 py-2"
+                            data-slot="gitsync-opaque-island"
+                            data-unit-kind={unit.kind}
+                            key={unit.id}
+                          >
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-muted-foreground">
+                                {unit.kind === 'mdx-esm'
+                                  ? 'MDX import / export'
+                                  : unit.kind === 'mdx-jsx'
+                                    ? 'MDX component'
+                                    : unit.kind === 'html-comment'
+                                      ? 'HTML comment'
+                                      : unit.kind === 'reference-defs'
+                                        ? 'Reference links'
+                                        : 'Source-preserved block'}
+                              </span>
+                              <Badge className="text-xs" variant="outline">
+                                Exact bytes kept
+                              </Badge>
+                            </div>
+                            <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
+                              {unit.raw}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  {showFrontmatter && (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {frontmatterFields.map((field) => (
-                        <label
-                          className="flex flex-col gap-1 text-xs"
-                          key={`${field.key}:${field.startLine}`}
-                        >
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {field.key}
-                          </span>
-                          <Input
-                            aria-label={`Frontmatter ${field.key}`}
-                            className="h-8 bg-background text-xs"
-                            disabled={!field.editable}
-                            onChange={(e) =>
-                              handleFrontmatterUpdate(field.key, e.target.value)
-                            }
-                            value={field.value}
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
 
-              <div className="flex flex-col gap-2" data-slot="gitsync-units">
-                {visibleUnits.map((unit) => {
-                  if (unit.editable) {
-                    const effectiveValue = unitEdits[unit.id] ?? unit.raw;
-                    return (
+                <UserDirectoryProvider initialUsers={review?.users ?? {}}>
+                  <div
+                    className="flex flex-col gap-1"
+                    data-slot="gitsync-units"
+                  >
+                    {visibleUnits.map((unit) => (
                       <EditableMarkdownUnitEditor
-                        currentValue={effectiveValue}
+                        currentValue={unitEdits[unit.id] ?? unit.raw}
                         dialect={visualParsed.dialect}
                         key={unit.id}
                         onUnitChange={handleUnitChange}
                         referenceDefs={referenceDefs}
                         referenceDefSuffix={referenceDefSuffix}
                         remarkStringifyOptions={remarkStringifyOptions}
+                        {...(review && unit.id === reviewUnitId
+                          ? { review }
+                          : {})}
                         unit={unit}
                       />
-                    );
-                  }
+                    ))}
+                  </div>
+                </UserDirectoryProvider>
+              </>
+            )}
 
-                  const label =
-                    unit.kind === 'mdx-esm'
-                      ? 'MDX import / export'
-                      : unit.kind === 'mdx-jsx'
-                        ? 'Preserved MDX component'
-                        : unit.kind === 'html-comment'
-                          ? 'Preserved HTML comment'
-                          : unit.kind === 'reference-defs'
-                            ? 'Preserved reference links'
-                            : 'Source-preserved block';
-
-                  return (
-                    <div
-                      className="rounded-lg border border-dashed bg-muted/25 px-3 py-2"
-                      data-slot="gitsync-opaque-island"
-                      data-unit-kind={unit.kind}
-                      key={unit.id}
-                    >
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {label}
+            {viewMode === 'diff' && (
+              <div
+                className="rounded-lg border bg-muted/15 p-3"
+                data-slot="gitsync-diff-view"
+              >
+                <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    {repoName} · {branch}
+                  </span>
+                  <span>
+                    {diffReport.opaquePreserved} MDX/comment islands untouched
+                  </span>
+                </div>
+                {hasChanges ? (
+                  <pre className="rounded-md border bg-background p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap">
+                    {keyedDiffLines.map(({ key, line }) => {
+                      const cls = line.startsWith('+')
+                        ? 'block bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : line.startsWith('-')
+                          ? 'block bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                          : line.startsWith('@@')
+                            ? 'block text-muted-foreground'
+                            : 'block';
+                      return (
+                        <span className={cls} key={key}>
+                          {line}
                         </span>
-                        <Badge className="text-xs" variant="outline">
-                          Exact bytes kept
-                        </Badge>
-                      </div>
-                      <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
-                        {unit.raw}
-                      </pre>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </pre>
+                ) : (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    No pending changes yet. Edit any paragraph, frontmatter
+                    field, or checklist item to preview a surgical Git PR diff.
+                  </p>
+                )}
               </div>
-            </>
-          )}
+            )}
 
-          {viewMode === 'diff' && (
-            <div
-              className="rounded-lg border bg-muted/15 p-3"
-              data-slot="gitsync-diff-view"
-            >
-              <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  {repoName} · {branch}
-                </span>
-                <span>
-                  {diffReport.opaquePreserved} MDX/comment islands untouched
-                </span>
+            {viewMode === 'source' && (
+              <div
+                className="flex flex-col gap-2"
+                data-slot="gitsync-source-view"
+              >
+                <textarea
+                  aria-label="Raw MDX source"
+                  className="min-h-[420px] w-full rounded-lg border bg-background p-3 font-mono text-xs leading-5 focus:ring-2 focus:ring-ring focus:outline-none"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateSession((prev) => ({
+                      ...prev,
+                      rawSourceOverride: val,
+                    }));
+                  }}
+                  spellCheck={false}
+                  value={currentSource}
+                />
               </div>
-              {hasChanges ? (
-                <pre className="rounded-md border bg-background p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap">
-                  {keyedDiffLines.map(({ key, line }) => {
-                    const cls = line.startsWith('+')
-                      ? 'block bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : line.startsWith('-')
-                        ? 'block bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        : line.startsWith('@@')
-                          ? 'block text-muted-foreground'
-                          : 'block';
-                    return (
-                      <span className={cls} key={key}>
-                        {line}
-                      </span>
-                    );
-                  })}
-                </pre>
-              ) : (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  No pending changes yet. Edit any paragraph, frontmatter field,
-                  or checklist item to preview a surgical Git PR diff.
-                </p>
-              )}
-            </div>
-          )}
+            )}
+          </div>
 
-          {viewMode === 'source' && (
-            <div
-              className="flex flex-col gap-2"
-              data-slot="gitsync-source-view"
-            >
-              <textarea
-                aria-label="Raw MDX source"
-                className="min-h-[420px] w-full rounded-lg border bg-background p-3 font-mono text-xs leading-5 focus:ring-2 focus:ring-ring focus:outline-none"
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateSession((prev) => ({
-                    ...prev,
-                    rawSourceOverride: val,
-                  }));
-                }}
-                spellCheck={false}
-                value={currentSource}
-              />
-            </div>
+          {showRaw && (
+            <RawSpanPane
+              fileName={filePath.slice(filePath.lastIndexOf('/') + 1)}
+              onChange={handleRawEdit}
+              preset={
+                rawEditPreset && presetTarget !== null
+                  ? { label: rawEditPreset.label, nextText: presetTarget }
+                  : null
+              }
+              report={spanReport}
+              value={currentSource}
+            />
           )}
         </div>
 
-        {/* Slim right rail: RFC Checklist + Pre-merge status */}
-        <aside className="flex flex-col gap-3">
+        {/* Secondary rail: RFC Checklist + Pre-merge status */}
+        <aside
+          className={cn(
+            'flex flex-col gap-3',
+            showRaw && 'sm:grid sm:grid-cols-2 sm:items-start'
+          )}
+        >
           <div
             className="rounded-lg border bg-muted/15 p-3"
             data-slot="gitsync-checklist-panel"

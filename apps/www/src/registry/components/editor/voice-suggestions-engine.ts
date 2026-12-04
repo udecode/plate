@@ -14,6 +14,11 @@ import {
 } from 'platejs/board';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { Editor } from 'platejs/react';
+import type {
+  DocId,
+  WorkspaceBranch,
+  WorkspaceBranchMergeResult,
+} from 'platejs/workspace';
 
 /** Document block or embedded board frame that a voice note can pin to. */
 export type VoiceTarget =
@@ -76,6 +81,21 @@ export type VoiceClauseAction =
       text: string;
     }>
   | Readonly<{
+      find: string;
+      kind: 'flag';
+      phraseEndWord: number;
+      phraseStartWord: number;
+      reason: string;
+    }>
+  | Readonly<{
+      kind: 'set-value';
+      phraseEndWord: number;
+      phraseStartWord: number;
+      reason: string;
+      subject: string;
+      value: string;
+    }>
+  | Readonly<{
       fill: VoiceBoardNoteFill;
       kind: 'board-add-note';
       phraseEndWord: number;
@@ -131,6 +151,32 @@ export type VoiceDemoTake = Readonly<{
   transcript: string;
 }>;
 
+/** Pre-authored spoken take that addresses several vault documents at once. */
+export type VoiceCrossDocTake = Readonly<{
+  durationMs: number;
+  id: string;
+  label: string;
+  transcript: string;
+}>;
+
+/** Vault document a spoken instruction can address by file name. */
+export type VoiceVaultFile = Readonly<{ id: DocId; name: string }>;
+
+/** Spoken actions routed to one vault document. */
+export type VoiceDocPlan = Readonly<{
+  actions: readonly VoiceClauseAction[];
+  docId: DocId;
+}>;
+
+/** Tracked edits staged in one document of a voice branch. */
+export type VoiceBranchDoc = Readonly<{
+  docId: DocId;
+  labels: readonly string[];
+}>;
+
+/** Editor surface the block-level voice actions write through: live or staged. */
+type VoiceDocEditor = Pick<Editor, 'plugin' | 'read' | 'update'>;
+
 /** Result returned after lowering a recorded voice note into Plate suggestions. */
 export type ApplyVoiceFeedbackResult = Readonly<{
   suggestions: readonly VoiceLinkedSuggestion[];
@@ -161,6 +207,7 @@ const MIN_WORD_MS = 160;
 const BOARD_NOTE_WIDTH = 162;
 const BOARD_NOTE_HEIGHT = 76;
 const BOARD_NOTE_GAP = 14;
+const FLAG_NOTE = ' (flagged for review)';
 
 const stripOuterQuotes = (value: string) =>
   value
@@ -390,7 +437,7 @@ const splitTranscriptClauses = (
   let start = 0;
 
   const isCommandLead = (word: string) =>
-    /^(?:add|append|bold|change|cut|delete|drop|emphasize|highlight|insert|italicize|pin|remove|rename|replace|swap|turn)$/i.test(
+    /^(?:add|append|bold|bump|change|cut|delete|drop|emphasize|flag|highlight|insert|italicize|lower|pin|raise|remove|rename|replace|set|swap|tighten|turn)$/i.test(
       word.replaceAll(/[^a-zA-Z]/g, '')
     );
 
@@ -522,8 +569,13 @@ export const parseSpokenFeedback = (
   transcript: string,
   target: VoiceTarget,
   words: readonly VoiceTranscriptWord[] = buildWordTimings(transcript)
+): readonly VoiceClauseAction[] =>
+  parseClauseActions(splitTranscriptClauses(words), target.kind);
+
+const parseClauseActions = (
+  clauses: readonly TranscriptClause[],
+  targetKind: VoiceTarget['kind']
 ): readonly VoiceClauseAction[] => {
-  const clauses = splitTranscriptClauses(words);
   const actions: VoiceClauseAction[] = [];
 
   for (const clause of clauses) {
@@ -531,7 +583,7 @@ export const parseSpokenFeedback = (
 
     if (!clean) continue;
 
-    if (target.kind === 'board-frame') {
+    if (targetKind === 'board-frame') {
       const addNoteMatch = clean.match(
         /^(?:please\s+)?(?:add|pin|create|drop)\s+(?:a\s+)?(?:(yellow|blue|green|violet|red)\s+)?(?:sticky\s+)?note(?:\s+(?:to|on|in)\s+[^:]+?)?(?:\s+saying|\s+with|\s*:\s*)\s+(.+)$/i
       );
@@ -588,6 +640,39 @@ export const parseSpokenFeedback = (
           phraseStartWord: clause.startWord,
           reason: `Voice note: "${clean}"`,
           replacement,
+        });
+        continue;
+      }
+    }
+
+    const setValueMatch = clean.match(
+      /^(?:please\s+)?(?:tighten|raise|lower|bump|set)\s+(?:the\s+)?(.+?)\s+to\s+(\S*\d\S*)$/i
+    );
+
+    if (setValueMatch) {
+      actions.push({
+        kind: 'set-value',
+        phraseEndWord: clause.endWord,
+        phraseStartWord: clause.startWord,
+        reason: `Voice note: "${clean}"`,
+        subject: stripOuterQuotes(setValueMatch[1]),
+        value: stripOuterQuotes(setValueMatch[2]),
+      });
+      continue;
+    }
+
+    const flagMatch = clean.match(/^(?:please\s+)?flag\s+(?:the\s+)?(.+)$/i);
+
+    if (flagMatch) {
+      const find = stripOuterQuotes(flagMatch[1]);
+
+      if (find) {
+        actions.push({
+          find,
+          kind: 'flag',
+          phraseEndWord: clause.endWord,
+          phraseStartWord: clause.startWord,
+          reason: `Voice note: "${clean}"`,
         });
         continue;
       }
@@ -758,7 +843,7 @@ const expandDeleteWithSpace = (
   return { end, start };
 };
 
-const readChangeIds = (editor: Editor): Set<string> => {
+const readChangeIds = (editor: VoiceDocEditor): Set<string> => {
   const authored = editor.plugin(AuthoredPlugin);
 
   if (!authored.installed) return new Set();
@@ -769,7 +854,7 @@ const readChangeIds = (editor: Editor): Set<string> => {
 };
 
 const collectNewChanges = (
-  editor: Editor,
+  editor: VoiceDocEditor,
   beforeIds: ReadonlySet<string>
 ): Readonly<{ changeIds: readonly string[]; groupId: string | null }> => {
   const authored = editor.plugin(AuthoredPlugin);
@@ -799,6 +884,9 @@ const describeActionLabel = (action: VoiceClauseAction): string => {
     case 'delete': {
       return `Delete “${action.find}”`;
     }
+    case 'flag': {
+      return `Flag “${action.find}”`;
+    }
     case 'format': {
       return `${action.mark === 'bold' ? 'Bold' : 'Italicize'} “${action.find}”`;
     }
@@ -808,12 +896,315 @@ const describeActionLabel = (action: VoiceClauseAction): string => {
     case 'replace': {
       return `“${action.find}” → “${action.replacement}”`;
     }
+    case 'set-value': {
+      return `${action.subject} → ${action.value}`;
+    }
     default: {
       const unreachable: never = action;
 
       return String(unreachable);
     }
   }
+};
+
+const NUMBER_TOKEN = /\d+(?:[.,]\d+)?%?/g;
+
+// Spoken targets such as "tighten the SLA to 99.95%" name a subject, not the
+// exact text, so pick the number token closest to the subject mention.
+const findValueSpan = (
+  source: string,
+  subject: string,
+  value: string
+): SpanMatch | null => {
+  const wantsPercent = value.endsWith('%');
+  const subjectIndex = source.toLowerCase().indexOf(subject.toLowerCase());
+  let best: SpanMatch | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  for (const match of source.matchAll(NUMBER_TOKEN)) {
+    if (match.index === undefined) continue;
+    if (match[0].endsWith('%') !== wantsPercent) continue;
+
+    const distance =
+      subjectIndex === -1 ? match.index : Math.abs(match.index - subjectIndex);
+
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = {
+        end: match.index + match[0].length,
+        matchedText: match[0],
+        start: match.index,
+      };
+    }
+  }
+
+  return best;
+};
+
+/**
+ * Apply one parsed text action to a block as a tracked `AuthoredPlugin`
+ * proposal. Works on live editors and on `WorkspaceBranch` staged docs.
+ */
+const applyBlockVoiceAction = (
+  editor: VoiceDocEditor,
+  blockId: string,
+  action: VoiceClauseAction
+): boolean => {
+  let applied = false;
+
+  editor.update((tx) => {
+    const entry = tx.nodes.byId(blockId);
+
+    if (!entry || !ElementApi.isElement(entry.node)) return;
+
+    const runs = collectElementTextRuns(entry.node, entry.path);
+    const fullText = runs.map((run) => run.text).join('');
+
+    const replaceSpan = (span: SpanMatch, replacement: string) => {
+      const start = resolveOffsetToPoint(runs, span.start, 'start');
+      const end = resolveOffsetToPoint(runs, span.end, 'end');
+
+      if (!start || !end) return;
+
+      tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
+      tx.text.delete({ at: { anchor: start, focus: end } });
+
+      const updated = tx.nodes.byId(blockId);
+
+      if (!updated || !ElementApi.isElement(updated.node)) return;
+
+      const nextRuns = collectElementTextRuns(updated.node, updated.path);
+      const insertAt = resolveOffsetToPoint(nextRuns, span.start, 'start');
+
+      if (!insertAt) return;
+
+      tx.text.insert(replacement, { at: insertAt });
+      applied = true;
+    };
+
+    if (action.kind === 'replace') {
+      const span = findSpokenSpanInText(fullText, action.find);
+
+      if (span) replaceSpan(span, action.replacement);
+      return;
+    }
+
+    if (action.kind === 'set-value') {
+      const span = findValueSpan(fullText, action.subject, action.value);
+
+      if (span && span.matchedText !== action.value) {
+        replaceSpan(span, action.value);
+      }
+      return;
+    }
+
+    if (action.kind === 'delete') {
+      const span = findSpokenSpanInText(fullText, action.find);
+
+      if (!span) return;
+
+      const expanded = expandDeleteWithSpace(fullText, span);
+      const start = resolveOffsetToPoint(runs, expanded.start, 'start');
+      const end = resolveOffsetToPoint(runs, expanded.end, 'end');
+
+      if (!start || !end) return;
+
+      tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
+      tx.text.delete({ at: { anchor: start, focus: end } });
+      applied = true;
+      return;
+    }
+
+    if (action.kind === 'format' || action.kind === 'flag') {
+      const span = findSpokenSpanInText(fullText, action.find);
+
+      if (!span) return;
+
+      const start = resolveOffsetToPoint(runs, span.start, 'start');
+      const end = resolveOffsetToPoint(runs, span.end, 'end');
+
+      if (!start || !end) return;
+
+      tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
+      tx.nodes.set(
+        action.kind === 'format' && action.mark === 'italic'
+          ? { italic: true }
+          : { bold: true },
+        {
+          at: { anchor: start, focus: end },
+          match: TextApi.isText,
+          split: true,
+        }
+      );
+      applied = true;
+
+      if (action.kind === 'flag') {
+        const updated = tx.nodes.byId(blockId);
+
+        if (!updated || !ElementApi.isElement(updated.node)) return;
+
+        const nextRuns = collectElementTextRuns(updated.node, updated.path);
+        const insertAt = resolveOffsetToPoint(nextRuns, span.end, 'start');
+
+        if (insertAt) tx.text.insert(FLAG_NOTE, { at: insertAt });
+      }
+      return;
+    }
+
+    if (action.kind === 'insert') {
+      const offset = action.position === 'start' ? 0 : fullText.length;
+      const insertAt = resolveOffsetToPoint(
+        runs,
+        offset,
+        action.position === 'start' ? 'start' : 'end'
+      );
+
+      if (!insertAt) return;
+
+      const prefix =
+        action.position === 'end' &&
+        fullText.length > 0 &&
+        !/\s$/.test(fullText)
+          ? ' '
+          : '';
+      const suffix =
+        action.position === 'start' &&
+        fullText.length > 0 &&
+        !/^\s/.test(fullText)
+          ? ' '
+          : '';
+
+      tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
+      tx.text.insert(`${prefix}${action.text}${suffix}`, { at: insertAt });
+      applied = true;
+    }
+  });
+
+  return applied;
+};
+
+const escapeRegExp = (value: string) =>
+  value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+// Matches "in launch-spec", "on the q4 pricing doc" or a bare "launch-spec.md".
+const docMentionPattern = (name: string) => {
+  const stem = name
+    .replace(/\.md$/i, '')
+    .split(/[-_\s]+/)
+    .map(escapeRegExp)
+    .join(String.raw`[-_\s]?`);
+
+  return new RegExp(
+    String.raw`(?:\s*\b(?:in|on|inside|for)\s+(?:the\s+)?)?\b${stem}(?:\.md)?\b(?:\s+(?:doc|file))?`,
+    'i'
+  );
+};
+
+/**
+ * Route each spoken clause to the vault document it names. A clause without a
+ * file name stays on the last named document, so "...in launch-spec and cut
+ * X" keeps both clauses on `launch-spec.md`.
+ */
+export const planCrossDocVoiceEdits = (
+  transcript: string,
+  files: readonly VoiceVaultFile[],
+  words: readonly VoiceTranscriptWord[] = buildWordTimings(transcript)
+): readonly VoiceDocPlan[] => {
+  const byDoc = new Map<DocId, VoiceClauseAction[]>();
+  let current: DocId | null = null;
+
+  for (const clause of splitTranscriptClauses(words)) {
+    let { text } = clause;
+
+    for (const file of files) {
+      const pattern = docMentionPattern(file.name);
+
+      if (pattern.test(text)) {
+        current = file.id;
+        text = text.replace(pattern, '').trim();
+        break;
+      }
+    }
+
+    if (!current) continue;
+
+    const actions = parseClauseActions([{ ...clause, text }], 'block');
+    byDoc.set(current, [...(byDoc.get(current) ?? []), ...actions]);
+  }
+
+  return [...byDoc]
+    .filter(([, actions]) => actions.length > 0)
+    .map(([docId, actions]) => ({ actions, docId }));
+};
+
+const findActionBlockId = (
+  editor: VoiceDocEditor,
+  action: VoiceClauseAction
+): string | null => {
+  for (const node of editor.read.value().children) {
+    if (!ElementApi.isElement(node) || typeof node.id !== 'string') continue;
+
+    const text = NodeApi.string(node);
+    const found =
+      action.kind === 'set-value'
+        ? text.toLowerCase().includes(action.subject.toLowerCase()) &&
+          findValueSpan(text, action.subject, action.value) !== null
+        : 'find' in action && findSpokenSpanInText(text, action.find) !== null;
+
+    if (found) return node.id;
+  }
+
+  return null;
+};
+
+/**
+ * Stage every planned action as tracked proposals inside `branch.doc(id)`.
+ * Live documents stay untouched until `mergeVoiceBranch`. Returns only the
+ * documents that `branch.diff()` reports as modified.
+ */
+export const stageVoiceBranch = (
+  branch: WorkspaceBranch<Editor>,
+  plans: readonly VoiceDocPlan[]
+): readonly VoiceBranchDoc[] => {
+  const staged = plans.map(({ actions, docId }) => {
+    const doc = branch.doc(docId);
+    const labels = actions.flatMap((action) => {
+      const blockId = findActionBlockId(doc, action);
+
+      return blockId && applyBlockVoiceAction(doc, blockId, action)
+        ? [describeActionLabel(action)]
+        : [];
+    });
+
+    return { docId, labels };
+  });
+  const { modified } = branch.diff();
+
+  return staged.filter((doc) => modified.has(doc.docId));
+};
+
+/**
+ * Accept the staged proposals inside each branch doc, then commit the whole
+ * cohort into the live workspace with one atomic `branch.merge()`.
+ */
+export const mergeVoiceBranch = (
+  branch: WorkspaceBranch<Editor>,
+  docIds: readonly DocId[]
+): WorkspaceBranchMergeResult => {
+  for (const docId of docIds) {
+    const doc = branch.doc(docId);
+    const changes = doc
+      .plugin(AuthoredPlugin)
+      .read.changes({ limit: 200 }).items;
+
+    if (changes.length > 0) {
+      doc.update.result((tx) =>
+        tx.plugin(AuthoredPlugin).decide([{ action: 'accept', changes }])
+      );
+    }
+  }
+
+  return branch.merge();
 };
 
 /** Inspect the document for every block and embedded board frame that can hold a voice pin. */
@@ -910,117 +1301,7 @@ export const applyVoiceFeedbackToEditor = async (
     let applied = false;
 
     if (target.kind === 'block') {
-      editor.update((tx) => {
-        const entry = tx.nodes.byId(target.blockId);
-
-        if (!entry || !ElementApi.isElement(entry.node)) return;
-
-        const runs = collectElementTextRuns(entry.node, entry.path);
-        const fullText = runs.map((run) => run.text).join('');
-
-        if (action.kind === 'replace') {
-          const span = findSpokenSpanInText(fullText, action.find);
-
-          if (!span) return;
-
-          const start = resolveOffsetToPoint(runs, span.start, 'start');
-          const end = resolveOffsetToPoint(runs, span.end, 'end');
-
-          if (!start || !end) return;
-
-          tx.plugin(AuthoredPlugin).propose({
-            data: { reason: action.reason },
-          });
-          tx.text.delete({ at: { anchor: start, focus: end } });
-
-          const updated = tx.nodes.byId(target.blockId);
-
-          if (!updated || !ElementApi.isElement(updated.node)) return;
-
-          const nextRuns = collectElementTextRuns(updated.node, updated.path);
-          const insertAt = resolveOffsetToPoint(nextRuns, span.start, 'start');
-
-          if (!insertAt) return;
-
-          tx.text.insert(action.replacement, { at: insertAt });
-          applied = true;
-          return;
-        }
-
-        if (action.kind === 'delete') {
-          const span = findSpokenSpanInText(fullText, action.find);
-
-          if (!span) return;
-
-          const expanded = expandDeleteWithSpace(fullText, span);
-          const start = resolveOffsetToPoint(runs, expanded.start, 'start');
-          const end = resolveOffsetToPoint(runs, expanded.end, 'end');
-
-          if (!start || !end) return;
-
-          tx.plugin(AuthoredPlugin).propose({
-            data: { reason: action.reason },
-          });
-          tx.text.delete({ at: { anchor: start, focus: end } });
-          applied = true;
-          return;
-        }
-
-        if (action.kind === 'format') {
-          const span = findSpokenSpanInText(fullText, action.find);
-
-          if (!span) return;
-
-          const start = resolveOffsetToPoint(runs, span.start, 'start');
-          const end = resolveOffsetToPoint(runs, span.end, 'end');
-
-          if (!start || !end) return;
-
-          tx.plugin(AuthoredPlugin).propose({
-            data: { reason: action.reason },
-          });
-          tx.nodes.set(
-            action.mark === 'bold' ? { bold: true } : { italic: true },
-            {
-              at: { anchor: start, focus: end },
-              match: TextApi.isText,
-              split: true,
-            }
-          );
-          applied = true;
-          return;
-        }
-
-        if (action.kind === 'insert') {
-          const offset = action.position === 'start' ? 0 : fullText.length;
-          const insertAt = resolveOffsetToPoint(
-            runs,
-            offset,
-            action.position === 'start' ? 'start' : 'end'
-          );
-
-          if (!insertAt) return;
-
-          const prefix =
-            action.position === 'end' &&
-            fullText.length > 0 &&
-            !/\s$/.test(fullText)
-              ? ' '
-              : '';
-          const suffix =
-            action.position === 'start' &&
-            fullText.length > 0 &&
-            !/^\s/.test(fullText)
-              ? ' '
-              : '';
-
-          tx.plugin(AuthoredPlugin).propose({
-            data: { reason: action.reason },
-          });
-          tx.text.insert(`${prefix}${action.text}${suffix}`, { at: insertAt });
-          applied = true;
-        }
-      });
+      applied = applyBlockVoiceAction(editor, target.blockId, action);
     } else if (target.kind === 'board-frame') {
       editor.update((tx) => {
         const boardEntry = tx.nodes.byId(target.boardId);

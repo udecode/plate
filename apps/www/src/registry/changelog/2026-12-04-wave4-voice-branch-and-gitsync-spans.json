@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-wave4-voice-branch-and-gitsync-spans",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-wave4-voice-branch-and-gitsync-spans.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add multi-doc workspace branching to voice suggestions and lossless raw Markdown split view to GitSync",
+  "targets": [
+    {
+      "name": "voice-suggestions",
+      "files": [
+        "apps/www/src/registry/components/editor/voice-suggestions-engine.ts",
+        "apps/www/src/registry/components/editor/voice-suggestions.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "voice-suggestions-demo",
+      "files": ["apps/www/src/registry/examples/voice-suggestions-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "gitsync",
+      "files": [
+        "apps/www/src/registry/components/editor/gitsync-engine.ts",
+        "apps/www/src/registry/components/editor/gitsync.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "gitsync-demo",
+      "files": ["apps/www/src/registry/examples/gitsync-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-voice-suggestions-multi-doc-workspace-branching-10c7abf9",
+      "kind": "new",
+      "summary": "Add multi-doc workspace branching to voice suggestions and lossless raw Markdown split view to GitSync",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "voice-suggestions",
+        "voice-suggestions-demo",
+        "gitsync",
+        "gitsync-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-wave4-voice-branch-and-gitsync-spans",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

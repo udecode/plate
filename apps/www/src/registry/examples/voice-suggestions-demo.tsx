@@ -2,7 +2,8 @@
 
 import { RotateCcwIcon } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { createEditor } from 'platejs/react';
+import { createWorkspace, type DocId, parseDocId } from 'platejs/workspace';
 import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -30,30 +31,70 @@ import {
   UserDirectoryProvider,
   type UserProfile,
 } from '@/registry/components/editor/user-directory';
-import { VoiceSuggestionsWorkspace } from '@/registry/components/editor/voice-suggestions';
-import type { VoiceDemoTake } from '@/registry/components/editor/voice-suggestions-engine';
+import { VoiceVaultWorkspace } from '@/registry/components/editor/voice-suggestions';
+import type {
+  VoiceCrossDocTake,
+  VoiceDemoTake,
+  VoiceVaultFile,
+} from '@/registry/components/editor/voice-suggestions-engine';
 
 const DEMO_USERS: Readonly<Record<string, UserProfile>> = {
   alice: { id: 'alice', name: 'Alice' },
 };
 
-const createInitialDocument = (): EditorDocumentValue => ({
+const PLUGINS = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...BoardKit,
+  ...SuggestionKit,
+  ...DiscussionKit,
+];
+
+const createVaultEditor = (
+  initialValue?: NonNullable<Parameters<typeof createEditor>[0]>['initialValue']
+) => createEditor({ initialValue, plugins: PLUGINS, userId: 'alice' });
+
+const LAUNCH_SPEC = parseDocId('launch-spec') as DocId;
+const Q4_PRICING = parseDocId('q4-pricing') as DocId;
+
+const VAULT_FILES: readonly VoiceVaultFile[] = [
+  { id: LAUNCH_SPEC, name: 'launch-spec.md' },
+  { id: Q4_PRICING, name: 'q4-pricing.md' },
+];
+
+const paragraph = (id: string, text: string) => ({
+  children: [{ text }],
+  id,
+  type: 'paragraph',
+});
+
+const heading = (id: string, text: string) => ({
+  children: [{ text }],
+  id,
+  level: 2,
+  type: 'heading',
+});
+
+const note = (shapeId: string, text: string, fill: string, x: number) => ({
+  children: [{ children: [{ text }], type: 'paragraph' }],
+  fill,
+  place: { frame: 'frame-launch', frameOrigin: { x: 16, y: 20 }, x, y: 32 },
+  shapeId,
+  size: { height: 76, width: 162 },
+  type: 'boardNote',
+});
+
+const LAUNCH_SPEC_VALUE: EditorDocumentValue = {
   children: [
-    {
-      children: [{ text: 'Q2 Launch Brief' }],
-      id: 'voice-h1',
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        {
-          text: 'We plan to ship the onboarding flow next month with a completely manual setup wizard for every new team.',
-        },
-      ],
-      id: 'voice-p1',
-      type: 'paragraph',
-    },
+    heading('voice-h1', 'Q2 Launch Brief'),
+    paragraph(
+      'voice-p1',
+      'We plan to ship the onboarding flow next month with a completely manual setup wizard for every new team.'
+    ),
+    paragraph(
+      'launch-sla',
+      'Every Business team gets guided onboarding within 48 hours, backed by a 99.9% uptime SLA and a named success manager.'
+    ),
     {
       childRoots: { shapes: 'board:voice-launch' },
       children: [{ text: '' }],
@@ -61,15 +102,10 @@ const createInitialDocument = (): EditorDocumentValue => ({
       id: 'voice-board',
       type: 'board',
     },
-    {
-      children: [
-        {
-          text: 'The pricing page currently hides annual billing behind three clicks and uses vague copy for Pro teams. Reviewers can speak edits directly onto any block or board frame above.',
-        },
-      ],
-      id: 'voice-p2',
-      type: 'paragraph',
-    },
+    paragraph(
+      'voice-p2',
+      'Pricing moves to the Q4 model in q4-pricing.md, with annual billing surfaced on the first screen for Pro and Business teams.'
+    ),
   ],
   roots: {
     'board:voice-launch': [
@@ -83,40 +119,34 @@ const createInitialDocument = (): EditorDocumentValue => ({
         zIndex: 'a0',
       },
       {
-        children: [
-          { children: [{ text: 'Manual setup wizard' }], type: 'paragraph' },
-        ],
-        fill: 'yellow',
-        place: {
-          frame: 'frame-launch',
-          frameOrigin: { x: 16, y: 20 },
-          x: 16,
-          y: 32,
-        },
-        shapeId: 'note-onboarding',
-        size: { height: 76, width: 162 },
-        type: 'boardNote',
+        ...note('note-onboarding', 'Manual setup wizard', 'yellow', 16),
         zIndex: 'a1',
       },
       {
-        children: [
-          { children: [{ text: 'Hide annual pricing' }], type: 'paragraph' },
-        ],
-        fill: 'blue',
-        place: {
-          frame: 'frame-launch',
-          frameOrigin: { x: 16, y: 20 },
-          x: 192,
-          y: 32,
-        },
-        shapeId: 'note-pricing',
-        size: { height: 76, width: 162 },
-        type: 'boardNote',
+        ...note('note-pricing', 'Hide annual pricing', 'blue', 192),
         zIndex: 'a2',
       },
     ],
   },
-});
+};
+
+const Q4_PRICING_VALUE: EditorDocumentValue = {
+  children: [
+    heading('pricing-h1', 'Q4 Pricing Model'),
+    paragraph(
+      'pricing-tiers',
+      'Pro is $12 per editor per month and Business is $24 per editor per month, with unlimited documents on both tiers.'
+    ),
+    paragraph(
+      'pricing-annual',
+      'Annual billing applies a 20% annual discount to both tiers, and teams can switch plans at renewal without losing history.'
+    ),
+    paragraph(
+      'pricing-seats',
+      'Business adds SSO, audit logs, and priority support. Seat changes prorate to the day.'
+    ),
+  ],
+};
 
 const DEMO_VOICE_TAKES: readonly VoiceDemoTake[] = [
   {
@@ -128,22 +158,9 @@ const DEMO_VOICE_TAKES: readonly VoiceDemoTake[] = [
       blockId: 'voice-p1',
       kind: 'block',
       label: 'Paragraph 1',
-      preview: 'We plan to ship the onboarding flow next month…',
+      preview: 'We plan to ship the onboarding flow next month...',
     },
     transcript: 'Cut completely manual and change next month to this Friday.',
-  },
-  {
-    durationMs: 3600,
-    id: 'annual-billing',
-    label: 'Bold annual billing',
-    summary: 'Delete friction copy and bold annual billing on Paragraph 2',
-    target: {
-      blockId: 'voice-p2',
-      kind: 'block',
-      label: 'Paragraph 2',
-      preview: 'The pricing page currently hides annual billing…',
-    },
-    transcript: 'Delete behind three clicks and bold annual billing.',
   },
   {
     durationMs: 3400,
@@ -161,29 +178,34 @@ const DEMO_VOICE_TAKES: readonly VoiceDemoTake[] = [
   },
 ];
 
-export default function VoiceSuggestionsDemo() {
-  const [resetKey, setResetKey] = React.useState(0);
+const CROSS_DOC_TAKE: VoiceCrossDocTake = {
+  durationMs: 4600,
+  id: 'cross-doc-sla-discount',
+  label: 'Cross-doc: SLA & discount',
+  transcript:
+    'Tighten the SLA in launch-spec to 99.95% and flag the 20% annual discount in q4-pricing.',
+};
 
-  return (
-    <VoiceSuggestionsDemoEditor
-      key={resetKey}
-      onReset={() => setResetKey((current) => current + 1)}
-    />
-  );
-}
-
-function VoiceSuggestionsDemoEditor({ onReset }: { onReset: () => void }) {
-  const editor = useCreateEditor({
-    initialValue: createInitialDocument(),
-    plugins: [
-      ...BasicBlocksKit,
-      ...BasicMarksKit,
-      ...BoardKit,
-      ...SuggestionKit,
-      ...DiscussionKit,
-    ],
-    userId: 'alice',
+const createVault = () => {
+  const workspace = createWorkspace({
+    createEditor: ({ initialValue }) => createVaultEditor(initialValue),
   });
+
+  workspace.create({ id: LAUNCH_SPEC, initialValue: LAUNCH_SPEC_VALUE });
+  workspace.create({ id: Q4_PRICING, initialValue: Q4_PRICING_VALUE });
+
+  return workspace;
+};
+
+export default function VoiceSuggestionsDemo() {
+  const [workspace, setWorkspace] = React.useState(createVault);
+  const [round, setRound] = React.useState(0);
+
+  const reset = () => {
+    workspace.destroy();
+    setWorkspace(createVault());
+    setRound(round + 1);
+  };
 
   return (
     <div
@@ -191,40 +213,44 @@ function VoiceSuggestionsDemoEditor({ onReset }: { onReset: () => void }) {
       data-slot="voice-suggestions-demo"
     >
       <UserDirectoryProvider initialUsers={DEMO_USERS}>
-        <EditorRoot authored={{ intent: 'propose' }} editor={editor}>
-          <FixedToolbar className="justify-start gap-1 rounded-none border-b px-2 sm:px-3">
-            <ToolbarGroup>
-              <UndoToolbarButton aria-label="Undo" />
-              <RedoToolbarButton aria-label="Redo" />
-            </ToolbarGroup>
-
-            <div className="ms-auto flex items-center gap-1">
+        <VoiceVaultWorkspace
+          createEditor={createVaultEditor}
+          crossDocTake={CROSS_DOC_TAKE}
+          demoTakes={DEMO_VOICE_TAKES}
+          files={VAULT_FILES}
+          key={round}
+          toolbar={
+            <FixedToolbar
+              aria-label="Vault toolbar"
+              className="w-auto gap-0.5 rounded-none border-b-0 bg-transparent p-0"
+            >
+              <ToolbarGroup>
+                <UndoToolbarButton aria-label="Undo" />
+                <RedoToolbarButton aria-label="Redo" />
+              </ToolbarGroup>
               <ModeToolbarButton />
               <ToolbarButton
-                aria-label="Reset brief"
-                className="gap-1 px-2 text-xs"
-                onClick={onReset}
-                tooltip="Reset brief"
+                aria-label="Reset vault"
+                onClick={reset}
+                tooltip="Reset vault"
               >
                 <RotateCcwIcon className="size-3.5" />
-                <span className="hidden sm:inline">Reset</span>
               </ToolbarButton>
-            </div>
-          </FixedToolbar>
-
-          <VoiceSuggestionsWorkspace demoTakes={DEMO_VOICE_TAKES}>
-            <SuggestionReviewBar />
-            <EditorFrame className="min-h-0 min-w-0 flex-1">
-              <EditorContainer className="bg-background">
-                <Editor
-                  aria-label="Voice-to-suggestions brief document"
-                  className="mx-auto max-w-2xl px-5 pt-3 pb-24 text-[17px] leading-[1.65] sm:px-10 sm:pt-8 sm:leading-[1.8] [&_[data-board-note-paper]_*]:text-base [&_h2]:mb-2 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3"
-                  variant="none"
-                />
-              </EditorContainer>
-            </EditorFrame>
-          </VoiceSuggestionsWorkspace>
-        </EditorRoot>
+            </FixedToolbar>
+          }
+          workspace={workspace}
+        >
+          <SuggestionReviewBar />
+          <EditorFrame className="min-h-0 min-w-0 flex-1">
+            <EditorContainer className="bg-background">
+              <Editor
+                aria-label="Voice vault document"
+                className="mx-auto max-w-2xl px-5 pt-4 pb-24 text-[17px] leading-[1.65] sm:px-10 sm:pt-8 sm:leading-[1.8] [&_[data-board-note-paper]_*]:text-base [&_h2]:mb-2 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3"
+                variant="none"
+              />
+            </EditorContainer>
+          </EditorFrame>
+        </VoiceVaultWorkspace>
       </UserDirectoryProvider>
     </div>
   );

@@ -196,6 +196,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-wave4-voice-branch-and-gitsync-spans",
+      "href": "/registry/changelog/2026-12-04-wave4-voice-branch-and-gitsync-spans.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add multi-doc workspace branching to voice suggestions and lossless raw Markdown split view to GitSync",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "voice-suggestions",
+        "voice-suggestions-demo",
+        "gitsync",
+        "gitsync-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-workspace-query-bar",
       "href": "/registry/changelog/2026-12-04-workspace-query-bar.json",
       "status": "draft",
