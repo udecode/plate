@@ -39,11 +39,15 @@ const COPY = {
     desktop: '桌面',
     docs: '文档',
     files: '文件',
-    loadError: '无法加载源码。',
+    loadEmpty: '这个区块没有可显示的源码文件。',
+    loadError: (status: number) => `源码请求失败（HTTP ${status}）。`,
+    loadNetwork: '网络错误，无法加载源码。',
+    loadTimeout: '源码加载超时。',
     mobile: '手机',
     open: '在新标签页打开',
     preview: '预览',
     refresh: '刷新预览',
+    retry: '重试',
     tablet: '平板',
   },
   en: {
@@ -53,11 +57,16 @@ const COPY = {
     desktop: 'Desktop',
     docs: 'Docs',
     files: 'Files',
-    loadError: 'Could not load the source.',
+    loadEmpty: 'This block has no source files to show.',
+    loadError: (status: number) =>
+      `The source request failed (HTTP ${status}).`,
+    loadNetwork: 'A network error stopped the source from loading.',
+    loadTimeout: 'The source took too long to load.',
     mobile: 'Mobile',
     open: 'Open in new tab',
     preview: 'Preview',
     refresh: 'Refresh preview',
+    retry: 'Retry',
     tablet: 'Tablet',
   },
 } as const;
@@ -79,11 +88,19 @@ type SourceFile = {
   target?: string;
 };
 
+type SourceError = 'empty' | 'network' | 'timeout' | number;
+
 type SourceState =
   | { files: SourceFile[]; status: 'ready' }
-  | { status: 'error' | 'loading' };
+  | { reason: SourceError; status: 'error' }
+  | { status: 'loading' };
 
-const canvasHeight = 'h-[520px] md:h-[620px]';
+const SOURCE_TIMEOUT_MS = 15_000;
+
+const CANVAS_HEIGHTS = {
+  default: 'h-[520px] md:h-[620px]',
+  tall: 'h-[660px] md:h-[780px]',
+} as const;
 
 export function BlockPreviewFrame({
   block,
@@ -102,6 +119,7 @@ export function BlockPreviewFrame({
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const previewHref = `/blocks/${block.slug}`;
+  const canvasHeight = CANVAS_HEIGHTS[block.previewHeight ?? 'default'];
 
   // Mount the iframe once it nears the viewport and keep it mounted, so tab
   // switches only pay for the frames a reader scrolls to.
@@ -136,8 +154,8 @@ export function BlockPreviewFrame({
       id={block.slug}
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <h3 className="min-w-0 text-base font-semibold tracking-tight">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <h3 className="min-w-0 text-base font-semibold tracking-tight text-balance">
             <a
               className="underline-offset-4 hover:underline"
               href={`#${block.slug}`}
@@ -299,61 +317,123 @@ export function BlockPreviewFrame({
 
       {codeOpened && (
         <div className={cn(view !== 'code' && 'hidden')}>
-          <BlockSourceView copy={copy} slug={block.slug} />
+          <BlockSourceView
+            className={canvasHeight}
+            copy={copy}
+            slug={block.slug}
+          />
         </div>
       )}
     </section>
   );
 }
 
+function getSourceErrorMessage(
+  copy: (typeof COPY)[keyof typeof COPY],
+  reason: SourceError
+) {
+  if (typeof reason === 'number') return copy.loadError(reason);
+  if (reason === 'empty') return copy.loadEmpty;
+  if (reason === 'timeout') return copy.loadTimeout;
+
+  return copy.loadNetwork;
+}
+
 function BlockSourceView({
+  className,
   copy,
   slug,
 }: {
+  className: string;
   copy: (typeof COPY)[keyof typeof COPY];
   slug: string;
 }) {
   const [source, setSource] = React.useState<SourceState>({
     status: 'loading',
   });
+  const [attempt, setAttempt] = React.useState(0);
   const [activePath, setActivePath] = React.useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   React.useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SOURCE_TIMEOUT_MS);
 
-    fetch(`/api/registry-source/${encodeURIComponent(slug)}`)
-      .then(async (response) => {
-        const data: { files?: SourceFile[] | null } = await response.json();
+    const load = async () => {
+      try {
+        const response = await fetch(
+          `/api/registry-source/${encodeURIComponent(slug)}`,
+          { signal: controller.signal }
+        );
 
-        if (cancelled) return;
-        if (!response.ok || !data.files?.length) {
-          setSource({ status: 'error' });
+        if (!response.ok) {
+          setSource({ reason: response.status, status: 'error' });
 
           return;
         }
 
-        setSource({ files: data.files, status: 'ready' });
-      })
-      .catch(() => {
-        if (!cancelled) setSource({ status: 'error' });
-      });
+        const data: { files?: SourceFile[] | null } = await response.json();
+
+        setSource(
+          data.files?.length
+            ? { files: data.files, status: 'ready' }
+            : { reason: 'empty', status: 'error' }
+        );
+      } catch {
+        if (timedOut) setSource({ reason: 'timeout', status: 'error' });
+        else if (!controller.signal.aborted) {
+          setSource({ reason: 'network', status: 'error' });
+        }
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    };
+
+    void load();
 
     return () => {
-      cancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [slug]);
+  }, [attempt, slug]);
 
   const frameClassName = cn(
     'flex overflow-hidden rounded-xl border bg-code text-code-foreground',
-    canvasHeight
+    className
   );
 
   if (source.status !== 'ready') {
     return (
-      <div className={cn(frameClassName, 'items-center justify-center')}>
+      <div
+        className={cn(frameClassName, 'items-center justify-center')}
+        data-state={source.status}
+      >
         {source.status === 'error' ? (
-          <p className="text-sm text-muted-foreground">{copy.loadError}</p>
+          <div
+            className="flex max-w-sm flex-col items-center gap-3 px-6 text-center"
+            role="alert"
+          >
+            <p className="text-sm text-pretty text-muted-foreground">
+              {getSourceErrorMessage(copy, source.reason)}
+            </p>
+            <Button
+              className="h-8 gap-1.5 shadow-none"
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSource({ status: 'loading' });
+                setAttempt((value) => value + 1);
+              }}
+            >
+              <RotateCw />
+              {copy.retry}
+            </Button>
+          </div>
         ) : (
           <Spinner />
         )}

@@ -73,9 +73,91 @@ function getTemplateActions(
   ];
 }
 
+type RailOverflow = 'both' | 'left' | 'none' | 'right';
+
+type HashTarget = { behavior: ScrollBehavior; slug: string };
+
+function getRailOverflow(rail: HTMLElement): RailOverflow {
+  const left = rail.scrollLeft > 1;
+  const right = rail.scrollLeft < rail.scrollWidth - rail.clientWidth - 1;
+
+  if (left && right) return 'both';
+  if (left) return 'left';
+
+  return right ? 'right' : 'none';
+}
+
 export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
   const copy = COPY[locale];
   const [tab, setTab] = React.useState<BlockTab>('featured');
+  const [hashTarget, setHashTarget] = React.useState<HashTarget | null>(null);
+  const [railOverflow, setRailOverflow] = React.useState<RailOverflow>('none');
+  const railRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const rail = railRef.current;
+    const update = () => {
+      if (rail) setRailOverflow(getRailOverflow(rail));
+    };
+    const observer = new ResizeObserver(update);
+
+    if (rail) observer.observe(rail);
+    if (rail?.firstElementChild) observer.observe(rail.firstElementChild);
+    rail?.addEventListener('scroll', update, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      rail?.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  // Scroll only the rail so a tab switch never moves the page vertically.
+  React.useEffect(() => {
+    const rail = railRef.current;
+    const active = rail?.querySelector<HTMLElement>('[data-state="active"]');
+
+    if (!rail || !active) return;
+
+    const railRect = rail.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+
+    rail.scrollTo({
+      behavior: 'smooth',
+      left:
+        rail.scrollLeft +
+        activeRect.left -
+        railRect.left -
+        (railRect.width - activeRect.width) / 2,
+    });
+  }, [tab]);
+
+  React.useEffect(() => {
+    const openHash = (behavior: ScrollBehavior) => {
+      const slug = decodeURIComponent(window.location.hash.slice(1));
+      const block = BLOCKS.find((item) => item.slug === slug);
+
+      if (!block) return;
+
+      setTab((current) =>
+        getBlocksForTab(current).includes(block) ? current : block.category
+      );
+      setHashTarget({ behavior, slug });
+    };
+    const onHashChange = () => openHash('smooth');
+
+    openHash('auto');
+    window.addEventListener('hashchange', onHashChange);
+
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  React.useEffect(() => {
+    if (!hashTarget) return;
+
+    document
+      .getElementById(hashTarget.slug)
+      ?.scrollIntoView({ behavior: hashTarget.behavior, block: 'start' });
+  }, [hashTarget]);
 
   return (
     <div className="container-wrapper flex-1" data-slot="blocks-gallery">
@@ -129,11 +211,12 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
           aria-label={copy.tabs}
           className="sticky top-(--header-height) z-20 -mx-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6"
         >
-          <div className="no-scrollbar overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] px-4 md:[mask-image:none] md:px-6">
-            <div
-              className="flex w-max items-center gap-5 pr-6 md:pr-0"
-              role="tablist"
-            >
+          <div
+            ref={railRef}
+            className="no-scrollbar overflow-x-auto px-4 data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:px-6"
+            data-overflow={railOverflow}
+          >
+            <div className="flex w-max items-center gap-5" role="tablist">
               {BLOCK_TABS.map((value) => {
                 const active = value === tab;
 
@@ -186,7 +269,12 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
               />
             </section>
           ) : (
-            <BlockList key={tab} locale={locale} tab={tab} />
+            <BlockList
+              key={tab}
+              locale={locale}
+              tab={tab}
+              targetSlug={hashTarget?.slug}
+            />
           )}
         </div>
       </div>
@@ -194,11 +282,23 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
   );
 }
 
-function BlockList({ locale, tab }: { locale: BlocksLocale; tab: BlockTab }) {
+function BlockList({
+  locale,
+  tab,
+  targetSlug,
+}: {
+  locale: BlocksLocale;
+  tab: BlockTab;
+  targetSlug?: string;
+}) {
   const blocks = getBlocksForTab(tab);
-  const [visible, setVisible] = React.useState(
-    blocks.length > INITIAL_VISIBLE + 1 ? INITIAL_VISIBLE : blocks.length
+  const [expanded, setExpanded] = React.useState(
+    blocks.length <= INITIAL_VISIBLE + 1
   );
+  const targetIndex = blocks.findIndex((block) => block.slug === targetSlug);
+  const visible = expanded
+    ? blocks.length
+    : Math.max(INITIAL_VISIBLE, targetIndex + 1);
   const hidden = blocks.length - visible;
 
   return (
@@ -211,7 +311,7 @@ function BlockList({ locale, tab }: { locale: BlocksLocale; tab: BlockTab }) {
           className="self-center"
           type="button"
           variant="outline"
-          onClick={() => setVisible(blocks.length)}
+          onClick={() => setExpanded(true)}
         >
           {COPY[locale].showMore(hidden)}
         </Button>

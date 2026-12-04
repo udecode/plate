@@ -12,6 +12,8 @@ export type Block = {
   category: 'viral' | ProSliceCategory;
   description: string;
   docHref: string;
+  /** `tall` fits demos that stage a full phone frame in the preview. */
+  previewHeight?: 'tall';
   slug: string;
   tier: BlockTier;
   title: string;
@@ -423,9 +425,48 @@ const MIT_BLOCKS: Block[] = [
     tier: 'MIT',
     title: 'Workspace AI chat',
   },
+  {
+    category: 'workspace',
+    description:
+      'Reactive BYOK AI Autofill columns, multi-source Linked Views, an executive Dashboard, Feed and Map, conditional color rules and monotonic auto-IDs.',
+    docHref: '/docs/table',
+    slug: 'ai-autofill-views-demo',
+    tier: 'MIT',
+    title: 'AI autofill & linked views',
+  },
+  {
+    category: 'workspace',
+    description:
+      'A typed JSON postMessage bridge drives a native toolbar, keyboard insets and read-only locks, and restores the draft after a WebView reload.',
+    docHref: '/docs/mobile',
+    previewHeight: 'tall',
+    slug: 'mobile-webview-bridge-demo',
+    tier: 'MIT',
+    title: 'Mobile WebView bridge',
+  },
+  {
+    category: 'collaboration',
+    description:
+      'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
+    docHref: '/docs/local-sync',
+    slug: 'local-sync-demo',
+    tier: 'MIT',
+    title: 'Local-first sync & E2EE',
+  },
 ];
 
 export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];
+
+// Slugs that open their category tab ahead of catalog order, so flagship demos
+// sit above the "Show more" fold.
+const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
+  collaboration: ['board-demo', 'local-sync-demo'],
+  workspace: [
+    'agent-starter-demo',
+    'ai-autofill-views-demo',
+    'mobile-webview-bridge-demo',
+  ],
+};
 
 const FEATURED_SLUGS = [
   'agent-starter-demo',
@@ -443,7 +484,16 @@ export function getBlocksForTab(tab: BlockTab) {
     );
   }
 
-  return BLOCKS.filter((block) => block.category === tab);
+  const lead = CATEGORY_LEAD_SLUGS[tab] ?? [];
+  const rank = (block: Block) => {
+    const index = lead.indexOf(block.slug);
+
+    return index === -1 ? lead.length : index;
+  };
+
+  return BLOCKS.filter((block) => block.category === tab).sort(
+    (a, b) => rank(a) - rank(b)
+  );
 }
 
 export function getTabCount(tab: BlockTab) {
