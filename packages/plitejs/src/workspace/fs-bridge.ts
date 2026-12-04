@@ -7,6 +7,13 @@ import { cloneJson, isRecord, jsonEqual } from '../core/change/json';
 import { applyV4Steps } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
+import {
+  getValueRecords,
+  preserveValueRecords,
+  showsValueRecords,
+  showValueRecords,
+  withValueRecords,
+} from '../core/record-store';
 import type {
   EditorBranchConflict,
   EditorBranchConflictChoice,
@@ -369,12 +376,33 @@ const hashDocProjection = (doc: EditorDocumentValue): string =>
 const getStoredFrontmatter = (doc: EditorDocumentValue): unknown =>
   doc.meta?.[MARKDOWN_FRONTMATTER_KEY];
 
+const withDocumentMeta = (
+  source: EditorDocumentValue,
+  nextMeta: Record<string, NonNullable<EditorDocumentValue['meta']>[string]>
+): EditorDocumentValue => {
+  const cloned = cloneJson(source);
+  const recordsStore = getValueRecords(source);
+
+  if (Object.keys(nextMeta).length === 0) {
+    const { meta: _removed, records, ...rest } = cloned;
+    const withoutMeta: EditorDocumentValue =
+      records === undefined ? rest : { ...rest, records };
+
+    return showsValueRecords(source)
+      ? showValueRecords(withoutMeta, recordsStore)
+      : withValueRecords(withoutMeta, recordsStore);
+  }
+
+  return showsValueRecords(source)
+    ? showValueRecords({ ...cloned, meta: nextMeta }, recordsStore)
+    : withValueRecords({ ...cloned, meta: nextMeta }, recordsStore);
+};
+
 const applyFrontmatterToDoc = (
   doc: EditorDocumentValue,
   frontmatter: unknown
 ): EditorDocumentValue => {
-  const cloned = cloneJson(doc);
-  const nextMeta = cloned.meta ? { ...cloned.meta } : {};
+  const nextMeta = doc.meta ? cloneJson({ ...doc.meta }) : {};
 
   if (frontmatter === undefined) {
     delete nextMeta[MARKDOWN_FRONTMATTER_KEY];
@@ -384,13 +412,7 @@ const applyFrontmatterToDoc = (
     );
   }
 
-  if (Object.keys(nextMeta).length === 0) {
-    const { meta: _removed, ...rest } = cloned;
-
-    return rest;
-  }
-
-  return { ...cloned, meta: nextMeta };
+  return withDocumentMeta(doc, nextMeta);
 };
 
 const overlayMainProjection = (
@@ -399,10 +421,11 @@ const overlayMainProjection = (
   nextFrontmatter: unknown
 ): EditorDocumentValue => {
   const cloned = cloneJson(liveDoc);
-  const withMain: EditorDocumentValue = {
-    ...cloned,
-    children: cloneJson(nextMainChildren),
-  };
+  const recordsStore = getValueRecords(liveDoc);
+  const nextChildren = cloneJson(nextMainChildren);
+  const withMain: EditorDocumentValue = showsValueRecords(liveDoc)
+    ? showValueRecords({ ...cloned, children: nextChildren }, recordsStore)
+    : withValueRecords({ ...cloned, children: nextChildren }, recordsStore);
 
   return applyFrontmatterToDoc(withMain, nextFrontmatter);
 };
@@ -451,14 +474,13 @@ const preserveNonFrontmatterMeta = (
   targetDoc: EditorDocumentValue,
   frontmatter: unknown
 ): EditorDocumentValue => {
-  const cloned = cloneJson(targetDoc);
   const nextMeta: Record<
     string,
     NonNullable<EditorDocumentValue['meta']>[string]
   > = sourceMeta ? cloneJson(sourceMeta) : {};
 
-  if (cloned.meta) {
-    for (const [k, v] of Object.entries(cloned.meta)) {
+  if (targetDoc.meta) {
+    for (const [k, v] of Object.entries(targetDoc.meta)) {
       if (k !== MARKDOWN_FRONTMATTER_KEY) {
         nextMeta[k] = cloneJson(v);
       }
@@ -473,13 +495,7 @@ const preserveNonFrontmatterMeta = (
     );
   }
 
-  if (Object.keys(nextMeta).length === 0) {
-    const { meta: _removed, ...rest } = cloned;
-
-    return rest;
-  }
-
-  return { ...cloned, meta: nextMeta };
+  return withDocumentMeta(targetDoc, nextMeta);
 };
 
 const decodeJsonRecord = <T>(bytes: Uint8Array | null): T | null => {
@@ -864,7 +880,7 @@ export const openWorkspaceFilesystemBridge = async <
     const latestDoc = latestState.doc;
     const latestWsDoc = latestState.wsDoc;
 
-    let targetToCommit = cloneJson(nextDoc);
+    let targetToCommit = preserveValueRecords(nextDoc, cloneJson(nextDoc));
     let concurrentEditMerged = false;
 
     // If a live CRDT edit landed while disk I/O was awaiting, 3-way merge it onto nextDoc
@@ -973,7 +989,10 @@ export const openWorkspaceFilesystemBridge = async <
       bridgePort.setTransportBlocked(docId, true);
     }
 
-    let settledDoc = cloneJson(targetToCommit);
+    let settledDoc = preserveValueRecords(
+      targetToCommit,
+      cloneJson(targetToCommit)
+    );
     let frontiers: Frontiers = Object.freeze([]);
 
     if (oplog) {

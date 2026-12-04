@@ -1,4 +1,10 @@
 import { cloneJson, isRecord } from '../core/change/json';
+import {
+  getValueRecords,
+  showsValueRecords,
+  showValueRecords,
+  withValueRecords,
+} from '../core/record-store';
 import type {
   BlockIdSpanMap,
   BlockSpanEntry,
@@ -691,10 +697,23 @@ export const rebindDocumentIds = (
     }
   }
 
-  const reboundDoc: EditorDocumentValue = {
-    ...cloneJson(input.nextDoc),
-    children: reboundTopBlocks,
-  };
+  const clonedNext = cloneJson(input.nextDoc);
+  const nextRecords = getValueRecords(input.nextDoc);
+  const reboundDoc: EditorDocumentValue = showsValueRecords(input.nextDoc)
+    ? showValueRecords(
+        {
+          ...clonedNext,
+          children: reboundTopBlocks,
+        },
+        nextRecords
+      )
+    : withValueRecords(
+        {
+          ...clonedNext,
+          children: reboundTopBlocks,
+        },
+        nextRecords
+      );
 
   return Object.freeze({
     ambiguousBaseIds: Object.freeze(ambiguousBaseIds),
