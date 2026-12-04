@@ -216,6 +216,17 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
     setEditorLifetime(editor, 'released');
     releasePluginRecords(getInstalledRecordsInOrder(state), 'remove');
 
+    const releasedStore = peekOwnerStore(editor);
+
+    if (releasedStore?.timelineCleanups) {
+      const cleanups = [...releasedStore.timelineCleanups];
+
+      releasedStore.timelineCleanups.clear();
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+    }
+
     if (teardown.destroyRequested) {
       for (const record of getInstalledRecordsInOrder(state).toReversed()) {
         for (const cause of deactivatePluginRecord(record, 'remove')) {
@@ -236,6 +247,15 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
         ownerStore.indexRuntime = undefined;
         ownerStore.speculativeRuntime?.destroy();
         ownerStore.speculativeRuntime = undefined;
+        if (ownerStore.timelineCleanups) {
+          const cleanups = [...ownerStore.timelineCleanups];
+
+          ownerStore.timelineCleanups.clear();
+          for (const cleanup of cleanups) {
+            cleanup();
+          }
+          ownerStore.timelineCleanups = undefined;
+        }
       }
     }
   } finally {

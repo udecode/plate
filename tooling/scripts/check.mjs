@@ -1344,6 +1344,24 @@ export const steps = [
     key: [],
   },
   {
+    name: 'timeline-anchor-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:timeline-anchor-invariants',
+    light: 'pnpm check:timeline-anchor-invariants --light',
+    invariant:
+      'Deterministic 60-fps timeline frame round-trip across standard frame rates, cubic-bezier Newton+bisection solver with overshoot preservation, O(log K) track differential equivalence with total same-timestamp ordering, serialized re-entrant seeks, half-open loop wrap, zero editor commits on seeks, view-confined #1 session/document record bindings, and release/destroy lifecycle teardown hold.',
+    fix: 'Fix packages/plitejs/src/timeline/ or packages/plitejs/src/core/plugin-lifecycle.ts; debug with pnpm check:timeline-anchor-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/timeline-anchor-invariants.ts',
+      'packages/plitejs/src/timeline/',
+      'packages/plitejs/src/react/anchor-geometry.ts',
+      'packages/plitejs/src/react/hooks/use-timeline.ts',
+      'packages/plitejs/src/react/hooks/use-anchor-geometry.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'workspace-query-invariants',
     cores: 2,
     private: true,

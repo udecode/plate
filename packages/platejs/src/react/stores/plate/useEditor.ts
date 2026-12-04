@@ -31,11 +31,17 @@ import {
   useTargetViewState,
 } from '../../internal/plate-context';
 import {
+  type AnchorGeometry,
   type EditorSelectorDependency,
+  type NodeAnchorTarget,
   ReactUpdatePolicy,
   type StateFieldSetter,
+  type UseAnchorGeometryOptions,
   type UseRootEditorOptions,
   type UseStateFieldValueOptions,
+  usePliteAnchorGeometry,
+  usePliteAnchorGeometryFrame,
+  usePliteRegisterAnchor,
 } from '../../plite-react';
 import { useEditorSelector } from './useEditorSelector';
 
@@ -305,4 +311,75 @@ export function useSpeculativeLane(
 
     return target ? getSpeculativeLane(target, id) : null;
   }, [id, lanes, target]);
+}
+
+/**
+ * Subscribe a Plate React component to layout-stable and scale-normalized
+ * bounding-box geometry for a node, path anchor, element, or named toolbar
+ * target under the active (or given) Plate editor.
+ */
+export function useAnchorGeometry(
+  target: NodeAnchorTarget | null,
+  options?: UseAnchorGeometryOptions
+): AnchorGeometry | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteAnchorGeometry(target, resolvedOptions);
+}
+
+/**
+ * Subscribe imperatively to layout-stable anchor geometry under the active (or
+ * given) Plate editor without triggering React re-renders.
+ */
+export function useAnchorGeometryFrame(
+  target: NodeAnchorTarget | null,
+  onGeometry: (geometry: AnchorGeometry | null) => void,
+  options?: UseAnchorGeometryOptions
+): () => AnchorGeometry | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteAnchorGeometryFrame(target, onGeometry, resolvedOptions);
+}
+
+/**
+ * Return a ref callback that registers a toolbar button or chrome element under
+ * a named anchor id scoped to the active (or given) Plate editor.
+ */
+export function useRegisterAnchor(
+  id: string,
+  editor?: EditorRuntimeCarrier
+): (element: HTMLElement | null) => void {
+  const contextEditor = useOptionalEditor();
+
+  return usePliteRegisterAnchor(id, editor ?? contextEditor ?? undefined);
 }

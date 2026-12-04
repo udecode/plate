@@ -323,6 +323,7 @@ them. Every other value keeps its binding, as
 | `useEditorFocused`, `useEditorComposing`, `useEditorReadOnly` | The same names | The calls are the same. Plate reads the selected editing area. |
 | `useStateFieldValue(field, options)`, `useSetStateField(field)` | The same names | Rebound to Plate's `useEditor()`, including passive `EditorProvider` targets. |
 | `useSpeculativeLanes(editor?)`, `useSpeculativeLane(id, editor?)` | The same names | Rebound to Plate's `useOptionalEditor()`, reading visible speculative lanes from context or an explicit editor or view. |
+| `useAnchorGeometry(target, options?)`, `useAnchorGeometryFrame(target, onGeometry, options?)`, `useRegisterAnchor(id, editor?)` | The same names | Rebound to Plate's `useOptionalEditor()` and active `editableRef`, measuring layout-stable node and named toolbar anchors under `EditorRoot` or `EditorProvider`. |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | The options are the same. |
 | `useElement()` | `useElement(MyPlugin)` | `useElement()` without arguments returns the nearest element and throws outside an element component; passing a plugin narrows the return type. |
 | `usePath(selector?, options?)` | `usePath(selector?, options?)` | Plite returns `null` outside an element renderer; Plate throws outside an element component. Both accept optional path selectors and `equalityFn`. |

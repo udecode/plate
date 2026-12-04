@@ -140,6 +140,32 @@ export {
   useSpeculativeLane,
   useSpeculativeLanes,
 } from './hooks/use-speculative-lanes';
+export {
+  type AnchorGeometry,
+  type AnchorGeometryOptions,
+  type AnchorGeometryOwner,
+  type AnchorPoint,
+  type NodeAnchorTarget,
+  createAnchorGeometryOwner,
+  getNamedAnchorElement,
+  measureElementAnchorGeometry,
+  registerNamedAnchor,
+  resolveAnchorElement,
+  resolveAnchorPoint,
+  subscribeNamedAnchors,
+} from './anchor-geometry';
+export {
+  type UseAnchorGeometryOptions,
+  useAnchorGeometry,
+  useAnchorGeometryFrame,
+  useRegisterAnchor,
+} from './hooks/use-anchor-geometry';
+export {
+  useTimeline,
+  useTimelineFrame,
+  useTimelineSelector,
+  useTimelineTrack,
+} from './hooks/use-timeline';
 // Plugin
 export {
   type CreateEditorOptions,

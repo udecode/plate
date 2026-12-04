@@ -66,6 +66,12 @@ export type {
   ViewportRect,
   UseEditableClipOptions,
   UseSelectionGeometryOptions,
+  AnchorGeometry,
+  AnchorGeometryOptions,
+  AnchorGeometryOwner,
+  AnchorPoint,
+  NodeAnchorTarget,
+  UseAnchorGeometryOptions,
 } from './plite-react';
 export {
   useEditorEditableElement,
@@ -80,6 +86,17 @@ export {
   useRootChrome,
   useEditableClip,
   useSelectionGeometry,
+  createAnchorGeometryOwner,
+  getNamedAnchorElement,
+  measureElementAnchorGeometry,
+  registerNamedAnchor,
+  resolveAnchorElement,
+  resolveAnchorPoint,
+  subscribeNamedAnchors,
+  useTimeline,
+  useTimelineFrame,
+  useTimelineSelector,
+  useTimelineTrack,
   react,
   ReactUpdatePolicy,
 } from './plite-react';
@@ -153,11 +170,14 @@ export {
   useEditableRef,
   useEditorContainerRef,
   useOptionalEditor,
+  useRegisterAnchor,
   useRootEditor,
   useSetStateField,
   useSpeculativeLane,
   useSpeculativeLanes,
   useStateFieldValue,
+  useAnchorGeometry,
+  useAnchorGeometryFrame,
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';
 export { useEditorSelector } from './stores/plate/useEditorSelector';

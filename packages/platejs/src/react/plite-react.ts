@@ -64,6 +64,12 @@ export type {
   ViewportRect,
   UseEditableClipOptions,
   UseSelectionGeometryOptions,
+  AnchorGeometry,
+  AnchorGeometryOptions,
+  AnchorGeometryOwner,
+  AnchorPoint,
+  NodeAnchorTarget,
+  UseAnchorGeometryOptions,
 } from 'plitejs/react';
 
 export {
@@ -90,6 +96,20 @@ export {
   useSelectionGeometry,
   useSetStateField,
   useStateFieldValue,
+  createAnchorGeometryOwner,
+  getNamedAnchorElement,
+  measureElementAnchorGeometry,
+  registerNamedAnchor,
+  resolveAnchorElement,
+  resolveAnchorPoint,
+  subscribeNamedAnchors,
+  useAnchorGeometry as usePliteAnchorGeometry,
+  useAnchorGeometryFrame as usePliteAnchorGeometryFrame,
+  useRegisterAnchor as usePliteRegisterAnchor,
+  useTimeline,
+  useTimelineFrame,
+  useTimelineSelector,
+  useTimelineTrack,
   react,
   ReactUpdatePolicy,
 } from 'plitejs/react';

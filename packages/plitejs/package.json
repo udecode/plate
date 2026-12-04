@@ -126,6 +126,11 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
+    "./timeline": {
+      "types": "./dist/timeline/index.d.ts",
+      "import": "./dist/timeline/index.js",
+      "default": "./dist/timeline/index.js"
+    },
     "./workspace": {
       "types": "./dist/workspace/index.d.ts",
       "import": "./dist/workspace/index.js",
@@ -172,6 +177,7 @@
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
+    "lint:partition:timeline": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs timeline",
     "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs workspace",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs plitejs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs plitejs test",
@@ -186,6 +192,7 @@
     "test:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react-virtualized",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs sync",
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
+    "test:partition:timeline": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs timeline",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs workspace",
     "test:react": "vitest run --config ./vitest.config.mjs",
     "test:workers": "vitest run --config ./vitest.config.workers.mjs",

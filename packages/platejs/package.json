@@ -368,6 +368,11 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
+    "./timeline": {
+      "types": "./dist/timeline/index.d.ts",
+      "import": "./dist/timeline/index.js",
+      "default": "./dist/timeline/index.js"
+    },
     "./toc": {
       "types": "./dist/features/toc/index.d.ts",
       "import": "./dist/features/toc/index.js",

@@ -18678,6 +18678,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:AnchorGeometry": {
+          "aliases": [],
+          "documentation": "Layout-stable and viewport-accurate bounding-box measurement for one target.\n\nBoth `layoutRect` and `relativeRect` use the reference `container`'s\npadding-box origin (or document/viewport origin when no container is given).\n`layoutRect` is CSSOM integer-rounded and 100% immune to CSS `transform`\nanimations on the target or intermediate wrappers (`null` for `position: fixed`).\n`relativeRect` is subpixel-accurate across scroll, fractional widths, and\naxis-aligned CSS scale/zoom (`null` when the container is rotated, skewed,\nor scaled to zero).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "AnchorGeometry",
+          "runtime": false,
+          "signature": "type AnchorGeometry = Readonly<{\n  clipRect: ViewportRect | null;\n  containerScaleX: number | null;\n  containerScaleY: number | null;\n  layoutRect: ViewportRect | null;\n  relativeRect: ViewportRect | null;\n  scrollLeft: number;\n  scrollTop: number;\n  viewportRect: ViewportRect;\n  visible: boolean;\n  visibleRect: ViewportRect | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:AnchorGeometryOptions": {
+          "aliases": [],
+          "documentation": "Options controlling container coordinate space, view binding, and notification epsilon.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "AnchorGeometryOptions",
+          "runtime": false,
+          "signature": "type AnchorGeometryOptions = Readonly<{\n  containerRef?: RefObject<HTMLElement | null>;\n  editableRef?: RefObject<HTMLElement | null>;\n  epsilon?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:AnchorGeometryOwner": {
+          "aliases": [],
+          "documentation": "Imperative subscription controller for one anchored element's bounding-box geometry.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "AnchorGeometryOwner",
+          "runtime": false,
+          "signature": "type AnchorGeometryOwner = Readonly<{\n  activate: () => () => void;\n  getServerSnapshot: () => null;\n  getSnapshot: () => AnchorGeometry | null;\n  measureNow: () => AnchorGeometry | null;\n  refresh: () => void;\n  subscribe: (listener: (geometry: AnchorGeometry | null) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:AnchorOptions": {
           "aliases": [],
           "documentation": "",
@@ -18691,6 +18724,17 @@
             "TValue extends AnchorValue",
             "TRoot extends RootKey = RootKey"
           ]
+        },
+        "platejs/react:AnchorPoint": {
+          "aliases": [],
+          "documentation": "2D coordinate resolved from an anchor box.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "AnchorPoint",
+          "runtime": false,
+          "signature": "type AnchorPoint = Readonly<{\n  x: number;\n  y: number;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:AnchorValue": {
           "aliases": [],
@@ -19805,6 +19849,17 @@
           "typeParameters": [
             "V extends Value = Value"
           ]
+        },
+        "platejs/react:createAnchorGeometryOwner": {
+          "aliases": [],
+          "documentation": "Create an imperative anchor geometry owner that tracks scroll, resize,\nvisualViewport zoom, webfont loading, media load reflows, DOM mutations,\nAST commits, and named-anchor mount/unmount events.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "createAnchorGeometryOwner",
+          "runtime": true,
+          "signature": "declare function createAnchorGeometryOwner(editor: EditorRuntimeCarrier, initialTarget: NodeAnchorTarget | null, options?: AnchorGeometryOptions): AnchorGeometryOwner;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:createBlockFenceInputRule": {
           "aliases": [],
@@ -24296,6 +24351,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:getNamedAnchorElement": {
+          "aliases": [],
+          "documentation": "Read the currently mounted DOM element for a named anchor id.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "getNamedAnchorElement",
+          "runtime": true,
+          "signature": "getNamedAnchorElement: (editor: EditorRuntimeCarrier, id: string) => HTMLElement | null",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:getSpeculativeLane": {
           "aliases": [],
           "documentation": "Read one speculative lane projected for `editor` (returns `null` if absent, hidden, or frozen view).",
@@ -26015,6 +26081,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:measureElementAnchorGeometry": {
+          "aliases": [],
+          "documentation": "Synchronously measure an element's layout-stable `layoutRect`, scale-normalized\n`relativeRect`, live `viewportRect`, container scale, scroll offsets, and\nclip-chain visibility.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "measureElementAnchorGeometry",
+          "runtime": true,
+          "signature": "measureElementAnchorGeometry: (element: HTMLElement, options?: Readonly<{\n  clipRect?: ViewportRect | null;\n  container?: HTMLElement | null;\n}>) => AnchorGeometry",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:mergeRecordCrdtState": {
           "aliases": [],
           "documentation": "Join two `RecordCrdtState` snapshots. Strictly commutative, associative, and\nidempotent (`merge(a, b) == merge(b, a)`, `merge(merge(a, b), c) == merge(a, merge(b, c))`,\n`merge(a, a) == a`).",
@@ -26139,6 +26216,17 @@
           "name": "NodeAncestorsOptions",
           "runtime": false,
           "signature": "interface NodeAncestorsOptions {\n  reverse?: boolean;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:NodeAnchorTarget": {
+          "aliases": [],
+          "documentation": "Target describing an editor node, path anchor, DOM element, or named chrome slot.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "NodeAnchorTarget",
+          "runtime": false,
+          "signature": "type NodeAnchorTarget = Readonly<{\n  key: NodeKey;\n  kind: 'node-key';\n  root?: NamedRootKey;\n}> | Readonly<{\n  id: string;\n  kind: 'node-id';\n  root?: NamedRootKey;\n}> | Readonly<{\n  kind: 'node-path';\n  path: Path;\n  root?: NamedRootKey;\n}> | Readonly<{\n  anchor: ReadonlyAnchor<Path>;\n  kind: 'anchor';\n}> | Readonly<{\n  element: HTMLElement | null;\n  kind: 'element';\n}> | Readonly<{\n  id: string;\n  kind: 'named';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28537,6 +28625,17 @@
             "TSpec extends SchemaRecordSet"
           ]
         },
+        "platejs/react:registerNamedAnchor": {
+          "aliases": [],
+          "documentation": "Register a chrome or toolbar DOM element under a named anchor id scoped to\n`editor` (presentation-scoped with owner fallback). Cleanup verifies element\nidentity so React remounts never clobber the replacement node.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "registerNamedAnchor",
+          "runtime": true,
+          "signature": "registerNamedAnchor: (editor: EditorRuntimeCarrier, id: string, element: HTMLElement | null) => (() => void)",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:RenderElementProps": {
           "aliases": [],
           "documentation": "",
@@ -28673,6 +28772,28 @@
           "typeParameters": [
             "TWidget = never"
           ]
+        },
+        "platejs/react:resolveAnchorElement": {
+          "aliases": [],
+          "documentation": "Resolve a `NodeAnchorTarget` to its currently mounted `HTMLElement` while\nstrictly honoring the requesting editor view's lens and root confinement.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "resolveAnchorElement",
+          "runtime": true,
+          "signature": "resolveAnchorElement: (editor: EditorRuntimeCarrier, target: NodeAnchorTarget, editable?: HTMLElement | null) => HTMLElement | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:resolveAnchorPoint": {
+          "aliases": [],
+          "documentation": "Resolve a normalized `(ax, ay)` point inside a `ViewportRect` (defaults to center `0.5, 0.5`).",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "resolveAnchorPoint",
+          "runtime": true,
+          "signature": "resolveAnchorPoint: (rect: Pick<ViewportRect, 'height' | 'left' | 'top' | 'width'>, ax?: number, ay?: number) => AnchorPoint",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:ResolvedSpeculativeAnchor": {
           "aliases": [],
@@ -30388,6 +30509,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:subscribeNamedAnchors": {
+          "aliases": [],
+          "documentation": "Subscribe to named anchor mount/unmount updates for `editor` and its owner.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "subscribeNamedAnchors",
+          "runtime": true,
+          "signature": "subscribeNamedAnchors: (editor: EditorRuntimeCarrier, listener: () => void) => (() => void)",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:subscribeSpeculativeLanes": {
           "aliases": [],
           "documentation": "Subscribe to synchronous speculative lane changes visible on `editor`.",
@@ -31246,6 +31378,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:useAnchorGeometry": {
+          "aliases": [],
+          "documentation": "Subscribe a Plate React component to layout-stable and scale-normalized\nbounding-box geometry for a node, path anchor, element, or named toolbar\ntarget under the active (or given) Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useAnchorGeometry",
+          "runtime": true,
+          "signature": "declare function useAnchorGeometry(target: NodeAnchorTarget | null, options?: UseAnchorGeometryOptions): AnchorGeometry | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:useAnchorGeometryFrame": {
+          "aliases": [],
+          "documentation": "Subscribe imperatively to layout-stable anchor geometry under the active (or\ngiven) Plate editor without triggering React re-renders.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useAnchorGeometryFrame",
+          "runtime": true,
+          "signature": "declare function useAnchorGeometryFrame(target: NodeAnchorTarget | null, onGeometry: (geometry: AnchorGeometry | null) => void, options?: UseAnchorGeometryOptions): () => AnchorGeometry | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:UseAnchorGeometryOptions": {
+          "aliases": [],
+          "documentation": "Options accepted by React anchor geometry hooks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "UseAnchorGeometryOptions",
+          "runtime": false,
+          "signature": "type UseAnchorGeometryOptions = AnchorGeometryOptions & Readonly<{\n  editor?: EditorRuntimeCarrier;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:useChildRoot": {
           "aliases": [],
           "documentation": "Resolve a stable same-runtime root key owned by an element.\n\nPrefer storing `childRoots[slot]` on the element when the child root is part\nof persisted document data. The node-key fallback is useful for ephemeral\nisland roots, but it is intentionally not a persistence contract.",
@@ -31626,6 +31791,17 @@
             "K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>"
           ]
         },
+        "platejs/react:useRegisterAnchor": {
+          "aliases": [],
+          "documentation": "Return a ref callback that registers a toolbar button or chrome element under\na named anchor id scoped to the active (or given) Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useRegisterAnchor",
+          "runtime": true,
+          "signature": "declare function useRegisterAnchor(id: string, editor?: EditorRuntimeCarrier): (element: HTMLElement | null) => void;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:useRootChrome": {
           "aliases": [],
           "documentation": "Create props for root-level mouse interaction outside editable content.\n\nEach mounted `Editable` of the root is a copy of it. A press acts on the copy\nthat the chrome surrounds, even while another copy of that root was used\nlast. A press on a control or widget inside the chrome, such as a button,\nacts on no copy. When one chrome holds several copies, a press outside them\nacts on the copy used last, or else the first. Chrome of the primary\ndocument inside another chrome of it acts as part of the outer one. A press\nthat an `Editable` of another root around the chrome handles first never\nreaches the chrome.",
@@ -31766,6 +31942,57 @@
           "source": null,
           "typeParameters": [
             "TValue = unknown"
+          ]
+        },
+        "platejs/react:useTimeline": {
+          "aliases": [],
+          "documentation": "Create and own a `Timeline` across renders, safe under React 19 StrictMode\ndouble-mounts. Destroys the previous instance when `deps` change or after\nreal unmount.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useTimeline",
+          "runtime": true,
+          "signature": "declare function useTimeline<TValues extends Readonly<Record<string, unknown>> = Record<string, never>>(factory: () => Timeline<TValues>, deps: DependencyList): Timeline<TValues>;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>> = Record<string, never>"
+          ]
+        },
+        "platejs/react:useTimelineFrame": {
+          "aliases": [],
+          "documentation": "Subscribe imperatively to every timeline frame or seek without triggering\nReact re-renders. Runs `onFrame` immediately on mount and on every update.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useTimelineFrame",
+          "runtime": true,
+          "signature": "declare function useTimelineFrame(timeline: TimelineReadable | null, onFrame: (snapshot: TimelineSnapshot) => void): void;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:useTimelineSelector": {
+          "aliases": [],
+          "documentation": "Select a discrete slice of a `TimelineSnapshot` for React rendering.\nRe-renders only when the selected value changes under `isEqual` (`Object.is`\nby default), caching the last reference to avoid `useSyncExternalStore`\nobject-identity loops.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useTimelineSelector",
+          "runtime": true,
+          "signature": "declare function useTimelineSelector<T>(timeline: TimelineReadable, selector: (snapshot: TimelineSnapshot) => T, isEqual?: (previous: T, next: T) => boolean): T;\ndeclare function useTimelineSelector<T>(timeline: TimelineReadable | null, selector: (snapshot: TimelineSnapshot) => T, isEqual?: (previous: T, next: T) => boolean): T | undefined;",
+          "source": null,
+          "typeParameters": [
+            "T"
+          ]
+        },
+        "platejs/react:useTimelineTrack": {
+          "aliases": [],
+          "documentation": "Subscribe a React component to one timeline track value, re-rendering only\nwhen the evaluated track value changes under `isEqual`.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useTimelineTrack",
+          "runtime": true,
+          "signature": "declare function useTimelineTrack<TValues extends Readonly<Record<string, unknown>>, K extends keyof TValues>(timeline: Timeline<TValues>, trackId: K, isEqual?: (previous: TValues[K], next: TValues[K]) => boolean): TValues[K];\ndeclare function useTimelineTrack<TValues extends Readonly<Record<string, unknown>>, K extends keyof TValues>(timeline: Timeline<TValues> | null, trackId: K, isEqual?: (previous: TValues[K], next: TValues[K]) => boolean): TValues[K] | undefined;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>>",
+            "K extends keyof TValues"
           ]
         },
         "platejs/react:UseViewElementAttributes": {
@@ -35783,6 +36010,267 @@
           "name": "voidChildren",
           "runtime": true,
           "signature": "voidChildren: Text[]",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:bindTimelineRecordTrack": {
+          "aliases": [],
+          "documentation": "Bind a timeline track to a `#1` session or document `RecordSet` through the\nsupplied editor view. Reads and commits stay confined to that view (honoring\n`EditorLens` projection and frozen document views), while 60-fps timeline\nseeks never write back into `editor.update`.",
+          "entrypoint": "platejs/timeline",
+          "kind": "function",
+          "name": "bindTimelineRecordTrack",
+          "runtime": true,
+          "signature": "declare function bindTimelineRecordTrack<TValues extends Readonly<Record<string, unknown>>, K extends keyof TValues, TRecordSet extends string | RecordSetHandle = string>(timeline: Timeline<TValues>, editor: EditorRuntimeCarrier, recordSet: TRecordSet, options: BindTimelineRecordTrackOptions<TValues, K, TRecordSet>): () => void;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>>",
+            "K extends keyof TValues",
+            "TRecordSet extends string | RecordSetHandle = string"
+          ]
+        },
+        "platejs/timeline:BindTimelineRecordTrackOptions": {
+          "aliases": [],
+          "documentation": "Options for binding a `#1` session or document record set to a timeline track.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "BindTimelineRecordTrackOptions",
+          "runtime": false,
+          "signature": "type BindTimelineRecordTrackOptions<TValues extends Readonly<Record<string, unknown>>, K extends keyof TValues, TRecordSet extends string | RecordSetHandle = string> = Readonly<{\n  filter?: (record: BoundTimelineRecordValue<TRecordSet>, id: string) => boolean;\n  toKeyframe?: (record: BoundTimelineRecordValue<TRecordSet>, id: string) => TimelineKeyframe<TValues[K]> | null;\n  trackId: K;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>>",
+            "K extends keyof TValues",
+            "TRecordSet extends string | RecordSetHandle = string"
+          ]
+        },
+        "platejs/timeline:BoundTimelineRecordValue": {
+          "aliases": [],
+          "documentation": "Record value passed to `bindTimelineRecordTrack` filter and mapper callbacks.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "BoundTimelineRecordValue",
+          "runtime": false,
+          "signature": "type BoundTimelineRecordValue<TRecordSet extends string | RecordSetHandle> = TRecordSet extends RecordSetHandle<string, infer TSpec> ? RecordValueOfSpec<TSpec> : Readonly<Record<string, unknown>>;",
+          "source": null,
+          "typeParameters": [
+            "TRecordSet extends string | RecordSetHandle"
+          ]
+        },
+        "platejs/timeline:createTimeline": {
+          "aliases": [],
+          "documentation": "Create a deterministic scrubbable timeline clock with O(log K) keyframe\ntracks and zero React re-render overhead on 60-fps frame seeks.",
+          "entrypoint": "platejs/timeline",
+          "kind": "function",
+          "name": "createTimeline",
+          "runtime": true,
+          "signature": "declare function createTimeline<TValues extends Readonly<Record<string, unknown>> = Record<string, never>>(options: CreateTimelineOptions<TValues>): Timeline<TValues>;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>> = Record<string, never>"
+          ]
+        },
+        "platejs/timeline:CreateTimelineOptions": {
+          "aliases": [],
+          "documentation": "Configuration for creating a deterministic scrubbable timeline clock.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "CreateTimelineOptions",
+          "runtime": false,
+          "signature": "type CreateTimelineOptions<TValues extends Readonly<Record<string, unknown>> = Record<string, never>> = Readonly<{\n  clock?: TimelineClockDriver;\n  durationMs: number;\n  editor?: EditorRuntimeCarrier;\n  fps?: number;\n  initialTimeMs?: number;\n  loop?: boolean;\n  maxStepMs?: number;\n  playbackRate?: number;\n  tracks?: { readonly [K in keyof TValues]: TimelineTrackSpec<TValues[K]>; };\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>> = Record<string, never>"
+          ]
+        },
+        "platejs/timeline:defineTimelineKeyframeRecordSet": {
+          "aliases": [],
+          "documentation": "Define a mutable `#1` session- or document-scoped record set for storing\ndeclarative timeline keyframes (`trackId`, `atMs`, `value`, optional `easing`).",
+          "entrypoint": "platejs/timeline",
+          "kind": "function",
+          "name": "defineTimelineKeyframeRecordSet",
+          "runtime": true,
+          "signature": "declare function defineTimelineKeyframeRecordSet<const TName extends string, const TScope extends 'document' | 'session' = 'session'>(name: TName, options?: DefineTimelineKeyframeRecordSetOptions<TScope>): TimelineKeyframeRecordSetHandle<TName, TScope>;",
+          "source": null,
+          "typeParameters": [
+            "const TName extends string",
+            "const TScope extends 'document' | 'session' = 'session'"
+          ]
+        },
+        "platejs/timeline:DefineTimelineKeyframeRecordSetOptions": {
+          "aliases": [],
+          "documentation": "Options for `defineTimelineKeyframeRecordSet`.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "DefineTimelineKeyframeRecordSetOptions",
+          "runtime": false,
+          "signature": "type DefineTimelineKeyframeRecordSetOptions<TScope extends 'document' | 'session' = 'session'> = Readonly<{\n  scope?: TScope;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TScope extends 'document' | 'session' = 'session'"
+          ]
+        },
+        "platejs/timeline:evaluateEasing": {
+          "aliases": [],
+          "documentation": "Evaluate a timeline easing curve at normalized progress in `[0, 1]`.",
+          "entrypoint": "platejs/timeline",
+          "kind": "const",
+          "name": "evaluateEasing",
+          "runtime": true,
+          "signature": "evaluateEasing: (easing: TimelineEasing, progress: number) => number",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:evaluateTimelineTrack": {
+          "aliases": [],
+          "documentation": "Evaluate a standalone `TimelineTrackSpec` at `timeMs`.",
+          "entrypoint": "platejs/timeline",
+          "kind": "const",
+          "name": "evaluateTimelineTrack",
+          "runtime": true,
+          "signature": "evaluateTimelineTrack: <T>(track: TimelineTrackSpec<T>, timeMs: number) => T",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:frameToTimeMs": {
+          "aliases": [],
+          "documentation": "Convert an integer frame index to its exact timestamp in milliseconds.",
+          "entrypoint": "platejs/timeline",
+          "kind": "const",
+          "name": "frameToTimeMs",
+          "runtime": true,
+          "signature": "frameToTimeMs: (frame: number, fps?: number) => number",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:Timeline": {
+          "aliases": [],
+          "documentation": "Deterministic scrubbable timeline clock with O(log K) keyframe track evaluation.",
+          "entrypoint": "platejs/timeline",
+          "kind": "interface",
+          "name": "Timeline",
+          "runtime": false,
+          "signature": "interface Timeline<TValues extends Readonly<Record<string, unknown>> = Record<string, never>> extends TimelineReadable {\n  destroy(): void;\n  evaluate<K extends keyof TValues>(trackId: K, timeMs?: number): TValues[K];\n  evaluateAll(timeMs?: number): Readonly<TValues>;\n  getTrackKeyframes<K extends keyof TValues>(trackId: K): ReadonlyArray<TimelineKeyframe<TValues[K]>>;\n  pause(): void;\n  play(): void;\n  seek(timeMs: number): TimelineSnapshot;\n  seekFrame(frame: number): TimelineSnapshot;\n  setDurationMs(durationMs: number): TimelineSnapshot;\n  setLoop(loop: boolean): TimelineSnapshot;\n  setPlaybackRate(rate: number): TimelineSnapshot;\n  setTrackKeyframes<K extends keyof TValues>(trackId: K, keyframes: ReadonlyArray<TimelineKeyframe<TValues[K]>>): void;\n  step(deltaMs: number): TimelineSnapshot;\n  stepFrames(deltaFrames?: number): TimelineSnapshot;\n  subscribeTrack<K extends keyof TValues>(trackId: K, listener: (value: TValues[K], snapshot: TimelineSnapshot) => void, isEqual?: (previous: TValues[K], next: TValues[K]) => boolean): () => void;\n  syncExternalTime(timeMs: number, toleranceMs?: number): boolean;\n}",
+          "source": null,
+          "typeParameters": [
+            "TValues extends Readonly<Record<string, unknown>> = Record<string, never>"
+          ]
+        },
+        "platejs/timeline:TimelineClockDriver": {
+          "aliases": [],
+          "documentation": "Injectable clock and frame-scheduling driver for deterministic playback.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineClockDriver",
+          "runtime": false,
+          "signature": "type TimelineClockDriver = Readonly<{\n  now: () => number;\n  scheduleFrame: (callback: (nowMs: number) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:TimelineEasing": {
+          "aliases": [],
+          "documentation": "Easing curve shaping the outgoing segment from one keyframe to the next.\nCubic-bezier tuples use `[x1, y1, x2, y2]` with `0 <= x1, x2 <= 1`; `y1` and\n`y2` are unclamped so spring overshoot curves work.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineEasing",
+          "runtime": false,
+          "signature": "type TimelineEasing = 'ease-in' | 'ease-in-out' | 'ease-out' | 'hold' | 'linear' | readonly [number, number, number, number] | ((progress: number) => number);",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:TimelineKeyframe": {
+          "aliases": [],
+          "documentation": "Single keyframe point along a timeline track.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineKeyframe",
+          "runtime": false,
+          "signature": "type TimelineKeyframe<T = number> = Readonly<{\n  atMs: number;\n  /** Shapes the outgoing segment from this keyframe to the next keyframe. */\n  easing?: TimelineEasing;\n  id?: string;\n  value: T;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "T = number"
+          ]
+        },
+        "platejs/timeline:TimelineKeyframeRecordSetHandle": {
+          "aliases": [],
+          "documentation": "Typed `#1` record set handle storing timeline keyframes.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineKeyframeRecordSetHandle",
+          "runtime": false,
+          "signature": "type TimelineKeyframeRecordSetHandle<TName extends string = string, TScope extends 'document' | 'session' = 'session'> = RecordSetHandle<TName, TimelineKeyframeRecordSpec<TScope>>;",
+          "source": null,
+          "typeParameters": [
+            "TName extends string = string",
+            "TScope extends 'document' | 'session' = 'session'"
+          ]
+        },
+        "platejs/timeline:TimelineKeyframeRecordSpec": {
+          "aliases": [],
+          "documentation": "Canonical `#1` schema specification for timeline keyframe records.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineKeyframeRecordSpec",
+          "runtime": false,
+          "signature": "type TimelineKeyframeRecordSpec<TScope extends 'document' | 'session' = 'session'> = Readonly<{\n  fields: Readonly<{\n    atMs: PropertyNumberDescriptor<{\n      readonly required: true;\n    }>;\n    easing: PropertyJsonDescriptor<TimelineStoredEasing>;\n    trackId: PropertyStringDescriptor<{\n      readonly required: true;\n    }>;\n    value: PropertyJsonDescriptor<EditorJsonValue, {\n      readonly required: true;\n    }>;\n  }>;\n  mutable: true;\n  scope: TScope;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TScope extends 'document' | 'session' = 'session'"
+          ]
+        },
+        "platejs/timeline:TimelineReadable": {
+          "aliases": [],
+          "documentation": "Minimal read-and-subscribe timeline surface accepted by React clock hooks.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineReadable",
+          "runtime": false,
+          "signature": "type TimelineReadable = Readonly<{\n  getSnapshot: () => TimelineSnapshot;\n  subscribe: (listener: (snapshot: TimelineSnapshot) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:TimelineSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot of a timeline clock's state at one instant.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineSnapshot",
+          "runtime": false,
+          "signature": "type TimelineSnapshot = Readonly<{\n  durationMs: number;\n  fps: number;\n  frame: number;\n  loop: boolean;\n  playbackRate: number;\n  playing: boolean;\n  progress: number;\n  timeMs: number;\n  totalFrames: number;\n  trackRevision: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:TimelineStoredEasing": {
+          "aliases": [],
+          "documentation": "Serializable easing values allowed in persisted or session keyframe records.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineStoredEasing",
+          "runtime": false,
+          "signature": "type TimelineStoredEasing = Exclude<TimelineEasing, (progress: number) => number>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/timeline:TimelineTrackSpec": {
+          "aliases": [],
+          "documentation": "Declarative track definition evaluated deterministically at any timestamp.",
+          "entrypoint": "platejs/timeline",
+          "kind": "type",
+          "name": "TimelineTrackSpec",
+          "runtime": false,
+          "signature": "type TimelineTrackSpec<T = number> = Readonly<{\n  defaultEasing?: TimelineEasing;\n  initialValue: T;\n  interpolate?: (from: T, to: T, progress: number) => T;\n  keyframes?: ReadonlyArray<TimelineKeyframe<T>>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "T = number"
+          ]
+        },
+        "platejs/timeline:timeMsToFrame": {
+          "aliases": [],
+          "documentation": "Convert a millisecond timestamp to its canonical zero-based frame index.\nUses a 1e-9 epsilon so exact frame timestamps round-trip losslessly across\n23.976, 24, 29.97, 30, 60, and 120 fps.",
+          "entrypoint": "platejs/timeline",
+          "kind": "const",
+          "name": "timeMsToFrame",
+          "runtime": true,
+          "signature": "timeMsToFrame: (timeMs: number, fps?: number) => number",
           "source": null,
           "typeParameters": []
         },

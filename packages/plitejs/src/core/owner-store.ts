@@ -538,6 +538,7 @@ export interface EditorOwnerStore {
   snapshotVersion: number;
   speculativeRuntime: EditorSpeculativeRuntimeHooks | undefined;
   stateViewTransformGeneration: number;
+  timelineCleanups: Set<() => void> | undefined;
   typedMarks: TypedMarks | undefined;
   unloadedRecords: unknown;
   unloadedRecordStore: RecordStore | undefined;
@@ -614,6 +615,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   snapshotVersion: 0,
   speculativeRuntime: undefined,
   stateViewTransformGeneration: 0,
+  timelineCleanups: undefined,
   typedMarks: undefined,
   unloadedRecords: undefined,
   unloadedRecordStore: undefined,

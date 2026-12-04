@@ -22,7 +22,8 @@
     "../src/diff/**/*",
     "../src/dom/**/*",
     "../src/history/**/*",
-    "../src/hyperscript/**/*"
+    "../src/hyperscript/**/*",
+    "../src/timeline/**/*"
   ],
   "references": [
     {
@@ -36,6 +37,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/testing.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/timeline.json"
     }
   ]
 }

@@ -115,6 +115,7 @@
         "./packages/platejs/src/react/features/table/index.ts"
       ],
       "platejs/testing": ["./packages/platejs/src/testing/index.ts"],
+      "platejs/timeline": ["./packages/platejs/src/timeline/index.ts"],
       "platejs/toc": ["./packages/platejs/src/features/toc/index.ts"],
       "platejs/toc/react": [
         "./packages/platejs/src/react/features/toc/index.ts"
@@ -163,6 +164,7 @@
       "plitejs/sync/react": ["./packages/plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": ["./packages/plitejs/src/sync/server/index.ts"],
       "plitejs/testing": ["./packages/plitejs/src/testing/index.ts"],
+      "plitejs/timeline": ["./packages/plitejs/src/timeline/index.ts"],
       "plitejs/workspace": ["./packages/plitejs/src/workspace/index.ts"],
       "plitejs/workspace/blobs": [
         "./packages/plitejs/src/workspace/blobs/index.ts"

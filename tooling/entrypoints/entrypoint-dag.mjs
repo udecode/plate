@@ -345,6 +345,7 @@ export const entrypointDags = {
         privateDirectory('docx/html', ['core', 'docx-internal'])
       ),
       history: headless(directory('history', [], ['plitejs/history'])),
+      timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       html: client(
         directory('html', ['core'], [], {
           runtimeProof: 'plate-plugin-client',
@@ -508,7 +509,7 @@ export const entrypointDags = {
     taskPartitions: {
       core: ['core'],
       migrations: ['migrations'],
-      proxies: ['diff', 'dom', 'history', 'hyperscript'],
+      proxies: ['diff', 'dom', 'history', 'hyperscript', 'timeline'],
       pagination: ['pagination'],
       'pagination-react': ['pagination/react'],
       react: ['react'],
@@ -578,7 +579,7 @@ export const entrypointDags = {
         })
       ),
       react: client(
-        directory('react', ['root', 'dom'], [], {
+        directory('react', ['root', 'dom', 'timeline'], [], {
           peerDependencies: ['react', 'react-dom'],
         })
       ),
@@ -616,6 +617,7 @@ export const entrypointDags = {
       testing: headless(
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
+      timeline: headless(directory('timeline', ['root'])),
       workspace: headless(directory('workspace', ['root', 'sync-wire'])),
       'workspace/blobs': headless(
         directory('workspace/blobs', [
@@ -658,6 +660,7 @@ export const entrypointDags = {
         'sync/react',
       ],
       testing: ['hyperscript', 'testing'],
+      timeline: ['timeline'],
       workspace: [
         'workspace',
         'workspace/blobs',

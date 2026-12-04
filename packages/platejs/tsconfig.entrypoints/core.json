@@ -26,6 +26,7 @@
     "../src/docx/import/**/*",
     "../src/docx/html/**/*",
     "../src/history/**/*",
+    "../src/timeline/**/*",
     "../src/html/**/*",
     "../src/html/server/**/*",
     "../src/hyperscript/**/*",
