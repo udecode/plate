@@ -1,0 +1,50 @@
+---
+title: 幻灯片演示
+description: 将 Plate 文档与白板编译为主题化 HTML 演示文稿、16:9 PDF 讲义、原生 OOXML .pptx 演示文件与鉴权 Durable Object 演讲者房间。
+---
+
+<ComponentPreview
+  name="deck-demo"
+  height="560px"
+  caption="点击 Present 浏览由标题与白板画框投影生成的幻灯片，体验演讲者备注、幻灯片总览与观众控制功能。"
+/>
+
+<ProSliceInfo name="deck" />
+
+## 解决的问题
+
+- 从同一份实时 Plate 文档中将标题、水平分隔线与空间白板画框投影为有序幻灯片，无需单独维护演示文稿文件。
+- 编译内置四套主题与严格脚本哈希 CSP 响应头的独立单文件 HTML 演示文稿，通过 Cloudflare Browser Run 生成无脚本的 16:9 幻灯片与纵向讲义 PDF，并输出零依赖的原生 OOXML PresentationML `.pptx` 文件（保留主题色、表格、代码块、提示框、白板画框与可选演讲者备注）。
+- 通过 Cloudflare Durable Object 房间同步实时演讲者翻页与黑屏状态，区分演讲者与观众 Bearer 令牌并按角色控制 `.pptx` 下载权限。
+- 在你自己的 Worker 部署中自动从观众响应里剥离隐藏页、演讲者备注与画框外草稿内容。
+
+## 快速开始
+
+```ts
+import type { DeckDocumentInput } from '@/lib/deck/deck-projection';
+import { createDeckRoomHandler } from '@/lib/deck/deck-room';
+
+export function buildDeckHandler(
+  loadDocument: () => Promise<{ document: DeckDocumentInput; revision: string }>,
+  env: { AUDIENCE_TOKEN: string; PRESENTER_TOKEN: string }
+) {
+  return createDeckRoomHandler({
+    allowedOrigins: ['https://app.example.com'],
+    audienceToken: env.AUDIENCE_TOKEN,
+    loadDocument,
+    presenterToken: env.PRESENTER_TOKEN,
+    projection: 'accepted',
+  });
+}
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/deck` 或 `npx @platejs/cli sync @plate-pro/deck` 安装或同步该模块时，还会将 `@/lib/deck/README.md` 复制到你的仓库中。该私有参考文档记录了全部导出类型、Durable Object 绑定、Cloudflare Browser Run 选项与编程智能体集成说明。
+
+## 相关文档
+
+- [幻灯片演示](/cn/docs/deck)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

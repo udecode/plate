@@ -1,0 +1,53 @@
+---
+title: 正式审批
+description: 在你自己的 Cloudflare Worker 与 D1 数据库上强制执行 CODEOWNERS 章节签核、已验证有效期计时器、已读确认与规范执行门禁。
+---
+
+<ComponentPreview
+  name="approvals-demo"
+  height="560px"
+  caption="在智能体、作者与安全负责人角色间切换，签核 Security 章节，并在达到法定人数后查看交接门禁放行。"
+/>
+
+<ProSliceInfo name="approvals" />
+
+## 解决的问题
+
+- 评估按标题作用域划分的 CODEOWNERS 规则、法定人数与职责分离机制，防止作者或智能体自行审批本人修改。
+- 将章节签核与文档已读确认绑定到内容摘要，当受控章节发生变更时自动撤销过期审批。
+- 通过 Cloudflare Cron 定时过期巡检追踪「已验证」有效期徽章，并在章节达到法定人数后返回需锁定的区块 ID。
+- 提供默认拒绝（fail-closed）的 HTTP Worker 处理器，覆盖状态查询、规范执行门禁、签核、验证与已读确认。
+- 将 D1 存储、主体身份解析、文档加载与 Cron 调度全部留在你自己的 Cloudflare 基础设施中。
+
+## 快速开始
+
+```ts
+import { type ApprovalAuthenticatedActor, createApprovalWorkerHandler } from '@/lib/approvals/approval-worker';
+import {
+  createApprovalWorkflow,
+  D1ApprovalWorkflowStore,
+  type D1DatabaseLike,
+} from '@/lib/approvals/approval-workflow';
+
+export function createApprovalsApi(
+  db: D1DatabaseLike,
+  authorize: (request: Request) => Promise<ApprovalAuthenticatedActor | null>
+) {
+  const workflow = createApprovalWorkflow({
+    rules: 'security @security-lead\n* @eng-lead',
+    store: new D1ApprovalWorkflowStore(db),
+  });
+  return createApprovalWorkerHandler({ authorize, workflow });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/approvals` 或 `npx @platejs/cli sync @plate-pro/approvals` 时，还会将 `@lib/approvals/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的引擎、存储与 Worker 符号、D1 表与 Cron 配置、HTTP 路由契约，以及编程智能体集成说明。
+
+## 相关文档
+
+- [区块锁定](/cn/docs/lock)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

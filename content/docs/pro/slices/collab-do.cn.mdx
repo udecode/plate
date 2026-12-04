@@ -1,0 +1,87 @@
+---
+title: Cloudflare DO 协作
+description: 在你自己的 Cloudflare Worker 中运行支持休眠的 Cloudflare Durable Object 协作房间、零知识端到端加密盲中继与租户隔离的工作区 Shape 同步。
+---
+
+<ProSliceInfo name="collab-do" />
+
+## 解决的问题
+
+- 在 Cloudflare Durable Objects 上运行支持休眠的实时文档协作房间，内置 SQLite 存储与持久化在线状态租约。
+- 为人类协作者与仅建议模式 AI 智能体签发并校验限定作用域的房间令牌，并可选启用令牌撤销检查。
+- 将防抖后的文档快照刷写至你的 D1 数据库或存储投影钩子，确保休眠或连接断开时绝不丢失编辑。
+- 在房间内部暴露 Streamable HTTP MCP 端点，让智能体通过 Bearer 鉴权接入，并执行按主体划分的可见性过滤与工具白名单。
+- 运行零知识端到端加密的 `BlindRelayRoom` Durable Object，内置仅追加 SQLite 信封存储、哈希链 `KeyEpochRecord` 校验、游标分页、流式字节上限与 WebSocket 扇出，且服务端绝不持有解密密钥。
+- 将 `platejs/workspace/server` Shape 局部同步封装为 Cloudflare Worker 与 Durable Object，支持默认拒绝（fail-closed）的 `canReadDocument` 过滤、租户级游标与 SQLite 原子批量提交。
+- 将 Durable Object 命名空间、D1 绑定、签名密钥与授权策略全部保留在你自己的 Cloudflare Worker 中。
+
+## 快速开始
+
+创建实时文档房间并签发短期房间令牌：
+
+```ts
+import type { RoomState } from 'platejs/sync/cloudflare';
+
+import { PlateDocumentRoomController } from '@/lib/sync/document-room';
+import { signRoomToken } from '@/lib/sync/room-token';
+
+export function createDocumentRoom(state: RoomState, signingSecret: string) {
+  return new PlateDocumentRoomController({ signingSecret, state });
+}
+
+export function issueToken(documentId: string, secret: string) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+
+  return signRoomToken({ access: 'edit', actor: 'user-1', documentId, exp }, secret);
+}
+```
+
+将零知识端到端加密盲中继 Durable Object 与租户隔离的工作区 Shape 同步一并挂载：
+
+```ts
+import type { RoomState } from 'platejs/sync/cloudflare';
+
+import { BlindRelayRoom } from '@/lib/sync/blind-relay-room';
+import {
+  createRoomTokenWorkspaceAuthorizer,
+  PlateWorkspaceShapeRoomController,
+} from '@/lib/sync/workspace-shape-worker';
+
+export function createBlindRelayRoom(state: RoomState, signingSecret: string) {
+  return new BlindRelayRoom({
+    signingSecret,
+    spaceId: 'acme-vault',
+    state,
+  });
+}
+
+export function createWorkspaceShapeRoom(
+  state: RoomState,
+  signingSecret: string,
+  tenantId: string,
+  workspaceId: string
+) {
+  return new PlateWorkspaceShapeRoomController({
+    authorize: createRoomTokenWorkspaceAuthorizer({
+      canReadDocument: (claims, docId) => claims.access !== 'read' || docId.startsWith('public-'),
+      expectedTenantId: tenantId,
+      signingSecret,
+      workspaceId,
+    }),
+    state,
+    tenantId,
+    workspaceId,
+  });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/collab-do` 或 `npx @platejs/cli sync @plate-pro/collab-do` 时，还会将 `@lib/sync/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的类与助手函数（`PlateDocumentRoomController`、`BlindRelayRoom`、`createWorkspaceShapeWorkerHandler`、`PlateWorkspaceShapeRoomController`）、Cloudflare Durable Object 与 D1 绑定配置、MCP 与 E2EE 中继契约，以及 `deploy-blind-relay-worker.mjs` 冒烟检查。
+
+## 相关文档
+
+- [实时同步](/cn/docs/sync)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

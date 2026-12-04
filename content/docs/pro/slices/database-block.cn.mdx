@@ -1,0 +1,53 @@
+---
+title: 数据库区块
+description: 在自有数据库之上嵌入结构化的表格、看板、时间轴、日历、画廊、透视表与图表视图，内置精确小数台账公式与 frontmatter 查询。
+---
+
+<ComponentPreview
+  name="records-demo"
+  height="560px"
+  caption="编辑 frontmatter 记录，或在表格、看板、时间轴、日历、画廊、透视表与图表视图间切换，实时查看公式、筛选与聚合结果的重新计算。"
+/>
+
+<ProSliceInfo name="database-block" />
+
+## 解决的问题
+
+- 为 Plate 文档新增类型化的数据库与查询区块模式，覆盖表格、看板、卡片、列表、时间轴、日历、画廊、透视表与图表视图。
+- 计算电子表格公式、关键路径时间轴依赖、透视交叉表与精确小数图表，避免浮点数精度漂移。
+- 按 YAML 或 TOML frontmatter 属性筛选、分组与排序工作区文档，支持电子表格安全的 CSV 导出与 CSP 沙箱隔离的服务端 SVG 图表渲染。
+- 将同一数据库发布为按角色隔离的外部门户、审批看板与条件采集表单，支持 Row Owner 线上投影、单元格条件访问规则、模式锁与管理员 View As 模拟（体验[数据库门户演示](/blocks/database-portal-demo)）。
+- 导入 `.csv`、`.xlsx` 与 Airtable 数据库，提供列类型推断、基于主键的 Merge with CSV 预演差异、原子并发提交与多工作表带样式 `.xlsx` 工作簿导出（体验[表格导入与导出演示](/blocks/table-io-demo)）。
+- 提供运行在你自有 D1、Postgres 或 API 数据层之上的默认拒绝 Web 标准 HTTP Worker 处理器，支持授权查询、行编辑、采集表单、自动化规则、定时触发器、一次性更新链接与工作簿导出（体验[行级自动化演示](/blocks/row-automations-demo)）。
+
+## 快速开始
+
+```ts
+import { createRecordsQueryHandler } from '@/lib/database/records-handler';
+
+export const handleRecordsRequest = createRecordsQueryHandler({
+  authorize: async (request) => {
+    const user = await verifySession(request);
+    if (!user) return { ok: false, status: 401 };
+    return {
+      ok: true,
+      principal: { actor: user.id, tenantId: user.orgId },
+    };
+  },
+  loadRecords: (principal) => loadWorkspaceRecords(principal.tenantId),
+});
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/database-block` 安装或通过 `npx @platejs/cli sync @plate-pro/database-block` 更新时，还会将 `README.md` 复制到你的仓库中。该私有参考文档涵盖全部导出插件、公式契约、HTTP 端点与智能体集成说明。
+
+## 相关文档
+
+- [表格](/cn/docs/table)
+- [数据库门户演示](/blocks/database-portal-demo)
+- [行级自动化演示](/blocks/row-automations-demo)
+- [表格导入与导出演示](/blocks/table-io-demo)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

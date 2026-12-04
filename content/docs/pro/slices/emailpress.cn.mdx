@@ -1,0 +1,53 @@
+---
+title: EmailPress
+description: 将单篇 Plate 期刊同时发布为 Web、RSS 与邮件客户端 HTML，内置 Cloudflare D1 订阅者分级鉴权、Resend 批量投递与一键退订。
+---
+
+<ComponentPreview
+  name="emailpress-demo"
+  height="560px"
+  caption="在 Compose 中编辑期刊主题与 Bento 区块，再切换到 Preview 检查邮件客户端渲染结果、分级可见性与 Gmail 截断余量。"
+/>
+
+<ProSliceInfo name="emailpress" />
+
+## 解决的问题
+
+- 将单篇 Plate 期刊编译为规范 Web HTML、公开 RSS XML、纯文本以及面向 Outlook、Gmail 与深色模式优化的表格布局邮件 HTML，并实时追踪 Gmail 截断体积。
+- 在 Web 页面、RSS 订阅源与邮件投递全链路强制执行订阅者等级控制与渠道可见性，确保付费内容区块不会泄露到公开订阅源或未鉴权页面。
+- 提供内置 D1 存储的自托管 Cloudflare Worker、零依赖 Resend 批量与广播适配器、签名订阅者会话以及 RFC 8058 一键退订端点。
+- 将你的订阅者名单、历史期刊归档、签名密钥与服务商 API 密钥完全保存在自有 Cloudflare 账号内。
+
+## 快速开始
+
+```ts
+import { D1NewsletterStore, createEmailPressWorkerHandler, createResendBroadcastAdapter, type D1DatabaseLike } from '@/lib/emailpress/emailpress-worker';
+
+export function buildEmailPressHandler(
+  db: D1DatabaseLike,
+  env: { RESEND_KEY: string; SESSION_SECRET: string; UNSUB_SECRET: string },
+  authorizeAdmin: (req: Request) => Promise<boolean>
+) {
+  return createEmailPressWorkerHandler({
+    authorizeAdmin,
+    deliveryAdapter: createResendBroadcastAdapter({ apiKey: env.RESEND_KEY }),
+    fromAddress: 'news@example.com',
+    publicationBaseUrl: 'https://news.example.com',
+    publicationName: 'Acme Weekly',
+    sessionSecret: env.SESSION_SECRET,
+    store: new D1NewsletterStore(db),
+    unsubscribeSecret: env.UNSUB_SECRET,
+  });
+}
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/emailpress` 或 `npx @platejs/cli sync @plate-pro/emailpress` 安装或同步该模块时，还会将 `@/lib/emailpress/README.md` 复制到你的仓库中。该私有参考文档记录了全部导出符号、D1 数据表配置、Resend 批量投递契约与编程智能体集成说明。
+
+## 相关文档
+
+- [导入与导出](/cn/docs/serializing)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

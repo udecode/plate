@@ -1,0 +1,52 @@
+---
+title: Plate Agent 入门套件
+description: 快速交付基于 Next.js 16、AI SDK v7 与 @shadcn/react 的全栈智能体工作区，内置富文本 PromptEditor、实时 Docs/Board/Ink/Table 产物、持久化、鉴权与部署技能。
+---
+
+<ProSliceInfo name="agent-starter" />
+
+## 解决的问题
+
+- 将纯文本 `<textarea>` 与静态 Markdown 聊天机器人模板（`shadcn-ui/chatbot-template`）升级为基于 `@plate/agent-starter` 构建的双栏 Cursor 与 Canvas 级智能体工作区。
+- 在 D1 或 Postgres 中持久化多租户、按所有者隔离的会话线程、服务端托管的对话记录、带单调递增修订检查点的单一所有权 Docs、Board、Ink 与 Table 产物（`owner: 'snapshot' | 'room'`），以及多问题 `ask_user` 人机协作（HITL）决策。
+- 在 Next.js 16 App Router（`/api/agent/[...route]`）与 Cloudflare Workers 上运行同一套默认拒绝（fail-closed）的鉴权与限流 Web 标准 API 处理器，并内置兼容 `@plate-pro/collab-do` 的租户级房间令牌。
+- 生成确定性的 Next.js 16 入门文件与带安全守卫的原地升级文件（替换未鉴权的 `/api/chat`），并配套 `plate-deploy-cloudflare`、`plate-deploy-vercel` 与 `plate-upgrade` 中的可执行部署和升级脚本。
+
+## 快速开始
+
+```ts
+import { createAgentStarterHandler } from '@/lib/agent-starter/starter-api';
+import {
+  MemoryAgentStarterStore,
+  MemoryRateLimiter,
+} from '@/lib/agent-starter/starter-store';
+
+export const handler = createAgentStarterHandler({
+  allowedModels: [
+    {
+      id: 'anthropic/claude-sonnet-5',
+      label: 'Claude Sonnet 5',
+      maxOutputTokens: 8192,
+      provider: 'anthropic',
+    },
+  ],
+  authenticate: (request) => getAuthenticatedPrincipal(request),
+  basePath: '/api/agent',
+  rateLimiter: new MemoryRateLimiter(),
+  roomSigningSecret: process.env.ROOM_SIGNING_SECRET,
+  runChatTurn,
+  store: new MemoryAgentStarterStore(),
+});
+```
+
+## 内置私有参考文档
+
+使用 `npx shadcn@latest add @plate-pro/agent-starter` 安装，或使用 `npx @platejs/cli sync @plate-pro/agent-starter` 更新时，还会将 `README.md` 复制到你的代码库。该私有参考文档涵盖 D1 与 Postgres 表结构、Upstash 原子限流、Next.js 16 通配路由接入、Cloudflare 与 Vercel 混合部署命令，以及 Business Trust Kernel 集成说明。
+
+## 相关文档
+
+- [Pro 模板](/cn/docs/pro/templates)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Plate Verify CI](/cn/docs/business/verify)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

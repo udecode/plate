@@ -1,0 +1,49 @@
+---
+title: 受众披露
+description: 按受众过滤文档视图、检测 PII 与特权条款、导出洁净的 DOCX、HTML、Markdown 或 JSON 副本，并合并来自交易对手子房间的编辑。
+---
+
+<ProSliceInfo name="disclosure" />
+
+## 解决的问题
+
+- 结合零网络校验和规则与可插拔 AI 模型扫描器，检测未脱敏的 PII（社会安全号、邮箱、电话、IBAN、支付卡号）及法律特权条款，返回带置信度分数与判定理由的稳定区块及偏移量建议。
+- 按目标受众投影文档，过滤受限区块、标题章节、命名标签页根节点与记录集合，同时清除敏感文本模式。
+- 导出洁净的外部副本（支持 DOCX、HTML、Markdown、纯文本或 JSON），剥离待决建议、内部评论与私有记录。
+- 为外部协作者创建降级非决策权限且初始状态已脱敏的隔离交易对手子房间，确保外部人员永远无法接触受限章节。
+- 将交易对手的修改以可审阅建议的形式合并回主编辑器，同时保留隐藏章节与并发的内部编辑。
+- 将鉴权回调、同步房间传输与策略决策完全保留在你自己的后端中。
+
+## 快速开始
+
+```ts
+import type { EditorDocumentValue } from 'platejs';
+import {
+  type AudienceDisclosurePolicy,
+  type CleanAudienceExportOptions,
+  exportCleanAudience,
+} from '@/lib/disclosure/disclosure';
+
+export function exportForCounterparty(
+  document: EditorDocumentValue,
+  plugins: CleanAudienceExportOptions['plugins']
+) {
+  const policy: AudienceDisclosurePolicy = {
+    audience: 'external',
+    canReadBlock: ({ block }) => block.audience !== 'internal',
+    stripAuthoredAndComments: true,
+  };
+  return exportCleanAudience(document, { format: 'docx', plugins, policy });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/disclosure` 或 `npx @platejs/cli sync @plate-pro/disclosure` 时，还会将 `@lib/disclosure/README.md` 复制到你的仓库中。该私有参考文档记录了全部导出的投影、洁净导出与交易对手合并符号、拒绝错误码、策略钩子及编程智能体集成说明。
+
+## 相关文档
+
+- [区块锁定](/cn/docs/lock)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

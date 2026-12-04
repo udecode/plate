@@ -1,0 +1,52 @@
+---
+title: 白板工作区
+description: 为应用添加协作式白板工作区，内置图形插件、受限空间 AI 智能体工具与实时画布叠层。
+---
+
+<ComponentPreview
+  name="board-demo"
+  height="560px"
+  caption="在白板区块中添加便签、图形、箭头与画框；支持拖拽元素并内联编辑便签文本。"
+/>
+
+<ProSliceInfo name="board-workspace" />
+
+## 解决的问题
+
+- 打包开箱即用的白板插件栈，涵盖画框、便签、几何图形、文本、箭头、图片、手绘笔迹与作者来源追踪。
+- 提供结构化读取与批量编辑工具，让 AI 智能体能够读取画布边界并提出原子级白板修改建议，同时不绕过人工审阅。
+- 将实时智能体光标、焦点区域与图形高亮投影至视口坐标系，并渲染为不拦截指针事件的 SVG 叠层。
+- 将白板工具与文档智能体工具整合至同一工具目录，并内置工具名称冲突检测。
+- 将模型选择、身份认证、同步房间托管与可见性策略完全保留在你自己的应用与服务端中。
+
+## 快速开始
+
+```ts
+import { createBoardAgent } from '@/lib/board/board-agent-tools';
+import {
+  createBoardWorkspaceEditor,
+  createInitialBoardValue,
+} from '@/lib/board/board-workspace';
+
+export async function readSprintBoard() {
+  const editor = createBoardWorkspaceEditor(createInitialBoardValue('Sprint map'));
+  const agent = createBoardAgent(editor, {
+    access: 'suggest',
+    authorId: 'agent:planner',
+    filter: 'allow-all',
+  });
+
+  return agent.execute('board_read', { boardId: 'board-main' });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/board-workspace` 或 `npx @platejs/cli sync @plate-pro/board-workspace` 时，还会将 `@lib/board/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的助手函数与类型、同步服务端叠层接入、工具限制，以及编程智能体集成说明。
+
+## 相关文档
+
+- [白板](/cn/docs/board)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)
