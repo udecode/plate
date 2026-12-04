@@ -1607,6 +1607,60 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/autofill-views-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-autofill-views-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-autofill-views-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/records-autofill-views.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-autofill-views',
+    type: 'registry:component',
+    description:
+      'Reactive BYOK AI Autofill columns (Summarize, Translate, Extract, Classify, Custom prompt), multi-source Linked Views across pages, 12-column Dashboard multi-widget layouts, Feed and Map (Place) views, Conditional color rules, and monotonic auto-increment ID columns.',
+    title: 'AI Autofill & Linked Views',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['ai-autofill-views-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/autofill-views-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-autofill-views-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-autofill-views-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-autofill-views-static',
+    type: 'registry:component',
+    description:
+      'Zero-JS static server renderer for multi-source Linked Views, Dashboard multi-widget layouts, Feed streams, and inline SVG Map views.',
+    title: 'AI Autofill & Linked Views Static',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['ai-autofill-views-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/agent-canvas-engine.ts',
         type: 'registry:lib',
       },

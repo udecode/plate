@@ -6432,6 +6432,196 @@
         ]
       }
     ],
+    "records-autofill-views": [
+      {
+        "name": "DataSourcesProvider",
+        "props": [
+          {
+            "name": "sources",
+            "required": true,
+            "type": "readonly DataSourceDefinition[]"
+          },
+          {
+            "name": "onSourcesChange",
+            "required": false,
+            "type": "(next: readonly DataSourceDefinition[]) => void"
+          },
+          {
+            "name": "provider",
+            "required": false,
+            "type": "AutofillProvider"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views.tsx"
+      },
+      {
+        "name": "LinkedViewElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-action",
+            "values": [
+              "add-row"
+            ]
+          },
+          {
+            "name": "data-autofill-column"
+          },
+          {
+            "name": "data-autofill-state"
+          },
+          {
+            "name": "data-row-color"
+          },
+          {
+            "name": "data-row-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "linked-view-dashboard",
+              "linked-view-element",
+              "linked-view-feed",
+              "linked-view-map",
+              "linked-view-table"
+            ]
+          },
+          {
+            "name": "data-stale-count"
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-tab-id"
+          },
+          {
+            "name": "data-view-id"
+          },
+          {
+            "name": "data-view-type"
+          },
+          {
+            "name": "data-widget-id"
+          },
+          {
+            "name": "data-widget-kind"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof LinkedViewPlugin>"
+        ]
+      },
+      {
+        "name": "LinkedViewMapSvgStatic",
+        "props": [
+          {
+            "name": "map",
+            "required": true,
+            "type": "MapViewProjection"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string",
+            "default": "'Map view'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cluster-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "linked-view-map-svg"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "LinkedViewStatic",
+        "props": [
+          {
+            "name": "sources",
+            "required": false,
+            "type": "readonly DataSourceDefinition[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "linked-view-static"
+            ]
+          },
+          {
+            "name": "data-view-type"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseLinkedViewPlugin>"
+        ]
+      }
+    ],
+    "records-autofill-views-static": [
+      {
+        "name": "LinkedViewMapSvgStatic",
+        "props": [
+          {
+            "name": "map",
+            "required": true,
+            "type": "MapViewProjection"
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string",
+            "default": "'Map view'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cluster-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "linked-view-map-svg"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "LinkedViewStatic",
+        "props": [
+          {
+            "name": "sources",
+            "required": false,
+            "type": "readonly DataSourceDefinition[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "linked-view-static"
+            ]
+          },
+          {
+            "name": "data-view-type"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseLinkedViewPlugin>"
+        ]
+      }
+    ],
     "records-portal": [
       {
         "name": "DatabasePortalView",

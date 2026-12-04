@@ -809,8 +809,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "484d144b6565043e0dd385e3f87793941635c4441478be3a88357b3f5b964bc8",
-  "itemCount": 326,
+  "generation": "7e084bd38bee20db2d0b49cdd10612f65a015ce0b2c86d1e9ea496a882398e37",
+  "itemCount": 329,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1517,6 +1517,7 @@
     "r/agent-starter.json": "071090f4e70f3ecfa79715b06df368493fb7c20d485073956f4ade8fda27eaaa",
     "r/agent-trace-drawer.json": "930ef35cd18cf4dd80e3ab78c93afe02f10ea26bfa82f4ec7b306decfe40f438",
     "r/ai-api.json": "41a4a83b6387201b7b588c974cee461fa6713aea1173be962fe33e27f0da4bfd",
+    "r/ai-autofill-views-demo.json": "7479383563163b592122aacf99c937a32393f5fa8d22273fe6d8540db06049f7",
     "r/ai-caret.json": "da83757574517bb3ba1ddeb1c611e1c223f6d2693a2f097526efeb5f3e946922",
     "r/ai-config.json": "6eaa9a8ca48cacb25d85938b66cf891af184ad3e03c63451a222c6f7454e8065",
     "r/ai-menu.json": "33ba48d75624a5e35ad7496e2452e8f50476edd51726d3c2c53cae85b2293629",
@@ -1744,6 +1745,8 @@
     "r/procedure-runner.json": "a1deae6a39add49952fcdcd87a3419e164f07981f5727025934e290d707f529d",
     "r/prompt-editor-demo.json": "70925259bcd4726f906b66aa0462eaf2726cb7c24b2a44868acb151be1a9abe0",
     "r/prompt-editor.json": "ef27a1c0351a7474d17d2a3adea9eb08e94535580f19bb49050aeb8f03ee05d4",
+    "r/records-autofill-views-static.json": "7467a38e3876da1eb552cad170d5a0127e9e61385b71957572302157ea351e9f",
+    "r/records-autofill-views.json": "14736a9dfd42d8379bd3054a995d44246c855aecab724ae5111f072c39ab705f",
     "r/records-demo.json": "25ca16f693ae28bce02adb76156c2ea3b57257517e579719ea8e8f88f95b40b8",
     "r/records-portal-static.json": "375d20314e7d4d81192915c0029fa9ff0a8fdfc3cc98f9ebe1307775edd833cb",
     "r/records-portal.json": "770af8de48d3cebad6a569ae6b199b1491d8272fd5ffc391d951fd60f50a6014",
@@ -1755,7 +1758,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "8e05f83a9ab616789e6105754ed1a990768a3fa5fef016d9d0f9e746c6e38a25",
+    "r/registry.json": "b3fb62121a93f1d1d295017ac3d3aef4c5c558cf650808a0f410c5541e37a087",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

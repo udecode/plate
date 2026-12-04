@@ -371,6 +371,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Two synchronized multi-source Linked Views inside one live Plate document with reactive AI Autofill columns (Summarize and Translate), monotonic auto-increment IDs, Conditional color highlights, a Multi-Source Feed, a zero-dependency SVG Map view, and a 12-column Executive Dashboard.',
+    files: [
+      { path: 'examples/ai-autofill-views-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/ai-autofill-views-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/table' }],
+    },
+    name: 'ai-autofill-views-demo',
+    title: 'AI Autofill Columns & Multi-Source Linked Views',
+    type: 'registry:example',
+  },
+  {
+    description:
       'A Q4 product launch chat beside a three-mode canvas: mark up the launch page or the agent plan with Ink to send a steer turn, send board fairies to cluster and cite notes into chat, and edit a streamed budget table live across Ledger, Timeline, Chart, and Pivot.',
     files: [
       { path: 'examples/agent-canvas-demo.tsx', type: 'registry:example' },

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-ai-autofill-views",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-ai-autofill-views.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add AI Autofill columns, multi-source Linked Views, Dashboard/Feed/Map views, Conditional color, and Auto-IDs",
+  "targets": [
+    {
+      "name": "records-autofill-views",
+      "files": [
+        "apps/www/src/registry/components/editor/autofill-views-engine.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "apps/www/src/registry/components/editor/records-autofill-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-autofill-views-static",
+      "files": [
+        "apps/www/src/registry/components/editor/autofill-views-engine.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-autofill-views-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-autofill-views-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-autofill-views-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-ai-autofill-views",
+      "kind": "new",
+      "summary": "Add reactive BYOK AI Autofill columns (`Summarize`, `Translate`, `Extract`, `Classify`, `Custom prompt`), multi-source Linked Views (`BaseLinkedViewPlugin`, `LinkedViewElement`, `LinkedViewStatic`, `DataSourcesProvider`), 12-column Dashboard multi-widget layouts, Feed and Map (`Place`) views, Conditional color rules, and monotonic auto-increment ID columns over Records.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "records-autofill-views",
+        "records-autofill-views-static",
+        "ai-autofill-views-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ai-autofill-views",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

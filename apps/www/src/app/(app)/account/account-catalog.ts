@@ -254,6 +254,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace migration ZIP/XXE/SSRF/XSS/CSV quarantine, DLP-to-CloudSafe auto-tagging & WORM pwm1. receipts',
       },
+      {
+        id: 'enrichment-firewall-and-linked-view-redaction',
+        title:
+          'AI Autofill column-ACL prompt scoping, pre-egress PII/CloudSafe scrub, atomic spend caps, Linked-View two-world redaction & pef1. receipts',
+      },
     ],
     id: 'publishing',
   },
@@ -480,12 +485,14 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/records-demo',
     description:
-      'Structured table/board/timeline/calendar/gallery/pivot/chart contracts, exact-decimal calculated ledger engine, frontmatter query evaluator, CSP-sandboxed SVG chart endpoint, and D1/Postgres handler.',
+      'Structured table/board/timeline/calendar/gallery/pivot/chart/dashboard/feed/map contracts, exact-decimal calculated ledger engine, reactive AI Autofill & multi-source Linked Views Worker, atomic auto-ID sequences, CSP-sandboxed SVG chart/map endpoints, and D1/Postgres handlers.',
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/database-block.ts',
       '@lib/database/records-engine.ts',
       '@lib/database/records-handler.ts',
+      '@lib/database/autofill-views-engine.ts',
+      '@lib/database/autofill-views-worker.ts',
       '@lib/database/README.md',
     ],
     infra: 'Cloudflare Worker (D1) or Postgres + DO room',

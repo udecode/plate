@@ -11,6 +11,9 @@
       "2026-12-04-agent-artifact-workspace-extensions",
       "2026-12-03-add-agent-artifact-workspace"
     ],
+    "records-autofill-views": ["2026-12-04-ai-autofill-views"],
+    "records-autofill-views-static": ["2026-12-04-ai-autofill-views"],
+    "ai-autofill-views-demo": ["2026-12-04-ai-autofill-views"],
     "chat-table-morph": [
       "2026-12-04-chat-table-morph-live-explainer",
       "2026-12-03-chat-table-morph-demo"

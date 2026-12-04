@@ -6676,6 +6676,88 @@
       "type": "registry:component"
     },
     {
+      "name": "records-autofill-views",
+      "title": "AI Autofill & Linked Views",
+      "description": "Reactive BYOK AI Autofill columns (Summarize, Translate, Extract, Classify, Custom prompt), multi-source Linked Views across pages, 12-column Dashboard multi-widget layouts, Feed and Map (Place) views, Conditional color rules, and monotonic auto-increment ID columns.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/autofill-views-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/autofill-views-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-autofill-views-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/records-autofill-views-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-autofill-views-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-autofill-views-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/records-autofill-views.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-autofill-views.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "ai-autofill-views-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "records-autofill-views-static",
+      "title": "AI Autofill & Linked Views Static",
+      "description": "Zero-JS static server renderer for multi-source Linked Views, Dashboard multi-widget layouts, Feed streams, and inline SVG Map views.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/autofill-views-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/autofill-views-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-autofill-views-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/records-autofill-views-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/records-autofill-views-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/records-autofill-views-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ],
+        "examples": [
+          "ai-autofill-views-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "agent-canvas",
       "title": "Agent Canvas",
       "description": "A chat thread beside a multimodal canvas: Ink steer marks on replies and UI captures, a docked board with Pip, Milo and Sera fairies that cite clusters into chat, and streamed Markdown tables upgraded to live exact-decimal Ledger, Timeline, Chart and Pivot views.",
@@ -9359,6 +9441,40 @@
         },
         {
           "path": "src/registry/examples/values/tableio-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/table"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "ai-autofill-views-demo",
+      "title": "AI Autofill Columns & Multi-Source Linked Views",
+      "description": "Two synchronized multi-source Linked Views inside one live Plate document with reactive AI Autofill columns (Summarize and Translate), monotonic auto-increment IDs, Conditional color highlights, a Multi-Source Feed, a zero-dependency SVG Map view, and a 12-column Executive Dashboard.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/records-autofill-views.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/ai-autofill-views-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/ai-autofill-views-presets.ts",
           "type": "registry:example"
         }
       ],

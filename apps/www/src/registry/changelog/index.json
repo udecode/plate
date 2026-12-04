@@ -23,6 +23,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-ai-autofill-views",
+      "href": "/registry/changelog/2026-12-04-ai-autofill-views.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add AI Autofill columns, multi-source Linked Views, Dashboard/Feed/Map views, Conditional color, and Auto-IDs",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "records-autofill-views",
+        "records-autofill-views-static",
+        "ai-autofill-views-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-chat-table-morph-live-explainer",
       "href": "/registry/changelog/2026-12-04-chat-table-morph-live-explainer.json",
       "status": "draft",
