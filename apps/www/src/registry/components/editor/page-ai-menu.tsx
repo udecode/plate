@@ -20,11 +20,12 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+} from '@/registry/components/editor/dropdown-menu';
 import {
   type AiBlockContextSection,
   evaluatePageAiChromePolicy,
@@ -161,7 +162,7 @@ export function PageAiMenu({
           if (open) setPolicy(evaluate());
         }}
       >
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger>
           <Button
             className="h-8 gap-1.5"
             data-cloudsafe={cloudSafe.allowed ? undefined : 'blocked'}
@@ -180,40 +181,42 @@ export function PageAiMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
-          {blockedReason ? (
-            <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-amber-700 dark:text-amber-400">
-              <ShieldCheckIcon className="size-3.5" />
-              {blockedReason} · AI sharing is off
-            </DropdownMenuLabel>
-          ) : null}
-          {onAskAi ? (
-            <DropdownMenuItem
-              disabled={!policy?.allowCopyForAi}
-              onSelect={() => {
-                if (policy?.allowCopyForAi) onAskAi(policy.copyMarkdown);
-              }}
-            >
-              <SparklesIcon />
-              Ask AI about this page
-            </DropdownMenuItem>
-          ) : null}
-          {PROVIDERS.map((provider) => {
-            const url = policy?.providers[provider.id] ?? null;
-
-            return (
+          <DropdownMenuGroup>
+            {blockedReason ? (
+              <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-amber-700 dark:text-amber-400">
+                <ShieldCheckIcon className="size-3.5" />
+                {blockedReason} · AI sharing is off
+              </DropdownMenuLabel>
+            ) : null}
+            {onAskAi ? (
               <DropdownMenuItem
-                data-page-ai-provider={provider.id}
-                disabled={!policy?.allowExternalAi || !url}
-                key={provider.id}
+                disabled={!policy?.allowCopyForAi}
                 onSelect={() => {
-                  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                  if (policy?.allowCopyForAi) onAskAi(policy.copyMarkdown);
                 }}
               >
-                <ExternalLinkIcon />
-                {provider.label}
+                <SparklesIcon />
+                Ask AI about this page
               </DropdownMenuItem>
-            );
-          })}
+            ) : null}
+            {PROVIDERS.map((provider) => {
+              const url = policy?.providers[provider.id] ?? null;
+
+              return (
+                <DropdownMenuItem
+                  data-page-ai-provider={provider.id}
+                  disabled={!policy?.allowExternalAi || !url}
+                  key={provider.id}
+                  onSelect={() => {
+                    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                  }}
+                >
+                  <ExternalLinkIcon />
+                  {provider.label}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             disabled={!policy?.allowCopyForAi}

@@ -283,7 +283,7 @@ export function InlineTabGroupElement(
             role="tabpanel"
           >
             {slots.contentBoundary({
-              boundaryId: tabKey === undefined ? undefined : String(tabKey),
+              boundaryId: `${baseId}-panel-${index}`,
               copyPolicy: 'model',
               mounted: isActive,
               onMaterialize: () => {

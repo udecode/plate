@@ -1,5 +1,5 @@
 {
-  "generation": "c1ceab21a41974cf7b875ec2980b8c31ee6d26601163f2eb92c9975a7312688e",
+  "generation": "b960ab62c1f1653a7fa7b9a45b0ad8c243ddc12219e3947205ba7f094cc5080b",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8080,8 +8080,8 @@
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
-            "button",
-            "dropdown-menu"
+            "@plate/editor-dropdown-menu",
+            "button"
           ]
         },
         {
@@ -22302,8 +22302,8 @@
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
-            "button",
-            "dropdown-menu"
+            "@plate/editor-dropdown-menu",
+            "button"
           ]
         },
         {
@@ -36522,8 +36522,8 @@
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
-            "button",
-            "dropdown-menu"
+            "@plate/editor-dropdown-menu",
+            "button"
           ]
         },
         {
