@@ -188,6 +188,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace supertag schema locks, role-isolated field redaction, formula sandbox & signed WORM receipts',
       },
+      {
+        id: 'workspace-ai-agent-access-grant-and-scheduled-non-escalation',
+        title:
+          'Workspace AI Share-modal agent access grants, scheduled non-escalation, zero-oracle context/skills firewall & WORM pwa1. receipts',
+      },
     ],
     id: 'agents',
   },
@@ -920,6 +925,28 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
+    demoHref: '/blocks/workspace-ai-chat-demo',
+    description:
+      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and a generic Potion-ready Workspace AI client.',
+    docHref: '/docs/pro/slices/workspace-ai',
+    files: [
+      '@lib/workspace-ai/workspace-ai-engine.ts',
+      '@lib/workspace-ai/workspace-ai-store.ts',
+      '@lib/workspace-ai/workspace-ai-worker.ts',
+      '@lib/workspace-ai/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 + Cron Trigger (zero platejs runtime)',
+    name: 'workspace-ai',
+    registryDependencies: [
+      '@plate/workspace-ai-engine',
+      '@plate/workspace-ai-drawer',
+      '@plate/workspace-ai-drawer-static',
+    ],
+    relatedPluginHref: '/docs/ai',
+    title: 'Workspace AI Companion Chat & Scheduled Tasks Worker',
+  },
+  {
+    category: 'workspace',
     demoHref: '/blocks/workspace-migrator-demo',
     description:
       'Standalone Cloudflare Worker (zero editor runtime), D1 fenced-lease job store + R2 artifact storage, Notion 2025-09-03 / Confluence v2 / GitBook / Mintlify API batch connectors, SSRF-checked R2 asset re-hosting, and Business CloudSafe quarantine guard.',
@@ -1022,7 +1049,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

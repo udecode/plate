@@ -360,6 +360,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-workspace-ai-drawer",
+      "href": "/registry/changelog/2026-12-04-workspace-ai-drawer.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add workspace AI engine, docked drawer, static preview, and workspace-ai-chat-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "workspace-ai-engine",
+        "workspace-ai-drawer",
+        "workspace-ai-drawer-static",
+        "workspace-ai-chat-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-workspace-query-bar",
       "href": "/registry/changelog/2026-12-04-workspace-query-bar.json",
       "status": "draft",

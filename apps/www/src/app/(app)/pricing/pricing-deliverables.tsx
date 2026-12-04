@@ -249,6 +249,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Worker + D1 FTS5 或本地 stdio/HTTP',
     title: '多知识库 MCP、ACP 与 CloudSafe 记忆路由器',
   },
+  'workspace-ai': {
+    description:
+      '独立 Cloudflare Worker（无需编辑器运行时）、D1/Cron 原子日配额与租约围栏定时 AI 任务、页面级指令与工作区技能上下文编译、共享弹窗页面级智能体访问控制、防 SSRF 自带密钥 LLM 出站以及通用的 Potion 就绪 Workspace AI 客户端。',
+    infra: 'Cloudflare Workers + D1 + Cron 触发器（无需 platejs 运行时）',
+    title: '工作区伴随 AI 对话与定时任务 Worker',
+  },
   'workspace-migrator': {
     description:
       '独立 Cloudflare Worker（无需编辑器运行时）、D1 栅栏租约任务存储与 R2 产物存储、Notion 2025-09-03 / Confluence v2 / GitBook / Mintlify API 批量连接器、SSRF 校验的 R2 资源转存以及 Business CloudSafe 隔离守卫。',
@@ -328,6 +334,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'voice-compliance-consent-pii-and-zero-audio':
     '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
+  'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
+    '工作区 AI 共享弹窗智能体访问授权、定时任务防提权、零泄露上下文/技能防火墙与 WORM pwa1. 回执',
   'workspace-branch-inbox-and-refactor-locks':
     '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
   'workspace-migration-quarantine-dlp-and-cloudsafe':

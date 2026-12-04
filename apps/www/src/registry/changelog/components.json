@@ -639,6 +639,10 @@
     ],
     "gitsync": ["2026-12-04-wave4-voice-branch-and-gitsync-spans"],
     "gitsync-demo": ["2026-12-04-wave4-voice-branch-and-gitsync-spans"],
+    "workspace-ai-engine": ["2026-12-04-workspace-ai-drawer"],
+    "workspace-ai-drawer": ["2026-12-04-workspace-ai-drawer"],
+    "workspace-ai-drawer-static": ["2026-12-04-workspace-ai-drawer"],
+    "workspace-ai-chat-demo": ["2026-12-04-workspace-ai-drawer"],
     "workspace-query-bar": ["2026-12-04-workspace-query-bar"],
     "workspace-query-demo": ["2026-12-04-workspace-query-bar"],
     "agent-canvas": [

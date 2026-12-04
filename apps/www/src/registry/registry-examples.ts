@@ -655,6 +655,27 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A docked workspace AI drawer beside a Q4 launch doc: the active-page chip follows document switches, approval modes clamp to page grants, scheduled tasks preview tracked diffs, and Search or ask hands queries to the drawer.',
+    files: [
+      {
+        path: 'examples/workspace-ai-chat-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/workspace-ai-chat-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+    },
+    name: 'workspace-ai-chat-demo',
+    title: 'Workspace AI chat',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

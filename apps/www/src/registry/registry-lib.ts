@@ -115,4 +115,17 @@ export const registryLib: Registry['items'] = [
     name: 'workspace-migrator-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency Workspace AI policy engine: effective approval-mode clamping, Share-modal agent access grants, sanitized Page-as-Instructions and Skills context compilation, Search-or-Ask ranking, and UTC cron scheduling for creator-ceiling AI tasks.',
+    files: [
+      {
+        path: 'lib/workspace-ai-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'workspace-ai-engine',
+    type: 'registry:lib',
+  },
 ];

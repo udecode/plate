@@ -1,0 +1,62 @@
+---
+title: Workspace AI
+description: Run a self-hosted Cloudflare Worker with D1 and Cron for docked workspace AI chat, Page-as-Instructions, Workspace Skills, Share-modal agent access grants, and scheduled AI tasks.
+---
+
+<ComponentPreview
+  name="workspace-ai-chat-demo"
+  caption="Dock WorkspaceAiDrawer beside a live Plate document with a removable active-page chip, 3-tier approval modes, editable Page-as-Instructions and Workspace Skills pages, scheduled AI task diff previews, unified Search-or-Ask, and Share-modal Agent Access settings."
+/>
+
+<ProSliceInfo name="workspace-ai" />
+
+## What it solves
+
+- Runs a zero-editor-runtime Cloudflare Worker (`createWorkspaceAiWorker`) exposing both `fetch` and `scheduled` handlers over tenant-scoped D1 tables (`createD1WorkspaceAiStore`, `WORKSPACE_AI_D1_SCHEMA_SQL`) with optimistic `expectedRevision` compare-and-swap updates and payload-hashed idempotency.
+- Compiles active-page context, Page-as-Instructions pages, and Workspace Skills pages through the shared zero-import `workspace-ai-engine.ts` with fail-closed per-page read and agent access checks, zero-oracle omitted counts, surrogate-pair-safe truncation, and XML-escaped Spotlighting envelopes.
+- Executes pure UTC 5-field Vixie Cron scheduled AI tasks inside Cloudflare Cron Triggers with atomic single-batch daily-cap reservation, `leaseToken` fencing, single-run missed-slot coalescing, and pinned instruction/skill revision digests that block or clamp on drift.
+- Ships a generic Potion-ready Worker client adapter (`createWorkspaceAiClient`) alongside SSRF-hardened server-only BYOK LLM egress (`validateByokEndpointUrl`, `allowedByokHosts`), strict `Origin` allowlists, `?token=` rejection (`400`), and streaming byte caps (`413`).
+- Pairs directly with `@plate-business/security-kernel` for Share-modal settings-update and grantor ACL enforcement, server-side sync admission per-page grant checks, signed WORM receipts, and `plate verify --suite workspace-ai` CI.
+
+## Quickstart
+
+```ts
+import { createD1WorkspaceAiStore } from '@/lib/workspace-ai/workspace-ai-store';
+import { createWorkspaceAiWorker } from '@/lib/workspace-ai/workspace-ai-worker';
+
+function buildWorker(env: { DB: D1Database }) {
+  return createWorkspaceAiWorker({
+    allowedByokHosts: ['api.openai.com'],
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessWorkspaceAiGuard(),
+    requireBusinessGuard: true,
+    store: createD1WorkspaceAiStore(env.DB),
+  });
+}
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }, ctx: ExecutionContext) {
+    return buildWorker(env).fetch(request, env, ctx);
+  },
+  scheduled(
+    controller: ScheduledController,
+    env: { DB: D1Database },
+    ctx: ExecutionContext
+  ) {
+    return buildWorker(env).scheduled(controller, env, ctx);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/workspace-ai` or `npx @platejs/cli sync @plate-pro/workspace-ai` copies `@lib/workspace-ai/README.md` into your repository with D1 schema SQL, Wrangler Cron trigger setup, `plate-deploy-cloudflare` (`v1.37.0+`) deploy and smoke commands, and Business guard wiring.
+
+## Related
+
+- [AI](/docs/ai)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

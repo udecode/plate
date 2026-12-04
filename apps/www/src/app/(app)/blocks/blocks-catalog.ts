@@ -414,6 +414,15 @@ const MIT_BLOCKS: Block[] = [
     tier: 'MIT',
     title: 'Vault bridge workbench',
   },
+  {
+    category: 'workspace',
+    description:
+      'A docked AI drawer that follows the active page, clamps approval modes to page grants, and previews scheduled edits as tracked diffs.',
+    docHref: '/docs/suggestion',
+    slug: 'workspace-ai-chat-demo',
+    tier: 'MIT',
+    title: 'Workspace AI chat',
+  },
 ];
 
 export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];

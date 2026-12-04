@@ -7613,6 +7613,79 @@
       "type": "registry:component"
     },
     {
+      "name": "workspace-ai-drawer",
+      "title": "Workspace AI Drawer",
+      "description": "Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/workspace-ai-drawer-static.json",
+        "button",
+        "dialog",
+        "native-select",
+        "popover",
+        "switch",
+        "textarea"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-ai-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-ai-drawer.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-ai-drawer.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "workspace-ai-chat-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "workspace-ai-drawer-static",
+      "title": "Workspace AI Drawer Static",
+      "description": "Zero-JS server snapshot of the workspace AI companion: active page, approval mode, linked instructions and skills, scheduled task cadence, and the page agent access policy.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-ai-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-ai-drawer-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-ai-drawer-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "workspace-ai-chat-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "supertags",
       "title": "Workspace Supertags",
       "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
@@ -8369,6 +8442,18 @@
       "files": [
         {
           "path": "src/registry/lib/workspace-migrator-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "workspace-ai-engine",
+      "description": "Zero-dependency Workspace AI policy engine: effective approval-mode clamping, Share-modal agent access grants, sanitized Page-as-Instructions and Skills context compilation, Search-or-Ask ranking, and UTC cron scheduling for creator-ceiling AI tasks.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/workspace-ai-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -9800,6 +9885,46 @@
         }
       ],
       "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "workspace-ai-chat-demo",
+      "title": "Workspace AI chat",
+      "description": "A docked workspace AI drawer beside a Q4 launch doc: the active-page chip follows document switches, approval modes clamp to page grants, scheduled tasks preview tracked diffs, and Search or ask hands queries to the drawer.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "https://platejs.org/r/workspace-ai-drawer.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/workspace-ai-chat-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/workspace-ai-chat-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
         "docs": [
           {
             "route": "/docs/suggestion",

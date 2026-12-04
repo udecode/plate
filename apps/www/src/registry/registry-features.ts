@@ -2150,6 +2150,48 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.',
+    files: [
+      {
+        path: 'lib/workspace-ai-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-ai-drawer.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['workspace-ai-chat-demo'],
+    },
+    name: 'workspace-ai-drawer',
+    title: 'Workspace AI Drawer',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server snapshot of the workspace AI companion: active page, approval mode, linked instructions and skills, scheduled task cadence, and the page agent access policy.',
+    files: [
+      {
+        path: 'lib/workspace-ai-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-ai-drawer-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['workspace-ai-chat-demo'],
+    },
+    name: 'workspace-ai-drawer-static',
+    title: 'Workspace AI Drawer Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.',
     files: [
       {

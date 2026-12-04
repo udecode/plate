@@ -8878,6 +8878,424 @@
         "description": "Multi-document voice vault: one live Plate editor per workspace file, plus a cross-doc take that stages tracked edits in every named file inside one `workspace.branch()` and lands them with a single atomic `branch.merge()`."
       }
     ],
+    "workspace-ai-drawer": [
+      {
+        "name": "AgentAccessSettingsPanel",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "Readonly<{ id: string } & WorkspaceAiMember>"
+          },
+          {
+            "name": "agentId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "grants",
+            "required": true,
+            "type": "readonly PageAgentGrant[]"
+          },
+          {
+            "name": "nowMs",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "onGrantsChange",
+            "required": true,
+            "type": "(grants: readonly PageAgentGrant[]) => void"
+          },
+          {
+            "name": "onSettingsChange",
+            "required": true,
+            "type": "(settings: PageAgentAccessSettings) => void"
+          },
+          {
+            "name": "settings",
+            "required": true,
+            "type": "PageAgentAccessSettings"
+          },
+          {
+            "name": "agentName",
+            "required": false,
+            "type": "string",
+            "default": "'Workspace AI'"
+          },
+          {
+            "name": "grantTtlMs",
+            "required": false,
+            "type": "number",
+            "default": "14 * 24 * 60 * 60 * 1000"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-workspace-ai-access-error"
+          },
+          {
+            "name": "data-workspace-ai-agent-access"
+          },
+          {
+            "name": "data-workspace-ai-allow-scheduled"
+          },
+          {
+            "name": "data-workspace-ai-grant"
+          },
+          {
+            "name": "data-workspace-ai-grant-submit"
+          },
+          {
+            "name": "data-workspace-ai-grantor-policy"
+          },
+          {
+            "name": "data-workspace-ai-max-access"
+          }
+        ],
+        "description": "Share-modal panel that edits page agent access and per-page agent grants."
+      },
+      {
+        "name": "WorkspaceAiDrawer",
+        "props": [
+          {
+            "name": "access",
+            "required": true,
+            "type": "WorkspaceAiAccessModel"
+          },
+          {
+            "name": "activePageId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "defaultPages",
+            "required": true,
+            "type": "readonly WorkspaceContextPage[]",
+            "description": "Workspace pages; instruction and skill edits stay local to the drawer."
+          },
+          {
+            "name": "editor",
+            "required": true,
+            "type": "Editor",
+            "description": "Editor of the active page."
+          },
+          {
+            "name": "members",
+            "required": true,
+            "type": "Readonly<Record<string, WorkspaceAiMember>>"
+          },
+          {
+            "name": "onSearchOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "respond",
+            "required": true,
+            "type": "WorkspaceAiRespond"
+          },
+          {
+            "name": "searchOpen",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "agentName",
+            "required": false,
+            "type": "string",
+            "default": "'Workspace AI'"
+          },
+          {
+            "name": "canReadPage",
+            "required": false,
+            "type": "(pageId: string) => boolean",
+            "default": "allowAll"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "defaultApprovalMode",
+            "required": false,
+            "type": "WorkspaceAiApprovalMode",
+            "default": "'review-for-me'"
+          },
+          {
+            "name": "defaultInstructionPageIds",
+            "required": false,
+            "type": "readonly string[]",
+            "default": "EMPTY_IDS"
+          },
+          {
+            "name": "defaultOpen",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          },
+          {
+            "name": "defaultSkillPageIds",
+            "required": false,
+            "type": "readonly string[]",
+            "default": "EMPTY_IDS"
+          },
+          {
+            "name": "defaultTasks",
+            "required": false,
+            "type": "readonly ScheduledAiTask[]",
+            "default": "EMPTY_TASKS"
+          },
+          {
+            "name": "onOpenPage",
+            "required": false,
+            "type": "(pageId: string) => void"
+          },
+          {
+            "name": "policy",
+            "required": false,
+            "type": "WorkspaceAiPolicy"
+          },
+          {
+            "name": "searchShortcut",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-workspace-ai-active-chip"
+          },
+          {
+            "name": "data-workspace-ai-add-page"
+          },
+          {
+            "name": "data-workspace-ai-approval-select"
+          },
+          {
+            "name": "data-workspace-ai-attached"
+          },
+          {
+            "name": "data-workspace-ai-clamp"
+          },
+          {
+            "name": "data-workspace-ai-composer"
+          },
+          {
+            "name": "data-workspace-ai-context"
+          },
+          {
+            "name": "data-workspace-ai-drawer"
+          },
+          {
+            "name": "data-workspace-ai-filtered"
+          },
+          {
+            "name": "data-workspace-ai-instructions-editor"
+          },
+          {
+            "name": "data-workspace-ai-launcher"
+          },
+          {
+            "name": "data-workspace-ai-link"
+          },
+          {
+            "name": "data-workspace-ai-message",
+            "values": [
+              "ai",
+              "user"
+            ]
+          },
+          {
+            "name": "data-workspace-ai-outcome"
+          },
+          {
+            "name": "data-workspace-ai-plan"
+          },
+          {
+            "name": "data-workspace-ai-reattach"
+          },
+          {
+            "name": "data-workspace-ai-run-preview"
+          },
+          {
+            "name": "data-workspace-ai-send"
+          },
+          {
+            "name": "data-workspace-ai-skill"
+          },
+          {
+            "name": "data-workspace-ai-tab"
+          },
+          {
+            "name": "data-workspace-ai-task"
+          },
+          {
+            "name": "data-workspace-ai-task-note"
+          },
+          {
+            "name": "data-workspace-ai-tasks"
+          },
+          {
+            "name": "data-workspace-ai-thread"
+          }
+        ],
+        "description": "Docked workspace AI companion. The active-page chip follows document switches while the thread stays open; edits land as tracked suggestions or direct edits only as far as the effective approval mode allows."
+      },
+      {
+        "name": "WorkspaceSearchOrAsk",
+        "props": [
+          {
+            "name": "onAsk",
+            "required": true,
+            "type": "(query: string, matchedPageIds: readonly string[]) => void"
+          },
+          {
+            "name": "onOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "pages",
+            "required": true,
+            "type": "readonly WorkspaceContextPage[]"
+          },
+          {
+            "name": "activePageId",
+            "required": false,
+            "type": "string | null"
+          },
+          {
+            "name": "canReadPage",
+            "required": false,
+            "type": "(pageId: string) => boolean",
+            "default": "allowAll"
+          },
+          {
+            "name": "onOpenPage",
+            "required": false,
+            "type": "(pageId: string) => void"
+          },
+          {
+            "name": "resolvePageAgentAccess",
+            "required": false,
+            "type": "(pageId: string) => WorkspaceAgentAccessLevel"
+          },
+          {
+            "name": "shortcut",
+            "required": false,
+            "type": "string",
+            "default": "'mod+shift+k'"
+          },
+          {
+            "name": "spaceId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-workspace-ai-ask"
+          },
+          {
+            "name": "data-workspace-ai-hit"
+          },
+          {
+            "name": "data-workspace-ai-kind"
+          },
+          {
+            "name": "data-workspace-ai-search"
+          },
+          {
+            "name": "data-workspace-ai-search-input"
+          },
+          {
+            "name": "data-workspace-ai-title-only"
+          }
+        ],
+        "description": "Unified Search-or-Ask modal. Opens on `mod+shift+k` by default so the editor's `mod+k` link shortcut keeps working."
+      }
+    ],
+    "workspace-ai-drawer-static": [
+      {
+        "name": "WorkspaceAiDrawerStatic",
+        "props": [
+          {
+            "name": "access",
+            "required": true,
+            "type": "WorkspaceAiAccessModel"
+          },
+          {
+            "name": "activePageId",
+            "required": true,
+            "type": "string | null"
+          },
+          {
+            "name": "approvalMode",
+            "required": true,
+            "type": "WorkspaceAiApprovalMode"
+          },
+          {
+            "name": "instructionPageIds",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "pages",
+            "required": true,
+            "type": "readonly WorkspaceContextPage[]"
+          },
+          {
+            "name": "skillPageIds",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "tasks",
+            "required": true,
+            "type": "readonly ScheduledAiTask[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "policy",
+            "required": false,
+            "type": "WorkspaceAiPolicy"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-workspace-ai-active-chip"
+          },
+          {
+            "name": "data-workspace-ai-drawer-static"
+          },
+          {
+            "name": "data-workspace-ai-task"
+          }
+        ],
+        "description": "Zero-JS snapshot of the workspace AI companion. It renders titles and policy only, never page bodies, and drops pages the agent cannot read."
+      }
+    ],
     "workspace-branch-inbox": [
       {
         "name": "WorkspaceBranchInbox",

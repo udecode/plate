@@ -101,6 +101,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-nova"
@@ -146,6 +148,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-vega"
@@ -191,6 +195,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-maia"
@@ -236,6 +242,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-lyra"
@@ -281,6 +289,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-mira"
@@ -326,6 +336,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-luma"
@@ -371,6 +383,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-sera"
@@ -416,6 +430,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "base-rhea"
@@ -457,6 +473,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-nova"
@@ -502,6 +520,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-vega"
@@ -547,6 +567,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-maia"
@@ -592,6 +614,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-lyra"
@@ -637,6 +661,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-mira"
@@ -682,6 +708,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-luma"
@@ -727,6 +755,8 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-sera"
@@ -772,13 +802,15 @@
         "supertags.json",
         "tone-morph.json",
         "toolbar.json",
+        "workspace-ai-chat-demo.json",
+        "workspace-ai-drawer.json",
         "workspace-query-bar.json"
       ],
       "style": "radix-rhea"
     }
   ],
-  "generation": "a8aea60ba36b69682ddc295af18fa5ddbe8b70c823a324210c8e67546dac4e76",
-  "itemCount": 322,
+  "generation": "484d144b6565043e0dd385e3f87793941635c4441478be3a88357b3f5b964bc8",
+  "itemCount": 326,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -819,6 +851,8 @@
     "overlays/base-luma/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-luma/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-luma/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-luma/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-luma/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-luma/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-lyra/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-lyra/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -859,6 +893,8 @@
     "overlays/base-lyra/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-lyra/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-lyra/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-lyra/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-lyra/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-lyra/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-maia/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-maia/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -899,6 +935,8 @@
     "overlays/base-maia/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-maia/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-maia/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-maia/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-maia/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-maia/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-mira/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-mira/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -939,6 +977,8 @@
     "overlays/base-mira/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-mira/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-mira/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-mira/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-mira/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-mira/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-nova/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-nova/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -975,6 +1015,8 @@
     "overlays/base-nova/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-nova/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-nova/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-nova/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-nova/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-nova/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-rhea/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-rhea/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1015,6 +1057,8 @@
     "overlays/base-rhea/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-rhea/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-rhea/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-rhea/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-rhea/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-rhea/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-sera/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-sera/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1055,6 +1099,8 @@
     "overlays/base-sera/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-sera/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-sera/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-sera/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-sera/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-sera/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/base-vega/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-vega/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1095,6 +1141,8 @@
     "overlays/base-vega/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/base-vega/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/base-vega/toolbar.json": "c9b8b3f947f2b1911bbe467025ec40ea639d7a79a11853bf827911788076b022",
+    "overlays/base-vega/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/base-vega/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/base-vega/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1135,6 +1183,8 @@
     "overlays/radix-luma/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-luma/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-luma/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-luma/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-luma/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-luma/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-lyra/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-lyra/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1175,6 +1225,8 @@
     "overlays/radix-lyra/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-lyra/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-lyra/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-lyra/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-lyra/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-lyra/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-maia/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-maia/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1215,6 +1267,8 @@
     "overlays/radix-maia/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-maia/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-maia/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-maia/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-maia/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-maia/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-mira/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-mira/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1255,6 +1309,8 @@
     "overlays/radix-mira/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-mira/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-mira/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-mira/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-mira/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-mira/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-nova/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-nova/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1291,6 +1347,8 @@
     "overlays/radix-nova/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-nova/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-nova/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-nova/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-nova/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-nova/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-rhea/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-rhea/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1331,6 +1389,8 @@
     "overlays/radix-rhea/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-rhea/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-rhea/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-rhea/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-rhea/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-rhea/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-sera/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-sera/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1371,6 +1431,8 @@
     "overlays/radix-sera/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-sera/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-sera/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-sera/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-sera/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-sera/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/radix-vega/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/radix-vega/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1411,6 +1473,8 @@
     "overlays/radix-vega/supertags.json": "7b9379a49e93f17eac49f1eb9f73c3ec0a7cc4f8c176bbc49dd121d91ac89aeb",
     "overlays/radix-vega/tone-morph.json": "9f755b41e33ecd7ab6f645fc4d38e2c8dc4263b37c4465d4869298f1bd33350b",
     "overlays/radix-vega/toolbar.json": "ff5604a9c503cd1bf1dbf699342435680553adbdf5af0edb3efd650e7d140004",
+    "overlays/radix-vega/workspace-ai-chat-demo.json": "fc3e53c8d7f4de108acc620547d7d5292fcf9b2fb56877d288c64d4a48aced63",
+    "overlays/radix-vega/workspace-ai-drawer.json": "4a001213e2913ab90e5ac5d93c8729f7ab1da246981a8c51d9e0afb66e82d817",
     "overlays/radix-vega/workspace-query-bar.json": "bfe728eab3b4d114a5116c870de549932e566ffff3267a758446fb191d69a66a",
     "overlays/ui-sdk-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/ui-sdk-luma/floating-popover.json": "5f9a51d2b9221b2c31684b500bea4e25fbcb37e6dc684831f3c03bccebe6931d",
@@ -1691,7 +1755,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "1fd2a6be3e4763987750cd0016342726aa06627bc872296a853789cd197e95a5",
+    "r/registry.json": "8e05f83a9ab616789e6105754ed1a990768a3fa5fef016d9d0f9e746c6e38a25",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
@@ -1754,6 +1818,10 @@
     "r/version-history-demo.json": "ee754561838fc768e60db35b524c5e9a75ea1bff0283f2851787c596901d803c",
     "r/voice-ledger.json": "df216f41a5039959fd16a48a0d958d3f2752b47501d2f5f3757e6b3cbcbd2aae",
     "r/voice-suggestions.json": "f918e52a61242a8c42fa96b5f18634d65376b7243a6691754c2506a36bd35221",
+    "r/workspace-ai-chat-demo.json": "acca96473d28eccb3b79f04513c9243431a4a28c0bf4bb9692e13c9021368d80",
+    "r/workspace-ai-drawer-static.json": "e31053ac04221c51b9815f2f610ee07964b934c20e9f3b2bb28e236a447022ca",
+    "r/workspace-ai-drawer.json": "b795025344432d40f91130fe849d270371026afa3385500404f5e130fa021450",
+    "r/workspace-ai-engine.json": "296ec90e4d5d04472a961072589554c72b909ad08423db6fa5f99d6add660403",
     "r/workspace-branch-inbox-static.json": "10a18dbf1edbed98979bac6363d1ed72ccfeffeb7582dd9d1cc5680c7d96ae48",
     "r/workspace-branch-inbox.json": "76d802ed91eec2df513c04809475367091e99fba69cba6a2809a44123efa7719",
     "r/workspace-migrator-demo.json": "e55a3d3a7062aa6d197a8d1947a1bf0a57044de49879d7bda1410fed2396e4e5",

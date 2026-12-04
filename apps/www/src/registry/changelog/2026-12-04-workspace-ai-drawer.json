@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-workspace-ai-drawer",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-workspace-ai-drawer.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add workspace AI engine, docked drawer, static preview, and workspace-ai-chat-demo",
+  "targets": [
+    {
+      "name": "workspace-ai-engine",
+      "files": ["apps/www/src/registry/lib/workspace-ai-engine.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer-static",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-chat-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts",
+        "apps/www/src/registry/examples/workspace-ai-chat-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-workspace-ai-engine-docked-drawer-preview-chat-f8950c38",
+      "kind": "new",
+      "summary": "Add workspace AI engine, docked drawer, static preview, and workspace-ai-chat-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "workspace-ai-engine",
+        "workspace-ai-drawer",
+        "workspace-ai-drawer-static",
+        "workspace-ai-chat-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-workspace-ai-drawer",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
