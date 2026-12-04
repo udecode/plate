@@ -248,6 +248,11 @@ function ensureNpmAuth(env = process.env) {
   writeFileSync(npmrcPath, authLine, { mode: 0o600 });
 }
 
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 export function syncAndVerifyDistTags({
   channel,
   dryRun = false,
@@ -257,6 +262,8 @@ export function syncAndVerifyDistTags({
   readDistTags = (pkg) => readNpmDistTags(pkg, env),
   runDistTagAdd = (pkg, version, tag) =>
     runCommand('npm', ['dist-tag', 'add', `${pkg}@${version}`, tag], env),
+  verifyAttempts = 6,
+  verifyDelayMs = 2000,
 } = {}) {
   const before = Object.fromEntries(
     packages.map((pkg) => [pkg, readDistTags(pkg)])
@@ -299,32 +306,42 @@ export function syncAndVerifyDistTags({
     return { targetVersion, updates: plan.updates };
   }
 
-  const after = Object.fromEntries(
-    packages.map((pkg) => [pkg, readDistTags(pkg)])
-  );
-  const postPlan = planDistTagSync({
-    channel,
-    distTagsByPackage: after,
-    expectedVersion: targetVersion,
-    packages,
-  });
+  // npm view caches dist-tags briefly at CDN edges after dist-tag add.
+  let remaining = [];
+  const attempts = Math.max(1, verifyAttempts);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const after = Object.fromEntries(
+      packages.map((pkg) => [pkg, readDistTags(pkg)])
+    );
+    const postPlan = planDistTagSync({
+      channel,
+      distTagsByPackage: after,
+      expectedVersion: targetVersion,
+      packages,
+    });
 
-  if (postPlan.errors.length > 0 || postPlan.updates.length > 0) {
-    const remaining = [
+    remaining = [
       ...postPlan.errors,
       ...postPlan.updates.map(
         (u) => `${u.pkg} ${u.tag} is still ${u.from}, expected ${u.version}`
       ),
     ];
-    throw new Error(
-      `Post-sync npm dist-tag verification failed:\n- ${remaining.join('\n- ')}`
-    );
+
+    if (remaining.length === 0) {
+      console.info(
+        `Synced and verified npm dist-tags across ${packages.length} fixed packages (${channel}=${targetVersion}).`
+      );
+      return { targetVersion, updates: plan.updates };
+    }
+
+    if (attempt < attempts) {
+      sleepSync(verifyDelayMs);
+    }
   }
 
-  console.info(
-    `Synced and verified npm dist-tags across ${packages.length} fixed packages (${channel}=${targetVersion}).`
+  throw new Error(
+    `Post-sync npm dist-tag verification failed:\n- ${remaining.join('\n- ')}`
   );
-  return { targetVersion, updates: plan.updates };
 }
 
 function runBetaRelease() {
