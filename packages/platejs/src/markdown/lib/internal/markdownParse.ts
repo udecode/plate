@@ -90,7 +90,10 @@ type MarkdownPositionShift = Readonly<{
 
 type MarkdownSegmentHooks = Pick<
   DeserializeMdContext,
-  'onRootChildren' | 'onSyntaxNodes' | 'previousRootSibling'
+  | 'onRootChildren'
+  | 'onSyntaxNodes'
+  | 'onTopLevelBlockSpan'
+  | 'previousRootSibling'
 > &
   Readonly<{
     /** The source is one paragraph, so no HTML block decodes on its own. */
@@ -120,6 +123,7 @@ const SCANNED_INLINE_SYNTAX = new Set([
   'protocolAutolink',
   'strikethrough',
   'tasklistCheck',
+  'wikilink',
   'wwwAutolink',
 ]);
 
@@ -558,11 +562,13 @@ const deliverMarkdownDocument = (
   options: MarkdownParsePolicy,
   frontmatter: MarkdownFrontmatter | null,
   parsed: readonly Descendant[],
-  diagnostics: MarkdownDiagnostics
+  diagnostics: MarkdownDiagnostics,
+  onNormalizedTopLevelBlocks?: (blocks: readonly Element[]) => void
 ): EditorDocumentValue | null => {
   // Normalized top-level blocks are elements. Fitting copies them, so a
   // document parse needs no frozen snapshot.
   const children = normalizeDocumentChildren(runtime, parsed);
+  onNormalizedTopLevelBlocks?.(children);
   const input = Object.freeze({
     children: landsMarkdownParagraph(runtime.registry)
       ? landMarkdownParagraphs(runtime, children, diagnostics)
@@ -604,7 +610,11 @@ const deliverMarkdownDocument = (
 export const parseMarkdownDocumentWithRuntime = (
   runtime: MarkdownRuntime,
   source: string,
-  options: MarkdownParsePolicy = {}
+  options: MarkdownParsePolicy = {},
+  hooks: Pick<DeserializeMdContext, 'onTopLevelBlockSpan'> &
+    Readonly<{
+      onNormalizedTopLevelBlocks?: (blocks: readonly Element[]) => void;
+    }> = {}
 ): MarkdownDocumentParseResult => {
   assertOptionsObject('Markdown parse', options, true);
   resolveLossPolicy(options.lossPolicy);
@@ -619,7 +629,7 @@ export const parseMarkdownDocumentWithRuntime = (
     source,
     options,
     diagnostics,
-    {},
+    hooks,
     text
   );
   const document =
@@ -629,7 +639,8 @@ export const parseMarkdownDocumentWithRuntime = (
           options,
           frontmatter,
           parsed,
-          diagnostics
+          diagnostics,
+          hooks.onNormalizedTopLevelBlocks
         )
       : null;
 

@@ -20,6 +20,7 @@ const PHRASING_TYPES = new Set([
   'mdxTextExpression',
   'strong',
   'text',
+  'wikilink',
 ]);
 
 export const isMdFlowContent = (node: MdRootContent): node is MdFlowContent =>

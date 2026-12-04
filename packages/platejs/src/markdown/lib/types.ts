@@ -4,8 +4,10 @@ import type { Pluggable, Processor, Transformer } from 'unified';
 import type { Node as UnistNode } from 'unist';
 
 import type {
+  BlockIdSpanMap,
   ContentSlice,
   MarkdownMarks,
+  ParsedBlockSpan,
   PluginFormatRegistry,
   Descendant,
   EditorApplicationSchema,
@@ -15,6 +17,7 @@ import type {
   EditorSchemaValidationDiagnostic,
   RootKey,
   Text,
+  TextSourceSpan,
   Value,
 } from '../../core';
 import type {
@@ -371,6 +374,61 @@ export type MarkdownSerializeOptions = MarkdownSerializePolicy &
     schema?: EditorApplicationSchema;
   }>;
 
+/** Result returned by `parseMarkdownWithSpans`. */
+export type MarkdownSpanParseResult<V extends Value = Value> =
+  | Readonly<{
+      blockSpans: readonly ParsedBlockSpan[];
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      document: EditorDocumentValue<V>;
+      frontmatterSpan?: TextSourceSpan;
+      ok: true;
+      rawLineEnding: '\n' | '\r\n';
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+/** Input for `serializeMarkdownPreservingSpans`. */
+export type SerializeMarkdownPreservingSpansInput = Readonly<{
+  baseDoc: EditorDocumentValue;
+  baseSpans: BlockIdSpanMap;
+  baseText: string;
+  nextDoc: EditorDocumentValue;
+  options: MarkdownSerializeOptions;
+  parseOptions?: Omit<MarkdownParseOptions, 'plugins' | 'schema'>;
+}>;
+
+/** Result returned by `serializeMarkdownPreservingSpans`. */
+export type MarkdownSpanSerializeResult =
+  | Readonly<{
+      blockSpans: readonly ParsedBlockSpan[];
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      fellBackToFresh: boolean;
+      frontmatterSpan?: TextSourceSpan;
+      ok: true;
+      preservedSpanCount: number;
+      rewrittenSpanCount: number;
+      text: string;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+/** Options for `createMarkdownBridgeCodec`. */
+export type MarkdownBridgeCodecOptions = Readonly<{
+  /**
+   * Default Markdown format for `BaseReferencePlugin` when passed unconfigured
+   * (defaults to `'wikilink'` so drop-in Obsidian/Reflect vaults keep native wikilinks).
+   */
+  defaultReferenceFormat?: 'ref' | 'wikilink';
+  parseOptions?: Omit<MarkdownParseOptions, 'plugins' | 'schema'>;
+  plugins: readonly RuntimePluginReference[];
+  schema?: EditorApplicationSchema;
+  serializeOptions?: Omit<MarkdownSerializeOptions, 'plugins' | 'schema'>;
+}>;
+
 export type MarkdownEditorSerializeOptions<V extends Value = Value> =
   MarkdownSerializePolicy & Readonly<{ document?: EditorDocumentValue<V> }>;
 
@@ -391,6 +449,11 @@ export type DeserializeMdContext = Readonly<
     onSyntaxNodes?: (count: number) => void;
     /** Receives the root's children before they are converted. */
     onRootChildren?: (children: readonly MdRootContent[]) => void;
+    /** Receives each top-level MDAST child and the Slate nodes converted from it. */
+    onTopLevelBlockSpan?: (
+      slateNodes: readonly Descendant[],
+      mdastNode: MdRootContent
+    ) => void;
     /** The root node before this source when it continues an earlier one. */
     previousRootSibling?: MdRootContent | null;
     flowHtmlBlocks?: ReadonlySet<Html>;

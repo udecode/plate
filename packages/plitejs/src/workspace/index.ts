@@ -1,6 +1,79 @@
+export type {
+  BlockIdSpanMap,
+  BlockSpanEntry,
+  ParsedBlockSpan,
+  SpanFidelity,
+  TextSourceSpan,
+  WorkspaceCodecParseResult,
+  WorkspaceCodecSerializeResult,
+  WorkspaceCodecSerializeSpansInput,
+  WorkspaceDocumentCodec,
+} from '../interfaces/bridge';
+export type { Frontiers } from '../sync/wire/coordinates';
+export {
+  acquireFolderAuthorityLock,
+  CANONICAL_AUTHORITY_LOCK_PATH,
+  type FolderAuthorityAcquireOptions,
+  type FolderAuthorityAcquireResult,
+  type FolderAuthorityCheckResult,
+  type FolderAuthorityConflict,
+  type FolderAuthorityLease,
+  type FolderAuthorityLock,
+  type FolderAuthorityRenewOptions,
+  type FolderAuthorityVerifyOptions,
+  type ForeignSyncSentinel,
+  type ForeignSyncSentinelKind,
+} from './authority-lock';
 export { WorkspaceError } from './errors';
+export {
+  assertCloudSafeReceipt,
+  type CloudSafeDenialReason,
+  type CloudSafeEvaluation,
+  type CloudSafeFilePayload,
+  type CloudSafePolicy,
+  type CloudSafeReceipt,
+  type CloudSafeResult,
+  DEFAULT_CLOUD_SAFE_POLICY,
+  inspectDocumentMetaCloudSafe,
+  inspectFrontmatterCloudSafe,
+  isCloudSafeReceipt,
+  parseStrictFrontmatter,
+  type StrictFrontmatterResult,
+  verifyCloudSafeFile,
+  type VerifyCloudSafeFileOptions,
+} from './frontmatter-cloud-safe';
+export {
+  type FileSystemAdapter,
+  type FileSystemEntry,
+  type FileSystemStat,
+  isValidVaultPath,
+  memoryFileSystemAdapter,
+  normalizeVaultPath,
+  type VaultPath,
+} from './fs-adapter';
+export {
+  type FileBridgeRecord,
+  type FileReconcileMetrics,
+  type FileReconcileResult,
+  openWorkspaceFilesystemBridge,
+  type OpenWorkspaceFilesystemBridgeResult,
+  type VaultReconcileReport,
+  type WorkspaceBridgeConflictPolicy,
+  type WorkspaceBridgeConflictResolution,
+  type WorkspaceBridgeDeletePolicy,
+  type WorkspaceBridgeTarget,
+  type WorkspaceFilesystemBridge,
+  type WorkspaceFilesystemBridgeOptions,
+  type WorkspaceOplogHandle,
+} from './fs-bridge';
 export { defineWorkspaceIndex } from './index-engine';
 export { defaultDocProjection } from './projection';
+export {
+  mintRandomElementId,
+  rebindDocumentIds,
+  type RebindDocumentIdsInput,
+  type RebindDocumentIdsResult,
+} from './rebind-ids';
 export { evaluateShapeFilter } from './shape-filter';
 export type {
   CreateWorkspaceOptions,

@@ -281,6 +281,9 @@ const lowerPhrasing = (
 
         return [{ ...child, children: content }];
       }
+      case 'wikilink': {
+        return [child];
+      }
       default: {
         return [child];
       }

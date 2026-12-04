@@ -4,6 +4,7 @@ import {
   type DocSummaryInput,
   parseDocId,
   parseDocUrl,
+  parseStrictFrontmatter,
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
 } from 'plitejs/workspace';
@@ -11,12 +12,14 @@ import {
 import {
   type Descendant,
   type EditorDocumentValue,
+  type EditorJsonValue,
   ElementApi,
   TextApi,
 } from '../core';
 import { extractDocumentReferences } from '../features/reference';
 
 const REF_QUERY_OR_HASH = /[?#]/;
+const MARKDOWN_FRONTMATTER_KEY = 'markdown.frontmatter';
 
 const parseSlashDocId = (ref: string): DocId | null => {
   if (!ref.startsWith('/')) return null;
@@ -156,10 +159,78 @@ const walkPlateDescendants = (
   }
 };
 
+const toStringList = (value: EditorJsonValue | undefined): string[] => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return [value.trim()];
+  }
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+};
+
+const extractFrontmatterMeta = (
+  document: EditorDocumentValue
+): Readonly<{
+  aliases: readonly string[];
+  properties?: Readonly<Record<string, EditorJsonValue>>;
+  tags: readonly string[];
+  title?: string;
+}> => {
+  const stored = document.meta?.[MARKDOWN_FRONTMATTER_KEY];
+
+  if (
+    typeof stored !== 'object' ||
+    stored === null ||
+    !('format' in stored) ||
+    !('value' in stored) ||
+    (stored.format !== 'yaml' && stored.format !== 'toml') ||
+    typeof stored.value !== 'string'
+  ) {
+    return { aliases: [], tags: [] };
+  }
+
+  const fence = stored.format === 'toml' ? '+++' : '---';
+  const parsed = parseStrictFrontmatter(
+    `${fence}\n${stored.value}\n${fence}\n`
+  );
+
+  if (parsed.status !== 'valid') {
+    return { aliases: [], tags: [] };
+  }
+
+  const { fields } = parsed;
+  let title: string | undefined;
+  const aliases: string[] = [];
+  const tags: string[] = [];
+
+  for (const [key, val] of Object.entries(fields)) {
+    const lower = key.toLowerCase();
+
+    if (lower === 'title' && typeof val === 'string' && val.trim().length > 0) {
+      title = val.trim();
+    } else if (lower === 'aliases' || lower === 'alias') {
+      aliases.push(...toStringList(val));
+    } else if (lower === 'tags' || lower === 'tag') {
+      tags.push(...toStringList(val));
+    }
+  }
+
+  return {
+    aliases,
+    ...(Object.keys(fields).length > 0 ? { properties: fields } : {}),
+    tags,
+    ...(title !== undefined ? { title } : {}),
+  };
+};
+
 /**
  * Extracts a normalized workspace `DocSummaryInput` from a Plate `EditorDocumentValue`,
- * capturing `doc://` links and embeds, `ref:` document references (`BaseReferencePlugin`),
- * `mention` `/<docId>` links, level-1 heading titles, and inline tags.
+ * capturing `doc://` links and embeds, `ref:` and `[[wikilink]]`/`![[embed]]` document
+ * references (`BaseReferencePlugin`), `mention` `/<docId>` links, frontmatter `title`,
+ * `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags.
  */
 export const extractPlateDocProjection = (
   document: EditorDocumentValue,
@@ -179,12 +250,17 @@ export const extractPlateDocProjection = (
     }
   }
 
+  const fmMeta = extractFrontmatterMeta(document);
+
+  for (const tag of fmMeta.tags) tags.add(tag);
+
   for (const ref of extractDocumentReferences(document)) {
+    const kind: WorkspaceLinkKind = ref.embed ? 'embed' : 'link';
     const parsedUrl = parseDocUrl(ref.ref);
 
     if (parsedUrl) {
       links.push({
-        kind: 'link',
+        kind,
         resolved: true,
         targetId: parsedUrl.id,
         ...(parsedUrl.blockId !== undefined
@@ -204,7 +280,7 @@ export const extractPlateDocProjection = (
 
     if (slashId) {
       links.push({
-        kind: 'link',
+        kind,
         resolved: true,
         targetId: slashId,
         ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
@@ -216,25 +292,17 @@ export const extractPlateDocProjection = (
       continue;
     }
 
-    const directId = parseDocId(ref.ref);
+    // Bare reference/wikilink targets stay `resolved: false` so `WorkspaceGraphStore.resolveAlias`
+    // checks live DocIds first and then dynamically resolves Obsidian titles and aliases.
+    const trimmed = ref.ref.trim();
 
-    if (directId) {
+    if (trimmed.length > 0) {
       links.push({
-        kind: 'link',
-        resolved: true,
-        targetId: directId,
-        ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
-        ...(ref.root !== undefined ? { root: ref.root } : {}),
-        ...(ref.sourceBlockId !== undefined
-          ? { sourceBlockId: ref.sourceBlockId }
-          : {}),
-      });
-    } else if (ref.ref.trim().length > 0) {
-      links.push({
-        kind: 'link',
+        kind,
         resolved: false,
-        unresolvedTarget: ref.ref.trim(),
+        unresolvedTarget: trimmed,
         ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
+        ...(ref.alias !== undefined ? { label: ref.alias } : {}),
         ...(ref.root !== undefined ? { root: ref.root } : {}),
         ...(ref.sourceBlockId !== undefined
           ? { sourceBlockId: ref.sourceBlockId }
@@ -243,16 +311,23 @@ export const extractPlateDocProjection = (
     }
   }
 
+  const resolvedTitle = fmMeta.title ?? state.title;
+
   return {
+    ...(fmMeta.aliases.length > 0 ? { aliases: fmMeta.aliases } : {}),
     links,
+    ...(fmMeta.properties !== undefined
+      ? { properties: fmMeta.properties }
+      : {}),
     ...(tags.size > 0 ? { tags: [...tags] } : {}),
-    ...(state.title !== undefined ? { title: state.title } : {}),
+    ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
   };
 };
 
 /**
  * Creates an index-backed `DocProjectionSpec` for Plate workspaces that extracts
- * `doc://`, `ref:`, and `mention` `/<docId>` links, level-1 heading titles, and tags.
+ * `doc://`, `ref:`, `[[wikilink]]`/`![[embed]]`, `mention` `/<docId>` links,
+ * frontmatter metadata, level-1 heading titles, and tags.
  */
 export const createPlateDocProjection = (): DocProjectionSpec =>
   Object.freeze({
@@ -260,8 +335,20 @@ export const createPlateDocProjection = (): DocProjectionSpec =>
   });
 
 export {
+  acquireFolderAuthorityLock,
+  assertCloudSafeReceipt,
+  type BlockIdSpanMap,
+  type BlockSpanEntry,
+  CANONICAL_AUTHORITY_LOCK_PATH,
+  type CloudSafeDenialReason,
+  type CloudSafeEvaluation,
+  type CloudSafeFilePayload,
+  type CloudSafePolicy,
+  type CloudSafeReceipt,
+  type CloudSafeResult,
   type CreateWorkspaceOptions,
   createWorkspace,
+  DEFAULT_CLOUD_SAFE_POLICY,
   defaultDocProjection,
   defineWorkspaceIndex,
   type DocHandle,
@@ -273,19 +360,57 @@ export {
   type DocSummaryInput,
   type DocUrl,
   evaluateShapeFilter,
+  type FileBridgeRecord,
+  type FileReconcileMetrics,
+  type FileReconcileResult,
+  type FileSystemAdapter,
+  type FileSystemEntry,
+  type FileSystemStat,
+  type FolderAuthorityAcquireOptions,
+  type FolderAuthorityAcquireResult,
+  type FolderAuthorityCheckResult,
+  type FolderAuthorityConflict,
+  type FolderAuthorityLease,
+  type FolderAuthorityLock,
+  type FolderAuthorityRenewOptions,
+  type FolderAuthorityVerifyOptions,
+  type ForeignSyncSentinel,
+  type ForeignSyncSentinelKind,
   formatDocUrl,
+  type Frontiers,
+  inspectDocumentMetaCloudSafe,
+  inspectFrontmatterCloudSafe,
+  isCloudSafeReceipt,
   isDocUrl,
   isValidDocId,
+  isValidVaultPath,
+  memoryFileSystemAdapter,
+  mintRandomElementId,
+  normalizeVaultPath,
   openWorkspace,
+  type OpenWorkspaceFilesystemBridgeResult,
   type OpenWorkspaceOptions,
+  openWorkspaceFilesystemBridge,
+  type ParsedBlockSpan,
   type ParsedDocUrl,
   parseDocId,
   parseDocUrl,
+  parseStrictFrontmatter,
+  rebindDocumentIds,
+  type RebindDocumentIdsInput,
+  type RebindDocumentIdsResult,
   type ShapeCursor,
   type ShapeFilter,
   type ShapeSpec,
   type ShapeSubscriptionStatus,
+  type SpanFidelity,
   type StagedDoc,
+  type StrictFrontmatterResult,
+  type TextSourceSpan,
+  type VaultPath,
+  type VaultReconcileReport,
+  verifyCloudSafeFile,
+  type VerifyCloudSafeFileOptions,
   type Workspace,
   type WorkspaceAliasResolution,
   type WorkspaceBranch,
@@ -297,13 +422,23 @@ export {
   type WorkspaceBranchMergeResult,
   type WorkspaceBranchRebaseOptions,
   type WorkspaceBranchRebaseResult,
+  type WorkspaceBridgeConflictPolicy,
+  type WorkspaceBridgeConflictResolution,
+  type WorkspaceBridgeDeletePolicy,
+  type WorkspaceBridgeTarget,
   type WorkspaceBucketIndex,
+  type WorkspaceCodecParseResult,
+  type WorkspaceCodecSerializeResult,
+  type WorkspaceCodecSerializeSpansInput,
   type WorkspaceCommit,
   type WorkspaceCreateDocOptions,
   type WorkspaceCreateEditorContext,
   type WorkspaceDocCohortOp,
+  type WorkspaceDocumentCodec,
   WorkspaceError,
   type WorkspaceErrorCode,
+  type WorkspaceFilesystemBridge,
+  type WorkspaceFilesystemBridgeOptions,
   type WorkspaceGraphEdge,
   type WorkspaceGraphReader,
   type WorkspaceIndex,
@@ -314,6 +449,7 @@ export {
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
   type WorkspaceOpenOptions,
+  type WorkspaceOplogHandle,
   type WorkspaceReachableNode,
   type WorkspaceShapeOp,
   type WorkspaceShapeSnapshot,

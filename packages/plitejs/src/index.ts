@@ -86,6 +86,17 @@ export { defineRecordSet } from './core/record-schema';
 export { defineIndex, EditorIndexCycleError } from './core/index-definition';
 export { isEditorBranch } from './core/branch';
 export type {
+  BlockIdSpanMap,
+  BlockSpanEntry,
+  ParsedBlockSpan,
+  SpanFidelity,
+  TextSourceSpan,
+  WorkspaceCodecParseResult,
+  WorkspaceCodecSerializeResult,
+  WorkspaceCodecSerializeSpansInput,
+  WorkspaceDocumentCodec,
+} from './interfaces/bridge';
+export type {
   EditorBranch,
   EditorBranchBlockedReason,
   EditorBranchCheckpoint,

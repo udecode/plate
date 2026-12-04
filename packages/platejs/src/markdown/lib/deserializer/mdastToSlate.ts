@@ -34,6 +34,7 @@ export const mdastToSlate = (
         : root.children[index - 1]
     );
 
+    options.onTopLevelBlockSpan?.(converted, child);
     for (const node of converted) nodes.push(node);
   });
 

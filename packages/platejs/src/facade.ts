@@ -472,6 +472,7 @@ export {
   resolvePluginMethod,
   serializeStructuralPlainText,
   setPluginPortalFactory,
+  sha256HexSync,
   shareBranchDocumentStore,
   type StructuralPlainTextResult,
   withCompiledEditorSchemaCapabilityEntries,

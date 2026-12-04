@@ -64,6 +64,10 @@ import {
   remarkMarkdownTags,
   remarkMarkdownTagWriter,
 } from './markdownTags';
+import {
+  remarkMarkdownWikilinks,
+  remarkMarkdownWikilinkWriter,
+} from './markdownWikilinks';
 
 export type MarkdownRuntimeState = NormalizePluginState<MarkdownPluginState>;
 
@@ -490,7 +494,8 @@ const isKnownLocalFromMarkdownTransform = (fn: unknown): boolean => {
 
 const buildMarkdownParser = (
   remarkPlugins: DeserializeMdContext['remarkPlugins'],
-  tags: MarkdownTagRegistry
+  tags: MarkdownTagRegistry,
+  wikilinks: boolean
 ) => {
   const hasUserPlugins = remarkPlugins.length > 0;
   let localOnly = true;
@@ -530,6 +535,7 @@ const buildMarkdownParser = (
     .use(remarkParse)
     .use(remarkSeparateEscapes)
     .use(remarkMarkdownTags, { tags })
+    .use(wikilinks ? [remarkMarkdownWikilinks] : [])
     .use(remarkResolveMarkdownReferences)
     .use(captureBuiltinPlugin)
     .use(remarkPlugins)
@@ -573,9 +579,11 @@ const getCachedParserEntry = (runtime: MarkdownRuntime) => {
   let cached = parserCache.get(runtime.formats);
 
   if (!cached || !samePlugins(cached, remarkPlugins)) {
+    const wikilinks = runtime.formats.decodeByNode.has('wikilink');
     const { localOnly, parser } = buildMarkdownParser(
       getCachedRemarkPlugins(runtime),
-      runtime.formats.tags
+      runtime.formats.tags,
+      wikilinks
     );
 
     cached = {
@@ -609,7 +617,8 @@ export const getMarkdownParser = (
   callTags.set(extraBlockTag, 'block');
   const { parser } = buildMarkdownParser(
     getCachedRemarkPlugins(runtime),
-    callTags
+    callTags,
+    runtime.formats.decodeByNode.has('wikilink')
   );
 
   if (cached.extraBlockTagParsers.size >= MAX_CACHED_EXTRA_TAG_PARSERS) {
@@ -805,11 +814,13 @@ const buildMarkdownStringifier = (
   serializePlugins: DeserializeMdContext['remarkPlugins'],
   escapes: boolean,
   escapeWwwAutolinks: boolean,
+  wikilinks: boolean,
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'],
   unwritable?: MarkdownWriterExtension
 ) => {
   const processor = unified()
     .use(remarkMarkdownTagWriter)
+    .use(wikilinks ? [remarkMarkdownWikilinkWriter] : [])
     .use(remarkBareLinkWriter)
     .use(serializePlugins)
     .use(remarkEscapeDollars)
@@ -847,6 +858,7 @@ export type CachedMarkdownStringifier = Readonly<{
   processor: FrozenMarkdownStringifier;
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'];
   serializePlugins: DeserializeMdContext['remarkPlugins'];
+  wikilinks: boolean;
   writable: ReadonlySet<string>;
 }>;
 
@@ -902,10 +914,12 @@ export const getMarkdownStringifier = (
 
   if (existing) return existing;
 
+  const wikilinks = runtime.formats.decodeByNode.has('wikilink');
   const processor = buildMarkdownStringifier(
     bucket.serializePlugins,
     bucket.escapes,
     bucket.escapeWwwAutolinks,
+    wikilinks,
     remarkStringifyOptions
   );
   const configuredWriters = new Set<string>();
@@ -934,6 +948,7 @@ export const getMarkdownStringifier = (
     processor,
     remarkStringifyOptions,
     serializePlugins: bucket.serializePlugins,
+    wikilinks,
     writable,
   };
 
@@ -953,6 +968,7 @@ export const createFallbackMarkdownStringifier = (
     cached.serializePlugins,
     cached.escapes,
     cached.escapeWwwAutolinks,
+    cached.wikilinks,
     cached.remarkStringifyOptions,
     unwritable
   );

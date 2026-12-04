@@ -769,6 +769,18 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
     flush: () => Promise<void>;
     /** Incremental backlink, unresolved-link, alias, and cycle-check reader. */
     readonly graph: WorkspaceGraphReader;
+    /**
+     * Imports or updates a document snapshot and its summary without hydrating
+     * an `'idle'` editor (updates in-place if already `'ready'`).
+     */
+    importCold: (
+      idOrUrl: DocId | DocUrl,
+      document: EditorDocumentValue,
+      options?: Readonly<{
+        summary?: DocSummaryInput;
+        syncTransport?: boolean;
+      }>
+    ) => Promise<DocSummary>;
     /** Lists all known authorized `DocSummary` entries sorted by `DocId`. */
     list: () => readonly DocSummary[];
     /** Hydrates `idOrUrl` (and optional `resolve` neighbors) to `'ready'` or `'unavailable'`. */
@@ -776,6 +788,10 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
       idOrUrl: DocId | DocUrl,
       options?: WorkspaceOpenOptions
     ) => Promise<DocHandle<TEditor>>;
+    /** Reads the latest document snapshot whether hydrated (`'ready'`) or cold (`'idle'`). */
+    readDocument: (
+      idOrUrl: DocId | DocUrl
+    ) => Promise<EditorDocumentValue | null>;
     /** Evaluates a singleton, keyed, or O(delta) bucket index created by `defineWorkspaceIndex`. */
     readIndex: WorkspaceIndexReader;
     /** Monotonic workspace commit revision incremented after each atomic consistency barrier. */

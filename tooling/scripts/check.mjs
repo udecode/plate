@@ -1236,6 +1236,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'markdown-bridge-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:markdown-bridge-invariants',
+    light: 'pnpm check:markdown-bridge-invariants --light',
+    invariant:
+      'Native [[wikilink]]/![[embed]] round-trips and CommonMark non-interference, span-preserving Markdown untouched-byte invariants, 3-way disk-vs-CRDT convergence with non-Markdown root/frontmatter survival, single-authority folder locks, and unforgeable fail-closed CloudSafeReceipt checks hold.',
+    fix: 'Fix packages/plitejs/src/workspace/{fs-adapter,authority-lock,frontmatter-cloud-safe,rebind-ids,fs-bridge}.ts or packages/platejs/src/{markdown,features/reference,workspace}/ and rerun pnpm check markdown-bridge-invariants',
+    affected: runsScript(
+      'packages/platejs/scripts/markdown-bridge-invariants.ts',
+      'packages/plitejs/src/workspace/fs-adapter.ts',
+      'packages/plitejs/src/workspace/authority-lock.ts',
+      'packages/plitejs/src/workspace/frontmatter-cloud-safe.ts',
+      'packages/plitejs/src/workspace/rebind-ids.ts',
+      'packages/plitejs/src/workspace/fs-bridge.ts',
+      'packages/platejs/src/markdown/lib/internal/markdownWikilinks.ts',
+      'packages/platejs/src/markdown/lib/internal/markdownSpans.ts',
+      'packages/platejs/src/features/reference/lib/BaseReferencePlugin.ts',
+      'packages/platejs/src/workspace/index.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'sync-simulation',
     cores: 4,
     private: true,

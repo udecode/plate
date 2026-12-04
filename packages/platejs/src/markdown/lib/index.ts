@@ -1,5 +1,10 @@
 export { getMarkdownFrontmatter } from './internal/markdownFrontmatter';
 export {
+  createMarkdownBridgeCodec,
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from './internal/markdownSpans';
+export {
   type MarkdownApi,
   MarkdownPlugin,
   type MarkdownPluginState,
@@ -7,6 +12,7 @@ export {
   serializeMarkdown,
 } from './MarkdownPlugin';
 export type {
+  MarkdownBridgeCodecOptions,
   MarkdownDiagnostic,
   MarkdownDocumentParseResult,
   MarkdownEditorSerializeOptions,
@@ -24,6 +30,8 @@ export type {
   MarkdownSerializeResult,
   MarkdownSliceParseResult,
   MarkdownSourceLocation,
+  MarkdownSpanParseResult,
+  MarkdownSpanSerializeResult,
   MarkdownStream,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
@@ -31,4 +39,5 @@ export type {
   MarkdownSyncPlugin,
   MarkdownSyncTransformer,
   MarkdownWarningDiagnostic,
+  SerializeMarkdownPreservingSpansInput,
 } from './types';

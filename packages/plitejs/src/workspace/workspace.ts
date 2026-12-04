@@ -6,6 +6,7 @@ import {
 } from '../core/change/document-change';
 import { cloneJson, jsonEqual } from '../core/change/json';
 import type { JsonEditorValue } from '../core/change/tokens';
+import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -14,6 +15,9 @@ import {
   setEditorRuntime,
 } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens';
+import { getCompiledEditorSchema } from '../core/plugin-registry';
+import type { CompiledEditorSchema } from '../core/schema-compiler';
+import { schemaSetValuedResolver } from '../core/schema-compiler/properties';
 import { runWithCohortObserverGuard } from '../core/transaction-runner';
 import { createEditorView } from '../editor-runtime-view';
 import type {
@@ -28,10 +32,14 @@ import type {
   PluginsOf,
   ValueOf,
 } from '../interfaces/editor';
-import type { EditorIndex } from '../interfaces/index-engine';
+import type { EditorIndex, IndexReadContext } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
 import { SYNC_REBASE } from '../sync/wire/protocol';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
+import {
+  type CloudSafePolicy,
+  inspectDocumentMetaCloudSafe,
+} from './frontmatter-cloud-safe';
 import { WorkspaceGraphStore } from './graph';
 import {
   createEphemeralWorkspaceIndexReader,
@@ -174,6 +182,7 @@ type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
   generation: number;
   grantGeneration: number;
   handle: DocHandle<TEditor>;
+  transportBlocked?: boolean;
   id: DocId;
   lens?: EditorLens;
   listeners: Set<() => void>;
@@ -331,6 +340,31 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   return createWorkspaceInternal(options);
 };
+
+export type WorkspaceInternalBridgePort = Readonly<{
+  deleteDocument: (id: DocId, syncTransport: boolean) => boolean;
+  getSchemaContext: () => Readonly<{
+    compiledSchema: CompiledEditorSchema;
+    gridSpec: ReturnType<typeof gridSchemaSpecOf>;
+    isSetValued: ReturnType<typeof schemaSetValuedResolver>;
+    validateDocument: (doc: EditorDocumentValue) => void;
+  }>;
+  hasTransport: () => boolean;
+  isTransportBlocked: (id: DocId) => boolean;
+  setCloudSafePolicy: (policy: CloudSafePolicy | undefined) => void;
+  setTransportBlocked: (id: DocId, blocked: boolean) => void;
+}>;
+
+const workspaceBridgePortRegistry = new WeakMap<
+  object,
+  WorkspaceInternalBridgePort
+>();
+
+/** Internal friend port used by `WorkspaceFilesystemBridge` inside `plitejs/workspace`. */
+export const getWorkspaceBridgePort = (
+  workspace: object
+): WorkspaceInternalBridgePort | undefined =>
+  workspaceBridgePortRegistry.get(workspace);
 
 /**
  * Opens a durable local-first `Workspace` backed by a lock-free `StorageAdapter`.
@@ -844,6 +878,34 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     });
   };
 
+  let activeCloudSafePolicy: CloudSafePolicy | undefined;
+
+  const isDocBlockedFromTransport = (
+    docId: DocId,
+    explicitDoc?: EditorDocumentValue
+  ): boolean => {
+    const entry = handles.get(docId);
+
+    if (entry?.transportBlocked) return true;
+    const doc =
+      explicitDoc ??
+      (entry?.editor !== null && entry?.editor !== undefined
+        ? (entry.editor as unknown as Editor).read.value()
+        : entry?.evictedDocument);
+
+    if (
+      doc &&
+      doc.meta?.['markdown.frontmatter'] !== undefined &&
+      !inspectDocumentMetaCloudSafe(doc, activeCloudSafePolicy).ok
+    ) {
+      if (entry) entry.transportBlocked = true;
+
+      return true;
+    }
+
+    return false;
+  };
+
   const enqueueSubmit = (params: {
     creates?: readonly WorkspaceSubmitCreateEntry[];
     deleteWasReady?: ReadonlyMap<DocId, boolean>;
@@ -854,11 +916,23 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     ) => void;
   }): void => {
     if (!transportConn || destroyed) return;
+    const creates = (params.creates ?? []).filter(
+      (item) =>
+        !item.docId || !isDocBlockedFromTransport(item.docId, item.initialValue)
+    );
+    const deletes = (params.deletes ?? []).filter(
+      (docId) => !isDocBlockedFromTransport(docId)
+    );
+    const docs = (params.docs ?? []).filter(
+      (item) => !isDocBlockedFromTransport(item.docId)
+    );
+
+    if (creates.length === 0 && deletes.length === 0 && docs.length === 0) {
+      return;
+    }
+
     txSeq += 1;
     const txid = `tx-${txSeq}`;
-    const creates = params.creates ?? [];
-    const deletes = params.deletes ?? [];
-    const docs = params.docs ?? [];
 
     for (const item of docs) {
       const entry = handles.get(item.docId);
@@ -934,7 +1008,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           enqueuePersistenceCohort([entry.id], []);
         }
 
-        if (transportConn && !commit.changes.empty) {
+        if (transportConn && !commit.changes.empty && !entry.transportBlocked) {
           enqueueSubmit({
             docs: [{ change: commit.changes, docId: entry.id }],
           });
@@ -3323,6 +3397,135 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     },
     flush: () => (persistence ? persistence.flush() : Promise.resolve()),
     graph: graphReader,
+    importCold: (idOrUrl, document, importOpts) => {
+      assertAlive();
+      if (committing) {
+        return Promise.reject(
+          new WorkspaceError(
+            'committing',
+            'Cannot call workspace.importCold() during an active cohort commit.'
+          )
+        );
+      }
+      const id = resolveDocIdInput(idOrUrl);
+      const entry = ensureHandleEntry(id);
+      const nextDoc = cloneJson(document);
+      const syncTransport = importOpts?.syncTransport ?? true;
+      const hadSummary = graph.hasSummary(id);
+
+      if (importOpts?.summary !== undefined) {
+        entry.baseSummaryMeta = importOpts.summary;
+      }
+
+      if (entry.editor !== null) {
+        const liveEditor = entry.editor as unknown as Editor;
+        const prevDoc = cloneJson(liveEditor.read.value());
+
+        // Suppress subscribeCommit's side-channel emission so importCold emits and
+        // enqueues at most once (eliminating hydrated double-submits).
+        entry.skipNextCommitCount += 1;
+        try {
+          liveEditor.update.value.replace(nextDoc);
+        } catch (error) {
+          if (entry.skipNextCommitCount > 0) {
+            entry.skipNextCommitCount -= 1;
+          }
+          throw error;
+        }
+        const nextSummary = computeSummaryFromEditor(entry, entry.editor);
+
+        entry.summary = nextSummary;
+        entry.confirmedDoc = cloneJson(liveEditor.read.value());
+        notifyHandle(entry);
+        emitWorkspaceCommit(hadSummary ? { updated: [id] } : { added: [id] });
+
+        if (
+          syncTransport &&
+          !entry.transportBlocked &&
+          transportConn &&
+          !jsonEqual(prevDoc, nextDoc)
+        ) {
+          const change = documentChangeBetween(prevDoc, nextDoc, {});
+
+          if (!change.empty) {
+            enqueueSubmit({ docs: [{ change, docId: id }] });
+          }
+        }
+
+        return Promise.resolve(nextSummary);
+      }
+
+      // Cold `'idle'` path: compute summary without hydrating a full editor when possible.
+      let projectedInput: DocSummaryInput;
+
+      try {
+        const coldCtx = {
+          value: () => nextDoc,
+        } as unknown as IndexReadContext;
+
+        projectedInput = projection.compute(coldCtx, id);
+      } catch {
+        const probeEditor = options.createEditor({
+          docId: id,
+          initialValue: nextDoc,
+        });
+
+        try {
+          projectedInput = computeSummaryFromEditor(entry, probeEditor);
+        } finally {
+          entry.summaryIndex = null;
+          try {
+            (probeEditor as unknown as Editor).destroy();
+          } catch {
+            // Ignore teardown errors on disposable summary probe.
+          }
+        }
+      }
+
+      const mergedMeta = mergeSummaryMeta(
+        projectedInput,
+        entry.baseSummaryMeta
+      );
+      const nextRev = (entry.summary?.summaryRevision ?? 0) + 1;
+      const candidate = normalizeDocSummary(id, mergedMeta, nextRev);
+      const nextSummary =
+        entry.summary && summaryContentEqual(entry.summary, candidate)
+          ? entry.summary
+          : candidate;
+
+      entry.evictedDocument = nextDoc;
+      entry.summary = nextSummary;
+      entry.status = 'idle';
+      notifyHandle(entry);
+      emitWorkspaceCommit(hadSummary ? { updated: [id] } : { added: [id] });
+
+      if (syncTransport && !entry.transportBlocked && transportConn) {
+        if (hadSummary) {
+          const prevConfirmed = entry.confirmedDoc;
+
+          if (prevConfirmed) {
+            const change = documentChangeBetween(prevConfirmed, nextDoc, {});
+
+            if (!change.empty) {
+              enqueueSubmit({ docs: [{ change, docId: id }] });
+            }
+          }
+        } else {
+          enqueueSubmit({
+            creates: [
+              {
+                docId: id,
+                initialValue: nextDoc,
+                summary: importOpts?.summary,
+              },
+            ],
+          });
+        }
+      }
+      entry.confirmedDoc = nextDoc;
+
+      return Promise.resolve(nextSummary);
+    },
     list: () => {
       assertAlive();
 
@@ -3401,6 +3604,33 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
 
       return rootHandle;
+    },
+    readDocument: async (idOrUrl) => {
+      assertAlive();
+      const id = resolveDocIdInput(idOrUrl);
+      const entry = handles.get(id);
+
+      if (!entry) return null;
+      if (entry.editor !== null) {
+        return cloneJson((entry.editor as unknown as Editor).read.value());
+      }
+      if (entry.evictedDocument !== undefined) {
+        return cloneJson(entry.evictedDocument);
+      }
+      if (persistence) {
+        const persisted = await persistence.loadDoc(id);
+
+        if (destroyed) {
+          throw new WorkspaceError(
+            'destroyed',
+            'Workspace has been destroyed.'
+          );
+        }
+
+        return persisted ? cloneJson(persisted) : null;
+      }
+
+      return null;
     },
     readIndex: indexRuntime.read,
     revision: () => workspaceRevision,
@@ -3646,7 +3876,103 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }),
   });
 
-  return Object.freeze(workspaceObj);
+  let cachedSchemaContext: ReturnType<
+    WorkspaceInternalBridgePort['getSchemaContext']
+  > | null = null;
+
+  const frozenWorkspace = Object.freeze(workspaceObj);
+
+  workspaceBridgePortRegistry.set(frozenWorkspace, {
+    deleteDocument: (id, syncTransport) => {
+      if (syncTransport) {
+        return workspaceObj.delete(id);
+      }
+      assertAlive();
+      const entry = handles.get(id);
+
+      if (!entry || (!graph.hasSummary(id) && entry.status !== 'ready')) {
+        return false;
+      }
+      if (entry.editor !== null) {
+        evictHandleInternal(entry, true);
+      }
+      entry.evictedDocument = undefined;
+      entry.baseSummaryMeta = undefined;
+      entry.lens = undefined;
+      entry.confirmedDoc = undefined;
+      entry.dirty = false;
+      entry.summary = null;
+      entry.status = 'unavailable';
+      coveringShapes.delete(id);
+      notifyHandle(entry);
+      emitWorkspaceCommit({ removed: [id] });
+
+      return true;
+    },
+    getSchemaContext: () => {
+      if (cachedSchemaContext) return cachedSchemaContext;
+      for (const entry of handles.values()) {
+        if (entry.editor !== null) {
+          const owner = getEditorRuntimeOwner(entry.editor);
+          const compiledSchema = getCompiledEditorSchema(owner);
+          const schemaApi: Readonly<{
+            assertDocument: (doc: EditorDocumentValue) => void;
+          }> = owner.read.schema;
+
+          cachedSchemaContext = Object.freeze({
+            compiledSchema,
+            gridSpec: gridSchemaSpecOf(compiledSchema),
+            isSetValued: schemaSetValuedResolver(compiledSchema),
+            validateDocument: (doc: EditorDocumentValue) => {
+              schemaApi.assertDocument(doc);
+            },
+          });
+
+          return cachedSchemaContext;
+        }
+      }
+      const probe = options.createEditor({
+        docId: '__schema_probe__' as DocId,
+      });
+
+      try {
+        const owner = getEditorRuntimeOwner(probe);
+        const compiledSchema = getCompiledEditorSchema(owner);
+        const schemaApi: Readonly<{
+          assertDocument: (doc: EditorDocumentValue) => void;
+        }> = owner.read.schema;
+
+        cachedSchemaContext = Object.freeze({
+          compiledSchema,
+          gridSpec: gridSchemaSpecOf(compiledSchema),
+          isSetValued: schemaSetValuedResolver(compiledSchema),
+          validateDocument: (doc: EditorDocumentValue) => {
+            schemaApi.assertDocument(doc);
+          },
+        });
+
+        return cachedSchemaContext;
+      } finally {
+        try {
+          (probe as unknown as Editor).destroy();
+        } catch {
+          // Ignore teardown errors on disposable probe editor.
+        }
+      }
+    },
+    hasTransport: () => transportConn !== null,
+    isTransportBlocked: (id) => isDocBlockedFromTransport(id),
+    setCloudSafePolicy: (policy) => {
+      activeCloudSafePolicy = policy;
+    },
+    setTransportBlocked: (id, blocked) => {
+      const entry = ensureHandleEntry(id);
+
+      entry.transportBlocked = blocked;
+    },
+  });
+
+  return frozenWorkspace;
 };
 
 /** Re-export branch predicate check used internally by workspace tests. */

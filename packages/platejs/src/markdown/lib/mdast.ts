@@ -13,3 +13,4 @@ export type {
   MdxJsxFlowElement as MdMdxJsxFlowElement,
   MdxJsxTextElement as MdMdxJsxTextElement,
 } from 'mdast-util-mdx';
+export type { MdWikilink } from '../../lib/plugin/MarkdownNodeMapping';

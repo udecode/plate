@@ -770,6 +770,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:BlockIdSpanMap": {
+          "aliases": [],
+          "documentation": "Rebuildable sidecar mapping canonical element `id` -> source UTF-16 span.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BlockIdSpanMap",
+          "runtime": false,
+          "signature": "type BlockIdSpanMap = Readonly<Record<string, BlockSpanEntry>>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:BlockInsertOptions": {
           "aliases": [],
           "documentation": "Placement options for feature commands that insert whole blocks: one of\n`after` a block, `before` a block or a path `at`.",
@@ -804,6 +815,17 @@
           "typeParameters": [
             "TWidget = never"
           ]
+        },
+        "platejs:BlockSpanEntry": {
+          "aliases": [],
+          "documentation": "Bound block-ID-to-source-span entry stored in a rebuildable `BlockIdSpanMap`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BlockSpanEntry",
+          "runtime": false,
+          "signature": "type BlockSpanEntry = Readonly<{\n  blockId: string;\n  blockIndex: number;\n  encodedHash: string;\n  endOffset: number;\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  groupEndOffset: number;\n  groupStartOffset: number;\n  rawHash: string;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:BlockStartInputRuleMatch": {
           "aliases": [],
@@ -6514,6 +6536,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:MdWikilink": {
+          "aliases": [],
+          "documentation": "Native Obsidian/Reflect wikilink or embed MDAST node (`[[target#heading|alias]]`,\n`[[target#^blockId]]`, `![[target]]`).",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "MdWikilink",
+          "runtime": false,
+          "signature": "interface MdWikilink extends Node {\n  alias?: string;\n  blockId?: string;\n  embed?: boolean;\n  heading?: string;\n  target: string;\n  type: 'wikilink';\n}",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:mergeRecordCrdtState": {
           "aliases": [],
           "documentation": "Join two `RecordCrdtState` snapshots. Strictly commutative, associative, and\nidempotent (`merge(a, b) == merge(b, a)`, `merge(merge(a, b), c) == merge(a, merge(b, c))`,\n`merge(a, a) == a`).",
@@ -7238,6 +7271,17 @@
           "name": "OrderedListRules",
           "runtime": true,
           "signature": "OrderedListRules: {\n  markdown: ({ enabled, priority, variant }?: {\n    enabled?: (context: InsertTextInputRuleReadContext) => boolean;\n    priority?: number;\n  } & {\n    variant?: '.' | ')';\n  }) => InsertTextInputRule<{\n    range: Range;\n    text: string;\n    start: number;\n    continued: {\n      listId: string | undefined;\n      listLevels: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>> | undefined;\n    } | undefined;\n  }, Editor<Value, readonly [], NoInfer<BasePlugin<Readonly<{\n    readonly dependencies: readonly [PluginReference<\"indent\"> & PluginDependency<Readonly<{\n      name: \"indent\";\n    }> & Readonly<{\n      __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n    }> & Readonly<Record<\"schema\", {\n      readonly properties: {\n        indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n      };\n    }>> & Readonly<Record<\"targetPlugins\", readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>]>> & Readonly<Record<\"update\", {\n      readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n    }>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n      readonly initialState: {\n        readonly indentMax: number | null;\n        readonly offset: number;\n        readonly unit: string;\n      };\n      readonly update: {\n        readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n      };\n      readonly __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n      readonly schema: {\n        readonly properties: {\n          indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n            readonly validate: typeof isPositiveSafeInteger;\n            readonly validationVersion: 2;\n          }>, Readonly<{\n            kind: 'types';\n            types: readonly string[];\n          }>, Readonly<{\n            key: string;\n            map: (value: number, renamed: (name: string) => string | undefined) => number;\n          }>>;\n        };\n      };\n      readonly targetPlugins: readonly [BasePlugin<Readonly<{\n        formats: true;\n        rules: true;\n      }> & Readonly<{\n        name: \"paragraph\";\n      }> & Readonly<Record<never, never>> & Readonly<{\n        __pluginWritableProperties: never;\n        schema: {\n          readonly element: Readonly<{\n            content: Readonly<{\n              allowed: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }>;\n              prefix?: readonly Readonly<{\n                element: string | Readonly<{\n                  source: string;\n                  type: string;\n                }>;\n                properties?: Readonly<Record<string, EditorJsonValue>>;\n              }>[] | undefined;\n            } & Readonly<{\n              default: 'text';\n              min: 1;\n            }> & Readonly<{\n              '~schema.content.rule'?: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }> | undefined;\n            }>>;\n          }>;\n        };\n      }>>];\n      readonly name: \"indent\";\n      readonly shortcuts: true;\n      readonly commands: true;\n      readonly contributions: true;\n      readonly corrections: true;\n      readonly formats: true;\n      readonly inject: true;\n    }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n    readonly __pluginWritableProperties: Readonly<{\n      descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n      key: \"checked\";\n      localId: \"checked\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: boolean;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listId\";\n      localId: \"listId\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>, {\n        readonly validate: typeof isListLevels;\n        readonly validationVersion: 1;\n      } & Readonly<{\n        default?: Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>> | undefined;\n        generate?: (() => Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>) | undefined;\n        omitDefault?: boolean;\n        required?: boolean;\n      }> & Readonly<{\n        validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>;\n        validationVersion: number;\n      }>>;\n      key: \"listLevels\";\n      localId: \"listLevels\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listRestart\";\n      localId: \"listRestart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listStart\";\n      localId: \"listStart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listStyle\";\n      localId: \"listStyle\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>;\n      key: \"listType\";\n      localId: \"listType\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: \"bulleted\" | \"numbered\" | \"task\";\n    }>;\n    readonly schema: {\n      readonly properties: {\n        checked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n        }>>;\n        listStart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listRestart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listId: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listLevels: SchemaElementPropertyDefinition<PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>, {\n          readonly validate: typeof isListLevels;\n          readonly validationVersion: 1;\n        } & Readonly<{\n          default?: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>> | undefined;\n          generate?: (() => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>) | undefined;\n          omitDefault?: boolean;\n          required?: boolean;\n        }> & Readonly<{\n          validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n          validationVersion: number;\n        }>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>, renamed: (name: string) => string | undefined) => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n        }>>;\n        listStyle: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listType: SchemaElementPropertyDefinition<PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: \"bulleted\" | \"numbered\" | \"task\", renamed: (name: string) => string | undefined) => \"bulleted\" | \"numbered\" | \"task\";\n        }>>;\n      };\n    };\n    readonly targetPlugins: readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>, \"image\"];\n    readonly name: \"list\";\n    readonly shortcuts: true;\n    readonly commands: true;\n    readonly contributions: true;\n    readonly corrections: true;\n    readonly formats: true;\n    readonly on: true;\n    readonly override: true;\n    readonly read: {\n      /**\n       * Number shown for a numbered list item: its `listRestart`, or its count in\n       * its list at its level, opened at its `listStart`, its level's `listLevels`\n       * start, or 1. A shallower item of the list restarts deeper levels unless the\n       * level's `restartAfter` says otherwise. Resolves `at` in this editor's root;\n       * a known path skips node lookup. Returns `undefined` when `at` is not a\n       * numbered list item there.\n       */\n      readonly ordinal: (at: NodeTarget<Element$1>) => number | undefined;\n      readonly isActive: ({ style, type }: {\n        style?: ListStyle;\n        type: ListType;\n      }) => boolean;\n    };\n    readonly readMiddleware: true;\n    readonly rules: true;\n    readonly update: {\n      readonly clear: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly continue: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly insert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockInsertOptions) => boolean>;\n      readonly restart: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n        start?: number;\n      }) => boolean>;\n      readonly set: TxDeclaredMethod<(options: ListSetOptions) => boolean>;\n      readonly toggle: TxDeclaredMethod<(options: ListToggleOptions) => boolean>;\n      readonly upsert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockUpsertOptions) => boolean>;\n    };\n  }>> & Readonly<Record<never, never>>>, undefined>>;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:ParsedBlockSpan": {
+          "aliases": [],
+          "documentation": "Source-span attribution for one top-level parsed block before ID rebinding.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ParsedBlockSpan",
+          "runtime": false,
+          "signature": "type ParsedBlockSpan = Readonly<{\n  blockIndex: number;\n  /** SHA-256 hex digest of this block's canonical encoded text representation. */\n  encodedHash: string;\n  endOffset: number;\n  /** Optional explicit block ID parsed from syntax (for example Obsidian trailing ` ^id`). */\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  /** Atomic top-level syntax unit span end offset (equals `endOffset` for 1:1 blocks). */\n  groupEndOffset: number;\n  /** Atomic top-level syntax unit span start offset (equals `startOffset` for 1:1 blocks). */\n  groupStartOffset: number;\n  /** SHA-256 hex digest of the raw source bytes in `[startOffset, endOffset)`. */\n  rawHash: string;\n  startOffset: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -9939,6 +9983,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:SpanFidelity": {
+          "aliases": [],
+          "documentation": "Whether a parsed source block is semantically lossless (`'exact'`) or\noverlapped lossy diagnostics such as dropped unsupported syntax (`'lossy'`).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpanFidelity",
+          "runtime": false,
+          "signature": "type SpanFidelity = 'exact' | 'lossy';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:StateFieldDescriptor": {
           "aliases": [],
           "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
@@ -10243,6 +10298,17 @@
           "name": "TextSelection",
           "runtime": false,
           "signature": "type TextSelection = Range & Readonly<{\n  /** Side of the focus point that survives edits at the same position. */\n  affinity?: SelectionAssociation;\n  kind: 'text';\n  /** Explicit properties for the next insertion at this collapsed selection. */\n  marks?: Readonly<Record<string, unknown>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TextSourceSpan": {
+          "aliases": [],
+          "documentation": "UTF-16 code-unit source offset range `[startOffset, endOffset)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextSourceSpan",
+          "runtime": false,
+          "signature": "type TextSourceSpan = Readonly<{\n  endOffset: number;\n  startOffset: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10865,6 +10931,50 @@
             "TOptions",
             "TNode extends Descendant = Descendant"
           ]
+        },
+        "platejs:WorkspaceCodecParseResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.parseWithSpans`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WorkspaceCodecParseResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecParseResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  document: EditorDocumentValue;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  rawLineEnding: '\\n' | '\\r\\n';\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:WorkspaceCodecSerializeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.serializeFresh` and `serializePreservingSpans`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  fellBackToFresh: boolean;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  preservedSpanCount: number;\n  rewrittenSpanCount: number;\n  text: string;\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:WorkspaceCodecSerializeSpansInput": {
+          "aliases": [],
+          "documentation": "Input for span-preserving serialization in `WorkspaceDocumentCodec`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeSpansInput",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeSpansInput = Readonly<{\n  baseDoc: EditorDocumentValue;\n  baseSpans: BlockIdSpanMap;\n  baseText: string;\n  nextDoc: EditorDocumentValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:WorkspaceDocumentCodec": {
+          "aliases": [],
+          "documentation": "Neutral text-document codec contract bridging plain files on disk (such as\nMarkdown) to the 3-way workspace filesystem bridge.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WorkspaceDocumentCodec",
+          "runtime": false,
+          "signature": "type WorkspaceDocumentCodec = Readonly<{\n  parseWithSpans: (source: string) => WorkspaceCodecParseResult;\n  serializeFresh: (document: EditorDocumentValue) => WorkspaceCodecSerializeResult;\n  serializePreservingSpans: (input: WorkspaceCodecSerializeSpansInput) => WorkspaceCodecSerializeResult;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/ai:AILockedBlockRef": {
           "aliases": [],
@@ -11667,7 +11777,7 @@
           "kind": "const",
           "name": "CopilotPlugin",
           "runtime": true,
-          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: typeof fetch;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly stateFields: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly wikilink?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: typeof fetch;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly stateFields: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -16443,6 +16553,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/markdown:createMarkdownBridgeCodec": {
+          "aliases": [],
+          "documentation": "Creates a neutral `WorkspaceDocumentCodec` connecting `platejs/markdown`\n(including span-preserving serialization and native `[[wikilink]]`/`![[embed]]`)\ndirectly to `openWorkspaceFilesystemBridge`.",
+          "entrypoint": "platejs/markdown",
+          "kind": "const",
+          "name": "createMarkdownBridgeCodec",
+          "runtime": true,
+          "signature": "createMarkdownBridgeCodec: (options: MarkdownBridgeCodecOptions) => WorkspaceDocumentCodec",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/markdown:getMarkdownFrontmatter": {
           "aliases": [],
           "documentation": "The front matter block that a Markdown document parse stored on the\ndocument, or `undefined` when the stored value is missing or is not a\n`MarkdownFrontmatter`. The block comes back as stored; a document serialize\nis what checks that it can be written.",
@@ -16466,6 +16587,17 @@
           "typeParameters": [
             "V extends Value = Value"
           ]
+        },
+        "platejs/markdown:MarkdownBridgeCodecOptions": {
+          "aliases": [],
+          "documentation": "Options for `createMarkdownBridgeCodec`.",
+          "entrypoint": "platejs/markdown",
+          "kind": "type",
+          "name": "MarkdownBridgeCodecOptions",
+          "runtime": false,
+          "signature": "type MarkdownBridgeCodecOptions = Readonly<{\n  /**\n   * Default Markdown format for `BaseReferencePlugin` when passed unconfigured\n   * (defaults to `'wikilink'` so drop-in Obsidian/Reflect vaults keep native wikilinks).\n   */\n  defaultReferenceFormat?: 'ref' | 'wikilink';\n  parseOptions?: Omit<MarkdownParseOptions, 'plugins' | 'schema'>;\n  plugins: readonly PluginReference[];\n  schema?: EditorApplicationSchema;\n  serializeOptions?: Omit<MarkdownSerializeOptions, 'plugins' | 'schema'>;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/markdown:MarkdownDiagnostic": {
           "aliases": [],
@@ -16614,7 +16746,7 @@
           "kind": "const",
           "name": "MarkdownPlugin",
           "runtime": true,
-          "signature": "MarkdownPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly plainMarks: readonly string[] | null;\n    readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n    readonly remarkStringifyOptions: {\n      readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n      readonly bulletOrdered?: '.' | ')' | null | undefined;\n      readonly bullet?: '*' | '+' | '-' | null | undefined;\n      readonly closeAtx?: boolean | null | undefined;\n      readonly emphasis?: '*' | '_' | null | undefined;\n      readonly fences?: boolean | null | undefined;\n      readonly fence?: '`' | '~' | null | undefined;\n      readonly handlers?: {\n        readonly blockquote?: Handle | undefined;\n        readonly break?: Handle | undefined;\n        readonly code?: Handle | undefined;\n        readonly definition?: Handle | undefined;\n        readonly delete?: Handle | undefined;\n        readonly emphasis?: Handle | undefined;\n        readonly footnoteDefinition?: Handle | undefined;\n        readonly footnoteReference?: Handle | undefined;\n        readonly heading?: Handle | undefined;\n        readonly html?: Handle | undefined;\n        readonly image?: Handle | undefined;\n        readonly imageReference?: Handle | undefined;\n        readonly inlineCode?: Handle | undefined;\n        readonly inlineMath?: Handle | undefined;\n        readonly link?: Handle | undefined;\n        readonly linkReference?: Handle | undefined;\n        readonly list?: Handle | undefined;\n        readonly listItem?: Handle | undefined;\n        readonly math?: Handle | undefined;\n        readonly mdxFlowExpression?: Handle | undefined;\n        readonly mdxJsxFlowElement?: Handle | undefined;\n        readonly mdxJsxTextElement?: Handle | undefined;\n        readonly mdxTextExpression?: Handle | undefined;\n        readonly mdxjsEsm?: Handle | undefined;\n        readonly paragraph?: Handle | undefined;\n        readonly root?: Handle | undefined;\n        readonly strong?: Handle | undefined;\n        readonly table?: Handle | undefined;\n        readonly tableCell?: Handle | undefined;\n        readonly tableRow?: Handle | undefined;\n        readonly text?: Handle | undefined;\n        readonly thematicBreak?: Handle | undefined;\n        readonly yaml?: Handle | undefined;\n      } | null | undefined;\n      readonly incrementListMarker?: boolean | null | undefined;\n      readonly join?: readonly Join[] | null | undefined;\n      readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n      readonly quote?: '\"' | \"'\" | null | undefined;\n      readonly resourceLink?: boolean | null | undefined;\n      readonly ruleRepetition?: number | null | undefined;\n      readonly ruleSpaces?: boolean | null | undefined;\n      readonly rule?: '*' | '-' | '_' | null | undefined;\n      readonly setext?: boolean | null | undefined;\n      readonly strong?: '*' | '_' | null | undefined;\n      readonly tightDefinitions?: boolean | null | undefined;\n      readonly unsafe?: readonly Unsafe[] | null | undefined;\n    } | null;\n  };\n  readonly name: \"markdown\";\n  readonly api: Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    /**\n     * Parse Markdown containing self-closing block placeholder tags (`<Tag ref=\"...\" />`)\n     * at the Markdown AST stage, returning flat validated node runs and placeholder\n     * references without registering a schema element.\n     */\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    /**\n     * Create a stateful incremental streaming Markdown session for block or\n     * inline content, returning frozen preview snapshots and a validated final slice.\n     */\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>;\n  readonly dataTransferFormats: true;\n  readonly validate: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "MarkdownPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly plainMarks: readonly string[] | null;\n    readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n    readonly remarkStringifyOptions: {\n      readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n      readonly bulletOrdered?: '.' | ')' | null | undefined;\n      readonly bullet?: '*' | '+' | '-' | null | undefined;\n      readonly closeAtx?: boolean | null | undefined;\n      readonly emphasis?: '*' | '_' | null | undefined;\n      readonly fences?: boolean | null | undefined;\n      readonly fence?: '`' | '~' | null | undefined;\n      readonly handlers?: {\n        readonly blockquote?: Handle | undefined;\n        readonly break?: Handle | undefined;\n        readonly code?: Handle | undefined;\n        readonly definition?: Handle | undefined;\n        readonly delete?: Handle | undefined;\n        readonly emphasis?: Handle | undefined;\n        readonly footnoteDefinition?: Handle | undefined;\n        readonly footnoteReference?: Handle | undefined;\n        readonly heading?: Handle | undefined;\n        readonly html?: Handle | undefined;\n        readonly image?: Handle | undefined;\n        readonly imageReference?: Handle | undefined;\n        readonly inlineCode?: Handle | undefined;\n        readonly inlineMath?: Handle | undefined;\n        readonly link?: Handle | undefined;\n        readonly linkReference?: Handle | undefined;\n        readonly list?: Handle | undefined;\n        readonly listItem?: Handle | undefined;\n        readonly math?: Handle | undefined;\n        readonly mdxFlowExpression?: Handle | undefined;\n        readonly mdxJsxFlowElement?: Handle | undefined;\n        readonly mdxJsxTextElement?: Handle | undefined;\n        readonly mdxTextExpression?: Handle | undefined;\n        readonly mdxjsEsm?: Handle | undefined;\n        readonly paragraph?: Handle | undefined;\n        readonly root?: Handle | undefined;\n        readonly strong?: Handle | undefined;\n        readonly table?: Handle | undefined;\n        readonly tableCell?: Handle | undefined;\n        readonly tableRow?: Handle | undefined;\n        readonly text?: Handle | undefined;\n        readonly thematicBreak?: Handle | undefined;\n        readonly wikilink?: Handle | undefined;\n        readonly yaml?: Handle | undefined;\n      } | null | undefined;\n      readonly incrementListMarker?: boolean | null | undefined;\n      readonly join?: readonly Join[] | null | undefined;\n      readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n      readonly quote?: '\"' | \"'\" | null | undefined;\n      readonly resourceLink?: boolean | null | undefined;\n      readonly ruleRepetition?: number | null | undefined;\n      readonly ruleSpaces?: boolean | null | undefined;\n      readonly rule?: '*' | '-' | '_' | null | undefined;\n      readonly setext?: boolean | null | undefined;\n      readonly strong?: '*' | '_' | null | undefined;\n      readonly tightDefinitions?: boolean | null | undefined;\n      readonly unsafe?: readonly Unsafe[] | null | undefined;\n    } | null;\n  };\n  readonly name: \"markdown\";\n  readonly api: Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    /**\n     * Parse Markdown containing self-closing block placeholder tags (`<Tag ref=\"...\" />`)\n     * at the Markdown AST stage, returning flat validated node runs and placeholder\n     * references without registering a schema element.\n     */\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    /**\n     * Create a stateful incremental streaming Markdown session for block or\n     * inline content, returning frozen preview snapshots and a validated final slice.\n     */\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>;\n  readonly dataTransferFormats: true;\n  readonly validate: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -16683,6 +16815,30 @@
           "name": "MarkdownSourceLocation",
           "runtime": false,
           "signature": "type MarkdownSourceLocation = Readonly<{\n  end?: Readonly<{\n    column: number;\n    line: number;\n    offset?: number;\n  }>;\n  excerpt?: string;\n  nodeType?: string;\n  start?: Readonly<{\n    column: number;\n    line: number;\n    offset?: number;\n  }>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/markdown:MarkdownSpanParseResult": {
+          "aliases": [],
+          "documentation": "Result returned by `parseMarkdownWithSpans`.",
+          "entrypoint": "platejs/markdown",
+          "kind": "type",
+          "name": "MarkdownSpanParseResult",
+          "runtime": false,
+          "signature": "type MarkdownSpanParseResult<V extends Value = Value> = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  diagnostics: readonly MarkdownWarningDiagnostic[];\n  document: EditorDocumentValue<V>;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  rawLineEnding: '\\n' | '\\r\\n';\n}> | Readonly<{\n  diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "V extends Value = Value"
+          ]
+        },
+        "platejs/markdown:MarkdownSpanSerializeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `serializeMarkdownPreservingSpans`.",
+          "entrypoint": "platejs/markdown",
+          "kind": "type",
+          "name": "MarkdownSpanSerializeResult",
+          "runtime": false,
+          "signature": "type MarkdownSpanSerializeResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  diagnostics: readonly MarkdownWarningDiagnostic[];\n  fellBackToFresh: boolean;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  preservedSpanCount: number;\n  rewrittenSpanCount: number;\n  text: string;\n}> | Readonly<{\n  diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];\n  ok: false;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -16778,6 +16934,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/markdown:parseMarkdownWithSpans": {
+          "aliases": [],
+          "documentation": "Parses a Markdown document and returns disposable UTF-16 source-span attribution\nfor every top-level block alongside `frontmatterSpan`, `rawLineEnding`, `fidelity`,\nand optional Obsidian trailing ` ^block-id` hints.",
+          "entrypoint": "platejs/markdown",
+          "kind": "const",
+          "name": "parseMarkdownWithSpans",
+          "runtime": true,
+          "signature": "parseMarkdownWithSpans: (source: string, options: MarkdownParseOptions) => MarkdownSpanParseResult",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/markdown:serializeMarkdown": {
           "aliases": [],
           "documentation": "",
@@ -16786,6 +16953,28 @@
           "name": "serializeMarkdown",
           "runtime": true,
           "signature": "serializeMarkdown: (document: EditorDocumentValue, options: MarkdownSerializeOptions) => MarkdownSerializeResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/markdown:serializeMarkdownPreservingSpans": {
+          "aliases": [],
+          "documentation": "Serializes `nextDoc` while preserving exact verbatim bytes from `baseText` for\nuntouched leading frontmatter, untouched atomic top-level span groups, and\nprotected inter-block trivia (reference definitions, footnotes, HTML comments).\n\nRuntime safety guarantee: every spliced output is re-parsed and semantically\ncompared against `nextDoc`. On any neighbor-interaction mismatch (lazy\ncontinuation, footnote relabeling, deleted definition), falls back cleanly\nto fresh serialization while keeping untouched frontmatter bytes verbatim.",
+          "entrypoint": "platejs/markdown",
+          "kind": "const",
+          "name": "serializeMarkdownPreservingSpans",
+          "runtime": true,
+          "signature": "serializeMarkdownPreservingSpans: (input: SerializeMarkdownPreservingSpansInput) => MarkdownSpanSerializeResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/markdown:SerializeMarkdownPreservingSpansInput": {
+          "aliases": [],
+          "documentation": "Input for `serializeMarkdownPreservingSpans`.",
+          "entrypoint": "platejs/markdown",
+          "kind": "type",
+          "name": "SerializeMarkdownPreservingSpansInput",
+          "runtime": false,
+          "signature": "type SerializeMarkdownPreservingSpansInput = Readonly<{\n  baseDoc: EditorDocumentValue;\n  baseSpans: BlockIdSpanMap;\n  baseText: string;\n  nextDoc: EditorDocumentValue;\n  options: MarkdownSerializeOptions;\n  parseOptions?: Omit<MarkdownParseOptions, 'plugins' | 'schema'>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -18724,6 +18913,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:BlockIdSpanMap": {
+          "aliases": [],
+          "documentation": "Rebuildable sidecar mapping canonical element `id` -> source UTF-16 span.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BlockIdSpanMap",
+          "runtime": false,
+          "signature": "type BlockIdSpanMap = Readonly<Record<string, BlockSpanEntry>>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:BlockInsertOptions": {
           "aliases": [],
           "documentation": "Placement options for feature commands that insert whole blocks: one of\n`after` a block, `before` a block or a path `at`.",
@@ -18824,6 +19024,17 @@
           "typeParameters": [
             "TWidget = never"
           ]
+        },
+        "platejs/react:BlockSpanEntry": {
+          "aliases": [],
+          "documentation": "Bound block-ID-to-source-span entry stored in a rebuildable `BlockIdSpanMap`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BlockSpanEntry",
+          "runtime": false,
+          "signature": "type BlockSpanEntry = Readonly<{\n  blockId: string;\n  blockIndex: number;\n  encodedHash: string;\n  endOffset: number;\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  groupEndOffset: number;\n  groupStartOffset: number;\n  rawHash: string;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:BlockStartInputRuleMatch": {
           "aliases": [],
@@ -25354,6 +25565,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:MdWikilink": {
+          "aliases": [],
+          "documentation": "Native Obsidian/Reflect wikilink or embed MDAST node (`[[target#heading|alias]]`,\n`[[target#^blockId]]`, `![[target]]`).",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "MdWikilink",
+          "runtime": false,
+          "signature": "interface MdWikilink extends Node {\n  alias?: string;\n  blockId?: string;\n  embed?: boolean;\n  heading?: string;\n  target: string;\n  type: 'wikilink';\n}",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:mergeRecordCrdtState": {
           "aliases": [],
           "documentation": "Join two `RecordCrdtState` snapshots. Strictly commutative, associative, and\nidempotent (`merge(a, b) == merge(b, a)`, `merge(merge(a, b), c) == merge(a, merge(b, c))`,\n`merge(a, a) == a`).",
@@ -26218,6 +26440,17 @@
           "name": "ParagraphPlugin",
           "runtime": true,
           "signature": "ParagraphPlugin: Plugin<Omit<Readonly<{\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly element: Readonly<{\n      content: Readonly<{\n        allowed: Readonly<{\n          kind: 'any';\n          rules: readonly [Readonly<{\n            kind: 'text';\n          }>, Readonly<{\n            group: 'inline';\n            kind: 'group';\n          }>];\n        }>;\n        prefix?: readonly Readonly<{\n          element: string | Readonly<{\n            source: string;\n            type: string;\n          }>;\n          properties?: Readonly<Record<string, EditorJsonValue>>;\n        }>[] | undefined;\n      } & Readonly<{\n        default: 'text';\n        min: 1;\n      }> & Readonly<{\n        '~schema.content.rule'?: Readonly<{\n          kind: 'any';\n          rules: readonly [Readonly<{\n            kind: 'text';\n          }>, Readonly<{\n            group: 'inline';\n            kind: 'group';\n          }>];\n        }> | undefined;\n      }>>;\n    }>;\n  };\n  readonly name: \"paragraph\";\n  readonly shortcuts: true;\n  readonly formats: true;\n  readonly rules: true;\n}>, \"dependencies\" | \"name\"> & Readonly<{\n  name: \"paragraph\";\n}> & Readonly<Record<never, never>>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ParsedBlockSpan": {
+          "aliases": [],
+          "documentation": "Source-span attribution for one top-level parsed block before ID rebinding.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ParsedBlockSpan",
+          "runtime": false,
+          "signature": "type ParsedBlockSpan = Readonly<{\n  blockIndex: number;\n  /** SHA-256 hex digest of this block's canonical encoded text representation. */\n  encodedHash: string;\n  endOffset: number;\n  /** Optional explicit block ID parsed from syntax (for example Obsidian trailing ` ^id`). */\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  /** Atomic top-level syntax unit span end offset (equals `endOffset` for 1:1 blocks). */\n  groupEndOffset: number;\n  /** Atomic top-level syntax unit span start offset (equals `startOffset` for 1:1 blocks). */\n  groupStartOffset: number;\n  /** SHA-256 hex digest of the raw source bytes in `[startOffset, endOffset)`. */\n  rawHash: string;\n  startOffset: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29265,6 +29498,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SpanFidelity": {
+          "aliases": [],
+          "documentation": "Whether a parsed source block is semantically lossless (`'exact'`) or\noverlapped lossy diagnostics such as dropped unsupported syntax (`'lossy'`).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpanFidelity",
+          "runtime": false,
+          "signature": "type SpanFidelity = 'exact' | 'lossy';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:StateFieldDescriptor": {
           "aliases": [],
           "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
@@ -29617,6 +29861,17 @@
           "name": "TextSelection",
           "runtime": false,
           "signature": "type TextSelection = Range & Readonly<{\n  /** Side of the focus point that survives edits at the same position. */\n  affinity?: SelectionAssociation;\n  kind: 'text';\n  /** Explicit properties for the next insertion at this collapsed selection. */\n  marks?: Readonly<Record<string, unknown>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TextSourceSpan": {
+          "aliases": [],
+          "documentation": "UTF-16 code-unit source offset range `[startOffset, endOffset)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextSourceSpan",
+          "runtime": false,
+          "signature": "type TextSourceSpan = Readonly<{\n  endOffset: number;\n  startOffset: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -30859,6 +31114,50 @@
             "TNode extends Descendant = Descendant"
           ]
         },
+        "platejs/react:WorkspaceCodecParseResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.parseWithSpans`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WorkspaceCodecParseResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecParseResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  document: EditorDocumentValue;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  rawLineEnding: '\\n' | '\\r\\n';\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:WorkspaceCodecSerializeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.serializeFresh` and `serializePreservingSpans`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  fellBackToFresh: boolean;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  preservedSpanCount: number;\n  rewrittenSpanCount: number;\n  text: string;\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:WorkspaceCodecSerializeSpansInput": {
+          "aliases": [],
+          "documentation": "Input for span-preserving serialization in `WorkspaceDocumentCodec`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeSpansInput",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeSpansInput = Readonly<{\n  baseDoc: EditorDocumentValue;\n  baseSpans: BlockIdSpanMap;\n  baseText: string;\n  nextDoc: EditorDocumentValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:WorkspaceDocumentCodec": {
+          "aliases": [],
+          "documentation": "Neutral text-document codec contract bridging plain files on disk (such as\nMarkdown) to the 3-way workspace filesystem bridge.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WorkspaceDocumentCodec",
+          "runtime": false,
+          "signature": "type WorkspaceDocumentCodec = Readonly<{\n  parseWithSpans: (source: string) => WorkspaceCodecParseResult;\n  serializeFresh: (document: EditorDocumentValue) => WorkspaceCodecSerializeResult;\n  serializePreservingSpans: (input: WorkspaceCodecSerializeSpansInput) => WorkspaceCodecSerializeResult;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:WrapContentProps": {
           "aliases": [],
           "documentation": "",
@@ -30913,7 +31212,7 @@
           "kind": "const",
           "name": "BaseReferencePlugin",
           "runtime": true,
-          "signature": "BaseReferencePlugin: BasePlugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"reference\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<(input: ReferenceInsertInput, options?: ReferenceInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"alias\";\n    localId: \"alias\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"blockId\";\n    localId: \"blockId\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"quote\";\n    localId: \"quote\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"revision\";\n    localId: \"revision\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"root\";\n    localId: \"root\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        alias: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        blockId: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        label: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        quote: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        revision: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        root: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
+          "signature": "BaseReferencePlugin: BasePlugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"reference\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly markdownFormat: string;\n  };\n}> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<(input: ReferenceInsertInput, options?: ReferenceInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"alias\";\n    localId: \"alias\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"blockId\";\n    localId: \"blockId\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n    key: \"embed\";\n    localId: \"embed\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: boolean;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"heading\";\n    localId: \"heading\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"quote\";\n    localId: \"quote\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"revision\";\n    localId: \"revision\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"root\";\n    localId: \"root\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        alias: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        blockId: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        embed: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n        heading: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        label: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        quote: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        revision: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        root: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -30957,7 +31256,7 @@
           "kind": "type",
           "name": "ExtractedDocumentReference",
           "runtime": false,
-          "signature": "type ExtractedDocumentReference = Readonly<{\n  /** Explicit display override when authored on the node. */\n  alias?: string;\n  /** Target block element ID when pinned to a specific block or clause. */\n  blockId?: string;\n  /** Fallback display title snapshot stored on the node. */\n  label?: string;\n  /** Path of the reference node within `sourceRoot`. */\n  path: Path;\n  /** Pinned verbatim quote when present on the node. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Opaque pinned revision token when present on the node. */\n  revision?: string;\n  /** Target named root when addressing a whole tab. */\n  root?: string;\n  /** Persisted ID of the enclosing block containing this reference, if present. */\n  sourceBlockId?: string;\n  /** Root name (`'main'` or named root) where this reference occurs. */\n  sourceRoot: string;\n}>;",
+          "signature": "type ExtractedDocumentReference = Readonly<{\n  /** Explicit display override when authored on the node. */\n  alias?: string;\n  /** Target block element ID when pinned to a specific block or clause. */\n  blockId?: string;\n  /** True when this reference is a transclusion embed (`![[...]]`). */\n  embed?: boolean;\n  /** Target heading anchor when authored on the node (`[[Note#Heading]]`). */\n  heading?: string;\n  /** Fallback display title snapshot stored on the node. */\n  label?: string;\n  /** Path of the reference node within `sourceRoot`. */\n  path: Path;\n  /** Pinned verbatim quote when present on the node. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Opaque pinned revision token when present on the node. */\n  revision?: string;\n  /** Target named root when addressing a whole tab. */\n  root?: string;\n  /** Persisted ID of the enclosing block containing this reference, if present. */\n  sourceBlockId?: string;\n  /** Root name (`'main'` or named root) where this reference occurs. */\n  sourceRoot: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -31012,7 +31311,7 @@
           "kind": "type",
           "name": "ReferenceInsertInput",
           "runtime": false,
-          "signature": "type ReferenceInsertInput = Readonly<{\n  /** Explicit display override that remains stable when the target document is renamed. */\n  alias?: string;\n  /** Optional target block or clause element ID inside the target document. */\n  blockId?: string;\n  /** Offline and export fallback title snapshot; yields to live target title on rename. */\n  label?: string;\n  /** Optional pinned verbatim quote used for citation drift detection. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Optional opaque app or content revision token pinned alongside the citation. */\n  revision?: string;\n  /** Optional target named root for whole-tab references. */\n  root?: string;\n}>;",
+          "signature": "type ReferenceInsertInput = Readonly<{\n  /** Explicit display override that remains stable when the target document is renamed. */\n  alias?: string;\n  /** Optional target block or clause element ID inside the target document. */\n  blockId?: string;\n  /** True when the reference represents an inline/block transclusion embed (`![[...]]`). */\n  embed?: boolean;\n  /** Optional target heading anchor inside the target document (`[[Note#Heading]]`). */\n  heading?: string;\n  /** Offline and export fallback title snapshot; yields to live target title on rename. */\n  label?: string;\n  /** Optional pinned verbatim quote used for citation drift detection. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Optional opaque app or content revision token pinned alongside the citation. */\n  revision?: string;\n  /** Optional target named root for whole-tab references. */\n  root?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -31024,6 +31323,28 @@
           "name": "ReferenceInsertOptions",
           "runtime": false,
           "signature": "type ReferenceInsertOptions = NodeInsertOptions & {\n  /**\n   * Insert a trailing space when inserting at the current selection at the end\n   * of a block.\n   */\n  trailingSpace?: boolean;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceMarkdownFormat": {
+          "aliases": [],
+          "documentation": "Markdown output dialect for `BaseReferencePlugin` (`'ref'` links or native `[[wikilink]]`/`![[embed]]`).",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceMarkdownFormat",
+          "runtime": false,
+          "signature": "type ReferenceMarkdownFormat = 'ref' | 'wikilink';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferencePluginState": {
+          "aliases": [],
+          "documentation": "Plugin configuration state for `BaseReferencePlugin`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferencePluginState",
+          "runtime": false,
+          "signature": "type ReferencePluginState = Readonly<{\n  /** Serialization syntax for Markdown export (`'ref'` default, or `'wikilink'`). Parse always accepts both. */\n  markdownFormat: ReferenceMarkdownFormat;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34925,9 +35246,134 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:acquireFolderAuthorityLock": {
+          "aliases": [],
+          "documentation": "Acquires the canonical single-authority folder lock (`CANONICAL_AUTHORITY_LOCK_PATH`),\nfailing closed on active foreign sync engines, corrupt lock files, or live leases.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "acquireFolderAuthorityLock",
+          "runtime": true,
+          "signature": "acquireFolderAuthorityLock: (fs: FileSystemAdapter, options?: FolderAuthorityAcquireOptions) => Promise<FolderAuthorityAcquireResult>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:assertCloudSafeReceipt": {
+          "aliases": [],
+          "documentation": "Runtime send-time guard: asserts `receipt` is a genuine unforgeable `CloudSafeReceipt`\nand (when `expectedPolicy` is provided) matches the current policy fingerprint.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "assertCloudSafeReceipt",
+          "runtime": true,
+          "signature": "assertCloudSafeReceipt: <T>(receipt: CloudSafeReceipt<T>, expectedPolicy?: CloudSafePolicy, expectedDiskSha256?: string) => CloudSafeReceipt<T>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:BlockIdSpanMap": {
+          "aliases": [],
+          "documentation": "Rebuildable sidecar mapping canonical element `id` -> source UTF-16 span.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "BlockIdSpanMap",
+          "runtime": false,
+          "signature": "type BlockIdSpanMap = Readonly<Record<string, BlockSpanEntry>>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:BlockSpanEntry": {
+          "aliases": [],
+          "documentation": "Bound block-ID-to-source-span entry stored in a rebuildable `BlockIdSpanMap`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "BlockSpanEntry",
+          "runtime": false,
+          "signature": "type BlockSpanEntry = Readonly<{\n  blockId: string;\n  blockIndex: number;\n  encodedHash: string;\n  endOffset: number;\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  groupEndOffset: number;\n  groupStartOffset: number;\n  rawHash: string;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CANONICAL_AUTHORITY_LOCK_PATH": {
+          "aliases": [],
+          "documentation": "Canonical vault lock path shared by every workspace authority.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "CANONICAL_AUTHORITY_LOCK_PATH",
+          "runtime": true,
+          "signature": "CANONICAL_AUTHORITY_LOCK_PATH: VaultPath",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CloudSafeDenialReason": {
+          "aliases": [],
+          "documentation": "Machine-readable reason why `CloudSafe` denied cloud AI or sync egress.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CloudSafeDenialReason",
+          "runtime": false,
+          "signature": "type CloudSafeDenialReason = 'authority-lost' | 'disk-hash-mismatch' | 'explicit-opt-in-required' | 'frontmatter-malformed' | 'frontmatter-private' | 'invalid-receipt' | 'missing-file' | 'policy-mismatch';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CloudSafeEvaluation": {
+          "aliases": [],
+          "documentation": "Pure frontmatter evaluation result (without disk I/O).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CloudSafeEvaluation",
+          "runtime": false,
+          "signature": "type CloudSafeEvaluation = Readonly<{\n  frontmatter: Readonly<Record<string, EditorJsonValue>> | null;\n  ok: true;\n}> | Readonly<{\n  detail: string;\n  key?: string;\n  ok: false;\n  reason: CloudSafeDenialReason;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CloudSafeFilePayload": {
+          "aliases": [],
+          "documentation": "Immutable verified disk payload carried inside a `CloudSafeReceipt`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CloudSafeFilePayload",
+          "runtime": false,
+          "signature": "type CloudSafeFilePayload = Readonly<{\n  diskSha256: string;\n  docId?: DocId;\n  frontmatter: Readonly<Record<string, EditorJsonValue>> | null;\n  relPath: VaultPath;\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CloudSafePolicy": {
+          "aliases": [],
+          "documentation": "Policy governing fail-closed `CloudSafe` frontmatter privacy inspection.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CloudSafePolicy",
+          "runtime": false,
+          "signature": "type CloudSafePolicy = Readonly<{\n  /** Keys whose `false` (or falsy string) value denies cloud dispatch. */\n  denyWhenFalseKeys?: readonly string[];\n  /** Keys whose `true` (or truthy string) value denies cloud dispatch. */\n  denyWhenTrueKeys?: readonly string[];\n  /** Map of lowercase key -> disallowed string values (case-insensitive). */\n  denyWhenValueIn?: Readonly<Record<string, readonly string[]>>;\n  /** Keys accepted as explicit opt-in when `requireExplicitOptIn` is `true`. */\n  optInKeys?: readonly string[];\n  /** When `true`, only documents explicitly opted in pass. Default `false`. */\n  requireExplicitOptIn?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CloudSafeReceipt": {
+          "aliases": [],
+          "documentation": "Unforgeable runtime-verified CloudSafe authorization receipt.\nBacked by a module-private `WeakSet` so object spreads (`{ ...receipt, value: evil }`)\nor structural casts cannot pass `isCloudSafeReceipt` or `assertCloudSafeReceipt`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "interface",
+          "name": "CloudSafeReceipt",
+          "runtime": false,
+          "signature": "interface CloudSafeReceipt<T> {\n  readonly diskSha256: string;\n  readonly docId?: DocId;\n  readonly policyFingerprint: string;\n  readonly relPath: VaultPath;\n  readonly value: Readonly<T>;\n  readonly verifiedAt: number;\n}",
+          "source": null,
+          "typeParameters": [
+            "T"
+          ]
+        },
+        "platejs/workspace:CloudSafeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `verifyCloudSafeFile` and `bridge.checkCloudSafe`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CloudSafeResult",
+          "runtime": false,
+          "signature": "type CloudSafeResult<T> = Readonly<{\n  ok: true;\n  receipt: CloudSafeReceipt<T>;\n}> | Readonly<{\n  detail: string;\n  key?: string;\n  ok: false;\n  reason: CloudSafeDenialReason;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "T"
+          ]
+        },
         "platejs/workspace:createPlateDocProjection": {
           "aliases": [],
-          "documentation": "Creates an index-backed `DocProjectionSpec` for Plate workspaces that extracts\n`doc://`, `ref:`, and `mention` `/<docId>` links, level-1 heading titles, and tags.",
+          "documentation": "Creates an index-backed `DocProjectionSpec` for Plate workspaces that extracts\n`doc://`, `ref:`, `[[wikilink]]`/`![[embed]]`, `mention` `/<docId>` links,\nfrontmatter metadata, level-1 heading titles, and tags.",
           "entrypoint": "platejs/workspace",
           "kind": "const",
           "name": "createPlateDocProjection",
@@ -34959,6 +35405,17 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
+        },
+        "platejs/workspace:DEFAULT_CLOUD_SAFE_POLICY": {
+          "aliases": [],
+          "documentation": "Default fail-closed `CloudSafePolicy` covering Reflect Open and Obsidian conventions.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_CLOUD_SAFE_POLICY",
+          "runtime": true,
+          "signature": "DEFAULT_CLOUD_SAFE_POLICY: Required<CloudSafePolicy>",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:defaultDocProjection": {
           "aliases": [],
@@ -35089,12 +35546,188 @@
         },
         "platejs/workspace:extractPlateDocProjection": {
           "aliases": [],
-          "documentation": "Extracts a normalized workspace `DocSummaryInput` from a Plate `EditorDocumentValue`,\ncapturing `doc://` links and embeds, `ref:` document references (`BaseReferencePlugin`),\n`mention` `/<docId>` links, level-1 heading titles, and inline tags.",
+          "documentation": "Extracts a normalized workspace `DocSummaryInput` from a Plate `EditorDocumentValue`,\ncapturing `doc://` links and embeds, `ref:` and `[[wikilink]]`/`![[embed]]` document\nreferences (`BaseReferencePlugin`), `mention` `/<docId>` links, frontmatter `title`,\n`tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags.",
           "entrypoint": "platejs/workspace",
           "kind": "const",
           "name": "extractPlateDocProjection",
           "runtime": true,
           "signature": "extractPlateDocProjection: (document: EditorDocumentValue, _docId?: DocId) => DocSummaryInput",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileBridgeRecord": {
+          "aliases": [],
+          "documentation": "Rebuildable per-file bridge checkpoint persisted in `StorageAdapter`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileBridgeRecord",
+          "runtime": false,
+          "signature": "type FileBridgeRecord = Readonly<{\n  blockIdSpanMap: BlockIdSpanMap;\n  docId: DocId;\n  frontmatterSpan?: TextSourceSpan;\n  lastBaseText: string;\n  /** Canonical SHA-256 of the last settled CRDT document projection. */\n  lastDocHash: string;\n  lastDiskMtimeMs?: number;\n  lastDiskSha256: string;\n  lastDiskSize?: number;\n  lastFrontiers: Frontiers;\n  /** Markdown-owned projection (primary root + frontmatter) at the last settled checkpoint. */\n  lastProjectedDoc: EditorDocumentValue;\n  relPath: VaultPath;\n  version: 1;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileReconcileMetrics": {
+          "aliases": [],
+          "documentation": "Observable work-accounting telemetry for honest echo/reconcile verification.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileReconcileMetrics",
+          "runtime": false,
+          "signature": "type FileReconcileMetrics = Readonly<{\n  bytesRead: number;\n  merged: boolean;\n  parsed: boolean;\n  written: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileReconcileResult": {
+          "aliases": [],
+          "documentation": "Discriminated result of reconciling or flushing one vault file.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileReconcileResult",
+          "runtime": false,
+          "signature": "type FileReconcileResult = Readonly<{\n  docId: DocId;\n  echoDropped: boolean;\n  metrics: FileReconcileMetrics;\n  relPath: VaultPath;\n  sha256: string;\n  status: 'unchanged';\n}> | Readonly<{\n  docId: DocId;\n  metrics: FileReconcileMetrics;\n  preservedIds: readonly string[];\n  relPath: VaultPath;\n  remintedIds: readonly string[];\n  sha256: string;\n  status: 'imported' | 'pulled-from-disk';\n}> | Readonly<{\n  docId: DocId;\n  fellBackToFresh: boolean;\n  metrics: FileReconcileMetrics;\n  preservedSpanCount: number;\n  relPath: VaultPath;\n  rewrittenSpanCount: number;\n  sha256: string;\n  status: 'flushed-to-disk';\n}> | Readonly<{\n  docId: DocId;\n  fellBackToFresh: boolean;\n  metrics: FileReconcileMetrics;\n  preservedIds: readonly string[];\n  preservedSpanCount: number;\n  relPath: VaultPath;\n  rewrittenSpanCount: number;\n  sha256: string;\n  status: 'merged';\n}> | Readonly<{\n  conflictPath?: VaultPath;\n  conflicts: readonly EditorBranchConflict[];\n  docId: DocId;\n  frontmatterConflict: boolean;\n  lossyBlockIds: readonly string[];\n  metrics: FileReconcileMetrics;\n  relPath: VaultPath;\n  status: 'conflict';\n}> | Readonly<{\n  docId: DocId;\n  metrics: FileReconcileMetrics;\n  relPath: VaultPath;\n  status: 'deleted';\n}> | Readonly<{\n  detail: string;\n  docId?: DocId;\n  metrics: FileReconcileMetrics;\n  relPath: VaultPath;\n  status: 'blocked-private';\n}> | Readonly<{\n  conflict: FolderAuthorityConflict | null;\n  relPath: VaultPath;\n  status: 'authority-lost';\n}> | Readonly<{\n  message: string;\n  relPath: VaultPath;\n  status: 'error';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileSystemAdapter": {
+          "aliases": [],
+          "documentation": "Runtime-neutral filesystem port for workspace vaults.\n`rename` is required for crash-atomic temp-file writes; optional atomic CAS\nmethods (`createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`) enable\nstrict cross-process lock and compare-and-swap guarantees.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileSystemAdapter",
+          "runtime": false,
+          "signature": "type FileSystemAdapter = Readonly<{\n  /** Atomically creates `path` only if it does not exist (`O_CREAT | O_EXCL`). */\n  createFileExclusive?: (path: VaultPath, data: Uint8Array) => Promise<boolean>;\n  /** Deletes `path` if it exists (idempotent when missing). */\n  deleteFile: (path: VaultPath) => Promise<void>;\n  /** Atomically deletes `path` only if its current raw SHA-256 hex digest matches `expectedSha256`. */\n  deleteFileIfMatch?: (path: VaultPath, expectedSha256: string) => Promise<boolean>;\n  /** Lists all entries recursively under `dirPath` (or the vault root when omitted). */\n  listFiles: (dirPath?: VaultPath) => Promise<readonly FileSystemEntry[]>;\n  /** Reads raw file bytes at `path`, or returns `null` when missing. */\n  readFile: (path: VaultPath) => Promise<Uint8Array | null>;\n  /** Atomically renames/replaces `from` to `to` on the same filesystem. */\n  rename: (from: VaultPath, to: VaultPath) => Promise<void>;\n  /** Returns file metadata at `path`, or `null` when missing. */\n  stat: (path: VaultPath) => Promise<FileSystemStat | null>;\n  /** Writes raw bytes to `path`, creating parent directories as needed. */\n  writeFile: (path: VaultPath, data: Uint8Array) => Promise<void>;\n  /**\n   * Atomically writes `data` to `path` only if the current file's SHA-256 hex digest\n   * matches `expectedSha256` (or the file does not exist when `expectedSha256 === null`).\n   */\n  writeFileIfMatch?: (path: VaultPath, data: Uint8Array, expectedSha256: string | null) => Promise<boolean>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileSystemEntry": {
+          "aliases": [],
+          "documentation": "Directory listing entry returned by `FileSystemAdapter.listFiles`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileSystemEntry",
+          "runtime": false,
+          "signature": "type FileSystemEntry = Readonly<{\n  kind: 'directory' | 'file';\n  path: VaultPath;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FileSystemStat": {
+          "aliases": [],
+          "documentation": "File metadata returned by `FileSystemAdapter.stat`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FileSystemStat",
+          "runtime": false,
+          "signature": "type FileSystemStat = Readonly<{\n  kind: 'directory' | 'file';\n  mtimeMs: number;\n  size: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityAcquireOptions": {
+          "aliases": [],
+          "documentation": "Options for acquiring the canonical single-authority folder lock.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityAcquireOptions",
+          "runtime": false,
+          "signature": "type FolderAuthorityAcquireOptions = Readonly<{\n  authorityId?: string;\n  /** Optional additional sentinel scanner for custom sync engines. */\n  detectForeignSync?: (fs: FileSystemAdapter) => Promise<readonly ForeignSyncSentinel[]>;\n  /** Optional custom sentinel file paths to treat as foreign sync authorities. */\n  foreignSentinelPaths?: ReadonlyArray<Readonly<{\n    kind: ForeignSyncSentinelKind;\n    label: string;\n    path: string;\n  }>>;\n  holderLabel?: string;\n  /** Positive integer lease duration in milliseconds (default `30_000`). */\n  leaseMs?: number;\n  /** Clock provider for deterministic testing (defaults to `Date.now`). */\n  now?: () => number;\n  /** Allow reclaiming an expired lease whose `now() - heartbeatAt >= leaseMs` (default `true`). */\n  stealStale?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityAcquireResult": {
+          "aliases": [],
+          "documentation": "Result of `acquireFolderAuthorityLock`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityAcquireResult",
+          "runtime": false,
+          "signature": "type FolderAuthorityAcquireResult = Readonly<{\n  lock: FolderAuthorityLock;\n  ok: true;\n}> | Readonly<{\n  conflict: FolderAuthorityConflict;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityCheckResult": {
+          "aliases": [],
+          "documentation": "Result of `lock.verify()` or `lock.renew()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityCheckResult",
+          "runtime": false,
+          "signature": "type FolderAuthorityCheckResult = Readonly<{\n  lease: FolderAuthorityLease;\n  ok: true;\n}> | Readonly<{\n  conflict: FolderAuthorityConflict | null;\n  ok: false;\n  reason: 'authority-lost' | 'foreign-sync-detected' | 'released';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityConflict": {
+          "aliases": [],
+          "documentation": "Structured conflict describing why folder authority could not be acquired or retained.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityConflict",
+          "runtime": false,
+          "signature": "type FolderAuthorityConflict = Readonly<{\n  holder: FolderAuthorityLease;\n  kind: 'already-locked';\n  lockPath: VaultPath;\n}> | Readonly<{\n  kind: 'foreign-sync-detected';\n  sentinels: readonly [ForeignSyncSentinel, ...ForeignSyncSentinel[]];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityLease": {
+          "aliases": [],
+          "documentation": "Persisted single-authority lease stored at `CANONICAL_AUTHORITY_LOCK_PATH`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityLease",
+          "runtime": false,
+          "signature": "type FolderAuthorityLease = Readonly<{\n  acquiredAt: number;\n  authorityId: string;\n  engine: 'workspace';\n  heartbeatAt: number;\n  holderLabel?: string;\n  leaseMs: number;\n  /** Unique fencing token minted per lock acquisition to prevent same-ID stale clobber. */\n  leaseToken: string;\n  version: 1;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityLock": {
+          "aliases": [],
+          "documentation": "Exclusive single-authority folder lease preventing double-coverage corruption.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityLock",
+          "runtime": false,
+          "signature": "type FolderAuthorityLock = Readonly<{\n  readonly authorityId: string;\n  /** True when the underlying `FileSystemAdapter` supports atomic lock CAS primitives. */\n  readonly atomic: boolean;\n  isHeld: () => boolean;\n  lease: () => FolderAuthorityLease | null;\n  readonly lockPath: VaultPath;\n  release: () => Promise<void>;\n  renew: (options?: FolderAuthorityRenewOptions) => Promise<FolderAuthorityCheckResult>;\n  verify: (options?: FolderAuthorityVerifyOptions) => Promise<FolderAuthorityCheckResult>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityRenewOptions": {
+          "aliases": [],
+          "documentation": "Options for `lock.renew()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityRenewOptions",
+          "runtime": false,
+          "signature": "type FolderAuthorityRenewOptions = Readonly<{\n  /**\n   * When `true`, allows atomically reclaiming an expired lease ONLY if the lock file\n   * on disk still holds this exact lock's `authorityId` and `leaseToken` (uncontested\n   * idle/sleep expiry with zero foreign sync sentinels).\n   */\n  reclaimUncontested?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FolderAuthorityVerifyOptions": {
+          "aliases": [],
+          "documentation": "Options for `lock.verify()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FolderAuthorityVerifyOptions",
+          "runtime": false,
+          "signature": "type FolderAuthorityVerifyOptions = Readonly<{\n  /** Skip full directory sentinel scan during batched vault loops (default `false`). */\n  skipSentinelScan?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ForeignSyncSentinel": {
+          "aliases": [],
+          "documentation": "Detected conflicting sync sentinel inside a vault folder.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ForeignSyncSentinel",
+          "runtime": false,
+          "signature": "type ForeignSyncSentinel = Readonly<{\n  kind: ForeignSyncSentinelKind;\n  label: string;\n  path: VaultPath;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ForeignSyncSentinelKind": {
+          "aliases": [],
+          "documentation": "Classification of a conflicting external sync engine or lock artifact.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ForeignSyncSentinelKind",
+          "runtime": false,
+          "signature": "type ForeignSyncSentinelKind = 'custom' | 'foreign-lock' | 'icloud-conflict' | 'obsidian-relay' | 'obsidian-sync' | 'peerdraft';",
           "source": null,
           "typeParameters": []
         },
@@ -35106,6 +35739,50 @@
           "name": "formatDocUrl",
           "runtime": true,
           "signature": "formatDocUrl: (target: DocId | DocUrl | ParsedDocUrl) => DocUrl",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:Frontiers": {
+          "aliases": [],
+          "documentation": "Canonically sorted, deduplicated DAG tip `OpId`s.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "Frontiers",
+          "runtime": false,
+          "signature": "type Frontiers = readonly OpId[];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:inspectDocumentMetaCloudSafe": {
+          "aliases": [],
+          "documentation": "Evaluates live `document.meta['markdown.frontmatter']` fail-closed.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "inspectDocumentMetaCloudSafe",
+          "runtime": true,
+          "signature": "inspectDocumentMetaCloudSafe: (document: EditorDocumentValue, policy?: CloudSafePolicy) => CloudSafeEvaluation",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:inspectFrontmatterCloudSafe": {
+          "aliases": [],
+          "documentation": "Evaluates a Markdown source string or raw bytes against `CloudSafePolicy` fail-closed.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "inspectFrontmatterCloudSafe",
+          "runtime": true,
+          "signature": "inspectFrontmatterCloudSafe: (source: string | Uint8Array, policy?: CloudSafePolicy) => CloudSafeEvaluation",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isCloudSafeReceipt": {
+          "aliases": [],
+          "documentation": "True only for genuine, un-cloned `CloudSafeReceipt` instances minted by `verifyCloudSafeFile`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "isCloudSafeReceipt",
+          "runtime": true,
+          "signature": "isCloudSafeReceipt: (value: unknown) => value is CloudSafeReceipt<unknown>",
           "source": null,
           "typeParameters": []
         },
@@ -35131,6 +35808,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:isValidVaultPath": {
+          "aliases": [],
+          "documentation": "Runtime type guard for validated, NFC-normalized `VaultPath`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "isValidVaultPath",
+          "runtime": true,
+          "signature": "isValidVaultPath: (value: unknown) => value is VaultPath",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:memoryFileSystemAdapter": {
+          "aliases": [],
+          "documentation": "In-memory pure-TypeScript `FileSystemAdapter` implementing full atomic\n`createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`, and `rename`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "memoryFileSystemAdapter",
+          "runtime": true,
+          "signature": "memoryFileSystemAdapter: (initialFiles?: Readonly<Record<string, string | Uint8Array>>, options?: Readonly<{\n  now?: () => number;\n}>) => FileSystemAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:mintRandomElementId": {
+          "aliases": [],
+          "documentation": "Cryptographically random unique element ID generator disjoint from `occupied`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "mintRandomElementId",
+          "runtime": true,
+          "signature": "mintRandomElementId: (occupied: ReadonlySet<string>) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:normalizeVaultPath": {
+          "aliases": [],
+          "documentation": "Validates and normalizes a raw POSIX relative vault path (Unicode NFC).\nRejects absolute paths, backslashes, `.` / `..` segments, empty segments,\nWindows drive prefixes, control characters, lone surrogates, and >1024 UTF-8 bytes.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "normalizeVaultPath",
+          "runtime": true,
+          "signature": "normalizeVaultPath: (raw: string) => VaultPath | null",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:openWorkspace": {
           "aliases": [],
           "documentation": "Opens a durable local-first `Workspace` backed by a lock-free `StorageAdapter`.\nHydrates the latest committed cohort manifest, `DocSummary` graph, and `DocId` sequence\nBEFORE resolving so synchronous `list()`, `graph`, `readIndex()`, and `create()` APIs\nnever race with background loading.",
@@ -35139,6 +35860,28 @@
           "name": "openWorkspace",
           "runtime": true,
           "signature": "openWorkspace: <TEditor extends EditorRuntimeCarrier = Editor>(options: OpenWorkspaceOptions<TEditor>) => Promise<Workspace<TEditor>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:openWorkspaceFilesystemBridge": {
+          "aliases": [],
+          "documentation": "Opens a single-authority, crash-safe, span-preserving 3-way filesystem bridge\nbetween a plain-file vault (`FileSystemAdapter`) and a `Workspace` (+ optional `#7 LocalOplog`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "openWorkspaceFilesystemBridge",
+          "runtime": true,
+          "signature": "openWorkspaceFilesystemBridge: <TEditor extends EditorRuntimeCarrier = Editor>(options: WorkspaceFilesystemBridgeOptions<TEditor>) => Promise<OpenWorkspaceFilesystemBridgeResult>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:OpenWorkspaceFilesystemBridgeResult": {
+          "aliases": [],
+          "documentation": "Result of `openWorkspaceFilesystemBridge`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "OpenWorkspaceFilesystemBridgeResult",
+          "runtime": false,
+          "signature": "type OpenWorkspaceFilesystemBridgeResult = Readonly<{\n  bridge: WorkspaceFilesystemBridge;\n  ok: true;\n}> | Readonly<{\n  conflict: FolderAuthorityConflict;\n  ok: false;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35154,6 +35897,17 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
+        },
+        "platejs/workspace:ParsedBlockSpan": {
+          "aliases": [],
+          "documentation": "Source-span attribution for one top-level parsed block before ID rebinding.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ParsedBlockSpan",
+          "runtime": false,
+          "signature": "type ParsedBlockSpan = Readonly<{\n  blockIndex: number;\n  /** SHA-256 hex digest of this block's canonical encoded text representation. */\n  encodedHash: string;\n  endOffset: number;\n  /** Optional explicit block ID parsed from syntax (for example Obsidian trailing ` ^id`). */\n  explicitBlockId?: string;\n  fidelity: SpanFidelity;\n  /** Atomic top-level syntax unit span end offset (equals `endOffset` for 1:1 blocks). */\n  groupEndOffset: number;\n  /** Atomic top-level syntax unit span start offset (equals `startOffset` for 1:1 blocks). */\n  groupStartOffset: number;\n  /** SHA-256 hex digest of the raw source bytes in `[startOffset, endOffset)`. */\n  rawHash: string;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:ParsedDocUrl": {
           "aliases": [],
@@ -35185,6 +35939,50 @@
           "name": "parseDocUrl",
           "runtime": true,
           "signature": "parseDocUrl: (input: string) => ParsedDocUrl | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:parseStrictFrontmatter": {
+          "aliases": [],
+          "documentation": "Strict, fail-closed YAML/TOML frontmatter classifier.\nDistinguishes `'absent'`, `'valid'`, and `'malformed'` — rejecting invalid UTF-8,\n`%YAML`/`%TAG` directives, unclosed fences containing key-value content, duplicate\nkeys, anchors/aliases/merge keys, and unsupported constructs.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "parseStrictFrontmatter",
+          "runtime": true,
+          "signature": "parseStrictFrontmatter: (source: string | Uint8Array) => StrictFrontmatterResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:rebindDocumentIds": {
+          "aliases": [],
+          "documentation": "Full-tree recursive block and descendant element ID rebinding engine.\nPreserves stable element IDs and `listId`s across external Markdown edits so\n`extractV4Between` and `#3 computeThreeWayBranchMerge` produce surgical edits\ninstead of whole-document delete+insert churn.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "rebindDocumentIds",
+          "runtime": true,
+          "signature": "rebindDocumentIds: (input: RebindDocumentIdsInput) => RebindDocumentIdsResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:RebindDocumentIdsInput": {
+          "aliases": [],
+          "documentation": "Input to full-tree recursive `rebindDocumentIds`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "RebindDocumentIdsInput",
+          "runtime": false,
+          "signature": "type RebindDocumentIdsInput = Readonly<{\n  baseDoc: EditorDocumentValue;\n  baseSpans?: BlockIdSpanMap;\n  mintId?: (index: number, block: Element$1, occupied: ReadonlySet<string>) => string;\n  nextDoc: EditorDocumentValue;\n  nextSpans: readonly ParsedBlockSpan[];\n  similarityThreshold?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:RebindDocumentIdsResult": {
+          "aliases": [],
+          "documentation": "Result of full-tree recursive `rebindDocumentIds`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "RebindDocumentIdsResult",
+          "runtime": false,
+          "signature": "type RebindDocumentIdsResult = Readonly<{\n  /**\n   * Base block IDs whose survival was ambiguous (for example identical duplicate\n   * paragraphs reduced in count). If a concurrent CRDT edit touched any of these IDs,\n   * the 3-way reconciler escalates to a conflict instead of guessing.\n   */\n  ambiguousBaseIds: readonly string[];\n  blockIdSpanMap: BlockIdSpanMap;\n  deletedIds: readonly string[];\n  document: EditorDocumentValue;\n  preservedIds: readonly string[];\n  remintedIds: readonly string[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35232,6 +36030,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:SpanFidelity": {
+          "aliases": [],
+          "documentation": "Whether a parsed source block is semantically lossless (`'exact'`) or\noverlapped lossy diagnostics such as dropped unsupported syntax (`'lossy'`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "SpanFidelity",
+          "runtime": false,
+          "signature": "type SpanFidelity = 'exact' | 'lossy';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:StagedDoc": {
           "aliases": [],
           "documentation": "Confined staging editor returned by `WorkspaceBranch.doc()` and `WorkspaceBranch.create()`.\nOmits direct `merge`, `rebase`, `checkpoint`, `restore`, and `destroy` controls so callers\ncan only settle the entire multi-document cohort atomically through `WorkspaceBranch`.",
@@ -35245,6 +36054,72 @@
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
         },
+        "platejs/workspace:StrictFrontmatterResult": {
+          "aliases": [],
+          "documentation": "Result of strict fail-closed YAML/TOML frontmatter classification.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "StrictFrontmatterResult",
+          "runtime": false,
+          "signature": "type StrictFrontmatterResult = Readonly<{\n  status: 'absent';\n}> | Readonly<{\n  fields: Readonly<Record<string, EditorJsonValue>>;\n  format: 'toml' | 'yaml';\n  raw: string;\n  status: 'valid';\n}> | Readonly<{\n  detail: string;\n  status: 'malformed';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TextSourceSpan": {
+          "aliases": [],
+          "documentation": "UTF-16 code-unit source offset range `[startOffset, endOffset)`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TextSourceSpan",
+          "runtime": false,
+          "signature": "type TextSourceSpan = Readonly<{\n  endOffset: number;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:VaultPath": {
+          "aliases": [],
+          "documentation": "Validated, NFC-normalized POSIX relative path inside a vault (`notes/a.md`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "VaultPath",
+          "runtime": false,
+          "signature": "type VaultPath = string & {\n  readonly [vaultPathBrand]: true;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:VaultReconcileReport": {
+          "aliases": [],
+          "documentation": "Aggregate report returned by `WorkspaceFilesystemBridge.reconcileAll()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "VaultReconcileReport",
+          "runtime": false,
+          "signature": "type VaultReconcileReport = Readonly<{\n  abortedReason?: 'list-failed' | 'mass-absence';\n  results: readonly FileReconcileResult[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:verifyCloudSafeFile": {
+          "aliases": [],
+          "documentation": "Performs a fresh disk re-read of `relPath`, hashes raw bytes before fatal UTF-8 decode,\nevaluates both disk frontmatter and optional live document frontmatter fail-closed,\nand mints an unforgeable `CloudSafeReceipt<CloudSafeFilePayload>`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "verifyCloudSafeFile",
+          "runtime": true,
+          "signature": "verifyCloudSafeFile: (fs: FileSystemAdapter, relPath: VaultPath, options?: VerifyCloudSafeFileOptions) => Promise<CloudSafeResult<CloudSafeFilePayload>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:VerifyCloudSafeFileOptions": {
+          "aliases": [],
+          "documentation": "Options for `verifyCloudSafeFile`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "VerifyCloudSafeFileOptions",
+          "runtime": false,
+          "signature": "type VerifyCloudSafeFileOptions = Readonly<{\n  docId?: DocId;\n  expectedDiskSha256?: string;\n  /** Live in-memory document checked alongside disk; denies if EITHER denies. */\n  liveDocument?: EditorDocumentValue;\n  now?: () => number;\n  policy?: CloudSafePolicy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:Workspace": {
           "aliases": [],
           "documentation": "Multi-document workspace graph, partial-sync, and atomic transaction runtime.",
@@ -35252,7 +36127,7 @@
           "kind": "type",
           "name": "Workspace",
           "runtime": false,
-          "signature": "type Workspace<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Creates a copy-on-write multi-document branch sharing untouched documents at O(1) cost. */\n  branch: () => WorkspaceBranch<TEditor>;\n  /** Creates and hydrates a new local document immediately. */\n  create: (options?: WorkspaceCreateDocOptions) => DocHandle<TEditor>;\n  /** Deletes a document from the workspace, clearing its summary, graph edges, and editor. */\n  delete: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Destroys all hydrated editors, closes shapes/transport, and releases resources. */\n  destroy: () => void;\n  /** Returns or registers the lazy `DocHandle` for `idOrUrl` synchronously. */\n  doc: (idOrUrl: DocId | DocUrl) => DocHandle<TEditor>;\n  /**\n   * Evicts a hydrated editor back to `'idle'` (preserving its `DocSummary`) if unretained and clean.\n   * Returns `false` if the handle is not hydrated, retained, dirty, or currently committing.\n   */\n  evict: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Awaits durability of all pending local persistence cohort writes (no-op without storage). */\n  flush: () => Promise<void>;\n  /** Incremental backlink, unresolved-link, alias, and cycle-check reader. */\n  readonly graph: WorkspaceGraphReader;\n  /** Lists all known authorized `DocSummary` entries sorted by `DocId`. */\n  list: () => readonly DocSummary[];\n  /** Hydrates `idOrUrl` (and optional `resolve` neighbors) to `'ready'` or `'unavailable'`. */\n  open: (idOrUrl: DocId | DocUrl, options?: WorkspaceOpenOptions) => Promise<DocHandle<TEditor>>;\n  /** Evaluates a singleton, keyed, or O(delta) bucket index created by `defineWorkspaceIndex`. */\n  readIndex: WorkspaceIndexReader;\n  /** Monotonic workspace commit revision incremented after each atomic consistency barrier. */\n  revision: () => number;\n  /** Subscribes to atomic `WorkspaceCommit` deltas emitted after each consistency barrier. */\n  subscribe: (listener: (commit: WorkspaceCommit) => void) => () => void;\n  /** Subscribes to invalidations of a specific workspace index (and key for keyed/bucket indexes). */\n  subscribeIndex: {\n    <TValue>(index: WorkspaceIndex<TValue>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey, TValue>(index: WorkspaceKeyedIndex<TKey, TValue>, key: NoInfer<TKey>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey>(index: WorkspaceBucketIndex<TKey>, key: NoInfer<TKey>, listener: () => void): () => void;\n  };\n  /** Subscribes to an Electric-style partial Shape stream of authorized summaries. */\n  subscribeShape: (spec: ShapeSpec) => WorkspaceShapeSubscription;\n  /**\n   * Runs a synchronous atomic multi-document transaction backed by `workspace.branch()`.\n   * Throws `WorkspaceError('transaction-aborted')` with zero live mutations on conflict or block.\n   */\n  transaction: <TResult>(fn: (branch: WorkspaceBranch<TEditor>) => TResult, options?: WorkspaceBranchMergeOptions<TEditor>) => TResult;\n}>;",
+          "signature": "type Workspace<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Creates a copy-on-write multi-document branch sharing untouched documents at O(1) cost. */\n  branch: () => WorkspaceBranch<TEditor>;\n  /** Creates and hydrates a new local document immediately. */\n  create: (options?: WorkspaceCreateDocOptions) => DocHandle<TEditor>;\n  /** Deletes a document from the workspace, clearing its summary, graph edges, and editor. */\n  delete: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Destroys all hydrated editors, closes shapes/transport, and releases resources. */\n  destroy: () => void;\n  /** Returns or registers the lazy `DocHandle` for `idOrUrl` synchronously. */\n  doc: (idOrUrl: DocId | DocUrl) => DocHandle<TEditor>;\n  /**\n   * Evicts a hydrated editor back to `'idle'` (preserving its `DocSummary`) if unretained and clean.\n   * Returns `false` if the handle is not hydrated, retained, dirty, or currently committing.\n   */\n  evict: (idOrUrl: DocId | DocUrl) => boolean;\n  /** Awaits durability of all pending local persistence cohort writes (no-op without storage). */\n  flush: () => Promise<void>;\n  /** Incremental backlink, unresolved-link, alias, and cycle-check reader. */\n  readonly graph: WorkspaceGraphReader;\n  /**\n   * Imports or updates a document snapshot and its summary without hydrating\n   * an `'idle'` editor (updates in-place if already `'ready'`).\n   */\n  importCold: (idOrUrl: DocId | DocUrl, document: EditorDocumentValue, options?: Readonly<{\n    summary?: DocSummaryInput;\n    syncTransport?: boolean;\n  }>) => Promise<DocSummary>;\n  /** Lists all known authorized `DocSummary` entries sorted by `DocId`. */\n  list: () => readonly DocSummary[];\n  /** Hydrates `idOrUrl` (and optional `resolve` neighbors) to `'ready'` or `'unavailable'`. */\n  open: (idOrUrl: DocId | DocUrl, options?: WorkspaceOpenOptions) => Promise<DocHandle<TEditor>>;\n  /** Reads the latest document snapshot whether hydrated (`'ready'`) or cold (`'idle'`). */\n  readDocument: (idOrUrl: DocId | DocUrl) => Promise<EditorDocumentValue | null>;\n  /** Evaluates a singleton, keyed, or O(delta) bucket index created by `defineWorkspaceIndex`. */\n  readIndex: WorkspaceIndexReader;\n  /** Monotonic workspace commit revision incremented after each atomic consistency barrier. */\n  revision: () => number;\n  /** Subscribes to atomic `WorkspaceCommit` deltas emitted after each consistency barrier. */\n  subscribe: (listener: (commit: WorkspaceCommit) => void) => () => void;\n  /** Subscribes to invalidations of a specific workspace index (and key for keyed/bucket indexes). */\n  subscribeIndex: {\n    <TValue>(index: WorkspaceIndex<TValue>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey, TValue>(index: WorkspaceKeyedIndex<TKey, TValue>, key: NoInfer<TKey>, listener: () => void): () => void;\n    <TKey extends WorkspaceIndexKey>(index: WorkspaceBucketIndex<TKey>, key: NoInfer<TKey>, listener: () => void): () => void;\n  };\n  /** Subscribes to an Electric-style partial Shape stream of authorized summaries. */\n  subscribeShape: (spec: ShapeSpec) => WorkspaceShapeSubscription;\n  /**\n   * Runs a synchronous atomic multi-document transaction backed by `workspace.branch()`.\n   * Throws `WorkspaceError('transaction-aborted')` with zero live mutations on conflict or block.\n   */\n  transaction: <TResult>(fn: (branch: WorkspaceBranch<TEditor>) => TResult, options?: WorkspaceBranchMergeOptions<TEditor>) => TResult;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
@@ -35372,6 +36247,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:WorkspaceBridgeConflictPolicy": {
+          "aliases": [],
+          "documentation": "Policy governing concurrent same-span disk-vs-CRDT conflicts.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBridgeConflictPolicy",
+          "runtime": false,
+          "signature": "type WorkspaceBridgeConflictPolicy = 'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBridgeConflictResolution": {
+          "aliases": [],
+          "documentation": "Resolution inputs for `WorkspaceFilesystemBridge.resolveConflict`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBridgeConflictResolution",
+          "runtime": false,
+          "signature": "type WorkspaceBridgeConflictResolution = Readonly<{\n  frontmatter?: 'crdt' | 'disk';\n  resolutions: Readonly<Record<string, EditorBranchConflictChoice>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBridgeDeletePolicy": {
+          "aliases": [],
+          "documentation": "Policy governing missing disk files for previously bridged documents.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBridgeDeletePolicy",
+          "runtime": false,
+          "signature": "type WorkspaceBridgeDeletePolicy = 'delete' | 'keep-crdt';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceBridgeTarget": {
+          "aliases": [],
+          "documentation": "Unambiguous target selector for `checkCloudSafe`, `getRecord`, and `resolveConflict`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceBridgeTarget",
+          "runtime": false,
+          "signature": "type WorkspaceBridgeTarget = Readonly<{\n  docId: DocId;\n}> | Readonly<{\n  path: string | VaultPath;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:WorkspaceBucketIndex": {
           "aliases": [],
           "documentation": "Nominal handle for an O(delta) inverted bucket index created by `defineWorkspaceIndex`.",
@@ -35384,6 +36303,39 @@
           "typeParameters": [
             "TKey extends WorkspaceIndexKey"
           ]
+        },
+        "platejs/workspace:WorkspaceCodecParseResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.parseWithSpans`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCodecParseResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecParseResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  document: EditorDocumentValue;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  rawLineEnding: '\\n' | '\\r\\n';\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceCodecSerializeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceDocumentCodec.serializeFresh` and `serializePreservingSpans`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeResult",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeResult = Readonly<{\n  blockSpans: readonly ParsedBlockSpan[];\n  fellBackToFresh: boolean;\n  frontmatterSpan?: TextSourceSpan;\n  ok: true;\n  preservedSpanCount: number;\n  rewrittenSpanCount: number;\n  text: string;\n}> | Readonly<{\n  message: string;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceCodecSerializeSpansInput": {
+          "aliases": [],
+          "documentation": "Input for span-preserving serialization in `WorkspaceDocumentCodec`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceCodecSerializeSpansInput",
+          "runtime": false,
+          "signature": "type WorkspaceCodecSerializeSpansInput = Readonly<{\n  baseDoc: EditorDocumentValue;\n  baseSpans: BlockIdSpanMap;\n  baseText: string;\n  nextDoc: EditorDocumentValue;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:WorkspaceCommit": {
           "aliases": [],
@@ -35429,6 +36381,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:WorkspaceDocumentCodec": {
+          "aliases": [],
+          "documentation": "Neutral text-document codec contract bridging plain files on disk (such as\nMarkdown) to the 3-way workspace filesystem bridge.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceDocumentCodec",
+          "runtime": false,
+          "signature": "type WorkspaceDocumentCodec = Readonly<{\n  parseWithSpans: (source: string) => WorkspaceCodecParseResult;\n  serializeFresh: (document: EditorDocumentValue) => WorkspaceCodecSerializeResult;\n  serializePreservingSpans: (input: WorkspaceCodecSerializeSpansInput) => WorkspaceCodecSerializeResult;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:WorkspaceError": {
           "aliases": [],
           "documentation": "Structured error thrown by workspace operations for addressing,\nlifecycle, authorization, cycle, or transaction failures.",
@@ -35450,6 +36413,30 @@
           "signature": "type WorkspaceErrorCode = 'branch-closed' | 'committing' | 'destroyed' | 'doc-exists' | 'doc-not-found' | 'doc-not-ready' | 'doc-unavailable' | 'index-cycle' | 'invalid-doc-id' | 'invalid-shape' | 'invalid-url' | 'transaction-aborted' | 'transport-error' | 'write-denied';",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceFilesystemBridge": {
+          "aliases": [],
+          "documentation": "Live filesystem-to-workspace bridge managing lossless 3-way Markdown reconciliation.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceFilesystemBridge",
+          "runtime": false,
+          "signature": "type WorkspaceFilesystemBridge = Readonly<{\n  /** True when the underlying `FileSystemAdapter` supports atomic CAS writes. */\n  readonly atomicCas: boolean;\n  checkCloudSafe: (target: WorkspaceBridgeTarget, options?: Readonly<{\n    policy?: CloudSafePolicy;\n  }>) => Promise<CloudSafeResult<CloudSafeFilePayload>>;\n  destroy: () => Promise<void>;\n  flushDoc: (docId: DocId) => Promise<FileReconcileResult>;\n  getRecord: (target: WorkspaceBridgeTarget) => Promise<FileBridgeRecord | null>;\n  readonly lock: FolderAuthorityLock;\n  reconcileAll: () => Promise<VaultReconcileReport>;\n  reconcileFile: (relPath: string | VaultPath) => Promise<FileReconcileResult>;\n  resolveConflict: (target: WorkspaceBridgeTarget, resolution: WorkspaceBridgeConflictResolution) => Promise<FileReconcileResult>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceFilesystemBridgeOptions": {
+          "aliases": [],
+          "documentation": "Configuration options for `openWorkspaceFilesystemBridge`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceFilesystemBridgeOptions",
+          "runtime": false,
+          "signature": "type WorkspaceFilesystemBridgeOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  authority?: FolderAuthorityAcquireOptions;\n  /**\n   * When `true` (default), files failing `CloudSafe` are never pushed over a\n   * transport-backed workspace (imported local-only or blocked when `blockPrivateFiles` is set).\n   */\n  blockPrivateOnTransport?: boolean;\n  cloudSafePolicy?: CloudSafePolicy;\n  codec: WorkspaceDocumentCodec;\n  conflictPolicy?: WorkspaceBridgeConflictPolicy;\n  /** Winner kept on `relPath` under `'conflict-file'` policy (default `'crdt'`). */\n  conflictWinner?: 'crdt' | 'disk';\n  /** Missing-file behavior (default `'keep-crdt'` so iCloud stubs/unmounts never wipe peers). */\n  deletePolicy?: WorkspaceBridgeDeletePolicy;\n  /** Maps a newly created workspace `DocId` to its vault path during `flushDoc`. */\n  docIdToPath?: (docId: DocId, summary: DocSummary | null) => VaultPath | null;\n  fs: FileSystemAdapter;\n  /** File extensions managed by the bridge (default `['.md']`). */\n  includeExtensions?: readonly string[];\n  /** Optional pre-acquired `FolderAuthorityLock` bound to `fs`. */\n  lock?: FolderAuthorityLock;\n  /** Abort `reconcileAll` if >= this fraction of >=4 tracked files vanish at once (default `0.5`). */\n  massAbsenceThreshold?: number;\n  namespace?: string;\n  now?: () => number;\n  /** Optional provider binding a document to its `#7 LocalOplog` authority. */\n  oplogForDoc?: (docId: DocId) => Promise<WorkspaceOplogHandle | null> | WorkspaceOplogHandle | null;\n  /** Maps a `VaultPath` to a valid `DocId` (defaults to collision-free `md-<sha24>`). */\n  pathToDocId?: (relPath: VaultPath) => DocId;\n  storage: StorageAdapter;\n  /** When `false`, matching `(size, mtimeMs)` skips re-reading file bytes for echo detection (default `true`). */\n  verifyDigestOnEcho?: boolean;\n  workspace: Workspace<TEditor>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
         },
         "platejs/workspace:WorkspaceGraphEdge": {
           "aliases": [],
@@ -35563,6 +36550,17 @@
           "name": "WorkspaceOpenOptions",
           "runtime": false,
           "signature": "type WorkspaceOpenOptions = Readonly<{\n  /** Optional `#4` lens composed on reads via `handle.view(lens)`. */\n  lens?: EditorLens;\n  /** Optional Jazz-style bounded-depth eager hydration for linked/embedded targets. */\n  resolve?: Readonly<{\n    embeds?: boolean | number;\n    links?: boolean | number;\n    maxDocs?: number;\n  }>;\n  /** Optional abort signal cancelling hydration wait. */\n  signal?: AbortSignal;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceOplogHandle": {
+          "aliases": [],
+          "documentation": "Structural handle for an optional `#7 LocalOplog` bound to a document.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceOplogHandle",
+          "runtime": false,
+          "signature": "type WorkspaceOplogHandle = Readonly<{\n  commit: (change: DocumentChange) => unknown;\n  document: () => EditorDocumentValue;\n  flush: () => Promise<void>;\n  frontiers: () => Frontiers;\n}>;",
           "source": null,
           "typeParameters": []
         },

@@ -19,6 +19,7 @@ export type {
 } from '../interfaces/editor';
 export { readEditorOptions } from './editor-options';
 export { failInvariant } from './fail-invariant';
+export { sha256HexSync, sha256Sync } from '../core/sha256';
 export {
   claimsHistoryReplay,
   getDocumentValueNode,

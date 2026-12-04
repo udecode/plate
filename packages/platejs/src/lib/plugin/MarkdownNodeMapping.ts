@@ -51,6 +51,28 @@ import type {
   PluginFormatTextValue,
 } from './pluginNodeTypes';
 
+/**
+ * Native Obsidian/Reflect wikilink or embed MDAST node (`[[target#heading|alias]]`,
+ * `[[target#^blockId]]`, `![[target]]`).
+ */
+export interface MdWikilink extends UnistNode {
+  alias?: string;
+  blockId?: string;
+  embed?: boolean;
+  heading?: string;
+  target: string;
+  type: 'wikilink';
+}
+
+declare module 'mdast' {
+  interface PhrasingContentMap {
+    wikilink: MdWikilink;
+  }
+  interface RootContentMap {
+    wikilink: MdWikilink;
+  }
+}
+
 /** Standard MDAST node kinds a mapping can select with `node`. */
 type MarkdownNodeKinds = {
   blockquote: Blockquote;
@@ -76,6 +98,7 @@ type MarkdownNodeKinds = {
   tableRow: TableRow;
   text: MdText;
   thematicBreak: ThematicBreak;
+  wikilink: MdWikilink;
 };
 
 export type MarkdownNodeKind = keyof MarkdownNodeKinds;
