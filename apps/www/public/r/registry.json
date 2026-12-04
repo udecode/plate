@@ -804,11 +804,14 @@
     {
       "name": "prompt-editor",
       "title": "Prompt Editor",
-      "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
+      "description": "A message field for a chat form: multiline input with inline ghost completion, dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, Queue & Steer, and parameterized / commands.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
-        "platejs"
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
       ],
       "registryDependencies": [
         "https://platejs.org/r/command-argument-popover.json",

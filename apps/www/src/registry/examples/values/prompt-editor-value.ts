@@ -17,6 +17,26 @@ export const PROMPT_MENTION_ITEMS = [
   },
 ];
 
+const PROMPT_COMPLETIONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /<mention ref="docs\/spec\.md">Spec<\/mention>\s*$/i,
+    'and summarize the streaming token changes.',
+  ],
+  [
+    /<mention ref="docs\/changelog\.md">Changelog<\/mention>\s*$/i,
+    'with a short entry for the streaming parser.',
+  ],
+  [/\b(?:read|review)\s+$/i, 'the spec and flag any edge cases.'],
+  [/\b(?:summarize|explain)\s+$/i, 'how token streaming handles long docs.'],
+  [/\b(?:draft|write)\s+$/i, 'a concise changelog note for this release.'],
+];
+
+export const suggestPromptContinuation = ({ prefix }: { prefix: string }) => {
+  const match = PROMPT_COMPLETIONS.find(([pattern]) => pattern.test(prefix));
+
+  return match?.[1] ?? null;
+};
+
 export const PROMPT_INITIAL_MESSAGES: UIMessage[] = [
   {
     id: 'welcome',

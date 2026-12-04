@@ -5084,6 +5084,19 @@
             "description": "Parameterized `/` commands offered in this composer."
           },
           {
+            "name": "complete",
+            "required": false,
+            "type": "CopilotCompleteOptions | PromptCompletionProvider",
+            "description": "Inline ghost-text completion provider or `CopilotPlugin` HTTP options. `Tab` accepts, `Mod+Right` accepts the next word, `Escape` dismisses, and `Ctrl+Space` triggers manually."
+          },
+          {
+            "name": "completionDebounceMs",
+            "required": false,
+            "type": "number",
+            "default": "DEFAULT_COMPLETION_DEBOUNCE_MS",
+            "description": "Debounce delay in ms before requesting a ghost completion. Defaults to `300`."
+          },
+          {
             "name": "disabled",
             "required": false,
             "type": "boolean"

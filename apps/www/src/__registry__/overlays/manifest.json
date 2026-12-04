@@ -745,7 +745,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "da5e2cd49259719ca9de1a311fae7643afa6dfc02edc5c92278b75d74ce6a619",
+  "generation": "6e9528275f57a2fa37a417e3bdac7d81caf2ebec886e3f3462f89dc29e278260",
   "itemCount": 307,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1609,8 +1609,8 @@
     "r/playbook.json": "d19ca78f20e017c893f5f380d4aeef708a3237b3d4479bba232a21645b82ee23",
     "r/preview-markdown-demo.json": "55c78cfed7861be00d6a7326179a13ddfbc7bcb7f5933893a0e446fd7c5263d8",
     "r/procedure-runner.json": "a1deae6a39add49952fcdcd87a3419e164f07981f5727025934e290d707f529d",
-    "r/prompt-editor-demo.json": "89bbebb481b068d086397c416f1b94fdf6ddf78f54319b3990d3eee4e7491794",
-    "r/prompt-editor.json": "ed26441fce211b3ccba801c4ddadce53561f0a19af6c8f86becf043a5e6b87d5",
+    "r/prompt-editor-demo.json": "70925259bcd4726f906b66aa0462eaf2726cb7c24b2a44868acb151be1a9abe0",
+    "r/prompt-editor.json": "ef27a1c0351a7474d17d2a3adea9eb08e94535580f19bb49050aeb8f03ee05d4",
     "r/records-demo.json": "25ca16f693ae28bce02adb76156c2ea3b57257517e579719ea8e8f88f95b40b8",
     "r/records-portal-static.json": "375d20314e7d4d81192915c0029fa9ff0a8fdfc3cc98f9ebe1307775edd833cb",
     "r/records-portal.json": "770af8de48d3cebad6a569ae6b199b1491d8272fd5ffc391d951fd60f50a6014",
@@ -1620,7 +1620,7 @@
     "r/records.json": "846866d7fe5b81c7c868a19a2bef02c3217f65706cd569f93b1566cb9e6e355f",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "10a2e0d00a1f37ef4b1d21ffefec156415e975e9e4d748101bfd2b06bf9b5019",
+    "r/registry.json": "8503befcd7c83316a3f089f230dd2f5bbea537f781aa347909558d1fcab324ea",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

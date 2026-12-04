@@ -1,5 +1,5 @@
 {
-  "generation": "da5e2cd49259719ca9de1a311fae7643afa6dfc02edc5c92278b75d74ce6a619",
+  "generation": "6e9528275f57a2fa37a417e3bdac7d81caf2ebec886e3f3462f89dc29e278260",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -819,7 +819,7 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
+          "description": "A message field for a chat form: multiline input with inline ghost completion, dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, Queue & Steer, and parameterized / commands.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -867,7 +867,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",
@@ -14046,7 +14049,7 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
+          "description": "A message field for a chat form: multiline input with inline ghost completion, dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, Queue & Steer, and parameterized / commands.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -14094,7 +14097,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",
@@ -27270,7 +27276,7 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
+          "description": "A message field for a chat form: multiline input with inline ghost completion, dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, Queue & Steer, and parameterized / commands.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -27318,7 +27324,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",

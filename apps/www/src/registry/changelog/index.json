@@ -156,6 +156,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-prompt-editor-ghost-completion",
+      "href": "/registry/changelog/2026-12-04-prompt-editor-ghost-completion.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add inline ghost completion to PromptEditor",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor", "prompt-editor-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-sketch-to-block-live-sync",
       "href": "/registry/changelog/2026-12-04-sketch-to-block-live-sync.json",
       "status": "draft",

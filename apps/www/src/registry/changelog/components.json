@@ -107,6 +107,29 @@
     "markdown-vault-bridge-demo": ["2026-12-04-markdown-vault-bridge-demo"],
     "meeting-to-spec": ["2026-12-04-meeting-to-spec-demo"],
     "meeting-to-spec-demo": ["2026-12-04-meeting-to-spec-demo"],
+    "prompt-editor": [
+      "2026-12-04-prompt-editor-ghost-completion",
+      "2026-12-03-agent-composer",
+      "2026-12-03-prompt-editor-paste-and-preview-focus",
+      "2026-12-03-prompt-editor-queue-steer-quote",
+      "2026-12-03-slim-agent-registry-exports",
+      "2026-12-02-autocomplete-veto-and-combobox-ui",
+      "2026-12-02-simplify-wave-3b-demos",
+      "2026-12-01-context-chips-command-bar",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-30-mention-trailing-space-and-span",
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-prompt-editor-placeholder-min-height",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-21-prompt-editor"
+    ],
+    "prompt-editor-demo": [
+      "2026-12-04-prompt-editor-ghost-completion",
+      "2026-12-03-prompt-editor-paste-and-preview-focus",
+      "2026-12-03-prompt-editor-queue-steer-quote",
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-21-prompt-editor"
+    ],
     "sketch-to-block": [
       "2026-12-04-sketch-to-block-live-sync",
       "2026-12-03-live-block",
@@ -166,21 +189,6 @@
     "element-pick-composer": [
       "2026-12-03-add-artifact-ux",
       "2026-12-03-element-pick-composer-demo"
-    ],
-    "prompt-editor": [
-      "2026-12-03-agent-composer",
-      "2026-12-03-prompt-editor-paste-and-preview-focus",
-      "2026-12-03-prompt-editor-queue-steer-quote",
-      "2026-12-03-slim-agent-registry-exports",
-      "2026-12-02-autocomplete-veto-and-combobox-ui",
-      "2026-12-02-simplify-wave-3b-demos",
-      "2026-12-01-context-chips-command-bar",
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-30-mention-trailing-space-and-span",
-      "2026-11-30-prompt-editor-codec-and-ergonomics",
-      "2026-11-29-prompt-editor-placeholder-min-height",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-21-prompt-editor"
     ],
     "agent-composer": ["2026-12-03-agent-composer"],
     "agent-composer-demo": ["2026-12-03-agent-composer"],
@@ -586,12 +594,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
-    ],
-    "prompt-editor-demo": [
-      "2026-12-03-prompt-editor-paste-and-preview-focus",
-      "2026-12-03-prompt-editor-queue-steer-quote",
-      "2026-11-30-prompt-editor-codec-and-ergonomics",
-      "2026-11-21-prompt-editor"
     ],
     "agent-chat": [
       "2026-12-03-prompt-editor-queue-steer-quote",

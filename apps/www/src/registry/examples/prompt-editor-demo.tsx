@@ -31,6 +31,7 @@ import {
   formatFilePartData,
   PROMPT_INITIAL_MESSAGES,
   PROMPT_MENTION_ITEMS,
+  suggestPromptContinuation,
   type PromptDemoModelParts,
 } from '@/registry/examples/values/prompt-editor-value';
 
@@ -233,6 +234,7 @@ export default function PromptEditorDemo() {
             ref={editorRef}
             aria-label="Message"
             className="p-3"
+            complete={suggestPromptContinuation}
             items={PROMPT_MENTION_ITEMS}
             placeholder="Ask the agent to change your code..."
             value={text}

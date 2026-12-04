@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-prompt-editor-ghost-completion",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-prompt-editor-ghost-completion.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add inline ghost completion to PromptEditor",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor-demo",
+      "files": [
+        "apps/www/src/registry/examples/prompt-editor-demo.tsx",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-prompt-editor-inline-ghost-completion-prompteditor-951adee3",
+      "kind": "new",
+      "summary": "Add inline ghost completion to PromptEditor",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor", "prompt-editor-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-prompt-editor-ghost-completion",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
