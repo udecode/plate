@@ -1,0 +1,54 @@
+---
+title: 流程规范
+description: 编译修订版锁定的操作手册，支持 Stop-Step 门禁、条件分支、工作流提示框操作以及可审计的人机协作执行。
+---
+
+<ComponentPreview
+  name="procedure-demo"
+  height="560px"
+  caption="在运行模式与模板模式间切换，在未勾选 Stop Step 前触发智能体步骤观察拦截效果，随后完成前置条件并结束流程。"
+/>
+
+<ProSliceInfo name="procedures" />
+
+## 解决的问题
+
+- 将 Plate 操作手册模板与规则集编译为修订版锁定的快照，防止正在执行的流程在中途遭遇模板漂移。
+- 严格执行有序 Stop-Step 前置条件，未满足前禁止下游步骤、受控提示框操作或流程结单继续推进。
+- 校验按角色划分的字段提交，并依据必做步骤、必填字段、执行人角色、显式确认与幂等键对工作流提示框操作进行门禁控制。
+- 暴露类型化智能体工具，输出执行追踪事件并合并并发重复操作，同时将运行状态与操作副作用完全保留在你的后端中。
+- 提供构建助手，在发布流程模板前构造并校验符合模式定义的工作流提示框。
+
+## 快速开始
+
+```ts
+import type { EditorDocumentValue } from 'platejs';
+import {
+  compileProcedureTemplate,
+  type ProcedureRules,
+  startProcedureRun,
+  transitionProcedureStep,
+} from '@/lib/procedures/procedure-blueprint';
+
+export async function beginRunbook(
+  template: EditorDocumentValue,
+  rules: ProcedureRules,
+  actor: string
+) {
+  const result = await compileProcedureTemplate(template, rules);
+  if (!result.ok) return result;
+  const run = startProcedureRun(result.compiled, { actor });
+  return transitionProcedureStep(result.compiled, run, { actor, checked: true, stepId: 'step-1' });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/procedures` 或 `npx @platejs/cli sync @plate-pro/procedures` 时，还会将 `@lib/procedures/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的流程与构建符号、状态流转错误码、智能体工具契约以及编程智能体集成说明。
+
+## 相关文档
+
+- [提示框](/cn/docs/callout)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

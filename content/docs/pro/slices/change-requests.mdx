@@ -14,7 +14,7 @@ description: Import and export Word .docx tracked changes with SHA-256 digests, 
 ## What it solves
 
 - Imports `.docx` redlines in either direct mode, preserving native Word author marks, or guarded propose mode against the live editor document (blocking read-only, preview, and unintended concurrent-pending overrides).
-- Exports live reviews back to `.docx` as native Word redlines (`review`) or clean (`accepted` / `proposed`) copies with optional zero-pending clean enforcement, separated lossy diagnostics, a deterministic WebCrypto SHA-256 digest of the exported document state (`documentSha256`), and an archive integrity hash (`blobSha256`).
+- Exports live reviews back to `.docx` as Word redlines or clean copies (`accepted` / `proposed`) with optional zero-pending enforcement, lossy diagnostics, and deterministic SHA-256 document and archive digests.
 - Analyzes pending review items by author with per-author counts, stored `reason` notes, and `BaseLockPlugin` locked-block conflict detection.
 - Applies lock-safe and sync-permission-safe bulk or per-group accept and reject decisions with optional related-change resolution and propose-only self-withdrawal.
 - Runs directly in your app runtime alongside Plate diff, docx, lock, and authored review plugins, with file storage and permissions under your control.

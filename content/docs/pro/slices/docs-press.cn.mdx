@@ -9,7 +9,7 @@ description: 从单个 Plate 工作区发布面向智能体的 llms.txt 与 Mark
 
 - 基于统一的文档快照与作者投影，将多页 Plate 工作区编译为 `/llms.txt`、`/llms-full.txt`、单页 `.md` 与可选 HTML。
 - 协商 `Accept: text/markdown` 请求并暴露备用 Markdown 发现响应头，让编程智能体直接获取干净文本而无需抓取渲染后的 HTML。
-- 在自有基础设施中生成打印级 PDF：支持带 CSS `@page` 页边距框的离线 Chromium Browser Run、加固的自托管 Gotenberg v9 Docker Compose 边车与来源锁定 Worker 适配器（`createGotenbergPdfBackend`），以及面向归档级 PDF/A 与 PDF/UA 标准的零浏览器 Typst 编译后端（`createTypstWasmCompiler`，支持 SHA-256 锁定字体清单与缺字即拒绝检查）。
+- 在自有基础设施中生成打印级 PDF：支持离线 Chromium Browser Run（CSS `@page` 页边距框）、加固的 Gotenberg v9 Docker 边车（`createGotenbergPdfBackend`），以及零浏览器 Typst 后端（`createTypstWasmCompiler`，支持 SHA-256 字体锁定与归档级 PDF/A、PDF/UA）。
 - 将所有工作区文档、Bearer 凭据与渲染后的 PDF 保留在你自己的基础设施中，PDF 渲染过程零出站网络访问。
 
 ## 快速开始

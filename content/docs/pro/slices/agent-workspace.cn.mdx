@@ -16,7 +16,7 @@ description: 基于 Cloudflare Workers 与 D1 持久化可实时协同编辑的�
 - 通过 Cloudflare D1 原子并发校验持久化多产物工作区（`Doc`、`Plan`、`Code`），确保并发轮次写入与历史回退绝不会导致头部状态、检查点或幂等重放脑裂。
 - 追加不可变的按轮次检查点并支持在不擦除早期轮次的前提下回退历史，同时在提交前重新校验服务端权限上限与章节锁。
 - 签发由哈希摘要与固定不可变快照支持的一次性 Bearer 分享链接，拒绝查询字符串令牌，并在链接未知、已撤销、已过期、跨租户或已脱敏时杜绝存在性侧信道（existence oracle）。
-- 在 Web 标准 `ES2023+DOM`（`"types": []`）环境下无报错编译，带来零 `platejs` Worker 产物体积开销。
+- 以零外部依赖的 Web 标准 TypeScript 运行，带来零 `platejs` Worker 产物体积开销。
 - 与 `@plate-business/security-kernel` 直接配合，支持服务端章节锁、不可提权的托管策略（Managed Policy）权限上限、零存在性泄露分享脱敏，以及防篡改检查点与回退回执。
 
 ## 快速开始

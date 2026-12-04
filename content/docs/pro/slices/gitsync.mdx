@@ -45,14 +45,7 @@ export function buildGitSyncHandler(
 }
 ```
 
-Use `planVaultBidirectionalSync`, `inspectVaultCloudSafe`, `patchVaultMarkdownPreservingSpans`, and `evaluateVaultAuthorityLock` from `@/lib/gitsync/vault-bridge-sync` to run local vault sync checks or wire the Worker handler.
-
-Validate Worker bindings and run fail-closed CloudSafe and vault-authority smoke checks with the included Cloudflare deploy skill:
-
-```bash
-node .agents/skills/plate-deploy-cloudflare/scripts/deploy-gitsync-worker.mjs --check
-node .agents/skills/plate-deploy-cloudflare/scripts/deploy-gitsync-worker.mjs --smoke-only https://<your-worker-url>
-```
+Use `planVaultBidirectionalSync`, `inspectVaultCloudSafe`, `patchVaultMarkdownPreservingSpans`, and `evaluateVaultAuthorityLock` from `@/lib/gitsync/vault-bridge-sync` to run local vault sync checks or wire the Worker handler, and pair with the included `plate-deploy-cloudflare` skill to validate Worker bindings and run fail-closed CloudSafe smoke checks.
 
 ## Private reference included
 

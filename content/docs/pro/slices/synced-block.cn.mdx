@@ -1,0 +1,52 @@
+---
+title: 同步区块
+description: 在多篇文档间双向同步可复用内容区块、投票表与里程碑状态追踪器，支持冲突校验与实时扇出。
+---
+
+<ComponentPreview
+  name="synced-block-demo"
+  height="580px"
+  caption="在任意一篇文档中编辑同步嵌入块、投票表或里程碑追踪器，或打开未链接提及面板，将纯文本与语义提及转为实时反向链接。"
+/>
+
+<ProSliceInfo name="synced-block" />
+
+## 解决的问题
+
+- 提供共享根 Plate 插件与零依赖引擎，在工作区多篇文档间实现实时双向同步嵌入、投票表与状态追踪器。
+- 对跨文档嵌入强制执行租户与工作区访问控制，拦截循环或超深嵌入，并在服务端校验投票完整性。
+- 在有权限访问的工作区文档中发现精确匹配、别名匹配与 AI 语义未链接提及；未配置模型密钥时自动回退至确定性离线词法排序。
+- 运行 Cloudflare Worker 与 D1 同步枢纽，提供乐观修订版校验、宿主文档追踪、一键全部解绑以及无回声 Durable Object 扇出。
+- 在离线重连后自动协调文档差异，并渲染干净的静态 HTML 与 Markdown 快照。
+
+## 快速开始
+
+```ts
+import {
+  createD1SyncedComponentStore,
+  createSyncedComponentWorkerHandler,
+  type D1LikeDatabase,
+  type SyncedWorkerAuthorizeResult,
+} from '@/lib/synced-block/synced-block-worker';
+
+export function createSyncedHub(
+  db: D1LikeDatabase,
+  authorize: (request: Request) => Promise<SyncedWorkerAuthorizeResult>
+) {
+  return createSyncedComponentWorkerHandler({
+    authorize,
+    store: createD1SyncedComponentStore(db),
+  });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/synced-block` 或 `npx @platejs/cli sync @plate-pro/synced-block` 时，还会将 `@lib/synced-block/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的引擎、插件与 Worker 符号、D1 表结构与 Durable Object 扇出配置、HTTP 契约以及编程智能体集成说明。
+
+## 相关文档
+
+- [实时同步](/cn/docs/sync)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

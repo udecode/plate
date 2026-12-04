@@ -599,12 +599,16 @@ async function checkChineseRoutes(sourceRoutes: {
     'Expected /cn/docs/plugin-input-rules to resolve from translated MDX'
   );
   assert(
-    sourceRoutes.en.has('/docs/pro/slices/floating-discussion'),
-    'Expected floating-discussion English source to exist for CN fallback'
+    sourceRoutes.cn.has('/cn/docs/pro/slices/floating-discussion'),
+    'Expected /cn/docs/pro/slices/floating-discussion to resolve from translated MDX'
   );
   assert(
-    !sourceRoutes.cn.has('/cn/docs/pro/slices/floating-discussion'),
-    'Expected floating-discussion to exercise the missing-translation fallback path'
+    sourceRoutes.en.has('/docs/plite/api/transforms'),
+    'Expected /docs/plite/api/transforms English source to exist for CN fallback'
+  );
+  assert(
+    !sourceRoutes.cn.has('/cn/docs/plite/api/transforms'),
+    'Expected /docs/plite/api/transforms to exercise the missing-translation fallback path'
   );
 }
 
@@ -618,7 +622,7 @@ function checkChineseFallbackDocRoutes(sourceRoutes: {
   ]);
 
   assert(
-    cnRouteParams.has('/cn/docs/pro/slices/floating-discussion'),
+    cnRouteParams.has('/cn/docs/plite/api/transforms'),
     'Expected CN static params to include English-only docs fallback routes'
   );
 }

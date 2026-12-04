@@ -16,7 +16,7 @@ description: Persist live co-editable agent artifacts, per-turn CAS checkpoints,
 - Persists multi-artifact workspaces (`Doc`, `Plan`, `Code`) with atomic Cloudflare D1 concurrency checks so concurrent turn writes and rewinds never split-brain head state, checkpoints, or idempotency replays.
 - Appends immutable per-turn checkpoints and handles history rewind without erasing earlier turns, re-evaluating server permission caps and section locks before committing.
 - Mints one-time bearer share links backed by hashed digests and pinned immutable snapshots, rejects query-string tokens, and prevents existence oracles on unknown, revoked, expired, cross-tenant, or redacted links.
-- Compiles cleanly under Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker bundle overhead.
+- Runs as zero-dependency Web-Standard TypeScript with zero `platejs` Worker bundle overhead.
 - Pairs directly with `@plate-business/security-kernel` for server section locks, non-escalatable Managed Policy permission caps, zero-oracle share redaction, and tamper-evident checkpoint and rollback receipts.
 
 ## Quickstart

@@ -1,0 +1,48 @@
+---
+title: 来源与反向链接
+description: 构建仅存位置的工作区反向链接索引、解析有界跨文档嵌入，并检测或重新锚定跨文档漂移引用。
+---
+
+<ComponentPreview
+  name="reference-demo"
+  height="560px"
+  caption="查看反向链接与未链接提及，预览跨文档嵌入区块，并编辑源文本以触发引用漂移标记与重新锚定更新。"
+/>
+
+<ProSliceInfo name="sources" />
+
+## 解决的问题
+
+- 在内存或 Cloudflare D1 中维护仅存位置的工作区反向链接索引，文档重命名后依然有效并自动拒绝乱序写入。
+- 在已接受的文档正文中发现文档标题与别名的未链接提及，绝不泄露待删除内容。
+- 在深度上限、节点预算、环路防护与相对标题层级偏移约束下解析整篇文档或单个区块的跨文档嵌入。
+- 扫描工作区中的漂移引用，并在你自己的存储层内生成不可变补丁更新，一键刷新已固定的区块、引文与修订版本。
+
+## 快速开始
+
+```ts
+import { createWorkspaceBacklinkIndex } from '@/lib/sources/backlink-index';
+import { scanWorkspaceCitationDrift } from '@/lib/sources/citation-drift';
+import { resolveTransclusion } from '@/lib/sources/transclusion';
+
+const index = createWorkspaceBacklinkIndex({ d1: env.DB });
+await index.indexDocument({ document, documentId: 'doc-spec', title: 'Spec' });
+
+const backlinks = await index.getBacklinks('doc-policy');
+const transclusion = await resolveTransclusion(
+  { blockId: 'clause-4', targetDocumentId: 'doc-policy' },
+  workspace
+);
+const driftReport = await scanWorkspaceCitationDrift(workspace);
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/sources` 安装或通过 `npx @platejs/cli sync @plate-pro/sources` 更新时，还会将 `README.md` 复制到你的代码库。该私有参考文档涵盖 D1 表结构、跨文档嵌入上限、漂移补丁 API 以及编程智能体集成说明。
+
+## 相关文档
+
+- [引用](/cn/docs/reference)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

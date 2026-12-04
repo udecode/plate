@@ -1,6 +1,6 @@
 ---
 title: 工作区
-description: 管理多文档工作区、反向链接图谱、跨文档索引、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
+description: 管理多文档工作区、反向链接图谱、跨文档索引、可重建 SQLite FTS5 查询缓存、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
 toc: true
 docs:
   - route: /cn/docs/sync
@@ -23,6 +23,7 @@ docs:
 - **原子多文档事务：** 在写时复制的 `WorkspaceBranch` 上通过 `workspace.transaction((branch) => ...)` 暂存跨文档创建、编辑与删除，统一原子提交；冲突或受阻时抛出 `WorkspaceError('transaction-aborted')`，不污染任何线上文档。
 - **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
 - **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
+- **可重建 SQLite FTS5 查询缓存（`platejs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页、类型化记录聚合、`workspace.subscribeDeltas()` 增量订阅与零 COOP/COEP Web Worker RPC。
 
 ## 快速开始
 
@@ -292,6 +293,112 @@ if (path) {
 - **不可伪造凭证：** `CloudSafeReceipt<T>` 由模块私有 `WeakSet` 追踪，对象展开副本（`{ ...receipt }`）或类型强转都无法通过 `isCloudSafeReceipt(value)`，并在 `assertCloudSafeReceipt(value)` 中抛出异常。向 `verifyCloudSafeFile` 传入 `liveDocument` 会同时校验磁盘字节与内存元数据（`inspectDocumentMetaCloudSafe`），任一拒绝即拒绝。
 - **工作区传输层自动拦截：** `blockPrivateOnTransport` 默认为 `true`，任何未通过 `CloudSafe` 检查或 frontmatter 格式异常的文档在 `importCold` 与提交队列中都不会通过 `WorkspaceTransport` 推送到远端。
 
+## 本地 SQLite 查询存储（`platejs/workspace/query`）
+
+使用 `platejs/workspace/query` 为工作区全文检索、文档条件查询与类型化记录统计构建可随时丢弃重建的 SQLite 缓存，且不改变 `Workspace` 作为文档唯一真源的架构。
+
+```ts title="workspace-query.ts"
+import type { Workspace } from "platejs/workspace";
+import {
+  createWorkspaceQueryStore,
+  type SqliteQueryDriver,
+} from "platejs/workspace/query";
+
+export async function openQueryStore(
+  workspace: Workspace,
+  driver: SqliteQueryDriver
+) {
+  const store = await createWorkspaceQueryStore({
+    driver,
+    generatedColumns: [
+      { name: "status", path: "properties.status", table: "docs", type: "text" },
+      { name: "score", path: "data.score", table: "records", type: "number" },
+    ],
+  });
+
+  const detach = store.attach(workspace);
+  await store.flush();
+
+  const searchPage = await store.searchDocs({
+    limit: 20,
+    query: "architecture",
+    where: { field: "properties.status", op: "eq", value: "published" },
+  });
+
+  const recordPage = await store.queryRecords({
+    limit: 50,
+    orderBy: [{ direction: "desc", field: "data.score" }],
+    recordSet: "tasks",
+    where: { field: "data.score", op: "gte", value: 10 },
+  });
+
+  const stats = await store.aggregateRecords({
+    aggregates: [
+      { as: "totalItems", fn: "count" },
+      { as: "avgScore", field: "data.score", fn: "avg" },
+    ],
+    groupBy: "data.assignee",
+    orderBy: [{ direction: "desc", field: "avgScore" }],
+    recordSet: "tasks",
+  });
+
+  return { detach, recordPage, searchPage, stats, store };
+}
+```
+
+卸载时调用 `detach()` 与 `await store.close()`。
+
+### 查询存储契约
+
+- **可丢弃重建的 SQLite 缓存：** `createWorkspaceQueryStore` 启动时校验 UTF-8 `PRAGMA encoding` 与 SQLite 版本（要求 `>= 3.31.0`，启用 `tokenizer: 'trigram'` 时要求 `>= 3.34.0`），并在 `tablePrefix`（默认 `'wq_'`）元数据表中记录 SHA-256 `schema_fingerprint` 与 `index_generation`。模式指纹变更或重建中断时，仅清理并重建 `tablePrefix` 前缀表与触发器；调用 `store.rebuild(workspace)` 可全量重建，调用 `store.verifyIntegrity()` 可执行 FTS5 完整性校验。
+- **FTS5 BM25 检索与安全摘要片段：** `searchDocs` 基于外部内容 FTS5 表与 `compileFts5Query` 执行检索（默认 `prefix: true`，`tokenizer` 支持 `'unicode61'` 默认、`'porter'` 与 `'trigram'`），默认 BM25 权重为 `{ title: 10, tags: 4, aliases: 4, body: 1 }`。每条命中同时返回 `snippet`（`maxTokens` 默认 `16`，整数范围 `1..64`）与防 XSS 的结构化 `snippetSegments`（`{ highlight: boolean; text: string }[]`）。配置 `fts: false` 会禁用 FTS5 触发器，此时调用 `searchDocs` 抛出 `WorkspaceQueryError('invalid-query')`。
+- **JSON1 生成列与索引下推：** 通过 `generatedColumns` 为 `table: 'docs' | 'records'` 声明 `path`（`properties.<key>` 或 `data.<key>`）、`type: 'boolean' | 'number' | 'text'` 与 `storage: 'virtual' | 'stored'`（默认 `'virtual'`）。每列自动创建 B-tree 索引，JSON 类型不匹配时求值为 `NULL`，`compileShapeFilterToSql` 与 `compileRecordFilterToSql` 会将匹配谓词自动改写到对应索引列。
+- **键集分页：** `searchDocs`、`queryDocs` 与 `queryRecords` 均采用键集游标分页（`limit` 默认 `50`，整数范围 `1..1000`，返回 `nextCursor: string | null`，传入 `includeTotal: true` 时返回 `totalCount`）。游标携带查询形状指纹，其中 `searchDocs` 游标同时绑定 `indexGeneration`，若查询条件或索引代际变化则抛出 `WorkspaceQueryError('invalid-cursor')`。
+- **类型化记录聚合：** `aggregateRecords` 支持 `count`、`sum`、`avg`、`min` 与 `max`，可组合 `groupBy`（`'docId' | 'recordSet' | 'recordId' | 'data.<path>'`）、`where`、`orderBy` 与 `limit`（`1..1000`）。分组严格区分不同 JSON 类型，`sum` 与 `avg` 仅统计数值型 JSON 字段，指标别名（`as`）不可与 `'count'` 或 `'groupkey'` 冲突。
+- **增量事件流（`workspace.subscribeDeltas()`）：** `workspace.subscribeDeltas(listener)` 按单调递增的 `deltaSeq` 顺序以 FIFO 交付 `WorkspaceDelta` 批次（`{ deltaSeq, entries, grantGeneration }`），覆盖 `upsert`、`remove`（`'deleted' | 'revoked' | 'uncovered'`）、`invalidate-content` 与 `clear`，订阅时不发送初始快照。`store.attach(workspace, { reconcile: true })` 会先将 `workspace.list()` 与缓存哈希对账，再订阅实时增量；单个查询存储同一时刻只能绑定一个工作区（重复绑定抛出 `WorkspaceQueryError('already-attached')`）。
+
+### 零 COOP/COEP Web Worker RPC
+
+通过任意 `QueryMessagePortLike`（`Worker`、`MessagePort` 或 `self`）将 SQLite 查询移至后台线程执行，无需 `SharedArrayBuffer` 或 `COOP`/`COEP` 响应头：
+
+```ts title="query-worker.ts"
+import {
+  createWorkspaceQueryStore,
+  createWorkspaceQueryWorkerHost,
+  type SqliteQueryDriver,
+} from "platejs/workspace/query";
+
+export async function startQueryWorker(driver: SqliteQueryDriver) {
+  const store = await createWorkspaceQueryStore({ driver });
+  return createWorkspaceQueryWorkerHost({
+    ownsStore: true,
+    port: self,
+    store,
+  });
+}
+```
+
+```ts title="query-client.ts"
+import type { Workspace } from "platejs/workspace";
+import { createWorkspaceQueryWorkerClient } from "platejs/workspace/query";
+
+export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
+  const client = createWorkspaceQueryWorkerClient({
+    port: worker,
+    rebuildChunkSize: 250,
+    requestTimeoutMs: 30_000,
+  });
+
+  const detach = client.attach(workspace);
+  await client.flush();
+
+  const hits = await client.searchDocs({ query: "roadmap" });
+  return { client, detach, hits };
+}
+```
+
+`createWorkspaceQueryWorkerClient` 在主线程执行 `extractDocumentBodyText` 与分块 `rebuild` 流式发送，通过本地发送屏障保证写后可读顺序，透传 `AbortSignal` 取消信号，并暴露与同线程存储一致的 `WorkspaceQueryStore` 接口。
+
 ## React Hooks（`platejs/workspace/react`）
 
 用 `<WorkspaceProvider workspace={workspace}>` 包裹应用，并使用基于 `useSyncExternalStore` 的 Hook 订阅状态：
@@ -341,6 +448,7 @@ function DocPane({ docId }: { docId: DocId }) {
 | 入口 | 导出符号 |
 | --- | --- |
 | `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
+| `platejs/workspace/query` | `createWorkspaceQueryStore`、`createWorkspaceQueryWorkerHost`、`createWorkspaceQueryWorkerClient`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
 

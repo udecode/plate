@@ -1,0 +1,53 @@
+---
+title: Live Blocks
+description: 交付 47 个生成式 UI 与交互解说组件目录、零 JS RSC 静态渲染器、无 platejs 依赖的 SpecStream/视觉/解说包 Worker、If-Match CAS 操作以及 Records/Board/MCP 绑定。
+---
+
+<ComponentPreview
+  name="live-block-demo"
+  height="680px"
+  caption="操作定价计算器与上线检查清单，实时流式应用 RFC 6902 SpecStream 补丁，并通过 Plate 记录表同步状态。"
+/>
+
+<ProSliceInfo name="live-blocks" />
+
+## 解决的问题
+
+- 基于 `@json-render/core` 提供 47 个 Plate 风格目录组件（`PricingCalculator`、`ApprovalChecklist`、`Slider`、`Chart`、`Diagram`、`Formula`、`SensitivityTable`），内置解析后 URL 与图表安全校验。
+- 在纯 React Server Components（`live-blocks-static.tsx` 与 `@plate-pro/deck`）中渲染只读规范、协作记录状态与冻结幻灯片快照，零 `'use client'` 指令、零 `@json-render/react` 客户端包体积。
+- 运行符合 Web 标准的 `ES2023+DOM` Cloudflare Worker，支持 RFC 6902 SpecStream 流式推送、草图转规范视觉编译、`If-Match` CAS 服务端操作、确定性 Mermaid 到白板同步规划、精确小数敏感度矩阵以及默认只读的 MCP Apps 上下文桥接。
+- 将 Plate `Records` 表与已解析的智能卡片投影到 Live Block JSON Pointer 路径，并将可写控件的改动差量回写为类型化记录变更（`live-blocks-bindings.ts`）。
+- 配合 `@plate-business/security-kernel` 与 `plate verify --suite live-blocks`，提供默认拒绝的 SVG/Mermaid 准入、防选择输入推断的机密工作簿双世界投影、聚合图表防推断抑制、可写列白名单与交叉绑定操作回执。
+
+## 快速开始
+
+```ts
+import {
+  createLiveBlocksWorkerHandler,
+  D1LiveBlockActionStore,
+} from '@/lib/live-blocks/live-blocks-worker-handler';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const handler = createLiveBlocksWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authorize: async (req) => verifySession(req),
+      store: new D1LiveBlockActionStore(env.DB),
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/live-blocks` 或 `npx @platejs/cli sync @plate-pro/live-blocks` 时，还会将 `@lib/live-blocks/README.md` 复制到你的代码库，包含全部 47 个组件清单、NDJSON SpecStream 协议、Explainer Pack 路由、D1 迁移 SQL、Cloudflare 部署说明及 Business 安全守卫接入指南。
+
+## 相关文档
+
+- [Live Block 插件](/cn/docs/live-block)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Plate Verify CI](/cn/docs/business/verify)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

@@ -1,6 +1,6 @@
 ---
 title: Plate Agent Starter
-description: Ship a turnkey Next.js 16, AI SDK v7, and @shadcn/react Agent Workspace with rich PromptEditor, live Docs, Board, Ink, and Table artifacts, persistence, auth, and deploy skills.
+description: Ship a complete, self-hosted Next.js 16, AI SDK v7, and @shadcn/react Agent Workspace with rich PromptEditor, live Docs, Board, Ink, and Table artifacts, persistence, auth, and deploy skills.
 ---
 
 <ProSliceInfo name="agent-starter" />
@@ -8,7 +8,7 @@ description: Ship a turnkey Next.js 16, AI SDK v7, and @shadcn/react Agent Works
 ## What it solves
 
 - Upgrades plain `<textarea>` and static Markdown chatbot templates (`shadcn-ui/chatbot-template`) to a two-pane Cursor and Canvas-class Agent Workspace built on `@plate/agent-starter`.
-- Persists multi-tenant, owner-scoped threads, server-owned transcripts, single-owner Docs, Board, Ink, and Table artifacts (`owner: 'snapshot' | 'room'`) with monotonic revision checkpoints, and multi-question `ask_user` HITL decisions in D1 or Postgres.
+- Persists multi-tenant, owner-scoped threads, server-owned transcripts, single-owner Docs, Board, Ink, and Table artifacts with monotonic revision checkpoints, and multi-question `ask_user` HITL decisions in D1 or Postgres.
 - Runs one fail-closed authenticated and rate-limited Web-Standard API handler across both Next.js 16 App Router (`/api/agent/[...route]`) and Cloudflare Workers, with `@plate-pro/collab-do`-compatible tenant-scoped room tokens.
 - Generates deterministic Next.js 16 starter and guarded in-place upgrade files (replacing unauthenticated `/api/chat`), paired with executable deploy and upgrade scripts in `plate-deploy-cloudflare`, `plate-deploy-vercel`, and `plate-upgrade`.
 

@@ -1,0 +1,52 @@
+---
+title: 锁定模板
+description: 在你的 Worker 中编译条件条款、重复表格行、数据采集表单、CSV 批量套打文档包与顺序签署工作流。
+---
+
+<ComponentPreview
+  name="template-demo"
+  height="560px"
+  caption="在编排、采集表单与邮件合并标签页间切换，测试条件条款、模式驱动表单填写与按收件人生成的套打文档包。"
+/>
+
+<ProSliceInfo name="templates" />
+
+## 解决的问题
+
+- 在冻结时刻编译锁定的 Plate 模板，求值条件条款、展开重复表格行并替换行内变量，同时完整保留锁定标准条款。
+- 生成类型化采集表单模式与按收件人生成的批量套打文档包，并附带防公式注入的 CSV 汇总表供下游业务使用。
+- 在 Cloudflare D1 中驱动发送即冻结的多方顺序签署流程，支持按角色顺序强制轮次、乐观修订版校验以及 SHA-256 基线锁定。
+- 全程运行在你自己的 Worker 与 D1 数据库中，确保合同、收件人名单与签署答复始终留在你的基础设施内。
+
+## 快速开始
+
+```ts
+import {
+  createD1TemplateStore,
+  createTemplateWorkerHandler,
+  type D1LikeDatabase,
+  type TemplateWorkerAuthorizeResult,
+} from '@/lib/templates/template-worker';
+
+export function buildTemplateHandler(
+  db: D1LikeDatabase,
+  authorize: (req: Request) => Promise<TemplateWorkerAuthorizeResult>
+) {
+  return createTemplateWorkerHandler({
+    authorize,
+    compileOptions: { prefillRole: 'app' },
+    store: createD1TemplateStore(db),
+  });
+}
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/templates` 或 `npx @platejs/cli sync @plate-pro/templates` 安装或同步该模块时，还会将 `@/lib/templates/README.md` 复制到你的代码库。该私有参考文档记录了每个导出符号、D1 表结构、HTTP 路由契约以及编程智能体集成说明。
+
+## 相关文档
+
+- [字段](/cn/docs/field)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

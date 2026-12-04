@@ -1,6 +1,6 @@
 ---
 title: Workspace
-description: Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, Shape partial sync, and Markdown vault bridges.
+description: Manage multi-document workspaces, backlink graphs, cross-document indexes, disposable SQLite FTS5 query caches, atomic transactions, Shape partial sync, and Markdown vault bridges.
 toc: true
 docs:
   - route: /docs/sync
@@ -23,6 +23,7 @@ Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](
 - **Atomic multi-document transactions:** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `workspace.transaction((branch) => ...)`, committing atomically or throwing `WorkspaceError('transaction-aborted')` with zero live mutations.
 - **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
 - **Markdown vault bridge and CloudSafe gate:** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter`, `verifyCloudSafeFile`, `CloudSafeReceipt`).
+- **Disposable SQLite FTS5 query cache (`platejs/workspace/query`):** Index workspace documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, typed aggregations, `workspace.subscribeDeltas()`, and zero-COOP/COEP Web Worker RPC.
 
 ## Quickstart
 
@@ -292,6 +293,112 @@ if (path) {
 - **Unforgeable receipts:** `CloudSafeReceipt<T>` instances are tracked in a module-private `WeakSet`. Object-spread copies (`{ ...receipt }`) and type casts fail `isCloudSafeReceipt(value)` and throw in `assertCloudSafeReceipt(value)`. Passing `liveDocument` to `verifyCloudSafeFile` checks both on-disk bytes and in-memory metadata (`inspectDocumentMetaCloudSafe`), denying if either denies.
 - **Automatic workspace transport blocking:** `blockPrivateOnTransport` defaults to `true`, so any document whose frontmatter fails `CloudSafe` (or is malformed) is blocked from pushing over `WorkspaceTransport` during `importCold` and submit queues.
 
+## Local SQLite query store (`platejs/workspace/query`)
+
+Use `platejs/workspace/query` to back workspace search, filtered document lists, and typed record rollups with a disposable SQLite cache that rebuilds cleanly from a `Workspace` without changing the document source of truth.
+
+```ts title="workspace-query.ts"
+import type { Workspace } from "platejs/workspace";
+import {
+  createWorkspaceQueryStore,
+  type SqliteQueryDriver,
+} from "platejs/workspace/query";
+
+export async function openQueryStore(
+  workspace: Workspace,
+  driver: SqliteQueryDriver
+) {
+  const store = await createWorkspaceQueryStore({
+    driver,
+    generatedColumns: [
+      { name: "status", path: "properties.status", table: "docs", type: "text" },
+      { name: "score", path: "data.score", table: "records", type: "number" },
+    ],
+  });
+
+  const detach = store.attach(workspace);
+  await store.flush();
+
+  const searchPage = await store.searchDocs({
+    limit: 20,
+    query: "architecture",
+    where: { field: "properties.status", op: "eq", value: "published" },
+  });
+
+  const recordPage = await store.queryRecords({
+    limit: 50,
+    orderBy: [{ direction: "desc", field: "data.score" }],
+    recordSet: "tasks",
+    where: { field: "data.score", op: "gte", value: 10 },
+  });
+
+  const stats = await store.aggregateRecords({
+    aggregates: [
+      { as: "totalItems", fn: "count" },
+      { as: "avgScore", field: "data.score", fn: "avg" },
+    ],
+    groupBy: "data.assignee",
+    orderBy: [{ direction: "desc", field: "avgScore" }],
+    recordSet: "tasks",
+  });
+
+  return { detach, recordPage, searchPage, stats, store };
+}
+```
+
+Call `detach()` and `await store.close()` during teardown.
+
+### Query store contracts
+
+- **Disposable SQLite cache:** `createWorkspaceQueryStore` validates UTF-8 `PRAGMA encoding` and SQLite `>= 3.31.0` (`>= 3.34.0` when `tokenizer: 'trigram'`). It stores a SHA-256 `schema_fingerprint` and `index_generation` under `tablePrefix` (default `'wq_'`). On schema mismatch or interrupted rebuild, it drops and recreates only `tablePrefix`-owned tables and triggers; call `store.rebuild(workspace)` to repopulate and `store.verifyIntegrity()` to run the FTS5 integrity check.
+- **FTS5 BM25 search and safe snippets:** `searchDocs` queries an external-content FTS5 table using `compileFts5Query` (`prefix: true` by default; `tokenizer` accepts `'unicode61'` default, `'porter'`, or `'trigram'`). Default BM25 weights are `{ title: 10, tags: 4, aliases: 4, body: 1 }`. Each hit returns both `snippet` (`maxTokens` default `16`, integer `1..64`) and XSS-safe `snippetSegments` (`{ highlight: boolean; text: string }[]`). Setting `fts: false` disables FTS5 triggers and makes `searchDocs` throw `WorkspaceQueryError('invalid-query')`.
+- **JSON1 generated columns:** Pass `generatedColumns` with `table: 'docs' | 'records'`, `path` (`properties.<key>` or `data.<key>`), `type: 'boolean' | 'number' | 'text'`, and `storage: 'virtual' | 'stored'` (default `'virtual'`). Each column gets a B-tree index, mismatched JSON types evaluate to `NULL`, and `compileShapeFilterToSql` / `compileRecordFilterToSql` rewrite matching predicates onto the indexed column automatically.
+- **Keyset pagination:** `searchDocs`, `queryDocs`, and `queryRecords` use keyset cursors (`limit` defaults to `50`, integer `1..1000`, `nextCursor: string | null`, and optional `totalCount` when `includeTotal: true`). Cursors carry a query-shape fingerprint, and `searchDocs` cursors bind `indexGeneration`, throwing `WorkspaceQueryError('invalid-cursor')` if the query shape or index generation changes.
+- **Typed record aggregations:** `aggregateRecords` supports `count`, `sum`, `avg`, `min`, and `max` with optional `groupBy` (`'docId' | 'recordSet' | 'recordId' | 'data.<path>'`), `where`, `orderBy`, and `limit` (`1..1000`). Grouping keeps distinct JSON types separate, and `sum` / `avg` aggregate only numeric JSON values. Metric aliases (`as`) cannot collide with `'count'` or `'groupkey'`.
+- **Delta streaming (`workspace.subscribeDeltas()`):** `workspace.subscribeDeltas(listener)` emits monotonic `WorkspaceDelta` barriers (`{ deltaSeq, entries, grantGeneration }`) in FIFO order for `upsert`, `remove` (`'deleted' | 'revoked' | 'uncovered'`), `invalidate-content`, and `clear` events without an initial snapshot. `store.attach(workspace, { reconcile: true })` reconciles `workspace.list()` against cached hashes before streaming live deltas, and a store attaches to at most one workspace at a time (`WorkspaceQueryError('already-attached')`).
+
+### Zero-COOP/COEP Web Worker RPC
+
+Move SQLite work off the main thread over any `QueryMessagePortLike` (`Worker`, `MessagePort`, or `self`) without requiring `SharedArrayBuffer` or `COOP`/`COEP` headers:
+
+```ts title="query-worker.ts"
+import {
+  createWorkspaceQueryStore,
+  createWorkspaceQueryWorkerHost,
+  type SqliteQueryDriver,
+} from "platejs/workspace/query";
+
+export async function startQueryWorker(driver: SqliteQueryDriver) {
+  const store = await createWorkspaceQueryStore({ driver });
+  return createWorkspaceQueryWorkerHost({
+    ownsStore: true,
+    port: self,
+    store,
+  });
+}
+```
+
+```ts title="query-client.ts"
+import type { Workspace } from "platejs/workspace";
+import { createWorkspaceQueryWorkerClient } from "platejs/workspace/query";
+
+export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
+  const client = createWorkspaceQueryWorkerClient({
+    port: worker,
+    rebuildChunkSize: 250,
+    requestTimeoutMs: 30_000,
+  });
+
+  const detach = client.attach(workspace);
+  await client.flush();
+
+  const hits = await client.searchDocs({ query: "roadmap" });
+  return { client, detach, hits };
+}
+```
+
+`createWorkspaceQueryWorkerClient` runs `extractDocumentBodyText` and chunked `rebuild` streaming on the main thread, preserves read-after-write ordering with a local post barrier, forwards `AbortSignal` cancellations, and returns the same `WorkspaceQueryStore` interface as an in-thread store.
+
 ## React hooks (`platejs/workspace/react`)
 
 Wrap your app in `<WorkspaceProvider workspace={workspace}>` and subscribe with hooks built on `useSyncExternalStore`:
@@ -341,6 +448,7 @@ function DocPane({ docId }: { docId: DocId }) {
 | Entrypoint | Exports |
 | --- | --- |
 | `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
+| `platejs/workspace/query` | `createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `extractDocumentBodyText`, `WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `memoryWorkspaceStorage` |
 

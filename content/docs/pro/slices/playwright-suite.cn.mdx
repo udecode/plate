@@ -1,0 +1,46 @@
+---
+title: Playwright 验证套件
+description: 运行真实浏览器 Playwright 测试，覆盖键盘输入、IME 组合输入、斜杠菜单、表格、Ink 手写笔画、双标签页同步与移动端视口。
+---
+
+<ProSliceInfo name="playwright-suite" />
+
+## 解决的问题
+
+- 验证真实浏览器中的编辑交互，覆盖 ASCII 输入、IME 组合输入提交、斜杠命令插入以及表格 Tab 导航。
+- 在升级后自动验证 Ink 画布笔画输入、双标签页实时同步收敛以及窄屏移动端视口编辑体验。
+- 直接接收标准 Playwright `Page` 实例并支持自定义路由与选择器，可无缝接入你现有的测试运行器。
+- 在本地或你自己的 CI 流水线中独立运行，不向任何外部主机发送应用构建产物或流量。
+
+## 快速开始
+
+```ts
+import { expect, test } from '@playwright/test';
+
+import {
+  runMobileViewportProof,
+  runSlashCommandProof,
+  runTypingAndImeProof,
+} from '../tests/e2e/plate-proof-suite';
+
+const config = { baseUrl: 'http://localhost:3000', editorPath: '/editor' };
+
+test('verifies core editor flows', async ({ page }) => {
+  const typing = await runTypingAndImeProof(page, config);
+  const slash = await runSlashCommandProof(page, config);
+  const mobile = await runMobileViewportProof(page, config);
+
+  expect([typing, slash, mobile].every((r) => r.passed)).toBe(true);
+});
+```
+
+## 内置私有参考文档
+
+通过 `npx shadcn@latest add @plate-pro/playwright-suite` 安装或通过 `npx @platejs/cli sync @plate-pro/playwright-suite` 更新时，还会将 `plate-proof-suite.md` 复制到测试助手文件旁。该私有参考文档记录了每个验证函数、选择器覆盖项、超时配置以及 CI 集成说明。
+
+## 相关文档
+
+- [单元测试](/cn/docs/unit-testing)
+- [Plate Verify CI](/cn/docs/business/verify)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

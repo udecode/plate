@@ -1,0 +1,54 @@
+---
+title: 合规护栏
+description: 在正文、元数据、LanguageTool、大模型与自托管检查 Worker 中执行术语规范、禁用声明与 DLP 规则包。
+---
+
+<ComponentPreview
+  name="guardrails-demo"
+  height="560px"
+  caption="切换护栏预设、添加自定义禁用短语或插入示例 AI 草稿，实时观察整篇文档的行内告警更新。"
+/>
+
+<ProSliceInfo name="guardrails" />
+
+## 解决的问题
+
+- 在浏览器或 Worker 运行时中，对编辑器正文、图注、元数据属性与记录集统一执行术语规范、禁用声明、必含披露与内置 DLP 规则检查。
+- 导入 Vale 存在性与替换规则包，并按组织、团队与文档层级合并规则，确保下层配置无法削弱上层的阻断规则。
+- 将自托管或远程 LanguageTool 与可溯源大模型检查接入 Plate 校验管线，并在外部请求离开你的网络前自动脱敏敏感 DLP 片段。
+- 提供默认拒绝的 Cloudflare Worker 处理器，面向鉴权后的文本与文档执行锁定规则包摘要的合规检查。
+- 将规则包定义、凭据、外部检查端点与请求授权全部保留在你自己的基础设施中。
+
+## 快速开始
+
+```ts
+import {
+  compileGuardrailRulepack,
+  type GuardrailRulepack,
+} from '@/lib/guardrails/guardrails-engine';
+import {
+  createGuardrailsWorkerHandler,
+  type GuardrailsWorkerAuthResult,
+} from '@/lib/guardrails/guardrails-worker';
+
+export function createGuardrailsApi(
+  rulepack: GuardrailRulepack,
+  authorize: (request: Request) => Promise<GuardrailsWorkerAuthResult>
+) {
+  return createGuardrailsWorkerHandler({
+    authorize,
+    rulepack: compileGuardrailRulepack(rulepack),
+  });
+}
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/guardrails` 或 `npx @platejs/cli sync @plate-pro/guardrails` 时，还会将 `@lib/guardrails/README.md` 复制到你的代码库。该私有参考文档记录了每个导出的规则包、Vale 编译器、LanguageTool、大模型与 Worker 符号、HTTP 契约、上限约束以及编程智能体集成说明。
+
+## 相关文档
+
+- [校验与提示](/cn/docs/lint)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

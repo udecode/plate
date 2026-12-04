@@ -9,7 +9,7 @@ description: Publish agent-ready llms.txt and Markdown endpoints alongside self-
 
 - Compiles a multi-page Plate workspace into `/llms.txt`, `/llms-full.txt`, per-page `.md`, and optional HTML using one consistent document snapshot and authored projection.
 - Negotiates `Accept: text/markdown` requests and exposes alternate Markdown discovery headers so coding agents fetch clean text without scraping rendered HTML.
-- Generates print-ready PDFs inside your own infrastructure using offline Chromium Browser Run with CSS `@page` margin boxes, a hardened self-hosted Gotenberg v9 Docker Compose sidecar and origin-pinned Worker adapter (`createGotenbergPdfBackend`), or a zero-browser Typst compiler backend (`createTypstWasmCompiler` with SHA-256-pinned font manifests and fail-closed missing-glyph checks) for archival PDF/A and PDF/UA standards.
+- Generates print-ready PDFs inside your own infrastructure via offline Chromium Browser Run (`@page` margin boxes), a hardened Gotenberg v9 Docker sidecar (`createGotenbergPdfBackend`), or zero-browser Typst (`createTypstWasmCompiler` with SHA-256 font pinning for PDF/A and PDF/UA).
 - Keeps every workspace document, bearer credential, and rendered PDF inside your own infrastructure with zero outbound network access during PDF rendering.
 
 ## Quickstart

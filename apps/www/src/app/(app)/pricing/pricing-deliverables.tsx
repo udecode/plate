@@ -118,14 +118,15 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   disclosure: {
     description:
-      '跨标题与标签页的受众文档投影、脱敏 DOCX/HTML/Markdown 导出与交易对手子房间对账。',
+      '跨标题与标签页的受众文档投影、确定性与可插拔 AI 的 PII 及特权条款检测、脱敏 DOCX/HTML/Markdown 导出与交易对手子房间对账。',
     infra: 'Node.js 或 Cloudflare Worker / DO 子房间',
-    title: '受众分级披露与洁净导出',
+    title: '受众分级披露、PII 检测与洁净导出',
   },
   'docs-press': {
     description:
-      '面向智能体的 /llms.txt 与 .md 工作区发布器，支持 Accept 内容协商、CSS @page 打印样式与 Typst/Chromium PDF Worker。',
-    infra: 'Cloudflare Worker + Browser Rendering 或 Typst 旁路服务',
+      '面向智能体的 /llms.txt 与 .md 工作区发布器，支持 Accept 内容协商、CSS @page 打印样式、加固自托管 Gotenberg v9 Docker 方案与适配器，以及 Typst WASM 字体打包 PDF Worker。',
+    infra:
+      'Cloudflare Worker + Browser Rendering、Gotenberg v9 Docker 或 Typst WASM/CLI',
     title: '文档发布器与 PDF 排版 Worker',
   },
   'document-tabs': {
@@ -261,6 +262,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'immutable-audit-chain': '不可篡改 WORM 审计链',
   'ink-loop-review-gate': 'Ink-Loop 手写审阅门禁',
   'live-blocks-security': 'Live Blocks 准入、脱敏投影与回执',
+  'markdown-vault-cloudsafe-and-authority-lock':
+    'Markdown 知识库 CloudSafe 隐私闸门、目录权威锁与嵌入 ACL',
   'mcp-apps-security':
     'MCP Apps 组织不放松 CSP、ui:// 固定、可见性防火墙、外链守卫、Spotlighting 与签名回执',
   'multi-agent-room': '多智能体协作房间隔离',
@@ -283,7 +286,10 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
   'template-firewall-signing': '锁定模板防火墙与顺序签署',
+  'typst-pdf-real-compilation': '真实 Typst PDF/A 编译与 XMP/Info 元数据校验',
   'wire-redaction': '同步帧线上级读取脱敏',
+  'workspace-shape-and-e2ee-key-epoch':
+    '工作区 Shape ACL、智能体分支写入集与本地 E2EE 密钥代际隔离',
 };
 
 const SLICE_TABS: readonly SliceTab[] = [
