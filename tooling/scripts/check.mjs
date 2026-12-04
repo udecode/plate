@@ -10,20 +10,14 @@ import {
   rmSync,
 } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
-import {
-  basename,
-  dirname,
-  extname,
-  join,
-  matchesGlob,
-  relative,
-} from 'node:path';
+import { basename, dirname, join, matchesGlob, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   TEST_TIMEOUT_MS,
   TEST_FAST_IGNORE_PATTERNS,
   TEST_FILE_PATTERNS,
+  TEST_NODE_FILE_PATTERNS,
 } from '../config/test-suites.mjs';
 import {
   entrypointDags,
@@ -319,8 +313,6 @@ const sources = () =>
   }));
 const latin1Text = (source) =>
   (source.text ??= source.bytes.toString('latin1'));
-const mayName = (source, extensions) =>
-  extensions.some((extension) => source.bytes.includes(extension));
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const namePattern = (paths) =>
   new RegExp(
@@ -349,12 +341,11 @@ const toolingReach = (file) => {
     const pattern = namePattern(level);
     const carriers = level.filter((path) => typeCarriers.has(path));
     const carrierPattern = carriers.length > 0 ? namePattern(carriers) : null;
-    const extensions = [...new Set(level.map((path) => extname(path)))].map(
-      (extension) => Buffer.from(extension)
-    );
+    const needles = level.map((path) => Buffer.from(basename(path)));
     const hits = sources().filter(
       (source) =>
-        mayName(source, extensions) && pattern.test(latin1Text(source))
+        needles.some((needle) => source.bytes.includes(needle)) &&
+        pattern.test(latin1Text(source))
     );
     const named = (hit) =>
       mentionsOutsideComments(join(root, hit.file), pattern);
@@ -572,8 +563,14 @@ const fastTestImporters = () => {
   save();
   return testImporters;
 };
+const namingTestsCache = new Map();
 const namingTests = (file) => {
+  if (namingTestsCache.has(file)) return namingTestsCache.get(file);
   const folder = dirname(file);
+  const fileBaseNeedle = Buffer.from(basename(file));
+  const folderBaseNeedle = folder.includes('/')
+    ? Buffer.from(basename(folder))
+    : null;
   const names = (dir) => {
     if (dir === '.') return [file, ...(folder.includes('/') ? [folder] : [])];
     const near = folder === dir || folder.startsWith(`${dir}/`);
@@ -598,9 +595,17 @@ const namingTests = (file) => {
     }
     return patterns.get(dir);
   };
-  return [
+  const found = [
     ...new Set(
       sources().flatMap((script) => {
+        if (
+          !script.bytes.includes(fileBaseNeedle) &&
+          !(
+            folderBaseNeedle !== null && script.bytes.includes(folderBaseNeedle)
+          )
+        ) {
+          return [];
+        }
         const pattern = patternFor(dirname(script.file));
         return pattern.test(latin1Text(script)) &&
           mentionsOutsideComments(join(root, script.file), pattern)
@@ -609,11 +614,15 @@ const namingTests = (file) => {
       })
     ),
   ];
+  namingTestsCache.set(file, found);
+  return found;
 };
 // A test that loads a file through a computed path is missed here, and Local
 // CI's full run catches it on next after landing. Bun ignores the www
 // Playwright specs, so editing one cannot change the tests.
+const reachesTestsCache = new WeakMap();
 const reachesTests = (files) => {
+  if (reachesTestsCache.has(files)) return reachesTestsCache.get(files);
   const product = files.filter(
     (file) =>
       touches(
@@ -635,8 +644,11 @@ const reachesTests = (files) => {
     return CODE.test(file) ? [] : namingTests(file);
   };
   const loading = product.map(placed);
-  if (loading.some((tests) => !tests)) return true;
-  return [
+  if (loading.some((tests) => !tests)) {
+    reachesTestsCache.set(files, true);
+    return true;
+  }
+  const matched = [
     ...new Set([
       ...loading.flat(),
       ...files.flatMap((file) =>
@@ -655,6 +667,8 @@ const reachesTests = (files) => {
       ),
     ]),
   ].filter((test) => existsSync(join(root, test)));
+  reachesTestsCache.set(files, matched);
+  return matched;
 };
 
 let packageTestImports;
@@ -730,7 +744,6 @@ export const steps = [
     land: true,
     quick: true,
     cores: 3,
-    holds: ['packages/cli/tmp-*'],
     run: 'pnpm typecheck && node tooling/scripts/check-source-declaration-leaks.mjs',
     fix: 'Fix TypeScript errors or delete leaked .d.ts files under packages/*/src',
     invariant:
@@ -787,10 +800,13 @@ export const steps = [
   },
   ...TEST_SLOW_SHARDS.map((shard) => ({
     name: shard.name,
-    cores: shard.cores,
+    cores: shard.id === 'tooling-core' ? 8 : shard.cores,
     ...(shard.holds.length > 0 ? { holds: shard.holds } : {}),
     private: true,
-    run: `pnpm test:slow --shard ${shard.id}`,
+    run:
+      shard.id === 'tooling-core'
+        ? `node tooling/scripts/check.mjs --run-test-slow-shard ${shard.id}`
+        : `pnpm test:slow --shard ${shard.id}`,
     key: [],
     affected: (files) => {
       const hit = reachesTests(files);
@@ -811,7 +827,11 @@ export const steps = [
   {
     name: 'www-tokens-browser',
     cores: 2,
-    holds: ['apps/www/.source-dev', 'apps/www/.next'],
+    holds: [
+      'apps/www/.source-dev',
+      'apps/www/.next',
+      'apps/www/.next-plite-browser',
+    ],
     run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
     optIn: '--browser',
     affected: touches(
@@ -829,10 +849,14 @@ export const steps = [
   },
   {
     name: 'www-focus-browser',
-    cores: 2,
-    holds: ['apps/www/.source-dev', 'apps/www/.next'],
+    cores: 4,
+    holds: [
+      'apps/www/.source-dev',
+      'apps/www/.next',
+      'apps/www/.next-plite-browser',
+    ],
     private: true,
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox tests/browser/regressions/ui-action-focus-continuity.spec.ts',
+    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts',
     fix: 'Fix editor/composer/slot focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
     invariant:
       'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -921,7 +945,7 @@ export const steps = [
   },
   {
     name: 'autoformat-rules',
-    cores: 4,
+    cores: 8,
     private: true,
     run: 'pnpm check:autoformat-rules',
     light: 'pnpm check:autoformat-rules --light',
@@ -1923,7 +1947,6 @@ export const steps = [
     name: 'cli-test',
     cores: 3,
     holds: [
-      'packages/cli/tmp-*',
       'packages/plitejs/dist',
       'packages/platejs/dist',
       'packages/cli/dist',
@@ -3297,9 +3320,247 @@ const main = async () => {
   return 0;
 };
 
+const INTRA_FILE_SHARD_MIN_MS = 15_000;
+const INTRA_FILE_SHARD_COUNT = 4;
+const UNSHARDABLE_NODE_TEST_HOOKS =
+  /\b(?:before|after|beforeEach|afterEach|describe|suite)\s*\(/u;
+const TOP_LEVEL_NODE_TEST_CALL = /^test\s*\(/gmu;
+
+const canShardNodeTestFile = (file, recordedMs) => {
+  if ((recordedMs ?? 0) < INTRA_FILE_SHARD_MIN_MS) return false;
+  let content;
+  try {
+    content = readFileSync(join(root, file), 'utf-8');
+  } catch {
+    return false;
+  }
+  if (!/from ['"]node:test['"]/u.test(content)) return false;
+  if (UNSHARDABLE_NODE_TEST_HOOKS.test(content)) return false;
+  const topLevelCalls = content.match(TOP_LEVEL_NODE_TEST_CALL)?.length ?? 0;
+  return topLevelCalls >= INTRA_FILE_SHARD_COUNT * 4;
+};
+
+const nodeTestShardHookUrl = (absFile, shardIndex, shardTotal) => {
+  const targetUrl = pathToFileURL(absFile).href;
+  const code = `
+import { registerHooks } from 'node:module';
+const target = ${JSON.stringify(targetUrl)};
+const VIRTUAL = 'plate-test-shard:node-test';
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'node:test' && context.parentURL === target) {
+      return { format: 'module', shortCircuit: true, url: VIRTUAL };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === VIRTUAL) {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: \`
+          import rawTest, * as ns from 'node:test';
+          let index = 0;
+          const wrapped = (...args) => {
+            if ((index++ % ${shardTotal}) === ${shardIndex}) {
+              return rawTest(...args);
+            }
+          };
+          Object.assign(wrapped, rawTest);
+          export default wrapped;
+          export const { after, afterEach, before, beforeEach, describe, it, mock, suite } = ns;
+          export const test = wrapped;
+        \`,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+`;
+  return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+};
+
+const runTestSlowShard = async (shardId, explicitFiles) => {
+  const testTimesPath = join(root, 'tooling', 'scripts', 'test-times.mjs');
+  if (!existsSync(testTimesPath)) {
+    const fallback = spawnSync(
+      'pnpm',
+      ['test:slow', '--shard', shardId, ...explicitFiles],
+      { cwd: root, stdio: 'inherit' }
+    );
+    return fallback.status ?? 1;
+  }
+  const { recordedTestTimes, recordTestTimes, slowTestFiles } = await import(
+    pathToFileURL(testTimesPath).href
+  );
+  const slowFiles = slowTestFiles(root);
+  const recordedTimes = recordedTestTimes(root);
+  const candidates =
+    explicitFiles.length > 0
+      ? explicitFiles
+      : trackedFiles(root, { untracked: true });
+  const selected = [...new Set(candidates)]
+    .filter(
+      (file) =>
+        inTestSuite(file) &&
+        slowFiles.has(file) &&
+        testSlowShardOf(file)?.id === shardId &&
+        existsSync(join(root, file))
+    )
+    .sort(
+      (left, right) =>
+        (recordedTimes[right] ?? 0) - (recordedTimes[left] ?? 0) ||
+        left.localeCompare(right)
+    );
+
+  if (selected.length === 0) {
+    console.info(`No slow tests matched for shard ${shardId}.`);
+    return 0;
+  }
+
+  const nodeFiles = selected.filter((file) =>
+    TEST_NODE_FILE_PATTERNS.some((pattern) => matchesGlob(file, pattern))
+  );
+  const bunFiles = selected.filter((file) => !nodeFiles.includes(file));
+  let exitCode = 0;
+
+  if (bunFiles.length > 0) {
+    const bunRun = spawnSync(
+      'pnpm',
+      ['test:slow', '--shard', shardId, ...bunFiles],
+      { cwd: root, stdio: 'inherit' }
+    );
+    if (bunRun.status !== 0) exitCode = bunRun.status ?? 1;
+  }
+
+  if (nodeFiles.length === 0) return exitCode;
+
+  const workDir = mkdtempSync(join(tmpdir(), 'plate-slow-node-'));
+  const nodeEnv = { ...process.env };
+  delete nodeEnv.NODE_TEST_CONTEXT;
+  const gitConfigCount = Number(nodeEnv.GIT_CONFIG_COUNT ?? 0);
+  nodeEnv[`GIT_CONFIG_KEY_${gitConfigCount}`] = 'commit.gpgsign';
+  nodeEnv[`GIT_CONFIG_VALUE_${gitConfigCount}`] = 'false';
+  nodeEnv.GIT_CONFIG_COUNT = String(gitConfigCount + 1);
+
+  const jobs = [];
+  const timeReports = [];
+  let jobId = 0;
+  for (const file of nodeFiles) {
+    const absFile = join(root, file);
+    const fileMs = recordedTimes[file] ?? 0;
+    if (canShardNodeTestFile(file, fileMs)) {
+      const shardMs = fileMs / INTRA_FILE_SHARD_COUNT;
+      for (let shard = 0; shard < INTRA_FILE_SHARD_COUNT; shard += 1) {
+        const reportPath = join(workDir, `junit-${jobId}.xml`);
+        jobId += 1;
+        timeReports.push({ cwd: root, path: reportPath });
+        jobs.push({
+          args: [
+            '--import',
+            nodeTestShardHookUrl(absFile, shard, INTRA_FILE_SHARD_COUNT),
+            '--test',
+            '--test-reporter=spec',
+            '--test-reporter-destination=stdout',
+            '--test-reporter=junit',
+            `--test-reporter-destination=${reportPath}`,
+            absFile,
+          ],
+          estimatedMs: shardMs,
+          title: `${file} [${shard + 1}/${INTRA_FILE_SHARD_COUNT}]`,
+        });
+      }
+    } else {
+      const reportPath = join(workDir, `junit-${jobId}.xml`);
+      jobId += 1;
+      timeReports.push({ cwd: root, path: reportPath });
+      jobs.push({
+        args: [
+          '--test',
+          '--test-reporter=spec',
+          '--test-reporter-destination=stdout',
+          '--test-reporter=junit',
+          `--test-reporter-destination=${reportPath}`,
+          absFile,
+        ],
+        estimatedMs: fileMs,
+        title: file,
+      });
+    }
+  }
+
+  jobs.sort((left, right) => right.estimatedMs - left.estimatedMs);
+
+  const concurrency = Math.max(
+    1,
+    Math.min(
+      jobs.length,
+      Number(process.env.CHECK_CORES) || Math.min(workerBudget(), 8)
+    )
+  );
+  const queue = [...jobs];
+  const running = new Set();
+  const stopChildren = (signal) => {
+    for (const child of running) child.kill(signal);
+  };
+  const onSigint = () => stopChildren('SIGINT');
+  const onSigterm = () => stopChildren('SIGTERM');
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
+
+  try {
+    let nextLog = 0;
+    const runNext = async () => {
+      while (queue.length > 0) {
+        const job = queue.shift();
+        const logPath = join(workDir, `job-${nextLog}.log`);
+        nextLog += 1;
+        const code = await new Promise((resolveJob) => {
+          const outFd = openSync(logPath, 'w');
+          const child = spawn(process.execPath, job.args, {
+            cwd: root,
+            env: nodeEnv,
+            stdio: ['ignore', outFd, outFd],
+          });
+          closeSync(outFd);
+          running.add(child);
+          let settled = false;
+          const finish = (status) => {
+            if (settled) return;
+            settled = true;
+            running.delete(child);
+            process.stdout.write(`\n[test] node ${job.title}\n`);
+            process.stdout.write(readFileSync(logPath));
+            rmSync(logPath, { force: true });
+            resolveJob(status);
+          };
+          child.once('error', (error) => {
+            appendFileSync(logPath, `${error.message}\n`);
+            finish(1);
+          });
+          child.once('close', (status) => finish(status ?? 1));
+        });
+        if (code !== 0) exitCode = code;
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, runNext));
+    if (exitCode === 0) recordTestTimes(root, timeReports);
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+    rmSync(workDir, { force: true, recursive: true });
+  }
+
+  return exitCode;
+};
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   // exitCode instead of exit, so the step logs written to a pipe drain first.
-  void main().then((code) => {
+  const entry =
+    process.argv[2] === '--run-test-slow-shard' && process.argv[3]
+      ? runTestSlowShard(process.argv[3], process.argv.slice(4))
+      : main();
+  void entry.then((code) => {
     process.exitCode = code;
   });
 }

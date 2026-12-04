@@ -1,10 +1,22 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { realpathSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -13,9 +25,42 @@ const READY_POLL_INTERVAL_MS = 250;
 const SERVER_STOP_GRACE_MS = 5000;
 const MAX_BUFFERED_LINES = 200;
 const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
+const SHARED_DIST_DIR_NAME = '.next-plite-browser';
+const GOTO_ROUTE_PATTERN =
+  /page\.goto\(\s*['"`](\/[a-zA-Z0-9/_-]+)(?:[?#][^'"`]*)?['"`]/gu;
+const WARMUP_FAMILIES = [
+  {
+    canonical: '/blocks/editor-basic',
+    pattern: /['"`]\/blocks\/[a-zA-Z0-9/_-]+/u,
+  },
+  {
+    canonical: '/docs/examples/version-history',
+    pattern: /['"`]\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
+  },
+  {
+    canonical: '/cn/docs/block-menu',
+    pattern: /['"`]\/cn\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
+  },
+  {
+    canonical: '/examples/plite/linting',
+    pattern: /['"`]\/examples\/plite\/[a-zA-Z0-9/_-]+/u,
+  },
+  {
+    canonical: '/view/editor-ai',
+    pattern: /['"`]\/view\/[a-zA-Z0-9/_-]+/u,
+  },
+  {
+    canonical: '/create',
+    pattern: /['"`]\/create(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
+  },
+];
 
 const appRoot = path.resolve(import.meta.dirname, '..');
 const expectedRoot = realpathSync(appRoot);
+const SHARED_DIST_LOCK_PATH = path.join(
+  tmpdir(),
+  `plate-www-browser-${createHash('sha256').update(expectedRoot).digest('hex').slice(0, 12)}.lock`
+);
 const [projectArg, ...rawArgs] = process.argv.slice(2);
 const projects = (projectArg ?? '')
   .split(',')
@@ -189,7 +234,110 @@ const stopServer = async (child) => {
   clearTimeout(timer);
 };
 
-const startManagedServer = async (ephemeralDistDirName) => {
+const isProcessAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+};
+
+const acquireSharedDistLock = (lockPath) => {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      writeFileSync(fd, `${process.pid}\n`, 'utf-8');
+      closeSync(fd);
+      return true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return false;
+      try {
+        const ownerPid = Number(readFileSync(lockPath, 'utf-8').trim());
+        if (isProcessAlive(ownerPid)) return false;
+        unlinkSync(lockPath);
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+};
+
+const resolvePrewarmRoutes = (args) => {
+  const routes = new Set();
+
+  for (const arg of args) {
+    if (arg.startsWith('-')) continue;
+    const candidate = arg.replace(/(?::\d+)+$/u, '');
+    if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(candidate)) continue;
+
+    const filePath = [
+      path.resolve(appRoot, candidate),
+      path.resolve(appRoot, 'tests/browser', candidate),
+    ].find((resolved) => existsSync(resolved) && statSync(resolved).isFile());
+
+    if (!filePath) continue;
+
+    const source = readFileSync(filePath, 'utf-8');
+    let foundDirect = false;
+    for (const match of source.matchAll(GOTO_ROUTE_PATTERN)) {
+      routes.add(match[1]);
+      foundDirect = true;
+    }
+    for (const family of WARMUP_FAMILIES) {
+      if (family.pattern.test(source)) {
+        routes.add(family.canonical);
+      }
+    }
+    if (!foundDirect && routes.size === 0) {
+      routes.add('/blocks/editor-basic');
+    }
+  }
+
+  return [...routes];
+};
+
+const prewarmRoutes = async (baseURL, routes, timeoutMs, signal) => {
+  if (routes.length === 0) return;
+
+  // Group routes by top-level family so distinct Next.js route handlers compile
+  // concurrently, while sibling dynamic routes (e.g. /docs/*) follow once their
+  // handler is warm instead of racing duplicate Turbopack compilations.
+  const firstByFamily = new Map();
+  const followups = [];
+  for (const route of routes) {
+    const family = route.startsWith('/docs')
+      ? '/docs'
+      : route.startsWith('/cn/docs')
+        ? '/cn/docs'
+        : route.startsWith('/examples/plite')
+          ? '/examples/plite'
+          : route.startsWith('/blocks')
+            ? '/blocks'
+            : route;
+    if (!firstByFamily.has(family)) firstByFamily.set(family, route);
+    else followups.push(route);
+  }
+
+  const warmBatch = async (batch) => {
+    await Promise.all(
+      batch.map((route) =>
+        requestReady(new URL(route, baseURL), timeoutMs, signal).catch(
+          () => null
+        )
+      )
+    );
+  };
+
+  await warmBatch([...firstByFamily.values()]);
+  if (!signal.aborted && followups.length > 0) {
+    await warmBatch(followups);
+  }
+};
+
+const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
   const skipRegistryBuild = process.env.PLATE_WWW_SKIP_REGISTRY_BUILD === '1';
 
   if (!skipRegistryBuild) {
@@ -224,9 +372,7 @@ const startManagedServer = async (ephemeralDistDirName) => {
     PLATE_WWW_DYNAMIC_DOCS: '1',
     PLATE_WWW_PLITE: '1',
     PLATE_WWW_SYNC_DEMO: '1',
-    ...(ephemeralDistDirName
-      ? { PLATE_WWW_DIST_DIR: ephemeralDistDirName }
-      : {}),
+    ...(distDirName ? { PLATE_WWW_DIST_DIR: distDirName } : {}),
   };
 
   if (!process.env.PLAYWRIGHT_PORT) {
@@ -390,6 +536,13 @@ const startManagedServer = async (ephemeralDistDirName) => {
           );
         }
 
+        await prewarmRoutes(
+          baseURL,
+          prewarmTargetRoutes,
+          Math.max(1000, deadline - Date.now()),
+          serverSignal
+        );
+
         return baseURL;
       }
     } catch (error) {
@@ -417,6 +570,18 @@ const startManagedServer = async (ephemeralDistDirName) => {
   );
 };
 
+const hasExplicitWorkers = passthroughArgs.some(
+  (arg) =>
+    arg === '--workers' ||
+    arg.startsWith('--workers=') ||
+    arg === '-j' ||
+    arg.startsWith('-j')
+);
+const defaultWorkerArgs =
+  !hasExplicitWorkers && projects.length > 1
+    ? [`--workers=${projects.length}`]
+    : [];
+
 const runPlaywright = (env) =>
   runChild(
     process.execPath,
@@ -426,6 +591,7 @@ const runPlaywright = (env) =>
       '--config',
       'playwright.config.ts',
       ...projects.map((project) => `--project=${project}`),
+      ...defaultWorkerArgs,
       ...passthroughArgs,
     ],
     env
@@ -446,18 +612,28 @@ if (!needsManagedServer) {
   }
 }
 
-const ephemeralDistDirName = !process.env.PLATE_WWW_DIST_DIR
-  ? `.next-plite-${process.pid}-${Date.now()}`
-  : null;
-const ephemeralDistDir = ephemeralDistDirName
-  ? path.join(appRoot, ephemeralDistDirName)
-  : null;
+const holdsSharedDistLock =
+  !process.env.PLATE_WWW_DIST_DIR &&
+  acquireSharedDistLock(SHARED_DIST_LOCK_PATH);
+const managedDistDirName = process.env.PLATE_WWW_DIST_DIR
+  ? null
+  : holdsSharedDistLock
+    ? SHARED_DIST_DIR_NAME
+    : `.next-plite-${process.pid}-${Date.now()}`;
+const ephemeralDistDir =
+  managedDistDirName && !holdsSharedDistLock
+    ? path.join(appRoot, managedDistDirName)
+    : null;
+const prewarmTargetRoutes = resolvePrewarmRoutes(passthroughArgs);
 
 let exitCode = 1;
 let exitSignal = null;
 
 try {
-  const baseURL = await startManagedServer(ephemeralDistDirName);
+  const baseURL = await startManagedServer(
+    managedDistDirName,
+    prewarmTargetRoutes
+  );
 
   if (terminatingSignal || !baseURL) {
     exitSignal = terminatingSignal;
@@ -479,6 +655,9 @@ try {
   await stopServer(serverChild);
   serverChild = null;
 
+  if (holdsSharedDistLock) {
+    rmSync(SHARED_DIST_LOCK_PATH, { force: true });
+  }
   if (ephemeralDistDir) {
     rmSync(ephemeralDistDir, { force: true, recursive: true });
   }
