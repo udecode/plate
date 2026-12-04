@@ -214,7 +214,7 @@ const result = authored.update.decide({
 
 除了顶层 block 内部的拆分或合并，revision 都不包含 change 所在的位置，因此在它之前的编辑不会改变 revision。它的 `ranges` 可能在 revision 不变时移动，因此每次文档变更后请重新读取。合并、拆分、包裹或解除包裹的 revision 不包含其内部的文本和 leaf，因此在其中输入不会改变它；它随元素自身字段以及其内部元素的顺序和形状而变化。在顶层 block（例如 quote）内部，拆分或合并的 revision 还包含它在该 block 中的索引，因为决定会把它所在的行合并到前一个 block 中。索引只计算 block 的数量，不记录该行之前是哪一个 block。当它之前的 block 改变顺序，或其中一个被替换或改变类型后，之前读取的决定仍然有效，并会把该行合并进现在位于它之前的 block。落入顶层拆分或合并两半之间的 block 也不会改变 revision，之前读取的决定会把该行合并进这个 block。
 
-决定会按读取时的状态指名 change；读取后 revision 已变化的 change 返回 `stale`。决定绝不会等待另一位作者的待处理 change，那个 change 会在决定留下的内容上保持待处理。接受一个 change 仍可能需要同时接受同一作者的其他 change，例如该作者拆分了一个链接、又修改了其中一半的链接，拒绝一个 change 可能需要同时拒绝依赖它的 change。此时结果为 `blocked`，`with` 列出所需的 change，且不会应用任何内容。编辑器绝不会决定你未指名的 change，只有一个例外：在没有共享同步房间的编辑器中，Editing 写入替换一个完整包含另一位作者待处理删除的选区时，会在同一个撤销步骤中接受该删除。接受某人紧接在另一位作者待处理的 join 之后输入的行时，会直接应用，不等待那个 join。该行留在它存储的位置，之后接受 join 会把它放到合并后的行之后，与一次决定两者的结果相同。在不同作者之间，决定的顺序仍可能改变这样一行的最终位置。拒绝产生某行的 split 时，顺序也可能改变某人在 Editing 中移动过的那一行的位置。一次调用中的多个决定会一起决定：
+决定会按读取时的状态指名 change；读取后 revision 已变化的 change 返回 `stale`。决定绝不会等待另一位作者的待处理 change，那个 change 会在决定留下的内容上保持待处理。接受一个 change 仍可能需要同时接受同一作者的其他 change，例如该作者拆分了一个链接、又修改了其中一半的链接，拒绝一个 change 可能需要同时拒绝依赖它的 change。此时结果为 `blocked`，`with` 列出所需的 change，且不会应用任何内容。默认情况下，编辑器绝不会决定你未指名的 change，只有一个例外：在没有共享同步房间的编辑器中，Editing 写入替换一个完整包含另一位作者待处理删除的选区时，会在同一个撤销步骤中接受该删除。接受某人紧接在另一位作者待处理的 join 之后输入的行时，会直接应用，不等待那个 join。该行留在它存储的位置，之后接受 join 会把它放到合并后的行之后，与一次决定两者的结果相同。在不同作者之间，决定的顺序仍可能改变这样一行的最终位置。拒绝产生某行的 split 时，顺序也可能改变某人在 Editing 中移动过的那一行的位置。一次调用中的多个决定会一起决定：
 
 ```tsx
 if (result.status === "blocked") {
@@ -226,6 +226,18 @@ if (result.status === "blocked") {
   ]);
 }
 ```
+
+在 `at`、`changes` 或 `groups` 决定上传递 `cascade: true`，可在同一次更新和撤销步骤中原子包含必需的同作者依赖：
+
+```tsx
+const decided = authored.update.decide({
+  action: "accept",
+  groups: [card],
+  cascade: true,
+});
+```
+
+仅当该调用中每个参与决定都设置了 `cascade: true`，且所有匹配到的 change 属于同一作者并执行同一动作时，级联才会生效。跨作者依赖或需要相反裁决的依赖会按 `blocked` 失败关闭且不修改文档，`result.with` 会列出当前发现的阻塞项。`authored.update.withdraw` 不支持级联。
 
 审阅者打开一条 change 时，再读取其语义详情：
 
@@ -409,7 +421,7 @@ DOCX review 文件显示 Word revision，同时在 custom XML part 中保存每�
 | `authored.read.outcome(id, incarnation?)`  | 读取 change（或特定化身）是待处理、已接受、已拒绝还是 `'contested'`；没有裁决地离开审阅时返回 `null`。 |
 | `authored.read.gridLocked(node)`           | 读取表格是否作为建议删除等待，或持有待处理的行、列或格式建议。         |
 | `authored.read.reviewOf(node)`             | 读取存储 node 的待处理 mark，以及这些 mark 所格式化属性的已接受值。    |
-| `authored.update.decide(decision)`         | 接受或拒绝 change、卡片或 `{ action, all: true, authorId? }`；决定数组会一起决定。 |
+| `authored.update.decide(decision)`         | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`；在 `at`、`changes` 或 `groups` 上传递 `cascade: true` 可原子包含必需的同作者依赖。 |
 | `authored.update.withdraw(changes)`        | 移除写入视图作者自己的待处理 change，不记录决定。                      |
 | `authored.api.proposeComparison(input)`    | 将通过校验的比较结果或选中的 group 发布为一个原生 proposal；可附带可选 `data`。 |
 | `authored.api.setView(view)`               | 修改该精确 view 的 policy。                                            |

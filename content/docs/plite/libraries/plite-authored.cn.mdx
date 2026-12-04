@@ -142,9 +142,12 @@ if (card) {
   const result = editor.update.authored.decide({
     action: 'accept',
     groups: [card],
+    cascade: true,
   });
 }
 ```
+
+在 `at`、`changes` 或 `groups` 上传递 `cascade: true`，可在同一次更新和撤销步骤中原子决定必需的同作者依赖。仅当该调用中每个参与决定都设置了 `cascade: true`，且所有匹配到的 change 属于同一作者并执行同一动作时，级联才会生效；跨作者依赖或需要相反裁决的依赖会按 `blocked` 失败关闭且不修改文档。`update.authored.withdraw` 不支持级联。
 
 `groups(query?)` 按文档顺序返回卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。省略 `at` 时读取整个文档中的所有待处理卡片，也可以传入 `{ at?, authorId? }` 按位置或作者过滤。卡片 ID 是其中最早的 change。`groupOf(changeId)` 返回包含某个 change 的卡片，`changes({ group: card.id })` 分页读取其 change。`groupDetails(changeId, { limit })` 按审阅卡片的显示方式读取卡片的前 `limit` 个 change 及其 part。一个 change 末尾的删除和下一个 change 开头与之相邻的插入，在两个节点互不相同、互不包含时读作一个 `replace`；`before` 相同且 `after` 也相同的多条属性变更读作一个 part。卡片的 ID 或 revision 变化后，卡片决定会返回 `stale`。`view.api.authored.subscribeChanges(listener)` 为每个改变审阅的 commit 传入 `{ blocks, changed, groups, removed }`；对 `delta.removed` 中的每个 ID 调用 `read.authored.outcome(id)` 可以区分已接受、已拒绝或撤回的变更。`blocks` 指名读取结果可能不同的 view 顶层 block：change 进入或离开的每个 block，以及其中有 change 的卡片 ID 发生变化的每个 block。仅卡片摘要变化不会指名任何 block，因此按 block 保存的 `changeCount` 或 `revision` 副本可能落后，直到再次读取。
 
@@ -178,7 +181,7 @@ if (card) {
 | `read.authored.outcome(id, incarnation?)` | 读取 change id 的审阅结果：`'pending'`、`'accepted'`、`'rejected'`、`'contested'` 或 `null`。 |
 | `read.authored.gridLocked(node)` | 返回 grid 元素是否带有会锁定尺寸调整的待处理结构或格式建议。 |
 | `read.authored.reviewOf(node)` | 读取存储 node 的待处理 mark。 |
-| `update.authored.decide(decision)` | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`。 |
+| `update.authored.decide(decision)` | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`；在 `at`、`changes` 或 `groups` 上传递 `cascade: true` 可原子包含必需的同作者依赖。 |
 | `update.authored.withdraw(changes)` | 撤回写入视图作者自己的待定 change，不记录任何决定。 |
 | `api.authored.proposeComparison(input)` | 将 `plitejs/diff` 比较结果（或所选 `groupIds`）导入为一个原生待处理 proposal。 |
 | `api.authored.setView(policy)` | 设置一个 view 的 authored policy。 |

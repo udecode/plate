@@ -1,0 +1,362 @@
+---
+title: Timeline
+description: Drive deterministic 60-fps keyframe timelines and layout-stable node and toolbar anchor measurements in Plate.
+docs:
+  - route: /docs/decorations
+    title: Decorations and annotations
+  - route: /docs/api/react-hooks
+    title: React Hooks
+---
+
+Use `platejs/timeline` to run scrubbable keyframe animations against a live Plate editor without writing per-frame commits to document history. Use the anchor geometry helpers in `platejs/react` to position overlays, callouts, and guided tours on live editor nodes and toolbar buttons across scroll, zoom, and CSS transforms.
+
+## Choose the right API
+
+| Need | API | Entrypoint |
+| --- | --- | --- |
+| Headless scrubbable clock and keyframe tracks | `createTimeline` | `platejs/timeline` |
+| Pure frame conversion and easing math | `frameToTimeMs`, `timeMsToFrame`, `evaluateEasing`, `evaluateTimelineTrack` | `platejs/timeline` |
+| Declarative keyframes stored in editor records | `defineTimelineKeyframeRecordSet`, `bindTimelineRecordTrack` | `platejs/timeline` |
+| Own a timeline in React with StrictMode cleanup | `useTimeline` | `platejs/react` |
+| Run 60-fps DOM updates with zero React re-renders | `useTimelineFrame`, `useAnchorGeometryFrame` | `platejs/react` |
+| Render discrete playback UI or track values in React | `useTimelineSelector`, `useTimelineTrack`, `useAnchorGeometry` | `platejs/react` |
+| Imperative or one-shot element geometry measurement | `createAnchorGeometryOwner`, `measureElementAnchorGeometry` | `platejs/react` |
+
+## Create a timeline clock
+
+Create a clock with `createTimeline` and declare typed tracks with `initialValue`, `keyframes`, and optional `defaultEasing` or custom `interpolate`. Pass `editor` to destroy the clock automatically when the editor is released or destroyed.
+
+```ts title="timeline.ts" showLineNumbers
+import {
+  createTimeline,
+  evaluateEasing,
+  evaluateTimelineTrack,
+  frameToTimeMs,
+  timeMsToFrame,
+} from 'platejs/timeline';
+
+const timeline = createTimeline({
+  durationMs: 4000,
+  fps: 60,
+  loop: false,
+  tracks: {
+    opacity: {
+      defaultEasing: 'ease-out',
+      initialValue: 0,
+      keyframes: [
+        { atMs: 0, value: 0 },
+        { atMs: 600, value: 1 },
+        { atMs: 3600, easing: 'ease-in', value: 1 },
+        { atMs: 4000, value: 0 },
+      ],
+    },
+    scale: {
+      initialValue: 0.92,
+      keyframes: [
+        { atMs: 0, easing: [0.34, 1.56, 0.64, 1], value: 0.92 },
+        { atMs: 500, value: 1 },
+      ],
+    },
+  },
+});
+
+const frame30Ms = frameToTimeMs(30, 60);
+const frameIndex = timeMsToFrame(frame30Ms, 60);
+const eased = evaluateEasing([0.34, 1.56, 0.64, 1], 0.5);
+const standalone = evaluateTimelineTrack(
+  {
+    initialValue: 0,
+    keyframes: [
+      { atMs: 0, value: 0 },
+      { atMs: 1000, value: 100 },
+    ],
+  },
+  250
+);
+
+timeline.seekFrame(frameIndex);
+const currentOpacity = timeline.evaluate('opacity');
+```
+
+### Runtime contracts for timelines
+
+- **Defaults:** `fps` defaults to `60`, `playbackRate` defaults to `1`, `maxStepMs` defaults to `100`, `loop` defaults to `false`, and `initialTimeMs` defaults to `0`.
+- **Seek versus loop bounds:** `seek(timeMs)` and `seekFrame(frame)` clamp to the closed range `[0, durationMs]` and `[0, totalFrames]`. When `loop` is `true`, playback, `step`, and `stepFrames` wrap on the half-open range `[0, durationMs)` and `[0, totalFrames)`.
+- **Frame math:** `frameToTimeMs(frame, fps)` computes `(frame * 1000) / fps`. `timeMsToFrame(timeMs, fps)` applies a `1e-9` epsilon so exact frame timestamps round-trip without drift across `23.976`, `24`, `29.97`, `30`, `60`, and `120` fps.
+- **Easing curves:** `TimelineEasing` accepts `'linear'`, `'ease-in'`, `'ease-out'`, `'ease-in-out'`, `'hold'`, a cubic-bezier tuple `[x1, y1, x2, y2]` with `0 <= x1, x2 <= 1` and unclamped `y1` and `y2` for spring overshoot, or a custom `(progress: number) => number` function.
+- **Deterministic tie-breaking:** Keyframes sort by `(atMs, id ?? '', originalIndex)` and evaluate in `O(log K)` time. Same-timestamp ties resolve right-continuously to the last keyframe at `atMs`.
+- **Re-entrant updates and external clocks:** Seeks or track updates triggered inside a listener queue in FIFO order up to 32 nested cycles before throwing. Call `syncExternalTime(timeMs, toleranceMs)` (default tolerance `120` ms) to align playback with audio or video clocks without unnecessary seeks. Inject a custom `clock` driver (`{ now, scheduleFrame }`) for deterministic tests or headless frame capture.
+
+## Bind tracks to editor records
+
+Store declarative keyframes in a typed editor record set with `defineTimelineKeyframeRecordSet` and project them into a timeline track with `bindTimelineRecordTrack`.
+
+```ts title="timeline-records.ts" showLineNumbers
+import { BaseParagraphPlugin, createEditor, definePlugin } from 'platejs';
+import {
+  bindTimelineRecordTrack,
+  createTimeline,
+  defineTimelineKeyframeRecordSet,
+} from 'platejs/timeline';
+
+const keyframeRecords = defineTimelineKeyframeRecordSet('tourKeyframes', {
+  scope: 'session',
+});
+
+const TourTimelinePlugin = definePlugin('tourTimeline', {
+  schema: {
+    records: {
+      [keyframeRecords.name]: keyframeRecords,
+    },
+  },
+});
+
+const editor = createEditor({
+  plugins: [BaseParagraphPlugin, TourTimelinePlugin],
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello Plate' }] }],
+});
+
+const timeline = createTimeline({
+  durationMs: 3000,
+  editor,
+  tracks: {
+    spotlight: { initialValue: 0 },
+  },
+});
+
+const unbind = bindTimelineRecordTrack(timeline, editor, keyframeRecords, {
+  trackId: 'spotlight',
+});
+
+editor.update((tx) => {
+  tx.records.put(keyframeRecords, 'kf-start', {
+    atMs: 0,
+    easing: 'ease-out',
+    trackId: 'spotlight',
+    value: 0,
+  });
+  tx.records.put(keyframeRecords, 'kf-end', {
+    atMs: 1200,
+    trackId: 'spotlight',
+    value: 1,
+  });
+});
+
+timeline.seek(600);
+unbind();
+```
+
+`defineTimelineKeyframeRecordSet(name, options?)` defaults to `scope: 'session'` so playback metadata stays out of saved documents. Pass `scope: 'document'` when keyframes must persist or sync across peers. Record fields validate `atMs`, `trackId`, `value`, and optional serializable `easing` (`TimelineStoredEasing`, which excludes function easings).
+
+`bindTimelineRecordTrack` reads and subscribes strictly through the supplied editor view, so lens projections and frozen document views stay isolated. Playback and seeks never call `editor.update` or pollute undo history. Calling `setTrackKeyframes` on a bound track throws an error until you call the returned `unbind` callback. Both `timeline.destroy()` and editor disposal tear down active bindings automatically.
+
+## Drive 60-fps overlays in React
+
+Use `useTimeline` to own a clock safely across React StrictMode remounts. Use `useTimelineFrame` for direct DOM updates at 60 fps, and reserve `useTimelineSelector` and `useTimelineTrack` for discrete React UI such as play buttons, labels, or stage indicators.
+
+```tsx title="timeline-player.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import { createTimeline } from 'platejs/timeline';
+import {
+  useTimeline,
+  useTimelineFrame,
+  useTimelineSelector,
+  useTimelineTrack,
+} from 'platejs/react';
+
+export function TimelineOverlay() {
+  const barRef = React.useRef<HTMLDivElement>(null);
+
+  const timeline = useTimeline(
+    () =>
+      createTimeline({
+        durationMs: 3000,
+        tracks: {
+          stage: {
+            defaultEasing: 'hold',
+            initialValue: 'intro',
+            keyframes: [
+              { atMs: 0, value: 'intro' },
+              { atMs: 1500, value: 'focus' },
+            ],
+          },
+        },
+      }),
+    []
+  );
+
+  useTimelineFrame(timeline, (snapshot) => {
+    if (barRef.current) {
+      barRef.current.style.transform = `scaleX(${snapshot.progress})`;
+    }
+  });
+
+  const playing = useTimelineSelector(timeline, (snapshot) => snapshot.playing);
+  const stage = useTimelineTrack(timeline, 'stage');
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => (playing ? timeline.pause() : timeline.play())}
+      >
+        {playing ? 'Pause' : 'Play'} ({stage})
+      </button>
+      <div
+        ref={barRef}
+        style={{ height: 4, transformOrigin: 'left center' }}
+      />
+    </div>
+  );
+}
+```
+
+`useTimeline` destroys the previous clock when `deps` change or after a real unmount without tearing it down on a StrictMode replay. `useTimelineFrame` invokes `onFrame` immediately on mount and on every frame or seek without scheduling React renders. `useTimelineSelector` and `useTimelineTrack` cache the previous value under `isEqual` (`Object.is` by default) and re-render only when the selected output changes.
+
+## Measure layout-stable node and toolbar anchors
+
+Track live editor nodes, path anchors, DOM elements, or registered toolbar buttons with `useAnchorGeometry` (reactive) or `useAnchorGeometryFrame` (imperative, zero re-renders). Register toolbar buttons or chrome slots with `useRegisterAnchor` (or `registerNamedAnchor`).
+
+```tsx title="anchored-callout.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import {
+  resolveAnchorPoint,
+  useAnchorGeometry,
+  useAnchorGeometryFrame,
+  useRegisterAnchor,
+} from 'platejs/react';
+
+export function AnchoredToolbarCallout({
+  containerRef,
+  targetBlockId,
+}: {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  targetBlockId: string;
+}) {
+  const pinRef = React.useRef<HTMLDivElement>(null);
+  const registerBoldButton = useRegisterAnchor('toolbar-bold');
+
+  const buttonGeometry = useAnchorGeometry(
+    { id: 'toolbar-bold', kind: 'named' },
+    { containerRef }
+  );
+
+  const measureBlockNow = useAnchorGeometryFrame(
+    { id: targetBlockId, kind: 'node-id' },
+    (geometry) => {
+      const pin = pinRef.current;
+
+      if (!pin || !geometry?.relativeRect || !geometry.visible) {
+        if (pin) pin.style.opacity = '0';
+        return;
+      }
+
+      const point = resolveAnchorPoint(geometry.relativeRect, 1, 0.5);
+
+      pin.style.opacity = '1';
+      pin.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`;
+    },
+    { containerRef }
+  );
+
+  return (
+    <>
+      <button ref={registerBoldButton} type="button" onClick={measureBlockNow}>
+        Bold
+      </button>
+      <div
+        ref={pinRef}
+        data-button-visible={buttonGeometry?.visible ? 'true' : 'false'}
+      />
+    </>
+  );
+}
+```
+
+### Anchor target kinds
+
+`NodeAnchorTarget` accepts six target forms:
+
+| Kind | Shape | Notes |
+| --- | --- | --- |
+| `node-key` | `{ kind: 'node-key', key, root? }` | Tracks an editor node by internal key within the active view and optional named root. |
+| `node-id` | `{ kind: 'node-id', id, root? }` | Resolves an element by its `id` property through the active view. |
+| `node-path` | `{ kind: 'node-path', path, root? }` | Tracks a node at a specific path in the active view. |
+| `anchor` | `{ kind: 'anchor', anchor }` | Resolves a live `ReadonlyAnchor<Path>` tracked across edits. |
+| `element` | `{ kind: 'element', element }` | Tracks a direct `HTMLElement` reference. |
+| `named` | `{ kind: 'named', id }` | Tracks a chrome or toolbar element registered via `useRegisterAnchor` or `registerNamedAnchor`. |
+
+Inline target and option objects passed to `useAnchorGeometry` or `useAnchorGeometryFrame` reconcile in place without recreating observers or flashing `null`.
+
+### Coordinate spaces and `AnchorGeometry`
+
+Every measurement returns an `AnchorGeometry` object containing two complementary container-relative boxes alongside live viewport and clip bounds:
+
+- **`layoutRect`**: CSSOM integer-rounded box measured in the container's padding-box space. It stays unaffected by CSS `transform` animations on the target or intermediate wrappers, and returns `null` for `position: fixed` elements.
+- **`relativeRect`**: Fractional box normalized by the container's axis-aligned CSS scale (`containerScaleX`, `containerScaleY`), accurate across scroll, zoom, and fractional widths. It returns `null` when the container is rotated, skewed, or scaled to zero.
+- **`viewportRect`, `clipRect`, `visibleRect`, and `visible`**: Live client rect, intersecting scroll clip box, visible intersection, and boolean visibility flag.
+- **`scrollLeft` and `scrollTop`**: Cumulative scroll offset between the target and the reference container.
+
+For imperative controllers outside React hooks, call `createAnchorGeometryOwner(editor, initialTarget, options?)` to subscribe to scroll, resize, `visualViewport` zoom, webfont loading, media loads, DOM mutations, editor commits, and named anchor updates. Call `measureElementAnchorGeometry(element, { container?, clipRect? })` for a synchronous one-shot measurement of any `HTMLElement`.
+
+```ts title="imperative-anchor.ts" showLineNumbers
+import {
+  createAnchorGeometryOwner,
+  measureElementAnchorGeometry,
+  resolveAnchorElement,
+} from 'platejs/react';
+
+const owner = createAnchorGeometryOwner(
+  editor,
+  { id: 'intro-block', kind: 'node-id' },
+  { containerRef }
+);
+
+const unsubscribe = owner.subscribe((geometry) => {
+  if (geometry?.relativeRect) {
+    positionOverlay(geometry.relativeRect);
+  }
+});
+const release = owner.activate();
+
+const element = resolveAnchorElement(editor, {
+  id: 'intro-block',
+  kind: 'node-id',
+});
+const snapshot = element
+  ? measureElementAnchorGeometry(element, { container: containerRef.current })
+  : null;
+
+unsubscribe();
+release();
+```
+
+## API reference
+
+### `platejs/timeline`
+
+<ApiReference entrypoint="platejs/timeline" runtimeOnly />
+
+### `platejs/react`
+
+<ApiReference
+  entrypoint="platejs/react"
+  symbols={[
+    'useTimeline',
+    'useTimelineFrame',
+    'useTimelineSelector',
+    'useTimelineTrack',
+    'useAnchorGeometry',
+    'useAnchorGeometryFrame',
+    'useRegisterAnchor',
+    'createAnchorGeometryOwner',
+    'measureElementAnchorGeometry',
+    'registerNamedAnchor',
+    'resolveAnchorElement',
+    'resolveAnchorPoint',
+  ]}
+/>

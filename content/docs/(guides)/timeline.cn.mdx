@@ -1,0 +1,362 @@
+---
+title: 时间轴
+description: 在 Plate 中驱动确定性 60-fps 关键帧时间轴以及布局稳定的节点和工具栏锚点测量。
+docs:
+  - route: /cn/docs/decorations
+    title: 装饰、注释和浮层
+  - route: /cn/docs/api/react-hooks
+    title: React Hooks
+---
+
+使用 `platejs/timeline` 在实时 Plate 编辑器上运行可拖动的关键帧动画，且不会向文档历史写入逐帧提交。使用 `platejs/react` 中的锚点几何辅助函数，在滚动、缩放和 CSS 变换下将浮层、标注和引导提示稳定定位到实时编辑器节点与工具栏按钮上。
+
+## 选择合适的 API
+
+| 需求 | API | 入口 |
+| --- | --- | --- |
+| 无头可拖动时钟与关键帧轨道 | `createTimeline` | `platejs/timeline` |
+| 纯帧换算与缓动数学函数 | `frameToTimeMs`、`timeMsToFrame`、`evaluateEasing`、`evaluateTimelineTrack` | `platejs/timeline` |
+| 存储在编辑器记录中的声明式关键帧 | `defineTimelineKeyframeRecordSet`、`bindTimelineRecordTrack` | `platejs/timeline` |
+| 在 React 中安全持有时间轴并适配 StrictMode 清理 | `useTimeline` | `platejs/react` |
+| 以零 React 重渲染执行 60-fps DOM 更新 | `useTimelineFrame`、`useAnchorGeometryFrame` | `platejs/react` |
+| 在 React 中渲染离散播放状态或轨道值 | `useTimelineSelector`、`useTimelineTrack`、`useAnchorGeometry` | `platejs/react` |
+| 命令式订阅或单次同步元素几何测量 | `createAnchorGeometryOwner`、`measureElementAnchorGeometry` | `platejs/react` |
+
+## 创建时间轴时钟
+
+调用 `createTimeline` 创建时钟，并为每条轨道声明 `initialValue`、`keyframes` 以及可选的 `defaultEasing` 或自定义 `interpolate`。传入 `editor` 后，时钟会在编辑器释放或销毁时自动清理。
+
+```ts title="timeline.ts" showLineNumbers
+import {
+  createTimeline,
+  evaluateEasing,
+  evaluateTimelineTrack,
+  frameToTimeMs,
+  timeMsToFrame,
+} from 'platejs/timeline';
+
+const timeline = createTimeline({
+  durationMs: 4000,
+  fps: 60,
+  loop: false,
+  tracks: {
+    opacity: {
+      defaultEasing: 'ease-out',
+      initialValue: 0,
+      keyframes: [
+        { atMs: 0, value: 0 },
+        { atMs: 600, value: 1 },
+        { atMs: 3600, easing: 'ease-in', value: 1 },
+        { atMs: 4000, value: 0 },
+      ],
+    },
+    scale: {
+      initialValue: 0.92,
+      keyframes: [
+        { atMs: 0, easing: [0.34, 1.56, 0.64, 1], value: 0.92 },
+        { atMs: 500, value: 1 },
+      ],
+    },
+  },
+});
+
+const frame30Ms = frameToTimeMs(30, 60);
+const frameIndex = timeMsToFrame(frame30Ms, 60);
+const eased = evaluateEasing([0.34, 1.56, 0.64, 1], 0.5);
+const standalone = evaluateTimelineTrack(
+  {
+    initialValue: 0,
+    keyframes: [
+      { atMs: 0, value: 0 },
+      { atMs: 1000, value: 100 },
+    ],
+  },
+  250
+);
+
+timeline.seekFrame(frameIndex);
+const currentOpacity = timeline.evaluate('opacity');
+```
+
+### 时间轴运行时契约
+
+- **默认值**：`fps` 默认为 `60`，`playbackRate` 默认为 `1`，`maxStepMs` 默认为 `100`，`loop` 默认为 `false`，`initialTimeMs` 默认为 `0`。
+- **跳转与循环边界**：`seek(timeMs)` 与 `seekFrame(frame)` 钳位到闭区间 `[0, durationMs]` 与 `[0, totalFrames]`。当 `loop` 为 `true` 时，播放、`step` 与 `stepFrames` 在半开区间 `[0, durationMs)` 与 `[0, totalFrames)` 上循环回绕。
+- **帧换算**：`frameToTimeMs(frame, fps)` 计算 `(frame * 1000) / fps`。`timeMsToFrame(timeMs, fps)` 使用 `1e-9` 容差，使精确帧时间戳在 `23.976`、`24`、`29.97`、`30`、`60` 和 `120` fps 下无损往返。
+- **缓动曲线**：`TimelineEasing` 支持 `'linear'`、`'ease-in'`、`'ease-out'`、`'ease-in-out'`、`'hold'`、满足 `0 <= x1, x2 <= 1` 且 `y1` 与 `y2` 不限幅（可用于弹簧过冲）的三次贝塞尔元组 `[x1, y1, x2, y2]`，以及自定义 `(progress: number) => number` 函数。
+- **确定性排序**：关键帧按 `(atMs, id ?? '', originalIndex)` 排序，并以 `O(log K)` 复杂度求值。同一时间戳的并列关键帧向右连续解析为该 `atMs` 上的最后一个关键帧。
+- **重入更新与外部时钟**：在监听器内部触发的跳转或轨道更新按先进先出顺序串行排队，超过 32 层嵌套循环时抛出错误。调用 `syncExternalTime(timeMs, toleranceMs)`（默认容差 `120` 毫秒）可与音视频时钟对齐，避免冗余跳转。传入自定义 `clock` 驱动（`{ now, scheduleFrame }`）即可支持确定性测试或无头逐帧采集。
+
+## 将轨道绑定到编辑器记录
+
+使用 `defineTimelineKeyframeRecordSet` 定义类型化记录集来存储声明式关键帧，并通过 `bindTimelineRecordTrack` 将其投影到时间轴轨道。
+
+```ts title="timeline-records.ts" showLineNumbers
+import { BaseParagraphPlugin, createEditor, definePlugin } from 'platejs';
+import {
+  bindTimelineRecordTrack,
+  createTimeline,
+  defineTimelineKeyframeRecordSet,
+} from 'platejs/timeline';
+
+const keyframeRecords = defineTimelineKeyframeRecordSet('tourKeyframes', {
+  scope: 'session',
+});
+
+const TourTimelinePlugin = definePlugin('tourTimeline', {
+  schema: {
+    records: {
+      [keyframeRecords.name]: keyframeRecords,
+    },
+  },
+});
+
+const editor = createEditor({
+  plugins: [BaseParagraphPlugin, TourTimelinePlugin],
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello Plate' }] }],
+});
+
+const timeline = createTimeline({
+  durationMs: 3000,
+  editor,
+  tracks: {
+    spotlight: { initialValue: 0 },
+  },
+});
+
+const unbind = bindTimelineRecordTrack(timeline, editor, keyframeRecords, {
+  trackId: 'spotlight',
+});
+
+editor.update((tx) => {
+  tx.records.put(keyframeRecords, 'kf-start', {
+    atMs: 0,
+    easing: 'ease-out',
+    trackId: 'spotlight',
+    value: 0,
+  });
+  tx.records.put(keyframeRecords, 'kf-end', {
+    atMs: 1200,
+    trackId: 'spotlight',
+    value: 1,
+  });
+});
+
+timeline.seek(600);
+unbind();
+```
+
+`defineTimelineKeyframeRecordSet(name, options?)` 默认使用 `scope: 'session'`，使播放元数据不进入持久化文档；当关键帧需要持久化或跨端同步时，请传入 `scope: 'document'`。记录字段会校验 `atMs`、`trackId`、`value` 以及可选的可序列化 `easing`（`TimelineStoredEasing`，不包含函数缓动）。
+
+`bindTimelineRecordTrack` 仅通过传入的编辑器视图读取和订阅提交，因此会严格遵守视图投影与冻结文档视图边界。播放与拖动跳转不会调用 `editor.update`，也不会污染撤销历史。在已绑定的轨道上调用 `setTrackKeyframes` 会抛出错误，需先调用返回的 `unbind` 函数解除绑定。调用 `timeline.destroy()` 或销毁编辑器时，活跃绑定会自动清理。
+
+## 在 React 中驱动 60-fps 浮层
+
+使用 `useTimeline` 在 React StrictMode 双挂载下安全管理时钟生命周期。需要 60-fps 直接更新 DOM 时使用 `useTimelineFrame`，仅在渲染播放按钮、标签或阶段指示器等离散 React UI 时使用 `useTimelineSelector` 与 `useTimelineTrack`。
+
+```tsx title="timeline-player.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import { createTimeline } from 'platejs/timeline';
+import {
+  useTimeline,
+  useTimelineFrame,
+  useTimelineSelector,
+  useTimelineTrack,
+} from 'platejs/react';
+
+export function TimelineOverlay() {
+  const barRef = React.useRef<HTMLDivElement>(null);
+
+  const timeline = useTimeline(
+    () =>
+      createTimeline({
+        durationMs: 3000,
+        tracks: {
+          stage: {
+            defaultEasing: 'hold',
+            initialValue: 'intro',
+            keyframes: [
+              { atMs: 0, value: 'intro' },
+              { atMs: 1500, value: 'focus' },
+            ],
+          },
+        },
+      }),
+    []
+  );
+
+  useTimelineFrame(timeline, (snapshot) => {
+    if (barRef.current) {
+      barRef.current.style.transform = `scaleX(${snapshot.progress})`;
+    }
+  });
+
+  const playing = useTimelineSelector(timeline, (snapshot) => snapshot.playing);
+  const stage = useTimelineTrack(timeline, 'stage');
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => (playing ? timeline.pause() : timeline.play())}
+      >
+        {playing ? '暂停' : '播放'} ({stage})
+      </button>
+      <div
+        ref={barRef}
+        style={{ height: 4, transformOrigin: 'left center' }}
+      />
+    </div>
+  );
+}
+```
+
+`useTimeline` 在 `deps` 变化或真实卸载后销毁旧时钟，不会因 StrictMode 重放而提前销毁。`useTimelineFrame` 在挂载时及每次帧更新或跳转时立即调用 `onFrame`，不触发 React 重渲染。`useTimelineSelector` 与 `useTimelineTrack` 默认使用 `Object.is` 缓存上次值，仅在结果变化时触发重渲染。
+
+## 测量布局稳定的节点与工具栏锚点
+
+使用 `useAnchorGeometry`（响应式）或 `useAnchorGeometryFrame`（命令式，零重渲染）追踪实时编辑器节点、路径锚点、DOM 元素或已注册的工具栏按钮。使用 `useRegisterAnchor`（或 `registerNamedAnchor`）注册工具栏按钮或外框槽位。
+
+```tsx title="anchored-callout.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import {
+  resolveAnchorPoint,
+  useAnchorGeometry,
+  useAnchorGeometryFrame,
+  useRegisterAnchor,
+} from 'platejs/react';
+
+export function AnchoredToolbarCallout({
+  containerRef,
+  targetBlockId,
+}: {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  targetBlockId: string;
+}) {
+  const pinRef = React.useRef<HTMLDivElement>(null);
+  const registerBoldButton = useRegisterAnchor('toolbar-bold');
+
+  const buttonGeometry = useAnchorGeometry(
+    { id: 'toolbar-bold', kind: 'named' },
+    { containerRef }
+  );
+
+  const measureBlockNow = useAnchorGeometryFrame(
+    { id: targetBlockId, kind: 'node-id' },
+    (geometry) => {
+      const pin = pinRef.current;
+
+      if (!pin || !geometry?.relativeRect || !geometry.visible) {
+        if (pin) pin.style.opacity = '0';
+        return;
+      }
+
+      const point = resolveAnchorPoint(geometry.relativeRect, 1, 0.5);
+
+      pin.style.opacity = '1';
+      pin.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`;
+    },
+    { containerRef }
+  );
+
+  return (
+    <>
+      <button ref={registerBoldButton} type="button" onClick={measureBlockNow}>
+        加粗
+      </button>
+      <div
+        ref={pinRef}
+        data-button-visible={buttonGeometry?.visible ? 'true' : 'false'}
+      />
+    </>
+  );
+}
+```
+
+### 锚点目标类型
+
+`NodeAnchorTarget` 支持六种目标形式：
+
+| 类型 | 结构 | 说明 |
+| --- | --- | --- |
+| `node-key` | `{ kind: 'node-key', key, root? }` | 按内部节点 key 在当前视图及可选命名 root 中追踪编辑器节点。 |
+| `node-id` | `{ kind: 'node-id', id, root? }` | 通过当前视图按元素的 `id` 属性解析节点。 |
+| `node-path` | `{ kind: 'node-path', path, root? }` | 追踪当前视图中指定路径上的节点。 |
+| `anchor` | `{ kind: 'anchor', anchor }` | 解析随编辑持续跟踪的实时 `ReadonlyAnchor<Path>`。 |
+| `element` | `{ kind: 'element', element }` | 直接追踪某个 `HTMLElement` 引用。 |
+| `named` | `{ kind: 'named', id }` | 追踪通过 `useRegisterAnchor` 或 `registerNamedAnchor` 注册的工具栏或外框元素。 |
+
+传给 `useAnchorGeometry` 或 `useAnchorGeometryFrame` 的内联目标与选项对象会原地协调，不会重建观察器或闪烁 `null`。
+
+### 坐标空间与 `AnchorGeometry`
+
+每次测量都会返回 `AnchorGeometry`，同时提供两种互补的容器相对矩形以及实时视口与裁剪边界：
+
+- **`layoutRect`**：以容器 padding-box 为原点的 CSSOM 整数矩形，不受目标或中间包裹层的 CSS `transform` 动画影响；`position: fixed` 元素返回 `null`。
+- **`relativeRect`**：按容器轴对齐 CSS 缩放比例（`containerScaleX`、`containerScaleY`）归一化的浮点矩形，在滚动、缩放和小数像素宽度下保持精确；当容器存在旋转、斜切或零缩放时返回 `null`。
+- **`viewportRect`、`clipRect`、`visibleRect` 与 `visible`**：实时视口矩形、相交的滚动裁剪框、可见交集区域及布尔可见标志。
+- **`scrollLeft` 与 `scrollTop`**：目标与参考容器之间的累计滚动偏移。
+
+在 React Hook 之外构建命令式控制器时，调用 `createAnchorGeometryOwner(editor, initialTarget, options?)` 即可监听滚动、尺寸变化、`visualViewport` 缩放、网页字体加载、媒体加载、DOM 变更、编辑器提交以及命名锚点挂载与卸载。需要同步测量单个 `HTMLElement` 时，请调用 `measureElementAnchorGeometry(element, { container?, clipRect? })`。
+
+```ts title="imperative-anchor.ts" showLineNumbers
+import {
+  createAnchorGeometryOwner,
+  measureElementAnchorGeometry,
+  resolveAnchorElement,
+} from 'platejs/react';
+
+const owner = createAnchorGeometryOwner(
+  editor,
+  { id: 'intro-block', kind: 'node-id' },
+  { containerRef }
+);
+
+const unsubscribe = owner.subscribe((geometry) => {
+  if (geometry?.relativeRect) {
+    positionOverlay(geometry.relativeRect);
+  }
+});
+const release = owner.activate();
+
+const element = resolveAnchorElement(editor, {
+  id: 'intro-block',
+  kind: 'node-id',
+});
+const snapshot = element
+  ? measureElementAnchorGeometry(element, { container: containerRef.current })
+  : null;
+
+unsubscribe();
+release();
+```
+
+## API 参考
+
+### `platejs/timeline`
+
+<ApiReference entrypoint="platejs/timeline" runtimeOnly />
+
+### `platejs/react`
+
+<ApiReference
+  entrypoint="platejs/react"
+  symbols={[
+    'useTimeline',
+    'useTimelineFrame',
+    'useTimelineSelector',
+    'useTimelineTrack',
+    'useAnchorGeometry',
+    'useAnchorGeometryFrame',
+    'useRegisterAnchor',
+    'createAnchorGeometryOwner',
+    'measureElementAnchorGeometry',
+    'registerNamedAnchor',
+    'resolveAnchorElement',
+    'resolveAnchorPoint',
+  ]}
+/>

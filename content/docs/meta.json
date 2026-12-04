@@ -30,6 +30,7 @@
     "[Authored Changes](/docs/authored-changes)",
     "[Diff & Merge](/docs/diff)",
     "[Static Rendering](/docs/static)",
+    "[Timeline](/docs/timeline)",
     "[Performance](/docs/performance)",
     "[Comparison](/docs/comparison)",
     "[Mobile WebView](/docs/mobile)",
@@ -404,6 +405,19 @@
       },
       "/docs/static": {
         "titleCn": "静态渲染"
+      },
+      "/docs/timeline": {
+        "title": "Timeline",
+        "titleCn": "时间轴",
+        "description": "Drive deterministic 60-fps keyframe timelines and layout-stable node and toolbar anchor measurements in Plate.",
+        "keywords": [
+          "timeline",
+          "animation",
+          "keyframes",
+          "easing",
+          "anchors",
+          "geometry"
+        ]
       },
       "/docs/rtl": {
         "titleCn": "从右到左"
