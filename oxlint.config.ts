@@ -689,6 +689,7 @@ const config = defineConfig({
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
         'plate/no-as-never': 'error',
+        'plate/no-editor-pick': 'error',
         'plate/no-one-off-editor-type': 'error',
         'plate/no-second-name': 'error',
         'plate/no-ts-suppression': 'error',

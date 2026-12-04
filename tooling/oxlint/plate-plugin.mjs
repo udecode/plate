@@ -851,6 +851,66 @@ const isStructuralEditorShape = (annotation) => {
   return false;
 };
 
+const EDITOR_HANDLE_TYPES = new Set([
+  'BaseEditor',
+  'Editor',
+  'EditorCoreStateView',
+  'EditorStateView',
+  'EditorUpdateTransaction',
+  'PlateEditor',
+  'ReactEditor',
+]);
+
+const editorHandleName = (annotation) => {
+  if (!annotation) return null;
+  if (
+    annotation.type === 'TSTypeReference' &&
+    annotation.typeName.type === 'Identifier' &&
+    EDITOR_HANDLE_TYPES.has(annotation.typeName.name)
+  ) {
+    return annotation.typeName.name;
+  }
+  if (annotation.type === 'TSIndexedAccessType') {
+    return editorHandleName(annotation.objectType);
+  }
+  return null;
+};
+
+const noEditorPick = {
+  create(context) {
+    return {
+      TSTypeReference(node) {
+        if (
+          node.typeName.type !== 'Identifier' ||
+          node.typeName.name !== 'Pick'
+        ) {
+          return;
+        }
+        const firstArg =
+          node.typeArguments?.params?.[0] ?? node.typeParameters?.params?.[0];
+        const target = editorHandleName(firstArg);
+        if (!target) return;
+        context.report({
+          data: { target },
+          messageId: 'editorPick',
+          node,
+        });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Source accepts Editor, EditorStateView, or EditorUpdateTransaction directly instead of Pick<Editor*, ...> structural slices.',
+    },
+    messages: {
+      editorPick:
+        '`Pick<{{target}}, ...>` creates a one-off structural editor slice (baselined in this file: {{baselined}}). Accept `{{target}}`, read `editor.plugin(Plugin)`, or pass the domain value.',
+    },
+    type: 'problem',
+  },
+};
+
 const noOneOffEditorType = {
   create(context) {
     const check = (id, shape) => {
@@ -2920,6 +2980,7 @@ export default {
     ),
     'no-branded-value': withBaseline('no-branded-value', noBrandedValue),
     'no-dom-window-timer': noDOMWindowTimer,
+    'no-editor-pick': withBaseline('no-editor-pick', noEditorPick),
     'no-existence-only-test': withBaseline(
       'no-existence-only-test',
       noExistenceOnlyTest

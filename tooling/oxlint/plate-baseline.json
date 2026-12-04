@@ -153,6 +153,161 @@
   },
   "plate/no-bare-peer-delivery": {},
   "plate/no-branded-value": {},
+  "plate/no-editor-pick": {
+    "packages/platejs/src/ai/lib/aiDraftSession.ts": [
+      "nodesApi: Pick<Editor['read']['nodes'], 'get'> = proposeView.read.nodes",
+      "nodesApi: Pick<Editor['read']['nodes'], 'get'>,"
+    ],
+    "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
+      "schema?: Pick<EditorCoreStateView['schema'], 'property'>,",
+      "schema?: Pick<EditorCoreStateView['schema'], 'property'>;",
+      "state: Pick<EditorCoreStateView, 'nodes' | 'points' | 'schema' | 'view'>,",
+      "state: Pick<EditorCoreStateView, 'nodes' | 'points'>,",
+      "tx: Pick<EditorUpdateTransaction, 'text'>,"
+    ],
+    "packages/platejs/src/features/basic-nodes/lib/BaseBlockPlugins.ts": [
+      "tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema' | 'selection'>,"
+    ],
+    "packages/platejs/src/features/board/lib/boardGeometry.internal.ts": [
+      "tx: Pick<EditorUpdateTransaction, 'nodes' | 'root'>,"
+    ],
+    "packages/platejs/src/features/details/lib/BaseDetailsPlugin.ts": [
+      "state: Pick<EditorCoreStateView, 'nodes'>,"
+    ],
+    "packages/platejs/src/features/field/lib/BaseFieldPlugin.ts": [
+      "state: Pick<",
+      "state: Pick<",
+      "state: Pick<EditorStateView, 'value'>,"
+    ],
+    "packages/platejs/src/features/footnote/lib/internal/getFootnoteTarget.ts": [
+      "state: Pick<EditorStateView, 'nodes' | 'points'>,"
+    ],
+    "packages/platejs/src/features/ink/lib/inkPlaces.internal.ts": [
+      "type InkState = Pick<EditorCoreStateView, 'nodes' | 'schema' | 'value'>;"
+    ],
+    "packages/platejs/src/features/list/lib/listFamily.internal.ts": [
+      "state: Pick<",
+      "state: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,",
+      "tx: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,"
+    ],
+    "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
+      "state: Pick<EditorCoreStateView, 'nodes' | 'view'>,",
+      "tx: Pick<EditorUpdateTransaction, 'nodes'>,"
+    ],
+    "packages/platejs/src/features/list/lib/listIndex.internal.ts": [
+      "state: Pick<"
+    ],
+    "packages/platejs/src/features/list/lib/listKeyboard.internal.ts": [
+      "tx: Pick<EditorCoreStateView, 'nodes'>,",
+      "type ListCommandTx = Pick<"
+    ],
+    "packages/platejs/src/features/lock/lib/BaseLockPlugin.ts": [
+      "type LockStateReader = Pick<"
+    ],
+    "packages/platejs/src/features/table/lib/internal/axisMove.ts": [
+      "export type TableReadState = Pick<"
+    ],
+    "packages/platejs/src/features/table/lib/internal/context.ts": [
+      "state: Pick<EditorStateView, 'key' | 'nodes' | 'runtime'>,"
+    ],
+    "packages/platejs/src/features/table/lib/internal/grid.ts": [
+      "const state = stateOrTable as Pick<EditorStateView, 'key' | 'nodes'>;",
+      "state: Pick<EditorStateView, 'key' | 'nodes'>,",
+      "stateOrTable: Element | Pick<EditorStateView, 'key' | 'nodes'>,"
+    ],
+    "packages/platejs/src/features/table/lib/internal/selection.ts": [
+      "type TableSelectionState = Pick<"
+    ],
+    "packages/platejs/src/features/upload/lib/BaseUploadPlugin.ts": [
+      "tx: Pick<EditorUpdateTransaction, 'blocks'>,"
+    ],
+    "packages/platejs/src/internal/plugin/blockInsertion.ts": [
+      "tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema'>,",
+      "tx: Pick<EditorUpdateTransaction, 'selection'>,"
+    ],
+    "packages/platejs/src/internal/plugin/inlineInsertion.ts": [
+      "type InlineInsertionTransaction = Pick<"
+    ],
+    "packages/platejs/src/internal/plugin/insertionAnchor.ts": [
+      "state: Pick<",
+      "state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,",
+      "state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,"
+    ],
+    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
+      "export type StructuralRuleState = Pick<",
+      "state: Readonly<Pick<EditorCoreStateView, 'getField' | 'view'>>",
+      "tx: Readonly<Pick<EditorUpdateTransaction, 'setField'>>"
+    ],
+    "packages/platejs/src/lib/plugin/PluginFormatContext.ts": [
+      "export type PluginFormatSchemaView = Pick<"
+    ],
+    "packages/platejs/src/lib/plugins/affinity/AffinityPlugin.ts": [
+      "schema: Pick<EditorStateView['schema'], 'property'>",
+      "state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>",
+      "type AffinitySelectionTx = Pick<",
+      "type EdgeNodeState = Pick<"
+    ],
+    "packages/platejs/src/lib/plugins/input-rules/InputRulesPlugin.ts": [
+      "state: Pick<",
+      "state: Pick<EditorStateView, 'value'>,"
+    ],
+    "packages/platejs/src/lib/plugins/input-rules/inputRuleVeto.internal.ts": [
+      "state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,",
+      "state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,"
+    ],
+    "packages/platejs/src/migrations/migratePlateV54Profile.internal.ts": [
+      "nodes: Pick<EditorCoreStateView['nodes'], 'get'>;"
+    ],
+    "packages/platejs/src/react/features/combobox/combobox.internal.ts": [
+      "type ComboboxRead = Pick<Editor['read'], 'nodes' | 'text'>;"
+    ],
+    "packages/platejs/src/react/features/ink/inkMeasure.internal.ts": [
+      "schema: Pick<Editor['read']['schema'], 'isInline' | 'isObject' | 'isVoid'>,"
+    ],
+    "packages/platejs/src/utils/plugins/joinSingleRootBlock.internal.ts": [
+      "type SingleRootBlockTransaction = Pick<"
+    ],
+    "packages/plitejs/src/core/lens-runtime.ts": [
+      "export type LensBaseRecordsTx = Pick<EditorUpdateTransaction, 'records'>;"
+    ],
+    "packages/plitejs/src/core/slice-fit.ts": [
+      "state: Pick<EditorCoreStateView<V>, 'nodes'>,"
+    ],
+    "packages/plitejs/src/core/state-view.ts": [
+      "state: Pick<EditorCoreStateView<V>, 'nodes'>,",
+      "state: Pick<EditorStateView, 'ranges'>,",
+      "state: Pick<EditorStateView, 'ranges'>,",
+      "state: Pick<EditorStateView, 'ranges'>,",
+      "state: SelectionQueryState<V> & Pick<EditorCoreStateView<V>, 'points'>,",
+      "state: SelectionQueryState<V> & Pick<EditorCoreStateView<V>, 'points'>,",
+      "type SelectionBlockState<V extends Value = Value> = Pick<",
+      "type SelectionQueryState<V extends Value = Value> = Pick<"
+    ],
+    "packages/plitejs/src/core/whole-block-landing.ts": [
+      "type LandingStateView = Pick<"
+    ],
+    "packages/plitejs/src/diff/lib/comparison-internal.ts": [
+      "read: Pick<Editor<V>['read'], 'schema' | 'value'>;"
+    ],
+    "packages/plitejs/src/editor-runtime-view.ts": [
+      "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;",
+      "Pick<EditorStateView<V, readonly unknown[]>, 'transaction'>;"
+    ],
+    "packages/plitejs/src/history/history-plugin.ts": [
+      "type HistoryTransaction<V extends Value = Value> = Pick<"
+    ],
+    "packages/plitejs/src/history/history-selection.ts": [
+      "tx: Pick<EditorUpdateTransaction<V>, 'selection'>,"
+    ],
+    "packages/plitejs/src/react/editable/content-root-owners.ts": [
+      "editor: Pick<Editor, 'read'>,",
+      "editor: Pick<Editor, 'read'>,",
+      "state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,"
+    ],
+    "packages/plitejs/src/react/root-key.ts": [
+      "state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,"
+    ]
+  },
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
   "plate/no-list-landing-copy": {},
