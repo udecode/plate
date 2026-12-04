@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, renameSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,8 +23,41 @@ const hiddenPrePath = path.join(
   repoRoot,
   '.changeset/pre.json.beta-publish-backup'
 );
+const changesetConfigPath = path.join(repoRoot, '.changeset/config.json');
+const PRERELEASE_RE = /-/u;
 
-function resolveReleaseChannel({
+export function readFixedPackages(root = repoRoot) {
+  const configPath = path.join(root, '.changeset/config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf-8'));
+  const fixedGroups = Array.isArray(config.fixed) ? config.fixed : [];
+  const packages = fixedGroups
+    .flat()
+    .filter((name) => typeof name === 'string');
+
+  if (packages.length === 0) {
+    throw new Error(
+      `No fixed release packages configured in ${changesetConfigPath}.`
+    );
+  }
+
+  return [...new Set(packages)];
+}
+
+export function readPackageVersion(pkgName, root = repoRoot) {
+  const folder = pkgName.startsWith('@platejs/')
+    ? pkgName.slice('@platejs/'.length)
+    : pkgName;
+  const manifestPath = path.join(root, 'packages', folder, 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+
+  if (typeof manifest.version !== 'string' || !manifest.version) {
+    throw new Error(`Missing version in ${manifestPath}.`);
+  }
+
+  return manifest.version;
+}
+
+export function resolveReleaseChannel({
   argv = process.argv.slice(2),
   env = process.env,
 } = {}) {
@@ -45,7 +84,7 @@ function resolveReleaseChannel({
   return 'latest';
 }
 
-function getReleasePlan(channel) {
+export function getReleasePlan(channel) {
   if (channel === 'beta') {
     return {
       build: ['pnpm', ['build']],
@@ -68,6 +107,226 @@ function isPublishDisabled({ env = process.env } = {}) {
   return env.PLATE_DISABLE_PUBLISH === 'true';
 }
 
+export function isPrereleaseVersion(version) {
+  return typeof version === 'string' && PRERELEASE_RE.test(version);
+}
+
+/**
+ * Compute required `npm dist-tag add` updates and invariant failures across
+ * every fixed release package (`platejs`, `plitejs`, `@platejs/cli`,
+ * `@platejs/test`) so `@platejs/cli` and `platejs` dist-tags never drift on
+ * beta or GA promotion.
+ *
+ * - On `beta`: every fixed package must publish `beta === expectedVersion`,
+ *   packages with a non-prerelease `latest` (e.g. `platejs@53.x`, `plitejs`)
+ *   must never have `latest` overwritten with a prerelease, and prerelease-only
+ *   packages whose `latest` is already a prerelease (e.g. `@platejs/cli`,
+ *   `@platejs/test`) advance `latest` to `expectedVersion` so `npx @platejs/cli`
+ *   never stalls on an old beta.
+ * - On `latest` (GA): every fixed package must have `latest === expectedVersion`
+ *   (non-prerelease). Any lagging package is queued for `npm dist-tag add`.
+ */
+export function planDistTagSync({
+  channel,
+  distTagsByPackage,
+  expectedVersion,
+  packages,
+  stableLatestPackages = new Set(['platejs', 'plitejs']),
+}) {
+  const normalizedChannel =
+    channel === 'main' || channel === '' ? 'latest' : channel;
+  if (normalizedChannel !== 'beta' && normalizedChannel !== 'latest') {
+    throw new Error(`Unsupported release channel: ${channel}`);
+  }
+  if (!expectedVersion) {
+    throw new Error(
+      `Expected published version for channel "${normalizedChannel}".`
+    );
+  }
+
+  const errors = [];
+  const updates = [];
+
+  if (normalizedChannel === 'beta') {
+    if (!isPrereleaseVersion(expectedVersion)) {
+      errors.push(
+        `Beta channel expected a prerelease version, got "${expectedVersion}".`
+      );
+    }
+
+    for (const pkg of packages) {
+      const tags = distTagsByPackage[pkg];
+      if (!tags || typeof tags !== 'object') {
+        errors.push(`Missing npm dist-tags for ${pkg}.`);
+        continue;
+      }
+
+      if (tags.beta !== expectedVersion) {
+        errors.push(
+          `${pkg} beta dist-tag is "${tags.beta ?? '<missing>'}", expected "${expectedVersion}".`
+        );
+      }
+
+      if (stableLatestPackages.has(pkg)) {
+        if (isPrereleaseVersion(tags.latest)) {
+          errors.push(
+            `${pkg} latest dist-tag was clobbered to prerelease "${tags.latest}" during a beta release.`
+          );
+        }
+        continue;
+      }
+
+      if (isPrereleaseVersion(tags.latest) && tags.latest !== expectedVersion) {
+        updates.push({
+          from: tags.latest,
+          pkg,
+          tag: 'latest',
+          version: expectedVersion,
+        });
+      }
+    }
+
+    return { errors, updates };
+  }
+
+  if (isPrereleaseVersion(expectedVersion)) {
+    errors.push(
+      `Latest (GA) channel cannot target prerelease version "${expectedVersion}".`
+    );
+  }
+
+  for (const pkg of packages) {
+    const tags = distTagsByPackage[pkg];
+    if (!tags || typeof tags !== 'object') {
+      errors.push(`Missing npm dist-tags for ${pkg}.`);
+      continue;
+    }
+
+    if (tags.latest !== expectedVersion) {
+      updates.push({
+        from: tags.latest ?? '<missing>',
+        pkg,
+        tag: 'latest',
+        version: expectedVersion,
+      });
+    }
+  }
+
+  return { errors, updates };
+}
+
+function readNpmDistTags(pkgName, env = process.env) {
+  const result = spawnSync('npm', ['view', pkgName, 'dist-tags', '--json'], {
+    cwd: repoRoot,
+    encoding: 'utf-8',
+    env,
+  });
+
+  if (result.error) {
+    throw result.error;
+  }
+
+  if (result.status !== 0) {
+    throw new Error(
+      `npm view ${pkgName} dist-tags failed: ${(result.stderr || result.stdout).trim()}`
+    );
+  }
+
+  return JSON.parse(result.stdout);
+}
+
+function ensureNpmAuth(env = process.env) {
+  if (!env.NPM_TOKEN || !env.HOME) return;
+  const npmrcPath = path.join(env.HOME, '.npmrc');
+  const authLine = `//registry.npmjs.org/:_authToken=${env.NPM_TOKEN}\n`;
+  if (existsSync(npmrcPath)) {
+    const content = readFileSync(npmrcPath, 'utf-8');
+    if (/^\s*\/\/registry\.npmjs\.org\/:[_-]authToken=/im.test(content)) return;
+    appendFileSync(npmrcPath, `\n${authLine}`);
+    return;
+  }
+  writeFileSync(npmrcPath, authLine, { mode: 0o600 });
+}
+
+export function syncAndVerifyDistTags({
+  channel,
+  dryRun = false,
+  env = process.env,
+  expectedVersion,
+  packages = readFixedPackages(),
+  readDistTags = (pkg) => readNpmDistTags(pkg, env),
+  runDistTagAdd = (pkg, version, tag) =>
+    runCommand('npm', ['dist-tag', 'add', `${pkg}@${version}`, tag], env),
+} = {}) {
+  const before = Object.fromEntries(
+    packages.map((pkg) => [pkg, readDistTags(pkg)])
+  );
+  const targetVersion =
+    expectedVersion ||
+    (channel === 'beta' ? before.platejs?.beta : before.platejs?.latest);
+
+  const plan = planDistTagSync({
+    channel,
+    distTagsByPackage: before,
+    expectedVersion: targetVersion,
+    packages,
+  });
+
+  if (plan.errors.length > 0) {
+    throw new Error(
+      `npm dist-tag invariant failed for channel "${channel}":\n- ${plan.errors.join('\n- ')}`
+    );
+  }
+
+  if (plan.updates.length === 0) {
+    console.info(
+      `Verified npm dist-tags across ${packages.length} fixed packages (${channel}=${targetVersion}); no drift.`
+    );
+    return { targetVersion, updates: [] };
+  }
+
+  for (const update of plan.updates) {
+    const action = dryRun ? 'Would update' : 'Updating';
+    console.info(
+      `${action} npm dist-tag ${update.pkg}@${update.version} -> ${update.tag} (was ${update.from}).`
+    );
+    if (!dryRun) {
+      runDistTagAdd(update.pkg, update.version, update.tag);
+    }
+  }
+
+  if (dryRun) {
+    return { targetVersion, updates: plan.updates };
+  }
+
+  const after = Object.fromEntries(
+    packages.map((pkg) => [pkg, readDistTags(pkg)])
+  );
+  const postPlan = planDistTagSync({
+    channel,
+    distTagsByPackage: after,
+    expectedVersion: targetVersion,
+    packages,
+  });
+
+  if (postPlan.errors.length > 0 || postPlan.updates.length > 0) {
+    const remaining = [
+      ...postPlan.errors,
+      ...postPlan.updates.map(
+        (u) => `${u.pkg} ${u.tag} is still ${u.from}, expected ${u.version}`
+      ),
+    ];
+    throw new Error(
+      `Post-sync npm dist-tag verification failed:\n- ${remaining.join('\n- ')}`
+    );
+  }
+
+  console.info(
+    `Synced and verified npm dist-tags across ${packages.length} fixed packages (${channel}=${targetVersion}).`
+  );
+  return { targetVersion, updates: plan.updates };
+}
+
 function runBetaRelease() {
   validateBetaPreState(readBetaPreState());
 
@@ -78,6 +337,11 @@ function runBetaRelease() {
   // can publish prereleases to latest. Hide pre state only for publish.
   withHiddenPreState(() => {
     runCommand('pnpm', ['changeset', 'publish', '--tag', 'beta']);
+  });
+
+  syncAndVerifyDistTags({
+    channel: 'beta',
+    expectedVersion: readPackageVersion('platejs'),
   });
 }
 
@@ -99,9 +363,10 @@ function withHiddenPreState(callback) {
   }
 }
 
-function runCommand(command, args) {
+function runCommand(command, args, env = process.env) {
   const result = spawnSync(command, args, {
     cwd: repoRoot,
+    env,
     stdio: 'inherit',
   });
 
@@ -126,14 +391,24 @@ function isMainModule() {
 
 if (isMainModule()) {
   try {
-    if (isPublishDisabled()) {
+    const argv = process.argv.slice(2);
+    const dryRun = argv.includes('--dry-run');
+    const syncOnly = argv.includes('--sync-dist-tags');
+
+    if (isPublishDisabled() && !dryRun) {
       console.log(
         'Package publishing is disabled for this repository. Skipping npm publish for Version PR workflow testing.'
       );
       process.exit(0);
     }
 
-    const channel = resolveReleaseChannel();
+    const channel = resolveReleaseChannel({ argv });
+
+    if (syncOnly) {
+      if (!dryRun) ensureNpmAuth();
+      syncAndVerifyDistTags({ channel, dryRun });
+      process.exit(0);
+    }
 
     getReleasePlan(channel);
 
@@ -141,6 +416,10 @@ if (isMainModule()) {
       runBetaRelease();
     } else {
       runCommand('pnpm', ['release']);
+      syncAndVerifyDistTags({
+        channel: 'latest',
+        expectedVersion: readPackageVersion('platejs'),
+      });
     }
   } catch (error) {
     console.error(`::error::${error.message}`);

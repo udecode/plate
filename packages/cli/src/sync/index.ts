@@ -884,8 +884,16 @@ export async function syncRegistryItems(
   const loadedItems: Array<{ item: ShadcnRegistryItem; specifier: string }> =
     [];
   const allRegistryDeps = new Set<string>();
+  const seenSpecifiers = new Set<string>(requestedItems);
+  const queue = [...requestedItems];
+  const namespaceOf = (spec: string): string | null => {
+    const match = /^(@[a-z0-9-]+)\//.exec(spec);
+    return match ? match[1] : null;
+  };
 
-  for (const specifier of requestedItems) {
+  while (queue.length > 0) {
+    const specifier = queue.shift();
+    if (!specifier) continue;
     const itemSource = resolveItemSource(
       specifier,
       options,
@@ -904,8 +912,17 @@ export async function syncRegistryItems(
     });
     loadedItems.push({ item, specifier });
     nextItemsState[specifier] = itemSource;
+    const currentNamespace = namespaceOf(specifier);
     for (const dep of item.registryDependencies ?? []) {
-      allRegistryDeps.add(dep);
+      const depNamespace = namespaceOf(dep);
+      if (currentNamespace && depNamespace === currentNamespace) {
+        if (!seenSpecifiers.has(dep)) {
+          seenSpecifiers.add(dep);
+          queue.push(dep);
+        }
+      } else {
+        allRegistryDeps.add(dep);
+      }
     }
   }
 
@@ -1104,7 +1121,7 @@ export async function syncRegistryItems(
     changed,
     files: reports,
     hasReviews,
-    items: requestedItems,
+    items: loadedItems.map(({ specifier }) => specifier),
     registryDependencies: [...allRegistryDeps].sort(),
   };
 }

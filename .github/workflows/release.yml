@@ -16,6 +16,7 @@ on:
           - sync
           - auto
           - manual
+          - sync-tags
   schedule:
     # Daily morning check (07:00 UTC) so a due beta ships hands-free even when
     # Local CI already went green and next has had no new pushes.
@@ -178,9 +179,18 @@ jobs:
           echo "::error::Unsupported release branch: $GITHUB_REF_NAME"
           exit 1
 
+      - name: 🏷️ Sync fixed npm dist-tags
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-tags' }}
+        env:
+          HOME: ${{ github.workspace }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PLATE_DISABLE_PUBLISH: ${{ github.repository != 'udecode/plate' }}
+        run: node tooling/scripts/release-packages.mjs --sync-dist-tags --channel beta
+
       - name: 🧭 Plan beta release on green tip
         id: beta_plan
-        if: ${{ steps.release_channel.outputs.channel == 'beta' }}
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && inputs.mode != 'sync-tags' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
@@ -205,7 +215,7 @@ jobs:
           echo "Checked out beta target commit $(git rev-parse HEAD)."
 
       - name: 📦 Monorepo install
-        if: ${{ steps.release_channel.outputs.channel != 'beta' || steps.beta_plan.outputs.action != 'noop' }}
+        if: ${{ inputs.mode != 'sync-tags' && (steps.release_channel.outputs.channel != 'beta' || steps.beta_plan.outputs.action != 'noop') }}
         uses: ./.github/actions/pnpm-install
         with:
           link-workspace-packages: 'true'
