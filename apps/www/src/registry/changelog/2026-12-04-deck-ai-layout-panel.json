@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-deck-ai-layout-panel",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-deck-ai-layout-panel.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Add AI outline-to-slide layout generator controller and UI panel to deck",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-deck-ai-outline-to-slide-layout-panel",
+      "kind": "update",
+      "summary": "Add `deck.tsx` with AI outline-to-slide layout generator, deterministic offline fallback, `AuthoredPlugin` proposals, and toolbar menu trigger",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-deck-ai-layout-panel",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -32,6 +32,7 @@
         "apps/www/src/registry/components/editor/deck-presenter.tsx",
         "apps/www/src/registry/components/editor/deck-projection.ts",
         "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
         "apps/www/src/registry/components/editor/export-document-shell.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

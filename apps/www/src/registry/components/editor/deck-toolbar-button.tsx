@@ -1,10 +1,14 @@
 'use client';
 
-import { FileText, Frame, Play } from 'lucide-react';
+import { FileText, Frame, Play, Sparkles } from 'lucide-react';
 import type { BasePluginInput } from 'platejs';
 import { useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
+import {
+  DeckLayoutPanel,
+  type DeckOutlineAiGenerator,
+} from '@/registry/components/editor/deck';
 import {
   DEFAULT_DECK_PRESENTATION,
   DeckPresenter,
@@ -24,6 +28,7 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export type DeckToolbarButtonProps = Readonly<{
   channelId?: string;
+  layoutGenerator?: DeckOutlineAiGenerator;
   options?: ProjectDeckOptions;
   presentation?: readonly BasePluginInput[];
   projection?: 'accepted' | 'proposed';
@@ -31,16 +36,19 @@ export type DeckToolbarButtonProps = Readonly<{
 
 /**
  * Toolbar menu to launch full-screen presentation mode over headings and board
- * frames, present board frames only, or print slides to 16:9 PDF.
+ * frames, present board frames only, generate slide layouts from an outline,
+ * or print slides to 16:9 PDF.
  */
 export function DeckToolbarButton({
   channelId,
+  layoutGenerator,
   options,
   presentation = DEFAULT_DECK_PRESENTATION,
   projection = 'accepted',
 }: DeckToolbarButtonProps) {
   const editor = useModelEditor();
   const [open, setOpen] = React.useState(false);
+  const [layoutOpen, setLayoutOpen] = React.useState(false);
   const [splitBy, setSplitBy] = React.useState<DeckSplitMode>(
     options?.splitBy ?? 'auto'
   );
@@ -82,6 +90,14 @@ export function DeckToolbarButton({
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
+              setLayoutOpen(true);
+            }}
+          >
+            <Sparkles className="mr-2 size-4" />
+            Generate slides from outline
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => {
               void printDeck(editor, {
                 ...options,
                 presentation,
@@ -95,6 +111,13 @@ export function DeckToolbarButton({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <DeckLayoutPanel
+        editor={editor}
+        generator={layoutGenerator}
+        onOpenChange={setLayoutOpen}
+        open={layoutOpen}
+      />
 
       <DeckPresenter
         channelId={channelId}

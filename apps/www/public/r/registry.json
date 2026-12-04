@@ -4296,7 +4296,7 @@
     {
       "name": "deck",
       "title": "Deck",
-      "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+      "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -4307,13 +4307,20 @@
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/editor-plugins-static.json",
         "https://platejs.org/r/toolbar.json",
-        "button"
+        "badge",
+        "button",
+        "textarea"
       ],
       "files": [
         {
           "path": "src/registry/components/editor/deck-projection.ts",
           "type": "registry:component",
           "target": "@components/editor/deck-projection.ts"
+        },
+        {
+          "path": "src/registry/components/editor/deck.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deck.tsx"
         },
         {
           "path": "src/registry/components/editor/export-document-shell.ts",

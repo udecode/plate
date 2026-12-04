@@ -2922,6 +2922,37 @@
         ]
       }
     ],
+    "deck": [
+      {
+        "name": "DeckLayoutPanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deck.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-layout"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "deck-layout-outline",
+              "deck-layout-panel",
+              "deck-layout-preview",
+              "deck-layout-proposal-bar",
+              "deck-layout-slide-item",
+              "deck-layout-source",
+              "deck-layout-warning"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Thin copied UI panel for turning prose outlines into typed Plate slide layouts via `AuthoredPlugin` proposals or single undoable transactions, with automatic offline fallback.",
+        "extends": [
+          "Readonly<{ defaultMode?: DeckLayoutApplyMode; defaultOutline?: string; editor?: Editor | null; generator?: DeckOutlineAiGenerator; inline?: boolean; maxSlides?: number; onApplied?: (result: DeckLayoutApplyResult) => void; onOpenChange?: (open: boolean) => void; open?: boolean; }>"
+        ]
+      }
+    ],
     "details": [
       {
         "name": "DetailsElement",
