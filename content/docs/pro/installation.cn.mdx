@@ -1,0 +1,111 @@
+---
+title: Pro 安装指南
+description: 配置 PLATE_API_KEY、components.json 私有注册表、三方 plate sync 升级以及 plate-plus GitHub 组织权限。
+---
+
+使用你在 [/cn/account](/cn/account) 创建的组织 API 密钥，将 `@plate-pro/*` 模块与 Pro 技能直接安装到你的代码库。全程不需要私有 `.npmrc` 注册表。
+
+## 前置条件
+
+- 在 [/cn/account](/cn/account) 拥有有效的 **Plate Pro**、**Plate Business** 或 **Founding Plus** 组织授权（详见[定价](/cn/pricing)）。
+- 已按 [Plate UI 安装指南](/cn/docs/installation/plate-ui) 配置好 `platejs` 与 `components.json` 的 React 或 Next.js 项目。
+
+## 1. 创建组织 API 密钥
+
+1. 使用 GitHub 或 Google 登录 [/cn/account](/cn/account)。
+2. 在 **组织 API 密钥** 区域输入标签（例如 `local-dev` 或 `ci`），点击 **创建 API 密钥**（Business 组织可将密钥权限限定为 `skills:read`、`verify:run` 或两者兼具）。
+3. 立即复制令牌并写入 `.env.local`（密钥以 SHA-256 哈希落库，仅展示一次）：
+
+```bash
+PLATE_API_KEY=pk_plate_...
+```
+
+4. 调用 `GET /whoami` 验证密钥与当前生效的授权档位：
+
+```bash
+curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoami
+```
+
+## 2. 配置 `components.json`
+
+在 `components.json` 中添加 `@plate-pro` 注册表配置（如组织已开通 Business 方案，请同时添加 `@plate-business`）：
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate-pro": {
+      "url": "https://api.platejs.org/r/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    },
+    "@plate-business": {
+      "url": "https://api.platejs.org/r/business/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+## 3. 安装 `@plate-pro/*` 模块
+
+在终端中导出 `PLATE_API_KEY`，然后从 [Plate Pro 目录](/cn/docs/pro) 添加所需模块：
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+```
+
+也可以在一条命令中同时安装多个模块：
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do @plate-pro/floating-discussion @plate-pro/approvals
+```
+
+每个模块都会把归你所有的 TypeScript 源码文件以及所需的 MIT `@plate/*` 注册表依赖直接复制到项目中。
+
+## 4. 使用三方 `plate sync` 升级定制模块
+
+由于模块以自有源码形式安装在你的仓库中，升级上游新版本时请使用 `@platejs/cli sync` 进行三方合并，避免覆盖本地修改：
+
+```bash
+npx @platejs/cli sync @plate-pro/collab-do
+```
+
+常用三方同步参数：
+
+- `--diff`：在写入文件前预览上游变更与本地工作副本的差异。
+- `--accept`：审阅差异后接受无冲突的上游合并。
+- `--check`：在 CI 中检查已安装文件是否存在未解决的同步漂移，若有则失败。
+
+如需结合 `plate deps`、`plate sync`、codemod、迁移脚本与 Playwright 检查完成跨版本升级，请同步下方的 `plate-upgrade` 技能。
+
+## 5. 同步 4 个 Pro 编程智能体技能
+
+通过鉴权技能端点一次性同步全部 4 个 Pro 技能（`plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel`、`plate-upgrade`）：
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+```
+
+使用 `--skills` 仅同步单个技能：
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
+```
+
+## 6. 邀请开发者加入 `plate-plus` GitHub 组织
+
+完整模板仓库（`Potion`、`Paper`、`Plate Agent`）与 `plate-plus/pro-skills` 镜像托管在私有 GitHub 组织 `plate-plus` 中。
+
+1. 打开 [/cn/account](/cn/account) 并滚动到 **组织 GitHub 席位（`plate-plus`）**。
+2. 输入每位开发者的 GitHub 用户名并点击 **发送邀请**。按组织统一计费包含不限数量的开发者席位。
+3. 没有个人 GitHub 账号的采购或财务负责人可以直接使用 Google 登录，并按 GitHub 用户名邀请开发者。
+4. 开发者接受 GitHub 组织邀请邮件后，即可克隆模板仓库或运行：
+
+```bash
+npx skills add plate-plus/pro-skills -y
+```
+
+克隆与部署指南详见 [Pro 模板](/cn/docs/pro/templates)。

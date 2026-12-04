@@ -1,0 +1,80 @@
+---
+title: Plate Verify CI
+description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑器、同步安全、AI 沙箱与 Chromium IME 检查。
+---
+
+`plate verify` 在你自己的 CI 运行器或开发者本机上执行 Plate Business 验证套件。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
+
+## 检查内容
+
+- **`editor` 套件：** 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。
+- **`sync-security` 套件：** 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截与仅建议模式限制。
+- **`ai-sandbox` 套件：** 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、手写审阅门禁、媒体 URL 白名单、上下文标签 ACL 以及输入器/入门套件信任边界。
+- **`agent-workspace` 套件（可选）：** 通过五项正对照对抗检查探测托管工作区策略执行情况，覆盖零泄露上下文 ACL、Spotlighting 夹带与密钥污点出站拦截、技能与 MCP 服务器白名单、单调模式与子智能体不可提权以及防篡改 WORM 审计回执。
+- **`live-blocks` 套件（可选）：** 通过四项正对照对抗检查探测 Live Block 服务端准入、解析后 URL 与公式拦截、仅建议式智能体限制、覆盖 `liveBlock` 节点与 `liveBlockStateDoc` 记录的双世界线上脱敏以及域隔离 WORM 操作回执。
+- **`mcp-apps` 套件（可选）：** 探测组织级 CSP 白名单、不透明 iframe 沙箱、模板固定、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开以及防篡改 WORM RPC 审计回执。
+- **`artifact-share` 套件（可选）：** 探测服务端设计令牌与目标锁、仅建议式夹带防御、双世界字节一致的分享与二创投影（保留可见区块设计令牌的同时剥离脱敏设计记录与作者图钉）、域隔离 WORM 分叉回执校验及预览图钉转义。
+- **`browser-ime` 套件（可选）：** 针对临时测试页面或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。
+- **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
+- **诚实的适用范围：** `browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
+
+## 快速开始
+
+```yaml title=".github/workflows/plate-verify.yml"
+name: Plate Verify
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: udecode/plate-verify-action@v1
+        with:
+          entry: src/editor.ts
+          suites: editor,sync-security,ai-sandbox
+          sarif-file: .plate-verify/results.sarif
+        env:
+          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+```
+
+## CLI 参数与退出码
+
+通过 `@platejs/cli` 直接在终端或 CI 脚本中运行 `plate verify`：
+
+```bash
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
+  --suite editor,sync-security,ai-sandbox \
+  --format sarif \
+  --out .plate-verify/results.sarif
+```
+
+| 参数 | 用途 |
+| --- | --- |
+| `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
+| `--suite <list>` | 逗号分隔的套件列表，可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
+| `--config <path>` | 加载导出了 `securityProfile`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.ts` 配置文件。 |
+| `--url <url>`、`--selector <css>` | 在 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
+| `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |
+| `--baseline <path>`、`--init-baseline`、`--update-baseline` | 强制执行单调不增长的基线、初始化新基线，或清理已修复条目。 |
+| `--seed <int>`、`--cases <int>`、`--steps <int>` | 控制确定性伪随机模糊测试参数（默认：种子 `1337`、`12` 个用例、`10` 步操作）。 |
+| `--replay <file>`、`--emit-test <dir>` | 在本地重放单个缩减反例 JSON，或生成独立的回归测试文件。 |
+| `--offline`、`--license-jwt <jwt>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT。 |
+
+退出码：
+
+- `0`：所选套件全部通过，无新增告警。
+- `1`：检出一个或多个告警，或单调基线检查失败。
+- `2`：配置、入口加载、授权校验错误，或正对照检查结论不明确。
+
+## 相关文档
+
+- [Plate Business](/cn/docs/business)
+- [安全内核](/cn/docs/business/security-kernel)
+- [合规 PDF](/cn/docs/business/compliance-pdf)
+- [安全验证包](/cn/docs/business/security-proof)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

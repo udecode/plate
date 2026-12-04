@@ -52,7 +52,236 @@ import {
 
 type DeliverablesLocale = 'cn' | 'en';
 type SliceTab = ProSliceCategory | 'all';
-type ArtifactCopy = { description: string; title: string };
+type ArtifactCopy = { description: string; infra?: string; title: string };
+type SliceCopy = { description: string; infra: string; title: string };
+
+const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
+  'agent-starter': {
+    description:
+      '开箱即用的 Next.js 16 + AI SDK v7 + @shadcn/react 智能体工作区套件：D1/Postgres 原子持久化、Upstash 限流、默认拒绝认证、collab-do 同步令牌、多问题人工确认与升级生成器。',
+    infra: 'Next.js 16（Cloudflare Workers + D1/DO 或 Vercel + Postgres）',
+    title: 'Plate Agent 入门套件',
+  },
+  'agent-workspace': {
+    description:
+      '无 platejs 依赖的 Cloudflare Worker 与 D1 原子持久化层，支持实时智能体文档产物、按轮次不可变检查点、版本回退与带哈希的只读分享链接。',
+    infra: 'Cloudflare Worker + D1',
+    title: '智能体产物工作区与分享 Worker',
+  },
+  approvals: {
+    description:
+      '锁不变式 Plate AST 审批、CODEOWNERS 法定人数签核、已验证有效期定时巡检与 D1 Worker 处理器。',
+    infra: 'Cloudflare Worker + D1 + Cron 触发器',
+    title: '正式审批与内容时效验证',
+  },
+  'board-workspace': {
+    description:
+      '基于 BaseBoardPlugin 的可视化白板工作区，内置 7 种图形插件、受限空间智能体工具、按查看者隔离的叠层同步与多模态对话画布 D1 Worker。',
+    infra: '浏览器 + Cloudflare DO 房间（可选 AI 智能体）',
+    title: '白板工作区与空间智能体',
+  },
+  'change-requests': {
+    description:
+      'Word .docx 修订记录导入（建议模式与直接红线模式）以及多作者变更请求审阅助手。',
+    infra: '浏览器或 Node.js / Edge Worker',
+    title: '变更请求与 Word 修订红线',
+  },
+  citations: {
+    description:
+      'BibTeX/CSL-JSON 解析器、交叉引用索引器，以及面向 Typst、CSP 锁定 Tufte HTML 与 Word OOXML SEQ/REF 的多目标引文编译 Worker。',
+    infra: 'Cloudflare Worker 或 Node.js',
+    title: '多目标引文与 BibTeX/CSL',
+  },
+  'collab-do': {
+    description:
+      '支持休眠的 Cloudflare Durable Object 文档房间，集成 SQLite 存储、防抖 D1 投影、签名令牌与 MCP 端点。',
+    infra: 'Cloudflare Workers + Durable Objects（SQLite）+ D1',
+    title: 'Cloudflare DO 协作与 MCP 房间',
+  },
+  'context-chips': {
+    description:
+      '多数据源 @ 上下文注册表、带非信任数据封装的服务端提及展开器与参数化命令运行器。',
+    infra: '浏览器 + 服务端路由或 Edge Worker',
+    title: '上下文标签与命令栏',
+  },
+  'database-block': {
+    description:
+      '表格/看板/时间线/日历/画廊/透视/图表结构化契约、精确小数台账计算引擎、frontmatter 查询求值器、CSP 沙箱 SVG 图表端点与 D1/Postgres 处理器。',
+    infra: 'Cloudflare Worker（D1）或 Postgres + DO 房间',
+    title: '数据库区块与记录引擎',
+  },
+  deck: {
+    description:
+      'Plate AST 幻灯片投影器、4 套主题、独立 CSP HTML 演示文稿、16:9 Chromium PDF/讲义导出与 DO 演讲者同步房间。',
+    infra: 'Cloudflare Worker + Durable Object + Browser Rendering（PDF）',
+    title: '幻灯片编译器与演讲者房间',
+  },
+  disclosure: {
+    description:
+      '跨标题与标签页的受众文档投影、脱敏 DOCX/HTML/Markdown 导出与交易对手子房间对账。',
+    infra: 'Node.js 或 Cloudflare Worker / DO 子房间',
+    title: '受众分级披露与洁净导出',
+  },
+  'docs-press': {
+    description:
+      '面向智能体的 /llms.txt 与 .md 工作区发布器，支持 Accept 内容协商、CSS @page 打印样式与 Typst/Chromium PDF Worker。',
+    infra: 'Cloudflare Worker + Browser Rendering 或 Typst 旁路服务',
+    title: '文档发布器与 PDF 排版 Worker',
+  },
+  'document-tabs': {
+    description:
+      '3 层嵌套文档标签页引擎、支持跨标签引用的多标签 /llms.txt 与 .md 编译器以及 Cloudflare Worker/D1 处理器。',
+    infra: 'Cloudflare Worker + D1',
+    title: '嵌套文档标签页工作区',
+  },
+  emailpress: {
+    description:
+      'Web 与 Outlook/Gmail/深色模式双端邮件 HTML 编译器、Resend 批量/广播适配器、订阅权限控制与 RFC 8058 退订。',
+    infra: 'Cloudflare Worker + D1 + Resend API',
+    title: '电子报与邮件双端发布器',
+  },
+  'floating-discussion': {
+    description:
+      '宽屏页边评论与作者修订密度控制器，配套默认拒绝的实时评论同步桥接。',
+    infra: '浏览器 + 任意 Plate SyncServer 或 DO 房间',
+    title: '悬浮讨论与评论同步',
+  },
+  gitsync: {
+    description:
+      '按源码位置最小化 diff 的 .md/.mdx 补丁器、GitHub App 与 GitLab 适配器、Webhook 验签、三方冲突检测与 Worker/D1 同步处理器。',
+    infra: 'Cloudflare Worker + D1 + GitHub App 或 GitLab 令牌',
+    title: 'Git/MDX 同步与动态 RFC',
+  },
+  guardrails: {
+    description:
+      '抗绕过规则包引擎、Vale 导入器、带 DLP 脱敏的 LanguageTool 与可溯源 LLM 适配器以及检查 Worker。',
+    infra: 'Cloudflare Worker 或 Node.js（可选 LanguageTool / LLM）',
+    title: '合规护栏与检查 Worker',
+  },
+  'ink-loop': {
+    description:
+      '端到端手写批注与服务端 AI 审阅闭环，结合 BaseInkPlugin 与同步服务器智能体。',
+    infra: 'Cloudflare Worker + Durable Object + 视觉大模型',
+    title: 'Ink-Loop 手写审阅房间',
+  },
+  'live-blocks': {
+    description:
+      '47 个 Plate 风格垂直场景组件、零 JS RSC 静态渲染器、无 platejs 依赖的 SpecStream/视觉/解说包 Worker、If-Match CAS 操作与 Records/Board/MCP 绑定。',
+    infra: 'Cloudflare Worker + D1（可选视觉大模型）',
+    title: '生成式 UI Live Blocks 专业版与 Worker',
+  },
+  'mcp-apps': {
+    description:
+      '无 platejs 依赖的 Cloudflare Worker 跨源沙箱代理，面向 SEP-1865 MCP Apps ui:// 微件，提供 HMAC 启动令牌绑定、HTTP CSP 编译与 HostContext 主题同步。',
+    infra: 'Cloudflare Worker（sandbox.<domain>）',
+    title: 'MCP Apps 跨源沙箱代理',
+  },
+  playbooks: {
+    description:
+      '带版本控制的法务条款手册评估、无标记 DOCX 重锚定、带 SHA-256 回执的红线导出与 Worker API。',
+    infra: 'Cloudflare Worker 或 Node.js + D1/KV',
+    title: '条款手册与红线往返',
+  },
+  'playwright-suite': {
+    description:
+      '可直接运行的 Playwright 浏览器验证套件，覆盖输入、IME 组合输入、斜杠菜单、表格、双标签页同步、手写批注与移动端视口。',
+    infra: 'Playwright 测试运行器（本地或 CI）',
+    title: 'Playwright UI 与 IME 验证套件',
+  },
+  'potion-mobile': {
+    description:
+      'Expo + react-native-webview 移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏。',
+    infra: 'Expo + react-native-webview + Cloudflare DO 同步',
+    title: 'Potion Mobile 伴侣应用（Expo）',
+  },
+  procedures: {
+    description:
+      '支持 SHA-256 修订版锁定的流程模板编译器、Stop-Step DAG 强制执行、字段分支与人机协作运行工具。',
+    infra: '浏览器 + Node.js 或 Cloudflare Worker',
+    title: '流程模板与工作流运行引擎',
+  },
+  'smart-chips': {
+    description:
+      '同构智能卡片 URL/字段引擎、带原始字节 HMAC 验签的 GitHub/Linear/HubSpot OAuth 连接器与按查看者隔离的 Worker 处理器。',
+    infra: 'Cloudflare Worker + D1/KV + OAuth 凭据',
+    title: '实时外部智能卡片',
+  },
+  sources: {
+    description:
+      '仅存位置的 D1 反向链接索引（带世代防重放）、环路受限的跨文档嵌入解析器与工作区引用漂移扫描器。',
+    infra: 'Cloudflare Worker + D1',
+    title: '反向链接索引与跨文档嵌入',
+  },
+  'synced-block': {
+    description:
+      '双向同步区块与 Loop 组件引擎、共享根 Plate 插件、带 CAS 修订版的 D1 枢纽、投票与 DO 扇出。',
+    infra: 'Cloudflare Worker + D1 + Durable Object 扇出',
+    title: '同步区块与 Loop 组件',
+  },
+  templates: {
+    description:
+      '冻结态模板编译器（if/else 条款、重复行、CSV 批量套打）以及面向收集表单与顺序签署的 D1 Workers。',
+    infra: 'Cloudflare Worker + D1',
+    title: '锁定模板与批量邮件合并',
+  },
+};
+
+const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
+  'plate-deploy-cloudflare':
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering，并执行在线冒烟验证。',
+  'plate-deploy-expo':
+    '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
+  'plate-deploy-vercel':
+    '将 Next.js Plate 前端部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。',
+  'plate-upgrade':
+    '结合三方 plate sync、codemod、迁移脚本与 Playwright 验证，跨版本平滑升级定制后的 Plate 应用。',
+};
+
+const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
+  'agent-artifact-workspace-security':
+    '智能体产物章节锁、托管策略上限、零存在性泄露分享与签名回执',
+  'agent-composer-security': '智能体输入器技能、DLP 与操控回执',
+  'agent-confinement': '仅建议模式智能体写入隔离',
+  'agent-starter-trust-boundary': '智能体入门套件租户、人工确认与交接边界',
+  'agent-workspace-trust-kernel': '智能体工作区信任内核与托管策略',
+  'artifact-ux-share-remix-security':
+    '产物设计令牌锁、零泄露分享/二创分支与签名分叉回执',
+  'authorized-sources-backlinks': '授权来源与反向链接隔离',
+  'board-overlay-isolation': '白板叠层隔离与画框锁定',
+  'citation-corpus-grounding': '引文语料溯源与伦理隔离墙',
+  'comment-governance': '评论治理与脱敏过滤',
+  'compliance-pdf': '零网络合规 PDF 导出',
+  'context-chips-command-bar': '上下文标签与命令栏权限范围',
+  'deck-redaction': '幻灯片演示文稿脱敏',
+  'document-tabs-acl': '文档标签页 ACL 隔离',
+  'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',
+  'formal-approvals-governance': '正式审批与签名回执',
+  'gitsync-premerge-security': 'Git/MDX 合并前安全门禁',
+  'guardrail-enforcement': '合规护栏实时拦截',
+  'immutable-audit-chain': '不可篡改 WORM 审计链',
+  'ink-loop-review-gate': 'Ink-Loop 手写审阅门禁',
+  'live-blocks-security': 'Live Blocks 准入、脱敏投影与回执',
+  'mcp-apps-security':
+    'MCP Apps 组织不放松 CSP、ui:// 固定、可见性防火墙、外链守卫、Spotlighting 与签名回执',
+  'multi-agent-room': '多智能体协作房间隔离',
+  'mutation-budgets': '智能体修改额度限制',
+  'playbook-ethical-wall-and-clause-lock': '条款手册锁定与伦理隔离墙',
+  'press-redaction': '发布文档与 /llms.txt 脱敏',
+  'procedure-enforcement': '流程步骤强制执行',
+  'records-aggregate-oracle': '聚合查询小分桶防推断抑制',
+  'records-field-acl': '记录字段级 ACL',
+  'relations-workbook-acl': '关联汇总与多表工作簿证明',
+  'revision-pinned-approvals': '修订版锁定审批',
+  'row-automation-policy': '行自动化与审批锁策略',
+  'section-tab-redaction': '章节与标签页在线脱敏',
+  'signed-comparison-receipts': '签名对比回执',
+  'smart-chips-oauth-isolation': '实时智能卡片 OAuth 隔离',
+  'synced-component-acl-and-quorum': '多根同步组件 ACL 与法定人数',
+  'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
+  'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
+  'template-firewall-signing': '锁定模板防火墙与顺序签署',
+  'wire-redaction': '同步帧线上级读取脱敏',
+};
 
 const SLICE_TABS: readonly SliceTab[] = [
   'governance',
@@ -69,15 +298,18 @@ const COPY = {
         'compliance-pdf': {
           description:
             '零网络 PDF 导出：不可逆脱敏、防 SSRF 的媒体内联、取证水印、元数据清理与 SHA-256 签名证明。',
+          infra: '自托管 Cloudflare Worker / Playwright / Typst（零外网出站）',
           title: '合规 PDF 导出服务',
         },
         'security-kernel': {
           description:
             '统一的服务端策略层：线上级脱敏、标签页与同步区块 ACL、仅建议式智能体沙箱、修改额度、锁定修订版的审批，以及 SHA-256 审计链。',
+          infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
           title: '安全内核',
         },
         'security-proof': {
           description: `${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及由 plate verify 在 CI 中运行的 PlateSecurityProfile 校验器。`,
+          infra: '本地运行器或 GitHub Actions / CI',
           title: '安全验证包',
         },
         verify: {
@@ -413,12 +645,17 @@ const QUIET_LINK =
 const EMERALD_LINK =
   'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-emerald-700 underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:text-emerald-400';
 
-function formatTierPrice(tierId: 'business' | 'pro') {
+function formatTierPrice(
+  tierId: 'business' | 'pro',
+  locale: DeliverablesLocale
+) {
   const price = PRICING_TIERS.find(
     (tier) => tier.id === tierId
   )?.annualPriceUsd;
 
-  return price ? `$${price.toLocaleString('en-US')}/yr` : null;
+  if (!price) return null;
+
+  return `$${price.toLocaleString('en-US')}${locale === 'cn' ? '/年' : '/yr'}`;
 }
 
 function getModulePath(files: readonly string[]) {
@@ -741,7 +978,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
         heading={t.heading}
         headingId="pro-deliverables-heading"
         label="Pro"
-        price={formatTierPrice('pro')}
+        price={formatTierPrice('pro', locale)}
         subtitle={t.subtitle}
       />
 
@@ -849,51 +1086,59 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
           className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3"
           data-slot="pro-slice-grid"
         >
-          {visibleSlices.map((slice) => (
-            <li
-              key={slice.name}
-              className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
-              data-pro-slice={slice.name}
-            >
-              <ProSliceVisual name={slice.name} />
-              <div className="flex flex-1 flex-col p-4">
-                <h4 className="text-sm font-medium text-foreground">
-                  {slice.title}
-                </h4>
-                <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
-                  @plate-pro/{slice.name}
-                </code>
-                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                  {slice.description}
-                </p>
-                <p
-                  className="mt-3 inline-flex h-5 max-w-full min-w-0 items-center gap-1.5 self-start rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground"
-                  title={slice.infra}
-                >
-                  <ServerIcon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{slice.infra}</span>
-                </p>
-                <div className="mt-auto flex items-center gap-4 pt-3 text-xs">
-                  {slice.demoHref && (
+          {visibleSlices.map((slice) => {
+            const cnSlice =
+              locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
+            const title = cnSlice?.title ?? slice.title;
+            const description = cnSlice?.description ?? slice.description;
+            const infra = cnSlice?.infra ?? slice.infra;
+
+            return (
+              <li
+                key={slice.name}
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
+                data-pro-slice={slice.name}
+              >
+                <ProSliceVisual locale={locale} name={slice.name} />
+                <div className="flex flex-1 flex-col p-4">
+                  <h4 className="text-sm font-medium text-foreground">
+                    {title}
+                  </h4>
+                  <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                    @plate-pro/{slice.name}
+                  </code>
+                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                    {description}
+                  </p>
+                  <p
+                    className="mt-3 inline-flex h-5 max-w-full min-w-0 items-center gap-1.5 self-start rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground"
+                    title={infra}
+                  >
+                    <ServerIcon aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">{infra}</span>
+                  </p>
+                  <div className="mt-auto flex items-center gap-4 pt-3 text-xs">
+                    {slice.demoHref && (
+                      <Link
+                        className={QUIET_LINK}
+                        href={hrefWithLocale(slice.demoHref, locale)}
+                      >
+                        {labels.liveDemo}
+                        <ArrowUpRightIcon aria-hidden className="size-3" />
+                      </Link>
+                    )}
                     <Link
                       className={QUIET_LINK}
-                      href={hrefWithLocale(slice.demoHref, locale)}
+                      href={hrefWithLocale(slice.docHref, locale)}
                     >
-                      {labels.liveDemo}
-                      <ArrowUpRightIcon aria-hidden className="size-3" />
+                      {labels.docs}
+                      <ArrowRightIcon aria-hidden className="size-3" />
                     </Link>
-                  )}
-                  <Link
-                    className={QUIET_LINK}
-                    href={hrefWithLocale(slice.docHref, locale)}
-                  >
-                    {labels.docs}
-                    <ArrowRightIcon aria-hidden className="size-3" />
-                  </Link>
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </div>
 
@@ -918,7 +1163,9 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                 {skill.name}
               </code>
               <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                {skill.description}
+                {locale === 'cn'
+                  ? (PRO_SKILL_DESC_CN[skill.name] ?? skill.description)
+                  : skill.description}
               </p>
             </li>
           ))}
@@ -942,7 +1189,7 @@ export function BusinessDeliverables({
     ...BUSINESS_MODULES.map((item) => ({
       docHref: item.docHref,
       identifiers: [`@plate-business/${item.name}`],
-      infra: item.infra,
+      infra: artifactCopy[item.name]?.infra ?? item.infra,
       name: item.name,
       path: getModulePath(item.files),
       description: artifactCopy[item.name]?.description ?? item.description,
@@ -970,7 +1217,7 @@ export function BusinessDeliverables({
         heading={t.heading}
         headingId="business-deliverables-heading"
         label="Business"
-        price={formatTierPrice('business')}
+        price={formatTierPrice('business', locale)}
         subtitle={t.subtitle}
       />
 
@@ -1209,7 +1456,10 @@ export function BusinessDeliverables({
                     {group.canaries.map((canary) => (
                       <li key={canary.id} className="min-w-0">
                         <p className="text-[13px] leading-snug text-foreground">
-                          {canary.title}
+                          {locale === 'cn'
+                            ? (BUSINESS_CANARY_TITLES_CN[canary.id] ??
+                              canary.title)
+                            : canary.title}
                         </p>
                         <code className="mt-0.5 block font-mono text-[11px] break-all text-muted-foreground">
                           {canary.id}

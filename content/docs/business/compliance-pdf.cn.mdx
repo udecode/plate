@@ -1,0 +1,50 @@
+---
+title: 合规 PDF
+description: 在自有基础设施中渲染不可逆脱敏、零网络出站、清理元数据并附带加密证明的合规 PDF。
+---
+
+<BusinessModuleInfo name="compliance-pdf" />
+
+`@plate-business/compliance-pdf` 将自有源码的 PDF 导出服务安装到 `src/server/plate-security/compliance-pdf/`。它以不可逆 AST 脱敏、零浏览器外网流量与可校验加密回执，替代转发 Cookie 的无头浏览器打印路由与 CSS 遮罩方案。
+
+## 强制保障内容
+
+- **渲染前不可逆 AST 脱敏：** 在生成 HTML 或 Typst 输出前先从文档树中剥离受限区块、章节、标签页、评论与作者修订，确保隐藏文本绝不进入 PDF 文件。
+- **零网络浏览器与 Typst 渲染器：** 内置面向 Cloudflare Browser Rendering（`createCloudflareBrowserRenderer`）与 Node Playwright（`createPlaywrightRenderer`）的离线禁 JS 适配器，以及支持 PDF/A-2b 归档标准的无浏览器 Typst 渲染器（`createTypstComplianceRenderer`）。
+- **防 SSRF 媒体内联：** 通过你自己的存储回调（如 R2 或 S3）或显式白名单解析私有图片，拦截回环地址与云元数据地址，并在渲染前拒绝 SVG 等非光栅格式。
+- **取证水印、元数据清理与签名证明：** 加盖收件人与文档哈希水印，原地清理 `/Info` 与 `/ID` PDF 元数据，将导出记录写入你的 WORM `AuditStore`，并返回可用 `verifyCompliancePdfAttestation` 验签的 Ed25519 或 HMAC-SHA256 证明。
+- **受众脱敏幻灯片 PDF：** `renderComplianceDeckPdf` 在渲染 16:9 横版演示文稿前会剥离演讲者备注、隐藏幻灯片、受限章节与画框外白板项，并将收件人交付物与仅限服务端留存的审计元数据隔离。
+- **诚实的适用范围：** `renderCompliancePdf` 在导出时执行你配置的 `RedactionPolicy` 与 `MediaInlineOptions`；请传入应用的 `plugins`（或 `createStaticEditor`）以确保自定义区块准确序列化，并使用 Chromium HTML 渲染器执行 `renderComplianceDeckPdf`。
+
+## 快速开始
+
+```ts
+import { createPlaywrightRenderer, renderCompliancePdf } from '@/server/plate-security/compliance-pdf';
+import { kernel, syncServer } from '@/server/security';
+
+export const result = await renderCompliancePdf({
+  attestationKey: { algorithm: 'hmac-sha256', secret: process.env.PDF_SIGNING_SECRET! },
+  auditStore: kernel.auditStore,
+  grant,
+  plugins: editorPlugins,
+  policyVersion: kernel.profile.policyVersion,
+  redaction: kernel.redactionPolicy ?? {},
+  renderer: createPlaywrightRenderer({ browser }),
+  room: 'contract-42',
+  server: syncServer,
+  watermark: { recipient: 'auditor@acme.com' },
+});
+```
+
+## 随附私有参考手册
+
+运行 `npx @platejs/cli sync @plate-business/compliance-pdf` 时，会同步将 `src/server/plate-security/compliance-pdf/README.md` 复制到你的代码库。这份私有手册详述了每个渲染器适配器、SSRF 与媒体内联选项、WORM 导出日志、PDF 元数据清理细节以及 `plate-security-hardening` 技能说明。
+
+## 相关文档
+
+- [Plate Business](/cn/docs/business)
+- [安全内核](/cn/docs/business/security-kernel)
+- [安全验证包](/cn/docs/business/security-proof)
+- [Plate Verify CI](/cn/docs/business/verify)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

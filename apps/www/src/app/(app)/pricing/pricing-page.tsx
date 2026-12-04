@@ -72,11 +72,53 @@ const COPY = {
     compareLink: '对比 Plate 与 Tiptap、Lexical 及其他 6 款编辑器',
     copyIntakeButton: '复制 AI 采购评估提示词',
     copyIntakeCopied: '已复制提示词',
+    customPrice: '定制',
     dismissBanner: '关闭提示',
     enterpriseBillingNote: '异步报价 · 无销售电话',
+    faq: [
+      {
+        answer:
+          '是的。每个 platejs 包、插件、编解码器、同步引擎和复制式 shadcn UI 组件都保持 MIT 开源。付费方案只构建在公开 MIT API 之上，从不把核心钩子或缺陷修复锁进付费墙。',
+        question: 'Plate 会把核心编辑器功能从 MIT 开源版中拆走吗？',
+      },
+      {
+        answer:
+          'Pro（$1,490/年，折合 $124/月）与 Business（$4,990/年，折合 $416/月）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，同时保留已安装代码的永久使用权。数字源码授权一经访问不予退款，建议先用 MIT 核心和 Potion 在线演示完成评估。',
+        question: '为什么仅按年计费？不续费会怎样？',
+      },
+      {
+        answer:
+          '一份 Pro 或 Business 授权覆盖 1 个组织下的不限开发者与不限内部或自有 SaaS 应用。需要将 Plate Pro 或 Business 源码交付给客户代码库的外包机构、向终端客户再分发源码的 AI 应用构建平台，以及多法人企业集团需要 Enterprise / OEM 授权。',
+        question: '「1 个组织」覆盖哪些范围？什么时候需要 OEM？',
+      },
+      {
+        answer:
+          '不会。Plate 不托管客户的生产服务器，也不接触客户 PII。Pro 部署技能与 Business 安全 TypeScript 模块直接安装到你自己的 Cloudflare、Vercel 或 VPC 基础设施中。Enterprise / OEM 采购全程通过邮件异步完成书面报价，不安排销售电话。',
+        question: 'Plate 会托管我的生产文档吗？Enterprise 需要开销售电话吗？',
+      },
+      {
+        answer:
+          '现有 €299 Personal 与 €799 Teams 买家将自动保留 Founding Plus 身份及终身模板访问权限，Personal 自动升级为不限组织开发者，并享 Business 8 折（20% 折扣）。pro.platejs.org 会继续为 v53 买家稳定运行。',
+        question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
+      },
+      {
+        answer:
+          '当前 Pro（$1,490/年）与 Business（$4,990/年）均为早期组织锁定的 Beta 优惠价，正式版（GA）发布后会上调。每张交付卡片与 /pricing.md 都会明确标注「现已可用」或「早期访问」，在 Business 交付物正式开放前不会向 Business 扣费。',
+        question: '这些 Beta 价格会锁定吗？目前哪些内容已上线？',
+      },
+    ],
     faqHeading: '常见问题',
     faqPrompt: '仍在评估？请发邮件至',
     foundingBadge: 'Founding Plus 永久权益保障',
+    foundingPlus: {
+      rules: [
+        '现有 Plate Plus 终身版买家（€299 Personal 与 €799 Teams）将以 Founding Plus 身份保留终身模板访问权限。',
+        'Founding Plus Personal 买家自动从 1 个开发者席位升级为 1 个组织（不限开发者与自有应用），与 Pro 权益一致，无需额外支付 €499 升级费。',
+        'pro.platejs.org 将继续为 Plate v53 Plus 买家稳定运行，现有应用无需依赖 Beta 测试基础设施。',
+        'Founding Plus 持有者升级至 Business（$4,990/年）时自动享 20% 忠实用户折扣。',
+      ],
+      title: 'Founding Plus（现有 Plate Plus 终身版买家）',
+    },
     freeBillingNote: 'MIT 永久开源',
     heroSubtitle:
       '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供全栈模板、自有源码模块与服务端安全。',
@@ -99,6 +141,7 @@ const COPY = {
     metaLine: ['按年授权', 'Beta 锁定价', '1 组织不限开发者与自有应用'],
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
     openLegacyPortal: '打开 v53 Plus 门户',
+    priceYearUnit: '/年',
     seeDeliverables: {
       business: `查看安全与 ${BUSINESS_CANARY_COUNT} 项测试`,
       pro: `查看模板与 ${PRO_SLICE_COUNT} 个模块`,
@@ -113,6 +156,72 @@ const COPY = {
       business: '查看 Business 文档',
       pro: '查看 Pro 文档',
     },
+    tiers: {
+      business: {
+        badge: '零 PII',
+        cardAvailabilityNote: '早期访问 · 自托管',
+        cardDescription:
+          '部署在你自有基础设施中的服务端安全模块与形式化验证 CI。',
+        cardHighlights: [
+          '安全内核与字段级 ACL',
+          '零网络合规 PDF 导出',
+          '沙箱化 AI 智能体写入',
+          'WORM 审计链与审批',
+          'plate verify CI 与 Action',
+          `${BUSINESS_CANARY_COUNT} 项必拦安全金丝雀`,
+        ],
+        cardHighlightsIntro: '包含 Pro 全部内容，外加：',
+        ctaEarlyAccess: '申请早期访问',
+        ctaLive: '开通 Business',
+      },
+      enterprise: {
+        badge: 'OEM · 异步',
+        cardAvailabilityNote: '书面报价 · 发票结算',
+        cardDescription: 'OEM 授权、多实体范围与定制条款，全程邮件异步沟通。',
+        cardHighlights: [
+          'OEM 与客户源码再分发',
+          '多实体组织授权范围',
+          '定制 DPA 与安全问卷',
+          '发票结算、LTS 与 SLA',
+          '可选离线 CI 交付',
+        ],
+        cardHighlightsIntro: '包含 Business 全部内容，外加：',
+        ctaLabel: '申请书面报价',
+      },
+      free: {
+        cardAvailabilityNote: '现已可用 · 公开仓库与 npm',
+        cardDescription:
+          '包含全部核心包、插件、编解码器与 UI 套件，永久 MIT 开源。',
+        cardHighlights: [
+          '全部 MIT 包与编解码器',
+          '复制式 shadcn Plate UI 套件',
+          'BYOK AI 与 WebMCP 钩子',
+          '可自托管的实时同步',
+          '公开编程智能体技能',
+          '面向智能体的文档与 /llms.txt',
+        ],
+        cardHighlightsIntro: '完整编辑器，包含：',
+        ctaLabel: '免费开始',
+        secondaryCtaLabel: '打开构建器',
+      },
+      pro: {
+        badge: 'Beta 价',
+        cardAvailabilityNote: 'Potion 已上线 · 模块早期访问',
+        cardDescription: '全栈应用模板，配套自托管部署与持续升级技能。',
+        cardHighlights: [
+          'Potion、Paper 与 Plate Agent',
+          'Potion Mobile（Expo）应用',
+          `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
+          '随附模块私有 README',
+          '4 个部署与升级技能',
+          'Playwright UI 与 IME 测试套件',
+        ],
+        cardHighlightsIntro: '包含 Free 全部内容，外加：',
+        ctaEarlyAccess: '申请 Pro 早期访问',
+        ctaLive: '开通 Pro',
+      },
+    },
+    tiersAriaLabel: '定价方案',
   },
   en: {
     agentBannerPrefix: 'AI agent? Read',
@@ -131,11 +240,17 @@ const COPY = {
     compareLink: 'Compare Plate vs. Tiptap, Lexical & 6 other editors',
     copyIntakeButton: 'Copy AI intake prompt',
     copyIntakeCopied: 'Copied intake prompt',
+    customPrice: 'Custom',
     dismissBanner: 'Dismiss notice',
     enterpriseBillingNote: 'Async quote · no sales calls',
+    faq: PRICING_FAQ,
     faqHeading: 'Questions',
     faqPrompt: 'Still deciding? Email',
     foundingBadge: 'Founding Plus grandfathering',
+    foundingPlus: {
+      rules: FOUNDING_PLUS_SUMMARY.rules,
+      title: FOUNDING_PLUS_SUMMARY.title,
+    },
     freeBillingNote: 'MIT open source forever',
     heroSubtitle:
       'Every core package, plugin, codec, and UI kit stays MIT. Paid tiers add full-stack apps, copy-owned modules, and self-hosted security.',
@@ -162,6 +277,7 @@ const COPY = {
     ],
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
     openLegacyPortal: 'Open v53 Plus portal',
+    priceYearUnit: '/yr',
     seeDeliverables: {
       business: `See security & ${BUSINESS_CANARY_COUNT} checks`,
       pro: `See apps & ${PRO_SLICE_COUNT} modules`,
@@ -176,6 +292,7 @@ const COPY = {
       business: 'Explore Business docs',
       pro: 'Explore Pro docs',
     },
+    tiersAriaLabel: 'Pricing tiers',
   },
 } as const;
 
@@ -290,7 +407,7 @@ function formatTierHeadlinePrice(
   if (tier.annualPriceUsd === null) {
     return {
       billingNote: t.enterpriseBillingNote,
-      primary: 'Custom',
+      primary: t.customPrice,
       unit: null,
     };
   }
@@ -302,7 +419,42 @@ function formatTierHeadlinePrice(
   return {
     billingNote: t.monthlyBillingNote(Math.round(tier.annualPriceUsd / 12)),
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
-    unit: '/yr',
+    unit: t.priceYearUnit,
+  };
+}
+
+function getLocalizedTierCopy(tier: PricingTier, locale: PricingLocale) {
+  if (locale === 'en') {
+    return {
+      badge: tier.badge,
+      cardAvailabilityNote: tier.cardAvailabilityNote,
+      cardDescription: tier.cardDescription,
+      cardHighlights: tier.cardHighlights,
+      cardHighlightsIntro: tier.cardHighlightsIntro,
+      ctaLabel: tier.ctaLabel,
+      secondaryCtaLabel: tier.secondaryCtaLabel,
+    };
+  }
+
+  const cnTier = COPY.cn.tiers[tier.id];
+  const ctaLabel =
+    'ctaLabel' in cnTier
+      ? cnTier.ctaLabel
+      : tier.checkoutMode === 'stripe-handoff'
+        ? cnTier.ctaLive
+        : cnTier.ctaEarlyAccess;
+
+  return {
+    badge: 'badge' in cnTier ? cnTier.badge : tier.badge,
+    cardAvailabilityNote: cnTier.cardAvailabilityNote,
+    cardDescription: cnTier.cardDescription,
+    cardHighlights: cnTier.cardHighlights,
+    cardHighlightsIntro: cnTier.cardHighlightsIntro,
+    ctaLabel,
+    secondaryCtaLabel:
+      'secondaryCtaLabel' in cnTier
+        ? cnTier.secondaryCtaLabel
+        : tier.secondaryCtaLabel,
   };
 }
 
@@ -419,10 +571,11 @@ export function PricingPageClient({
         </section>
 
         <section
-          aria-label="Pricing tiers"
+          aria-label={t.tiersAriaLabel}
           className="mt-5 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-6 md:grid-cols-2 xl:grid-cols-4"
         >
           {PRICING_TIERS.map((tier) => {
+            const tierCopy = getLocalizedTierCopy(tier, locale);
             const price = formatTierHeadlinePrice(tier, t);
             const isHighlighted = tier.id === 'pro';
             const rawCtaHref =
@@ -455,7 +608,7 @@ export function PricingPageClient({
               >
                 <div className="flex h-6 items-center justify-between gap-2">
                   <h2 className="text-base font-semibold">{tier.name}</h2>
-                  {tier.badge && (
+                  {tierCopy.badge && (
                     <Badge
                       className={cn(
                         'shrink-0 rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
@@ -463,13 +616,13 @@ export function PricingPageClient({
                       )}
                       variant="outline"
                     >
-                      {tier.badge}
+                      {tierCopy.badge}
                     </Badge>
                   )}
                 </div>
 
                 <p className="mt-2 text-sm leading-5 text-pretty text-muted-foreground">
-                  {tier.cardDescription}
+                  {tierCopy.cardDescription}
                 </p>
 
                 <div className="mt-4">
@@ -500,12 +653,12 @@ export function PricingPageClient({
                   >
                     {isInternalHref ? (
                       <Link href={{ pathname: ctaHref }}>
-                        {tier.ctaLabel}
+                        {tierCopy.ctaLabel}
                         <ArrowRightIcon className="size-3.5" />
                       </Link>
                     ) : (
                       <a href={ctaHref}>
-                        {tier.ctaLabel}
+                        {tierCopy.ctaLabel}
                         <ArrowUpRightIcon className="size-3.5" />
                       </a>
                     )}
@@ -545,7 +698,7 @@ export function PricingPageClient({
                     </Button>
                   ) : (
                     tier.secondaryCtaHref &&
-                    tier.secondaryCtaLabel && (
+                    tierCopy.secondaryCtaLabel && (
                       <Button
                         asChild
                         className={secondaryClassName}
@@ -553,7 +706,7 @@ export function PricingPageClient({
                         variant="ghost"
                       >
                         <Link href={{ pathname: tier.secondaryCtaHref }}>
-                          {tier.secondaryCtaLabel}
+                          {tierCopy.secondaryCtaLabel}
                           <ArrowRightIcon className="size-3.5" />
                         </Link>
                       </Button>
@@ -563,13 +716,13 @@ export function PricingPageClient({
 
                 <div className="mt-4 border-t pt-4">
                   <p className="text-xs text-muted-foreground">
-                    {tier.cardAvailabilityNote}
+                    {tierCopy.cardAvailabilityNote}
                   </p>
                   <p className="mt-2.5 text-sm font-medium text-foreground">
-                    {tier.cardHighlightsIntro}
+                    {tierCopy.cardHighlightsIntro}
                   </p>
                   <ul className="mt-2.5 flex flex-col gap-2 text-sm">
-                    {tier.cardHighlights.map((highlight) => (
+                    {tierCopy.cardHighlights.map((highlight) => (
                       <li
                         key={highlight}
                         className="flex items-start gap-2 leading-5 text-foreground/90"
@@ -822,10 +975,10 @@ export function PricingPageClient({
                 className="mt-2 text-xl font-semibold tracking-tight"
                 id="founding-plus-heading"
               >
-                {FOUNDING_PLUS_SUMMARY.title}
+                {t.foundingPlus.title}
               </h2>
               <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm text-muted-foreground sm:grid-cols-2">
-                {FOUNDING_PLUS_SUMMARY.rules.map((rule) => (
+                {t.foundingPlus.rules.map((rule) => (
                   <li key={rule} className="flex items-start gap-2">
                     <CheckIcon
                       className={cn('mt-0.5 size-4 shrink-0', EMERALD_CHECK)}
@@ -888,7 +1041,7 @@ export function PricingPageClient({
             collapsible
             type="single"
           >
-            {PRICING_FAQ.map((item) => (
+            {t.faq.map((item) => (
               <AccordionItem key={item.question} value={item.question}>
                 <AccordionTrigger className="text-base hover:no-underline">
                   {item.question}

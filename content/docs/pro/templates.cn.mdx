@@ -1,0 +1,84 @@
+---
+title: Pro 模板
+description: 克隆并部署 Potion、Paper、Potion Mobile 与 Plate Agent 全栈模板。
+---
+
+Plate Pro 提供四个全栈编辑器模板，全部构建在公开 MIT `platejs` API 与自托管基础设施之上（各方案当前开放状态见[定价](/cn/pricing)）。克隆模板仓库前，请先在 [/cn/account](/cn/account) 将团队开发者邀请至 `plate-plus` GitHub 组织。
+
+## Potion
+
+**当前状态：** 现已可用（[在线演示](https://potion.platejs.org)）
+
+Potion 是一款基于 Plate beta、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步构建的 Notion 风格协作工作区。
+
+- **技术栈：** Plate beta、复制式 `@plate/*` shadcn UI、TanStack Start、Cloudflare Workers + Durable Objects（`platejs/sync/cloudflare`）+ D1 + Browser Rendering。
+- **内置工作流：** 层级工作区侧边栏、斜杠命令、AI 菜单与副驾驶、区块拖拽排序、表格、媒体、评论、修订建议与多标签页实时协作。
+- **克隆与部署：**
+
+```bash
+git clone https://github.com/plate-plus/potion.git
+cd potion
+```
+
+配合 `plate-deploy-cloudflare` 技能即可一次性完成 Workers、Durable Objects、D1、R2 配置与在线冒烟验证。
+
+## Paper
+
+**当前状态：** 早期访问
+
+Paper 是一款基于 Plate beta 构建的分页文档与审阅工作区，面向长文档起草、合同红线审阅与精准打印导出。
+
+- **技术栈：** Plate beta、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步。
+- **内置工作流：** 连续分页（`PaginationPlugin`）、宽屏页边评论与作者修订（`@plate-pro/floating-discussion`）、Word `.docx` 导入导出与追踪修订红线（`@plate-pro/change-requests`），以及打印与 PDF 导出。
+- **克隆与部署：**
+
+```bash
+git clone https://github.com/plate-plus/paper.git
+cd paper
+```
+
+使用 `plate-deploy-cloudflare` 部署到 Cloudflare，或使用 `plate-deploy-vercel` 将前端适配至 Vercel。
+
+## Potion Mobile
+
+**当前状态：** 早期访问
+
+Potion Mobile 是自托管的 Expo + `react-native-webview` 移动端伴侣应用，以 `@plate-pro/potion-mobile` 模块交付并构建在 MIT `@plate/mobile-webview-bridge` 之上。底层桥接契约见 [移动端 WebView](/cn/docs/mobile)。
+
+- **技术栈：** Expo Router 原生标签栏、`react-native-webview`、`@better-auth/expo` Bearer + SecureStore 会话（不依赖 `file://` Cookie）、`expo-sqlite` 离线文档缓存与带全文检索的变更发件箱、Cloudflare DO `Origin: null` 同步网关、生物识别锁以及 iOS `WKWebView` `onContentProcessDidTerminate` 进程恢复。
+- **安装与部署：**
+
+```bash
+npx shadcn@latest add @plate-pro/potion-mobile
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
+
+使用 `plate-deploy-expo` 通过 Expo EAS 构建、校验并提交 iOS 与 Android 安装包。
+
+## Plate Agent
+
+**当前状态：** 早期访问（[在线演示](https://agent.ziad-beyens.workers.dev) · [交互预览](/blocks/agent-starter-demo)）
+
+Plate Agent 是开箱即用的 Next.js 16 + AI SDK v7 智能体工作区入门套件，既可作为独立仓库（`plate-plus/agent`）克隆，也可通过 `@plate-pro/agent-starter` 安装在 MIT `@plate/agent-starter` 之上。
+
+- **技术栈：** Next.js 16 App Router、AI SDK v7、Better Auth、D1 或 Postgres 持久化、Upstash 限流与 `@plate-pro/collab-do` Durable Object 房间。
+- **工作区界面：** 富文本 `PromptEditor`、多问题 `ask_user` 确认流以及实时 Docs、Board、Ink 与 Table 产物。
+- **克隆与部署：**
+
+```bash
+git clone https://github.com/plate-plus/agent.git
+cd agent
+```
+
+也可以直接将模块添加到现有 Next.js 16 应用中：
+
+```bash
+npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
+```
+
+使用 `plate-deploy-cloudflare` 部署到 Cloudflare Workers，或通过 `plate-deploy-vercel` 部署到 Vercel 并配套同步 Worker。
+
+## 保持模板持续更新
+
+四个模板都会把完整源码直接复制到你的仓库，你可以自由修改每个组件、Schema 与路由。使用 `plate-upgrade` 技能与三方 `npx @platejs/cli sync` 拉取 Plate 新版本更新，不会覆盖本地定制代码。订阅结束后，你仍对已安装的每个模板享有永久运行与发布授权，详见[商业许可](/cn/docs/license)。

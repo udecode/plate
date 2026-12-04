@@ -1,0 +1,144 @@
+---
+title: Plate Business
+description: 在自有基础设施中强制执行服务端安全边界，运行 40 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
+---
+
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、40 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+
+- **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
+- **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
+- **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/cn/docs/license)。
+
+## 安装 Business 模块与技能
+
+先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后同步全部三个安全模块与安全加固技能：
+
+```bash
+npx @platejs/cli sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+```
+
+接着同步 `plate-security-hardening` 编程智能体技能：
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+```
+
+| 模块 | 安装路径 | 强制保障内容 | 文档 |
+| --- | --- | --- | --- |
+| `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | 统一的 `createPlateSecurity(policy)` 内核：线上级 `projectRead` 脱敏、多根文档标签页与同步区块 ACL、仅建议式 AI 智能体沙箱、修改额度限制、修订版锁定审批、签名对比回执、WORM SHA-256 审计链以及 `PlateSecurityProfile` 导出。 | [安全内核](/cn/docs/business/security-kernel) |
+| `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | 零网络 `renderCompliancePdf` 导出服务：在 HTML/Typst 渲染前执行不可逆 AST 脱敏、防 SSRF 媒体内联、禁用 JS 的离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | 全部 40 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接 `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share` 的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+
+### 诚实的线上脱敏适用范围
+
+`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。共享同一主房间的实时 `access: 'suggest'` 协作者会收到主房间状态；当外部交易对手需要隔离的实时协同编辑时，请使用 `kernel.createSubRoomConfig(...)`。
+
+## 40 项必拦金丝雀覆盖的五大安全边界
+
+`@plate-business/security-proof` 在五大核心安全边界上提供 40 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
+
+- **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
+- **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
+- **审批与不可篡改审计：** 修订版锁定审批、职责分离、投票法定人数、签名对比、手写审阅门禁、零存在性泄露的分享/二创分支与 WORM SHA-256 审计链。
+- **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出。
+- **PR 阻断式验证（`plate verify`）：** 带正负对照的确定性 CI 套件、最小化反例缩减以及面向 GitHub Code Scanning 的 SARIF 输出。
+
+### 完整 40 项安全金丝雀覆盖表
+
+| # | 金丝雀 ID | 验证的安全边界 |
+| --- | --- | --- |
+| 1 | `wire-redaction` | 投影读取、`document.records`、跨叶子节点 PII 与服务端智能体中的金丝雀字节零泄露。 |
+| 2 | `agent-confinement` | 拒绝智能体直接 `edit`/`decide`、服务端锁定写入拒绝、记录集合白名单与媒体 URL 拦截。 |
+| 3 | `mutation-budgets` | 单次提交操作数、字节数、删除比例、触及区块数、房间速率限制与解析前帧大小限制。 |
+| 4 | `revision-pinned-approvals` | 拒绝非决策者审批、单字节漂移即拒绝且不消耗 nonce、拒绝重放攻击。 |
+| 5 | `immutable-audit-chain` | 服务端提交原子封存、WORM 归档前禁止压缩、崩溃恢复对账与篡改检测。 |
+| 6 | `compliance-pdf` | 解压 `/FlateDecode` 流中金丝雀字节零残留、SSRF 拦截、0 次 Chromium 网络请求、元数据清理与证明篡改检测。 |
+| 7 | `multi-agent-room` | 只读授权撤销生效、递归智能体轨迹 PII/ID 脱敏与职责分离审批校验。 |
+| 8 | `section-tab-redaction` | 实时 WebSocket、`getDocument`、提交后标题拆分线上脱敏、智能体嵌套根隔离与洁净导出。 |
+| 9 | `context-chips-command-bar` | 默认拒绝拦截、提取文本前先做 AST 脱敏、路径遍历拒绝、XML 闭合标签转义与命令工具白名单。 |
+| 10 | `press-redaction` | 零存在性泄露的脱敏 `/llms.txt` 与 `.md` 源、Typst 转义与 CSS `@page` 页边距盒转义。 |
+| 11 | `procedure-enforcement` | Stop-Step 拦截、修订哈希漂移拒绝、职责分离签核、WORM 审计链与 Standard Webhooks SSRF/3xx 拦截。 |
+| 12 | `authorized-sources-backlinks` | 零存在性泄露的反向链接脱敏、无权嵌入内容不透明占位、循环引用终止与 WORM 引用漂移回执。 |
+| 13 | `records-field-acl` | 先行后列 ACL 脱敏、零泄露筛选/排序/分组拒绝、公式污点防御、台账基线校验与 OWASP CSV 防注入。 |
+| 14 | `deck-redaction` | 零泄露幻灯片投影，彻底移除演讲者备注、草稿与隐藏幻灯片、受限章节及画框外白板草稿。 |
+| 15 | `signed-comparison-receipts` | 域隔离签名对比回执，拒绝过期文档、版本漂移、`.docx` 篡改、跨协议重放与自我审批。 |
+| 16 | `guardrail-enforcement` | 实时服务端写入拦截（含 Unicode 混淆字符与跨叶子节点绕过）、评论护栏与导出前零密钥门禁。 |
+| 17 | `playbook-ethical-wall-and-clause-lock` | 零存在性泄露的案件隔离墙、拒绝伪造条款标签、字段填充权限与 WORM 偏离台账。 |
+| 18 | `formal-approvals-governance` | CODEOWNERS 法定人数、TOCTOU 漂移拒绝、已批章节锁定执行、已验证有效期过期与 21 CFR Part 11 WORM 链。 |
+| 19 | `template-firewall-signing` | 固定条款锁防御、零存在性泄露条款裁剪、隔离批量邮件合并与签名顺序签署封签。 |
+| 20 | `document-tabs-acl` | 多根文档标签页清单级联脱敏、标签页链接清理、Tab 0 拒绝时 Schema 保活、兄弟标签页写入拒绝与零泄露标签源。 |
+| 21 | `comment-governance` | 脱敏区块与跨锚点引用过滤、内部伦理隔离墙、伪造操作者拒绝与零 PII WORM 评论审计。 |
+| 22 | `synced-component-acl-and-quorum` | 零存在性泄露同步组件投影、未授权共享根写入拒绝、DAG 环路与深度守卫及签名投票回执。 |
+| 23 | `gitsync-premerge-security` | 零原始回显的合并前密钥/DLP 扫描、可见性脱敏、离线链接与遍历拦截、受保护分支限制与签名合并前封签。 |
+| 24 | `citation-corpus-grounding` | 带 WORM 引文审计链的语料溯源校验、拒绝伪造引用键、伦理隔离墙与 Typst 指令检查。 |
+| 25 | `smart-chips-oauth-isolation` | AES-256-GCM AAD 租户/查看者 OAuth 隔离、零泄露字段脱敏、CRDT 夹带拒绝与 DNS 固定 SSRF/3xx 拦截。 |
+| 26 | `emailpress-paywall-and-broadcast-isolation` | 基于角色与订阅层级的付费墙裁剪、按收件人隔离的 HMAC RFC 8058 退订、CRLF/SSRF 拒绝与签名群发封签。 |
+| 27 | `ink-loop-review-gate` | 带域隔离签名回执的修订锁定手写执行门禁、职责分离审阅、脱敏隔离与 WORM 审计链。 |
+| 28 | `relations-workbook-acl` | 双世界关联汇总无干扰、拒绝无权列汇总、服务端多工作表工作簿校验与域隔离证明回执。 |
+| 29 | `records-aggregate-oracle` | 贡献者级小分桶抑制、主导项保护、带边际值隐藏的互补透视抑制与零泄露聚合查询。 |
+| 30 | `table-portals-row-owner-acl` | 双世界行所有者线上无干扰、单元格条件流转、流转级审批职责分离、强 Schema 锁、仅管理员 View As 围栏、条件表单防伪造与域隔离变更回执。 |
+| 31 | `row-automation-policy` | 职责分离的行审批锁（拦截自批、智能体审批与管理员绕过）、循环与跳数上限、更新请求字段防火墙与投影脱敏、防 SSRF 签名 Webhook 及签名 WORM 审计链校验。 |
+| 32 | `table-io-quarantine-and-redacted-xlsx` | 隔离 `.csv`/`.xlsx`/Airtable 导入（ZIP 炸弹、XXE、外部关联、零回显 DLP 阻断/脱敏、列/主键/替换/Schema 演进 ACL）、双世界字节一致的脱敏多表 `.xlsx` 导出（含公式/DDE 中和）及域隔离导入导出回执。 |
+| 33 | `board-overlay-isolation` | 按查看者隔离的白板智能体叠层投影（零隐藏画框存在性泄露）、绑定操作者且防 XSS 的叠层发布，以及受限画框、成员移动与绑定箭头的服务端写锁。 |
+| 34 | `agent-composer-security` | 原始上下文展开时拒绝保留技能、服务端技能与命令工具白名单交集、覆盖插槽/原始粘贴/语音清理的零回显全出站 DLP 以及防篡改 WORM 操控回执。 |
+| 35 | `agent-workspace-trust-kernel` | 默认拒绝的托管工作区策略、按智能体限定的服务端写入上限、强制令牌防重放校验、零泄露上下文 Spotlighting、无条件密钥污点出站拦截、子智能体不可提权及哈希链 WORM 工作区回执。 |
+| 36 | `agent-starter-trust-boundary` | 跨租户线程/产物/同步隔离、服务端推导问卷与 WebMCP 仅建议执行、全界面零回显提示词/附件 DLP、部署拓扑白名单以及防篡改 WORM 交接封签。 |
+| 37 | `agent-artifact-workspace-security` | 服务端章节锁（覆盖编辑、重排、标题拆分、嵌套根与回退）、不可提权的托管策略权限上限、双世界字节一致零泄露分享脱敏以及域隔离 WORM 检查点与回滚回执。 |
+| 38 | `mcp-apps-security` | 组织级不可放松的 CSP 白名单与黑名单、模板固定、不透明 iframe 沙箱执行、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开、微件上下文更新 Spotlighting 及签名 WORM RPC 审计回执。 |
+| 39 | `live-blocks-security` | 默认拒绝的服务端组件目录、主根与嵌套根上的解析后 URL 与公式准入校验、仅建议式智能体限制、双世界字节一致的 Live Block 与记录元数据脱敏以及域隔离 WORM 操作回执。 |
+| 40 | `artifact-ux-share-remix-security` | 封闭枚举服务端设计令牌与目标锁、仅建议式直接写入夹带防御、双世界字节一致的分享与二创投影（仅保留可见区块设计令牌并剥离作者评论与图钉）及域隔离 WORM 分叉回执。 |
+
+## `plate verify` CI 与 GitHub Action
+
+使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
+
+```bash
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox
+```
+
+支持的套件与输出：
+
+- `--suite`：可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share` 或 `browser-ime`（默认运行前三项）。
+- `--format`：`text`、`json` 或 `sarif`（可直接上传至 GitHub Code Scanning）。
+- `--baseline <path>`、`--init-baseline`、`--update-baseline`：固定已知告警并在每个 PR 上阻断新增回归。
+- `--seed <int>`、`--replay <file>`、`--emit-test <dir>`：确定性重放缩减后的最小反例并生成回归测试。
+- 退出码：`0` 通过，`1` 检出安全问题或基线回归，`2` 配置、加载或授权错误。
+
+### GitHub Actions（`udecode/plate-verify-action@v1`）
+
+将复合 Action 加入拉取请求工作流，自动发布 PR 摘要并上传 SARIF 结果：
+
+```yaml title=".github/workflows/plate-verify.yml"
+name: Plate Verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: udecode/plate-verify-action@v1
+        with:
+          entry: src/editor.ts
+          suites: editor,sync-security,ai-sandbox
+          sarif-file: .plate-verify/results.sarif
+          comment-pr: 'true'
+        env:
+          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+```
+
+## B2B 信任与采购
+
+- **客户 PII 不离开买方基础设施：** Plate 提供自托管 TypeScript 模块与本地 CI 执行。终端用户文档、OAuth 令牌、审计链与 PDF 导出均不经过 Plate 服务器。
+- **自托管架构：** 支持部署在 Cloudflare Workers/DO/D1、Vercel 搭配同步旁路服务，或私有 VPC/Postgres 基础设施中，运行时无外发出站授权遥测。
+- **欧盟增值税与发票：** 商业订阅由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，增值税号 `BE0775.660.203`）开具账单。Stripe 结账支持填写企业 VAT 税号与欧盟反向征税发票。年度发票、采购订单（PO）、定制 DPA 以及异步 Enterprise / OEM 合同（`定制`，无销售电话）请联系 `zbeyens@udecode.dev`。
+- **Founding Plus 20% 忠实用户折扣：** Founding Plus 终身版买家升级至 Plate Business 时自动享 20% 折扣。
+
+详见[商业许可](/cn/docs/license)、[服务条款](/terms)、[隐私政策](/privacy)与[定价](/cn/pricing)，或在 [/cn/account](/cn/account) 管理 API 密钥与组织席位。
