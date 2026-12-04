@@ -28,7 +28,10 @@
     },
     {
       "name": "chat-table-morph-demo",
-      "files": ["apps/www/src/registry/examples/chat-table-morph-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/chat-table-morph-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

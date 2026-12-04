@@ -11,6 +11,14 @@
       "2026-12-04-agent-artifact-workspace-extensions",
       "2026-12-03-add-agent-artifact-workspace"
     ],
+    "chat-table-morph": [
+      "2026-12-04-chat-table-morph-live-explainer",
+      "2026-12-03-chat-table-morph-demo"
+    ],
+    "chat-table-morph-demo": [
+      "2026-12-04-chat-table-morph-live-explainer",
+      "2026-12-03-chat-table-morph-demo"
+    ],
     "deck": [
       "2026-12-04-deck-ai-layout-panel",
       "2026-12-02-add-deck-presenter",
@@ -169,8 +177,6 @@
       "2026-12-03-card-studio-iridesse-foil"
     ],
     "card-studio-demo": ["2026-12-03-card-studio-demo"],
-    "chat-table-morph": ["2026-12-03-chat-table-morph-demo"],
-    "chat-table-morph-demo": ["2026-12-03-chat-table-morph-demo"],
     "records-portal": ["2026-12-03-database-portals"],
     "records-portal-static": ["2026-12-03-database-portals"],
     "database-portal-demo": ["2026-12-03-database-portals"],

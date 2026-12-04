@@ -9,7 +9,9 @@ import {
   ChevronDownIcon,
   Loader2Icon,
   LockIcon,
+  MinusIcon,
   PlayIcon,
+  PlusIcon,
   RotateCcwIcon,
   SparklesIcon,
   TableIcon,
@@ -42,21 +44,29 @@ import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
 import {
   advanceChatTrace,
   applyChatLedgerEdit,
-  CHAT_MORPH_AUDIT_PROMPT,
-  CHAT_MORPH_QUICK_PROMPTS,
+  CHAT_MORPH_PRESET_OPTIONS,
+  type ChatExplainerControl,
   type ChatLedgerArtifact,
   type ChatLedgerEditIntent,
+  type ChatMorphIntent,
+  type ChatMorphPresetId,
   type ChatMorphTurn,
   type ChatMorphView,
   type ChatTableByokConfig,
   type ChatTraceSummary,
   createSeededChatMorphTurn,
   describeChatLedgerEdit,
+  formatExplainerValue,
   planChatMorphPrompt,
+  readChatMorphPresetPrompts,
+  readExplainerCells,
   readLedgerHeadlineTotal,
   requestByokChatTable,
+  resolveExplainerValue,
+  snapExplainerValue,
   startChatMorphTurn,
   withChatLedgerSpec,
+  writeExplainerControl,
 } from '@/registry/components/editor/chat-table-morph-engine';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { Message, MessageContent } from '@/registry/components/editor/message';
@@ -83,18 +93,21 @@ const VIEWS = [
 ] as const;
 
 // The card header owns the view switch, so the ledger's own views panel hides.
-// TableElement's tall gutter makes room for document-scale hover controls;
-// inside a chat card it pushed the Chart and Timeline below the fold.
+// TableElement's tall gutter makes room for document-scale extend bars and
+// hover controls; inside a chat card it pushed the Chart below the fold, so
+// the gutter and the bars it holds go.
 const ARTIFACT_TABLE = cn(
   'px-3 py-1.5 text-xs sm:px-3.5 [&_[data-ledger-views]]:hidden [&_table]:my-0',
-  '[&_[data-table-layout]]:pt-0.5! [&_[data-table-layout]]:pb-1! [&_[data-table-layout]]:pe-2!',
+  '[&_:has(>[data-table-wrapper])]:pt-0.5! [&_:has(>[data-table-wrapper])]:pb-1! [&_:has(>[data-table-wrapper])]:pe-2! [&_[data-table-extend-bar]]:hidden',
   '[&_tr]:h-8 [&_td]:align-middle [&_td_p]:m-0 [&_th]:text-left [&_th]:font-medium [&_th_p]:m-0',
   '[&_:is(td,th)[data-editor-node-key]>div]:px-2! [&_:is(td,th)[data-editor-node-key]>div]:py-1!',
   // Labels may wrap; headers, dates, numbers and formulas stay on one line.
   '[&_th]:whitespace-nowrap [&_tr>[data-editor-node-key]~[data-editor-node-key]]:whitespace-nowrap',
   '[&_td:has([data-ledger-result])>div]:flex [&_td:has([data-ledger-result])>div]:items-center [&_td:has([data-ledger-result])>div]:justify-between [&_td:has([data-ledger-result])>div]:gap-1.5',
   '[&_[data-ledger-result]]:mt-0! [&_[data-ledger-result]]:shrink-0 [&_[data-ledger-result]]:py-0',
-  '[&_[data-ledger-summary-row]_td]:py-1!'
+  // The header total already carries the headline; the AVG · N line wraps in
+  // narrow columns and doubles the footer height.
+  '[&_[data-ledger-summary-row]_td]:py-1! [&_[data-ledger-summary-row]_span+span]:hidden'
 );
 
 // The live table sits right above the projection, so the chart's fallback
@@ -327,6 +340,154 @@ function TotalPill({ total }: { total: string }) {
   );
 }
 
+const sameTexts = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length &&
+  left.every((text, index) => text === right[index]);
+
+const STEP_BUTTON =
+  'grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
+
+/**
+ * A slider or stepper whose value lives in the ledger: it reads its bound
+ * cells on every edit and writes back in one `editor.update`, so the table,
+ * formulas, total and chart move in the same frame. A direct cell edit moves
+ * the control too.
+ */
+function ExplainerControl({
+  control,
+  tableId,
+}: {
+  control: ChatExplainerControl;
+  tableId: string;
+}) {
+  const editor = useEditor();
+  const [lastWritten, setLastWritten] = React.useState<number>();
+  // False until a press's first write opens an undo step; the rest of the
+  // drag merges into it.
+  const draggingRef = React.useRef(false);
+  const texts = useEditorSelector(
+    (current) => readExplainerCells(current, tableId, control),
+    { dependsOn: ['text', 'structure'], equalityFn: sameTexts }
+  );
+  const resolved = resolveExplainerValue(texts, lastWritten);
+
+  if (!resolved) return null;
+
+  const { mixed, value } = resolved;
+  const readout = formatExplainerValue(control, value);
+  const write = (next: number, merge: boolean) => {
+    setLastWritten(next);
+    writeExplainerControl(editor, tableId, control, next, merge);
+  };
+  const label = (
+    <span className="shrink-0 text-xs font-medium whitespace-nowrap text-muted-foreground">
+      {control.label}
+    </span>
+  );
+  const edited = mixed && (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+      <span className="size-1.5 rounded-full bg-amber-500" />
+      Edited
+    </span>
+  );
+
+  if (control.kind === 'stepper') {
+    return (
+      <div
+        aria-label={control.label}
+        className="flex items-center gap-2"
+        data-explainer-control={control.id}
+        data-slot="chat-table-morph-control"
+        data-state={mixed ? 'mixed' : 'synced'}
+        role="group"
+      >
+        {label}
+        <div className="inline-flex h-7 items-center rounded-full border bg-background shadow-xs">
+          <button
+            aria-label={`Decrease ${control.label}`}
+            className={STEP_BUTTON}
+            disabled={value <= control.min}
+            type="button"
+            onClick={() =>
+              write(snapExplainerValue(control, value - control.step), false)
+            }
+          >
+            <MinusIcon className="size-3" />
+          </button>
+          <output
+            aria-live="polite"
+            className="min-w-9 px-0.5 text-center text-xs font-semibold text-foreground tabular-nums"
+          >
+            {readout}
+          </output>
+          <button
+            aria-label={`Increase ${control.label}`}
+            className={STEP_BUTTON}
+            disabled={value >= control.max}
+            type="button"
+            onClick={() =>
+              write(snapExplainerValue(control, value + control.step), false)
+            }
+          >
+            <PlusIcon className="size-3" />
+          </button>
+        </div>
+        {edited}
+      </div>
+    );
+  }
+
+  const percent = Math.min(
+    100,
+    Math.max(0, ((value - control.min) / (control.max - control.min)) * 100)
+  );
+
+  return (
+    <label
+      className="flex min-w-0 flex-1 basis-64 items-center gap-2.5"
+      data-slot="chat-table-morph-control"
+      data-state={mixed ? 'mixed' : 'synced'}
+    >
+      {label}
+      <output className="min-w-14 shrink-0 rounded-md border bg-background px-1.5 py-px text-center text-xs font-semibold text-foreground tabular-nums shadow-xs">
+        {readout}
+      </output>
+      <input
+        aria-valuetext={readout}
+        className={cn(
+          'h-1.5 min-w-20 flex-1 cursor-pointer appearance-none rounded-full outline-none',
+          '[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-primary [&::-webkit-slider-thumb]:bg-background [&::-webkit-slider-thumb]:shadow-sm',
+          '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-primary [&::-moz-range-thumb]:bg-background [&::-moz-range-thumb]:shadow-sm',
+          'focus-visible:[&::-moz-range-thumb]:ring-3 focus-visible:[&::-moz-range-thumb]:ring-ring/50 focus-visible:[&::-webkit-slider-thumb]:ring-3 focus-visible:[&::-webkit-slider-thumb]:ring-ring/50'
+        )}
+        data-explainer-control={control.id}
+        max={control.max}
+        min={control.min}
+        step={control.step}
+        style={{
+          background: `linear-gradient(to right, var(--primary) ${percent}%, var(--muted) ${percent}%)`,
+        }}
+        type="range"
+        value={value}
+        onChange={(event) => {
+          write(
+            snapExplainerValue(control, Number(event.target.value)),
+            draggingRef.current
+          );
+          draggingRef.current = true;
+        }}
+        onKeyDown={() => {
+          draggingRef.current = false;
+        }}
+        onPointerDown={() => {
+          draggingRef.current = false;
+        }}
+      />
+      {edited}
+    </label>
+  );
+}
+
 function ArtifactCard({ artifact }: { artifact: ChatLedgerArtifact }) {
   const editor = useEditor();
   const [view, setView] = React.useState<ChatMorphView>(artifact.defaultView);
@@ -385,7 +546,8 @@ function ArtifactCard({ artifact }: { artifact: ChatLedgerArtifact }) {
               <TotalPill
                 total={readLedgerHeadlineTotal(
                   evaluation,
-                  artifact.currencyPrefix
+                  artifact.currencyPrefix,
+                  artifact.unitSuffix
                 )}
               />
               <span className="hidden rounded-full bg-muted px-1.5 py-px font-mono text-xs text-muted-foreground min-[480px]:inline">
@@ -416,7 +578,22 @@ function ArtifactCard({ artifact }: { artifact: ChatLedgerArtifact }) {
         </div>
       </div>
 
-      <EditorContainer className="overflow-visible">
+      {artifact.controls.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-muted/15 px-3 py-2"
+          data-slot="chat-table-morph-controls"
+        >
+          {artifact.controls.map((control) => (
+            <ExplainerControl
+              key={control.id}
+              control={control}
+              tableId={artifact.tableId}
+            />
+          ))}
+        </div>
+      )}
+
+      <EditorContainer className="overflow-x-auto">
         <Editor
           aria-label={artifact.title}
           className={ARTIFACT_TABLE}
@@ -528,15 +705,94 @@ function ChatTurn({
 }
 
 /**
- * AI chat whose answers are live calculated tables: each turn streams a tool
- * trace, drops an editable ledger, and morphs it into a Timeline or Chart that
- * recalculates on every cell edit. Follow-ups like "bump agent composer to 6
- * weeks" rewrite the earlier table in place.
+ * Quiet preset switch: a segmented pill group from `md`, a compact select
+ * below it so the header stays one row on phones.
  */
-export function ChatTableMorphWorkspace({ onReset }: { onReset: () => void }) {
+function ChatTableMorphPresets({
+  onValueChange,
+  value,
+}: {
+  onValueChange: (id: ChatMorphPresetId) => void;
+  value: ChatMorphPresetId;
+}) {
+  return (
+    <>
+      <div
+        aria-label="Presets"
+        className="hidden items-center gap-0.5 rounded-md border border-border/60 bg-muted/50 p-0.5 md:inline-flex"
+        data-preset={value}
+        data-slot="chat-table-morph-presets"
+        role="group"
+      >
+        {CHAT_MORPH_PRESET_OPTIONS.map((option) => {
+          const selected = option.id === value;
+
+          return (
+            <button
+              key={option.id}
+              aria-pressed={selected}
+              className={cn(
+                'h-6 rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors',
+                selected
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              data-preset-option={option.id}
+              data-state={selected ? 'active' : 'inactive'}
+              type="button"
+              onClick={() => onValueChange(option.id)}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="relative md:hidden">
+        <select
+          aria-label="Preset"
+          className="h-7 max-w-36 appearance-none truncate rounded-md border border-border/60 bg-muted/50 ps-2 pe-6 text-xs font-medium text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          data-slot="chat-table-morph-preset-select"
+          value={value}
+          onChange={(event) => {
+            const next = CHAT_MORPH_PRESET_OPTIONS.find(
+              (option) => option.id === event.target.value
+            );
+
+            if (next) onValueChange(next.id);
+          }}
+        >
+          {CHAT_MORPH_PRESET_OPTIONS.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-1.5 size-3 -translate-y-1/2 text-muted-foreground" />
+      </div>
+    </>
+  );
+}
+
+/**
+ * AI chat whose answers are live calculated tables: each turn streams a tool
+ * trace, drops an editable ledger with bound sliders and steppers, and morphs
+ * it into a Timeline or Chart that recalculates on every cell edit. Follow-ups
+ * like "bump agent composer to 6 weeks" rewrite the earlier table in place.
+ */
+export function ChatTableMorphWorkspace({
+  onPresetChange,
+  onReset,
+  presetId,
+}: {
+  onPresetChange: (id: ChatMorphPresetId) => void;
+  onReset: () => void;
+  presetId: ChatMorphPresetId;
+}) {
   const [turns, setTurns] = React.useState<ChatMorphTurn[]>(() => [
-    createSeededChatMorphTurn(),
+    createSeededChatMorphTurn(presetId),
   ]);
+  const { prompt: presetPrompt, quickPrompts } =
+    readChatMorphPresetPrompts(presetId);
   const [prompt, setPrompt] = React.useState('');
   const [failure, setFailure] = React.useState<string | null>(null);
   const [byok, setByok] = React.useState(DEFAULT_BYOK);
@@ -588,11 +844,14 @@ export function ChatTableMorphWorkspace({ onReset }: { onReset: () => void }) {
     return null;
   };
 
-  const stream = async (text: string, replay: boolean) => {
+  const stream = async (
+    text: string,
+    replay: boolean,
+    intent: ChatMorphIntent = planChatMorphPrompt(text)
+  ) => {
     runRef.current += 1;
 
     const run = runRef.current;
-    const intent = planChatMorphPrompt(text);
     const useModel =
       intent.kind === 'artifact' && byok.enabled && byok.apiKey.trim() !== '';
     const model = useModel
@@ -661,26 +920,28 @@ export function ChatTableMorphWorkspace({ onReset }: { onReset: () => void }) {
       className="flex h-full min-h-0 flex-col bg-background"
       data-slot="chat-table-morph"
     >
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 backdrop-blur-xs sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold tracking-tight">
-            Chat Table Morph
-          </span>
-          <span className="hidden items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-px text-xs font-medium text-emerald-700 min-[420px]:inline-flex dark:text-emerald-300">
-            <span className="size-1.5 rounded-full bg-emerald-500" />
-            Live Ledger
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur-xs sm:px-4">
+        {/* Equal side columns center the preset switch from `md`. */}
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight md:basis-0">
+          Chat Table Morph
+        </span>
+        <ChatTableMorphPresets
+          value={presetId}
+          onValueChange={onPresetChange}
+        />
+        <div className="flex shrink-0 items-center justify-end gap-0.5 md:flex-1 md:basis-0">
           <Button
-            className="h-7 gap-1.5 rounded-full px-3 text-xs"
+            aria-label="Replay"
+            className="h-7 gap-1.5 rounded-full px-2.5 text-xs sm:px-3"
             data-slot="chat-table-morph-run"
             size="sm"
             type="button"
-            onClick={() => void stream(CHAT_MORPH_AUDIT_PROMPT, true)}
+            onClick={() =>
+              void stream(presetPrompt, true, { kind: 'artifact', presetId })
+            }
           >
             <PlayIcon className="size-3" />
-            Run audit
+            <span className="hidden sm:inline">Replay</span>
           </Button>
           <ChatTableMorphByokPopover
             byok={byok}
@@ -726,7 +987,7 @@ export function ChatTableMorphWorkspace({ onReset }: { onReset: () => void }) {
             </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
-            {CHAT_MORPH_QUICK_PROMPTS.map((quick) => (
+            {quickPrompts.map((quick) => (
               <button
                 key={quick.prompt}
                 className="inline-flex h-7 items-center rounded-full border bg-background px-3 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"

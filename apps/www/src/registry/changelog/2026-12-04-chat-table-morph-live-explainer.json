@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-chat-table-morph-live-explainer",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-chat-table-morph-live-explainer.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add two-way data-bound explainer sliders, steppers, and 3 URL-addressable domain presets to chat-table-morph",
+  "targets": [
+    {
+      "name": "chat-table-morph",
+      "files": [
+        "apps/www/src/registry/components/editor/chat-table-morph-engine.ts",
+        "apps/www/src/registry/components/editor/chat-table-morph.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "chat-table-morph-demo",
+      "files": [
+        "apps/www/src/registry/examples/chat-table-morph-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-chat-table-morph-two-way-data-bound-d4ca9238",
+      "kind": "new",
+      "summary": "Add two-way data-bound explainer sliders and steppers, nonlinear exact-decimal preset formulas, and a quiet top-bar preset switcher for `q4-roadmap`, `saas-pricing`, `eng-latency`, and `clinical-dosing`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["chat-table-morph"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-chat-table-morph-live-explainer",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-chat-table-morph-live-explainer-2",
+      "kind": "wiring",
+      "summary": "Wire URL-addressable `?preset=` deep links (`saas-pricing`, `eng-latency`, `clinical-dosing`) with 1-frame table, formula, and chart updates",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["chat-table-morph-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-chat-table-morph-live-explainer",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

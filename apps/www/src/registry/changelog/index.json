@@ -23,6 +23,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-chat-table-morph-live-explainer",
+      "href": "/registry/changelog/2026-12-04-chat-table-morph-live-explainer.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add two-way data-bound explainer sliders, steppers, and 3 URL-addressable domain presets to chat-table-morph",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["chat-table-morph", "chat-table-morph-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-deck-ai-layout-panel",
       "href": "/registry/changelog/2026-12-04-deck-ai-layout-panel.json",
       "status": "draft",

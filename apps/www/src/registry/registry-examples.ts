@@ -1112,6 +1112,7 @@ export const demoExamples: Registry['items'] = (
           path: 'examples/chat-table-morph-demo.tsx',
           type: 'registry:example',
         },
+        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
       ],
       meta: {
         containerClassName: 'h-dvh',

@@ -2212,9 +2212,19 @@
         "name": "ChatTableMorphWorkspace",
         "props": [
           {
+            "name": "onPresetChange",
+            "required": true,
+            "type": "(id: ChatMorphPresetId) => void"
+          },
+          {
             "name": "onReset",
             "required": true,
             "type": "() => void"
+          },
+          {
+            "name": "presetId",
+            "required": true,
+            "type": "ChatMorphPresetId"
           }
         ],
         "source": "apps/www/src/registry/components/editor/chat-table-morph.tsx",
@@ -2229,7 +2239,7 @@
             ]
           }
         ],
-        "description": "AI chat whose answers are live calculated tables: each turn streams a tool trace, drops an editable ledger, and morphs it into a Timeline or Chart that recalculates on every cell edit. Follow-ups like \"bump agent composer to 6 weeks\" rewrite the earlier table in place."
+        "description": "AI chat whose answers are live calculated tables: each turn streams a tool trace, drops an editable ledger with bound sliders and steppers, and morphs it into a Timeline or Chart that recalculates on every cell edit. Follow-ups like \"bump agent composer to 6 weeks\" rewrite the earlier table in place."
       }
     ],
     "citation": [
