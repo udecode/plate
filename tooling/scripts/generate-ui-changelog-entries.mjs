@@ -2121,6 +2121,10 @@ function main() {
         console.error(`- ${failure}`);
       }
 
+      console.error(
+        'Fix: run `node tooling/scripts/generate-ui-changelog-entries.mjs --write` (or `pnpm generate`).'
+      );
+
       process.exitCode = 1;
       return;
     }

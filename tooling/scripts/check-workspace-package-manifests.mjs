@@ -192,6 +192,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
 
   if (offenders.length > 0) {
     console.error(offenders.join('\n'));
+    console.error(
+      'Invariant: workspace package manifests must declare valid workspace:* dependencies and every changeset must target an existing workspace package.'
+    );
+    console.error(
+      'Fix: update the flagged packages/*/package.json or .changeset/*.md file and rerun pnpm test:manifests.'
+    );
     process.exit(1);
   }
 

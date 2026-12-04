@@ -67,7 +67,10 @@ const unreachable = findUnreachableContracts(roots);
 if (unreachable.length > 0) {
   console.error(unreachable.join('\n'));
   console.error(
-    'These contract files declare runtime tests that no *.spec or *.test file imports, so they never run. Import each one from its runner.'
+    'Invariant: every contract file declaring runtime tests must be imported by a *.spec or *.test runner so it actually executes.'
+  );
+  console.error(
+    'Fix: import each listed contract file from a sibling *.spec.ts(x) or *.test.ts(x) runner (or remove dead contract files), then rerun node tooling/scripts/check-contract-reachability.mjs.'
   );
   process.exit(1);
 }

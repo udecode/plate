@@ -311,7 +311,9 @@ const evaluateStep = async (step) => {
     if (kind) counts[kind] += 1;
     if (kind === 'tracked' && checkTracked && !reaches(step, file, how)) {
       if (how === 'reads') {
-        gaps.push(`${step.name}: its rule misses ${file}, which ${by} reads`);
+        gaps.push(
+          `${step.name}: its rule misses ${file}, which ${by} reads; add ${file} (or its directory) to the step's affected rule in tooling/scripts/check.mjs`
+        );
       } else {
         probed.push(file);
       }
@@ -333,13 +335,13 @@ const evaluateStep = async (step) => {
       (entry) => !used.has(entry) && existedBefore.has(entry)
     )) {
       gaps.push(
-        `${step.name}: ignoredReads lists ${prefix}, which it no longer reads`
+        `${step.name}: ignoredReads lists ${prefix}, which it no longer reads; remove ${prefix} from ignoredReads in tooling/scripts/check.mjs`
       );
     }
   }
   if (step.filesOnly && git.size > 0) {
     gaps.push(
-      `${step.name}: runs git ${[...git].join(', ')}, which can read HEAD or the index, but is filesOnly, so a commit that changes no file keeps its pass`
+      `${step.name}: runs git ${[...git].join(', ')}, which can read HEAD or the index, but is filesOnly, so a commit that changes no file keeps its pass; drop filesOnly from the step in tooling/scripts/check.mjs`
     );
   }
   const probe =

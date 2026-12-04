@@ -321,7 +321,9 @@ const main = () => {
   });
 
   if (entrypoints.length === 0) {
-    problems.push('no public entrypoints found for plitejs or platejs');
+    problems.push(
+      'no public entrypoints found for plitejs or platejs (check tsconfig.json paths and packages/{plitejs,platejs}/package.json exports)'
+    );
   }
   if (problems.length > 0) {
     console.error(problems.join('\n'));
@@ -348,6 +350,8 @@ const main = () => {
           (finding) =>
             `- ${finding.file}:${finding.line}: ${finding.symbol} ${finding.name}: ${finding.reason}`
         ),
+      'Invariant: exported client hooks and createEditor infer types from arguments/schema instead of requiring caller-chosen type parameters.',
+      'Fix: remove the caller-only generic parameter or infer it from a runtime argument, then rerun node tooling/scripts/check-hook-generics.mjs --check.',
     ].join('\n'),
     rules: [RULE],
   });

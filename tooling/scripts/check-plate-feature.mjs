@@ -404,7 +404,11 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
 
   const errors = validateFeaturePlan(readFileSync(resolve(planPath), 'utf-8'));
   if (errors.length > 0) {
+    console.error(`Plate feature plan check failed (${planPath}):`);
     for (const error of errors) console.error(`- ${error}`);
+    console.error(
+      'Fix: complete the missing required feature surfaces in the plan table (see .agents/rules/plate-plugins/references/feature/template.md) and rerun node tooling/scripts/check-plate-feature.mjs <plan.md>.'
+    );
     process.exit(1);
   }
 

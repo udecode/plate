@@ -1114,6 +1114,14 @@ try {
   await checkPlateDocCodeImports();
   console.info('Docs source parity check passed.');
 } catch (error) {
-  console.error(error);
+  console.error(
+    `Docs source parity check failed: ${error instanceof Error ? error.message : String(error)}`
+  );
+  console.error(
+    'Invariant: EN/CN docs routes, navigation meta, anchors, house style, and platejs/* code-fence imports must match live source and api-reference-manifest.json.'
+  );
+  console.error(
+    'Fix: repair the flagged docs file or manifest (run `pnpm --filter www api-reference` if exports changed) and rerun `pnpm --filter www typecheck`.'
+  );
   process.exit(1);
 }

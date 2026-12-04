@@ -389,6 +389,9 @@ if (isMainModule()) {
     assertNoPrivatePlateDeclarationBrands(resolve(process.argv[2] ?? '.'));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
+    console.error(
+      'Fix: remove internal/private Plate brand symbols from public declaration signatures and rebuild (`pnpm turbo run build --filter=platejs`).'
+    );
     process.exit(1);
   }
 }

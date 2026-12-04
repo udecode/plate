@@ -29,7 +29,7 @@ const errors = files.flatMap((filePath) => {
 
 if (errors.length > 0) {
   console.error(
-    `Registry icon check failed: the registry build swaps each Lucide icon for the project's icon library, so every icon must be a JSX element with a name in each library.\n${errors.join('\n')}`
+    `Registry icon check failed: the registry build swaps each Lucide icon for the project's icon library, so every icon must be a JSX element with a name in each library.\n${errors.join('\n')}\nFix: render the icon as a direct JSX element using a Lucide icon mapped in apps/www/scripts/icon-names.mts, then rerun node apps/www/scripts/check-registry-icons.mts.`
   );
   process.exit(1);
 }

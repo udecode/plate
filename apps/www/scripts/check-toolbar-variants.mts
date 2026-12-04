@@ -119,16 +119,26 @@ createRoot(document.getElementById('root')!).render(<App />);
     '<!doctype html><html><body><div id="root"></div><script type="module" src="./dist/entry.js"></script></body></html>'
   );
 
-  execFileSync(
-    'pnpm',
-    ['exec', 'tsc', '-p', path.join(fixtureRoot, 'tsconfig.json')],
-    { cwd: repoRoot, stdio: 'inherit' }
-  );
-  execFileSync(
-    'bun',
-    ['build', 'src/entry.tsx', '--outdir', 'dist', '--target', 'browser'],
-    { cwd: fixtureRoot, stdio: 'inherit' }
-  );
+  try {
+    execFileSync(
+      'pnpm',
+      ['exec', 'tsc', '-p', path.join(fixtureRoot, 'tsconfig.json')],
+      { cwd: repoRoot, stdio: 'inherit' }
+    );
+    execFileSync(
+      'bun',
+      ['build', 'src/entry.tsx', '--outdir', 'dist', '--target', 'browser'],
+      { cwd: fixtureRoot, stdio: 'inherit' }
+    );
+  } catch {
+    console.error(
+      'Toolbar variants check failed: every copied toolbar variant must typecheck and bundle cleanly for the browser.'
+    );
+    console.error(
+      'Fix: resolve the TypeScript or bundler error printed above in apps/www/src/registry/ and rerun pnpm --filter www check:toolbar-variants.'
+    );
+    process.exit(1);
+  }
 }
 
 console.info('Toolbar variants passed typecheck and browser bundling.');

@@ -2363,6 +2363,12 @@ function runAudit() {
         `- ${issue.file}:${issue.line}:${issue.column}: ${issue.reason}`
       );
     }
+    console.error(
+      'Invariant: live Plate docs code examples must use current public entrypoints, symbols, and call shapes.'
+    );
+    console.error(
+      'Fix: update the flagged docs code fence to the live API and rerun node tooling/scripts/check-plate-doc-code-contracts.mjs.'
+    );
     process.exit(1);
   }
 

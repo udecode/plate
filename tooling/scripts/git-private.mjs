@@ -995,6 +995,14 @@ const main = async (argv) => {
               rest.length > 0 ? new Set(rest) : undefined
             );
       for (const line of found) console.error(line);
+      if (command === 'imports' && found.length > 0) {
+        console.error(
+          '[git-private] Invariant: public files never import plate-private files or unit test runners.'
+        );
+        console.error(
+          '[git-private] Fix: remove the private/test-runner import from public source, or move the importing file under a .gitprivate path and rerun node tooling/scripts/git-private.mjs imports.'
+        );
+      }
       return found.length > 0 ? 1 : 0;
     }
     default: {

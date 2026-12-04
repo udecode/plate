@@ -480,6 +480,9 @@ if (isMainModule()) {
     assertPackageBuildArtifacts(resolve(process.argv[2] ?? '.'));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
+    console.error(
+      'Fix: rebuild the package (`pnpm turbo run build --filter=<pkg>`) and verify package.json exports match dist artifacts.'
+    );
     process.exit(1);
   }
 }

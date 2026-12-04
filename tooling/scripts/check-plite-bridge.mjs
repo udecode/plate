@@ -309,6 +309,12 @@ for (const { source, specifier } of entrypoints) {
 if (problems.length > 0) {
   console.error(problems.join('\n'));
   console.error(`check-plite-bridge: ${problems.length} finding(s)`);
+  console.error(
+    'Invariant: public plitejs entrypoints never re-export @internal symbols or plitejs/internal bridge bindings.'
+  );
+  console.error(
+    'Fix: remove the public re-export or type alias (keep internal helpers under plitejs/internal), then rerun node tooling/scripts/check-plite-bridge.mjs.'
+  );
   process.exit(1);
 }
 

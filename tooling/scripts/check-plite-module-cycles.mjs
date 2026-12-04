@@ -241,6 +241,12 @@ if (failures.length > 0) {
   for (const failure of failures) {
     console.error(`[check-plite-module-cycles] ${failure}`);
   }
+  console.error(
+    `[check-plite-module-cycles] Invariant: packages/plitejs/src runtime SCCs stay <= ${MAX_RUNTIME_SCC_SIZE} with zero top-level host registration TDZ risk.`
+  );
+  console.error(
+    '[check-plite-module-cycles] Fix: convert value imports in the cycle to `import type` or extract shared helpers, defer host registration into lazy runtime calls, and rerun node tooling/scripts/check-plite-module-cycles.mjs.'
+  );
   process.exit(1);
 }
 

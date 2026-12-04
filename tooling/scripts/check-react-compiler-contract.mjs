@@ -714,6 +714,12 @@ function runAudit() {
   if (failures.length > 0) {
     console.error('React Compiler contract audit failed:');
     console.error(failures.map(formatIssue).join('\n'));
+    console.error(
+      'Invariant: copied editor UI must read reactive editor/plugin state through hooks or event handlers, never directly during render.'
+    );
+    console.error(
+      'Fix: replace direct render-time state reads with a selector hook or move the read into an event handler/effect, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check.'
+    );
     process.exit(1);
   }
 
@@ -732,6 +738,8 @@ function runAudit() {
       ...reads
         .filter((issue) => !known[issue.file]?.includes(issue.identity))
         .map(formatIssue),
+      'Invariant: React Compiler caches reads on receiver+args, so copied UI components must read editor/plugin/store state via selector hooks instead of during render.',
+      'Fix: use a selector hook (or move the read into an event handler/effect) and rerun node tooling/scripts/check-react-compiler-contract.mjs --check.',
     ].join('\n'),
     rules: [RENDER_STATE_READ],
   });

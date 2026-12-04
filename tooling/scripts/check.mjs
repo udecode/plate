@@ -642,6 +642,7 @@ export const steps = [
     quick: true,
     run: 'pnpm lint',
     fix: 'pnpm lint:fix',
+    invariant: 'Source and config files pass Ultracite Oxfmt and Oxlint.',
     affected: formatted,
     key: ['date'],
     filesOnly: true,
@@ -657,6 +658,9 @@ export const steps = [
       'packages/test/dist',
     ],
     run: 'pnpm lint:type-aware',
+    fix: 'Fix reported type-aware Oxlint errors and rerun pnpm lint:type-aware',
+    invariant:
+      'Type-aware Oxlint rules pass across built workspace declarations.',
     affected: source,
     key: ['date'],
     filesOnly: true,
@@ -668,6 +672,8 @@ export const steps = [
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
     fix: 'pnpm lint:baseline',
+    invariant:
+      'plate/* Oxlint findings match the shrink-only baseline (fix new findings or run pnpm lint:baseline after clearing existing ones).',
     affected: source,
     key: ['date'],
     standaloneLockfiles: true,
@@ -679,6 +685,9 @@ export const steps = [
     cores: 3,
     holds: ['packages/cli/tmp-*'],
     run: 'pnpm typecheck && node tooling/scripts/check-source-declaration-leaks.mjs',
+    fix: 'Fix TypeScript errors or delete leaked .d.ts files under packages/*/src',
+    invariant:
+      'Workspace TypeScript compiles cleanly with no generated declarations leaked into package source.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -690,6 +699,8 @@ export const steps = [
     quick: true,
     holds: ['apps/plite/.next'],
     run: 'pnpm exec rimraf apps/plite/.next/types && pnpm --filter plite exec next typegen && pnpm --filter plite typecheck',
+    fix: 'Fix TypeScript errors in apps/plite and rerun pnpm check plite-app-typecheck',
+    invariant: 'apps/plite typechecks against fresh Next route types.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -699,6 +710,8 @@ export const steps = [
     quick: true,
     private: true,
     run: 'pnpm --filter plite typecheck:device',
+    fix: 'Fix TypeScript errors in apps/plite device tests and rerun pnpm --filter plite typecheck:device',
+    invariant: 'apps/plite device test harness typechecks cleanly.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -708,6 +721,9 @@ export const steps = [
     quick: true,
     private: true,
     run: 'pnpm test:types',
+    fix: 'Fix public type regressions in packages/*/type-tests and rerun pnpm test:types',
+    invariant:
+      'Public type contracts (including plite-rebound-contracts.tsx) compile and reject invalid calls.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -822,6 +838,9 @@ export const steps = [
     optIn: '--audit',
     run: 'pnpm check:authored-order',
     light: 'pnpm check:authored-order --light',
+    invariant:
+      'Admissible decision orders on pending authored changes converge to batch decide, including spare records and peer reloads.',
+    fix: "Fix authored decision order in packages/plitejs/src/authored/; debug with pnpm check:authored-order --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/plitejs/scripts/authored-decision-order.ts',
       'packages/plitejs/scripts/',
@@ -836,6 +855,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:autoformat-rules',
     light: 'pnpm check:autoformat-rules --light',
+    invariant:
+      'Declared autoformat/basic-marks shorthands apply whole without corrupting neighbors, revert on one undo/Backspace, and match IME/Android receipt parity.',
+    fix: "Fix autoformat/input-rules or kits; debug with pnpm check:autoformat-rules --typed='<keys>' and shrink baseline with --lower",
     affected: runsScript(
       'apps/www/scripts/autoformat-input-rules.ts',
       'apps/www/scripts/autoformat-input-rules',
@@ -851,6 +873,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:combobox-invariants',
     light: 'pnpm check:combobox-invariants --light',
+    invariant:
+      'Typed-text detection, bounded trigger/query matching, inputRuleVeto enforcement, and zero idle ARIA reads hold across formatted leaves, Suggesting, tables, and code blocks.',
+    fix: "Fix combobox/typed-text modules; debug with pnpm check:combobox-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/combobox-invariants.ts',
       'packages/platejs/src/react/features/combobox/',
@@ -865,6 +890,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:menu-ranking-invariants',
     light: 'pnpm check:menu-ranking-invariants --light',
+    invariant:
+      'rankOptions and searchEmojis uphold prefix monotonicity, strict band order, stable tie-breaking, NFC/NFD equivalence, and emoji accent/shortcode parity.',
+    fix: "Fix rank-options.ts or emoji-data.ts; debug with pnpm check:menu-ranking-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'apps/www/scripts/menu-ranking-invariants.ts',
       'apps/www/src/registry/components/editor/rank-options.ts',
@@ -877,6 +905,9 @@ export const steps = [
     cores: 2,
     run: 'pnpm check:v4-intent-oracle',
     light: 'pnpm check:v4-intent-oracle --light',
+    invariant:
+      'V4 change transform satisfies TP-1 convergence with full IDs/marks/roots/registers (or explicit closed escalation), honest server take-back, and exact history undo replay.',
+    fix: 'Fix packages/plitejs/src/core/change/v4/, v4-take-back.ts, or history-v4-adapters.ts and rerun pnpm check v4-intent-oracle',
     affected: runsScript(
       'packages/plitejs/scripts/v4-intent-oracle.ts',
       'packages/plitejs/src/core/change/v4/',
@@ -891,6 +922,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:authored-safety',
     light: 'pnpm check:authored-safety --light',
+    invariant:
+      'Authored wire admission rejects forged grants/registers, propose-only views stay confined, compound withdraw+propose rolls back atomically, and live previews keep root identity.',
+    fix: "Fix packages/plitejs/src/authored/ or sync/server/v4-admission.ts; debug with pnpm check:authored-safety --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/authored-safety.ts',
       'packages/plitejs/src/authored/',
@@ -908,6 +942,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:clipboard-invariants',
     light: 'pnpm check:clipboard-invariants --light',
+    invariant:
+      'Plite slice fits, edge plans, plainText copy/paste, DataTransferFormat negotiation, and programmatic/native cut preserve schema validity, unique IDs, diagnostics, and read-only guards.',
+    fix: "Fix packages/plitejs clipboard/slice modules; debug with pnpm check:clipboard-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/clipboard-invariants.ts',
       'packages/plitejs/scripts/check-harness.ts',
@@ -927,6 +964,9 @@ export const steps = [
     cores: 2,
     run: 'pnpm check:diff-invariants',
     light: 'pnpm check:diff-invariants --light',
+    invariant:
+      'compare() is deterministic, applies/inverts cleanly, preserves V4 moves, imports closed subsets safely, merges 3-way branches cleanly, and rejects tampered handles.',
+    fix: "Fix packages/plitejs/src/diff/, v4/extract.ts, or authored/comparison.ts; debug with pnpm check:diff-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/diff-invariants.ts',
       'packages/plitejs/src/diff/',
@@ -942,6 +982,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:native-invariants',
     light: 'pnpm check:native-invariants --light',
+    invariant:
+      'Plite DOM text codecs, composition leases, deferred selection writes, hotkeys, Shadow DOM containment/retargeting, event stopPropagation handling, and input offsets hold.',
+    fix: "Fix packages/plitejs/src/{dom,react/editable}/; debug with pnpm check:native-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/native-invariants.ts',
       'packages/plitejs/src/dom/plugin/dom-editor.ts',
@@ -988,6 +1031,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:selection-invariants',
     light: 'pnpm check:selection-invariants --light',
+    invariant:
+      'Named-root points/ranges, NodeSelection min:1 root deletes, PathApi ordering, frozen Anchor resolution, and Shadow DOM selection fallbacks stay sound.',
+    fix: "Fix packages/plitejs selection/anchor modules; debug with pnpm check:selection-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/selection-invariants.ts',
       'packages/plitejs/src/interfaces/location.ts',
@@ -1030,6 +1076,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:editing-ranges-invariants',
     light: 'pnpm check:editing-ranges-invariants --light',
+    invariant:
+      'Delete reach, read-only/isolating guards, hanging-range voids, whole-block/moved-target landing, one-text code blocks, and adjacent-link carets preserve canonical schema and undo/redo.',
+    fix: "Fix packages/plitejs editing/range modules; debug with pnpm check:editing-ranges-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/editing-ranges-invariants.ts',
       'packages/plitejs/src/transforms-text/',
@@ -1053,6 +1102,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:index-invariants',
     light: 'pnpm check:index-invariants --light',
+    invariant:
+      'Incremental defineIndex caches match a stateless oracle with O(1) unrelated-edit skip, early cutoff, glitch-free diamonds, publication-boundary freshness, trampoline depth safety, and deterministic cycles.',
+    fix: "Fix packages/plitejs/src/core/index-engine.ts; debug with pnpm check:index-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/plitejs/scripts/index-invariants.ts',
       'packages/plitejs/src/core/index-definition.ts',
@@ -1074,6 +1126,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:branch-invariants',
     light: 'pnpm check:branch-invariants --light',
+    invariant:
+      'editor.branch() upholds bidirectional isolation, exact diff() round-trips, ABA-free checkpoints, deterministic 3-way conflict/merge convergence, view confinement, and offline sync ID reminting.',
+    fix: "Fix packages/plitejs/src/core/branch*.ts; debug with pnpm check:branch-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/plitejs/scripts/branch-invariants.ts',
       'packages/plitejs/src/core/branch.ts',
@@ -1096,6 +1151,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:decoration-invariants',
     light: 'pnpm check:decoration-invariants --light',
+    invariant:
+      'Decoration replace arbitration, block-fold suppression, non-coalescing atomic ranges, O(1) incremental source reads, reverse-dependency invalidation, and host-attribute guards hold.',
+    fix: "Fix packages/plitejs/src/{interfaces/decoration.ts,react/decoration-*.ts,react/editable/atomic-range-navigation.ts}; debug with pnpm check:decoration-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/plitejs/scripts/decoration-invariants.ts',
       'packages/plitejs/src/interfaces/decoration.ts',
@@ -1115,6 +1173,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:lens-invariants',
     light: 'pnpm check:lens-invariants --light',
+    invariant:
+      'Writable lenses uphold paired non-interference, zero-bypass read/write confinement, hidden CRDT/field preservation, O(1) pure predicates with zero hidden churn, and confined branch convergence.',
+    fix: "Fix packages/plitejs/src/core/lens*.ts; debug with pnpm check:lens-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/plitejs/scripts/lens-invariants.ts',
       'packages/plitejs/src/interfaces/lens.ts',
@@ -1146,6 +1207,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:sync-simulation',
     light: 'pnpm check:sync-simulation --light',
+    invariant:
+      'Multi-tab sync converges across crashes, lost receipts, checkpoints, projected views, leases, grants, CAS heads, and authored proposals while hitting all witness floors.',
+    fix: 'Fix packages/plitejs/src/sync/; debug with pnpm check:sync-simulation --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/sync-simulation.ts',
       'packages/plitejs/scripts/check-harness.ts',
@@ -1160,6 +1224,9 @@ export const steps = [
     optIn: '--audit',
     run: 'pnpm check:authored-recording',
     light: 'pnpm check:authored-recording --light',
+    invariant:
+      'Commands recorded in Suggesting/Editing accept to plain-editor output, reject to before, undo/redo cleanly, and keep the review ledger equal to the kernel.',
+    fix: "Fix authored recording in packages/plitejs/src/authored/; debug with pnpm check:authored-recording --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/plitejs/scripts/authored-recording-order.ts',
       'packages/plitejs/scripts/authored-recording-order',
@@ -1178,6 +1245,9 @@ export const steps = [
     optIn: '--audit',
     run: 'pnpm check:undo-redo-history',
     light: 'pnpm check:undo-redo-history --light',
+    invariant:
+      'Undo/redo restores exact document and caret across grouping modes, remote edits, and JSON history restore.',
+    fix: "Fix packages/plitejs/src/history/; debug with pnpm check:undo-redo-history --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/plitejs/scripts/undo-redo-history.ts',
       'packages/plitejs/scripts/undo-redo-history',
@@ -1196,6 +1266,9 @@ export const steps = [
     optIn: '--audit',
     run: 'pnpm check:delete-paste-ranges',
     light: 'pnpm check:delete-paste-ranges --light',
+    invariant:
+      'Exhaustive delete, paste, cut, typing, Return, and bold ranges keep outside text, read-only guards, required titles, canonical schema, and single-step undo.',
+    fix: "Fix packages/plitejs range/delete/paste modules; debug with pnpm check:delete-paste-ranges --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/plitejs/scripts/delete-paste-ranges.ts',
       'packages/plitejs/scripts/delete-paste-ranges',
@@ -1211,6 +1284,9 @@ export const steps = [
     cores: 4,
     run: 'pnpm check:docx-import-report',
     light: true,
+    invariant:
+      'Strict DOCX import keeps every visible Word text and painted header/footer without refusing the plain-text control file.',
+    fix: 'Fix packages/platejs/src/docx/import/ and rerun pnpm check docx-import-report',
     affected: runsScript(
       'packages/platejs/scripts/docx-import-report.ts',
       'packages/platejs/scripts/docx-import-report'
@@ -1222,6 +1298,9 @@ export const steps = [
     cores: 4,
     run: 'pnpm check:docx-round-trip',
     light: true,
+    invariant:
+      'Supported Plate documents export/re-import through DOCX losslessly and idempotently without DOM globals, preserving comments, review projections, and honest loss diagnostics.',
+    fix: 'Fix packages/platejs/src/docx/ or plugin formats.docx; debug with pnpm check:docx-round-trip --part=<part> --seed=<n>',
     affected: runsScript(
       'packages/platejs/scripts/docx-round-trip.ts',
       'packages/platejs/scripts/docx-round-trip'
@@ -1235,6 +1314,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:markdown-round-trip && bun test ./packages/platejs/scripts/markdown-round-trip-previews.spec.ts',
     light: true,
+    invariant:
+      'Accepted Markdown round-trips losslessly across line endings/front matter and incremental stream() chunkings match fresh parses.',
+    fix: "Fix packages/platejs/src/markdown/; debug with pnpm check:markdown-round-trip --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/platejs/scripts/markdown-round-trip.ts',
       'packages/platejs/scripts/markdown-round-trip',
@@ -1249,6 +1331,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:table-grid',
     light: true,
+    invariant:
+      'Every table grid command keeps exact slot coverage and routes cell content per the Table editing spec.',
+    fix: "Fix packages/platejs/src/features/table/; debug with pnpm check:table-grid --case='<id>' and shrink baseline with --lower",
     affected: runsScript(
       'packages/platejs/scripts/table-grid-commands.ts',
       'packages/platejs/scripts/table-grid-commands',
@@ -1263,6 +1348,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:comments-invariants',
     light: 'pnpm check:comments-invariants --light',
+    invariant:
+      'Comment views stay confined, anchors survive remote upserts and undo/redo without teleporting, async mutations stay monotonic, and orphans clean up.',
+    fix: "Fix packages/platejs/src/features/comments/; debug with pnpm check:comments-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/comments-invariants.ts',
       'packages/platejs/src/features/comments/',
@@ -1278,6 +1366,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:conversion-invariants',
     light: 'pnpm check:conversion-invariants --light',
+    invariant:
+      'HTML, Markdown, DOCX, Static HTML, Plain Text, and Table TSV boundaries validate options upfront, order diagnostics cleanly, isolate views, enforce URL/CSS safety, and round-trip losslessly.',
+    fix: "Fix owning codec under packages/platejs/src/{lib/plugins/html,html,markdown,docx,internal/plugin}/; debug with pnpm check:conversion-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/conversion-invariants.ts',
       'packages/platejs/src/internal/plugin/conversionLaws.ts',
@@ -1299,6 +1390,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:upload-invariants',
     light: 'pnpm check:upload-invariants --light',
+    invariant:
+      'Upload MIME routing, locked/deleted draft refusal, retry URL reuse, async teardown hygiene, and suggest-grant sync convergence hold.',
+    fix: "Fix packages/platejs/src/{features,react/features}/upload/; debug with pnpm check:upload-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/upload-invariants.ts',
       'packages/platejs/src/features/upload/',
@@ -1316,6 +1410,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:field-invariants',
     light: 'pnpm check:field-invariants --light',
+    invariant:
+      'Field cycle graphs, Kleene condition folding, name conflict detection, untrusted JSON server boundaries, fillRole admission, and HTML/Markdown codecs stay sound.',
+    fix: "Fix packages/platejs/src/features/field/; debug with pnpm check:field-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/field-invariants.ts',
       'packages/platejs/src/features/field/',
@@ -1329,6 +1426,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:find-invariants',
     light: 'pnpm check:find-invariants --light',
+    invariant:
+      'Incremental Find matches full scans with stable IDs, respects Unicode/regex rules, confines replace() against locks/voids/read-only views, rolls back cleanly, and converges under sync grants.',
+    fix: "Fix packages/platejs/src/features/find/; debug with pnpm check:find-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/find-invariants.ts',
       'packages/platejs/src/features/find/',
@@ -1345,6 +1445,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:persistence-invariants',
     light: 'pnpm check:persistence-invariants --light',
+    invariant:
+      'Persisted JSON round-trips meta/roots/records/selections losslessly, migrateDocument is idempotent, corrupt or mixed authored inputs fail closed, and migrateV54 upgrades cleanly.',
+    fix: "Fix packages/platejs/src/migrations/ or packages/plitejs/src/core/{persisted-document,value-codec,document-fit}.ts; debug with pnpm check:persistence-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/persistence-invariants.ts',
       'packages/platejs/src/migrations/',
@@ -1364,6 +1467,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:agent-invariants',
     light: 'pnpm check:agent-invariants --light',
+    invariant:
+      'EditorAgent enforces canary-free zero-oracle visibility filtering across hidden blocks/roots/comments and enforces WebMCP suggest/comment ceilings.',
+    fix: "Fix packages/platejs/src/ai/; debug with pnpm check:agent-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/agent-invariants.ts',
       'packages/platejs/src/ai/'
@@ -1376,6 +1482,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:ink-invariants',
     light: 'pnpm check:ink-invariants --light',
+    invariant:
+      'Ink anchoring stays deterministic and fails closed on edited marks, pure-JS SVG escapes safely, record GC/confinement hold, and sync/undo restore cleanly.',
+    fix: 'Fix packages/platejs/src/features/ink/, editorAgent.ts, or record-policy.ts and rerun pnpm check ink-invariants',
     affected: runsScript(
       'packages/platejs/scripts/ink-invariants.ts',
       'packages/platejs/src/features/ink/',
@@ -1391,6 +1500,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:link-invariants',
     light: 'pnpm check:link-invariants --light',
+    invariant:
+      'Navigation URL floor, autolink/Markdown input rules, atomic per-block link upsert, ref: codecs, and reference drift/extraction hold safely.',
+    fix: "Fix urlPolicy.ts or packages/platejs/src/features/{link,reference}/; debug with pnpm check:link-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/link-invariants.ts',
       'packages/platejs/src/internal/utils/urlPolicy.ts',
@@ -1405,6 +1517,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:events-handlers-invariants',
     light: 'pnpm check:events-handlers-invariants --light',
+    invariant:
+      'KeyDown cancellation algebra, read-only/preview shortcut guards, OverridePlugin void/lock preservation, AffinityPlugin caret progress, and BlockPlaceholderPlugin scoping hold.',
+    fix: "Fix event/override/affinity/placeholder modules in packages/platejs/src/; debug with pnpm check:events-handlers-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/events-handlers-invariants.ts',
       'packages/platejs/src/internal/plugin/OverridePlugin.ts',
@@ -1428,6 +1543,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:plugin-invariants',
     light: 'pnpm check:plugin-invariants --light',
+    invariant:
+      'Plugin builders reject unknown keys and return frozen descriptors, DAG resolution and live compartment swaps stay sound, and core lifecycle/ID/state-field boundaries fail closed.',
+    fix: "Fix plugin/lifecycle modules in packages/{platejs,plitejs}/src/; debug with pnpm check:plugin-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/plugin-invariants.ts',
       'packages/platejs/src/lib/plugin/',
@@ -1459,6 +1577,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:root-lock-invariants',
     light: 'pnpm check:root-lock-invariants --light',
+    invariant:
+      'Ancestor readOnly and BaseLockPlugin refuse writes locally and on SyncServer, unsafe root keys fail closed, and projected views isolate lock/unique/wrap caches.',
+    fix: "Fix lock/root modules in packages/{platejs,plitejs}/src/; debug with pnpm check:root-lock-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/root-lock-invariants.ts',
       'packages/platejs/src/features/lock/',
@@ -1480,6 +1601,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:styles-invariants',
     light: 'pnpm check:styles-invariants --light',
+    invariant:
+      'Lexer-backed CSS safety, BaseKbdPlugin input-rule veto, BaseFormattingPlugin write confinement, FormatPainterPlugin lifecycle, and DOCX style round-trips hold.',
+    fix: "Fix style/CSS/format-painter modules in packages/platejs/src/; debug with pnpm check:styles-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/styles-invariants.ts',
       'packages/platejs/src/features/basic-styles/',
@@ -1505,6 +1629,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:styles-toolbar-invariants',
     light: 'pnpm check:styles-toolbar-invariants --light',
+    invariant:
+      'Copied styles toolbar buttons uphold combobox/listbox ARIA, grid boundary keys, caller onClick/defaultPrevented forwarding, sticky format painter, and single ms-auto grouping.',
+    fix: "Fix copied toolbar components under apps/www/src/registry/components/editor/; debug with pnpm check:styles-toolbar-invariants --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/styles-toolbar-invariants.tsx',
       'apps/www/scripts/styles-toolbar-invariants-dom.ts',
@@ -1522,6 +1649,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'pnpm plite:bench:targets:check',
+    fix: 'Fix benchmarks/targets/slate-v2.json schema/targets and rerun pnpm plite:bench:targets:check',
+    invariant:
+      'Benchmark target definitions in benchmarks/targets/slate-v2.json are valid.',
     affected: touches('benchmarks/targets/slate-v2.json'),
     key: [],
   },
@@ -1536,6 +1666,9 @@ export const steps = [
     ],
     private: true,
     run: 'pnpm plite:public-types',
+    fix: 'Fix public declaration leaks or TypeScript 5 consumer errors and rerun pnpm plite:public-types',
+    invariant:
+      'Built plitejs/platejs declarations emit cleanly without private paths and compile under TypeScript 5.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -1553,6 +1686,9 @@ export const steps = [
     private: true,
     // The CLI tests pack @platejs/cli and compile/run editors against built plitejs/platejs dist.
     run: `pnpm turbo run build --filter=@platejs/cli && pnpm --filter @platejs/cli run test --timeout=${TEST_TIMEOUT_MS}`,
+    fix: 'Fix @platejs/cli or package dist regressions and rerun pnpm check cli-test',
+    invariant:
+      'Packed @platejs/cli compiles and runs editors against built plitejs and platejs dist.',
     affected: touches(
       'packages/cli/',
       'packages/platejs/',
@@ -1564,6 +1700,9 @@ export const steps = [
     name: 'core-audits',
     private: true,
     run: 'pnpm check:core',
+    fix: 'Fix the failing sub-audit printed above and rerun pnpm check:core',
+    invariant:
+      'Core package kit exports, contract test reachability, React Compiler render-read rules, and Plate docs code contracts pass.',
     affected: (files) =>
       source(files) ||
       touches('content/docs/')(files) ||
@@ -1579,6 +1718,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs',
+    fix: 'Update Plite/Plate docs, plite-rebound-contracts.tsx, or PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs',
+    invariant:
+      'Paired plitejs/platejs entrypoints match rebound contracts, docs guides, and lowerCamelCase plugin/schema naming.',
     affected: (files) =>
       source(files) ||
       touches(
@@ -1609,6 +1751,9 @@ export const steps = [
     run: hasPrivateHalf(root)
       ? 'pnpm plite:release:packages && node tooling/scripts/measure-browser-handle.mjs --skip-build'
       : 'pnpm plite:release:packages',
+    fix: 'Fix packed tarball exports, dependencies, consumer declarations, or browser handle budget and rerun pnpm plite:release:packages',
+    invariant:
+      'Packed workspace tarballs match declared exports, exact runtime/type dependencies, CJS/ESM peer closures, and browser handle size budgets.',
     affected: (files) =>
       touches(
         'apps/www/src/generated/api-reference-manifest.json',
@@ -1635,6 +1780,9 @@ export const steps = [
   {
     name: 'plite-bridge',
     run: 'node tooling/scripts/check-plite-bridge.mjs',
+    fix: 'Remove @internal or plitejs/internal bridge re-exports from public entrypoints (keep internal helpers under plitejs/internal)',
+    invariant:
+      'Public plitejs entrypoints never expose @internal symbols or plitejs/internal bridge bindings.',
     affected: source,
     key: [],
   },
@@ -1642,6 +1790,9 @@ export const steps = [
     name: 'plite-module-cycles',
     land: true,
     run: 'node tooling/scripts/check-plite-module-cycles.mjs',
+    fix: 'Break runtime import cycles (use import type or extract shared helpers) and defer host registration out of module top level',
+    invariant:
+      'packages/plitejs/src runtime SCCs stay within cap with zero top-level host registration TDZ risk.',
     affected: touches(
       'packages/plitejs/src/',
       'tooling/scripts/check-plite-module-cycles.mjs'
@@ -1651,6 +1802,9 @@ export const steps = [
   {
     name: 'selection-writes',
     run: 'node tooling/scripts/check-selection-writes.mjs',
+    fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs) or clearNodeSelectionDOMSelection (platejs), and reads via readDOMSelectionRange',
+    invariant:
+      'Package source writes native DOM selection only through editable-scoped gates and reads via readDOMSelectionRange.',
     affected: touches('packages/'),
     key: [],
   },
@@ -1659,6 +1813,8 @@ export const steps = [
     land: true,
     run: 'node tooling/scripts/check-browser-test-imports.mjs',
     fix: 'node tooling/scripts/check-browser-test-imports.mjs --fix',
+    invariant:
+      'Playwright browser specs import only allowed browser-safe modules and helpers.',
     affected: touches(
       'apps/plite/tests/plite-browser/',
       'apps/www/tests/browser/',
@@ -1670,6 +1826,9 @@ export const steps = [
     name: 'position-inference',
     land: true,
     run: 'node tooling/scripts/check-position-inference.mjs',
+    fix: 'Reduce net lines in counted position-inference files or register new core/change/history files in tooling/scripts/position-inference.json',
+    invariant:
+      'Position-inference files in packages/plitejs/src/{core/change,history} never grow in net code lines.',
     affected: touches(
       'packages/plitejs/src/core/change/',
       'packages/plitejs/src/history/',
@@ -1681,12 +1840,17 @@ export const steps = [
     name: 'hook-generics',
     run: 'node tooling/scripts/check-hook-generics.mjs --check',
     fix: 'node tooling/scripts/check-hook-generics.mjs',
+    invariant:
+      'Exported client hooks and createEditor never require caller-chosen type parameters (infer from arguments/schema instead).',
     affected: source,
     key: [],
   },
   {
     name: 'value-records',
     run: 'node tooling/scripts/check-value-records.mjs',
+    fix: 'Preserve document records via deriveValue, withValueRecords, showValueRecords, or explicit records forwarding',
+    invariant:
+      'Value transforms never silently drop attached document records.',
     affected: source,
     key: [],
   },
@@ -1695,6 +1859,8 @@ export const steps = [
     private: true,
     run: 'pnpm entrypoint:turbo:check',
     write: 'pnpm entrypoint:turbo:generate',
+    invariant:
+      'Package entrypoint DAG, turbo partitions, and moved-symbol imports match tooling/entrypoints/entrypoint-dag.mjs.',
     // migrate-platejs-entrypoint-imports.mjs scans every code file under
     // tooling/, product or not, and the Markdown and MDX under the folders it
     // lists, for root imports of moved symbols.
@@ -1712,6 +1878,9 @@ export const steps = [
     name: 'registry-icons',
     land: true,
     run: 'node apps/www/scripts/check-registry-icons.mts',
+    fix: 'Render every Lucide icon as a direct JSX element present in all icon libraries (or map it in apps/www/scripts/icon-names.mts)',
+    invariant:
+      'Every registry Lucide icon is a JSX element mapped across all supported icon libraries.',
     affected: touches(
       'apps/www/scripts/check-registry-icons.mts',
       'apps/www/scripts/icon-names.mts',
@@ -1727,6 +1896,8 @@ export const steps = [
     land: true,
     run: 'node tooling/scripts/check-demo-craft.mjs --check',
     fix: 'node tooling/scripts/check-demo-craft.mjs',
+    invariant:
+      'Registry demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, or >300-line bloat.',
     affected: touches(
       'apps/www/src/registry/examples/',
       'tooling/scripts/check-demo-craft.mjs',
@@ -1739,6 +1910,9 @@ export const steps = [
     name: 'plate-brand',
     land: true,
     run: 'node tooling/scripts/check-plate-brand.mjs',
+    fix: 'Remove leaked Plite/v2 codenames, internal blueprints, jargon, or writing-check slop from the flagged public Plate surface',
+    invariant:
+      'Public Plate surfaces keep clean Plate/Potion/Paper branding, no internal blueprints or jargon, concise commercial bullets, and writing-check compliance.',
     affected: touches(
       'apps/www/src/app/(app)/page.tsx',
       'apps/www/src/app/(app)/_components/',
@@ -1767,6 +1941,8 @@ export const steps = [
     land: true,
     run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',
     write: 'node tooling/scripts/generate-ui-changelog-entries.mjs --write',
+    invariant:
+      'Generated registry changelog artifacts match .changeset/ and apps/www/src/registry/.',
     affected: touches(
       '.changeset/',
       'apps/www/src/generated/release-index.json',
@@ -1781,6 +1957,8 @@ export const steps = [
     private: true,
     run: 'node tooling/scripts/mathml-tex-symbols.mjs --check',
     write: 'node tooling/scripts/mathml-tex-symbols.mjs',
+    invariant:
+      'Generated mathmlTexSymbols.internal.ts matches KaTeX symbol fixtures.',
     affected: touches(
       'packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts',
       'packages/platejs/src/math/lib/__fixtures__/katex-supported-tex.json',
@@ -1794,7 +1972,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node .agents/rules/plate-next/scripts/sync-resources.mjs --check',
-    fix: 'pnpm install',
+    fix: 'pnpm run prepare',
+    invariant:
+      'Mirrored .agents/skills/ and .claude/skills/ stay synced with .agents/rules/ and have valid relative links.',
     affected: touches(
       '.agents/rules/',
       '.agents/skills/',
@@ -1808,6 +1988,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-agent-contracts.mjs',
+    fix: 'Fix the reported agent contract violation above (run pnpm run prepare after editing .agents/rules/) and rerun node tooling/scripts/check-agent-contracts.mjs',
+    invariant:
+      'Agent rule/playbook/skill size budgets, models sheet, hooks, skill index, formal-checks sections, and CEO queue contracts pass.',
     affected: touches(
       'AGENTS.md',
       'CODING_STANDARDS.md',
@@ -1834,6 +2017,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs',
+    fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
+    invariant:
+      'No live source, docs, or skills teach removed or renamed Plate APIs or entrypoints.',
     key: [],
   },
   {
@@ -1841,6 +2027,9 @@ export const steps = [
     land: true,
     quick: true,
     run: 'node tooling/scripts/third-party-notices.mjs',
+    fix: 'Update THIRD_PARTY_NOTICES.md or package.json license metadata for the flagged package',
+    invariant:
+      'Packages with third-party notices declare required license and notice metadata.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -1857,6 +2046,8 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/triage.mjs check',
+    fix: 'Fix the triage config in .agents/pstack.json and rerun node tooling/scripts/triage.mjs check',
+    invariant: 'Triage policy configuration in .agents/pstack.json is valid.',
     affected: touches('.agents/pstack.json'),
     key: [],
   },
@@ -1864,6 +2055,9 @@ export const steps = [
     name: 'private',
     land: true,
     run: 'node tooling/scripts/git-private.mjs check',
+    fix: 'Run the git rm --cached or node tooling/scripts/git-private.mjs command printed above',
+    invariant:
+      'Public and plate-private repositories track disjoint file sets matching .gitprivate.',
   },
   {
     name: 'private-potion',
@@ -1872,6 +2066,9 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    fix: 'Fix private-apps/potion type/test errors and rerun pnpm check private-potion',
+    invariant:
+      'private-apps/potion builds, typechecks, and passes tests against local Plate packages.',
     affected: touches('private-apps/potion/'),
     key: [],
     filesOnly: true,
@@ -1883,6 +2080,9 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
+    invariant:
+      'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
       'private-apps/paper/',
       'api/pro/registry/floating-discussion/',
@@ -1898,6 +2098,9 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    fix: 'Fix private-apps/agent type/test errors and rerun pnpm check private-agent',
+    invariant:
+      'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
       'private-apps/agent/',
       'api/pro/registry/agent-starter/',
@@ -1917,6 +2120,9 @@ export const steps = [
     ],
     private: true,
     run: 'sh -c "pnpm turbo run build --filter=plitejs --filter=platejs --filter=@platejs/cli && cd api && pnpm run check:pro-catalog && pnpm run check:business && pnpm typecheck && pnpm test"',
+    fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
+    invariant:
+      'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
     affected: touches('api/', 'business/'),
     key: [],
     filesOnly: true,
@@ -1926,6 +2132,9 @@ export const steps = [
     name: 'private-imports',
     land: true,
     run: 'node tooling/scripts/git-private.mjs imports',
+    fix: 'Remove imports from private files or unit test runners in public source, or move the importing file to .gitprivate',
+    invariant:
+      'Public tracked files never import plate-private files or unit test runners.',
     affected: (files, retargeted) =>
       canRetargetImports(files, retargeted) ||
       files.filter((file) => CODE.test(file)),
@@ -1941,6 +2150,9 @@ export const steps = [
     name: 'manifests',
     land: true,
     run: 'pnpm test:manifests',
+    fix: 'Fix workspace:* dependency ownership in packages/*/package.json or package names in .changeset/*.md',
+    invariant:
+      'Workspace package manifests declare valid internal dependencies and every changeset targets an existing workspace package.',
     affected: touches('.changeset/', 'packages/'),
     key: [],
   },
@@ -1950,6 +2162,9 @@ export const steps = [
     // lasts one day.
     name: 'create-options',
     run: 'pnpm --filter www check:create-options',
+    fix: 'Drop rejected preset values from apps/www/src/lib/plate-create.ts (or retry on transient network error)',
+    invariant:
+      'Every /create preset option offered by www is accepted by the shadcn theme service.',
     affected: touches(
       'apps/www/package.json',
       'apps/www/scripts/check-create-options.mts',
@@ -1968,6 +2183,9 @@ export const steps = [
     ],
     after: ['public-types'],
     run: 'pnpm --filter www check:toolbar-variants',
+    fix: 'Fix toolbar variant type/bundle errors in apps/www/src/registry/ and rerun pnpm --filter www check:toolbar-variants',
+    invariant:
+      'All copied toolbar component variants typecheck and bundle cleanly for the browser.',
     affected: source,
     key: [],
   },
@@ -1977,6 +2195,7 @@ export const steps = [
     run: 'pnpm brl',
     unchangedFiles: packageDiff,
     write: 'pnpm brl',
+    invariant: 'Package barrel index files match exported source files.',
     affected: source,
     key: [],
   },
@@ -1987,6 +2206,8 @@ export const steps = [
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     run: 'pnpm --filter www api-reference:check',
     write: 'pnpm --filter www api-reference',
+    invariant:
+      'Generated API reference manifest is up to date and every new public platejs export carries JSDoc.',
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
@@ -2005,6 +2226,8 @@ export const steps = [
     after: ['www'],
     run: 'pnpm --filter www component-props:check',
     write: 'pnpm --filter www component-props',
+    invariant:
+      'Generated component-props manifest matches registry component TSX signatures.',
     affected: (files) =>
       touches(
         'apps/www/scripts/build-component-props.mts',
@@ -2023,6 +2246,7 @@ export const steps = [
     private: true,
     run: 'pnpm --filter www spec-evidence:check',
     write: 'pnpm --filter www spec-evidence',
+    invariant: 'Generated spec-evidence manifest matches tagged spec files.',
     affected: (files) =>
       touches(
         'apps/www/scripts/build-spec-evidence.mts',
@@ -2047,6 +2271,8 @@ export const steps = [
       'apps/www/.next',
     ],
     run: 'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www typecheck',
+    invariant:
+      'www docs source parity, registry source, Next route types, and TypeScript compile cleanly.',
     affected: touches(
       'apps/www/',
       'content/',
@@ -2077,6 +2303,9 @@ export const steps = [
     name: 'www-build',
     alone: 'rewrites tracked files',
     run: 'pnpm build:www:ci && pnpm --filter www check:page-load',
+    fix: 'Fix www production build or page-load bundle leak and rerun pnpm check www-build',
+    invariant:
+      'www builds cleanly for production and keeps create-preview chunks isolated from marketing/docs pages.',
     optIn: '--build',
   },
   {
@@ -2087,6 +2316,9 @@ export const steps = [
     cores: 4,
     alone: 'reruns the keyed steps',
     run: 'node tooling/scripts/check-step-reads.mjs',
+    fix: 'Update the failing step affected rule, ignoredReads, or filesOnly in tooling/scripts/check.mjs',
+    invariant:
+      'Every keyed check step affected rule covers all tracked files it reads and declares any ignored reads.',
     optIn: '--reads',
   },
 ];
@@ -2171,6 +2403,25 @@ export const matchingFormalChecks = (files) => {
   return activeFormalSteps
     .filter((step) => Boolean(step.affected?.(scoped, [])))
     .map((step) => step.name);
+};
+
+export const resolveStepFix = (step, { writing = false } = {}) => {
+  if (writing) return null;
+  if (step.write) return `${step.write} (or pnpm generate)`;
+  if (step.fix) return step.fix;
+  if (step.light) {
+    const base = step.baseName ?? step.name;
+    return `fix the owning module and rerun pnpm check ${base} (bounds: docs/development/formal-checks.md#${base})`;
+  }
+  return null;
+};
+
+export const formatStepFailure = (step, { writing = false } = {}) => {
+  const lines = [];
+  if (step.invariant) lines.push(`[check] invariant: ${step.invariant}`);
+  const fix = resolveStepFix(step, { writing });
+  if (fix) lines.push(`[check] fix: ${fix}`);
+  return lines;
 };
 
 export const selectSteps = (args) => {
@@ -2571,6 +2822,7 @@ const main = async () => {
   if (light) {
     chosen = chosen.map((step) => ({
       ...step,
+      baseName: step.name,
       name: `${step.name} --light`,
       run: step.light === true ? step.run : step.light,
     }));
@@ -2692,6 +2944,11 @@ const main = async () => {
         ? 'ok'
         : `failed (exit ${result.status})`;
     console.info(`[check] ${step.name} ${state} in ${result.seconds}s`);
+    if (!interrupted && result.status !== 0) {
+      for (const line of formatStepFailure(step, { writing })) {
+        console.info(line);
+      }
+    }
     if (group) console.info('::endgroup::');
   };
   const stopped = () =>
@@ -2746,7 +3003,7 @@ const main = async () => {
       continue;
     }
     const { seconds, status } = results.get(step.name);
-    const fix = writing ? null : step.write ? 'pnpm generate' : step.fix;
+    const fix = resolveStepFix(step, { writing });
     if (status !== 0) failed += 1;
     const state =
       status === 0
@@ -2755,6 +3012,9 @@ const main = async () => {
     console.info(
       `  ${step.name.padEnd(20)} ${String(seconds).padStart(4)}s  ${state}`
     );
+    if (status !== 0 && step.invariant) {
+      console.info(`    invariant: ${step.invariant}`);
+    }
   }
   if (failed > 0) {
     const unstarted = selected.length - results.size;
