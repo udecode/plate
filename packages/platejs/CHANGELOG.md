@@ -1,5 +1,7 @@
 # platejs
 
+## 54.0.0-beta.26
+
 ## 54.0.0-beta.25
 
 ### Patch Changes
