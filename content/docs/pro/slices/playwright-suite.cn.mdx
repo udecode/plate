@@ -1,6 +1,6 @@
 ---
 title: Playwright 验证套件
-description: 运行真实浏览器 Playwright 测试，覆盖键盘输入、IME 组合输入、斜杠菜单、表格、Ink 手写笔画、双标签页同步与移动端视口。
+description: 运行真实浏览器 Playwright 测试，覆盖键盘输入、IME 组合输入、斜杠菜单、表格、Ink 手写笔画、双标签页同步、本地优先 E2EE 同步、FTS5 工作区搜索、分支审阅合并与移动端视口。
 ---
 
 <ProSliceInfo name="playwright-suite" />
@@ -9,7 +9,9 @@ description: 运行真实浏览器 Playwright 测试，覆盖键盘输入、IME 
 
 - 验证真实浏览器中的编辑交互，覆盖 ASCII 输入、IME 组合输入提交、斜杠命令插入以及表格 Tab 导航。
 - 在升级后自动验证 Ink 画布笔画输入、双标签页实时同步收敛以及窄屏移动端视口编辑体验。
-- 直接接收标准 Playwright `Page` 实例并支持自定义路由与选择器，可无缝接入你现有的测试运行器。
+- 验证本地优先离线编辑重载持久化、冷合并冲突解决、盲中继 E2EE 密文不透明性以及撤销后的密钥纪元拒绝。
+- 验证实时 FTS5 BM25 搜索延迟、增量变更查询 UI 更新以及多文档分支审阅原子合并与锁定/私密文件排除。
+- 直接接收标准 Playwright `Page` 与 `APIRequestContext` 实例并支持自定义路由与选择器，可无缝接入你现有的测试运行器。
 - 在本地或你自己的 CI 流水线中独立运行，不向任何外部主机发送应用构建产物或流量。
 
 ## 快速开始
@@ -31,6 +33,39 @@ test('verifies core editor flows', async ({ page }) => {
   const mobile = await runMobileViewportProof(page, config);
 
   expect([typing, slash, mobile].every((r) => r.passed)).toBe(true);
+});
+```
+
+### 本地优先工作区、E2EE 盲中继、FTS5 搜索与分支审阅
+
+```ts
+import { test } from '@playwright/test';
+
+import { defineWorkspaceLocalSyncProofSuite } from '../tests/e2e/workspace-local-sync-proof-suite';
+
+defineWorkspaceLocalSyncProofSuite({
+  baseUrl: 'http://localhost:3000',
+  blindRelay: {
+    editToken: process.env.RELAY_EDIT_TOKEN ?? '',
+    plaintextCanaries: ['Quarterly pricing draft'],
+    relayBaseUrl: 'http://127.0.0.1:8787',
+    revokedToken: process.env.RELAY_REVOKED_TOKEN,
+    roomId: 'doc-roadmap',
+  },
+  branchReview: {
+    blockedDocId: 'private-comp',
+    routePath: '/workspace/branch-review',
+  },
+  offlineReload: {
+    routePath: '/workspace/local-sync',
+    useBrowserOffline: true,
+  },
+  test,
+  workspaceQuery: {
+    expectedInitialHitText: 'release',
+    initialQuery: 'release',
+    routePath: '/workspace/search',
+  },
 });
 ```
 

@@ -1,6 +1,6 @@
 ---
 title: Playwright Suite
-description: Run real-browser Playwright checks for typing, IME input, slash menus, tables, Ink strokes, two-tab sync, and mobile viewports.
+description: Run real-browser Playwright checks for typing, IME input, slash menus, tables, Ink strokes, two-tab sync, local-first E2EE sync, FTS5 workspace search, branch review merges, and mobile viewports.
 ---
 
 <ProSliceInfo name="playwright-suite" />
@@ -9,7 +9,9 @@ description: Run real-browser Playwright checks for typing, IME input, slash men
 
 - Verifies real browser editing across ASCII typing, IME composition commits, slash command insertion, and table Tab navigation.
 - Exercises Ink canvas stroke input, two-tab real-time sync convergence, and narrow mobile viewport editing after upgrades.
-- Accepts standard Playwright `Page` instances with configurable routes and selectors so it drops straight into your existing test runner.
+- Verifies local-first offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, and post-revocation key-epoch refusal.
+- Checks live FTS5 BM25 search latency, incremental delta-query UI updates, and multi-document branch review atomic merges with locked and private file exclusion.
+- Accepts standard Playwright `Page` and `APIRequestContext` instances with configurable routes and selectors so it drops straight into your existing test runner.
 - Runs locally and in your own CI pipelines without sending app builds or traffic to external hosts.
 
 ## Quickstart
@@ -31,6 +33,39 @@ test('verifies core editor flows', async ({ page }) => {
   const mobile = await runMobileViewportProof(page, config);
 
   expect([typing, slash, mobile].every((r) => r.passed)).toBe(true);
+});
+```
+
+### Local-first workspace, E2EE relay, FTS5 search, and branch review
+
+```ts
+import { test } from '@playwright/test';
+
+import { defineWorkspaceLocalSyncProofSuite } from '../tests/e2e/workspace-local-sync-proof-suite';
+
+defineWorkspaceLocalSyncProofSuite({
+  baseUrl: 'http://localhost:3000',
+  blindRelay: {
+    editToken: process.env.RELAY_EDIT_TOKEN ?? '',
+    plaintextCanaries: ['Quarterly pricing draft'],
+    relayBaseUrl: 'http://127.0.0.1:8787',
+    revokedToken: process.env.RELAY_REVOKED_TOKEN,
+    roomId: 'doc-roadmap',
+  },
+  branchReview: {
+    blockedDocId: 'private-comp',
+    routePath: '/workspace/branch-review',
+  },
+  offlineReload: {
+    routePath: '/workspace/local-sync',
+    useBrowserOffline: true,
+  },
+  test,
+  workspaceQuery: {
+    expectedInitialHitText: 'release',
+    initialQuery: 'release',
+    routePath: '/workspace/search',
+  },
 });
 ```
 
