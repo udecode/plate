@@ -717,6 +717,27 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Share a live specification with Owner, Editor, Commenter, and Viewer personas: switch roles while keeping pending suggestions intact, mint expiring guest links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions.',
+    files: [
+      {
+        path: 'examples/doc-share-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/doc-share-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/doc-share', title: 'Document Share & Review' }],
+    },
+    name: 'doc-share-demo',
+    title: 'Document share & review',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

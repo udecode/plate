@@ -82,6 +82,7 @@
     "[Comments](/docs/comment)",
     "[Discussion](/docs/discussion)",
     "[Suggestions](/docs/suggestion)",
+    "[Document Share](/docs/doc-share)",
     "[Block Lock](/docs/lock)",
     "---Visual & Canvas---",
     "[Board](/docs/board)",
@@ -290,7 +291,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 55 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 56 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

@@ -3257,6 +3257,342 @@
         ]
       }
     ],
+    "doc-share": [
+      {
+        "name": "CommentTasksPanel",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "DocShareActor"
+          },
+          {
+            "name": "docId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "members",
+            "required": true,
+            "type": "readonly DocMemberRecord[]"
+          },
+          {
+            "name": "nowMs",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "onTasksChange",
+            "required": true,
+            "type": "(tasks: DocCommentTaskRecord[]) => void"
+          },
+          {
+            "name": "spaceId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "tasks",
+            "required": true,
+            "type": "readonly DocCommentTaskRecord[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "tenantId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "comment-task",
+              "comment-tasks-panel"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      },
+      {
+        "name": "DocumentExportButton",
+        "props": [
+          {
+            "name": "access",
+            "required": true,
+            "type": "EffectiveDocAccessResult"
+          },
+          {
+            "name": "fileName",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "policy",
+            "required": true,
+            "type": "DocSharePolicy"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "document-export"
+            ]
+          }
+        ],
+        "description": "Downloads the document as plain text, or explains why the share policy blocks export for this reader. Render it inside the `EditorRoot`."
+      },
+      {
+        "name": "DocumentShareDialog",
+        "props": [
+          {
+            "name": "actor",
+            "required": true,
+            "type": "DocShareActor"
+          },
+          {
+            "name": "docTitle",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "links",
+            "required": true,
+            "type": "readonly DocShareLinkRecord[]"
+          },
+          {
+            "name": "members",
+            "required": true,
+            "type": "readonly DocMemberRecord[]"
+          },
+          {
+            "name": "nowMs",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "onLinksChange",
+            "required": true,
+            "type": "(links: DocShareLinkRecord[]) => void"
+          },
+          {
+            "name": "onMembersChange",
+            "required": true,
+            "type": "(members: DocMemberRecord[]) => void"
+          },
+          {
+            "name": "onOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "onPolicyChange",
+            "required": true,
+            "type": "(policy: DocSharePolicy) => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "policy",
+            "required": true,
+            "type": "DocSharePolicy"
+          },
+          {
+            "name": "shareUrl",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "document-share-dialog"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "NamedVersionHistoryPanel",
+        "props": [
+          {
+            "name": "access",
+            "required": true,
+            "type": "EffectiveDocAccessResult"
+          },
+          {
+            "name": "docId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "nowMs",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "onRestore",
+            "required": true,
+            "type": "(version: DocVersionRecord) => void",
+            "description": "Replace the live document with this version."
+          },
+          {
+            "name": "onVersionsChange",
+            "required": true,
+            "type": "(versions: DocVersionRecord[]) => void"
+          },
+          {
+            "name": "spaceId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "versions",
+            "required": true,
+            "type": "readonly DocVersionRecord[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "named-version-history-panel",
+              "version-history-cluster",
+              "version-history-item"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ]
+      },
+      {
+        "name": "TwoDocCompareDialog",
+        "props": [
+          {
+            "name": "onOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "sources",
+            "required": true,
+            "type": "ReadonlyArray<CompareDocument & { value: Value }>"
+          },
+          {
+            "name": "target",
+            "required": true,
+            "type": "CompareDocument"
+          },
+          {
+            "name": "orgCeiling",
+            "required": false,
+            "type": "DocShareOrgCeiling"
+          },
+          {
+            "name": "plugins",
+            "required": false,
+            "type": "readonly PluginReference[]",
+            "description": "Render plugins for the preview; omit live sync kits."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "two-doc-compare-dialog",
+              "two-doc-compare-refusal"
+            ]
+          }
+        ],
+        "description": "Previews a workspace document against the active document and inserts the difference as tracked suggestions. Render it inside the target `EditorRoot`."
+      }
+    ],
+    "doc-share-static": [
+      {
+        "name": "DocumentShareSummaryStatic",
+        "props": [
+          {
+            "name": "links",
+            "required": true,
+            "type": "readonly DocShareLinkRecord[]"
+          },
+          {
+            "name": "members",
+            "required": true,
+            "type": "readonly DocMemberRecord[]"
+          },
+          {
+            "name": "nowMs",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "policy",
+            "required": true,
+            "type": "DocSharePolicy"
+          },
+          {
+            "name": "tasks",
+            "required": true,
+            "type": "readonly DocCommentTaskRecord[]"
+          },
+          {
+            "name": "title",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "versions",
+            "required": true,
+            "type": "readonly DocVersionRecord[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-share-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "document-share-milestones",
+              "document-share-roles",
+              "document-share-summary",
+              "document-share-tasks"
+            ]
+          }
+        ],
+        "description": "Server-rendered share posture for a document: guest links, export, roles, open comment tasks, and named versions. It never renders link tokens or token hashes."
+      }
+    ],
     "document-tabs": [
       {
         "name": "DocumentTabsStatic",

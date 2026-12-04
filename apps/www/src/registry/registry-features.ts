@@ -2339,6 +2339,48 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Role-scoped document sharing dialog, @assignee comment tasks panel, auto-grouped Named Version History panel, and Two-Doc Compare modal with tracked-suggestion insertion.',
+    files: [
+      {
+        path: 'lib/doc-share-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/doc-share-dialog.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/doc-share', title: 'Document Share & Review' }],
+      examples: ['doc-share-demo'],
+    },
+    name: 'doc-share',
+    title: 'Document Share & Review',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server snapshot of document sharing access: active role, collaborator list, expiring guest links, disableExport policy, open comment tasks, and named version milestones.',
+    files: [
+      {
+        path: 'lib/doc-share-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/doc-share-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/doc-share', title: 'Document Share & Review' }],
+      examples: ['doc-share-demo'],
+    },
+    name: 'doc-share-static',
+    title: 'Document Share Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.',
     files: [
       {

@@ -1,34 +1,34 @@
 ---
 title: Security Proof
-description: Run 55 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
+description: Run 56 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
 ---
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 55 must-fail security canaries against your real policy and PDF renderer.
+`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 56 must-fail security canaries against your real policy and PDF renderer.
 
 ## What it enforces
 
 - **Fail-fast profile readiness gate:** `assertSecurityProfileReady(kernel.profile)` rejects policies missing a non-empty `policyVersion`, redaction, propose-only agent confinement, audit hash chaining, approval gates, or media allowlists before CI runs deeper suites.
-- **55 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
+- **56 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus multi-doc Workspace Shape, Markdown vault CloudSafe/FolderAuthorityLock, and Local E2EE checks.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Agent confinement, Managed Workspace Policy, composer DLP, Live Blocks and MCP Apps CSP guards, artifact locks, Share/Remix forks, and board isolation.
   - **Approvals & audit trails:** Revision-pinned approvals, separation of duties, voting quorums, signing packets, ink review gates, and tamper-evident WORM audit chains.
   - **Safe imports & exports:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, Git pre-merge gates, and zero-network Compliance PDF.
 - **Paired positive and negative controls:** Each canary verifies both that your configured guard blocks unauthorized behavior and that removing or omitting the guard trips the check, preventing silent false-green CI runs.
 - **Single-line profile summary for CI logs:** `describeSecurityProfile(kernel.profile)` prints a compact key-value summary of active security boundaries for build logs and compliance evidence.
-- **Direct handoff to `plate verify` CI:** Exports `kernel.profile` into `plate-verify.config.ts` so all 18 `plate verify` CLI suites (3 default and 15 opt-in) probe the same live policy on every pull request.
+- **Direct handoff to `plate verify` CI:** Exports `kernel.profile` into `plate-verify.config.ts` so all 19 `plate verify` CLI suites (3 default and 16 opt-in, including `ai-blocks` and `doc-share`) probe the same live policy on every pull request.
 - **Honest scope limits:** Canaries verify the policy, redaction rules, stores, and renderer you wire into `SecurityProofTarget`; they cannot catch bypasses introduced in external application routes that skip the kernel.
 
 ## Supported `plate verify` CLI suites
 
-`plate verify --suite <list>` registers 18 suites in total (3 run by default; 15 are opt-in). See [Plate Verify CI](/docs/business/verify) for full probe coverage and CI flags.
+`plate verify --suite <list>` registers 19 suites in total (3 run by default; 16 are opt-in). See [Plate Verify CI](/docs/business/verify) for full probe coverage and CI flags.
 
 | Mode | `--suite` values |
 | --- | --- |
 | Default (3) | `editor`, `sync-security`, `ai-sandbox` |
 | Opt-in: agents & interactive blocks (5) | `agent-workspace`, `live-blocks`, `mcp-apps`, `artifact-share`, `ai-blocks` |
-| Opt-in: workspace, storage & migration (7) | `workspace-sync`, `markdown-vault`, `workspace-query`, `workspace-blobs`, `workspace-schemas`, `workspace-migration`, `workspace-ai` |
+| Opt-in: workspace, sharing & migration (8) | `workspace-sync`, `markdown-vault`, `workspace-query`, `workspace-blobs`, `workspace-schemas`, `workspace-migration`, `workspace-ai`, `doc-share` |
 | Opt-in: compliance, E2EE & browser (3) | `voice-compliance`, `e2ee-recovery`, `browser-ime` |
 
 ## Quickstart

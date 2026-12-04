@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、35 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Potion、Paper、Plate Agent、36 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、35 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、36 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
 
 - **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
 - **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
@@ -22,7 +22,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 ## 自有源码 `@plate-pro/*` 模块
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 35 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 36 个模块直接安装到你的代码库。
 
 | 模块 | 包含能力 | 文档与演示 | 安装命令 |
 | --- | --- | --- | --- |
@@ -60,6 +60,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 | `@plate-pro/vault-mcp` | 16 工具多库 MCP 服务端、ACP 客户端桥、CloudSafe FTS5/BM25 跨库记忆路由、Node/OPFS 适配器、AutoGit 与 D1 Worker | [文档](/cn/docs/pro/slices/vault-mcp)、[演示](/blocks/vault-bridge-workbench-demo) | `npx shadcn@latest add @plate-pro/vault-mcp` |
 | `@plate-pro/workspace-ai` | 自托管 Cloudflare D1 与 Cron Worker，支持伴随式工作区 AI 对话、页面级指令、工作区技能、共享弹窗页面级智能体访问控制、定时 AI 任务与通用 Potion 就绪客户端 | [文档](/cn/docs/pro/slices/workspace-ai)、[演示](/blocks/workspace-ai-chat-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
 | `@plate-pro/workspace-migrator` | 无 `platejs` 依赖的批量工作区迁移器，支持 Notion（`2025-09-03` API 与 ZIP）、Obsidian、Logseq、Evernote `.enex`、Confluence、GitBook、Mintlify 与 `.docx`，含 `[[wikilink]]` 重写、`.base` 记录提取、R2 资源转存与 `CloudSafe` 隔离 | [文档](/cn/docs/pro/slices/workspace-migrator)、[演示](/blocks/workspace-migrator-demo) | `npx shadcn@latest add @plate-pro/workspace-migrator` |
+| `@plate-pro/doc-share` | 自托管 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持按角色划分的过期访客分享链接、原子兑换计数、服务端导出拦截、评论任务、命名版本历史与双文档对比 | [文档](/docs/pro/slices/doc-share)、[演示](/blocks/doc-share-demo) | `npx shadcn@latest add @plate-pro/doc-share` |
 | `@plate-pro/workspace-types` | 超级标签模式继承、基于 Cloudflare Workers 与 D1 的实时 `.base` 表格与看板查询、行内公式与操作按钮 | [文档](/cn/docs/pro/slices/workspace-types)、[演示](/blocks/supertags-demo) | `npx shadcn@latest add @plate-pro/workspace-types` |
 
 ## Pro 编程智能体技能

@@ -267,6 +267,13 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
     title: '工作区超级标签与 .base D1/JSON1 Worker',
   },
+  'doc-share': {
+    description:
+      '独立 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持查看/批注/编辑成员权限、256 位随机过期访客链接与原子兑换、服务端禁止导出门禁、评论任务、自动分组命名版本历史、零泄露双文档对比以及通用 Paper/Potion 客户端。',
+    infra:
+      'Cloudflare Workers + D1 + Durable Object 房间令牌（无需 platejs 运行时）',
+    title: '角色权限分享链接、评论任务与命名版本对比 Worker',
+  },
 };
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
@@ -297,6 +304,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'context-chips-command-bar': '上下文标签与命令栏权限范围',
   'deck-redaction': '幻灯片演示文稿脱敏',
   'document-tabs-acl': '文档标签页 ACL 隔离',
+  'doc-share-commenter-fence-link-expiry-and-export-gate':
+    '角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出与零泄露版本/对比 ACL',
   'e2ee-recovery-escrow-revocation-and-opacity':
     '主权 E2EE M-of-N 受托人托管、职责分离设备吊销、WORM per1. 回执与 .platevault.enc 零明文不透明性',
   'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',

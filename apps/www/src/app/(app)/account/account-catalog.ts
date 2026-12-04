@@ -269,6 +269,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace blobs tenant-ACL, dedup-oracle isolation, upload quarantine, E2EE opacity & WORM-safe GC',
       },
+      {
+        id: 'doc-share-commenter-fence-link-expiry-and-export-gate',
+        title:
+          'Role-scoped share links, Commenter suggest-only fence, live link revocation eviction, server disableExport & zero-oracle version/compare ACLs',
+      },
     ],
     id: 'publishing',
   },
@@ -546,6 +551,30 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: [],
     relatedPluginHref: '/docs/lock',
     title: 'Audience Disclosure, PII Detector & Clean Export',
+  },
+  {
+    category: 'collaboration',
+    demoHref: '/blocks/doc-share-demo',
+    description:
+      'Self-hosted Cloudflare D1 and Durable Object room-token Worker blueprint for Viewer/Commenter/Editor collaborator membership, 256-bit CSPRNG expiring guest share links with atomic redemption claims, server disableExport gating, authoritative comment-task mutations, auto-grouped Named Version History, zero-oracle Two-Doc Compare, and a generic Paper/Potion client.',
+    docHref: '/docs/pro/slices/doc-share',
+    files: [
+      '@lib/doc-share/doc-share-engine.ts',
+      '@lib/doc-share/doc-share-store.ts',
+      '@lib/doc-share/doc-share-worker.ts',
+      '@lib/doc-share/README.md',
+    ],
+    infra:
+      'Cloudflare Workers + D1 + Durable Object room tokens (zero platejs runtime)',
+    name: 'doc-share',
+    registryDependencies: [
+      '@plate/doc-share-engine',
+      '@plate/doc-share',
+      '@plate/doc-share-static',
+    ],
+    relatedPluginHref: '/docs/doc-share',
+    title:
+      'Role-Scoped Share Links, Comment Tasks & Named Version Compare Worker',
   },
   {
     category: 'publishing',
@@ -1067,7 +1096,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

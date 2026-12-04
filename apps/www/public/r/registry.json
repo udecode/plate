@@ -7955,6 +7955,83 @@
       "type": "registry:component"
     },
     {
+      "name": "doc-share",
+      "title": "Document Share & Review",
+      "description": "Role-scoped document sharing dialog, @assignee comment tasks panel, auto-grouped Named Version History panel, and Two-Doc Compare modal with tracked-suggestion insertion.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/diff.json",
+        "https://platejs.org/r/doc-share-static.json",
+        "alert",
+        "button",
+        "checkbox",
+        "collapsible",
+        "dialog",
+        "input",
+        "label",
+        "native-select",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/doc-share-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/doc-share-dialog.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/doc-share-dialog.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/doc-share",
+            "title": "Document Share & Review"
+          }
+        ],
+        "examples": [
+          "doc-share-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "doc-share-static",
+      "title": "Document Share Static",
+      "description": "Zero-JS server snapshot of document sharing access: active role, collaborator list, expiring guest links, disableExport policy, open comment tasks, and named version milestones.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/doc-share-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/doc-share-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/doc-share-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/doc-share",
+            "title": "Document Share & Review"
+          }
+        ],
+        "examples": [
+          "doc-share-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "supertags",
       "title": "Workspace Supertags",
       "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
@@ -8735,6 +8812,18 @@
       "files": [
         {
           "path": "src/registry/lib/ai-block-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "doc-share-engine",
+      "description": "Zero-dependency document sharing and review policy engine: Viewer/Commenter/Editor/Owner role lattice, expiring guest share links, disableExport gating, comment-task validation, auto-grouped Named Version History, and zero-oracle Two-Doc Compare ACLs.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/doc-share-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -10292,6 +10381,48 @@
           {
             "route": "/docs/suggestion",
             "title": "Suggestion"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "doc-share-demo",
+      "title": "Document share & review",
+      "description": "Share a live specification with Owner, Editor, Commenter, and Viewer personas: switch roles while keeping pending suggestions intact, mint expiring guest links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/doc-share.json",
+        "https://platejs.org/r/doc-share-static.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "native-select",
+        "tabs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/doc-share-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/doc-share-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
+        "docs": [
+          {
+            "route": "/docs/doc-share",
+            "title": "Document Share & Review"
           }
         ]
       },

@@ -1,0 +1,161 @@
+---
+title: Document Share
+description: Add role-scoped document sharing, suggest-only Commenter locks, comment tasks, named version history, and two-doc compare with copied Plate UI.
+docs:
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/comment
+    title: Comments
+  - route: /docs/diff
+    title: Diff & Merge
+  - route: /docs/sync
+    title: Sync
+---
+
+<ComponentPreview
+  name="doc-share-demo"
+  height="680px"
+  caption="Switch between Owner, Editor, Commenter, and Viewer personas, share expiring links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions."
+/>
+
+`<DocumentShareDialog>`, `<CommentTasksPanel>`, `<NamedVersionHistoryPanel>`, and `<TwoDocCompareDialog>` compose Plate's `AuthoredPlugin` (`proposeComparison`), `CommentsPlugin`, `platejs/diff` (`compare`), and `@/components/editor/diff` (`<DocumentDiff>`) around a zero-dependency policy engine (`doc-share-engine.ts`).
+
+The client components control local UI affordances (`readOnly` for Viewers, `editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' })` for Commenters, disabled export triggers). Client-side editor settings never constitute authorization; enforce real role, link-expiry, and export gates on your server.
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+Start with an [Editor](/docs/editor) and [Suggestions](/docs/suggestion), then add the document share components:
+
+```bash
+npx shadcn@latest add @plate/doc-share-engine @plate/doc-share @plate/doc-share-static
+```
+
+<ComponentSource name="doc-share" />
+
+### Compose the sharing and review panels
+
+```tsx title="components/editor/shared-review-editor.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import { DocumentShareDialog } from '@/components/editor/doc-share-dialog';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+import {
+  type DocMemberRecord,
+  type DocShareLinkRecord,
+  type DocSharePolicy,
+  resolveEffectiveDocAccess,
+} from '@/lib/doc-share-engine';
+
+const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
+
+export function SharedReviewEditor() {
+  const [open, setOpen] = React.useState(false);
+  const [nowMs] = React.useState(() => Date.now());
+  const [policy, setPolicy] = React.useState<DocSharePolicy>({
+    allowGuestLinks: true,
+    allowTwoDocCompare: true,
+    allowVersionHistoryForRoles: ['owner', 'editor', 'commenter', 'viewer'],
+    defaultLinkRole: 'commenter',
+    disableExportForViewerCommenter: true,
+    docId: 'doc-spec',
+    lockDisableExport: false,
+    maxGuestRole: 'commenter',
+    maxLinkTtlMs: 30 * 24 * 60 * 60 * 1000,
+    revision: 1,
+    spaceId: 'space-main',
+    tenantId: 'tenant-main',
+    updatedAtMs: nowMs,
+    updatedBy: 'user:owner',
+  });
+  const [members, setMembers] = React.useState<DocMemberRecord[]>([
+    {
+      actorId: 'user:owner',
+      docId: 'doc-spec',
+      grantedAtMs: nowMs,
+      grantedBy: 'user:owner',
+      role: 'owner',
+      spaceId: 'space-main',
+      tenantId: 'tenant-main',
+    },
+  ]);
+  const [links, setLinks] = React.useState<DocShareLinkRecord[]>([]);
+
+  const editor = useCreateEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Shared specification' }], type: 'paragraph' }],
+    },
+    plugins: PLUGINS,
+    userId: 'user:owner',
+  });
+
+  const actor = { actorId: 'user:owner', role: 'owner' as const };
+  const access = resolveEffectiveDocAccess({
+    actorId: actor.actorId,
+    docId: policy.docId,
+    member: members.find((m) => m.actorId === actor.actorId) ?? null,
+    nowMs,
+    policy,
+    spaceId: policy.spaceId,
+    tenantId: policy.tenantId,
+  });
+
+  return (
+    <EditorRoot editor={editor} readOnly={!access.allowed || access.syncAccess === 'read'}>
+      <DocumentShareDialog
+        actor={actor}
+        docTitle="Shared specification"
+        links={links}
+        members={members}
+        nowMs={nowMs}
+        onLinksChange={setLinks}
+        onMembersChange={setMembers}
+        onOpenChange={setOpen}
+        onPolicyChange={setPolicy}
+        open={open}
+        policy={policy}
+        shareUrl="https://app.example.com/docs/doc-spec"
+      />
+      <SuggestionReviewBar />
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### Server-rendered static snapshot
+
+Use `<DocumentShareSummaryStatic>` in Server Components for a zero-JS summary of collaborators, active guest links, export policy, open comment tasks, and named versions:
+
+```tsx title="app/docs/[id]/share-summary.tsx"
+import { DocumentShareSummaryStatic } from '@/components/editor/doc-share-static';
+
+export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSummaryStatic>) {
+  return <DocumentShareSummaryStatic {...props} />;
+}
+```
+
+</Steps>
+
+## Runtime contracts
+
+- **Role mapping (`roleToSyncAccess` & `resolveEffectiveDocAccess`):** `owner` and `editor` resolve to `syncAccess: 'edit'` with `decide: true`; `commenter` resolves to `syncAccess: 'suggest'` with `decide: false`; `viewer` resolves to `syncAccess: 'read'` with `decide: false`.
+- **Single-reveal share links:** Raw guest link secrets appear once on creation inside `#token=<secret>` fragments (never `?token=` query parameters) and drop from component state when the dialog closes.
+- **Named version grouping:** `groupDocVersions` collapses consecutive unnamed edits within a 30-minute window (`DEFAULT_VERSION_CLUSTER_WINDOW_MS`) while keeping named checkpoints expanded. Restoring a version requires `editor` or `owner` role (`evaluateVersionRestore`).
+- **Two-Doc Compare:** `TwoDocCompareDialog` gates both source export eligibility (`source-export-disabled`) and target write access (`target-write-denied`), previews the diff with `<DocumentDiff>`, and inserts changes as tracked suggestions via `compare` and `proposeComparison`.
+
+## Pro and Business
+
+- **Plate Pro (`@plate-pro/doc-share`):** Self-hosted Cloudflare Workers + D1 persistence (`createD1DocShareStore`, `createDocShareWorker`) for collaborator membership, 256-bit CSPRNG expiring guest links with atomic redemption claims, Durable Object room tokens, comment tasks, named versions, and a generic client adapter. See [Document Share Pro Slice](/docs/pro/slices/doc-share).
+- **Plate Business (`@plate-business/security-kernel` + `plate verify --suite doc-share`):** Server-enforced Commenter suggest-only fencing against stale grants, active WebSocket peer eviction on link revocation, server export blocking across clean exports and Two-Doc Compare, zero-oracle history and compare ACLs, comment-task anti-forgery, and signed WORM receipts. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).

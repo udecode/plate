@@ -141,4 +141,17 @@ export const registryLib: Registry['items'] = [
     name: 'ai-block-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency document sharing and review policy engine: Viewer/Commenter/Editor/Owner role lattice, expiring guest share links, disableExport gating, comment-task validation, auto-grouped Named Version History, and zero-oracle Two-Doc Compare ACLs.',
+    files: [
+      {
+        path: 'lib/doc-share-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'doc-share-engine',
+    type: 'registry:lib',
+  },
 ];

@@ -1,0 +1,56 @@
+---
+title: Document Share
+description: Run a self-hosted Cloudflare Worker with D1 and Durable Object room tokens for role-scoped share links, Commenter suggest-only ACLs, comment tasks, named versions, and two-doc compare.
+---
+
+<ComponentPreview
+  name="doc-share-demo"
+  caption="Manage Viewer, Commenter, Editor, and Owner access, mint expiring guest share links, track @assignee comment tasks, name version checkpoints, and compare two documents as tracked suggestions."
+/>
+
+<ProSliceInfo name="doc-share" />
+
+## What it solves
+
+- Runs a zero-editor-runtime Cloudflare Worker (`createDocShareWorker`) over tenant-scoped D1 tables (`createD1DocShareStore`, `DOC_SHARE_D1_SCHEMA_SQL`) with optimistic `expectedRevision` compare-and-swap updates and atomic guest-link redemption tracking.
+- Mints 256-bit CSPRNG guest share links, stores only SHA-256 token digests (`tokenHashSha256`), refuses `?token=` query strings (`400`), enforces strict `Origin` allowlists (`403`), and issues short-lived HMAC-SHA256 room tokens (`signDocShareRoomToken`, `verifyDocShareRoomToken`) capped by link expiry.
+- Enforces server-side `disableExport`, authoritative comment-task upsert validation preserving sibling thread metadata keys, auto-grouped Named Version History checkpoints, zero-oracle Two-Doc Compare ACL checks, and live Durable Object session eviction (`evictRoomSessions`) on link revocation.
+- Ships a generic client adapter (`createDocShareClient`) ready for Paper, Potion, or custom Cloudflare apps, paired with `deploy-doc-share-worker.mjs` in `plate-deploy-cloudflare` (`v1.38.0+`) and `doc-share-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite doc-share` CI for stale-grant Commenter suggest-only fencing, signed WORM audit receipts, and 55-canary security verification.
+
+## Quickstart
+
+```ts
+import { createD1DocShareStore } from '@/lib/doc-share/doc-share-store';
+import { createDocShareWorker } from '@/lib/doc-share/doc-share-worker';
+
+function buildWorker(env: { DB: D1Database; ROOM_TOKEN_SECRET: string }) {
+  return createDocShareWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessDocShareGuard(),
+    requireBusinessGuard: true,
+    roomTokenSecret: env.ROOM_TOKEN_SECRET,
+    store: createD1DocShareStore(env.DB),
+  });
+}
+
+export default {
+  fetch(request: Request, env: { DB: D1Database; ROOM_TOKEN_SECRET: string }) {
+    return buildWorker(env).fetch(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/doc-share` or `npx @platejs/cli sync @plate-pro/doc-share` copies `@lib/doc-share/README.md` into your repository with D1 schema SQL, room-token verification helpers, `plate-deploy-cloudflare` (`v1.38.0+`) deploy and smoke commands, and Business guard wiring.
+
+## Related
+
+- [Document Share & Review](/docs/doc-share)
+- [Cloudflare DO Collab](/docs/pro/slices/collab-do)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

@@ -43,6 +43,7 @@ const BUSINESS_SLICE_NAMES = new Set([
   'approvals',
   'branch-review',
   'context-chips',
+  'doc-share',
   'document-tabs',
   'gitsync',
   'guardrails',
@@ -86,6 +87,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Review multi-doc agent WorkspaceBranch diffs across a folder tree, enforce write-set fences, run locked-clause-safe find/replace, and merge approved files atomically.',
       title: 'Branch review inbox',
+    },
+    'doc-share-demo': {
+      description:
+        'Switch between Owner, Editor, Commenter, and Viewer roles with suggest-only locks, expiring guest share links, comment tasks, named version checkpoints, and two-doc compare.',
+      title: 'Document share & review',
     },
     'supertags-demo': {
       description:

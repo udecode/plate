@@ -27,6 +27,10 @@
       "2026-12-02-add-deck-presenter",
       "2026-12-02-export-shell-and-popover-craft"
     ],
+    "doc-share-engine": ["2026-12-04-doc-share"],
+    "doc-share": ["2026-12-04-doc-share"],
+    "doc-share-static": ["2026-12-04-doc-share"],
+    "doc-share-demo": ["2026-12-04-doc-share"],
     "e2ee-vault-engine": ["2026-12-04-e2ee-vault-and-recovery-kit"],
     "e2ee-room-console": ["2026-12-04-e2ee-vault-and-recovery-kit"],
     "recovery-kit-sheet": ["2026-12-04-e2ee-vault-and-recovery-kit"],

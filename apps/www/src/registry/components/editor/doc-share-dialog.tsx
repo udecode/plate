@@ -1,0 +1,1430 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  ChevronRightIcon,
+  CopyIcon,
+  DownloadIcon,
+  LinkIcon,
+  RotateCcwIcon,
+  FlagIcon,
+  XIcon,
+} from 'lucide-react';
+import { NodeApi, type PluginReference, type Value } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import { compare } from 'platejs/diff';
+import { useEditor, useEditorSelector } from 'platejs/react';
+import * as React from 'react';
+
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
+import { Switch } from '@/components/ui/switch';
+import { DocumentDiff } from '@/registry/components/editor/diff';
+import {
+  DOC_SHARE_ROLE_LABELS,
+  describeExportPosture,
+  formatDocShareRelative,
+} from '@/registry/components/editor/doc-share-static';
+import {
+  type DocCommentTaskRecord,
+  type DocMemberRecord,
+  type DocShareGrantRole,
+  type DocShareLinkRecord,
+  type DocSharePolicy,
+  type DocShareOrgCeiling,
+  type DocShareRole,
+  type DocShareStoredRole,
+  type DocVersionRecord,
+  type EffectiveDocAccessResult,
+  type EvaluateCommentTaskMutationInput,
+  type EvaluateDocSharePolicyUpdateInput,
+  evaluateCommentTaskMutation,
+  evaluateDocExport,
+  evaluateDocMemberMutation,
+  evaluateDocSharePolicyUpdate,
+  evaluateShareLinkCreate,
+  evaluateTwoDocCompare,
+  evaluateVersionRestore,
+  generateShareLinkToken,
+  groupDocVersions,
+  hashShareLinkTokenSha256,
+  minDocShareRole,
+} from '@/registry/lib/doc-share-engine';
+
+export interface DocShareActor {
+  actorId: string;
+  role: DocShareRole;
+}
+
+const REFUSALS: Readonly<Record<string, string>> = {
+  'assignee-not-allowed':
+    'Assign tasks to someone who can comment on this document.',
+  'cannot-remove-last-owner': 'A document needs at least one owner.',
+  'compare-disabled': 'Comparing is turned off for one of these documents.',
+  'compare-same-document': 'Pick a different document to compare against.',
+  'cross-tenant-compare-denied':
+    'Documents from different organizations cannot be compared.',
+  'doc-unavailable': 'One of these documents is not available to you.',
+  'export-disabled': 'Download, copy, and print are turned off for your role.',
+  'guest-links-disabled': 'Guest links are turned off for this document.',
+  'invalid-expiry':
+    "Pick an expiry within this document's maximum link lifetime.",
+  'invalid-max-uses': 'Max uses must be a whole number of at least 1.',
+  'link-create-denied': 'Only owners and editors can create guest links.',
+  'link-limit-reached':
+    'This document already has the most guest links allowed.',
+  'member-mutation-denied':
+    'Only owners and editors can change who has access.',
+  'org-ceiling-violation': 'Your organization does not allow this setting.',
+  'owner-role-restricted': 'Only owners can grant or change the Owner role.',
+  'policy-revision-conflict':
+    'Someone else changed these settings. Reopen sharing to see the latest.',
+  'policy-update-denied': 'Only owners can change sharing settings.',
+  'role-exceeds-ceiling':
+    'That role is above the guest-link limit for this document.',
+  'source-export-disabled':
+    'Copying out of the source document is blocked for your role, so it cannot be compared into this one.',
+  'target-write-denied': 'Viewers cannot add suggestions to this document.',
+  'task-mutation-denied':
+    'Only the assignee, the person who assigned it, editors, and owners can change this task.',
+  'task-revision-conflict': 'Someone else changed this task. Try again.',
+  'version-restore-denied': 'Only owners and editors can restore versions.',
+};
+
+/** Human copy for a doc-share engine refusal code, with the code kept visible. */
+export function describeDocShareRefusal(code: string) {
+  return REFUSALS[code] ?? `Refused (${code}).`;
+}
+
+const GRANT_ROLES: readonly DocShareGrantRole[] = [
+  'viewer',
+  'commenter',
+  'editor',
+];
+const MEMBER_ROLES: readonly DocShareStoredRole[] = ['owner', ...GRANT_ROLES];
+const HOUR = 3_600_000;
+const TTL_PRESETS = [
+  { label: '1 hour', ms: HOUR },
+  { label: '24 hours', ms: 24 * HOUR },
+  { label: '7 days', ms: 7 * 24 * HOUR },
+  { label: '30 days', ms: 30 * 24 * HOUR },
+] as const;
+
+const isManager = (role: DocShareRole) => role === 'owner' || role === 'editor';
+
+function RefusalText({ children }: { children: React.ReactNode }) {
+  if (!children) return null;
+
+  return (
+    <p
+      className="text-xs text-destructive"
+      data-slot="doc-share-refusal"
+      role="alert"
+    >
+      {children}
+    </p>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h3 className="text-sm font-medium">{children}</h3>;
+}
+
+// Share dialog
+
+export function DocumentShareDialog({
+  actor,
+  children,
+  docTitle,
+  links,
+  members,
+  nowMs,
+  onLinksChange,
+  onMembersChange,
+  onOpenChange,
+  onPolicyChange,
+  open,
+  policy,
+  shareUrl,
+}: {
+  actor: DocShareActor;
+  /** Optional trigger element. */
+  children?: React.ReactNode;
+  docTitle: string;
+  links: readonly DocShareLinkRecord[];
+  members: readonly DocMemberRecord[];
+  nowMs: number;
+  onLinksChange: (links: DocShareLinkRecord[]) => void;
+  onMembersChange: (members: DocMemberRecord[]) => void;
+  onOpenChange: (open: boolean) => void;
+  onPolicyChange: (policy: DocSharePolicy) => void;
+  open: boolean;
+  policy: DocSharePolicy;
+  shareUrl: string;
+}) {
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
+      <DialogContent
+        className="max-h-[85vh] gap-5 overflow-y-auto sm:max-w-lg"
+        data-slot="document-share-dialog"
+      >
+        <DialogHeader>
+          <DialogTitle>Share “{docTitle}”</DialogTitle>
+          <DialogDescription>
+            You are {DOC_SHARE_ROLE_LABELS[actor.role].toLowerCase()} on this
+            document. Export: {describeExportPosture(policy)}.
+          </DialogDescription>
+        </DialogHeader>
+        <ShareMembersSection
+          actor={actor}
+          members={members}
+          onMembersChange={onMembersChange}
+          policy={policy}
+        />
+        {/* Unmounts on close, which drops any one-time link from memory. */}
+        <ShareLinksSection
+          actor={actor}
+          links={links}
+          nowMs={nowMs}
+          onLinksChange={onLinksChange}
+          policy={policy}
+          shareUrl={shareUrl}
+        />
+        <SharePolicySection
+          actor={actor}
+          nowMs={nowMs}
+          onPolicyChange={onPolicyChange}
+          policy={policy}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ShareMembersSection({
+  actor,
+  members,
+  onMembersChange,
+  policy,
+}: {
+  actor: DocShareActor;
+  members: readonly DocMemberRecord[];
+  onMembersChange: (members: DocMemberRecord[]) => void;
+  policy: DocSharePolicy;
+}) {
+  const [email, setEmail] = React.useState('');
+  const [role, setRole] = React.useState<DocShareStoredRole>('commenter');
+  const [error, setError] = React.useState<{
+    actorId: string;
+    message: string;
+  } | null>(null);
+  const active = members.filter((m) => m.revokedAtMs === undefined);
+  const ownerCount = active.filter((m) => m.role === 'owner').length;
+  const canManage = isManager(actor.role);
+
+  const mutate = (
+    input: {
+      action: 'invite' | 'remove' | 'update';
+      targetActorId: string;
+      targetEmail?: string;
+      targetRole?: DocShareStoredRole;
+    },
+    errorKey = input.targetActorId
+  ) => {
+    const decision = evaluateDocMemberMutation({
+      ...input,
+      actorId: actor.actorId,
+      actorRole: actor.role,
+      docId: policy.docId,
+      existingMember:
+        active.find((m) => m.actorId === input.targetActorId) ?? null,
+      existingOwnerCount: ownerCount,
+      nowMs: Date.now(),
+      spaceId: policy.spaceId,
+      ...(policy.tenantId ? { tenantId: policy.tenantId } : {}),
+    });
+
+    if (!decision.allowed) {
+      setError({
+        actorId: errorKey,
+        message: describeDocShareRefusal(decision.code),
+      });
+      return false;
+    }
+
+    const { record } = decision;
+    const exists = members.some((m) => m.actorId === record.actorId);
+    setError(null);
+    onMembersChange(
+      exists
+        ? members.map((m) => (m.actorId === record.actorId ? record : m))
+        : [...members, record]
+    );
+    return true;
+  };
+
+  const invite = (event: React.FormEvent) => {
+    event.preventDefault();
+    const address = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setError({ actorId: '', message: 'Enter an email address.' });
+      return;
+    }
+    const existing = active.find((m) => m.email === address);
+    const ok = mutate(
+      {
+        action: existing ? 'update' : 'invite',
+        targetActorId: existing?.actorId ?? address,
+        targetEmail: address,
+        targetRole: role,
+      },
+      ''
+    );
+    if (ok) setEmail('');
+  };
+
+  return (
+    <section className="flex flex-col gap-3" data-slot="document-share-members">
+      <SectionTitle>People with access</SectionTitle>
+      {canManage ? (
+        <form className="flex gap-2" onSubmit={invite}>
+          <Input
+            aria-label="Email address"
+            className="h-8 min-w-0 flex-1"
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="name@company.com"
+            type="email"
+            value={email}
+          />
+          <NativeSelect
+            aria-label="Role for new person"
+            className="w-32 shrink-0"
+            onChange={(event) =>
+              setRole(event.target.value as DocShareStoredRole)
+            }
+            size="sm"
+            value={role}
+          >
+            {GRANT_ROLES.map((r) => (
+              <NativeSelectOption key={r} value={r}>
+                {DOC_SHARE_ROLE_LABELS[r]}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <Button size="sm" type="submit">
+            Invite
+          </Button>
+        </form>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {describeDocShareRefusal('member-mutation-denied')}
+        </p>
+      )}
+      {error?.actorId === '' && <RefusalText>{error.message}</RefusalText>}
+      <ul className="flex flex-col gap-1">
+        {active.map((member) => (
+          <li className="flex flex-col gap-1" key={member.actorId}>
+            <div className="flex items-center gap-2">
+              <span
+                aria-hidden
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
+              >
+                {(member.name ?? member.email ?? member.actorId)
+                  .charAt(0)
+                  .toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm">
+                  {member.name ?? member.email ?? member.actorId}
+                  {member.actorId === actor.actorId && (
+                    <span className="text-muted-foreground"> (you)</span>
+                  )}
+                </div>
+                {member.name && member.email && (
+                  <div className="truncate text-xs text-muted-foreground">
+                    {member.email}
+                  </div>
+                )}
+              </div>
+              <NativeSelect
+                aria-label={`Role for ${member.name ?? member.actorId}`}
+                disabled={!canManage}
+                onChange={(event) =>
+                  mutate({
+                    action: 'update',
+                    targetActorId: member.actorId,
+                    targetRole: event.target.value as DocShareStoredRole,
+                  })
+                }
+                size="sm"
+                value={member.role}
+              >
+                {MEMBER_ROLES.map((r) => (
+                  <NativeSelectOption key={r} value={r}>
+                    {DOC_SHARE_ROLE_LABELS[r]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              {canManage && (
+                <Button
+                  aria-label={`Remove ${member.name ?? member.actorId}`}
+                  className="size-8"
+                  onClick={() =>
+                    mutate({ action: 'remove', targetActorId: member.actorId })
+                  }
+                  size="icon"
+                  variant="ghost"
+                >
+                  <XIcon />
+                </Button>
+              )}
+            </div>
+            {error?.actorId === member.actorId && (
+              <RefusalText>{error.message}</RefusalText>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ShareLinksSection({
+  actor,
+  links,
+  nowMs,
+  onLinksChange,
+  policy,
+  shareUrl,
+}: {
+  actor: DocShareActor;
+  links: readonly DocShareLinkRecord[];
+  nowMs: number;
+  onLinksChange: (links: DocShareLinkRecord[]) => void;
+  policy: DocSharePolicy;
+  shareUrl: string;
+}) {
+  const [role, setRole] = React.useState<DocShareGrantRole>('viewer');
+  const [ttlMs, setTtlMs] = React.useState<number>(TTL_PRESETS[2].ms);
+  const [maxUses, setMaxUses] = React.useState('');
+  const [blockExport, setBlockExport] = React.useState(true);
+  const [pending, setPending] = React.useState(false);
+  const [failure, setFailure] = React.useState<string | null>(null);
+  const [reveal, setReveal] = React.useState<{
+    linkId: string;
+    url: string;
+  } | null>(null);
+  const [copy, setCopy] = React.useState<'copied' | 'failed' | null>(null);
+  const activeLinks = links.filter(
+    (l) => l.revokedAtMs === undefined && l.expiresAtMs > nowMs
+  );
+  const canManage = isManager(actor.role);
+  const exportLocked =
+    policy.lockDisableExport ||
+    (policy.disableExportForViewerCommenter && role !== 'editor');
+
+  const create = async () => {
+    const uses = maxUses.trim() === '' ? undefined : Number(maxUses);
+    setPending(true);
+    setFailure(null);
+    try {
+      const token = generateShareLinkToken();
+      const tokenHashSha256 = await hashShareLinkTokenSha256(token);
+      const now = Date.now();
+      const decision = evaluateShareLinkCreate({
+        activeLinkCount: activeLinks.length,
+        actorId: actor.actorId,
+        actorRole: actor.role,
+        disableExport: blockExport,
+        expiresAtMs: now + ttlMs,
+        linkId: `lnk-${tokenHashSha256.slice(0, 12)}`,
+        maxUses: uses,
+        nowMs: now,
+        policy,
+        role,
+        ...(policy.tenantId ? { tenantId: policy.tenantId } : {}),
+        tokenHashSha256,
+      });
+      if (!decision.allowed) {
+        setFailure(describeDocShareRefusal(decision.code));
+        return;
+      }
+      onLinksChange([...links, decision.record]);
+      setCopy(null);
+      setReveal({
+        linkId: decision.record.linkId,
+        url: `${shareUrl}#token=${token}`,
+      });
+    } catch (error) {
+      setFailure(
+        error instanceof Error
+          ? error.message
+          : 'The link could not be created.'
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const copyReveal = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopy('copied');
+    } catch {
+      setCopy('failed');
+    }
+  };
+
+  const revoke = (linkId: string) => {
+    if (reveal?.linkId === linkId) setReveal(null);
+    onLinksChange(
+      links.map((l) =>
+        l.linkId === linkId
+          ? { ...l, revokedAtMs: Date.now(), revokedBy: actor.actorId }
+          : l
+      )
+    );
+  };
+
+  return (
+    <section className="flex flex-col gap-3" data-slot="document-share-links">
+      <SectionTitle>Guest links</SectionTitle>
+      {!policy.allowGuestLinks ? (
+        <p className="text-xs text-muted-foreground">
+          {describeDocShareRefusal('guest-links-disabled')}
+        </p>
+      ) : canManage ? (
+        <div className="flex flex-col gap-2 rounded-lg border p-3">
+          <div className="flex flex-wrap gap-2">
+            <NativeSelect
+              aria-label="Guest role"
+              onChange={(event) =>
+                setRole(event.target.value as DocShareGrantRole)
+              }
+              size="sm"
+              value={role}
+            >
+              {GRANT_ROLES.map((r) => (
+                <NativeSelectOption
+                  disabled={minDocShareRole(r, policy.maxGuestRole) !== r}
+                  key={r}
+                  value={r}
+                >
+                  {DOC_SHARE_ROLE_LABELS[r]}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <NativeSelect
+              aria-label="Link expires after"
+              onChange={(event) => setTtlMs(Number(event.target.value))}
+              size="sm"
+              value={ttlMs}
+            >
+              {TTL_PRESETS.map((preset) => (
+                <NativeSelectOption key={preset.ms} value={preset.ms}>
+                  Expires in {preset.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <Input
+              aria-label="Max uses"
+              className="h-8 w-28"
+              inputMode="numeric"
+              onChange={(event) => setMaxUses(event.target.value)}
+              placeholder="Max uses"
+              value={maxUses}
+            />
+          </div>
+          <Label className="text-xs font-normal">
+            <Switch
+              checked={exportLocked || blockExport}
+              disabled={exportLocked}
+              onCheckedChange={setBlockExport}
+            />
+            Disable download, copy, and print
+            {exportLocked && (
+              <span className="text-muted-foreground">(required)</span>
+            )}
+          </Label>
+          <Button
+            className="self-start"
+            disabled={pending}
+            onClick={() => void create()}
+            size="sm"
+            variant="outline"
+          >
+            <LinkIcon />
+            Create link
+          </Button>
+          <RefusalText>{failure}</RefusalText>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {describeDocShareRefusal('link-create-denied')}
+        </p>
+      )}
+
+      {reveal && (
+        <div
+          className="flex flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3"
+          data-slot="document-share-link-reveal"
+        >
+          <p className="text-xs">
+            Copy this link now. It is shown once and is not stored.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              aria-label="New guest link"
+              className="h-8 font-mono text-xs"
+              onFocus={(event) => event.currentTarget.select()}
+              readOnly
+              value={reveal.url}
+            />
+            <Button
+              onClick={() => void copyReveal(reveal.url)}
+              size="sm"
+              variant="outline"
+            >
+              <CopyIcon />
+              {copy === 'copied' ? 'Copied' : 'Copy'}
+            </Button>
+            <Button onClick={() => setReveal(null)} size="sm" variant="ghost">
+              Done
+            </Button>
+          </div>
+          {copy === 'failed' && (
+            <RefusalText>
+              Clipboard access was blocked. Select the link and copy it.
+            </RefusalText>
+          )}
+        </div>
+      )}
+
+      {activeLinks.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {activeLinks.map((link) => (
+            <li
+              className="flex items-center gap-2 text-sm"
+              data-slot="document-share-link"
+              key={link.linkId}
+            >
+              <LinkIcon className="size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate">
+                  {link.label ?? 'Guest link'} ·{' '}
+                  {DOC_SHARE_ROLE_LABELS[link.role]}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Expires {formatDocShareRelative(link.expiresAtMs, nowMs)} ·{' '}
+                  {link.maxUses === undefined
+                    ? `${link.useCount} uses`
+                    : `${link.useCount}/${link.maxUses} uses`}
+                  {link.disableExport && ' · No download'}
+                </div>
+              </div>
+              {canManage && (
+                <Button
+                  onClick={() => revoke(link.linkId)}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Revoke
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function SharePolicySection({
+  actor,
+  nowMs,
+  onPolicyChange,
+  policy,
+}: {
+  actor: DocShareActor;
+  nowMs: number;
+  onPolicyChange: (policy: DocSharePolicy) => void;
+  policy: DocSharePolicy;
+}) {
+  const [error, setError] = React.useState<string | null>(null);
+  const request = (
+    patch: EvaluateDocSharePolicyUpdateInput['patch'],
+    at: number
+  ) =>
+    evaluateDocSharePolicyUpdate({
+      actorId: actor.actorId,
+      actorRole: actor.role,
+      current: policy,
+      expectedRevision: policy.revision,
+      nowMs: at,
+      patch,
+      ...(policy.tenantId ? { tenantId: policy.tenantId } : {}),
+    });
+  const access = request({}, nowMs);
+
+  const update = (patch: EvaluateDocSharePolicyUpdateInput['patch']) => {
+    const decision = request(patch, Date.now());
+    if (!decision.allowed) {
+      setError(describeDocShareRefusal(decision.code));
+      return;
+    }
+    setError(null);
+    onPolicyChange(decision.next);
+  };
+
+  return (
+    <section
+      className="flex flex-col gap-2 border-t pt-4"
+      data-slot="document-share-policy"
+    >
+      <SectionTitle>Settings</SectionTitle>
+      <Label className="justify-between text-sm font-normal">
+        Allow guest links
+        <Switch
+          checked={policy.allowGuestLinks}
+          disabled={!access.allowed}
+          onCheckedChange={(checked) => update({ allowGuestLinks: checked })}
+        />
+      </Label>
+      <Label className="justify-between text-sm font-normal">
+        Block export for Viewer & Commenter
+        <Switch
+          checked={
+            policy.lockDisableExport || policy.disableExportForViewerCommenter
+          }
+          disabled={!access.allowed || policy.lockDisableExport}
+          onCheckedChange={(checked) =>
+            update({ disableExportForViewerCommenter: checked })
+          }
+        />
+      </Label>
+      {!access.allowed && (
+        <p className="text-xs text-muted-foreground">
+          {describeDocShareRefusal(access.code)}
+        </p>
+      )}
+      <RefusalText>{error}</RefusalText>
+    </section>
+  );
+}
+
+// Comment tasks
+
+type TaskFilter = 'all' | 'done' | 'open';
+
+type TaskInput = Pick<
+  EvaluateCommentTaskMutationInput,
+  'action' | 'assigneeId' | 'summary'
+> & { existing?: DocCommentTaskRecord };
+
+function decideTask(
+  scope: {
+    actor: DocShareActor;
+    docId: string;
+    eligible: readonly DocMemberRecord[];
+    spaceId: string;
+    tenantId?: string;
+  },
+  input: TaskInput,
+  at: number
+) {
+  const assignee = scope.eligible.find((m) => m.actorId === input.assigneeId);
+  const tenantId = input.existing?.tenantId ?? scope.tenantId;
+
+  return evaluateCommentTaskMutation({
+    action: input.action,
+    actorId: scope.actor.actorId,
+    actorRole: scope.actor.role,
+    assigneeId: input.assigneeId,
+    assigneeName: assignee?.name,
+    docId: scope.docId,
+    existingTask: input.existing ?? null,
+    expectedRevision: input.existing?.revision,
+    isEligibleAssignee: assignee !== undefined,
+    nowMs: at,
+    spaceId: scope.spaceId,
+    summary: input.summary,
+    taskId: input.existing?.taskId ?? `task-${at.toString(36)}`,
+    ...(tenantId ? { tenantId } : {}),
+    threadId: input.existing?.threadId ?? `thread-${at.toString(36)}`,
+  });
+}
+
+export function CommentTasksPanel({
+  actor,
+  className,
+  docId,
+  members,
+  nowMs,
+  onTasksChange,
+  spaceId,
+  tasks,
+  tenantId,
+}: {
+  actor: DocShareActor;
+  className?: string;
+  docId: string;
+  members: readonly DocMemberRecord[];
+  nowMs: number;
+  onTasksChange: (tasks: DocCommentTaskRecord[]) => void;
+  spaceId: string;
+  tasks: readonly DocCommentTaskRecord[];
+  tenantId?: string;
+}) {
+  const [filter, setFilter] = React.useState<TaskFilter>('all');
+  const [assigneeId, setAssigneeId] = React.useState('');
+  const [summary, setSummary] = React.useState('');
+  const [error, setError] = React.useState<{
+    message: string;
+    taskId: string;
+  } | null>(null);
+  const eligible = members.filter(
+    (m) => m.revokedAtMs === undefined && m.role !== 'viewer'
+  );
+  const canWrite =
+    actor.role === 'commenter' ||
+    actor.role === 'editor' ||
+    actor.role === 'owner';
+  const visible = tasks.filter((t) => filter === 'all' || t.status === filter);
+
+  const scope = { actor, docId, eligible, spaceId, tenantId };
+
+  const commit = (input: TaskInput, at: number) => {
+    const decision = decideTask(scope, input, at);
+    if (!decision.allowed) {
+      setError({
+        message: describeDocShareRefusal(decision.code),
+        taskId: input.existing?.taskId ?? '',
+      });
+      return false;
+    }
+    const { task } = decision;
+    const id = input.existing?.taskId;
+    setError(null);
+    onTasksChange(
+      task === null
+        ? tasks.filter((t) => t.taskId !== id)
+        : id
+          ? tasks.map((t) => (t.taskId === id ? task : t))
+          : [task, ...tasks]
+    );
+    return true;
+  };
+
+  const create = (event: React.FormEvent) => {
+    event.preventDefault();
+    // Epoch ms of the submit event.
+    const at = Math.round(performance.timeOrigin + event.timeStamp);
+    if (!summary.trim()) {
+      setError({ message: 'Describe the task.', taskId: '' });
+      return;
+    }
+    if (commit({ action: 'assign', assigneeId, summary }, at)) {
+      setSummary('');
+    }
+  };
+
+  return (
+    <section
+      aria-label="Comment tasks"
+      className={cn('flex flex-col gap-3', className)}
+      data-slot="comment-tasks-panel"
+    >
+      <div className="flex gap-1" role="group" aria-label="Filter tasks">
+        {(['all', 'open', 'done'] as const).map((value) => (
+          <Button
+            aria-pressed={filter === value}
+            className="h-7 px-2 text-xs aria-pressed:bg-muted"
+            key={value}
+            onClick={() => setFilter(value)}
+            size="sm"
+            variant="ghost"
+          >
+            {value === 'all' ? 'All' : value === 'open' ? 'Open' : 'Done'}{' '}
+            <span className="text-muted-foreground">
+              {value === 'all'
+                ? tasks.length
+                : tasks.filter((t) => t.status === value).length}
+            </span>
+          </Button>
+        ))}
+      </div>
+
+      {canWrite ? (
+        <form className="flex flex-col gap-2" onSubmit={create}>
+          <Input
+            aria-label="Task"
+            className="h-8"
+            onChange={(event) => setSummary(event.target.value)}
+            placeholder="Add a task…"
+            value={summary}
+          />
+          <div className="flex gap-2">
+            <NativeSelect
+              aria-label="Assignee"
+              className="w-full"
+              onChange={(event) => setAssigneeId(event.target.value)}
+              size="sm"
+              value={assigneeId}
+            >
+              <NativeSelectOption value="">Assign to…</NativeSelectOption>
+              {eligible.map((m) => (
+                <NativeSelectOption key={m.actorId} value={m.actorId}>
+                  @{m.name ?? m.actorId}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <Button size="sm" type="submit">
+              Add
+            </Button>
+          </div>
+          {error?.taskId === '' && <RefusalText>{error.message}</RefusalText>}
+        </form>
+      ) : (
+        <p className="rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
+          Viewers can read tasks but cannot add, complete, or reassign them.
+        </p>
+      )}
+
+      <ul className="flex flex-col gap-2">
+        {visible.map((task) => {
+          const done = task.status === 'done';
+          const toggle = decideTask(
+            scope,
+            { action: done ? 'reopen' : 'complete', existing: task },
+            nowMs
+          );
+
+          return (
+            <li
+              className="flex flex-col gap-1.5 rounded-lg border p-2.5"
+              data-slot="comment-task"
+              data-state={task.status}
+              key={task.taskId}
+            >
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  aria-label={
+                    done
+                      ? `Reopen: ${task.summary}`
+                      : `Complete: ${task.summary}`
+                  }
+                  checked={done}
+                  className="mt-0.5"
+                  disabled={!toggle.allowed}
+                  onCheckedChange={() =>
+                    commit(
+                      { action: done ? 'reopen' : 'complete', existing: task },
+                      Date.now()
+                    )
+                  }
+                />
+                <p
+                  className={cn(
+                    'text-sm',
+                    done && 'text-muted-foreground line-through'
+                  )}
+                >
+                  {task.summary}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 ps-6">
+                <NativeSelect
+                  aria-label={`Assignee for ${task.summary}`}
+                  disabled={!canWrite}
+                  onChange={(event) =>
+                    commit(
+                      event.target.value === ''
+                        ? { action: 'unassign', existing: task }
+                        : {
+                            action: 'reassign',
+                            assigneeId: event.target.value,
+                            existing: task,
+                          },
+                      Date.now()
+                    )
+                  }
+                  size="sm"
+                  value={task.assigneeId}
+                >
+                  {eligible.map((m) => (
+                    <NativeSelectOption key={m.actorId} value={m.actorId}>
+                      @{m.name ?? m.actorId}
+                    </NativeSelectOption>
+                  ))}
+                  <NativeSelectOption value="">Unassign</NativeSelectOption>
+                </NativeSelect>
+                <span className="text-xs text-muted-foreground">
+                  {formatDocShareRelative(
+                    task.completedAtMs ?? task.assignedAtMs,
+                    nowMs
+                  )}
+                </span>
+              </div>
+              {error?.taskId === task.taskId && (
+                <RefusalText>{error.message}</RefusalText>
+              )}
+            </li>
+          );
+        })}
+        {visible.length === 0 && (
+          <li className="text-xs text-muted-foreground">No tasks here.</li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+// Version history
+
+export function NamedVersionHistoryPanel({
+  access,
+  className,
+  docId,
+  nowMs,
+  onRestore,
+  onVersionsChange,
+  spaceId,
+  versions,
+}: {
+  access: EffectiveDocAccessResult;
+  className?: string;
+  docId: string;
+  nowMs: number;
+  /** Replace the live document with this version. */
+  onRestore: (version: DocVersionRecord) => void;
+  onVersionsChange: (versions: DocVersionRecord[]) => void;
+  spaceId: string;
+  versions: readonly DocVersionRecord[];
+}) {
+  const [namedOnly, setNamedOnly] = React.useState(false);
+  const [naming, setNaming] = React.useState<{
+    name: string;
+    versionId: string;
+  } | null>(null);
+  const [restoredId, setRestoredId] = React.useState<string | null>(null);
+  const groups = groupDocVersions(versions, {
+    filter: namedOnly ? 'named' : 'all',
+  });
+  const canName = access.allowed && access.syncAccess === 'edit';
+  const decide = (version: DocVersionRecord | null) =>
+    evaluateVersionRestore({
+      access,
+      docExists: true,
+      docId,
+      spaceId,
+      ...(version?.tenantId ? { tenantId: version.tenantId } : {}),
+      version,
+    });
+  const probe = decide(versions[0] ?? null);
+
+  const saveName = (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = naming?.name.trim();
+    if (!naming || !name) return;
+    onVersionsChange(
+      versions.map((v) =>
+        v.versionId === naming.versionId ? { ...v, isNamed: true, name } : v
+      )
+    );
+    setNaming(null);
+  };
+
+  const renderVersion = (version: DocVersionRecord) => {
+    const restore = decide(version);
+
+    return (
+      <li
+        className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-muted/50"
+        data-slot="version-history-item"
+        data-state={version.isNamed ? 'named' : 'auto'}
+        key={version.versionId}
+      >
+        <div className="flex items-baseline justify-between gap-2">
+          <span className={cn('text-sm', version.isNamed && 'font-medium')}>
+            {version.name ?? `Revision ${version.revision}`}
+          </span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatDocShareRelative(version.createdAtMs, nowMs)}
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {version.authorName ?? version.authorId}
+          {version.summary && ` · ${version.summary}`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {version.blockCount} blocks · {version.charCount.toLocaleString('en')}{' '}
+          characters
+        </p>
+        {naming?.versionId === version.versionId ? (
+          <form className="flex gap-1.5" onSubmit={saveName}>
+            <Input
+              aria-label="Version name"
+              autoFocus
+              className="h-7 text-xs"
+              onChange={(event) =>
+                setNaming({
+                  name: event.target.value,
+                  versionId: version.versionId,
+                })
+              }
+              placeholder="e.g. Legal approved"
+              value={naming.name}
+            />
+            <Button className="h-7" size="sm" type="submit">
+              Save
+            </Button>
+          </form>
+        ) : (
+          <div className="flex gap-1">
+            {canName && !version.isNamed && (
+              <Button
+                className="h-7 px-2 text-xs"
+                onClick={() =>
+                  setNaming({ name: '', versionId: version.versionId })
+                }
+                size="sm"
+                variant="ghost"
+              >
+                <FlagIcon />
+                Name version
+              </Button>
+            )}
+            <Button
+              className="h-7 px-2 text-xs"
+              disabled={!restore.allowed}
+              onClick={() => {
+                if (!restore.allowed) return;
+                onRestore(restore.version);
+                setRestoredId(version.versionId);
+              }}
+              size="sm"
+              title={
+                restore.allowed
+                  ? undefined
+                  : describeDocShareRefusal(restore.code)
+              }
+              variant="ghost"
+            >
+              <RotateCcwIcon />
+              {restoredId === version.versionId ? 'Restored' : 'Restore'}
+            </Button>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <section
+      aria-label="Version history"
+      className={cn('flex flex-col gap-3', className)}
+      data-slot="named-version-history-panel"
+    >
+      <Label className="justify-between text-xs font-normal">
+        Named versions only
+        <Switch checked={namedOnly} onCheckedChange={setNamedOnly} />
+      </Label>
+      {!probe.allowed && (
+        <p className="rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
+          {describeDocShareRefusal(probe.code)} You can still browse history.
+        </p>
+      )}
+      <ol className="flex flex-col gap-1">
+        {groups.map((group) =>
+          group.versions.length === 1 ? (
+            renderVersion(group.versions[0])
+          ) : (
+            <li key={group.groupId}>
+              <Collapsible>
+                <CollapsibleTrigger
+                  className="group flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-start hover:bg-muted/50"
+                  data-slot="version-history-cluster"
+                >
+                  <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-sm">{group.label}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {group.authors.join(', ')} ·{' '}
+                      {formatDocShareRelative(group.endAtMs, nowMs)}
+                    </span>
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ol className="ms-5 flex flex-col gap-1 border-s ps-1">
+                    {group.versions.map(renderVersion)}
+                  </ol>
+                </CollapsibleContent>
+              </Collapsible>
+            </li>
+          )
+        )}
+      </ol>
+    </section>
+  );
+}
+
+// Export
+
+/**
+ * Downloads the document as plain text, or explains why the share policy
+ * blocks export for this reader. Render it inside the `EditorRoot`.
+ */
+export function DocumentExportButton({
+  access,
+  fileName,
+  policy,
+}: {
+  access: EffectiveDocAccessResult;
+  fileName: string;
+  policy: DocSharePolicy;
+}) {
+  const editor = useEditor();
+  const decision = evaluateDocExport({ access, format: 'plain-text', policy });
+
+  const download = () => {
+    const text = editor.read
+      .children()
+      .map((node) => NodeApi.string(node))
+      .join('\n\n');
+    const href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    Object.assign(document.createElement('a'), {
+      download: fileName,
+      href,
+    }).click();
+    URL.revokeObjectURL(href);
+  };
+
+  return (
+    // A disabled button gets no pointer events, so the wrapper carries the reason.
+    <span
+      data-slot="document-export"
+      title={
+        decision.allowed
+          ? 'Download as plain text'
+          : describeDocShareRefusal(decision.code)
+      }
+    >
+      <Button
+        disabled={!decision.allowed}
+        onClick={download}
+        size="sm"
+        variant="ghost"
+      >
+        <DownloadIcon />
+        <span className="hidden lg:inline">Export</span>
+      </Button>
+    </span>
+  );
+}
+
+// Two-document compare
+
+export interface CompareDocument {
+  access: EffectiveDocAccessResult;
+  docId: string;
+  policy: DocSharePolicy;
+  spaceId: string;
+  title: string;
+}
+
+const IMPORT_FAILURES: Readonly<Record<string, string>> = {
+  blocked:
+    'Decide the pending suggestions in this document first, then try again.',
+  invalid: 'This comparison cannot be applied to the current document.',
+  stale: 'The document changed while comparing. Try again.',
+  unavailable: 'Suggestions need a signed-in author.',
+};
+
+/**
+ * Previews a workspace document against the active document and inserts the
+ * difference as tracked suggestions. Render it inside the target `EditorRoot`.
+ */
+export function TwoDocCompareDialog({
+  onOpenChange,
+  open,
+  orgCeiling,
+  plugins,
+  sources,
+  target,
+}: {
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+  orgCeiling?: DocShareOrgCeiling;
+  /** Render plugins for the preview; omit live sync kits. */
+  plugins?: readonly PluginReference[];
+  sources: ReadonlyArray<CompareDocument & { value: Value }>;
+  target: CompareDocument;
+}) {
+  const editor = useEditor();
+  const targetValue = useEditorSelector((current) => current.read.value(), {
+    dependsOn: 'document',
+  });
+  const [sourceId, setSourceId] = React.useState(sources[0]?.docId ?? '');
+  const [pending, setPending] = React.useState(false);
+  const [failure, setFailure] = React.useState<string | null>(null);
+  const source = sources.find((s) => s.docId === sourceId) ?? sources[0];
+
+  if (!source) return null;
+
+  const decide = (requestedMode: 'preview' | 'propose-suggestions') =>
+    evaluateTwoDocCompare({
+      orgCeiling,
+      requestedMode,
+      sourceAccess: source.access,
+      sourceDocExists: true,
+      sourceDocId: source.docId,
+      sourcePolicy: source.policy,
+      sourceSpaceId: source.spaceId,
+      ...(source.policy.tenantId
+        ? { sourceTenantId: source.policy.tenantId }
+        : {}),
+      targetAccess: target.access,
+      targetDocExists: true,
+      targetDocId: target.docId,
+      targetPolicy: target.policy,
+      targetSpaceId: target.spaceId,
+      ...(target.policy.tenantId
+        ? { targetTenantId: target.policy.tenantId }
+        : {}),
+    });
+  const preview = decide('preview');
+  const propose = decide('propose-suggestions');
+  const refusal = preview.allowed
+    ? propose.allowed
+      ? null
+      : propose
+    : preview;
+
+  const insert = async () => {
+    setPending(true);
+    setFailure(null);
+    try {
+      const authored = editor.plugin(AuthoredPlugin);
+      if (!authored.installed) {
+        throw new Error('This editor does not have suggestions enabled.');
+      }
+      const comparison = await compare({
+        after: source.value,
+        before: editor.read.value(),
+        schema: editor.read.schema,
+      });
+      const result = authored.api.proposeComparison({ comparison });
+      if (result.status === 'applied') {
+        onOpenChange(false);
+      } else if ('reason' in result) {
+        setFailure(
+          `${IMPORT_FAILURES[result.status]} (${result.status}: ${result.reason})`
+        );
+      } else {
+        setFailure('This document already matches the source.');
+      }
+    } catch (error) {
+      setFailure(
+        error instanceof Error ? error.message : 'The comparison failed.'
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Dialog
+      onOpenChange={(next) => {
+        if (!next) setFailure(null);
+        onOpenChange(next);
+      }}
+      open={open}
+    >
+      <DialogContent
+        className="flex max-h-[90vh] flex-col sm:max-w-3xl"
+        data-slot="two-doc-compare-dialog"
+      >
+        <DialogHeader>
+          <DialogTitle>Compare documents</DialogTitle>
+          <DialogDescription>
+            Changes from the source are shown against “{target.title}”.
+          </DialogDescription>
+        </DialogHeader>
+        <Label className="text-sm font-normal">
+          Source
+          <NativeSelect
+            aria-label="Source document"
+            onChange={(event) => {
+              setSourceId(event.target.value);
+              setFailure(null);
+            }}
+            size="sm"
+            value={source.docId}
+          >
+            {sources.map((s) => (
+              <NativeSelectOption key={s.docId} value={s.docId}>
+                {s.title}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Label>
+        {refusal && !refusal.allowed && (
+          <Alert data-slot="two-doc-compare-refusal" variant="destructive">
+            <AlertTitle>
+              {preview.allowed ? 'Preview only' : 'Comparison blocked'}
+            </AlertTitle>
+            <AlertDescription>
+              {describeDocShareRefusal(refusal.code)}{' '}
+              <code>{refusal.code}</code>
+            </AlertDescription>
+          </Alert>
+        )}
+        {preview.allowed && (
+          <DocumentDiff
+            after={source.value}
+            afterLabel={source.title}
+            before={targetValue}
+            beforeLabel={target.title}
+            className="min-h-0 flex-1 overflow-y-auto rounded-lg border"
+            defaultCollapseUnchanged
+            plugins={plugins}
+          />
+        )}
+        <RefusalText>{failure}</RefusalText>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)} variant="ghost">
+            Cancel
+          </Button>
+          <Button
+            disabled={!propose.allowed || pending}
+            onClick={() => void insert()}
+          >
+            Insert as suggestions
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

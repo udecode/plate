@@ -81,6 +81,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-doc-share",
+      "href": "/registry/changelog/2026-12-04-doc-share.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add role-scoped document share engine, share and review UI panels, static preview, and doc-share-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "doc-share-engine",
+        "doc-share",
+        "doc-share-static",
+        "doc-share-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-e2ee-vault-and-recovery-kit",
       "href": "/registry/changelog/2026-12-04-e2ee-vault-and-recovery-kit.json",
       "status": "draft",
