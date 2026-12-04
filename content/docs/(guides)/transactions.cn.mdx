@@ -1,0 +1,288 @@
+---
+title: "事务"
+description: "通过事务组写入文档、选区、mark、root、effect 与规范变更。"
+---
+
+Plate 在 `editor.update(...)` 内修改文档。回调接收一个名为 `tx` 的事务对象。
+执行写入操作，以及属于当前正在运行命令的读取操作时，请使用 `tx`。
+
+对于单次写入，请使用直接更新方法：
+
+```javascript
+editor.update.text.insert("some words");
+```
+
+当命令需要组合多次写入、读取事务状态、调整更新标签或注册提交后工作时，请使用
+回调形式。
+
+## 事务组
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.unwrap({
+    at: [],
+    match: (node) =>
+      ElementApi.isElement(node) &&
+      node.children.every((child) => ElementApi.isElement(child)),
+    mode: "all",
+  });
+});
+```
+
+核心事务组包括：
+
+- `tx.nodes` 用于插入、移除、移动、包裹、解包和设置节点
+- `tx.slice` 用于替换和删除经 Schema 适配的切片，以及用于读取节点片段的 `state.fragment`
+- `tx.text` 用于插入和删除文本
+- `tx.break` 用于插入块换行和软换行
+- `tx.selection` 用于修改模型选区
+- `tx.marks` 用于修改文本 mark
+- `tx.value` 用于完整文档替换，以及用于定向命名 root 变更的 `tx.roots`
+- `tx.setField` 与 `tx.effects` 用于类型化的文档 meta 与集成 effect
+- `tx.changes` 用于在适配器边界处应用规范文档变更
+
+当多个变更属于同一次用户操作时，命令应保持在同一次 update 中。Plate 会在
+update 结束时发布一次规范变更和一次提交。
+
+仅在对原始数据或新安装的修正规则执行刻意的全 root 维护遍历时，才使用
+`editor.update.value.repair()`。常规命令会自动运行变更范围修正。
+
+方法选项与完整事务参考请参见 [Transforms API](/docs/api/editor-transforms)。
+
+## 值替换
+
+对于一次性导入、重置按钮以及受控的外部替换，请使用 `editor.update.value.replace(...)`。
+
+```javascript
+editor.update({ history: "skip" }).value.replace({
+  children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
+  selection: "start",
+});
+```
+
+对于完整的多 root 文档，请在同一个输入中传入 `roots` 与 `meta`。当替换需要
+与同一事务中的其他命令组合时，请使用回调形式。
+
+## 选区
+
+使用 `tx.selection` 来设置、清除、折叠或移动选区。
+
+```javascript
+editor.update((tx) => {
+  tx.selection.set({
+    anchor: { path: [0, 0], offset: 0 },
+    focus: { path: [1, 0], offset: 2 },
+  });
+});
+```
+
+将光标向后移动三个单词：
+
+```javascript
+editor.update((tx) => {
+  tx.selection.move({
+    distance: 3,
+    reverse: true,
+    unit: "word",
+  });
+});
+```
+
+处于 update 外部时，使用 `editor.read(...)` 读取选区：
+
+```javascript
+const selection = editor.read((state) => state.selection());
+```
+
+## 文本
+
+在当前事务目标处插入文本：
+
+```javascript
+editor.update((tx) => {
+  tx.text.insert("some words");
+});
+```
+
+在显式点位插入文本：
+
+```javascript
+editor.update((tx) => {
+  tx.text.insert("some words", {
+    at: { path: [0, 0], offset: 3 },
+  });
+});
+```
+
+删除一个范围：
+
+```javascript
+editor.update((tx) => {
+  tx.text.delete({
+    at: {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 2 },
+    },
+  });
+});
+```
+
+## 节点
+
+在显式路径处插入一个文本节点：
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.insert(
+    {
+      text: "A new string of text.",
+    },
+    {
+      at: [0, 1],
+    }
+  );
+});
+```
+
+移动节点：
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.move({
+    at: [0, 0],
+    to: [0, 1],
+  });
+});
+```
+
+在匹配的文本节点上设置属性：
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.set(
+    { bold: true },
+    {
+      at: [],
+      match: (node) => TextApi.isText(node) && node.italic !== true,
+    }
+  );
+});
+```
+
+当你已经持有确切节点时，直接将其作为 `at` 传入。节点类型会收窄 `set` 所接受的属性。
+
+```typescript
+editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+```
+
+## Mark
+
+使用 `tx.marks` 执行文本格式化命令。
+
+```javascript
+editor.update.marks.toggle("bold");
+```
+
+可以在同一个命令内部读取 mark：
+
+```javascript
+editor.update((tx) => {
+  const marks = tx.marks();
+
+  if (marks?.code) {
+    tx.marks.remove("code");
+  } else {
+    tx.marks.add("code", true);
+  }
+});
+```
+
+## 规范变更
+
+规范变更的应用同样是一个事务。请通过 `tx.changes.apply(...)` 导入远程或已存储
+的变更，使重放遵循与本地命令相同的修正、历史记录、effect 与订阅边界。
+
+```javascript
+editor.update({ tags: "remote-import" }, (tx) => {
+  tx.changes.apply(DocumentChange.fromJSON(remoteChange));
+});
+```
+
+## `at` 选项
+
+当省略 `at` 时，选区敏感方法会使用事务目标。当提供 `at` 时，Plate 会使用该
+确切位置，而不会导入或刷新浏览器选区。
+
+```javascript
+editor.update((tx) => {
+  tx.text.insert("some words");
+});
+
+editor.update((tx) => {
+  tx.text.insert("some words", {
+    at: { path: [0, 0], offset: 3 },
+  });
+});
+```
+
+`at` 可以是 `Path`、`Point`、`Range`、文本节点或元素节点。节点目标会解析为
+其在当前活动编辑器 root 中的路径。
+
+```javascript
+editor.update((tx) => {
+  tx.text.insert("some words", {
+    at: {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [0, 0], offset: 3 },
+    },
+  });
+});
+```
+
+## `match` 选项
+
+节点方法接受独立的结构 `type` 选择器和可选的 `match` 谓词。
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.move({
+    at: [2],
+    type: "callout",
+    match: (node, path) => path.length === 2,
+    to: [5],
+  });
+});
+```
+
+`match` 函数可以通过事务读取辅助工具检查节点、路径或周围结构。
+
+使用 `type` 进行精确的结构身份匹配或匹配一组结构身份。
+
+```javascript
+const callout = editor.read.nodes.find({
+  type: "callout",
+});
+
+const tableNode = editor.read.nodes.find({
+  type: ["table", "table_cell"],
+});
+```
+
+对于块、文本或空状态检查等计算策略，以及需要让 TypeScript 收窄匹配节点类型
+的场景，请使用谓词。
+
+## 规范化
+
+将结构性命令放在同一次 `editor.update(...)` 调用中。Plate 会在发布提交前对
+结果进行规范化。
+
+```javascript
+editor.update((tx) => {
+  tx.nodes.unwrap({ match: isList });
+  tx.nodes.set({ type: "list-item" });
+  tx.nodes.wrap({ type: "bulleted-list", children: [] });
+});
+```
+
+运行时内部可以使用更底层的辅助工具，但公开的文档修改与变更应用始终保持在
+事务边界之内。

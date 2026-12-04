@@ -1,0 +1,180 @@
+---
+title: 演示文稿
+description: 将结构化文档与白板画框实时呈现为带有演讲者备注和 16:9 打印导出的幻灯片演示文稿。
+---
+
+<ComponentPreview name="deck-demo" caption="从工具栏打开 Present deck，逐步浏览标题幻灯片、白板画框、演讲者备注和幻灯片概览。" />
+
+<PackageInfo>
+
+## 功能特性
+
+- 直接将标题（`h1` 和 `h2`）、水平分割线（`horizontalRule`）以及嵌入的 `board` 画框（`boardFrame`）投影为幻灯片，无需单独的演示格式或文档迁移。
+- 在渲染观众幻灯片前提取演讲者备注，使 `details` 块、`callout` 块（`variant: 'speaker-notes'`）、白板便利贴以及末尾的 `Notes: <Frame>` 折叠块中的备注不会出现在观众舞台上。
+- 隐藏以 `[draft]` 或 `[hidden]` 开头的幻灯片和子章节（包括隐藏章节内的嵌套标题、白板、画框和脚注定义），并清理孤立的脚注定义。
+- 提供全屏 16:9 舞台，支持键盘导航、幻灯片概览网格（`O` 或 `G`）、黑屏（`B` 或 `.`）、全屏切换（`F`）以及带计时器和下一张幻灯片预览的单屏演讲者备注抽屉（`S`）。
+- 通过 `createDeckSyncChannel`（基于 `BroadcastChannel`，支持 `localStorage` 回退）同步演讲者与观众浏览器标签页。
+- 通过 `printDeck` 将幻灯片打印为 16:9 PDF，当安装了 `AuthoredPlugin` 时默认仅包含已接受内容，确保待审建议不会泄漏到讲义中。
+
+</PackageInfo>
+
+## 套件使用
+
+<Steps>
+
+### 安装
+
+`deck` 注册表项会将纯幻灯片投影器、全屏演讲者舞台以及工具栏菜单安装到你的项目中。
+
+<ComponentSource name="deck" />
+
+- `deck-projection.ts`：纯函数 `projectDeck`，将文档和白板画框拆分为带类型的幻灯片，同时剥离演讲者备注和隐藏章节。
+- `deck-presenter.tsx`：`DeckPresenter`、`DEFAULT_DECK_PRESENTATION`、`createDeckSyncChannel` 和 `printDeck`。
+- `deck-toolbar-button.tsx`：`DeckToolbarButton` 下拉菜单，用于启动 Present deck、Present board frames 和 Print slides (PDF)。
+
+### 添加工具栏按钮
+
+在编辑器工具栏中渲染 `DeckToolbarButton`。它会从 `Plate` 上下文中读取当前活动编辑器，并在 portal 中打开 `DeckPresenter`。
+
+```tsx
+import { DeckToolbarButton } from '@/components/editor/deck-toolbar-button';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import { ToolbarGroup } from '@/components/editor/toolbar';
+
+export function MyToolbar() {
+  return (
+    <FixedToolbar>
+      <ToolbarGroup>
+        <DeckToolbarButton />
+      </ToolbarGroup>
+    </FixedToolbar>
+  );
+}
+```
+
+</Steps>
+
+## 手动使用
+
+直接使用 `DeckPresenter` 控制演示模式，或调用 `projectDeck` 构建自定义幻灯片条带或导出管线。
+
+```tsx
+'use client';
+
+import * as React from 'react';
+import { useModelEditor } from 'platejs/react';
+
+import {
+  DEFAULT_DECK_PRESENTATION,
+  DeckPresenter,
+  printDeck,
+} from '@/components/editor/deck-presenter';
+
+export function CustomDeckControls() {
+  const editor = useModelEditor();
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Present
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void printDeck(editor, {
+            presentation: DEFAULT_DECK_PRESENTATION,
+          });
+        }}
+      >
+        Print 16:9 PDF
+      </button>
+      <DeckPresenter
+        channelId="team-review"
+        editor={editor}
+        onOpenChange={setOpen}
+        open={open}
+      />
+    </>
+  );
+}
+```
+
+## 幻灯片边界
+
+`projectDeck(document, options)` 会在不修改源文档的前提下派生出幻灯片：
+
+- `splitBy: 'auto'`（默认）：在每个顶层 `horizontalRule`、每个级别位于 `headingLevels`（默认为 `[1, 2]`）的顶层标题以及嵌入 `board` 中每个可见的 `boardFrame` 处开始新幻灯片。
+- `splitBy: 'headings'`：仅在 `headingLevels` 指定的顶层标题处拆分。
+- `splitBy: 'hr'`：仅在顶层 `horizontalRule` 块处拆分。
+- `splitBy: 'frames'`：仅从文档中的白板投影可见的 `boardFrame` 幻灯片。
+
+白板画框幻灯片会按规范的白板绘制顺序相对于画框原点渲染每个保留的成员图形，同时排除画框外的草稿区图形和画框外框装饰。
+
+## 演讲者备注与隐藏幻灯片
+
+备注会被提取到 `slide.notesText` 和 `slide.notesBlocks` 中，并在渲染前从观众幻灯片 AST 中移除：
+
+- 第一个 `summary` 子节点匹配 `Speaker notes`、`Presenter notes`、`Notes` 或 `备注`（不区分大小写）的 `details` 块。
+- 带有 `variant: 'speaker-notes'` 的 `callout` 块。
+- 画框内文本以 `Speaker notes:`、`Presenter notes:`、`Notes:` 或 `备注:` 开头的白板便利贴（`boardNote`）。
+- 紧随带画框白板之后的 `details` 块，其 `summary` 匹配 `Notes: <Frame Title>`（或 `Speaker notes: <Frame Title>` / `备注: <Frame Title>`），它会附加到对应的白板画框幻灯片。
+
+任何以 `[draft]` 或 `[hidden]`（不区分大小写）开头的标题或白板画框标题都会从投影的演示文稿中省略，其下的低级子标题、容器内的嵌套标题、嵌入的白板以及该章节内的脚注定义也会一并省略。
+
+## 键盘快捷键
+
+当 `DeckPresenter` 打开且焦点不在可编辑字段内时，快捷键生效。
+
+| 按键 | 操作 |
+| --- | --- |
+| `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `N` | 下一张幻灯片 |
+| `ArrowLeft`, `ArrowUp`, `PageUp`, `P` | 上一张幻灯片 |
+| `Home` / `End` | 第一张 / 最后一张幻灯片 |
+| `S` | 切换演讲者备注抽屉 |
+| `O`, `G` | 切换幻灯片概览网格 |
+| `B`, `.` | 切换黑屏 |
+| `F` | 切换浏览器全屏 |
+| `Escape` | 关闭当前浮层或退出演示 |
+
+## API 参考
+
+### `projectDeck(document, options?)`
+
+将 Plate 文档（`{ children, roots? }`）投影为 `DeckProjection`（`{ slides, stats, title }`）。
+
+| 选项 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `splitBy` | `'auto' \| 'headings' \| 'hr' \| 'frames'` | `'auto'` | 控制哪些边界会开启新幻灯片。 |
+| `headingLevels` | `readonly number[]` | `[1, 2]` | 在 `'auto'` 和 `'headings'` 模式下触发分页的标题级别。 |
+| `frameOrder` | `'spatial' \| 'stored'` | `'spatial'` | 按行从左到右（`'spatial'`）或按文档顺序（`'stored'`）排列白板画框。 |
+| `defaultStageSize` | `{ width: number; height: number }` | `{ width: 1280, height: 720 }` | 文档幻灯片的目标舞台尺寸（像素）。 |
+| `includeHidden` | `boolean` | `false` | 设为 `true` 时保留 `[draft]` 和 `[hidden]` 幻灯片。 |
+| `title` | `string` | 第一张可见幻灯片标题 | 覆盖投影后的演示文稿标题。 |
+| `getHeadingLevel` | `(node: DeckJsonNode) => number \| null` | 内置标题解析器 | 为自定义 schema 解析标题级别。 |
+| `isHiddenSlide` | `(candidate: DeckHiddenSlideCandidate) => boolean` | `[draft]` / `[hidden]` 前缀 | 用于判断隐藏幻灯片和画框的自定义谓词。 |
+| `isSpeakerNote` | `(node: DeckJsonNode, context: DeckSpeakerNoteContext) => boolean` | 内置备注匹配器 | 用于判断演讲者备注块和便利贴的自定义谓词。 |
+| `types` | `Partial<DeckNodeTypes>` | 标准 Plate 键 | 为自定义 schema 覆盖节点类型名称。 |
+
+### `DeckPresenter`
+
+使用 `EditorStatic` 渲染投影幻灯片的全屏模态 portal 舞台。
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `open` | `boolean` | 必填 | 控制是否挂载演示浮层。 |
+| `onOpenChange` | `(open: boolean) => void` | 必填 | 当通过按钮或 `Escape` 关闭演示器时调用。 |
+| `editor` | `Editor` | 上下文编辑器 | 在 `EditorRoot` 外部渲染时可选传入的编辑器实例。 |
+| `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | 传递给 `EditorStatic` 的静态插件套件。 |
+| `projection` | `'accepted' \| 'proposed'` | `'accepted'` | 当 `AuthoredPlugin` 启用时使用的修订视图。 |
+| `options` | `ProjectDeckOptions` | `{}` | 转发给 `projectDeck` 的选项。 |
+| `channelId` | `string` | `undefined` | 通过 `createDeckSyncChannel` 启用跨标签页的幻灯片与黑屏同步。 |
+| `initialSlideId` | `string` | 第一张幻灯片 | 打开演示器时显示的初始幻灯片 ID。 |
+
+### `printDeck(editor, options?)`
+
+将投影的演示文稿渲染到隐藏的 16:9 打印 iframe 中，等待字体和图片加载完成，触发 `window.print()`，并在 `afterprint` 时清理。接受所有 `ProjectDeckOptions` 以及 `includeNotes`、`presentation` 和 `projection`（默认为 `'accepted'`）。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/deck`](/docs/pro/slices/deck)，用于自托管 HTML 与打印幻灯片导出、基于 Cloudflare Durable Objects 的演讲者到观众 HTTP 跟随房间以及 `plate-deploy-cloudflare` Worker 配方。Plate Business 增加 [`@plate-business/security-kernel`](/docs/business/security-kernel)，支持故障关闭（fail-closed）的演讲者备注与章节 RBAC 剥离、取证级幻灯片水印、零网络脱敏 16:9 PDF 导出以及哈希链 WORM 审计日志，并在 CI 中通过 `plate verify --suite sync-security` 验证。参见 [定价](/pricing)。

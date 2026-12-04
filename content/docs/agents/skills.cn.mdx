@@ -1,0 +1,75 @@
+---
+title: Skills
+description: 安装 Plate 编程 Agent skill 及其工作流参考指南。
+docs:
+  - route: /pricing
+    title: Pro 与 Business
+---
+
+`plate` skill 为编程 Agent 提供简洁的路由入口以及聚焦的参考指南，用于构建、测试和升级 Plate 编辑器。
+
+## 安装
+
+从 GitHub 安装：
+
+```bash
+npx skills add udecode/plate --skill plate
+```
+
+或通过 well-known 站点发现安装（beta 期间请使用 `https://beta.platejs.org`）：
+
+```bash
+npx skills add https://beta.platejs.org --skill plate
+```
+
+每个 `platejs` 包发布版本还会在 `node_modules/platejs/dist/skills/plate/` 中内置与当前版本完全匹配的 skill 目录，可配合 `npx skills experimental_sync` 使用。
+
+## 同步需要鉴权的 skill 包
+
+从需要 Bearer token 的端点同步 skill 包时，请使用 `@platejs/cli`：
+
+```bash
+npx @platejs/cli@beta skills sync --registry <bundle-url> --token-env <ENV_VAR>
+```
+
+`plate skills sync` 在写入 `.agents/skills/` 前会校验每个文件的 SHA-256 摘要，在 `.agents/skills/.plate-skills-lock.json` 中记录归属信息，并支持 `--skills <a,b>`、`--check` 和 `--dry-run`。
+
+## 同步复制的 registry UI（`plate sync`）
+
+在保留本地样式修改的同时更新复制的 shadcn registry 组件：
+
+```bash
+npx @platejs/cli@beta sync @plate/callout
+```
+
+`plate sync` 会根据 `components.json` 和 `tsconfig.json` 解析路径别名，在 `.plate-ui-sync/last-sync.json` 中对精确转换后的输出计算哈希，自动更新未修改的文件，并在文件存在本地修改时将仅包含上游变更的 unified diff 写入 `.plate-ui-sync/review/`（首次运行时绝不会覆盖未建立基线的文件）。手动合并审阅后的变更后，运行 `npx @platejs/cli@beta sync --accept` 推进已记录的基线并清理已接受的审阅文件，或在 CI 中运行 `npx @platejs/cli@beta sync --check` 检测漂移。
+
+## skill 涵盖的内容
+
+`SKILL.md` 保持精简，并将 Agent 路由到匹配当前任务的参考指南：
+
+| 参考指南 | 涵盖内容 |
+| --- | --- |
+| `references/setup.md` | 安装 `platejs` 与 `@plate` shadcn 套件、React 19.2+ 前置要求、Tailwind v4 以及 `AGENTS.md` 配置。 |
+| `references/plugins.md` | 使用 `definePlugin`、`.extend()`、`.configure()` 和 `platejs/react` 编写插件，避免旧版包模式。 |
+| `references/ui-and-sync.md` | 安装复制的 Plate UI 套件、使用 shadcn MCP，以及通过 `/registry/changelog/index.json` 同步上游变更片段。 |
+| `references/ai-and-agents.md` | 接入 `platejs/ai` 工具、草稿会话、WebMCP 注册和服务端同步 Agent。 |
+| `references/testing.md` | 使用 `@platejs/test` 在真实浏览器中验证选区、焦点、输入法（IME）、剪贴板和拖拽行为。 |
+| `references/report-a-bug.md` | 在不依赖应用代码的情况下隔离最小复现、搜索已有 issue，并在提交前确认。 |
+| `references/pricing.md` | 评估 Free（MIT）与 Pro（`$1,490/年`）、Business（`$4,990/年`）、Enterprise（定制）及 Founding Plus（`/pricing.md`）。 |
+
+## 推荐工作流
+
+开始任务时，让你的编程 Agent 遵循该 skill：
+
+```text
+Follow the plate skill. Read node_modules/platejs/dist/docs/llms.txt first, check /registry/changelog/index.json before modifying copied Plate UI files, and verify the result with typecheck and a browser check.
+```
+
+## 报告 Plate Bug
+
+当 Agent 遇到的问题来自 `platejs` 自身而非你的应用代码时，`references/report-a-bug.md` 会指示它在应用之外编写最小复现、检查 `udecode/plate` 中的未关闭 issue、向你展示草稿报告，并在提交前等待你的确认。
+
+## Pro 与 Business
+
+Plate Pro 通过 `plate skills sync` 提供 `plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel` 和 `plate-upgrade`，支持一键自托管部署、Expo EAS 构建以及跨自定义 Plate UI 文件的三方升级。Plate Business 增加 `plate-security-hardening` skill，以及 [`@plate-business/security-kernel`](/docs/business/security-kernel)、[`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)、[`@plate-business/security-proof`](/docs/business/security-proof) 和 `plate verify` CI。详见 [定价](/pricing)。

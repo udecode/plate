@@ -1,0 +1,177 @@
+---
+title: 分页
+description: 在经过测量的页面上渲染 Plate 编辑器，实现无卸载的 Pageless 与 Paged 模式切换。
+---
+
+`PaginationPlugin` 使用原生浏览器 CSS 布局，在经过测量的页面上渲染普通的
+`EditorContent`（或复制的 `Editor`）。插件元素、mark、列表、复选框、提示框、
+表格、处理器、快捷键与槽位均保持正常的 DOM 流、选区与排版。编辑器值本身
+不含页面信息，页面几何结构是派生的视图状态。
+
+<ComponentPreview name="pagination-demo" caption="在 Pageless 与 Paged 模式之间切换，并跨页边界输入以查看实时重排。" />
+
+## 安装
+
+`PaginationPlugin` 内置于 `platejs/pagination/react`，无需额外的文本布局依赖：
+
+```bash
+npm install platejs
+```
+
+## 渲染分页编辑器
+
+在 `useCreateEditor` 中安装 `PaginationPlugin`，并正常渲染 `<EditorContent />`
+或 `<Editor />`。在 `<EditorRoot>` 内的任意位置通过 `usePageLayout()` 读取页数，
+并通过 `editor.plugin(PaginationPlugin).api.toggle()` 在 Pageless 与 Paged 模式
+之间切换，无需卸载可编辑宿主。
+
+```tsx title="document-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  PaginationPlugin,
+  usePageLayout,
+} from 'platejs/pagination/react';
+import {
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
+
+function PageModeButton() {
+  const editor = useEditor();
+  const layout = usePageLayout();
+
+  return (
+    <button
+      data-editor-keep-selection-visible=""
+      onClick={() => editor.plugin(PaginationPlugin).api.toggle()}
+      onMouseDown={(event) => event.preventDefault()}
+      type="button"
+    >
+      {layout ? `Paged (${layout.pageCount})` : 'Pageless'}
+    </button>
+  );
+}
+
+export function DocumentEditor() {
+  const editor = useCreateEditor({
+    initialValue: value,
+    plugins: [
+      PaginationPlugin.configure({
+        initialState: {
+          enabled: true,
+          page: { margins: 72, preset: 'letter' },
+          pageGap: 24,
+        },
+      }),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PageModeButton />
+      <EditorContent />
+    </EditorRoot>
+  );
+}
+```
+
+请在工具栏切换按钮上保留 `onMouseDown={(event) => event.preventDefault()}` 与
+`data-editor-keep-selection-visible=""`，这样在 Pageless 与 Paged 模式之间
+点击切换时能够保留编辑器焦点与光标位置。
+
+## 自定义页面外观
+
+使用 `PaginationContent` 覆写 `slots.wrapContent`，以自定义页面纸张、页眉
+和页脚：
+
+```tsx title="pagination-kit.tsx" showLineNumbers
+import {
+  PaginationContent,
+  PaginationPlugin,
+} from 'platejs/pagination/react';
+
+export const PaginationKit = [
+  PaginationPlugin.configure({
+    slots: {
+      wrapContent: (props) => (
+        <PaginationContent
+          {...props}
+          renderFooter={({ page, pageCount }) => (
+            <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+              Page {page.index + 1} of {pageCount}
+            </div>
+          )}
+          renderPage={() => (
+            <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+          )}
+        />
+      ),
+    },
+  }),
+];
+```
+
+`renderPage`、`renderHeader` 与 `renderFooter` 接收 `{ page, pageCount, settings }`。
+页面外观渲染在非交互式覆盖层中；编辑器内容始终保留在同一个连续的可编辑 DOM
+树内。
+
+## 页面设置与持久化
+
+`PaginationPlugin` 使用来自 `platejs/pagination` 的 `pageSettingsCodec`，将
+`page`（`preset` 与 `margins`）持久化在共享且支持撤销重做的 `layout.page` 状态
+字段中。内置预设为 `"letter"` 与 `"a4"`；`margins` 接受统一的像素数值或
+`{ top, right, bottom, left }`。
+
+- `editor.plugin(PaginationPlugin).api.setPage(page)` 更新共享的 `layout.page`
+  状态字段（受撤销/重做追踪）。
+- `editor.plugin(PaginationPlugin).api.toggle()`、`api.setEnabled(bool)` 与
+  `api.setPageGap(px)` 更新视图本地的展示状态，不会修改文档。
+
+`usePageLayout()` 读取 `<EditorRoot>` 内主挂载可编辑区域的已提交
+`PageLayoutSnapshot`；当多个编辑器共享同一棵树时，也可传入显式的 `editableRef`
+以读取特定表面。分页禁用时返回 `null`。
+
+## 表格与块流
+
+所有顶层块均通过原生浏览器 CSS 流进行布局。当块跨越页面底部边距时，分页功能
+会通过附加到可编辑区域文档或 Shadow Root 上的构造 `@media screen` 样式表将
+其推至下一页的内容起始处（兼容严格的 `style-src 'self'` CSP 与原生
+`@media print`）。
+
+表格按行跨页拆分。在自定义表格行组件内部，调用 `platejs/pagination/react` 中
+的 `useTableRowPageBreak(element)`，即可在位于新页开头的行前渲染一个由 React
+管理的占位 `<tr>`。Plate UI 中复制的 `TableRowElement` 会自动接入此能力，并
+恢复每页续接第一行的顶部边框。
+
+## 嵌套 root 与 SSR
+
+`PaginationContent` 仅包裹主文档 root。嵌套 root（例如批注、画板或弹出框）
+会原样透传，不会添加额外的包裹层或页间距。
+
+服务端渲染输出不带测量分页符的编辑器；客户端测量会在水合后激活，且不会替换
+可编辑 DOM 节点。
+
+## API
+
+### `platejs/pagination`
+
+- `pageSettingsCodec`：用于持久化经校验 `PageSettings` 值的 codec。
+- `PagePreset`、`PageMargins`、`PageSettings`、`PageSettingsJson`、
+  `PageSettingsSource`、`PageRect`、`PageLayoutPage`、`PageLayoutSnapshot`。
+
+### `platejs/pagination/react`
+
+- `PaginationPlugin`：安装 `layout.page` 状态、视图切换以及默认
+  `PaginationContent` 包裹器的插件。
+- `PaginationContent`：`slots.wrapContent` 组件，接收 `renderPage`、
+  `renderHeader`、`renderFooter`、`page`、`className` 与 `style`。
+- `usePageLayout(editableRef?)`：订阅宿主已提交的 `PageLayoutSnapshot`（禁用时
+  为 `null`）。
+- `useTableRowPageBreak(element)`：返回从新页开始的表格行元素的占位高度（像素）。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，提供与分页文档布局匹配的 CSS `@page` 打印样式表和 Typst PDF Worker。Plate Business 增加 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，支持基于 `preferCSSPageSize` 的零网络脱敏 PDF 渲染、取证水印与签名 SHA-256 证明。详见[定价](/pricing)。

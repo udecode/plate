@@ -1,0 +1,400 @@
+---
+title: "历史记录"
+description: "了解 history 插件存储的撤销与重做批次结构。"
+---
+
+Plate 默认追踪本地撤销与重做批次。每个批次都会保留规范的文档变更、效果（effects）以及选区。
+
+保存文档修订版及其[评论锚点](/docs/comment#save-and-load)不会保存本地撤销记录。常规重新加载会创建一个撤销栈和重做栈均为空的全新编辑器。应用版本历史与待处理的审阅提议拥有独立于此会话历史记录的生命周期。
+
+## 用法
+
+```typescript
+import { createEditor } from "platejs";
+
+const editor = createEditor();
+
+const canUndo = editor.read.history.hasUndo();
+const pending = editor.read.history.pending();
+
+editor.api.history.undo();
+
+editor.update({ history: "skip" }).text.insert("draft");
+```
+
+`undo()` 和 `redo()` 按调用顺序重放下一个批次并返回其结果。文档批次在调用返回时即已应用。带有实时会话效果（live-session effect）的批次会返回 `{ status: "pending", settled }`，并在其外部所有者完成处理期间发布挂起的方向状态。等待期间，编辑、选区与远程协作仍可正常继续。
+
+仅当需要最终结果时才等待 `settled`：
+
+```typescript
+const result = editor.api.history.undo();
+const outcome = result.status === "pending" ? await result.settled : result;
+```
+
+使用 [`useEditorHistory`](/docs/api/react-hooks) 在界面中实现撤销与重做控件。如果控件未指定编辑器或根（root），且下一次撤销将修改当前没有任何可见且可写视图能编辑的根，则该控件处于禁用状态，编辑器内部的撤销快捷键也会拒绝此变更。指定了编辑器或根的控件会跳过该检查，调用 `editor.api.history.undo()` 的按钮以及实时会话所有者在重放期间自身的写入操作同样如此。读取 `hasUndo()`、`hasRedo()` 和 `pending()` 可获取历史记录自身的状态。需要完整的不可变栈时，请查看 `editor.read.history()`。
+
+在 `HistoryPlugin` 上配置保留深度与自动分组：
+
+```typescript
+import { createEditor, HistoryPlugin } from "platejs";
+
+const editor = createEditor({
+  plugins: [
+    HistoryPlugin.configure({
+      initialState: { maxDepth: 100, newBatchDelay: 750 },
+    }),
+  ],
+});
+```
+
+`maxDepth` 默认为 `100`，`newBatchDelay` 默认为 `500` 毫秒。配置的值将在下一次接受的更新或重放时生效。
+
+在其他方面兼容的自动原生编辑如果在 `newBatchDelay` 空闲窗口之后到达，将开启一个新的批次。显式的 `tx.history.merge()` 和 `tx.history.newBatch()` 不受空闲窗口约束：`newBatch()` 始终开启新批次，而 `merge()` 会在两者兼容时并入上一批次。非组合输入（composition）期间的常规文本输入仍依赖该空闲窗口。历史记录 JSON 不存储任何时间元数据。
+
+## 外部历史记录效果
+
+当撤销或重做必须重放文档外部的状态时，使用一个本地效果（effect）。`history` 值拥有自己的重放回调，因此无法在缺少结算代码的情况下声明可重放效果。
+
+```typescript
+import { createEditor, defineEffect, definePlugin } from "platejs";
+
+type Transition = Readonly<{ previous: string; value: string }>;
+
+const externalValue = { current: "" };
+const externalValueEffect = defineEffect<Transition>({
+  history: {
+    replay: (_editor, transition) => {
+      if (externalValue.current !== transition.previous) {
+        return { reason: "external-value-changed", status: "blocked" };
+      }
+
+      externalValue.current = transition.value;
+      return { status: "applied", value: transition };
+    },
+  },
+  invert: ({ previous, value }) => ({ previous: value, value: previous }),
+  key: "external-value.set",
+});
+const ExternalValuePlugin = definePlugin("externalValue", {
+  effectTypes: [externalValueEffect],
+});
+const editor = createEditor({ plugins: [ExternalValuePlugin] });
+
+const previous = externalValue.current;
+externalValue.current = "saved";
+editor.api.history.record(externalValueEffect, { previous, value: "saved" });
+```
+
+当外部值发生变化后，在 `editor.read(...)` 和 `editor.update(...)` 之外调用 `editor.api.history.record` 记录该步骤。对拥有重放回调的效果调用 `tx.effects.emit` 会抛出异常。该效果为本地且仅包含效果（effect-only），不会包含在序列化的 History 中，也绝不会与其他批次合并。当外部所有者无法应用该状态转换时，返回 `{ status: "blocked", reason }`。已应用的结果会返回所有者实际应用的精确转换，包括该所有者返回的任何规范值。
+
+## 记录仍在运行中的写入 [#record-a-write-that-is-still-running]
+
+当外部写入仍在运行中（例如服务端可能拒绝的数据库保存操作）时，将其 Promise 作为 `firstWrite` 传入。`writeCell` 代表应用自身的保存逻辑，并解析为 History 的重放结果。此处的服务端在拒绝编辑时返回 409，因此 `writeCell` 仅在此时解析为 `blocked`。当结果未知时它会 reject，因为保存请求仍可能已经落库。成功落库的保存会返回被替换的旧值，因此 `writeCell` 返回服务端实际应用的精确转换。
+
+```typescript
+import {
+  createEditor,
+  defineEffect,
+  definePlugin,
+  type EditorEffectHistoryReplayResult,
+} from "platejs";
+
+type CellEdit = Readonly<{ cellId: string; previous: string; value: string }>;
+
+const invertCellEdit = ({ cellId, previous, value }: CellEdit): CellEdit => ({
+  cellId,
+  previous: value,
+  value: previous,
+});
+
+const writeCell = async (
+  edit: CellEdit
+): Promise<EditorEffectHistoryReplayResult<CellEdit>> => {
+  const response = await fetch(`/api/cells/${edit.cellId}`, {
+    body: JSON.stringify({ value: edit.value }),
+    method: "PUT",
+  });
+
+  if (response.status === 409) {
+    return { reason: "server-refused", status: "blocked" };
+  }
+  if (!response.ok) {
+    throw new Error(`Cell save failed with ${response.status}.`);
+  }
+
+  const { previous } = (await response.json()) as { previous: string };
+
+  return { status: "applied", value: { ...edit, previous } };
+};
+
+const cellEditEffect = defineEffect<CellEdit>({
+  history: {
+    replay: async (_editor, edit, { firstWrite }) => {
+      const first = await firstWrite?.catch(() => null);
+
+      if (first?.status === "blocked") {
+        return { status: "applied", value: edit };
+      }
+
+      return writeCell(first ? invertCellEdit(first.value) : edit);
+    },
+  },
+  invert: invertCellEdit,
+  key: "database.cell-edit",
+});
+const CellEditPlugin = definePlugin("cellEdit", {
+  effectTypes: [cellEditEffect],
+});
+const editor = createEditor({ plugins: [CellEditPlugin] });
+
+const edit = { cellId: "a1", previous: "Draft", value: "Final" };
+
+editor.api.history.record(cellEditEffect, edit, { firstWrite: writeCell(edit) });
+```
+
+`record` 会立即返回 `{ status: "recorded" }`，因为应用已经发起了写入，History 只负责监听该 Promise 而不会等待它完成。只读视图或拒绝本次更新的守卫会使 `record` 返回 `blocked`，此时保存操作仍会继续执行，但没有对应的步骤可以撤销它。
+
+在首次写入运行期间，该步骤保留在撤销栈中。如果该记录清除了重做项，且当前没有其他实时会话重放处于挂起状态，History 会暂存（hold）该重做项。此时 `editor.read.history().redos` 仍会列出它，`hasRedo()` 返回 `false`，且 `redo()` 返回 `{ status: "busy" }`。`History.toJSON(editor)` 会省略它，在 History 暂存它期间读取并恢复的历史记录也是如此。后续带有自身首次写入的记录会共享这一暂存状态。被 History 记录的编辑、不带首次写入的记录，或成功应用的撤销操作，都会丢弃暂存的重做项。被跳过的编辑会像对待其他重做项一样对其进行映射，若没有任何条目留存，则 `redo()` 返回 `{ status: "empty" }`。
+
+首次写入的结果决定该步骤的去留：
+
+- `{ status: "blocked", reason }` 会在没有其他首次写入继续暂存时，撤回该步骤并归还其暂存的重做项。仍在等待中的该步骤撤销操作会带着该原因结算为 `{ status: "blocked", reason }`。在该步骤的撤销已经应用后，blocked 结果不会改变任何状态。
+- `{ status: "applied", value }` 会保留该步骤并丢弃暂存的重做项。History 保留已记录的值，并通过 `firstWrite` 将结果传递给重放回调。
+- 拒绝（rejection）同样会保留该步骤并丢弃暂存的重做项。History 会以 `apply` 阶段将该错误报告一次给编辑器的 `lifecycleErrorSink`；当编辑器没有配置 sink 时，则报告给 `reportError` 或 `console.error`。缺少 `value` 的 applied 结果或任何其他结构均视为拒绝。
+
+在针对该步骤的撤销成功应用之前，每次撤销该步骤都会将首次写入结果的 Promise 作为 `firstWrite` 传递给重放回调。重做操作以及未传入首次写入而记录的步骤会收到 `null`。上例中的重放回调会等待该结果，因此只会在首次写入返回结果后才发送撤销写入：
+
+- 已应用的保存携带了服务端替换的旧值，因此撤销操作会将该值写回。
+- 被拒绝的保存从未落库，因此撤销操作无需写入即可直接应用。如果 History 已经撤回该步骤，它会将撤销结算为 `blocked` 并丢弃此结果。
+- 发生拒绝（rejection）的保存可能已经落库，因此撤销操作会写入记录中的旧值。重放回调捕获该异常只是因为 History 已经报告过它。
+
+重放回调仅在客户端对两次写入进行排序。当响应丢失的保存仍可能稍后到达服务端时，服务端必须对单元格的写入进行排序（例如通过每次写入附带的版本号），以确保撤销写入最后落库。
+
+当编辑器可能在未安装 History 的情况下运行时，应在可选的 `record` 调用之前启动写入，确保无论如何都会执行保存。没有 History 时没有任何机制监听该保存，因此应用需要自行处理其拒绝错误：
+
+```typescript
+import { HistoryPlugin } from "platejs";
+
+const firstWrite = writeCell(edit);
+const history = editor.plugin(HistoryPlugin);
+
+if (history.installed) {
+  history.api.record(cellEditEffect, edit, { firstWrite });
+} else {
+  firstWrite.catch(console.error);
+}
+```
+
+## History 对象
+
+```typescript
+import type {
+  DocumentChange,
+  EditorEffect,
+  EditorSchemaIdentity,
+  Selection,
+} from "platejs";
+
+export interface History {
+  readonly redos: readonly Batch[];
+  readonly revision: number;
+  readonly schema: EditorSchemaIdentity;
+  readonly undos: readonly Batch[];
+}
+
+interface Batch {
+  readonly change: DocumentChange;
+  readonly effects: readonly EditorEffect[];
+  readonly selectionAfter: Selection;
+  readonly selectionAfterRoot?: string;
+  readonly selectionBefore: Selection;
+  readonly selectionBeforeRoot?: string;
+}
+```
+
+## 静态方法
+
+#### `History.isHistory(value: unknown): value is History`
+
+如果传入的 `value` 是 `History` 对象则返回 `true`，并作为类型守卫使用。
+
+#### `History.toJSON(editor): HistoryJSON`
+
+将已安装的撤销和重做栈编码为经过校验的版本 8 JSON，并省略正由运行中的首次写入所暂存的重做项。请将 `HistoryJSON`（`{ version: 8, schema, undos, redos }`）视为不透明的持久化信封，其 `undos` 和 `redos` 条目会回传给 `History.fromJSON`。该信封会记录编辑器的 Schema 标识，以及每个批次的规范 v4 `DocumentChange`、已注册效果、选区信封与内部步骤元数据。
+
+批次在经历撤销、重做、并入操作、`History.fromJSON` 以及 `tx.history.restore` 后仍会保留其标识。恢复同一份已保存历史记录的两个编辑器会获得相同的步骤标识。
+
+此高级 API 仅序列化本地文档历史记录。它不会序列化用于恢复精确评论覆盖范围以及撤销本地评论创建的原生锚点恢复数据或实时会话效果。请将评论（Comments）修订版加载到具有空本地历史记录的全新编辑器中。
+
+兼容的键入与同节点属性更新会根据记录的编辑意图和变更范围自动合并。分组状态仅存在于运行时；加载持久化的历史记录会开启一个新的自动分组。
+
+#### `History.fromJSON(editor, json, options?): History`
+
+在不修改编辑器的前提下解码并校验历史记录。效果编解码器（codec）会从已安装的编辑器插件资源中自动发现，包括带有 `effect` 的本地状态字段以及独立效果。通过 `tx.history.restore(...)` 安装返回的不可变值。
+
+在同一次原子更新中恢复已保存的文档及其匹配的历史记录时，请传入 `{ value: savedDoc }`，以便 `History.fromJSON` 针对替换文档而非编辑器当前值校验历史记录。
+
+当持久化的 Schema 标识与编辑器不匹配时，解码会在读取任何批次之前失败。如果 Schema ID 和版本匹配但指纹不同，说明 Schema 语义需要递增版本号。
+
+```typescript
+import { History } from "platejs/history";
+
+const savedDoc = editor.read.persisted();
+const json = History.toJSON(editor);
+
+localStorage.setItem("editor.history", JSON.stringify(json));
+
+const decoded = History.fromJSON(
+  editor,
+  JSON.parse(localStorage.getItem("editor.history")!),
+  { value: savedDoc }
+);
+
+editor.update((tx) => {
+  tx.value.replace(savedDoc);
+  tx.history.restore(decoded);
+});
+```
+
+Schema 标识始终为派生（derived）或命名（named）；`null` 在内存和历史记录 JSON 中均无效。解码仅读取版本 8 并拒绝更早的版本。解码过程中会校验 Schema 标识、编解码器版本、效果键、内置选区载荷以及 JSON 值。解码失败不会修改编辑器状态。
+
+## 编辑器 API
+
+#### `editor.read.history(): History`
+
+读取当前的撤销和重做栈。
+
+#### `editor.read.history.hasUndo(): boolean`
+
+返回撤销分支是否包含留存的映射批次。
+
+#### `editor.read.history.hasRedo(): boolean`
+
+返回重做分支是否包含留存的映射批次。当首次写入暂存了重做项时返回 `false`，而 `redos` 仍会列出该条目。
+
+#### `editor.read.history.pending(): "undo" | "redo" | null`
+
+返回当前正在等待外部所有者的实时会话重放方向。挂起状态仅属于当前编辑器的运行时，不会出现在 History JSON、快照和协作数据中。
+
+#### `editor.api.history.undo(): HistoryResult`
+
+重放当前的撤销批次。
+
+#### `editor.api.history.redo(): HistoryResult`
+
+重放当前的重做批次。
+
+两个方法在重放完成后均返回 `{ status: "applied" }`，当没有留存批次时返回 `{ status: "empty" }`。在另一个实时会话重放处于挂起状态时请求重放会返回 `{ status: "busy" }`，且不会占用另一个批次。当首次写入暂存了其清除的重做项时，重做同样返回 `{ status: "busy" }`。
+
+当实时会话批次的外部所有者正在处理时，会返回 `{ status: "pending", settled }`（除非所有者同步返回结果）。`settled` 会解析为 `HistorySettlement` 且绝不会 reject：
+
+- `{ status: "applied" }`：所有者已应用该转换。
+- `{ status: "blocked", reason }`：外部状态发生变化或所有者拒绝了该转换。
+- `{ status: "failed" }`：所有者或结算过程抛出异常。编辑器会将该错误报告给 `lifecycleErrorSink`；若未配置 sink，则使用 `reportError`，在不存在 `reportError` 的环境中则回退到 `console.error`。
+
+被阻止或失败的实时会话重放会将同一个批次保留在分支顶部，但解析为 `blocked` 的首次写入即使在对应步骤的撤销仍在等待时也会撤回其步骤。如果在解析或应用文档批次期间抛出异常（例如 Schema 拒绝恢复后的文档），编辑器会以相同方式报告错误，丢弃该批次并返回 `{ status: "failed" }`，从而使下一次调用重放其下方的批次。顶部下方无法再映射到文档的批次也会被丢弃并以相同方式报告。紧邻被丢弃批次下方的批次会通过文档比对进行映射，因此当比对无法定位时（例如在被另一项变更删除的相同字母旁键入字母），它也可能被丢弃。在重放提交阶段抛出的错误（例如同步会话守卫错误）同样会报告并返回 `{ status: "failed" }`，但该批次会保留在顶部。调用本身的错误（例如在 `editor.update(...)` 内部调用重放）仍会直接抛出。
+
+请在 `editor.read(...)` 和 `editor.update(...)` 之外调用这些服务。一个历史记录批次可以覆盖多个文档根（root）；重放始终应用完整批次。实时会话批次仅包含效果，仅限于当前会话，不包含在序列化的 History 中，且绝不会与其他批次合并。
+
+#### `editor.api.history.record(effect, value, options?): HistoryRecordResult`
+
+在独立的更新中记录一个实时会话步骤并返回 `{ status: "recorded" }`。只读视图会返回 `{ status: "blocked", reason: "read-only" }`，拒绝更新的守卫则会返回其拒绝原因。`options.firstWrite` 接收仍在运行中的写入 Promise，如[记录仍在运行中的写入](#record-a-write-that-is-still-running)所示。在 `editor.read(...)` 或 `editor.update(...)` 内部调用、传入没有 `replay` 所有者或未由已安装插件注册的效果，以及传入没有 `then` 方法的首次写入时，`record` 会抛出异常。History 会在其他所有检查之前监听首次写入，因此即使 `record` 返回 `blocked` 或抛出异常，其拒绝错误仍会被报告。
+
+#### `tx.history.restore(history): void`
+
+当外层更新提交时替换撤销和重做两个分支。提交和快照订阅者会通过该次更新观察到恢复后的修订状态。
+
+#### `tx.history.isolate(): void`
+
+将当前事务放入独立的隔离撤销批次中。无论是自动分组还是显式的 `merge()`，都不会将后续事务并入其中。
+
+#### `tx.history.skip(): void`
+
+不将当前事务保存到历史记录中。
+
+#### `tx.history.merge(): void`
+
+将当前事务并入上一个兼容的撤销批次。
+
+#### `tx.history.newBatch(): void`
+
+为当前事务开启一个新的撤销批次。在 `newBatchDelay` 窗口内兼容的后续编辑仍可并入其中。
+
+#### `editor.update({ history: "isolate" }, fn): R | undefined`
+
+在独立的隔离撤销批次中运行一次更新，阻止自动合并与显式合并。
+
+#### `editor.update({ history: "skip" }, fn): R | undefined`
+
+运行一次更新且不将其保存到历史记录。
+
+#### `editor.update({ history: "merge" }, fn): R | undefined`
+
+运行一次更新并将其并入上一个兼容的撤销批次。
+
+#### `editor.update({ history: "new-batch" }, fn): R | undefined`
+
+运行一次更新，使其与之前的撤销批次断开，同时为兼容的后续编辑保持自动合并窗口开启。
+
+对于单次直接写入，请改为配置更新门面（update facade）：
+
+```typescript
+editor.update({ history: "skip" }).text.insert("draft");
+```
+
+#### `editor.update.history.restore(history): void`
+
+作为一次直接更新恢复已解码的历史记录。
+
+## 审阅变更
+
+当文档需要审阅提议时安装 `AuthoredPlugin`。它共享 Plate 现有的 History：
+
+```tsx
+import { AuthoredPlugin } from "platejs/authored";
+
+const editor = createEditor({
+  plugins: [AuthoredPlugin],
+  userId: session.user.id,
+});
+```
+
+撤销和重做会还原本地交互批次，包括随该批次记录的审阅标记和映射选区。作为本地文档操作做出的接受或拒绝决定可以被撤销。撤销不能替代通过 Authored 做出审阅决定。
+
+使用 `editor.plugin(AuthoredPlugin).update.decide(...)` 执行审阅决定。
+
+仅当应用需要在重新加载后保留本地撤销栈时，才使用 `History.toJSON` 持久化 History。`editor.read.value()` 会将待处理的提议单独持久化，表现为节点上的审阅标记以及 `records` 中的审阅记录。
+
+请参阅[审阅变更](/docs/authored-changes)。
+
+## 评论与文档修订
+
+文档撤销会映射评论附着位置，而不会回退对话数据。回复、消息编辑、解决、重新打开以及显式删除均在文档撤销范围之外。撤销一条建议决定会保留其讨论内容，并通过相同的 Authored 变更 ID 进行定位。
+
+将 `editor.read.value()` 与 `editor.plugin(CommentsPlugin).api.anchors()` 保存在同一个应用修订版下，并在数据库表中保留评论串（thread）行数据。加载文档时会使用 `initialComments: { anchors, threads }` 和空的本地撤销栈创建全新编辑器。
+
+进行旧版本预览时，将当前评论串行数据与所选修订版保存的锚点一起加载。在该修订版中没有锚点的评论串将不可用；当前已删除的评论串保持缺失状态。版本恢复会在文档头检查（document-head check）下创建一个新的应用修订版，然后打开一个全新编辑器，它既不是本地撤销也不是就地文档替换。目标关联方式请参阅[评论](/docs/comment#document-history-and-versions)。
+
+当协作文档稍后通过同步完成水合时，结构有效的已保存或远程 `CommentAnchor` 值会保持未解析状态，直到匹配的永久块 ID 到达并验证引用上下文后才重新附着。同步房间不支持持久化的本地撤销。
+
+## 受控预览
+
+在用户确认提交之前，请使用本地状态、装饰器（decorations）或侧边 UI 渲染临时预览。不要为了预览而直接修改文档内容，然后再试图在事后将该预览纳入历史记录。
+
+使用不带持久化编解码器且设置了 `history: 'skip'` 的本地 `defineStateField` 来保存预览状态。取消时清除该字段；接受时在同一次常规更新中清除预览并应用真正的文档编辑。
+
+```tsx
+const previewReplacement = defineStateField<string | null>({
+  key: "local.preview.replacement",
+  history: "skip",
+  initial: () => null,
+});
+
+editor.update((tx) => {
+  tx.setField(previewReplacement, null);
+  tx.text.delete({ at: selectedRange });
+  tx.text.insert(acceptedText);
+});
+```
+
+随后执行撤销操作即可恢复文档内容，而不会重新唤起预览 UI。

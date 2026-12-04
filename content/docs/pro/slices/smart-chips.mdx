@@ -1,46 +1,52 @@
 ---
 title: Smart Chips
-description: Resolve live GitHub, Linear, and HubSpot chips per viewer with guarded OAuth connectors, D1 caching, and signed webhook invalidation.
+description: Resolve live GitHub, Linear, HubSpot, and Salesforce chips per viewer with inline or card embeds, AI hover summaries, and guarded write-back.
 ---
 
 <ComponentPreview
   name="smart-chip-demo"
   height="560px"
-  caption="Switch viewer roles between Engineering, Sales, and Guest to see live GitHub, Linear, and HubSpot chips filter fields and collapse inaccessible links."
+  caption="Switch viewer roles between Engineering, Sales, and Guest to inspect live GitHub, Linear, HubSpot, and Salesforce chips and embeds, request on-demand AI hover summaries, and test guarded CRM write-back."
 />
 
 <ProSliceInfo name="smart-chips" />
 
 ## What it solves
 
-- Parses canonical GitHub, Linear, and HubSpot entity URLs and fetches live status, assignee, CI, priority, and deal metadata using each viewer's own credentials.
-- Enforces per-viewer field projection and collapses inaccessible resources so viewers never receive fields they lack permission to read.
-- Caches resolved chips per viewer and tenant in memory or Cloudflare D1 and invalidates entries immediately from HMAC-verified provider webhooks.
-- Runs inside your own Cloudflare Worker or edge runtime so OAuth tokens and external API calls never leave your infrastructure.
+- Parses canonical GitHub, Linear, HubSpot, and strict `*.my.salesforce.com` Salesforce My Domain URLs and fetches live status, assignee, CI, priority, and CRM deal metadata using each viewer's own credentials.
+- Renders entities as inline pills or `card` and `embed` block cards while storing only canonical URLs and appearance metadata in document JSON.
+- Enforces per-viewer field projection, collapses inaccessible links, and generates post-projection on-demand AI hover summaries strictly from fields the viewer can read.
+- Executes idempotent `If-Match` guarded write-back actions with `Idempotency-Key` replay protection alongside per-viewer D1 caching and signed webhook invalidation.
+- Runs inside your own Cloudflare Worker or edge runtime so OAuth tokens, upstream API calls, and CRM mutations never leave your infrastructure.
 
 ## Quickstart
 
 ```ts
 import {
   createSmartChipWorkerHandler,
+  D1SmartChipActionIdempotencyStore,
   D1SmartChipCache,
 } from '@/lib/smart-chips/smart-chip-worker';
 
 export function buildSmartChipHandler(db: D1Database) {
   return createSmartChipWorkerHandler({
+    allowedSalesforceHosts: ['acme.my.salesforce.com'],
     authorize: (request) => verifyViewerPrincipal(request),
     cache: new D1SmartChipCache(db),
     getViewerCredential: (principal, provider) =>
       loadViewerOAuthToken(principal, provider),
+    idempotencyStore: new D1SmartChipActionIdempotencyStore(db),
     resolveWebhookSecret: ({ provider, tenantId }) =>
       loadTenantWebhookSecret(tenantId, provider),
+    summarizeChip: ({ projectedData }) =>
+      summarizeProjectedChip(projectedData),
   });
 }
 ```
 
 ## Private reference included
 
-Installing with `npx shadcn@latest add @plate-pro/smart-chips` or updating with `npx @platejs/cli sync @plate-pro/smart-chips` also copies `README.md` into your repository. That private reference documents the D1 cache tables, connector options, webhook routes, and agent integration notes.
+Installing with `npx shadcn@latest add @plate-pro/smart-chips` or updating with `npx @platejs/cli sync @plate-pro/smart-chips` also copies `README.md` into your repository. That private reference documents the D1 cache and idempotency tables, Salesforce My Domain host pinning, connector options, AI summary and write-back contracts, webhook routes, and agent integration notes.
 
 ## Related
 
