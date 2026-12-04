@@ -16,12 +16,21 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'dom',
       'history',
       'pagination',
-      'react',
       'react-virtualized',
       'testing',
       'workspace',
     ],
   }),
+  ...['1/3', '2/3', '3/3'].map((vitestShard, index) =>
+    Object.freeze({
+      cores: 4,
+      extraOwns: [],
+      name: `plitejs-test-react-${index + 1}`,
+      ownsPackageManifests: false,
+      partitions: ['react'],
+      vitestShard,
+    })
+  ),
   Object.freeze({
     cores: 4,
     extraOwns: [],

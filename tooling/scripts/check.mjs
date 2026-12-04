@@ -141,6 +141,9 @@ const SHARED_PLITEJS_PREFIXES = [
   'tooling/scripts/run-entrypoint-task.mjs',
 ];
 const plitejsShardCommand = (shard, fallbackCores = shard.cores) => {
+  if (shard.vitestShard) {
+    return `VITEST_SHARD=${shard.vitestShard} node tooling/scripts/run-entrypoint-task.mjs test plitejs ${shard.partitions.join(',')}`;
+  }
   const tasks = shard.partitions
     .filter(
       (partition) => getPackageRuntimeTestFiles('plitejs', partition).length > 0
@@ -599,7 +602,10 @@ const reachesTests = (files) => {
         [
           ...(toolingReach(file)?.tests ?? []),
           ...(CHECK_SCRIPT.test(file)
-            ? ['tooling/scripts/ci-workflow.test.mjs']
+            ? [
+                'tooling/scripts/ci-contracts.test.mjs',
+                'tooling/scripts/ci-workflow.test.mjs',
+              ]
             : []),
           ...(PLITE_BROWSER_SPEC.test(file)
             ? ['tooling/scripts/plite-browser-shards.test.mjs']
@@ -1951,6 +1957,7 @@ export const steps = [
   },
   {
     name: 'value-records',
+    land: true,
     run: 'node tooling/scripts/check-value-records.mjs',
     fix: 'Preserve document records via deriveValue, withValueRecords, showValueRecords, or explicit records forwarding',
     invariant:
@@ -2271,6 +2278,7 @@ export const steps = [
     fix: 'Drop rejected preset values from apps/www/src/lib/plate-create.ts (or retry on transient network error)',
     invariant:
       'Every /create preset option offered by www is accepted by the shadcn theme service.',
+    optIn: '--audit',
     affected: touches(
       'apps/www/package.json',
       'apps/www/scripts/check-create-options.mts',

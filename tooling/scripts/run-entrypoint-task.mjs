@@ -215,9 +215,26 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       : Math.min(maxWorkers, Math.floor(fileCount / 2));
   };
 
+  const parseShardSpec = (raw) => {
+    if (!raw?.trim()) return null;
+    const match = /^(\d+)\/(\d+)$/u.exec(raw.trim());
+    if (!match) {
+      throw new Error(
+        `Invalid VITEST_SHARD: ${raw} (expected <index>/<total>)`
+      );
+    }
+    const index = Number(match[1]);
+    const total = Number(match[2]);
+    if (index < 1 || total < 1 || index > total) {
+      throw new Error(`Invalid VITEST_SHARD: ${raw}`);
+    }
+    return { index, total };
+  };
+  const vitestShard = parseShardSpec(process.env.VITEST_SHARD);
+
   const vitestParallelArgs = (suite) => {
     if (
-      !process.env.TURBO_HASH ||
+      (!process.env.TURBO_HASH && !vitestShard) ||
       suite.browser ||
       suite.config !== 'vitest.config.mjs'
     ) {
@@ -338,7 +355,14 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   if (bunFiles.length > 0) queueBunTests(bunFiles);
 
   for (const suite of vitestSuites[packageName] ?? []) {
-    const vitestFiles = files.filter((filename) => suiteOf(filename) === suite);
+    const matchedFiles = files
+      .filter((filename) => suiteOf(filename) === suite)
+      .sort((left, right) => left.localeCompare(right));
+    const vitestFiles = vitestShard
+      ? matchedFiles.filter(
+          (_, index) => index % vitestShard.total === vitestShard.index - 1
+        )
+      : matchedFiles;
 
     if (vitestFiles.length === 0) continue;
 
@@ -394,7 +418,7 @@ const runTestTask = async () => {
   const testFiles = [...partitionOf.keys()];
   const run = (traceEnv) => runTests(testFiles, partitionOf, traceEnv);
   const turboTaskId =
-    partitionNames.length === 1
+    partitionNames.length === 1 && !process.env.VITEST_SHARD?.trim()
       ? `${packageName}#test:partition:${partitionNames[0]}`
       : null;
 

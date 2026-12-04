@@ -287,7 +287,6 @@ const HEAVY_STEP_PRIORITY = new Map([
   ['www', 80],
   ['entrypoint-graph', 75],
   ['typecheck', 70],
-  ['create-options', 60],
   ['public-types', 55],
   ['hook-generics', 50],
   ['value-records', 50],
