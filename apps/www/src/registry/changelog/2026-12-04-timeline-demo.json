@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-timeline-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-timeline-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add interactive timeline and node anchor demo",
+  "targets": [
+    {
+      "name": "timeline-demo",
+      "files": [
+        "apps/www/src/registry/examples/timeline-demo.tsx",
+        "apps/www/src/registry/examples/values/timeline-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-timeline-interactive-node-anchor-demo-3dcadca0",
+      "kind": "new",
+      "summary": "Add interactive timeline and node anchor demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["timeline-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-timeline-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

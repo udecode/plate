@@ -533,6 +533,7 @@
       "2026-12-04-synced-transclusion-unlinked-mentions",
       "2026-12-02-polish-synced-block-demo"
     ],
+    "timeline-demo": ["2026-12-04-timeline-demo"],
     "ai-menu": [
       "2026-12-04-ui-async-resilience",
       "2026-12-03-streaming-scroll-and-caret",

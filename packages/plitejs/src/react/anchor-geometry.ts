@@ -1054,6 +1054,7 @@ export function createAnchorGeometryOwner(
   let observedTarget: HTMLElement | null = null;
   let observedContainer: HTMLElement | null = null;
   let observedEditable: HTMLElement | null = null;
+  let observedRuntime: ReturnType<typeof findDOMRootRuntime> | null = null;
   let observedDoc: Document | null = null;
   const observedShadowRoots = new Set<ShadowRoot>();
 
@@ -1145,10 +1146,12 @@ export function createAnchorGeometryOwner(
     if (activeLeases === 0 || cancelScheduled) return;
 
     const { editable, view } = resolveCurrentBinding();
+    const runtime = editable?.isConnected ? findDOMRootRuntime(editable) : null;
 
     if (
       view &&
       editable?.isConnected &&
+      runtime?.connected &&
       EDITOR_TO_ELEMENT.get(view) === editable
     ) {
       cancelScheduled = scheduleEditorDOMPhase(
@@ -1242,6 +1245,7 @@ export function createAnchorGeometryOwner(
     observedTarget = null;
     observedContainer = null;
     observedEditable = null;
+    observedRuntime = null;
   };
 
   const syncObservers = () => {
@@ -1296,11 +1300,17 @@ export function createAnchorGeometryOwner(
       };
     }
 
+    const nextRuntime = editable ? findDOMRootRuntime(editable) : null;
+
     if (
       element !== observedTarget ||
       container !== observedContainer ||
-      editable !== observedEditable
+      editable !== observedEditable ||
+      nextRuntime !== observedRuntime
     ) {
+      if (editable !== observedEditable || nextRuntime !== observedRuntime) {
+        cancelPendingSchedule();
+      }
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
 
@@ -1364,21 +1374,19 @@ export function createAnchorGeometryOwner(
 
       stopLayout?.();
       stopLayout = null;
-      if (editable) {
-        const runtime = findDOMRootRuntime(editable);
-
-        if (runtime?.connected) {
-          stopLayout = runtime.subscribeLayout(scheduleMeasure);
-        }
+      if (nextRuntime?.connected) {
+        stopLayout = nextRuntime.subscribeLayout(scheduleMeasure);
       }
 
       observedTarget = element;
       observedContainer = container;
       observedEditable = editable;
+      observedRuntime = nextRuntime;
     }
 
     if (!stopDomScope) {
       stopDomScope = subscribeEditorDOMScope(editor, () => {
+        cancelPendingSchedule();
         syncObservers();
         scheduleMeasure();
       });
@@ -1447,6 +1455,9 @@ export function createAnchorGeometryOwner(
         if (released) return;
         released = true;
         activeLeases -= 1;
+        if (activeLeases === 0) {
+          cancelPendingSchedule();
+        }
         queueMicrotask(() => {
           if (activeLeases > 0) return;
           teardownAllObservers();

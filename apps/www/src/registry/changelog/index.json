@@ -312,6 +312,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-timeline-demo",
+      "href": "/registry/changelog/2026-12-04-timeline-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add interactive timeline and node anchor demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["timeline-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-ui-async-resilience",
       "href": "/registry/changelog/2026-12-04-ui-async-resilience.json",
       "status": "draft",

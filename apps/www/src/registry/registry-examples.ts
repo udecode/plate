@@ -1497,6 +1497,22 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Scrub a 60-fps timeline that glides a spotlight across live heading, toolbar, and block anchors while you edit and scroll.',
+      files: [
+        {
+          path: 'examples/timeline-demo.tsx',
+          type: 'registry:example',
+        },
+        {
+          path: 'examples/values/timeline-value.tsx',
+          type: 'registry:example',
+        },
+      ],
+      name: 'timeline-demo',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.',
       files: [
         {

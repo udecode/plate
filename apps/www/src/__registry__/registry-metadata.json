@@ -1,5 +1,5 @@
 {
-  "generation": "7e084bd38bee20db2d0b49cdd10612f65a015ce0b2c86d1e9ea496a882398e37",
+  "generation": "b894b3ecdbba24afc7c397eb4ed2d3d33188ead7b21a28ddfccc852eefd1cddb",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -11450,6 +11450,35 @@
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/find",
+            "button"
+          ]
+        },
+        {
+          "description": "Scrub a 60-fps timeline that glides a spotlight across live heading, toolbar, and block anchors while you edit and scroll.",
+          "files": [
+            {
+              "path": "examples/timeline-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/timeline-value.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "timeline-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
             "button"
           ]
         },
@@ -25395,6 +25424,35 @@
           ]
         },
         {
+          "description": "Scrub a 60-fps timeline that glides a spotlight across live heading, toolbar, and block anchors while you edit and scroll.",
+          "files": [
+            {
+              "path": "examples/timeline-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/timeline-value.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "timeline-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "button"
+          ]
+        },
+        {
           "description": "Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.",
           "files": [
             {
@@ -39330,6 +39388,35 @@
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/find",
+            "button"
+          ]
+        },
+        {
+          "description": "Scrub a 60-fps timeline that glides a spotlight across live heading, toolbar, and block anchors while you edit and scroll.",
+          "files": [
+            {
+              "path": "examples/timeline-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/timeline-value.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "timeline-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
             "button"
           ]
         },
