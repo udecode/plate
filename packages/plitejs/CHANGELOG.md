@@ -1,5 +1,13 @@
 # plite
 
+## 54.0.0-beta.27
+
+### Patch Changes
+
+- [`915bf92`](https://github.com/udecode/plate/commit/915bf92c806f50f008796d3fde8e82ebc4abb048) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `plitejs/workspace/query` providing a disposable, runtime-neutral SQLite `WorkspaceQueryStore` with external-content FTS5 BM25 search, JSON1 generated columns, keyset pagination, typed record queries and aggregations, and zero-`COOP`/`COEP` Web Worker RPC (`createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `compileFts5Query`, `extractDocumentBodyText`, `WorkspaceQueryError`).
+  - Add `Workspace.subscribeDeltas()` and `Workspace.deltaSeq()` on `plitejs/workspace` for atomic O(delta) document and record ingestion without breaking `workspace.subscribe()` early cutoff.
+
 ## 54.0.0-beta.26
 
 ### Patch Changes

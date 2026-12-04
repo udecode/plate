@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.27
+
+### Patch Changes
+
+- [`915bf92`](https://github.com/udecode/plate/commit/915bf92c806f50f008796d3fde8e82ebc4abb048) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `platejs/workspace/query` re-exporting the disposable SQLite `WorkspaceQueryStore`, SQL filter compilers, FTS5 query compiler, and Web Worker RPC helpers (`createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `compileFts5Query`, `extractDocumentBodyText`, `WorkspaceQueryError`).
+  - Re-export `WorkspaceDelta`, `WorkspaceDocDelta`, `WorkspaceRecordDelta`, and `WorkspaceRemoveReason` from `platejs/workspace`.
+
 ## 54.0.0-beta.26
 
 ## 54.0.0-beta.25
