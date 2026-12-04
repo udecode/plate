@@ -1,5 +1,12 @@
 # @platejs/core
 
+## 53.5.8
+
+### Patch Changes
+
+- [#5389](https://github.com/udecode/plate/pull/5389) by [@seb-mynotary](https://github.com/seb-mynotary) –
+  - Fix `PlateStatic` and `serializeHtml` hiding the empty line when the last text of a block ends with a line break, such as Shift+Enter at the end of a paragraph. The static output now shows it as the editor does. The extra line break browsers need is written in a `data-plate-prevent-deserialization` span, so HTML deserialization ignores it.
+
 ## 53.5.7
 
 ### Patch Changes

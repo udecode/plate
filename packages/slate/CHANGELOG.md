@@ -1,5 +1,12 @@
 # @udecode/slate
 
+## 53.5.8
+
+### Patch Changes
+
+- [#5390](https://github.com/udecode/plate/pull/5390) by [@felixfeng33](https://github.com/felixfeng33) –
+  - Fix `editor.api.isAt` to check all specified flags together (such as `{ block: true, start: true, end: true }`) instead of returning early on the first matching flag.
+
 ## 53.5.7
 
 ### Patch Changes
