@@ -289,7 +289,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 44 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 45 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

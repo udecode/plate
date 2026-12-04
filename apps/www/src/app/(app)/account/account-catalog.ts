@@ -105,6 +105,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace Shape ACL, agent branch write-set & Local E2EE key-epoch isolation',
       },
+      {
+        id: 'markdown-vault-cloudsafe-and-authority-lock',
+        title:
+          'Markdown vault CloudSafe frontmatter, FolderAuthorityLock & embed ACL',
+      },
     ],
     id: 'read-isolation',
   },

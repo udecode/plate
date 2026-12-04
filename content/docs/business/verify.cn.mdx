@@ -15,6 +15,7 @@ description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑
 - **`mcp-apps` 套件（可选）：** 探测组织级 CSP 白名单、不透明 iframe 沙箱、模板固定、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开以及防篡改 WORM RPC 审计回执。
 - **`artifact-share` 套件（可选）：** 探测服务端设计令牌与目标锁、仅建议式夹带防御、双世界字节一致的分享与二创投影（保留可见区块设计令牌的同时剥离脱敏设计记录与作者图钉）、域隔离 WORM 分叉回执校验及预览图钉转义。
 - **`workspace-sync` 套件（可选，启用工作区同步安全策略时也会随 `sync-security` 自动运行）：** 探测零泄露多文档 Workspace Shape ACL 与反向链接剥离、原子多文档智能体分支写集合交集、本地 E2EE `KeyEpochRecord` 链/吊销/防回滚与过期纪元拦截，以及静态零明文加密信封检查。
+- **`markdown-vault` 套件（可选，启用 Markdown 知识库安全策略时也会随 `sync-security` 自动运行）：** 探测默认拒绝的 `CloudSafe` YAML/TOML Frontmatter 出站门禁（私密路径零存在性泄露）、畸形/歧义 Frontmatter 拒绝、`FolderAuthorityLock` 租约围栏与外部同步双覆盖拒绝，以及被拒与不存在目标字节级一致的 `[[wikilink]]`/`![[embed]]` ACL 脱敏。
 - **`browser-ime` 套件（可选）：** 针对临时测试页面或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。
 - **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
 - **诚实的适用范围：** `browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
@@ -56,7 +57,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
 | 参数 | 用途 |
 | --- | --- |
 | `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
-| `--suite <list>` | 逗号分隔的套件列表，可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
+| `--suite <list>` | 逗号分隔的套件列表，可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync`、`markdown-vault` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
 | `--config <path>` | 加载导出了 `securityProfile`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.ts` 配置文件。 |
 | `--url <url>`、`--selector <css>` | 在 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
 | `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |
