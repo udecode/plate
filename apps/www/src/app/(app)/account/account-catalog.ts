@@ -173,6 +173,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace branch review inbox, refactor locks & zero-oracle cross-doc comments',
       },
+      {
+        id: 'workspace-query-fts-acl-and-cursor-isolation',
+        title:
+          'Workspace query FTS5/JSON1 ACL, signed cursor isolation & zero-oracle aggregates',
+      },
     ],
     id: 'agents',
   },
