@@ -387,6 +387,15 @@ const MIT_BLOCKS: Block[] = [
   {
     category: 'workspace',
     description:
+      'Chat composer with @ context chips, Tab inline ghost completion, reply quoting, and Queue & Steer.',
+    docHref: '/docs/prompt-editor',
+    slug: 'prompt-editor-demo',
+    tier: 'MIT',
+    title: 'Prompt editor',
+  },
+  {
+    category: 'workspace',
+    description:
       'Edit a Markdown vault beside its raw files, with private notes kept off the cloud, agent diffs and .conflict files.',
     docHref: '/docs/workspace',
     slug: 'vault-bridge-workbench-demo',
