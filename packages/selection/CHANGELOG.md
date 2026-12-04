@@ -1,5 +1,12 @@
 # @platejs/selection
 
+## 53.5.8
+
+### Patch Changes
+
+- [#5390](https://github.com/udecode/plate/pull/5390) by [@felixfeng33](https://github.com/felixfeng33) –
+  - Fix `Mod+A` select-all and `Escape` block selection being cleared immediately when focus moves from the editor to the block selection input.
+
 ## 53.1.6
 
 ### Patch Changes

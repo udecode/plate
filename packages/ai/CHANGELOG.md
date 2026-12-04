@@ -1,5 +1,11 @@
 # @platejs/ai
 
+## 53.5.8
+
+### Patch Changes
+
+- Updated `@platejs/selection`.
+
 ## 53.5.3
 
 ### Patch Changes
