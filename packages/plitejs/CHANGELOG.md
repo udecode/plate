@@ -1,5 +1,27 @@
 # plite
 
+## 54.0.0-beta.28
+
+### Patch Changes
+
+- [`29cfaa9`](https://github.com/udecode/plate/commit/29cfaa9e2217f1ba7537271f16310807562d270d) by [@zbeyens](https://github.com/zbeyens) – Add `directoryHandleFileSystemAdapter` to `plitejs/workspace` for opening browser File System Access and OPFS directories with `openWorkspaceFilesystemBridge`
+
+- [`d29e880`](https://github.com/udecode/plate/commit/d29e8806518eb1f5d5e8b7c396c8290792f22029) by [@zbeyens](https://github.com/zbeyens) – Add anchored ephemeral `SpeculativeLane` APIs (`openSpeculativeLane`, `getSpeculativeLane`, `getSpeculativeLanes`, `subscribeSpeculativeLanes`, `createSpeculativeDecorationSource`, `speculativePromotion`, `useSpeculativeLanes`, `useSpeculativeLane`) for zero-pollution streaming previews with frame coalescing, IME paint deferral, view confinement, and atomic promotion
+
+- [`670076f`](https://github.com/udecode/plate/commit/670076fee4e1861f7c591ddc0ee97e6cc5f87042) by [@zbeyens](https://github.com/zbeyens) – Add optional `granularity: 'block'` mode to `editor.api.authored.proposeComparison` to emit one independently decidable change ID per changed top-level block in a single atomic commit while preserving admission-protected blocks.
+
+- [`54d46b1`](https://github.com/udecode/plate/commit/54d46b19ecf1764578bdc559b2e0800c8a30f754) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix folder authority lock `renew()` and `release()` race so an in-flight atomic-CAS renewal never resurrects a released lock
+  - Fix remote presence cursor tracking to project stale peers through evicted ring entries so idle cursors never jump backwards after 64 confirmed edits
+  - Fix `SyncServer` room turn serialization so `onAdmit` and `onBeforeCompact` hooks calling `server.*` methods never deadlock
+  - Fix sync outbox `waitDurable()` to flush pending writes after a transient storage failure recovers
+  - Fix record CRDT materialization so pure set `remove` after `drop` or `unset` never resurrects deleted records or fields, and preserve combined `set` and `add` deltas in one patch op
+  - Fix v4 OT transformation crash when transforming a scalar `set` against a set-valued `add` or `remove`
+  - Fix gap-decomposed lens `blocks.toggle()` to evaluate toggle direction across the full selection and return `true` when any visible segment mutates
+
+- [`f32b774`](https://github.com/udecode/plate/commit/f32b774ecfce1d8b9bb90c59cc03b1e3a52c5387) by [@zbeyens](https://github.com/zbeyens) – Persist canonical `PersistedDocument` envelopes in `openWorkspace({ storage })`, widen `WorkspaceCreateEditorContext.initialValue` to `EditorDocumentValue | PersistedDocument`, add `'corrupt-storage'` and `'schema-mismatch'` to `WorkspaceErrorCode`, and enforce fail-closed validation across cold `workspace.importCold()`, `workspace.readDocument()`, `WorkspaceQueryStore`, and `LocalOplog`.
+
 ## 54.0.0-beta.27
 
 ### Patch Changes

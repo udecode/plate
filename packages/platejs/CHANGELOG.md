@@ -1,5 +1,19 @@
 # platejs
 
+## 54.0.0-beta.28
+
+### Patch Changes
+
+- [`65137eb`](https://github.com/udecode/plate/commit/65137eb6cc9c4070a915cb0457b44bce5fb46270) by [@zbeyens](https://github.com/zbeyens) – Fix `CopilotCompleteOptions['fetch']` to accept standard `(input, init) => Promise<Response>` functions without requiring Bun's `fetch.preconnect`
+
+- [`29cfaa9`](https://github.com/udecode/plate/commit/29cfaa9e2217f1ba7537271f16310807562d270d) by [@zbeyens](https://github.com/zbeyens) – Re-export `directoryHandleFileSystemAdapter` and its structural directory handle types from `platejs/workspace`
+
+- [`d29e880`](https://github.com/udecode/plate/commit/d29e8806518eb1f5d5e8b7c396c8290792f22029) by [@zbeyens](https://github.com/zbeyens) – Re-export `SpeculativeLane` core APIs and React hooks (`useSpeculativeLanes`, `useSpeculativeLane`) and back `CopilotPlugin` inline ghost completions with `SpeculativeLane` for zero-history-pollution streaming
+
+- [`670076f`](https://github.com/udecode/plate/commit/670076fee4e1861f7c591ddc0ee97e6cc5f87042) by [@zbeyens](https://github.com/zbeyens) – Add optional `granularity: 'block'` mode to `AuthoredPlugin.api.proposeComparison` to emit one independently decidable change ID per changed top-level block in a single atomic commit while preserving locked blocks.
+
+- [`f32b774`](https://github.com/udecode/plate/commit/f32b774ecfce1d8b9bb90c59cc03b1e3a52c5387) by [@zbeyens](https://github.com/zbeyens) – Re-export widened `WorkspaceCreateEditorContext.initialValue` (`EditorDocumentValue | PersistedDocument`) and fail-closed `WorkspaceErrorCode` (`'corrupt-storage'`, `'schema-mismatch'`) from `platejs/workspace` so `openWorkspace({ storage })` composes directly with `migrateDocument(..., { source: 'current' })`.
+
 ## 54.0.0-beta.27
 
 ### Patch Changes
