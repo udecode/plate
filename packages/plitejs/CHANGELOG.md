@@ -1,5 +1,13 @@
 # plite
 
+## 54.0.0-beta.22
+
+### Patch Changes
+
+- [`540b348`](https://github.com/udecode/plate/commit/540b348e5c78456a7023b6ba46f11201e0ba911c) by [@zbeyens](https://github.com/zbeyens) – Add inline and block widget decorations, inline and block replace decorations, and atomic range decorations to `Decoration<TWidget>` and `<EditorRoot decorations>`, with DOM offset mapping, atomic keyboard/selection/edit handling, clipboard stripping and model-backed copy, and `DOMCoverage` block folding.
+
+- [`e2ffda0`](https://github.com/udecode/plate/commit/e2ffda0c71dc81a5e8eca6cabbb9a213e14418f9) by [@zbeyens](https://github.com/zbeyens) – Add actionable remediation hints to `EditorSchemaValidationError` when an unknown element uses a renamed v53 type (such as `'p'` instead of `'paragraph'`) or when `'paragraph'` is not registered in the editor schema.
+
 ## 54.0.0-beta.21
 
 ### Patch Changes

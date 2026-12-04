@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.22
+
+### Patch Changes
+
+- [`540b348`](https://github.com/udecode/plate/commit/540b348e5c78456a7023b6ba46f11201e0ba911c) by [@zbeyens](https://github.com/zbeyens) – Support inline and block widget, replace, and atomic decorations in plugin `decorate` and `EditorStatic` (skipping non-mark and `static: false` decorations in DOCX export), and render `CopilotPlugin` ghost text through native inline widget decorations.
+
 ## 54.0.0-beta.21
 
 ### Patch Changes
