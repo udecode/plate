@@ -1263,6 +1263,24 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.',
+    files: [
+      {
+        path: 'components/editor/local-sync-status.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
+      examples: ['local-sync-demo'],
+      label: 'New',
+    },
+    name: 'local-sync-status',
+    title: 'Local Sync Status Bar',
+    type: 'registry:component',
+  },
+  {
     description: 'Provider-neutral context menu behavior for Plate UI.',
     files: [
       {

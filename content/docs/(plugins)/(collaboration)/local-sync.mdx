@@ -11,6 +11,8 @@ docs:
     title: Collaboration
 ---
 
+<ComponentPreview name="local-sync-demo" caption="Edit offline on either device, click Sync via E2EE relay to send signed ciphertext envelopes with zero plaintext on the relay, resolve the cold-merge conflict, and rotate the key epoch." />
+
 Use `platejs/sync/local` to persist Plate documents locally across reloads and offline sessions, merge diverged offline copies deterministically, and optionally encrypt every oplog chunk end-to-end before it touches a zero-knowledge relay.
 
 Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Workspace](/docs/workspace) to manage a multi-document graph and Shape partial sync.
@@ -29,6 +31,12 @@ Install `platejs` and attach `LocalSyncPlugin.create(...)` with any `StorageAdap
 
 ```bash
 npm install platejs
+```
+
+Add the copied `LocalSyncStatusBar` component for hydration, saved/offline state, E2EE key epochs, flush/compact controls, and cold-merge conflict resolution:
+
+```bash
+npx shadcn@latest add @plate/local-sync-status
 ```
 
 ```ts title="offline-editor.ts"
@@ -91,7 +99,7 @@ const result = await editorB.api.localSync.importBatch([delta], {
 
 if (result.status === "conflict") {
   const resolutions = Object.fromEntries(
-    result.conflicts.map((conflict) => [conflict.id, "local" as const])
+    result.conflicts.map((conflict) => [conflict.id, "parent" as const])
   );
   await editorB.api.localSync.resolveConflicts(resolutions);
 }
@@ -127,8 +135,7 @@ const genesis = await createGenesisKeyEpoch({
   docId: "secret-doc",
   members: [
     {
-      deviceId: device.deviceId,
-      publicIdentity: device.publicIdentity,
+      ...device.publicIdentity,
       role: "admin",
     },
   ],
@@ -136,7 +143,11 @@ const genesis = await createGenesisKeyEpoch({
 });
 
 const relay = createBlindRelay();
-const transport = loopbackBlindRelayTransport(relay, "space-1", "secret-doc");
+await relay.publishEpoch(genesis.epochRecord);
+const transport = loopbackBlindRelayTransport(relay, {
+  docId: "secret-doc",
+  spaceId: "space-1",
+});
 
 const editor = createEditor({
   plugins: [
@@ -144,10 +155,10 @@ const editor = createEditor({
       docId: "secret-doc",
       e2ee: {
         identity: device,
-        initialEpochs: [genesis.record],
+        initialEpochs: [genesis.epochRecord],
         relay: transport,
         spaceId: "space-1",
-        trustedGenesisEpochId: genesis.record.epochId,
+        trustedGenesisEpochId: genesis.epochRecord.epochId,
       },
       storage: memoryStorageAdapter(),
     }),
@@ -160,7 +171,7 @@ await editor.api.localSync.whenReady();
 Key E2EE and relay contracts:
 
 - **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
-- **Key rotation and revocation:** Admins rotate keys with `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.record)`. Revoked devices cannot unwrap the new epoch key.
+- **Key rotation and revocation:** Admins rotate keys with `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.epochRecord)`. Revoked devices cannot unwrap the new epoch key.
 - **Zero-knowledge relay verification:** `createBlindRelay()` verifies the signed epoch chain, writer roles, and Ed25519 envelope signatures while rejecting stale-epoch writes (`rejectStaleEpochWrites: true` by default) without holding plaintext decryption keys.
 - **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
 

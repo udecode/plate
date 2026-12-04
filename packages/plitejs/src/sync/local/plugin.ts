@@ -159,10 +159,15 @@ const sameStatus = (a: LocalSyncStatus, b: LocalSyncStatus): boolean =>
  * Keeps the editor read-only while hydrating so pre-hydration writes never collide
  * with persisted snapshots.
  */
-export const localSync = (options: LocalSyncPluginOptions) =>
-  definePlugin('localSync', {
+export const localSync = (options: LocalSyncPluginOptions) => {
+  const activeApis = new WeakMap<object, LocalSyncApi>();
+
+  return definePlugin('localSync', {
     api: ({ editor }) => {
       const owner = getEditorRuntimeOwner(editor);
+      const existing = activeApis.get(owner);
+
+      if (existing) return existing;
       const compiledSchema = getCompiledEditorSchema(owner);
       const isSetValued = schemaSetValuedResolver(compiledSchema);
 
@@ -1037,6 +1042,7 @@ export const localSync = (options: LocalSyncPluginOptions) =>
       const originalDestroy = owner.destroy.bind(owner);
 
       owner.destroy = () => {
+        activeApis.delete(owner);
         if (!destroyed) {
           destroyed = true;
           stopCommitSub?.();
@@ -1052,9 +1058,12 @@ export const localSync = (options: LocalSyncPluginOptions) =>
         originalDestroy();
       };
 
+      activeApis.set(owner, api);
+
       return api;
     },
   });
+};
 
 /** Plugin type returned by `localSync(options)`. */
 export type LocalSyncPlugin = ReturnType<typeof localSync>;

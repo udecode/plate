@@ -585,6 +585,26 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.',
+    files: [
+      {
+        path: 'examples/local-sync-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/local-sync-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
+    },
+    name: 'local-sync-demo',
+    title: 'Local Sync & E2EE',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/installation-next-04-value-demo.tsx',

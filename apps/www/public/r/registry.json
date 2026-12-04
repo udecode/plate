@@ -2466,6 +2466,40 @@
       "type": "registry:component"
     },
     {
+      "name": "local-sync-status",
+      "title": "Local Sync Status Bar",
+      "description": "Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "badge",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/local-sync-status.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/local-sync-status.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/local-sync",
+            "title": "Local Sync"
+          }
+        ],
+        "examples": [
+          "local-sync-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "editor-context-menu",
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -8983,6 +9017,42 @@
           "type": "registry:example"
         }
       ],
+      "type": "registry:example"
+    },
+    {
+      "name": "local-sync-demo",
+      "title": "Local Sync & E2EE",
+      "description": "Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/local-sync-status.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/local-sync-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/local-sync-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/local-sync",
+            "title": "Local Sync"
+          }
+        ]
+      },
       "type": "registry:example"
     },
     {

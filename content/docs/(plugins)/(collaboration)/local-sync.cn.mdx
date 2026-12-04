@@ -11,6 +11,8 @@ docs:
     title: 协作
 ---
 
+<ComponentPreview name="local-sync-demo" caption="在任一设备上离线编辑，点击 Sync via E2EE relay 通过零知识盲中继传输签名密文信封，解决冷合并冲突并轮换密钥纪元。" />
+
 使用 `platejs/sync/local` 在页面刷新和离线期间持久化 Plate 文档、确定性合并分叉的离线副本，并可选在数据抵达零知识中继前对每个操作日志分片进行端到端加密（E2EE）。
 
 在线优先的权威 WebSocket 房间见[实时同步](/cn/docs/sync)，多文档图谱与 Shape 局部同步见[工作区](/cn/docs/workspace)。
@@ -29,6 +31,12 @@ docs:
 
 ```bash
 npm install platejs
+```
+
+添加复制式 `LocalSyncStatusBar` 组件，用于展示水合、已保存与离线状态、E2EE 密钥纪元、刷新与压缩控制以及冷合并冲突裁决条：
+
+```bash
+npx shadcn@latest add @plate/local-sync-status
 ```
 
 ```ts title="offline-editor.ts"
@@ -91,7 +99,7 @@ const result = await editorB.api.localSync.importBatch([delta], {
 
 if (result.status === "conflict") {
   const resolutions = Object.fromEntries(
-    result.conflicts.map((conflict) => [conflict.id, "local" as const])
+    result.conflicts.map((conflict) => [conflict.id, "parent" as const])
   );
   await editorB.api.localSync.resolveConflicts(resolutions);
 }
@@ -127,8 +135,7 @@ const genesis = await createGenesisKeyEpoch({
   docId: "secret-doc",
   members: [
     {
-      deviceId: device.deviceId,
-      publicIdentity: device.publicIdentity,
+      ...device.publicIdentity,
       role: "admin",
     },
   ],
@@ -136,7 +143,11 @@ const genesis = await createGenesisKeyEpoch({
 });
 
 const relay = createBlindRelay();
-const transport = loopbackBlindRelayTransport(relay, "space-1", "secret-doc");
+await relay.publishEpoch(genesis.epochRecord);
+const transport = loopbackBlindRelayTransport(relay, {
+  docId: "secret-doc",
+  spaceId: "space-1",
+});
 
 const editor = createEditor({
   plugins: [
@@ -144,10 +155,10 @@ const editor = createEditor({
       docId: "secret-doc",
       e2ee: {
         identity: device,
-        initialEpochs: [genesis.record],
+        initialEpochs: [genesis.epochRecord],
         relay: transport,
         spaceId: "space-1",
-        trustedGenesisEpochId: genesis.record.epochId,
+        trustedGenesisEpochId: genesis.epochRecord.epochId,
       },
       storage: memoryStorageAdapter(),
     }),
@@ -160,7 +171,7 @@ await editor.api.localSync.whenReady();
 核心 E2EE 与中继契约：
 
 - **默认不可导出密钥：** `generateDeviceIdentity()` 默认生成不可导出的 `CryptoKey`，可直接用于 IndexedDB 结构化克隆；仅在需要通过 `exportDeviceIdentity` 导出备份时传入 `{ extractable: true }`。
-- **密钥轮换与成员吊销：** 管理员通过 `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` 轮换纪元密钥，并调用 `await editor.api.localSync.rotateEpoch(next.record)` 安装新纪元。被吊销设备无法解封后续纪元密钥。
+- **密钥轮换与成员吊销：** 管理员通过 `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` 轮换纪元密钥，并调用 `await editor.api.localSync.rotateEpoch(next.epochRecord)` 安装新纪元。被吊销设备无法解封后续纪元密钥。
 - **零知识中继校验：** `createBlindRelay()` 在不持有明文解密密钥的情况下验证纪元链签名、写入者角色与 Ed25519 信封签名，并默认拒绝过期纪元写入（`rejectStaleEpochWrites: true`）。
 - **不可读信封保留：** 使用当前设备无权解封的纪元加密的信封会保留在 `editor.api.localSync.unreadable()` 中，不会中断文档水合。
 

@@ -102,6 +102,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-local-sync-status-and-demo",
+      "href": "/registry/changelog/2026-12-04-local-sync-status-and-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add LocalSyncStatusBar and interactive E2EE local-sync demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["local-sync-status", "local-sync-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-sketch-to-block-live-sync",
       "href": "/registry/changelog/2026-12-04-sketch-to-block-live-sync.json",
       "status": "draft",

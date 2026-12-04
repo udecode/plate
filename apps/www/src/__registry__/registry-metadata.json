@@ -1,5 +1,5 @@
 {
-  "generation": "6de0484a2a6911ddd65d42d965ecd9fcbbaad79f24842cc37fd1dfd74cbc6d6d",
+  "generation": "4b363dcd79f0deda282281fd6eced8feaf156a05a1cf7dd6956055fbb66438d0",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2508,6 +2508,41 @@
           },
           "name": "sync-status-indicator",
           "title": "Sync Status Indicator",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "description": "Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.",
+          "files": [
+            {
+              "path": "components/editor/local-sync-status.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/local-sync-status.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ],
+            "examples": [
+              "local-sync-demo"
+            ],
+            "label": "New"
+          },
+          "name": "local-sync-status",
+          "title": "Local Sync Status Bar",
           "type": "registry:component",
           "dependencies": [
             "cn",
@@ -9120,6 +9155,43 @@
           ]
         },
         {
+          "description": "Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.",
+          "files": [
+            {
+              "path": "examples/local-sync-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/local-sync-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ]
+          },
+          "name": "local-sync-demo",
+          "title": "Local Sync & E2EE",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/local-sync-status",
+            "button",
+            "popover"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -15235,6 +15307,41 @@
           },
           "name": "sync-status-indicator",
           "title": "Sync Status Indicator",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "description": "Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.",
+          "files": [
+            {
+              "path": "components/editor/local-sync-status.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/local-sync-status.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ],
+            "examples": [
+              "local-sync-demo"
+            ],
+            "label": "New"
+          },
+          "name": "local-sync-status",
+          "title": "Local Sync Status Bar",
           "type": "registry:component",
           "dependencies": [
             "cn",
@@ -21844,6 +21951,43 @@
           ]
         },
         {
+          "description": "Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.",
+          "files": [
+            {
+              "path": "examples/local-sync-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/local-sync-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ]
+          },
+          "name": "local-sync-demo",
+          "title": "Local Sync & E2EE",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/local-sync-status",
+            "button",
+            "popover"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -27959,6 +28103,41 @@
           },
           "name": "sync-status-indicator",
           "title": "Sync Status Indicator",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "description": "Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.",
+          "files": [
+            {
+              "path": "components/editor/local-sync-status.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/local-sync-status.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ],
+            "examples": [
+              "local-sync-demo"
+            ],
+            "label": "New"
+          },
+          "name": "local-sync-status",
+          "title": "Local Sync Status Bar",
           "type": "registry:component",
           "dependencies": [
             "cn",
@@ -34563,6 +34742,43 @@
             "@plate/sync-status-indicator",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.",
+          "files": [
+            {
+              "path": "examples/local-sync-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/local-sync-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/local-sync",
+                "title": "Local Sync"
+              }
+            ]
+          },
+          "name": "local-sync-demo",
+          "title": "Local Sync & E2EE",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/local-sync-status",
+            "button",
+            "popover"
           ]
         },
         {

@@ -101,6 +101,8 @@
       "2026-12-04-fix-wave2-plugin-injection",
       "2026-12-02-polish-emailpress-demo"
     ],
+    "local-sync-status": ["2026-12-04-local-sync-status-and-demo"],
+    "local-sync-demo": ["2026-12-04-local-sync-status-and-demo"],
     "sketch-to-block": [
       "2026-12-04-sketch-to-block-live-sync",
       "2026-12-03-live-block",

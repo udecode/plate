@@ -4556,6 +4556,56 @@
         ]
       }
     ],
+    "local-sync-status": [
+      {
+        "name": "LocalSyncStatusBar",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/local-sync-status.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-local-sync-action",
+            "values": [
+              "compact",
+              "flush"
+            ]
+          },
+          {
+            "name": "data-local-sync-e2ee",
+            "values": [
+              "active"
+            ]
+          },
+          {
+            "name": "data-local-sync-epoch"
+          },
+          {
+            "name": "data-local-sync-notice"
+          },
+          {
+            "name": "data-local-sync-unreadable"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "local-sync-status"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Live status bar for a `LocalSyncPlugin` editor: hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.",
+        "extends": [
+          "Readonly<{ className?: string; editor?: LocalSyncStatusEditor | null; epochSeq?: number; incomingLabel?: string; localLabel?: string; localSync?: LocalSyncApi | null; offline?: boolean; onAction?: (action: LocalSyncAction) => void; showActions?: boolean; showConflicts?: boolean; }>"
+        ]
+      }
+    ],
     "math": [
       {
         "name": "EquationElement",

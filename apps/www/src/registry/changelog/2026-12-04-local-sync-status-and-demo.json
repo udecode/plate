@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-local-sync-status-and-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-local-sync-status-and-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add LocalSyncStatusBar and interactive E2EE local-sync demo",
+  "targets": [
+    {
+      "name": "local-sync-status",
+      "files": [
+        "apps/www/src/registry/components/editor/local-sync-status.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "local-sync-demo",
+      "files": [
+        "apps/www/src/registry/examples/local-sync-demo.tsx",
+        "apps/www/src/registry/examples/values/local-sync-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-local-sync-status-localsyncstatusbar-interactive-e2ee-demo-9ac9e01f",
+      "kind": "new",
+      "summary": "Add LocalSyncStatusBar and interactive E2EE local-sync demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["local-sync-status", "local-sync-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-local-sync-status-and-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
