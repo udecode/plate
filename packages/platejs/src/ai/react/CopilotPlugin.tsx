@@ -58,7 +58,7 @@ type CallCompletionOptions = {
   prompt: string;
   body?: Record<string, unknown> | (() => Record<string, unknown>);
   credentials?: RequestCredentials;
-  fetch?: typeof fetch;
+  fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   headers?: HeadersInit;
   onChunk?: (delta: string, accumulated: string) => boolean;
   onError?: (error: Error) => void;
