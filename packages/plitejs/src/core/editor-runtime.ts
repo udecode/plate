@@ -122,8 +122,10 @@ export type InternalEditorSnapshotRuntime<V extends Value = Value> = {
 };
 
 export type InternalEditorCanOptions = Readonly<{
+  onRefusal?: (refusal: unknown) => void;
   placement?: ViewPresentation;
   root?: string;
+  skipCorrections?: boolean;
   tags?: readonly EditorUpdateTag[];
 }>;
 

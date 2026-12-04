@@ -7796,6 +7796,7 @@
         "source-hash:partition:field",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
+        "source-hash:partition:proxies",
         "source-hash:partition:react-core",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-indent",

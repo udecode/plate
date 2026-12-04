@@ -252,7 +252,7 @@ const replaceAll = (
     : [{ length, replacement }];
 };
 
-const recordableSections = (
+export const recordableSections = (
   before: readonly JsonNode[],
   after: readonly JsonNode[]
 ): Pick<PlanWindow, 'blocks' | 'sections'> => {

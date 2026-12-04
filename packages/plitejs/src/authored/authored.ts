@@ -447,22 +447,34 @@ export type AuthoredPlugin = Plugin<{
   api: {
     /**
      * Publish the selected groups of a validated fixed-revision comparison as
-     * one native proposal under the calling view's author. Reads the whole
+     * native proposals under the calling view's author. Reads the whole
      * document (`editor.read.value()`), validates its schema, content, and
      * envelope (`meta` and `records`), and returns `unchanged` without writing
      * when accepting the importer's own pending changes unmarked in the
-     * selection's document already yields that document. Otherwise returns
-     * `applied` only when accepting the proposal alone gives the selection's
-     * document and rejecting it alone gives the document it started from, with
-     * every other suggestion left pending; writes nothing and returns `blocked`
-     * when it cannot. Review can still hold the proposal's decision until a
-     * pending change it waits on is decided. An error that escapes the update
-     * after the proposal commits propagates.
+     * selection's document already yields that document.
+     *
+     * By default (`granularity: 'document'`), all selected groups land under
+     * one change ID. Pass `granularity: 'block'` to emit one independently
+     * decidable change ID per changed top-level block (coupling only edits
+     * that cannot be decided independently) in a single atomic commit while
+     * preserving admission-protected (locked) blocks; text edits in separate
+     * paragraphs also form separate review cards, while adjacent whole-block
+     * marks retain standard card-adjacency folding and remain individually
+     * decidable by change ID.
+     *
+     * Returns `applied` only when accepting the emitted proposals alone gives
+     * the effective target document and rejecting them alone gives the
+     * document it started from, with every other suggestion left pending;
+     * writes nothing and returns `blocked` when it cannot. Review can still
+     * hold a proposal's decision until a pending change it waits on is
+     * decided. An error that escapes the update after the proposal commits
+     * propagates.
      */
     proposeComparison: (
       input: Readonly<{
         comparison: Comparison;
         data?: EditorJsonObject;
+        granularity?: 'block' | 'document';
         groupIds?: readonly string[];
       }>
     ) => AuthoredComparisonImportResult;
@@ -578,12 +590,27 @@ const hasForcedReplacementWrite = (
   });
 };
 
+type BatchMetaEntry = Readonly<{
+  at: number;
+  author: string;
+  change: string;
+  data: EditorJsonObject;
+  inc?: string;
+}>;
+
+type BatchMetaState = {
+  defer: boolean;
+  entries: BatchMetaEntry[];
+};
+
 type AuthoredState = {
   authorId: (writing: Editor) => string | null;
+  batchMeta: WeakMap<object, BatchMetaState>;
   createChangeId: () => string;
   /** Updates whose writes record under one change, by update id. */
   forced: WeakMap<object, Forced>;
   marks: ReturnType<typeof createDocumentMarksValidator>;
+  now: () => number;
   ownerPlugin: symbol;
   /** Updates that decide changes and record nothing, by update id. */
   passThrough: WeakSet<object>;
@@ -2219,6 +2246,7 @@ export const createAuthoredPlugin = (
           input: Readonly<{
             comparison: Comparison;
             data?: EditorJsonObject;
+            granularity?: 'block' | 'document';
             groupIds?: readonly string[];
           }>
         ) => {
@@ -2231,8 +2259,27 @@ export const createAuthoredPlugin = (
           return proposeAuthoredComparison(editor, input, {
             authorId: () => active.authorId(editor),
             createChangeId: active.createChangeId,
+            now: active.now,
             pendingIds: (authorId) =>
               changesOf(editor, storedValue(editor)).idsAuthoredBy(authorId),
+            setBatchUnit: (update, unit) => {
+              active.refused.delete(update);
+              active.forced.set(update, {
+                at: unit.at,
+                changeId: unit.changeId,
+                ...(unit.data !== undefined
+                  ? { data: structuredClone(unit.data) }
+                  : {}),
+              });
+              let batch = active.batchMeta.get(update);
+
+              if (!batch) {
+                batch = { defer: unit.deferMetaSweep, entries: [] };
+                active.batchMeta.set(update, batch);
+              } else {
+                batch.defer = unit.deferMetaSweep;
+              }
+            },
           });
         },
         setView: (view: AuthoredView) => {
@@ -2760,9 +2807,11 @@ export const createAuthoredPlugin = (
 
       const state: AuthoredState = {
         authorId: authorOf,
+        batchMeta: new WeakMap(),
         createChangeId,
         forced: new WeakMap(),
         marks: createDocumentMarksValidator(),
+        now,
         ownerPlugin: pluginToken,
         passThrough: new WeakSet(),
         pending: new WeakMap(),
@@ -3601,21 +3650,26 @@ export const createAuthoredPlugin = (
             const selectionPosition = focusBefore
               ? positionOf(before, input.selectionBeforeRoot, focusBefore)
               : null;
-            const minting = dryRun
+            const minting = forced
               ? {
-                  at: forced?.at ?? 0,
-                  changeId:
-                    forced?.changeId ??
-                    (editing ? editingChangeOf(writer) : '__dry_run_change__'),
+                  at: dryRun ? 0 : forced.at,
+                  changeId: forced.changeId,
                 }
-              : (minted.get(input.update) ?? {
-                  at: forced?.at ?? now(),
-                  changeId: editing
-                    ? editingChangeOf(writer)
-                    : createChangeId(),
-                });
+              : dryRun
+                ? {
+                    at: 0,
+                    changeId: editing
+                      ? editingChangeOf(writer)
+                      : '__dry_run_change__',
+                  }
+                : (minted.get(input.update) ?? {
+                    at: now(),
+                    changeId: editing
+                      ? editingChangeOf(writer)
+                      : createChangeId(),
+                  });
 
-            if (!dryRun) minted.set(input.update, minting);
+            if (!dryRun && !forced) minted.set(input.update, minting);
             const { at, changeId } = minting;
             let dryTagIdCounter = 0;
             const effectiveCreateTagId = dryRun
@@ -4186,97 +4240,110 @@ export const createAuthoredPlugin = (
               : undefined;
 
             let finalRecords = records;
-            const hasStoredMeta = !getRecordEntries(storedRecords, META).next()
-              .done;
-            const needsLiveScan =
-              (forced?.data !== undefined && !editing) || hasStoredMeta;
+            const batchMeta = update ? state.batchMeta.get(update) : undefined;
+            const currentMetaEntry =
+              forced?.data !== undefined && !editing
+                ? {
+                    at: mark.at,
+                    author: mark.author,
+                    change: mark.change,
+                    data: forced.data,
+                    ...(mark.inc !== undefined ? { inc: mark.inc } : {}),
+                  }
+                : null;
 
-            if (needsLiveScan) {
-              const afterValue = deriveValue(
-                valueOf(indexedAfter),
-                {},
-                finalRecords
-              );
-              const afterStore = applyRecordOps(storedRecords, finalRecords);
-              const afterWithStore = withStore(afterValue, afterStore);
-              const afterFacts = factsOf(afterWithStore);
-              const editorSchema = getEditorSchema(editor);
-              const liveIncarnations = new Set<string>();
-              const collectLive = (
-                nodes: readonly JsonNode[],
-                root: string,
-                ancestors: readonly Element[]
-              ) => {
-                for (const node of nodes) {
-                  const { text } = node as { text?: unknown };
-                  const isEmptyText = typeof text === 'string' && text === '';
-                  const doomedEmptyText =
-                    isEmptyText &&
-                    (nodes.length > 1 ||
-                      Boolean(
-                        ancestors.length > 0 &&
-                        editorSchema.emptyTextDrops({
-                          ancestors: ancestors.slice(1),
-                          parent: ancestors[0],
-                          root,
-                        })?.(
-                          AUTHORED_MARKS_KEY,
-                          (node as Record<string, unknown>)[AUTHORED_MARKS_KEY]
-                        )
-                      ));
+            if (batchMeta?.defer) {
+              if (currentMetaEntry) batchMeta.entries.push(currentMetaEntry);
+            } else {
+              const hasStoredMeta = !getRecordEntries(
+                storedRecords,
+                META
+              ).next().done;
+              const pendingMeta = [
+                ...(batchMeta?.entries ?? []),
+                ...(currentMetaEntry ? [currentMetaEntry] : []),
+              ];
+              if (batchMeta) batchMeta.entries.length = 0;
+              const needsLiveScan = pendingMeta.length > 0 || hasStoredMeta;
 
-                  if (!doomedEmptyText) {
-                    for (const m of marksOf(node, afterFacts)) {
-                      if (!isEditingChange(m.change)) {
-                        liveIncarnations.add(incarnationOf(m));
+              if (needsLiveScan) {
+                const afterValue = deriveValue(
+                  valueOf(indexedAfter),
+                  {},
+                  finalRecords
+                );
+                const afterStore = applyRecordOps(storedRecords, finalRecords);
+                const afterWithStore = withStore(afterValue, afterStore);
+                const afterFacts = factsOf(afterWithStore);
+                const editorSchema = getEditorSchema(editor);
+                const liveIncarnations = new Set<string>();
+                const collectLive = (
+                  nodes: readonly JsonNode[],
+                  root: string,
+                  ancestors: readonly Element[]
+                ) => {
+                  for (const node of nodes) {
+                    const { text } = node as { text?: unknown };
+                    const isEmptyText = typeof text === 'string' && text === '';
+                    const doomedEmptyText =
+                      isEmptyText &&
+                      (nodes.length > 1 ||
+                        Boolean(
+                          ancestors.length > 0 &&
+                          editorSchema.emptyTextDrops({
+                            ancestors: ancestors.slice(1),
+                            parent: ancestors[0],
+                            root,
+                          })?.(
+                            AUTHORED_MARKS_KEY,
+                            (node as Record<string, unknown>)[
+                              AUTHORED_MARKS_KEY
+                            ]
+                          )
+                        ));
+
+                    if (!doomedEmptyText) {
+                      for (const m of marksOf(node, afterFacts)) {
+                        if (!isEditingChange(m.change)) {
+                          liveIncarnations.add(incarnationOf(m));
+                        }
                       }
                     }
+                    if (node.children) {
+                      collectLive(node.children, root, [
+                        node as Element,
+                        ...ancestors,
+                      ]);
+                    }
                   }
-                  if (node.children) {
-                    collectLive(node.children, root, [
-                      node as Element,
-                      ...ancestors,
-                    ]);
-                  }
+                };
+
+                collectLive(afterValue.children, 'main', []);
+                for (const [root, rootNodes] of Object.entries(
+                  afterValue.roots ?? {}
+                )) {
+                  collectLive(rootNodes, root, []);
                 }
-              };
 
-              collectLive(afterValue.children, 'main', []);
-              for (const [root, rootNodes] of Object.entries(
-                afterValue.roots ?? {}
-              )) {
-                collectLive(rootNodes, root, []);
-              }
-
-              const forcedHasSurvivingMark = liveIncarnations.has(
-                incarnationOf(mark)
-              );
-              if (
-                forced?.data !== undefined &&
-                !editing &&
-                forcedHasSurvivingMark
-              ) {
-                finalRecords = composeRecordOps(
-                  finalRecords,
-                  putMeta([
-                    {
-                      at: mark.at,
-                      author: mark.author,
-                      change: mark.change,
-                      data: forced.data,
-                      ...(mark.inc !== undefined ? { inc: mark.inc } : {}),
-                    },
-                  ])
-                );
-              }
-              if (hasStoredMeta) {
-                const sweep = sweepOrphanMetaOps(
-                  applyRecordOps(storedRecords, finalRecords),
-                  liveIncarnations
+                const survivingMeta = pendingMeta.filter((entry) =>
+                  liveIncarnations.has(incarnationOf(entry))
                 );
 
-                if (sweep.size > 0) {
-                  finalRecords = composeRecordOps(finalRecords, sweep);
+                if (survivingMeta.length > 0) {
+                  finalRecords = composeRecordOps(
+                    finalRecords,
+                    putMeta(survivingMeta)
+                  );
+                }
+                if (hasStoredMeta) {
+                  const sweep = sweepOrphanMetaOps(
+                    applyRecordOps(storedRecords, finalRecords),
+                    liveIncarnations
+                  );
+
+                  if (sweep.size > 0) {
+                    finalRecords = composeRecordOps(finalRecords, sweep);
+                  }
                 }
               }
             }

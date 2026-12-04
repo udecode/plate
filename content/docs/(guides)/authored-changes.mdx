@@ -110,8 +110,10 @@ const comparison = await compare({
 });
 const imported = editor
   .plugin(AuthoredPlugin)
-  .api.proposeComparison({ comparison });
+  .api.proposeComparison({ comparison, granularity: "block" });
 ```
+
+By default (`granularity: "document"`), all selected groups land under one change ID. Pass `granularity: "block"` to emit one independently decidable change ID per changed top-level block (coupling only edits that cannot be decided independently, such as moves, joins, or root count bounds) in a single atomic commit while preserving locked blocks. Text edits in separate paragraphs also form separate review cards, while adjacent whole-block marks retain standard card-adjacency folding and stay individually decidable through `decide({ action, changes })`.
 
 `groupIds` selects comparison groups and includes the groups they require. Import writes each run of changed content whose groups are all selected. It puts each run between the same two blocks that both documents keep in place, as in the document the run comes from. Groups with edits in one run require each other, such as a moved block and an edit inside it, so selecting either imports both. The pieces of a move, split or join are one group or require each other. Groups that move a word found once in each document from one run to another are one group. Two edits also become one group when one removes a word of three or more letters that the other adds, even inside a longer word, such as deleting `the` while fixing `brea` into `breathe`. This holds only when no other edit's changed letters contain that word. The comparison reads changed letters, not words. Adding `the` before `two` can change only `he t`, so that edit does not count. Other moved text, such as text with no letters or a short word that a document repeats, ties no groups together, so importing one of those groups alone can drop or copy that text. A group that repeats edits inside a block, such as bold applied across a quote, requires those edits, and each of them still imports alone. A selection that would leave out a difference no group covers, when that difference changes text or marks, returns `blocked` with reason `ambiguous-selection`.
 
@@ -443,7 +445,7 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 | `authored.read.reviewOf(node)`             | Read a stored node's pending marks and the accepted values of the properties they format. |
 | `authored.update.decide(decision)`         | Accept or reject changes, cards, or `{ action, all: true, authorId? }`; an array of decisions decides together. |
 | `authored.update.withdraw(changes)`        | Remove the writing view's author's own pending changes and record no decision.         |
-| `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one native proposal; accepts optional `data`. |
+| `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one proposal (`granularity: 'document'`) or one per changed top-level block (`granularity: 'block'`); accepts optional `data`. |
 | `authored.api.setView(view)`               | Change the policy on this exact view.                                                  |
 | `authored.api.subscribeChanges(listener)`  | Receive one shared delta for each commit that changes the review.                      |
 | `authored.api.subscribeRefusals(listener)` | Receive each proposal write or view switch the editor refused.                         |

@@ -1786,6 +1786,13 @@ export const currentRecordingFrontierCheckpoint = (editor: Editor) => {
   return snapshot ? RECORDING_FRONTIERS.get(snapshot)?.checkpoint : undefined;
 };
 
+export const getActiveDraftChange = (editor: Editor): DocumentChange | null =>
+  getTransactionSnapshot(editor)?.builder.change ?? null;
+
+export const hasEditorAdmissionChecks = (editor: Editor): boolean =>
+  (peekOwnerStore(getEditorRuntimeOwner(editor))?.admissionChecks?.size ?? 0) >
+  0;
+
 export const hasPriorDraftActivity = (editor: Editor): boolean => {
   const snapshot = getTransactionSnapshot(editor);
 
@@ -6945,6 +6952,10 @@ export const runEditorCan = <
                         draftContext.snapshot
                       );
 
+                      if (options.skipCorrections) {
+                        snapshot.skipCorrections = true;
+                      }
+
                       incrementEditorTransactionDepth(owner, 0);
 
                       try {
@@ -7152,6 +7163,10 @@ export const runEditorCan = <
                         return true;
                       } catch (error) {
                         if (isEditorCanRefusal(error)) {
+                          if (error instanceof EditorRefusalError) {
+                            options.onRefusal?.(error.refusal);
+                          }
+
                           return false;
                         }
                         throw error;

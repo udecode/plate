@@ -2433,7 +2433,7 @@ const createViewRuntime = <V extends Value>(
     above: 'root-read',
     after: 'root-read',
     before: 'root-read',
-    can: valuePolicy((fn) => {
+    can: valuePolicy((fn, canOptions) => {
       if (isViewReadOnly(viewState)) return false;
 
       const confined = isProposeOnlyPresentation(viewState.presentation);
@@ -2443,6 +2443,14 @@ const createViewRuntime = <V extends Value>(
           'A propose-only view requires the authored plugin to be installed.'
         );
       }
+
+      const tags =
+        confined || canOptions?.tags
+          ? [
+              ...(canOptions?.tags ?? []),
+              ...(confined ? (['history-skip'] as const) : []),
+            ]
+          : undefined;
 
       const runCan = () => {
         const runInner = () =>
@@ -2457,9 +2465,13 @@ const createViewRuntime = <V extends Value>(
                 )
               ),
             {
+              ...(canOptions?.onRefusal
+                ? { onRefusal: canOptions.onRefusal }
+                : {}),
               placement: viewState.presentation,
               root: viewState.root,
-              tags: confined ? ['history-skip'] : undefined,
+              ...(canOptions?.skipCorrections ? { skipCorrections: true } : {}),
+              tags,
             }
           );
 
