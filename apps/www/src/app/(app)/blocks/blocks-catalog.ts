@@ -348,6 +348,13 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
+      'Enhance shorthand call notes into a tracked spec: bold anchors stay, wikilinks and backlinks appear.',
+    docHref: '/docs/suggestion',
+    slug: 'meeting-to-spec-demo',
+    title: 'Meeting to spec',
+  },
+  {
+    description:
       'Search a release workspace with SQLite in the browser: live BM25 snippets, facet filters, keyset pages and a budget rollup that moves as you edit.',
     docHref: '/docs/workspace',
     slug: 'workspace-query-demo',

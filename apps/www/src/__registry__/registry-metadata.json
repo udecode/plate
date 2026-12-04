@@ -1,5 +1,5 @@
 {
-  "generation": "915d0e51eb6fbef5493fb5447c6cbf3e204a89150f06318528bb594e5c2004f3",
+  "generation": "e3604c8de1f8e9ca4bf6cc47ea672331779e1dfa20ebc2742e172395d056ca28",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2600,6 +2600,62 @@
             "@plate/list",
             "@plate/reference",
             "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Granola-style meeting notes: one Enhance click expands bold shorthand bullets into a tracked spec with word-level insert and delete diffs, real [[wikilink]] references to vault notes, transcript timestamp citations and live backlinks, while every bold phrase the human wrote stays untouched.",
+          "files": [
+            {
+              "path": "components/editor/meeting-to-spec-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec-engine.ts"
+            },
+            {
+              "path": "components/editor/meeting-to-spec.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec.tsx"
+            },
+            {
+              "path": "examples/values/meeting-to-spec-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ],
+            "label": "New"
+          },
+          "name": "meeting-to-spec",
+          "title": "Meeting to Spec",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "input",
             "popover"
           ]
         },
@@ -9421,6 +9477,29 @@
           ]
         },
         {
+          "description": "Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.",
+          "files": [
+            {
+              "path": "examples/meeting-to-spec-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ]
+          },
+          "name": "meeting-to-spec-demo",
+          "title": "Meeting to Spec",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/meeting-to-spec"
+          ]
+        },
+        {
           "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
           "files": [
             {
@@ -15667,6 +15746,62 @@
             "@plate/list",
             "@plate/reference",
             "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Granola-style meeting notes: one Enhance click expands bold shorthand bullets into a tracked spec with word-level insert and delete diffs, real [[wikilink]] references to vault notes, transcript timestamp citations and live backlinks, while every bold phrase the human wrote stays untouched.",
+          "files": [
+            {
+              "path": "components/editor/meeting-to-spec-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec-engine.ts"
+            },
+            {
+              "path": "components/editor/meeting-to-spec.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec.tsx"
+            },
+            {
+              "path": "examples/values/meeting-to-spec-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ],
+            "label": "New"
+          },
+          "name": "meeting-to-spec",
+          "title": "Meeting to Spec",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "input",
             "popover"
           ]
         },
@@ -22485,6 +22620,29 @@
           ]
         },
         {
+          "description": "Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.",
+          "files": [
+            {
+              "path": "examples/meeting-to-spec-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ]
+          },
+          "name": "meeting-to-spec-demo",
+          "title": "Meeting to Spec",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/meeting-to-spec"
+          ]
+        },
+        {
           "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
           "files": [
             {
@@ -28731,6 +28889,62 @@
             "@plate/list",
             "@plate/reference",
             "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Granola-style meeting notes: one Enhance click expands bold shorthand bullets into a tracked spec with word-level insert and delete diffs, real [[wikilink]] references to vault notes, transcript timestamp citations and live backlinks, while every bold phrase the human wrote stays untouched.",
+          "files": [
+            {
+              "path": "components/editor/meeting-to-spec-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec-engine.ts"
+            },
+            {
+              "path": "components/editor/meeting-to-spec.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-to-spec.tsx"
+            },
+            {
+              "path": "examples/values/meeting-to-spec-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ],
+            "label": "New"
+          },
+          "name": "meeting-to-spec",
+          "title": "Meeting to Spec",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-gfm",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/list",
+            "@plate/reference",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "input",
             "popover"
           ]
         },
@@ -35544,6 +35758,29 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/markdown-vault-bridge"
+          ]
+        },
+        {
+          "description": "Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.",
+          "files": [
+            {
+              "path": "examples/meeting-to-spec-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ]
+          },
+          "name": "meeting-to-spec-demo",
+          "title": "Meeting to Spec",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/meeting-to-spec"
           ]
         },
         {

@@ -138,6 +138,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-meeting-to-spec-demo",
+      "href": "/registry/changelog/2026-12-04-meeting-to-spec-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add meeting-to-spec workspace that enhances shorthand call notes into a tracked, wikilinked spec",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["meeting-to-spec", "meeting-to-spec-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-sketch-to-block-live-sync",
       "href": "/registry/changelog/2026-12-04-sketch-to-block-live-sync.json",
       "status": "draft",

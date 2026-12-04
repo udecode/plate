@@ -1304,6 +1304,32 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Granola-style meeting notes: one Enhance click expands bold shorthand bullets into a tracked spec with word-level insert and delete diffs, real [[wikilink]] references to vault notes, transcript timestamp citations and live backlinks, while every bold phrase the human wrote stays untouched.',
+    files: [
+      {
+        path: 'components/editor/meeting-to-spec-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/meeting-to-spec.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'examples/values/meeting-to-spec-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['meeting-to-spec-demo'],
+      label: 'New',
+    },
+    name: 'meeting-to-spec',
+    title: 'Meeting to Spec',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.',
     files: [
       {

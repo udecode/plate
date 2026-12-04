@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-meeting-to-spec-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-meeting-to-spec-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add meeting-to-spec workspace that enhances shorthand call notes into a tracked, wikilinked spec",
+  "targets": [
+    {
+      "name": "meeting-to-spec",
+      "files": [
+        "apps/www/src/registry/components/editor/meeting-to-spec-engine.ts",
+        "apps/www/src/registry/components/editor/meeting-to-spec.tsx",
+        "apps/www/src/registry/examples/values/meeting-to-spec-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "meeting-to-spec-demo",
+      "files": ["apps/www/src/registry/examples/meeting-to-spec-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-meeting-to-spec-enhance-tracked-wikilinks-demo-8c4b2f17",
+      "kind": "new",
+      "summary": "Add meeting-to-spec workspace that enhances shorthand call notes into a tracked, wikilinked spec",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["meeting-to-spec", "meeting-to-spec-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-meeting-to-spec-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

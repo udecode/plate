@@ -639,6 +639,22 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.',
+    files: [
+      {
+        path: 'examples/meeting-to-spec-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+    },
+    name: 'meeting-to-spec-demo',
+    title: 'Meeting to Spec',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {
