@@ -7293,6 +7293,80 @@
       "type": "registry:component"
     },
     {
+      "name": "workspace-branch-inbox",
+      "title": "Workspace Branch Inbox",
+      "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/diff.json",
+        "https://platejs.org/r/diff-colors.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/branch-inbox-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-branch-inbox-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-branch-inbox-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-branch-inbox.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-branch-inbox.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/diff",
+            "title": "Diff"
+          }
+        ],
+        "examples": [
+          "branch-review-inbox-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "workspace-branch-inbox-static",
+      "title": "Workspace Branch Inbox Static",
+      "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/branch-inbox-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/workspace-branch-inbox-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-branch-inbox-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/diff",
+            "title": "Diff"
+          }
+        ],
+        "examples": [
+          "branch-review-inbox-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
@@ -7740,6 +7814,18 @@
       "files": [
         {
           "path": "src/registry/lib/agent-policy-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "branch-inbox-engine",
+      "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/branch-inbox-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -8707,6 +8793,37 @@
             "route": "/docs/ai"
           }
         ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "branch-review-inbox-demo",
+      "title": "Branch Review Inbox",
+      "description": "Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/lock.json",
+        "https://platejs.org/r/workspace-branch-inbox.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/branch-review-inbox-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/diff",
+            "title": "Diff"
+          }
+        ],
+        "iframeHeight": 820
       },
       "type": "registry:example"
     },

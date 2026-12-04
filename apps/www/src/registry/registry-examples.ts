@@ -405,6 +405,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.',
+    files: [
+      {
+        path: 'examples/branch-review-inbox-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/diff', title: 'Diff' }],
+      iframeHeight: 820,
+    },
+    name: 'branch-review-inbox-demo',
+    title: 'Branch Review Inbox',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Sandboxed SEP-1865 MCP Apps ui:// pricing widget inside agent chat: widget clicks drop host-namespaced chips into PromptEditor via ui/message while the live CSP Shield blocks outbound network egress, with Code, Preview, and DocumentDiff tabs.',
     files: [
       { path: 'examples/mcp-app-artifact-demo.tsx', type: 'registry:example' },

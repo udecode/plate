@@ -200,7 +200,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-starter, agent-workspace, approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
       },
       {
         availability: 'early-access',

@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、28 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Potion、Paper、Plate Agent、29 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、28 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、29 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
 
 - **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
 - **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
@@ -22,7 +22,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 ## 自有源码 `@plate-pro/*` 模块
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 28 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 29 个模块直接安装到你的代码库。
 
 | 模块 | 包含能力 | 文档与演示 | 安装命令 |
 | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 | `@plate-pro/mcp-apps` | 面向 SEP-1865 MCP Apps 微件的自托管跨源 Cloudflare Worker 沙箱代理，提供签名启动令牌与 HTTP CSP 强制校验 | [文档](/cn/docs/pro/slices/mcp-apps)、[演示](/blocks/mcp-app-artifact-demo) | `npx shadcn@latest add @plate-pro/mcp-apps` |
 | `@plate-pro/approvals` | 锁不变式审批、CODEOWNERS 法定人数签核、已验证有效期定时巡检与 D1 Worker | [文档](/cn/docs/pro/slices/approvals)、[演示](/blocks/approvals-demo) | `npx shadcn@latest add @plate-pro/approvals` |
 | `@plate-pro/board-workspace` | 基于 `BaseBoardPlugin` 与 7 种图形插件的可视化白板，含受限空间智能体工具与叠层同步 | [文档](/cn/docs/pro/slices/board-workspace)、[演示](/blocks/board-demo) | `npx shadcn@latest add @plate-pro/board-workspace` |
+| `@plate-pro/branch-review` | 无 `platejs` 依赖的多文档智能体分支审阅与工作区原子重构 Cloudflare Worker、D1 持久化存储与 MCP 审阅工具 | [文档](/docs/pro/slices/branch-review)、[演示](/blocks/branch-review-inbox-demo) | `npx shadcn@latest add @plate-pro/branch-review` |
 | `@plate-pro/change-requests` | Word `.docx` 修订记录导入（建议与直接红线模式）与多作者变更审阅助手 | [文档](/cn/docs/pro/slices/change-requests)、[演示](/blocks/mobile-diff-demo) | `npx shadcn@latest add @plate-pro/change-requests` |
 | `@plate-pro/citations` | BibTeX/CSL-JSON 解析器、交叉引用索引器与 Typst/Tufte HTML/Word OOXML 引文编译 Worker | [文档](/cn/docs/pro/slices/citations)、[演示](/blocks/citations-demo) | `npx shadcn@latest add @plate-pro/citations` |
 | `@plate-pro/collab-do` | 支持休眠的 Cloudflare Durable Object 房间，内置 SQLite 存储、D1 投影、签名令牌与 MCP 端点 | [文档](/cn/docs/pro/slices/collab-do) | `npx shadcn@latest add @plate-pro/collab-do` |

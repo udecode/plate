@@ -39,6 +39,7 @@ export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
 
 const BUSINESS_SLICE_NAMES = new Set([
   'approvals',
+  'branch-review',
   'context-chips',
   'document-tabs',
   'gitsync',
@@ -75,6 +76,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'A whiteboard with notes, shapes, arrows, frames and pen strokes.',
       title: 'Board',
+    },
+    'branch-review-inbox-demo': {
+      description:
+        'Review multi-doc agent WorkspaceBranch diffs across a folder tree, enforce write-set fences, run locked-clause-safe find/replace, and merge approved files atomically.',
+      title: 'Branch review inbox',
     },
     'chat-doc-artifact-demo': {
       description:

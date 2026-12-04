@@ -2056,4 +2056,50 @@ export const registryFeatures: Registry['items'] = [
       examples: ['smart-chip-demo'],
     },
   },
+  {
+    description:
+      'Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
+    files: [
+      {
+        path: 'lib/branch-inbox-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-branch-inbox-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-branch-inbox.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/diff', title: 'Diff' }],
+      examples: ['branch-review-inbox-demo'],
+    },
+    name: 'workspace-branch-inbox',
+    title: 'Workspace Branch Inbox',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
+    files: [
+      {
+        path: 'lib/branch-inbox-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/workspace-branch-inbox-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/diff', title: 'Diff' }],
+      examples: ['branch-review-inbox-demo'],
+    },
+    name: 'workspace-branch-inbox-static',
+    title: 'Workspace Branch Inbox Static',
+    type: 'registry:component',
+  },
 ];

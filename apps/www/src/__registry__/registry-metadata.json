@@ -1,5 +1,5 @@
 {
-  "generation": "b5ec1ce31971244db5822942ac98f93b83a9caa4218d8f8e6543eb79faa396de",
+  "generation": "e398a8cccfdfde031c30ababd167baba3efc6c1333661b1d13893655c3b11a5d",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7412,6 +7412,81 @@
           ]
         },
         {
+          "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox",
+          "title": "Workspace Branch Inbox",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/diff",
+            "@plate/diff-colors",
+            "button"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox-static",
+          "title": "Workspace Branch Inbox Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -7864,6 +7939,18 @@
             }
           ],
           "name": "agent-policy",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "branch-inbox-engine",
           "type": "registry:lib"
         },
         {
@@ -8840,6 +8927,38 @@
           "registryDependencies": [
             "@plate/agent-artifact-workspace",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.",
+          "files": [
+            {
+              "path": "examples/branch-review-inbox-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "iframeHeight": 820
+          },
+          "name": "branch-review-inbox-demo",
+          "title": "Branch Review Inbox",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/lock",
+            "@plate/workspace-branch-inbox",
+            "button"
           ]
         },
         {
@@ -20279,6 +20398,81 @@
           ]
         },
         {
+          "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox",
+          "title": "Workspace Branch Inbox",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/diff",
+            "@plate/diff-colors",
+            "button"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox-static",
+          "title": "Workspace Branch Inbox Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -20731,6 +20925,18 @@
             }
           ],
           "name": "agent-policy",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "branch-inbox-engine",
           "type": "registry:lib"
         },
         {
@@ -21707,6 +21913,38 @@
           "registryDependencies": [
             "@plate/agent-artifact-workspace",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.",
+          "files": [
+            {
+              "path": "examples/branch-review-inbox-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "iframeHeight": 820
+          },
+          "name": "branch-review-inbox-demo",
+          "title": "Branch Review Inbox",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/lock",
+            "@plate/workspace-branch-inbox",
+            "button"
           ]
         },
         {
@@ -33144,6 +33382,81 @@
           ]
         },
         {
+          "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox",
+          "title": "Workspace Branch Inbox",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/diff",
+            "@plate/diff-colors",
+            "button"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/workspace-branch-inbox-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-branch-inbox-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "examples": [
+              "branch-review-inbox-demo"
+            ]
+          },
+          "name": "workspace-branch-inbox-static",
+          "title": "Workspace Branch Inbox Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -33596,6 +33909,18 @@
             }
           ],
           "name": "agent-policy",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
+          "files": [
+            {
+              "path": "lib/branch-inbox-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "branch-inbox-engine",
           "type": "registry:lib"
         },
         {
@@ -34572,6 +34897,38 @@
           "registryDependencies": [
             "@plate/agent-artifact-workspace",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.",
+          "files": [
+            {
+              "path": "examples/branch-review-inbox-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/diff",
+                "title": "Diff"
+              }
+            ],
+            "iframeHeight": 820
+          },
+          "name": "branch-review-inbox-demo",
+          "title": "Branch Review Inbox",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/lock",
+            "@plate/workspace-branch-inbox",
+            "button"
           ]
         },
         {

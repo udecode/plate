@@ -168,6 +168,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'live-blocks-security',
         title: 'Live Blocks admission, projections & receipts',
       },
+      {
+        id: 'workspace-branch-inbox-and-refactor-locks',
+        title:
+          'Workspace branch review inbox, refactor locks & zero-oracle cross-doc comments',
+      },
     ],
     id: 'agents',
   },
@@ -340,6 +345,29 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: ['@plate/board', '@plate-pro/collab-do'],
     relatedPluginHref: '/docs/board',
     title: 'Board Workspace & Spatial Agent',
+  },
+  {
+    category: 'governance',
+    demoHref: '/blocks/branch-review-inbox-demo',
+    description:
+      'Durable Cloudflare Worker and D1 optimistic-CAS multi-doc branch review inbox, cross-doc comment triage, MCP 2025-11-25 coding-agent loop, and Claude Code / Cursor / T3 Code hook snippets.',
+    docHref: '/docs/pro/slices/branch-review',
+    files: [
+      '@lib/branch-review/branch-inbox-engine.ts',
+      '@lib/branch-review/branch-review-store.ts',
+      '@lib/branch-review/branch-review-worker.ts',
+      '@lib/branch-review/branch-review-mcp.ts',
+      '@lib/branch-review/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
+    name: 'branch-review',
+    registryDependencies: [
+      '@plate/branch-inbox-engine',
+      '@plate/workspace-branch-inbox',
+      '@plate/diff',
+    ],
+    relatedPluginHref: '/docs/diff',
+    title: 'Branch Review Inbox & MCP Hooks',
   },
   {
     category: 'governance',

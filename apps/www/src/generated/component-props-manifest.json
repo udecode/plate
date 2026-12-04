@@ -7819,6 +7819,204 @@
         "description": "Interactive Voice-to-Suggestions workspace: pins voice recordings to any document block or embedded board frame, streams live transcripts, lowers spoken instructions into native Plate tracked suggestions, and syncs audio playback word-by-word with inline Accept/Reject controls."
       }
     ],
+    "workspace-branch-inbox": [
+      {
+        "name": "WorkspaceBranchInbox",
+        "props": [
+          {
+            "name": "branchId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "snapshots",
+            "required": true,
+            "type": "readonly BranchInboxDocSnapshot[]"
+          },
+          {
+            "name": "actions",
+            "required": false,
+            "type": "React.ReactNode",
+            "description": "Trailing toolbar content, such as a start-over button."
+          },
+          {
+            "name": "branchTitle",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "currentUserId",
+            "required": false,
+            "type": "string",
+            "default": "'reviewer'"
+          },
+          {
+            "name": "defaultComments",
+            "required": false,
+            "type": "readonly BranchReviewComment[]",
+            "default": "EMPTY_COMMENTS"
+          },
+          {
+            "name": "defaultPanel",
+            "required": false,
+            "type": "InboxPanel | null",
+            "default": "null"
+          },
+          {
+            "name": "defaultRefactorQuery",
+            "required": false,
+            "type": "Partial<WorkspaceRefactorQuery>"
+          },
+          {
+            "name": "onCommentsChange",
+            "required": false,
+            "type": "(comments: readonly BranchReviewComment[]) => void"
+          },
+          {
+            "name": "onMerge",
+            "required": false,
+            "type": "( files: readonly BranchInboxFileEntry[] ) => Promise<SelectiveBranchMergeResult> | SelectiveBranchMergeResult"
+          },
+          {
+            "name": "onRebase",
+            "required": false,
+            "type": "( files: readonly BranchInboxFileEntry[] ) => Promise<RebaseApprovedResult> | RebaseApprovedResult"
+          },
+          {
+            "name": "onStageRefactor",
+            "required": false,
+            "type": "(plan: WorkspaceRefactorPlan) => void"
+          },
+          {
+            "name": "plugins",
+            "required": false,
+            "type": "readonly PluginReference[]",
+            "description": "Isolated render plugins for `<DocumentDiff>`."
+          },
+          {
+            "name": "policy",
+            "required": false,
+            "type": "BranchWriteSetPolicy",
+            "default": "EMPTY_POLICY"
+          },
+          {
+            "name": "refactorDocs",
+            "required": false,
+            "type": "readonly WorkspaceRefactorDocInput[]",
+            "description": "Docs the find/replace panel scans. Defaults to every branch head."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "branch-inbox-fence",
+              "workspace-branch-inbox"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "WorkspaceBranchInboxStatic",
+        "props": [
+          {
+            "name": "branchId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "files",
+            "required": true,
+            "type": "readonly BranchInboxFileEntry[]"
+          },
+          {
+            "name": "branchTitle",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "comments",
+            "required": false,
+            "type": "readonly BranchReviewComment[]",
+            "default": "EMPTY_COMMENTS"
+          },
+          {
+            "name": "policy",
+            "required": false,
+            "type": "BranchWriteSetPolicy",
+            "description": "Re-evaluates the write-set fence on the server before rendering."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-branch-inbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-branch-inbox-static"
+            ]
+          }
+        ]
+      }
+    ],
+    "workspace-branch-inbox-static": [
+      {
+        "name": "WorkspaceBranchInboxStatic",
+        "props": [
+          {
+            "name": "branchId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "files",
+            "required": true,
+            "type": "readonly BranchInboxFileEntry[]"
+          },
+          {
+            "name": "branchTitle",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "comments",
+            "required": false,
+            "type": "readonly BranchReviewComment[]",
+            "default": "EMPTY_COMMENTS"
+          },
+          {
+            "name": "policy",
+            "required": false,
+            "type": "BranchWriteSetPolicy",
+            "description": "Re-evaluates the write-set fence on the server before rendering."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/workspace-branch-inbox-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-branch-inbox-static"
+            ]
+          }
+        ]
+      }
+    ],
     "writing-replay": [
       {
         "name": "WritingReplayPlayer",

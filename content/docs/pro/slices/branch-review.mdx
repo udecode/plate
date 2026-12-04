@@ -1,0 +1,62 @@
+---
+title: Branch Review Inbox
+description: Review multi-document agent branches and atomic workspace refactors on Cloudflare Workers and D1 with cross-document comment triage and MCP coding-agent hooks.
+---
+
+<ComponentPreview
+  name="branch-review-inbox-demo"
+  height="720px"
+  caption="Review multi-document WorkspaceBranch edits across a folder tree, enforce write-set fences, preview atomic workspace find/replace skipping locked and private docs, and merge approved files in one click."
+/>
+
+<ProSliceInfo name="branch-review" />
+
+## What it solves
+
+- Stores multi-document branch review sessions, file dispositions, and cross-document comment threads in Cloudflare D1 with single-row optimistic concurrency checks (`expectedVersion`) and scoped `Idempotency-Key` replay safety.
+- Shares one authorization service across the REST Worker and the Streamable HTTP MCP (`2025-11-25`) endpoint so coding agents (Claude Code, Cursor, T3 Code) submit staged branches, poll structured review feedback, and never self-approve files or resolve another reviewer's comments.
+- Generates safe environment-variable MCP hook configurations (`buildAgentHookSkillSnippet`) without writing raw tokens to disk.
+- Compiles under strict Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker runtime overhead and pairs directly with `@plate-business/security-kernel` (`kernel.createBusinessBranchReviewGuard()`) for server-authoritative write-set fences, refactor locks, zero-oracle cross-document comment projection, and tamper-evident audit receipts.
+
+## Quickstart
+
+```ts
+import {
+  createBranchReviewService,
+  createBranchReviewWorkerHandler,
+} from '@/lib/branch-review/branch-review-worker';
+import { D1BranchReviewStore } from '@/lib/branch-review/branch-review-store';
+import { createBranchReviewMcpHandler } from '@/lib/branch-review/branch-review-mcp';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const store = new D1BranchReviewStore(env.DB);
+    const service = createBranchReviewService({ store });
+    const url = new URL(request.url);
+
+    if (url.pathname === '/mcp') {
+      return createBranchReviewMcpHandler({
+        authenticate: async (req) => verifySession(req),
+        service,
+        store,
+      })(request);
+    }
+
+    return createBranchReviewWorkerHandler({
+      authenticate: async (req) => verifySession(req),
+      service,
+      store,
+    })(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/branch-review` or `npx @platejs/cli sync @plate-pro/branch-review` copies `@lib/branch-review/README.md` into your repository with full route specs, D1 schema SQL, and Business guard wiring notes.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

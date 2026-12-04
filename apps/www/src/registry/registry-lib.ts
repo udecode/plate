@@ -50,4 +50,17 @@ export const registryLib: Registry['items'] = [
     name: 'agent-policy',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.',
+    files: [
+      {
+        path: 'lib/branch-inbox-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'branch-inbox-engine',
+    type: 'registry:lib',
+  },
 ];
