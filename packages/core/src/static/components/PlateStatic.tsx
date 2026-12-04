@@ -98,6 +98,7 @@ export const ElementStatic = React.memo(
 function BaseLeafStatic({
   decorations,
   editor,
+  isLast = false,
   path,
   text = { text: '' },
 }: {
@@ -105,6 +106,8 @@ function BaseLeafStatic({
   editor: SlateEditor;
   path: Path;
   text: TText;
+  /** Whether the text is the last child of its parent. */
+  isLast?: boolean;
 }) {
   const renderLeaf = pipeRenderLeafStatic(editor);
   const renderText = pipeRenderTextStatic(editor);
@@ -112,12 +115,29 @@ function BaseLeafStatic({
   const decoratedLeaves = TextApi.decorations(text, decorations);
 
   const leafElements = decoratedLeaves.map(({ leaf, position }, index) => {
+    const string = (
+      <span data-slate-string={true}>
+        {leaf.text === '' ? '\uFEFF' : leaf.text}
+      </span>
+    );
+
+    // COMPAT: Browsers do not render a line break that ends a block, so a
+    // second one follows it, as in the editor. It is display-only, so HTML
+    // deserialization skips it.
+    const isTrailing =
+      isLast &&
+      index === decoratedLeaves.length - 1 &&
+      leaf.text.endsWith('\n');
+
     const leafElement = renderLeaf({
       attributes: { 'data-slate-leaf': true },
-      children: (
-        <span data-slate-string={true}>
-          {leaf.text === '' ? '\uFEFF' : leaf.text}
-        </span>
+      children: isTrailing ? (
+        <>
+          {string}
+          <span data-plate-prevent-deserialization>{'\n'}</span>
+        </>
+      ) : (
+        string
       ),
       leaf: leaf as TText,
       leafPosition: position,
@@ -140,6 +160,7 @@ export const LeafStatic = React.memo(BaseLeafStatic, (prev, next) => {
   return (
     // prev.text === next.text &&
     TextApi.equals(next.text, prev.text) &&
+    next.isLast === prev.isLast &&
     isTextDecorationsEqual(next.decorations, prev.decorations)
   );
 });
@@ -194,6 +215,7 @@ function Children({
             key={i}
             decorations={ds}
             editor={editor}
+            isLast={i === children.length - 1}
             path={p}
             text={child}
           />

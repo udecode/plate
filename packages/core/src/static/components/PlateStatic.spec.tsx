@@ -283,6 +283,26 @@ describe('PlateStatic Memoization', () => {
     expect(getElementRenderCount()).toBe(2);
   });
 
+  it('re-renders a leaf that is no longer the last text of its block', () => {
+    const editor = createEditor({
+      value: [{ children: [{ text: 'one\n' }], type: 'p' }],
+    });
+
+    const { container, rerender } = render(<PlateStatic editor={editor} />);
+
+    editor.children[0] = {
+      ...editor.children[0],
+      children: [editor.children[0].children[0], { bold: true, text: 'two' }],
+    };
+
+    rerender(<PlateStatic editor={editor} />);
+
+    // The display-only line break after 'one\n' would be an empty line here.
+    expect(
+      container.querySelector('[data-slate-node="element"]')!.textContent
+    ).toBe('one\ntwo');
+  });
+
   describe('when rendering unknown element type', () => {
     it('does not crash when encountering an element with an unknown type', () => {
       const editor = createSlateEditor({
