@@ -270,6 +270,13 @@ const VIRAL_BLOCKS = [
     title: 'Ink-to-action gestures',
   },
   {
+    description:
+      'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
+    docHref: '/docs/timeline',
+    slug: 'timeline-demo',
+    title: 'Timeline spotlight tour',
+  },
+  {
     description: 'Turn spoken feedback into anchored tracked suggestions.',
     docHref: '/docs/suggestion',
     slug: 'voice-suggestions-demo',

@@ -2,6 +2,7 @@ import {
   ArrowRightIcon,
   CheckIcon,
   Link2Icon,
+  LockIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -67,7 +68,7 @@ const CAPABILITIES: ReadonlyArray<{
     },
     docs: [
       { path: '/docs/ai' },
-      { label: 'Live Blocks', path: '/docs/pro/slices/live-blocks' },
+      { label: 'Live Blocks', path: '/docs/live-block' },
     ],
     id: 'ai',
     title: {
@@ -89,27 +90,33 @@ const CAPABILITIES: ReadonlyArray<{
     title: { cn: 'Board 白板与 Ink 手写', en: 'Board & Ink Canvas' },
   },
   {
-    demo: '/blocks/database-portal-demo',
+    demo: '/blocks/vault-bridge-workbench-demo',
     description: {
-      cn: '带类型列与状态标签的数据库表格，以及基于多根文档的双向同步区块。',
-      en: 'Typed database tables with status pills, plus two-way synced blocks backed by multi-root documents.',
+      cn: '本地优先的多文档工作区，含类型化表格、同步区块，以及与真实 .md 文件双向同步的 Markdown 库。',
+      en: 'Local-first multi-doc workspaces with typed tables, synced blocks, and a vault that two-way syncs real .md files.',
     },
-    docs: [{ path: '/docs/roots' }],
+    docs: [
+      { label: 'Workspace', path: '/docs/workspace' },
+      { label: 'Markdown', path: '/docs/markdown' },
+    ],
     id: 'tables',
     title: {
-      cn: '关系型表格与同步区块',
-      en: 'Relational Tables & Synced Blocks',
+      cn: '工作区、表格与 Markdown 库',
+      en: 'Workspace, Tables & Markdown Vault',
     },
   },
   {
     demo: '/blocks/collaboration-demo',
     description: {
-      cn: '可自托管的原生同步、在线光标、离线重放与 Cloudflare DO 房间。',
-      en: 'Self-hostable native sync, presence cursors, offline replay, and Cloudflare DO rooms.',
+      cn: '可自托管的原生同步、在线光标、离线重放、Cloudflare DO 房间与端到端加密中继。',
+      en: 'Self-hostable native sync, presence cursors, offline replay, Cloudflare DO rooms, and end-to-end encrypted relays.',
     },
-    docs: [{ path: '/docs/examples/collaboration-example' }],
+    docs: [
+      { path: '/docs/examples/collaboration-example' },
+      { label: 'Local sync', path: '/docs/local-sync' },
+    ],
     id: 'collaboration',
-    title: { cn: '实时协作', en: 'Real-time Collaboration' },
+    title: { cn: '实时协作与 E2EE', en: 'Real-time Sync & E2EE' },
   },
   {
     demo: '/blocks/guardrails-demo',
@@ -392,8 +399,10 @@ function Specimen({ id }: { id: CapabilityId }) {
       return (
         <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0 p-0">
           <div className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs">
-            <span className="font-medium">Launch tracker</span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-sky-700 dark:text-sky-300">
+            <span className="truncate font-mono font-medium">
+              launch-tracker.md
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-sky-700 dark:text-sky-300">
               <Link2Icon className="size-3" />
               Synced · 2 docs
             </span>
@@ -443,8 +452,8 @@ function Specimen({ id }: { id: CapabilityId }) {
               )}
             </div>
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
-              <span className="size-1.5 rounded-full bg-emerald-500" />
-              Synced
+              <LockIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+              E2EE · Synced
             </span>
           </div>
           <div className="flex flex-col gap-5">

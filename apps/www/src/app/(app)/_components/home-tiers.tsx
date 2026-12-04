@@ -113,8 +113,8 @@ const TIERS: ReadonlyArray<{
     cta: { href: '/pricing', label: { cn: '了解 Pro', en: 'Explore Pro' } },
     id: 'pro',
     note: {
-      cn: 'Potion 已上线 · 模块早期访问',
-      en: 'Potion live · Modules early access',
+      cn: 'Potion、Paper 与 Agent 演示已上线 · 模块早期访问',
+      en: 'Potion, Paper & Agent demos live · Modules early access',
     },
   },
   {

@@ -3,6 +3,7 @@
 import {
   ArrowRightIcon,
   ArrowUpIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronRightIcon,
   FileTextIcon,
@@ -26,8 +27,8 @@ const COPY = {
   cn: {
     agent: {
       actions: [
-        { href: '/cn/pricing', label: '申请 Pro 早期访问' },
-        { href: '/blocks/agent-starter-demo', label: '在线演示' },
+        { href: 'https://agent.platejs.org', label: '在线演示' },
+        { href: '/cn/pricing', label: '早期访问' },
       ],
       features: [
         'PromptEditor 富文本输入',
@@ -35,7 +36,7 @@ const COPY = {
         'Live Blocks 实时区块',
         '沙箱化 MCP Apps',
       ],
-      status: '早期访问',
+      status: '在线演示 · 早期访问',
       subtitle:
         '基于 Next.js 16 与 AI SDK 的智能体工作区，含 PromptEditor、实时产物、Live Blocks 与沙箱化 MCP Apps',
       views: [
@@ -46,10 +47,10 @@ const COPY = {
     },
     paper: {
       actions: [
-        { href: '/cn/pricing', label: '申请 Pro 早期访问' },
-        { href: '/cn/docs/examples/export', label: '导出与 DOCX 文档' },
+        { href: 'https://paper.platejs.org', label: '在线演示' },
+        { href: '/cn/pricing', label: '早期访问' },
       ],
-      status: '早期访问',
+      status: '在线演示 · 早期访问',
       features: [
         '原生 DOM 分页（PaginationPlugin）',
         '标尺与页边距',
@@ -66,10 +67,10 @@ const COPY = {
     },
     potion: {
       actions: [
-        { href: '/cn/pricing', label: '查看 Pro 定价' },
-        { href: '/create', label: '在 Create 中自定义' },
+        { href: 'https://potion.platejs.org', label: '在线演示' },
+        { href: '/cn/pricing', label: 'Pro 定价' },
       ],
-      status: '现已可用',
+      status: '在线演示 · 现已可用',
       features: [
         '嵌套页面与侧边栏树',
         '关系型数据库视图',
@@ -88,8 +89,8 @@ const COPY = {
   en: {
     agent: {
       actions: [
-        { href: '/pricing', label: 'Join Pro early access' },
-        { href: '/blocks/agent-starter-demo', label: 'Live demo' },
+        { href: 'https://agent.platejs.org', label: 'Live demo' },
+        { href: '/pricing', label: 'Early access' },
       ],
       features: [
         'Rich PromptEditor input',
@@ -97,7 +98,7 @@ const COPY = {
         'Live Blocks',
         'Sandboxed MCP Apps',
       ],
-      status: 'Early access',
+      status: 'Live demo · Early access',
       subtitle:
         'Next.js 16 + AI SDK agent workspace with PromptEditor, live artifacts, Live Blocks, and sandboxed MCP Apps',
       views: [
@@ -108,10 +109,10 @@ const COPY = {
     },
     paper: {
       actions: [
-        { href: '/pricing', label: 'Join Pro early access' },
-        { href: '/docs/examples/export', label: 'Export & DOCX docs' },
+        { href: 'https://paper.platejs.org', label: 'Live demo' },
+        { href: '/pricing', label: 'Early access' },
       ],
-      status: 'Early access',
+      status: 'Live demo · Early access',
       features: [
         'Native DOM pagination (PaginationPlugin)',
         'Ruler & page margins',
@@ -128,10 +129,10 @@ const COPY = {
     },
     potion: {
       actions: [
-        { href: '/pricing', label: 'See Pro pricing' },
-        { href: '/create', label: 'Customize in Create' },
+        { href: 'https://potion.platejs.org', label: 'Live demo' },
+        { href: '/pricing', label: 'Pro pricing' },
       ],
-      status: 'Available now',
+      status: 'Live demo · Available now',
       features: [
         'Nested pages & sidebar tree',
         'Relational database views',
@@ -305,6 +306,7 @@ function TemplateCard({
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
           {actions.map((action, index) => {
             const external = ABSOLUTE_HREF_REGEX.test(action.href);
+            const Icon = external ? ArrowUpRightIcon : ArrowRightIcon;
 
             return (
               <Button
@@ -320,7 +322,7 @@ function TemplateCard({
                   target={external ? '_blank' : undefined}
                 >
                   {action.label}
-                  {index === 0 ? <ArrowRightIcon className="size-3.5" /> : null}
+                  {index === 0 ? <Icon className="size-3.5" /> : null}
                 </Link>
               </Button>
             );
