@@ -19,6 +19,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'react',
       'react-virtualized',
       'testing',
+      'workspace',
     ],
   }),
   Object.freeze({

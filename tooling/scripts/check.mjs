@@ -1207,6 +1207,9 @@ export const steps = [
     private: true,
     run: 'pnpm check:workspace-invariants',
     light: 'pnpm check:workspace-invariants --light',
+    invariant:
+      'Workspace URL grammar, early-cutoff indexes and O(delta) buckets, commit-group atomicity, project-before-filter Shape ACLs, lens wire non-interference, LRU retention safety, and deterministic alias resolution hold.',
+    fix: 'Fix packages/plitejs/src/workspace/ or lens-change-lift.ts and rerun pnpm check workspace-invariants',
     affected: runsScript(
       'packages/plitejs/scripts/workspace-invariants.ts',
       'packages/plitejs/src/workspace/',
