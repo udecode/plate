@@ -147,14 +147,15 @@ export default function VersionHistoryDemo() {
       schema,
     });
     const prepared = prepareDiff({ comparison, editor, schema });
+    const outcome =
+      prepared.kind === 'ready'
+        ? await applyDiff({ diff: prepared.diff, editor })
+        : null;
 
-    setStatus(
-      describeOutcome(
-        prepared.kind === 'ready'
-          ? await applyDiff({ diff: prepared.diff, editor })
-          : null
-      )
-    );
+    setStatus(describeOutcome(outcome));
+    if (outcome?.kind === 'applied' || outcome?.kind === 'unchanged') {
+      editor.api.dom.focus();
+    }
   };
 
   // The diff's comparison carries its preview schema, so compare the live

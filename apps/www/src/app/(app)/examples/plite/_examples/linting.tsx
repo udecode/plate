@@ -207,6 +207,7 @@ const LintingPanel = ({
     });
     setLintMode(mode);
     setSourceLabel('fixed');
+    editor.api.dom.focus();
   };
 
   const receiveServerDiagnostics = () => {

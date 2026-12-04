@@ -201,6 +201,8 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const [embedding, setEmbedding] = React.useState(false);
   const [link, setLink] = React.useState('');
   const slotRef = React.useRef<HTMLDivElement>(null);
+  const pickButtonRef = React.useRef<HTMLButtonElement>(null);
+  const restoreSlotFocusRef = React.useRef(false);
   const currentContent = CONTENT[element.kind];
   const currentFile = task?.file;
   const progress = Math.round((state?.progress.fraction ?? 0) * 100);
@@ -230,10 +232,50 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     },
   });
 
-  const closeEmbed = () => {
+  const captureSlotFocus = () => {
+    const slot = slotRef.current;
+
+    if (
+      slot &&
+      document.activeElement &&
+      slot.contains(document.activeElement)
+    ) {
+      restoreSlotFocusRef.current = true;
+    }
+  };
+
+  const cancelUpload = () => {
+    captureSlotFocus();
+    api.cancel(nodeKey);
+  };
+
+  const closeEmbed = (restoreFocus = true) => {
+    if (restoreFocus) captureSlotFocus();
     setEmbedding(false);
     setLink('');
   };
+
+  React.useEffect(() => {
+    if (!restoreSlotFocusRef.current || loading || showEmbedForm) return;
+    restoreSlotFocusRef.current = false;
+    const pickButton = pickButtonRef.current;
+
+    if (pickButton && pickButton.isConnected && !pickButton.disabled) {
+      pickButton.focus();
+    } else if (!disabled) {
+      editor.api.dom.focus();
+    }
+  }, [canPick, disabled, editor, loading, showEmbedForm]);
+
+  React.useEffect(
+    () => () => {
+      if (restoreSlotFocusRef.current) {
+        restoreSlotFocusRef.current = false;
+        editor.api.dom.focus();
+      }
+    },
+    [editor]
+  );
 
   const embedLink = () => {
     const trimmed = link.trim();
@@ -269,7 +311,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       );
       tx.nodes.unset('kind', { at: nodeKey });
     });
-    closeEmbed();
+    closeEmbed(false);
     editor.api.dom.focus();
   };
 
@@ -376,7 +418,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                 actionClassName,
                 'text-muted-foreground hover:bg-background hover:text-foreground'
               )}
-              onClick={closeEmbed}
+              onClick={() => closeEmbed()}
               type="button"
             >
               Cancel
@@ -455,6 +497,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <button
+                ref={pickButtonRef}
                 className="flex min-w-0 cursor-pointer items-center p-3 text-start disabled:cursor-not-allowed"
                 disabled={loading || disabled || !canPick}
                 onClick={() => openFilePicker()}
@@ -512,7 +555,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                   actionClassName,
                   'text-muted-foreground hover:bg-background hover:text-foreground'
                 )}
-                onClick={() => api.cancel(nodeKey)}
+                onClick={cancelUpload}
                 type="button"
               >
                 Cancel
@@ -535,7 +578,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
           <button
             aria-label="Cancel upload"
             className={cn(frostedClassName, 'absolute end-2 top-2')}
-            onClick={() => api.cancel(nodeKey)}
+            onClick={cancelUpload}
             type="button"
           >
             Cancel

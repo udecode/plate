@@ -780,6 +780,29 @@ export const steps = [
     ),
     key: [],
   },
+  {
+    name: 'www-focus-browser',
+    cores: 2,
+    holds: ['apps/www/.source-dev', 'apps/www/.next'],
+    private: true,
+    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/regressions/ui-action-focus-continuity.spec.ts && PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:firefox tests/browser/regressions/ui-action-focus-continuity.spec.ts',
+    fix: 'Fix editor/composer/slot focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
+    invariant:
+      'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) preserves live focus across Chromium and Firefox without dropping to document.body.',
+    optIn: '--browser',
+    affected: touches(
+      'apps/www/playwright.config.ts',
+      'apps/www/scripts/run-www-browser.mjs',
+      'apps/www/src/app/(app)/examples/plite/_examples/linting.tsx',
+      'apps/www/src/registry/components/editor/comment.tsx',
+      'apps/www/src/registry/components/editor/discussion.tsx',
+      'apps/www/src/registry/components/editor/upload.tsx',
+      'apps/www/src/registry/examples/version-history-demo.tsx',
+      'apps/www/tests/browser/global-setup.ts',
+      'apps/www/tests/browser/regressions/ui-action-focus-continuity.spec.ts'
+    ),
+    key: [],
+  },
   ...PLITEJS_TEST_SHARDS.map((shard) => ({
     name: shard.name,
     cores: shard.cores,
@@ -1702,6 +1725,30 @@ export const steps = [
     key: [],
   },
   {
+    name: 'ui-focus-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:ui-focus-invariants',
+    light: 'pnpm check:ui-focus-invariants --light',
+    invariant:
+      'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, and toolbar buttons) never orphan focus onto document.body, detached nodes, or disabled buttons.',
+    fix: "Restore focus to the owning editor, active composer, or restored slot control; debug with pnpm check:ui-focus-invariants --case='<id>'",
+    affected: runsScript(
+      'apps/www/scripts/ui-focus-invariants.tsx',
+      'apps/www/scripts/styles-toolbar-invariants-dom.ts',
+      'apps/www/src/app/(app)/examples/plite/_examples/linting.tsx',
+      'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/comment.tsx',
+      'apps/www/src/registry/components/editor/discussion.tsx',
+      'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/mark-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/upload.tsx',
+      'apps/www/src/registry/examples/version-history-demo.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,
@@ -2433,8 +2480,6 @@ export const manualOnly = {
   'test:watch': 'Watch mode.',
   'test:create-install':
     'Installs registry items into disposable workspaces over the network.',
-  'test:www-browser:firefox':
-    'Runs www Playwright specs against a running www server.',
   'test:www-browser:webkit':
     'Runs www Playwright specs against a running www server.',
   'typecheck:all':

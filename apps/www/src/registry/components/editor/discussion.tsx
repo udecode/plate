@@ -1206,6 +1206,7 @@ function SuggestionDiscussionCard({
 
       <CommentComposer
         ariaLabel="Comment on suggestion"
+        autoFocus={composerVersion > 0}
         cancelLabel="Cancel reply"
         key={composerVersion}
         onCancel={() => {

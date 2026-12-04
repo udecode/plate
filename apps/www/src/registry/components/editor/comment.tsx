@@ -30,7 +30,12 @@ import {
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  useCreateEditor,
+  useEditor,
+  useEditorReadOnly,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -148,6 +153,37 @@ export function CommentComposer(props: {
   return <CommentInput {...props} showAvatar />;
 }
 
+function CommentFocusRestorer({
+  formRef,
+  restoreTick,
+}: {
+  formRef: React.RefObject<HTMLFormElement | null>;
+  restoreTick: number;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const handledTickRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (readOnly || restoreTick === handledTickRef.current) return;
+    handledTickRef.current = restoreTick;
+    const active = document.activeElement;
+    const form = formRef.current;
+
+    if (
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      (form && form.contains(active))
+    ) {
+      editor.api.dom.focus();
+    }
+  }, [editor, formRef, readOnly, restoreTick]);
+
+  return null;
+}
+
 function CommentInput({
   ariaLabel,
   autoFocus = false,
@@ -193,6 +229,9 @@ function CommentInput({
   const [failed, setFailed] = React.useState(false);
   const submitting = React.useRef(false);
   const dirtyRef = React.useRef(false);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
+
   const cancel = () => {
     onInteractionChange?.(false);
     onCancel?.();
@@ -205,6 +244,10 @@ function CommentInput({
     }
     const nextBody = normalizeBody(commentEditor.read.value().children);
     if (!nextBody) return;
+    const form = formRef.current;
+    const shouldRestoreFocus = Boolean(
+      form && document.activeElement && form.contains(document.activeElement)
+    );
     submitting.current = true;
     setSaving(true);
     setFailed(false);
@@ -228,6 +271,9 @@ function CommentInput({
     } finally {
       submitting.current = false;
       setSaving(false);
+      if (shouldRestoreFocus) {
+        setFocusRestoreTick((tick) => tick + 1);
+      }
       onInteractionChange?.(
         applied
           ? false
@@ -238,6 +284,7 @@ function CommentInput({
 
   return (
     <form
+      ref={formRef}
       aria-busy={saving}
       className="flex w-full"
       data-editor-keep-selection-visible
@@ -266,6 +313,10 @@ function CommentInput({
             onInteractionChange?.(nextCanSubmit || saving);
           }}
         >
+          <CommentFocusRestorer
+            formRef={formRef}
+            restoreTick={focusRestoreTick}
+          />
           <EditorContainer variant="comment">
             <Editor
               aria-label={ariaLabel}
@@ -505,6 +556,7 @@ export function CommentThreadCard({
       {showReply && (!thread.resolution || interactions.has('reply')) && (
         <CommentComposer
           ariaLabel="Reply to thread"
+          autoFocus={replyVersion > 0}
           cancelLabel="Cancel reply"
           key={replyVersion}
           onCancel={() => {
