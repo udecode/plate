@@ -220,7 +220,7 @@ Each `AuthoredChange` has its `id`, `authorId`, `createdAt`, `kind`, current `ra
 
 Except for a split or join inside a top-level block, no revision covers where a change sits, so an edit before it keeps the revision. Its `ranges` can move while its revision stays the same, so read them again after each document change. A join, split, wrap or unwrap's revision ignores the text and leaves inside the element, so typing inside keeps it. It changes when the element's own fields change, or the order or shapes of the elements inside it. The revision of a split or join inside a top-level block, such as a quote, also covers its index inside that block, because a decision merges its line into the block before it. The index counts blocks, so it does not say which block comes before the line. After the blocks before it change order, or one of them is replaced or changes type, a decision read before still applies and merges the line into the block now before it. A block that lands between the halves of a top-level split or join also keeps the revision, and a decision read before merges the line into that block.
 
-A decision names the changes as they were read, and a change whose revision moved since returns `stale`. A decision never waits on another author's pending change, which stays pending on what the decision leaves. Accepting a change can still need other changes of the same author accepted with it, such as a link that author split and then changed on one half, and rejecting one can need its dependants rejected. The result is then `blocked`, `with` names the changes it needs, and nothing applies. The editor never decides a change you did not name, with one exception: in an editor with no shared sync room, an Editing write that replaces a selection holding another author's whole pending deletion accepts that deletion in the same undo step. Accepting a line someone typed right after another author's pending join applies without waiting for that join. The line stays where it is stored, and accepting the join later places it after the joined line, as deciding both at once does. Between different authors, the order of decisions can still change where such a line ends. It can also change where a line someone moved in Editing ends when the split that made it is rejected. Several decisions in one call decide together:
+A decision names the changes as they were read, and a change whose revision moved since returns `stale`. A decision never waits on another author's pending change, which stays pending on what the decision leaves. Accepting a change can still need other changes of the same author accepted with it, such as a link that author split and then changed on one half, and rejecting one can need its dependants rejected. The result is then `blocked`, `with` names the changes it needs, and nothing applies. By default, the editor never decides a change you did not name, with one exception: in an editor with no shared sync room, an Editing write that replaces a selection holding another author's whole pending deletion accepts that deletion in the same undo step. Accepting a line someone typed right after another author's pending join applies without waiting for that join. The line stays where it is stored, and accepting the join later places it after the joined line, as deciding both at once does. Between different authors, the order of decisions can still change where such a line ends. It can also change where a line someone moved in Editing ends when the split that made it is rejected. Several decisions in one call decide together:
 
 ```tsx
 if (result.status === "blocked") {
@@ -232,6 +232,18 @@ if (result.status === "blocked") {
   ]);
 }
 ```
+
+Pass `cascade: true` on an `at`, `changes`, or `groups` decision to include required same-author dependencies atomically in the same update and undo step:
+
+```tsx
+const decided = authored.update.decide({
+  action: "accept",
+  groups: [card],
+  cascade: true,
+});
+```
+
+Cascading activates only when every contributing decision in the call sets `cascade: true` and all matched changes share one author and one action. Foreign-author dependencies or opposite-verdict requirements fail closed as `blocked` with no document mutation, and `result.with` lists the blockers discovered so far. `authored.update.withdraw` does not cascade.
 
 Read semantic detail when the reviewer opens one change:
 
@@ -443,7 +455,7 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 | `authored.read.outcome(id, incarnation?)`  | Read whether a change (or specific incarnation) is pending, accepted, rejected or `'contested'`, or `null` when it left with no verdict. |
 | `authored.read.gridLocked(node)`           | Read whether a table waits as a suggested deletion or holds a pending row, column, or format suggestion. |
 | `authored.read.reviewOf(node)`             | Read a stored node's pending marks and the accepted values of the properties they format. |
-| `authored.update.decide(decision)`         | Accept or reject changes, cards, or `{ action, all: true, authorId? }`; an array of decisions decides together. |
+| `authored.update.decide(decision)`         | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`; pass `cascade: true` on `at`, `changes`, or `groups` to include required same-author dependencies atomically. |
 | `authored.update.withdraw(changes)`        | Remove the writing view's author's own pending changes and record no decision.         |
 | `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one proposal (`granularity: 'document'`) or one per changed top-level block (`granularity: 'block'`); accepts optional `data`. |
 | `authored.api.setView(view)`               | Change the policy on this exact view.                                                  |

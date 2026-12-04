@@ -420,7 +420,9 @@ type AuthoredUpdate = {
    * Accept or reject changes in this update, which records nothing. Several
    * decisions decide together, so changes that wait on each other can be
    * accepted and rejected in one call. A blocked result names the changes to
-   * decide with them.
+   * decide with them. Pass `cascade: true` on a single-author `at`, `changes`,
+   * or `groups` decision to include required same-author dependencies
+   * atomically while still returning `blocked` on foreign-author dependencies.
    */
   decide: TxDeclaredMethod<
     (
@@ -1838,8 +1840,9 @@ export const createAuthoredPlugin = (
     let conflicting = false;
 
     const stale = new Set<string>();
+    const decisionList = [decisions].flat();
 
-    for (const decision of [decisions].flat()) {
+    for (const decision of decisionList) {
       if (decision.all === true || decision.at !== undefined) continue;
       const reads = decision.groups ?? decision.changes ?? [];
       const isGroups = decision.groups !== undefined;
@@ -1855,7 +1858,10 @@ export const createAuthoredPlugin = (
     if (stale.size > 0) {
       return { result: { ids: [...stale], status: 'stale' } };
     }
-    for (const decision of [decisions].flat()) {
+    let anyCascade = false;
+    let allContributingCascade = true;
+
+    for (const decision of decisionList) {
       let decided: readonly string[];
 
       if (decision.all === true) {
@@ -1914,6 +1920,14 @@ export const createAuthoredPlugin = (
         decided = (decision.changes ?? []).map((change) => change.id);
       }
 
+      if (decided.length > 0) {
+        const entryCascades =
+          decision.all !== true && decision.cascade === true;
+
+        anyCascade ||= entryCascades;
+        allContributingCascade &&= entryCascades;
+      }
+
       for (const id of decided) {
         conflicting ||=
           (actions.get(id) ?? decision.action) !== decision.action;
@@ -1921,31 +1935,126 @@ export const createAuthoredPlugin = (
       }
     }
 
-    const ids = [...actions.keys()];
+    const initialIds = [...actions.keys()];
 
-    if (conflicting) return { result: { ids, status: 'invalid' } };
-    if (ids.length === 0) return { result: { ids, status: 'unchanged' } };
+    if (conflicting) return { result: { ids: initialIds, status: 'invalid' } };
+    if (initialIds.length === 0) {
+      return { result: { ids: initialIds, status: 'unchanged' } };
+    }
 
-    const outcome = decide(
-      value,
-      { actions, token, withdraws },
-      {
-        book,
-        resolveSchema: authoredResolveSchemaOf(editor),
-        spares: spareGuardOver(
-          getCompiledEditorSchema(editor),
-          getEditorSchema(editor),
-          value
-        ),
+    const uniformAuthorOf = (id: string): string | null => {
+      const occurrences = book.occurrences(id);
+
+      if (occurrences.length === 0) return null;
+
+      const { author } = occurrences[0].mark;
+
+      return occurrences.every(({ mark }) => mark.author === author)
+        ? author
+        : null;
+    };
+
+    let cascadeTarget: Readonly<{
+      action: 'accept' | 'reject';
+      author: string;
+    }> | null = null;
+
+    if (!withdraws && anyCascade && allContributingCascade) {
+      let commonAction: 'accept' | 'reject' | undefined;
+      let commonAuthor: string | undefined;
+      let eligible = true;
+
+      for (const [id, action] of actions) {
+        const author = uniformAuthorOf(id);
+
+        if (
+          author === null ||
+          (commonAuthor !== undefined && commonAuthor !== author) ||
+          (commonAction !== undefined && commonAction !== action)
+        ) {
+          eligible = false;
+          break;
+        }
+        commonAuthor = author;
+        commonAction = action;
       }
-    );
+
+      if (
+        eligible &&
+        commonAuthor !== undefined &&
+        commonAction !== undefined
+      ) {
+        cascadeTarget = { action: commonAction, author: commonAuthor };
+      }
+    }
+
+    const site = {
+      book,
+      resolveSchema: authoredResolveSchemaOf(editor),
+      spares: spareGuardOver(
+        getCompiledEditorSchema(editor),
+        getEditorSchema(editor),
+        value
+      ),
+    };
+    let decisionToken: string | undefined;
+    const nextToken = () => (decisionToken ??= token());
+    const cascadedIds: string[] = [];
+    const orderedBlockers = (extra: readonly string[]) => {
+      if (cascadedIds.length === 0) return extra;
+
+      const combined = new Set([...cascadedIds, ...extra]);
+      const ordered = book.pendingInOrder(combined);
+
+      if (ordered.length === combined.size) return ordered;
+
+      const seen = new Set(ordered);
+
+      return [...ordered, ...[...combined].filter((id) => !seen.has(id))];
+    };
+
+    let outcome = decide(value, { actions, token: nextToken, withdraws }, site);
+
+    if (cascadeTarget !== null) {
+      const { action, author } = cascadeTarget;
+
+      while (outcome.status === 'blocked' && outcome.with.length > 0) {
+        const canCascade = outcome.with.every(
+          (id) => !actions.has(id) && uniformAuthorOf(id) === author
+        );
+
+        if (!canCascade) break;
+
+        for (const id of outcome.with) {
+          actions.set(id, action);
+          cascadedIds.push(id);
+        }
+
+        outcome = decide(value, { actions, token: nextToken, withdraws }, site);
+      }
+    }
+
+    const invalidResult = (): { result: AuthoredResult } => ({
+      result:
+        cascadedIds.length > 0
+          ? {
+              ids: initialIds,
+              status: 'blocked',
+              with: orderedBlockers([]),
+            }
+          : { ids: initialIds, status: 'invalid' },
+    });
 
     if (outcome.status === 'blocked') {
-      return { result: { ids, status: 'blocked', with: outcome.with } };
+      return {
+        result: {
+          ids: initialIds,
+          status: 'blocked',
+          with: orderedBlockers(outcome.with),
+        },
+      };
     }
-    if (outcome.status === 'invalid') {
-      return { result: { ids, status: 'invalid' } };
-    }
+    if (outcome.status === 'invalid') return invalidResult();
 
     const { change, value: decidedValue, windowed: decided } = outcome;
     const schema: InternalEditorSchemaApi = getEditorSchema(editor);
@@ -1963,11 +2072,13 @@ export const createAuthoredPlugin = (
         schema.assertDocument(decidedValue);
       }
     } catch (error) {
-      if (isRefusal(error)) return { result: { ids, status: 'invalid' } };
+      if (isRefusal(error)) return invalidResult();
       throw error;
     }
 
     if (change.empty) return { result: { ids: [], status: 'unchanged' } };
+
+    const finalIds = [...actions.keys()];
 
     return {
       change,
@@ -1975,7 +2086,7 @@ export const createAuthoredPlugin = (
       settles: settlesTextAlone(
         value,
         change,
-        [...new Set([...ids, ...outcome.decided])],
+        [...new Set([...finalIds, ...outcome.decided])],
         actions,
         (id) => book.occurrences(id),
         withdraws

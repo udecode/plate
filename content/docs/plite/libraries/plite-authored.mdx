@@ -145,9 +145,12 @@ if (card) {
   const result = editor.update.authored.decide({
     action: 'accept',
     groups: [card],
+    cascade: true,
   });
 }
 ```
+
+Pass `cascade: true` on `at`, `changes`, or `groups` to decide required same-author dependencies atomically in the same update and undo step. Cascading activates only when every contributing decision in the call sets `cascade: true` and all matched changes share one author and one action; foreign-author dependencies or opposite-verdict requirements fail closed as `blocked` without mutating the document. `update.authored.withdraw` does not cascade.
 
 `groups(query?)` returns card summaries in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId? }` to narrow by place or author. A card's ID is its oldest change. `groupOf(changeId)` returns the card that holds a change, and `changes({ group: card.id })` pages its changes. `groupDetails(changeId, { limit })` reads a card's first `limit` changes and their parts as a review card shows them. A deletion that ends one change and a touching insertion that starts the next read as one `replace` when neither node is the other or holds it, and property changes with the same `before` and the same `after` read as one part. A card decision reads as `stale` once the card's ID or revision moved. `view.api.authored.subscribeChanges(listener)` passes `{ blocks, changed, groups, removed }` for each commit that changes the review; call `read.authored.outcome(id)` for each ID in `delta.removed` to distinguish accepted, rejected, and withdrawn changes. `blocks` names the view's top-level blocks whose reads may differ, which are each block a change reached or left and each block holding a change whose card ID changed. A change to a card's summary alone names no block, so a copy of its `changeCount` or `revision` held per block can trail until it reads again.
 
@@ -181,7 +184,7 @@ Install `sync` from `plitejs/sync` on every peer and install `authored` on the s
 | `read.authored.outcome(id, incarnation?)` | Read whether a change id is `'pending'`, `'accepted'`, `'rejected'`, `'contested'`, or `null`. |
 | `read.authored.gridLocked(node)` | Return whether a grid element holds a pending structural or format suggestion that locks grid resizing. |
 | `read.authored.reviewOf(node)` | Read a stored node's pending marks. |
-| `update.authored.decide(decision)` | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`. |
+| `update.authored.decide(decision)` | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`; pass `cascade: true` on `at`, `changes`, or `groups` to include required same-author dependencies atomically. |
 | `update.authored.withdraw(changes)` | Remove the writing view's author's own pending changes and record no decision. |
 | `api.authored.proposeComparison(input)` | Import a `plitejs/diff` comparison (or selected `groupIds`) as one proposal (`granularity: 'document'`) or one per changed top-level block (`granularity: 'block'`). |
 | `api.authored.setView(policy)` | Set one view's authored policy. |

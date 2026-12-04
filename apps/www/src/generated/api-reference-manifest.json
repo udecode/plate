@@ -12328,12 +12328,12 @@
         },
         "platejs/authored:AuthoredDecision": {
           "aliases": [],
-          "documentation": "The changes, cards, or place to decide. A card decides every change it holds\nnow, and reads as stale once its id or revision moved. A place (`at`) decides\nevery pending change touching that location or node key (optionally filtered\nby `authorId`), returning `blocked` when a dependent change outside the place\nmust be decided together.",
+          "documentation": "The changes, cards, or place to decide. A card decides every change it holds\nnow, and reads as stale once its id or revision moved. A place (`at`) decides\nevery pending change touching that location or node key (optionally filtered\nby `authorId`), returning `blocked` when a dependent change outside the place\nmust be decided together.\n\nPass `cascade: true` on `at`, `changes`, or `groups` to also decide required\nsame-author dependencies atomically in the same update. Cascading activates\nonly when every contributing decision in the call sets `cascade: true` and\nall initially matched changes share one author and one action. Foreign-author\ndependencies or opposite-verdict requirements still fail closed as `blocked`\nwithout mutating the document.",
           "entrypoint": "platejs/authored",
           "kind": "type",
           "name": "AuthoredDecision",
           "runtime": false,
-          "signature": "type AuthoredDecision = Readonly<{\n  action: 'accept' | 'reject';\n  all: true;\n  at?: never;\n  authorId?: string;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at: Location | NodeKey;\n  authorId?: string;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  changes: readonly AuthoredChange[];\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  changes?: never;\n  groups: readonly AuthoredChangeGroup[];\n}>;",
+          "signature": "type AuthoredDecision = Readonly<{\n  action: 'accept' | 'reject';\n  all: true;\n  at?: never;\n  authorId?: string;\n  cascade?: never;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at: Location | NodeKey;\n  authorId?: string;\n  cascade?: boolean;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  cascade?: boolean;\n  changes: readonly AuthoredChange[];\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  cascade?: boolean;\n  changes?: never;\n  groups: readonly AuthoredChangeGroup[];\n}>;",
           "source": null,
           "typeParameters": []
         },

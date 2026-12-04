@@ -196,6 +196,13 @@ export type AuthoredChangesDelta = Readonly<{
  * every pending change touching that location or node key (optionally filtered
  * by `authorId`), returning `blocked` when a dependent change outside the place
  * must be decided together.
+ *
+ * Pass `cascade: true` on `at`, `changes`, or `groups` to also decide required
+ * same-author dependencies atomically in the same update. Cascading activates
+ * only when every contributing decision in the call sets `cascade: true` and
+ * all initially matched changes share one author and one action. Foreign-author
+ * dependencies or opposite-verdict requirements still fail closed as `blocked`
+ * without mutating the document.
  */
 export type AuthoredDecision =
   | Readonly<{
@@ -203,6 +210,7 @@ export type AuthoredDecision =
       all: true;
       at?: never;
       authorId?: string;
+      cascade?: never;
       changes?: never;
       groups?: never;
     }>
@@ -211,6 +219,7 @@ export type AuthoredDecision =
       all?: never;
       at: Location | NodeKey;
       authorId?: string;
+      cascade?: boolean;
       changes?: never;
       groups?: never;
     }>
@@ -219,6 +228,7 @@ export type AuthoredDecision =
       all?: never;
       at?: never;
       authorId?: never;
+      cascade?: boolean;
       changes: readonly AuthoredChange[];
       groups?: never;
     }>
@@ -227,6 +237,7 @@ export type AuthoredDecision =
       all?: never;
       at?: never;
       authorId?: never;
+      cascade?: boolean;
       changes?: never;
       groups: readonly AuthoredChangeGroup[];
     }>;
