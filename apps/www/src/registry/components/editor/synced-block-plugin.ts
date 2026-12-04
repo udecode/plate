@@ -95,6 +95,7 @@ export type AttachSyncedBlockPortalInput = Readonly<{
 }>;
 
 type SyncedBlockPluginState = {
+  excludedBodyTypes: readonly string[];
   flushBeforeCopy: (() => Promise<void>) | null;
   getStatus: (id: string) => SyncedBlockStatus;
   onCopied: (() => void) | null;
@@ -681,25 +682,33 @@ export const BaseSyncedComponentStatePlugin = definePlugin(
  * are rejected at schema level to keep live editors flat and prevent
  * recursive `EditorStatic` / DOCX export errors.
  */
+const defaultSyncedBlockState: SyncedBlockPluginState = {
+  excludedBodyTypes: [],
+  flushBeforeCopy: null,
+  getStatus: () => 'ready',
+  onCopied: null,
+  onCopyError: null,
+  onPasteError: null,
+  onRowLoaded: null,
+  readSyncedBlock: null,
+};
+
 export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
   dependencies: [BaseParagraphPlugin, BaseSyncedComponentStatePlugin],
-  initialState: (): SyncedBlockPluginState => ({
-    flushBeforeCopy: null,
-    getStatus: () => 'ready',
-    onCopied: null,
-    onCopyError: null,
-    onPasteError: null,
-    onRowLoaded: null,
-    readSyncedBlock: null,
-  }),
-  schema: ({ plugins }) => ({
+  initialState: defaultSyncedBlockState,
+  schema: ({ initialState, plugins }) => ({
     element: {
       contentRoots: {
         body: {
           content: schema.content.all(
             [
               plugins.blockContent(),
-              schema.content.not(schema.content.types([SYNCED_BLOCK_TYPE])),
+              schema.content.not(
+                schema.content.types([
+                  SYNCED_BLOCK_TYPE,
+                  ...(initialState?.excludedBodyTypes ?? []),
+                ])
+              ),
             ],
             { default: { type: PLUGINS.paragraph }, min: 1 }
           ),
