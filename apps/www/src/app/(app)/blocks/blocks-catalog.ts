@@ -435,6 +435,15 @@ const MIT_BLOCKS: Block[] = [
   {
     category: 'workspace',
     description:
+      'Inline block tabs, refreshable AI blocks with tracked diffs, toggle headings, and CloudSafe page AI chrome.',
+    docHref: '/docs/ai',
+    slug: 'inline-tabs-ai-block-demo',
+    tier: 'MIT',
+    title: 'Inline tabs & AI block',
+  },
+  {
+    category: 'workspace',
+    description:
       'Reactive BYOK AI Autofill columns, multi-source Linked Views, an executive Dashboard, Feed and Map, conditional color rules and monotonic auto-IDs.',
     docHref: '/docs/table',
     slug: 'ai-autofill-views-demo',
@@ -470,6 +479,7 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   collaboration: ['board-demo', 'local-sync-demo'],
   workspace: [
     'agent-starter-demo',
+    'inline-tabs-ai-block-demo',
     'ai-autofill-views-demo',
     'mobile-webview-bridge-demo',
   ],

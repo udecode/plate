@@ -27,7 +27,7 @@ export function PickerTrigger({
   return (
     <MenuPrimitive.MenuTrigger
       className={cn(
-        'relative w-36 shrink-0 cursor-pointer touch-manipulation rounded-xl p-3 ring-1 ring-foreground/10 transition-colors select-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 data-open:bg-muted md:w-full md:rounded-lg md:px-2.5 md:py-2',
+        'relative w-36 shrink-0 cursor-pointer touch-manipulation rounded-xl p-3 ring-1 ring-white/12 transition-[background-color,box-shadow] select-none hover:bg-white/6 hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-50 data-open:bg-white/10 data-open:ring-white/25 md:w-full md:rounded-lg md:px-2.5 md:py-1.75',
         className
       )}
       render={(triggerProps) => (
@@ -45,13 +45,13 @@ export function PickerTrigger({
 export function PickerContent({
   className,
   collisionPadding = 12,
-  sideOffset = 20,
+  sideOffset = 10,
   ...props
 }: PartProps<typeof MenuPrimitive.MenuContent>) {
   return (
     <MenuPrimitive.MenuContent
       className={cn(
-        'cn-menu-target no-scrollbar max-h-(--available-height) w-[calc(var(--available-width)-(--spacing(6)))] min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/92 p-1.5 text-neutral-100 shadow-2xl ring-1 ring-white/12 backdrop-blur-xl outline-none md:w-56 dark:bg-neutral-900/95',
+        'cn-menu-target no-scrollbar max-h-(--available-height) w-[calc(var(--available-width)-(--spacing(6)))] min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/92 p-1.5 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none md:w-56 dark:bg-neutral-900/95',
         className
       )}
       collisionPadding={collisionPadding}
@@ -107,7 +107,7 @@ export function PickerShortcut({
   return (
     <span
       className={cn(
-        'ml-auto font-mono text-xs tracking-wider text-neutral-500 group-focus/dropdown-menu-item:text-neutral-300 group-data-highlighted/dropdown-menu-item:text-neutral-300',
+        'ml-auto font-mono text-xs tracking-wider text-neutral-400 group-focus/dropdown-menu-item:text-neutral-300 group-data-highlighted/dropdown-menu-item:text-neutral-300',
         className
       )}
       data-slot="dropdown-menu-shortcut"

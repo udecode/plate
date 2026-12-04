@@ -4,7 +4,6 @@ import { Check, Copy, ExternalLink } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -354,7 +353,7 @@ export function Customizer({
 
   return (
     <div
-      className="group/card dark isolate z-10 flex max-h-full min-h-0 w-full flex-col self-start overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-card/90 pt-3 text-sm text-card-foreground ring-1 ring-foreground/10 backdrop-blur-xl md:w-(--customizer-width)"
+      className="group/card dark isolate z-10 flex max-h-full min-h-0 w-full flex-col self-start overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-neutral-950/95 pt-3 text-sm text-card-foreground shadow-sm ring-1 ring-foreground/12 backdrop-blur-xl md:w-(--customizer-width) dark:bg-card/95 dark:ring-white/14"
       data-size="sm"
       data-slot="card"
     >
@@ -384,11 +383,11 @@ export function Customizer({
         />
       </div>
       <div
-        className="no-scrollbar min-h-0 flex-1 overflow-x-auto overflow-y-hidden px-3 pb-3 md:overflow-y-auto md:mask-[linear-gradient(to_bottom,#000_calc(100%-(--spacing(4))),transparent)]"
+        className="no-scrollbar min-h-0 flex-1 overflow-x-auto overflow-y-hidden mask-[linear-gradient(to_right,#000_calc(100%-(--spacing(6))),transparent)] px-3 pb-3 md:overflow-y-auto md:mask-[linear-gradient(to_bottom,#000_calc(100%-(--spacing(4))),transparent)]"
         data-slot="card-content"
       >
         <div
-          className="group/field-group flex w-full flex-row gap-2.5 py-px **:data-[slot=field-separator]:-mx-4 **:data-[slot=field-separator]:w-auto md:flex-col md:gap-3.25"
+          className="group/field-group flex w-full flex-row gap-2.5 py-px **:data-[slot=field-separator]:-mx-4 **:data-[slot=field-separator]:w-auto md:flex-col md:gap-2.5"
           data-slot="field-group"
         >
           {sections.map((rows, index) => (
@@ -422,11 +421,11 @@ export function Customizer({
                         row.groups.flatMap((group) => group.choices).length < 2
                       }
                     >
-                      <div className="flex flex-col justify-start text-left">
-                        <div className="text-xs text-muted-foreground">
+                      <div className="flex min-w-0 flex-col justify-start pr-7 text-left">
+                        <div className="text-xs text-neutral-400">
                           {row.label}
                         </div>
-                        <div className="line-clamp-1 max-w-[80%] truncate text-sm font-medium text-foreground">
+                        <div className="truncate text-sm font-medium text-neutral-50">
                           {row.value}
                         </div>
                       </div>
@@ -488,31 +487,36 @@ export function Customizer({
         className="flex min-w-0 flex-col gap-2 border-t bg-muted/50 p-3"
         data-slot="card-footer"
       >
-        <div className="flex min-w-0 items-center gap-2 md:flex-col md:items-stretch">
+        <div className="flex min-w-0 items-center gap-2 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:gap-1.5">
           <CopyButton
-            className={cn(outlineButton, 'min-w-0 flex-1 gap-1 md:flex-none')}
+            className={cn(
+              outlineButton,
+              'min-w-0 flex-1 justify-start gap-1.5 data-[state=failed]:text-destructive md:col-span-2'
+            )}
             text={`--preset ${getPlateCreatePreset(config)}`}
           >
-            {(copied) => (
+            {(state) => (
               <>
-                {copied ? (
+                {state === 'copied' ? (
                   <Check aria-hidden="true" className="size-3" />
                 ) : (
                   <Copy
                     aria-hidden="true"
-                    className="size-3 text-muted-foreground"
+                    className="size-3 text-neutral-300"
                   />
                 )}
                 <span className="min-w-0 truncate font-mono text-xs tracking-tight">
-                  {copied
+                  {state === 'copied'
                     ? 'Copied'
-                    : `--preset ${getPlateCreatePreset(config)}`}
+                    : state === 'failed'
+                      ? 'Copy failed'
+                      : `--preset ${getPlateCreatePreset(config)}`}
                 </span>
               </>
             )}
           </CopyButton>
           <OpenPreset
-            className="shrink-0"
+            className="shrink-0 md:min-w-0"
             label={isMobile ? 'Open' : 'Open Preset'}
             onOpen={actions.openPreset}
             onOpenChange={actions.setPresetOpen}
@@ -561,38 +565,99 @@ function useSampleTheme(config: PlateCreateConfig) {
   return theme;
 }
 
+type CopyState = 'copied' | 'failed' | 'idle';
+
 function CopyButton({
   children,
   text,
   ...props
 }: Omit<React.ComponentProps<'button'>, 'children'> & {
-  children: (copied: boolean) => React.ReactNode;
+  children: (state: CopyState) => React.ReactNode;
   text: string;
 }) {
-  const [copied, setCopied] = React.useState(false);
+  const [state, setState] = React.useState<CopyState>('idle');
+  const resetTimer = React.useRef<number | undefined>(undefined);
+
+  React.useEffect(() => () => window.clearTimeout(resetTimer.current), []);
 
   return (
-    <button
-      type="button"
-      onClick={async () => {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2000);
-      }}
-      {...props}
-    >
-      {children(copied)}
-    </button>
+    <>
+      <button
+        data-state={state}
+        type="button"
+        onClick={async () => {
+          window.clearTimeout(resetTimer.current);
+
+          let next: CopyState = 'copied';
+
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            next = 'failed';
+          }
+
+          setState(next);
+          resetTimer.current = window.setTimeout(() => setState('idle'), 2000);
+        }}
+        {...props}
+      >
+        {children(state)}
+      </button>
+      <span aria-live="polite" className="sr-only">
+        {state === 'copied'
+          ? 'Copied'
+          : state === 'failed'
+            ? 'Copy failed'
+            : ''}
+      </span>
+    </>
   );
 }
 
+const focusRing =
+  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background focus-visible:outline-none';
+
+const segmentClassName = (active: boolean) =>
+  cn(
+    'h-6 cursor-pointer rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+    active
+      ? 'bg-background text-foreground shadow-xs ring-1 ring-border/70 dark:bg-accent dark:text-accent-foreground dark:ring-white/12'
+      : 'text-muted-foreground hover:text-foreground'
+  );
+
 const chip = (active: boolean) =>
   cn(
-    'h-7 cursor-pointer rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+    'h-7 cursor-pointer rounded-md border px-2.5 text-xs font-medium transition-colors',
+    focusRing,
     active
       ? 'border-foreground bg-foreground text-background'
       : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
   );
+
+function ChipGroup({
+  children,
+  label,
+}: {
+  children: React.ReactNode;
+  label: string;
+}) {
+  const labelId = React.useId();
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="text-xs font-medium text-muted-foreground" id={labelId}>
+        {label}
+      </div>
+      <div
+        aria-labelledby={labelId}
+        className="flex min-w-0 flex-wrap items-center gap-1"
+        role="group"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 function GetCode({
   config,
@@ -619,14 +684,14 @@ function GetCode({
         <button
           className={cn(
             button,
-            'w-full border-transparent bg-primary text-primary-foreground hover:bg-primary/85 pointer-coarse:h-10'
+            'w-full border-transparent bg-primary text-primary-foreground hover:bg-primary/85 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 pointer-coarse:h-10'
           )}
           type="button"
         >
           Get Code
         </button>
       </DialogTrigger>
-      <DialogContent className="min-w-0 grid-cols-[minmax(0,1fr)] gap-5 overflow-hidden sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 grid-cols-[minmax(0,1fr)] gap-5 overflow-x-hidden overflow-y-auto p-4 sm:max-w-xl sm:p-6">
         <DialogHeader>
           <DialogTitle>Get Code</DialogTitle>
           <DialogDescription>
@@ -635,60 +700,48 @@ function GetCode({
               : 'Add this editor to an existing shadcn project.'}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div
-              aria-label="Project type"
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5 text-xs"
-              role="tablist"
-            >
-              {(
-                [
-                  { label: 'New Project', value: 'create' },
-                  { label: 'Existing App', value: 'add' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.value}
-                  aria-selected={mode === tab.value}
-                  className={cn(
-                    'h-6 cursor-pointer rounded-md px-2.5 font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    mode === tab.value
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  onClick={() => setMode(tab.value)}
-                  role="tab"
-                  type="button"
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-            <div
-              aria-label="Editor"
-              className="flex min-w-0 flex-wrap items-center gap-1"
-              role="group"
-            >
-              {PLATE_CREATE_EDITORS.map((item) => (
-                <button
-                  key={item.name}
-                  aria-pressed={config.editor === item.name}
-                  className={chip(config.editor === item.name)}
-                  onClick={() => onPick({ editor: item.name })}
-                  type="button"
-                >
-                  {item.title}
-                </button>
-              ))}
-            </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <div
+            aria-label="Project type"
+            className="inline-flex shrink-0 items-center gap-0.5 self-start rounded-lg bg-muted p-0.5 text-xs"
+            role="tablist"
+          >
+            {(
+              [
+                { label: 'New Project', value: 'create' },
+                { label: 'Existing App', value: 'add' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.value}
+                aria-selected={mode === tab.value}
+                className={cn(
+                  segmentClassName(mode === tab.value),
+                  'px-2.5 font-medium'
+                )}
+                onClick={() => setMode(tab.value)}
+                role="tab"
+                type="button"
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
+          <ChipGroup label="Editor">
+            {PLATE_CREATE_EDITORS.map((item) => (
+              <button
+                key={item.name}
+                aria-pressed={config.editor === item.name}
+                className={chip(config.editor === item.name)}
+                onClick={() => onPick({ editor: item.name })}
+                type="button"
+              >
+                {item.title}
+              </button>
+            ))}
+          </ChipGroup>
           {mode === 'create' && (
-            <div
-              aria-label="Framework"
-              className="flex min-w-0 flex-wrap items-center gap-1"
-              role="group"
-            >
+            <ChipGroup label="Framework">
               {PLATE_CREATE_TEMPLATES.map((item) => (
                 <button
                   key={item.value}
@@ -700,13 +753,13 @@ function GetCode({
                   {item.label}
                 </button>
               ))}
-            </div>
+            </ChipGroup>
           )}
           <div className="min-w-0 overflow-hidden rounded-xl border bg-muted/40">
-            <div className="flex items-center justify-between gap-2 border-b py-1 pr-1 pl-1.5">
+            <div className="flex items-center justify-between gap-1.5 border-b py-1 pr-1 pl-1.5">
               <div
                 aria-label="Package manager"
-                className="flex items-center gap-0.5"
+                className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
                 role="group"
               >
                 {PLATE_CREATE_PACKAGE_MANAGERS.map((pm) => (
@@ -714,10 +767,9 @@ function GetCode({
                     key={pm}
                     aria-pressed={packageManager === pm}
                     className={cn(
-                      'h-6 cursor-pointer rounded-md px-2 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                      packageManager === pm
-                        ? 'bg-background font-medium text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
+                      segmentClassName(packageManager === pm),
+                      'shrink-0 px-1.5 font-mono text-xs sm:px-2',
+                      packageManager === pm && 'font-medium'
                     )}
                     onClick={() => setPackageManager(pm)}
                     type="button"
@@ -726,37 +778,55 @@ function GetCode({
                   </button>
                 ))}
               </div>
-              <Button
+              <CopyButton
                 aria-label="Copy command"
-                asChild
-                size="icon-sm"
-                variant="ghost"
+                className={cn(
+                  'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=copied]:text-foreground data-[state=failed]:text-destructive',
+                  focusRing
+                )}
+                text={command}
               >
-                <CopyButton text={command}>
-                  {(copied) =>
-                    copied ? (
-                      <Check aria-hidden="true" />
+                {(state) => (
+                  <>
+                    {state === 'copied' ? (
+                      <Check aria-hidden="true" className="size-3.5" />
                     ) : (
-                      <Copy aria-hidden="true" />
-                    )
-                  }
-                </CopyButton>
-              </Button>
+                      <Copy aria-hidden="true" className="size-3.5" />
+                    )}
+                    {state === 'copied'
+                      ? 'Copied'
+                      : state === 'failed'
+                        ? 'Copy failed'
+                        : 'Copy'}
+                  </>
+                )}
+              </CopyButton>
             </div>
-            <code className="block overflow-x-auto px-4 py-3 font-mono text-xs/relaxed wrap-break-word whitespace-pre-wrap">
+            <code className="block overflow-x-auto px-4 py-3 font-mono text-xs/relaxed wrap-break-word whitespace-pre-wrap select-all">
               {command}
             </code>
           </div>
         </div>
-        <a
-          className="inline-flex w-fit items-center gap-1.5 rounded-sm text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:text-sm"
-          href={getShadcnCreateUrl(config)}
-          rel="noreferrer"
-          target="_blank"
-        >
-          Open this preset on shadcn/create
-          <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
-        </a>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <a
+            className={cn(
+              'inline-flex w-fit items-center gap-1.5 rounded-sm text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:text-sm',
+              focusRing
+            )}
+            href={getShadcnCreateUrl(config)}
+            rel="noreferrer"
+            target="_blank"
+          >
+            Open this preset on shadcn/create
+            <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+          </a>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            {baseLabel(config.base)} · {toLabel(config.style)} ·{' '}
+            <span className="font-mono text-foreground">
+              {getPlateCreatePreset(config)}
+            </span>
+          </span>
+        </div>
       </DialogContent>
     </Dialog>
   );

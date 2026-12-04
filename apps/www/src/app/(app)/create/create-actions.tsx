@@ -45,7 +45,7 @@ import {
 } from './picker';
 
 export const button =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,opacity] outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-foreground/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,opacity] outline-none select-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 export const outlineButton = cn(
   button,
@@ -76,8 +76,11 @@ function shuffle(config: PlateCreateConfig) {
   };
 }
 
+const PRESET_IN_TEXT = /(?:--preset[\s=]+["']?|[?&]preset=)([A-Za-z0-9]+)/i;
+
 function readPresetInput(value: string) {
-  const preset = value.trim().replace(/^--preset\s+/i, '');
+  const input = value.trim();
+  const preset = PRESET_IN_TEXT.exec(input)?.[1] ?? input;
 
   return isPresetCode(preset) ? preset : null;
 }
@@ -280,6 +283,7 @@ export function OpenPreset({
   const [input, setInput] = React.useState('');
   const preset = readPresetInput(input);
   const invalid = input.trim().length > 0 && preset === null;
+  const extracted = preset !== null && preset !== input.trim();
   const changeOpen = (next: boolean) => {
     onOpenChange(next);
     if (!next) setInput('');
@@ -304,7 +308,8 @@ export function OpenPreset({
           <DialogHeader>
             <DialogTitle>Open Preset</DialogTitle>
             <DialogDescription>
-              Paste a preset code to load a saved configuration.
+              Paste a preset code, a create command, or a /create link to load a
+              saved configuration.
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
@@ -312,25 +317,36 @@ export function OpenPreset({
               Preset code
             </label>
             <Input
-              aria-describedby={invalid ? 'preset-code-error' : undefined}
+              aria-describedby="preset-code-hint"
               aria-invalid={invalid}
               autoCapitalize="none"
               autoCorrect="off"
-              className="h-10 font-mono md:h-8"
+              className="h-10 font-mono text-base md:h-8 md:text-sm"
               id="preset-code"
               onChange={(event) => setInput(event.target.value)}
               placeholder={`${PRESET_EXAMPLE} or --preset ${PRESET_EXAMPLE}`}
               spellCheck={false}
               value={input}
             />
-            {invalid && (
-              <p
-                className="mt-2 text-xs text-destructive"
-                id="preset-code-error"
-              >
-                Not a valid preset code.
-              </p>
-            )}
+            <p
+              aria-live="polite"
+              className={cn(
+                'mt-2 min-h-4 text-xs',
+                invalid ? 'text-destructive' : 'text-muted-foreground'
+              )}
+              id="preset-code-hint"
+            >
+              {invalid ? (
+                'No preset code found. Codes look like b2D0wqNxT.'
+              ) : extracted ? (
+                <>
+                  Found preset{' '}
+                  <span className="font-mono text-foreground">{preset}</span>
+                </>
+              ) : (
+                'Full commands and ?preset= links work too.'
+              )}
+            </p>
           </div>
           <DialogFooter>
             <DialogClose asChild>

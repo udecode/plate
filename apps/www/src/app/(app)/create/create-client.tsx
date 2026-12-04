@@ -173,7 +173,7 @@ export function CreateClient({
         className="flex min-h-0 flex-1 flex-col gap-(--gap) p-(--gap) pt-[calc(var(--gap)*0.25)] md:flex-row-reverse"
         data-slot="designer"
       >
-        <div className="relative flex flex-1 flex-col justify-center overflow-hidden rounded-[calc(var(--radius)*1.8)] ring ring-foreground/10 md:ring-muted dark:ring-foreground/10">
+        <div className="relative flex flex-1 flex-col justify-center overflow-hidden rounded-[calc(var(--radius)*1.8)] ring-1 ring-border dark:ring-white/12">
           <div className="relative z-0 mx-auto flex w-full flex-1 flex-col overflow-hidden">
             <div className="absolute inset-0 bg-muted dark:bg-muted/30" />
             <iframe
@@ -185,7 +185,7 @@ export function CreateClient({
           </div>
           <div
             aria-label="Preview view"
-            className="dark absolute right-2.5 bottom-2.5 z-20 flex items-center gap-0.5 rounded-xl bg-card/90 p-1 text-foreground shadow-xl ring-1 ring-foreground/10 backdrop-blur-xl md:right-3 md:bottom-3"
+            className="absolute right-2.5 bottom-2.5 z-20 no-scrollbar flex max-w-[calc(100%-1.25rem)] items-center gap-0.5 overflow-x-auto rounded-xl bg-neutral-950/92 p-1 text-neutral-100 shadow-lg ring-1 ring-white/15 backdrop-blur-xl md:right-3 md:bottom-3"
             data-slot="preview-switcher"
             role="group"
           >
@@ -197,10 +197,10 @@ export function CreateClient({
                   key={item.value}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 min-w-8 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-foreground/50 focus-visible:outline-none',
+                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset',
                     active
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
+                      ? 'bg-white/16 text-white'
+                      : 'text-neutral-400 hover:text-neutral-100'
                   )}
                   data-active={active}
                   onClick={() =>
