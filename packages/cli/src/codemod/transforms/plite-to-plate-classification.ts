@@ -9,6 +9,7 @@ export const PLITE_TO_PLATE_MODULE_MAP: Readonly<Record<string, string>> = {
   'plitejs/react/virtualized': 'platejs/react/virtualized',
   'plitejs/sync': 'platejs/sync',
   'plitejs/sync/cloudflare': 'platejs/sync/cloudflare',
+  'plitejs/sync/local': 'platejs/sync/local',
   'plitejs/sync/postgres': 'platejs/sync/postgres',
   'plitejs/sync/react': 'platejs/sync/react',
   'plitejs/sync/server': 'platejs/sync/server',
@@ -256,6 +257,10 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'SyncPlugin in platejs/sync is a runtime plugin value (not Plite SyncPlugin type); use typeof SyncPlugin from platejs/sync.',
   'plitejs/sync#sync':
     'sync() was replaced by SyncPlugin.create(...) from platejs/sync (actor is derived from editor userId).',
+  'plitejs/sync/local#LocalSyncPlugin':
+    'LocalSyncPlugin in platejs/sync/local is a runtime plugin factory (not Plite LocalSyncPlugin type); use typeof LocalSyncPlugin from platejs/sync/local.',
+  'plitejs/sync/local#localSync':
+    'localSync() was replaced by LocalSyncPlugin.create(...) from platejs/sync/local.',
   'plitejs/sync/react#remoteCursorDecoration':
     'remoteCursorDecoration is Plite-only low-level decoration API; use useSyncRemoteCursorGeometry or the copied RemoteCursorOverlay component in Plate.',
 };
