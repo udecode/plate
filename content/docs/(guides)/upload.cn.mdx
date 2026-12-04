@@ -16,15 +16,15 @@ description: 通过自定义 upload 处理函数或复制的 Files SDK 配方，
 
 此本地开发预览会将文件存储在 `plate-dev` R2 存储桶中。
 
-<ComponentPreview name="upload-demo" provider="r2" />
+<ComponentPreview name="upload-demo" provider="r2" caption="拖入或选择图片或文件，查看草稿上传进度、重试以及插入编辑器的效果。" />
 
 </DevelopmentOnly>
 
 ### 浏览器本地
 
-此预览将文件保存在当前浏览器标签页中，并在编辑器卸载时释放文件。
+此预览将文件保存在当前浏览器标签页中，并在编辑器卸载时释放文件。使用模拟上传耗时滑块、失败开关与示例按钮，可观察上传进度、取消操作与原地重试；设为 0 时立即完成。
 
-<ComponentPreview name="upload-demo" provider="browser" />
+<ComponentPreview name="upload-demo" provider="browser" caption="拖入、选择或点击示例图片或文件，查看草稿上传进度、取消操作、行内链接嵌入以及原地重试。" />
 
 ## 安装
 
@@ -147,7 +147,7 @@ editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
 
 `submit` 接受 `File[]` 或 `FileList`。它在修改文档前验证整个批次，在提交后
 为每个文件调用一次 `upload`。每个上传在所有提交监听器都收到添加其草稿的提交后才开始。在此之前取消、移除草稿、之后的更新替换整个文档或销毁编辑器，都不会发出请求；撤销恢复草稿也不会重新开始上传。`slot` 填充现有草稿位；块位置选项插入新草稿，非 `slot` 提交还可以传可选 `kind` 要求批次中每个文件都匹配该类型的规则。用 `slot` 提交多个文件时，第一个文件填充该草稿，其余每个文件各有一个新草稿插入到它之后；这些草稿放不进那里时，`submit` 以 `does-not-fit` 拒绝整个批次。不传位置选项时，`submit` 插入到选区处；选区所在区块为空时会被替换，与粘贴一致。
-取消任务会保留空闲草稿。失败的实时任务保留 `File`，可通过 `update.retry(draftKey)` 原地重试，跳过批次校验，并在仅完成写入失败时复用已上传的 URL。复制的 `UploadElement` 在图片上传失败时保留预览，并提供并排的 **Retry** 和 **Replace** 按钮。重新加载的草稿没有本地文件，需要重新选择文件。
+取消任务会保留空闲草稿。将文件拖放到空闲或失败的草稿上会原地填充该草稿位；当已安装对应的媒体插件时，空闲草稿还会提供行内 **Embed link** 操作。失败的实时任务保留 `File`，可通过 `update.retry(draftKey)` 原地重试，跳过批次校验，并在仅完成写入失败时复用已上传的 URL。复制的 `UploadElement` 会展示确定性上传进度，在图片上传失败时保留预览并显示失败原因，同时提供并排的 **Retry** 和 **Replace** 按钮。重新加载的草稿没有本地文件，需要重新选择文件。
 
 复制的 `UploadElement` 根据草稿节点的 key 订阅任务，并通过 `usePluginStore(UploadPlugin, 'accept', element.kind)` 同步文件选择器的 `accept`。自定义组件可以读取
 `editor.plugin(UploadPlugin).store.get('task', key)`，并通过任务的
@@ -202,7 +202,7 @@ editor.update((tx) => {
 ## 拖入的文件
 
 React 版 `UploadPlugin` 会把拖入编辑器的文件放在指针所在区块的边缘，并遵循与
-[区块拖拽](/docs/dnd)相同的放置规则。被拒绝的拖放不会插入任何内容。文件悬停时，
+[区块拖拽](/cn/docs/dnd)相同的放置规则。被拒绝的拖放不会插入任何内容。文件悬停时，
 复制的 DnD 套件会画出放置指示线。只安装 `BaseUploadPlugin` 的编辑器会像粘贴一样
 处理拖入的文件：替换放置点处的空区块或插入到该区块之后，不经过放置规则和否决，
 拖入内容带有 HTML 时以 HTML 为准。
@@ -282,3 +282,7 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 编辑器状态中。已完成的媒体保存 URL 和普通媒体字段。JSON 保留未完成草稿；
 外部 HTML、Markdown 和静态渲染会省略它们。为静态渲染加载草稿的编辑器须包含
 `BaseUploadPlugin`；只渲染已完成媒体时只需媒体插件。
+
+## Pro 与 Business
+
+[Plate Pro](/cn/docs/pro) 在 `Potion` 与 `Paper` [Pro 模板](/cn/docs/pro/templates)以及 `plate-deploy-cloudflare` 部署技能中内置了 Cloudflare R2 `files-sdk` 上传集成。[Plate Business](/cn/docs/business) 增加 [`@plate-business/compliance-pdf`](/cn/docs/business/compliance-pdf)（用于将经 SSRF 加固的栅格媒体内联到零外网合规 PDF 中）与 [Plate Verify CI](/cn/docs/business/verify)（用于自动校验远程媒体白名单与导入隔离）。详见[定价](/cn/pricing)。

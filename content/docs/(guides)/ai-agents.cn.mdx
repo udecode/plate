@@ -1,0 +1,94 @@
+---
+title: AI 与编辑器智能体
+description: 构建行内 Ask AI、侧边栏智能体对话、无头服务端智能体与 WebMCP 编辑器工具。
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/copilot
+    title: Copilot
+  - route: /docs/prompt-editor
+    title: 提示词编辑器
+  - route: /docs/ink
+    title: Ink
+  - route: /docs/agents
+    title: 编程智能体指南
+  - route: /pricing
+    title: Pro 与 Business
+---
+
+Plate 在编辑器中为终端用户提供分层式 AI 能力：行内生成与改写、多轮侧边栏智能体、面向服务端 Worker 的无头文档工具、浏览器 WebMCP 注册、手写批注审阅以及幽灵文本补全。
+
+> 正在为编程智能体查找用于构建 Plate 应用的技能、MCP 配置与 `/llms.txt`？请参阅[编程智能体指南](/cn/docs/agents)。
+
+## 选择合适的入口
+
+| 使用场景 | 入口或套件 | 文档 |
+| --- | --- | --- |
+| 行内 Ask AI 菜单、草稿预览与建议差异 | `AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar` | [AI](/cn/docs/ai) |
+| 支持 `@` 上下文芯片、参数化命令与工具标记的多轮侧边栏对话 | `AgentChat`、`PromptEditor`、`CommandBar` | [AI](/cn/docs/ai)、[提示词编辑器](/cn/docs/prompt-editor)、[命令栏](/cn/docs/components/command-bar) |
+| 无头文档工具、执行追踪与服务端同步智能体 | `getEditorTools`、`createEditorAgent`、`createSyncServerAgent`、`onTrace`（`platejs/ai`）、`@plate/agent-trace-drawer` | [AI](/cn/docs/ai) |
+| 向浏览器智能体与应用内 MCP 客户端暴露编辑器工具 | `registerEditorTools`、`useWebMCP`（`platejs/ai`） | [AI](/cn/docs/ai) |
+| 在文本与媒体上手写批注并一键发送给 `AgentChat` | `InkKit`、`useEditorAgent({ ink: true })` | [Ink](/cn/docs/ink) |
+| 流式行内幽灵文本补全 | `CopilotKit`、`CopilotPlugin`、`GhostText` | [Copilot](/cn/docs/copilot) |
+
+## 编辑器 AI 的工作原理
+
+Plate 的所有 AI 入口共享同一套文档模型、可见性过滤与审阅原语：
+
+- **UI、浏览器与服务端共用一套工具目录。** `platejs/ai` 导出不依赖 React、也不绑定特定 AI SDK 的文档工具（`getEditorTools`），让侧边栏 `AgentChat`、WebMCP 浏览器客户端（`registerEditorTools`）以及无头同步 Worker（`createSyncServerAgent`）都基于同一套编辑器 schema 执行结构化操作。
+- **可审阅的建议，而非静默覆盖。** 选区编辑、多单元格表格修改以及手写批注回复都会落为带作者归属的建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`），用户可以接受或拒绝每项修改，并享有完整的撤销支持。
+- **一致的安全边界。** 递归可见性过滤（将 `filter` 配置为单块 `EditorVisibilityPredicate` 或文档级 `{ forDocument }` 编译器）、面向[锁定区块](/cn/docs/lock)的 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体守卫（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）共同防止隐藏内容泄露与不安全写入。
+
+## 快速上手
+
+安装 `platejs` 并添加所需的复制式 AI 套件：
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/ai @plate/agent-chat
+```
+
+在编辑器中挂载 `AIKit`，并在同一个 `EditorRoot` 内渲染 `AgentChat`：
+
+```tsx title="ai-editor.tsx"
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AgentChat } from '@/components/editor/agent-chat';
+import { AIKit } from '@/components/editor/ai';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+export function AIEditor() {
+  const editor = useCreateEditor({
+    initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+    plugins: [...BasicBlocksKit, ...AIKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <div className="flex h-full min-w-0">
+        <EditorContent />
+        <AgentChat />
+      </div>
+    </EditorRoot>
+  );
+}
+```
+
+按 [AI](/cn/docs/ai) 文档配置后端 `/api/ai/command` 路由与模型凭证。
+
+## 将 AI 与协作和手写批注组合使用
+
+- **在实时同步房间内运行多个智能体。** 将 `platejs/ai` 中的 `createSyncServerAgent` 与[实时同步](/cn/docs/sync)配合使用，并授予 `'suggest'` 权限，让服务端智能体在没有直接编辑权限的前提下展示实时光标并以自身作者身份提出可审阅修改。通过 `server.broadcast(room, { name: 'agent-trace', payload: event })` 转发 `onTrace` 事件，并渲染[智能体追踪抽屉](/cn/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）以查看每个智能体的工具调用并跳转到受影响的区块。
+- **将手写批注直接发送给智能体。** 将 [Ink](/cn/docs/ink) 与 `AgentChat` 及 `useEditorAgent({ ink: true })` 组合，捕获可见段落和 Canvas 2D 快照，并在不阻塞输入的情况下接收行内建议或锚定评论。
+- **构建多数据源 `@` 提示词输入与命令面板。** 使用[提示词编辑器](/cn/docs/prompt-editor)的 `sources` 与参数化 `commands` 将 `@` 上下文芯片序列化为 `<mention>` 标签，或配合[命令栏](/cn/docs/components/command-bar)（`@plate/command-bar`）实现 `Cmd+K` 命令面板。
+
+## 下一步
+
+- 在 [AI](/cn/docs/ai) 中配置行内 Ask AI、`AgentChat`、无头工具与 WebMCP。
+- 在 [Copilot](/cn/docs/copilot) 中添加幽灵文本自动补全。
+- 在 [Ink](/cn/docs/ink) 中启用手写批注与一键发送给文档智能体。
+- 在[协作](/cn/docs/collaboration)中将 AI 建议与实时房间及权限控制结合使用。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/collab-do`](/cn/docs/pro/slices/collab-do)（含 Streamable HTTP MCP 智能体房间端点）、[`@plate-pro/context-chips`](/cn/docs/pro/slices/context-chips)（多数据源 `@` 上下文展开与参数化命令）以及 [`@plate-pro/ink-loop`](/cn/docs/pro/slices/ink-loop)（服务端手写批注审阅）。Plate Business 增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)，在服务端强制执行仅建议智能体权限、变更配额与追踪脱敏，并配套 `plate verify --suite ai-sandbox` CI。详见[定价](/cn/pricing)。

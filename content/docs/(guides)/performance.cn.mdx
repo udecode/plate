@@ -1,0 +1,79 @@
+---
+title: 性能
+description: 对比大型文档编辑器基准测试并在你的检出版本上测量性能。
+---
+
+性能衡量的是文档变大后编辑器是否依然可用。本页展示文档基准测试路由记录的一份 10k 区块 Plate 与 Slate 快照，以及在当前检出版本上自行测量性能的命令。如需查看主流编辑器的架构、开源协议与定价对比，请参阅[编辑器对比](/cn/docs/comparison)。
+
+## 记录快照
+
+以下快照于 2026 年 6 月 2 日在无头 Chrome 中通过文档基准测试路由采集。该基准测试使用开启分块渲染的 10,000 区块文档。
+
+这些数字仅反映当时的检出版本与运行环境。Slate 列测量的是当时 Plate 所基于的 Slate 本身，因此该快照不包含当前核心引擎的数据。比较当前性能前，请先在你使用的版本上重新运行基准测试。
+
+| 工作负载 | Slate | Plate 核心 | Plate（含基础插件） |
+| --- | ---: | ---: | ---: |
+| 打开混合内容文档 | `524 ms` | `866 ms` | `881 ms` |
+| 在混合内容文档中输入 | `26 ms` | `43 ms` | `35 ms` |
+| 打开代码密集型文档 | `526 ms` | `837 ms` | `1101 ms` |
+
+请将其视为特定工作负载的快照，而不是通用的编辑器评分。挂载时间、输入延迟、插件开销与文档形态属于不同的性能问题。
+
+## 运行基准测试
+
+启动文档应用：
+
+<CodeBlockCommand
+  __bunCommand__="bun run --filter www dev"
+  __npmCommand__="npm run dev --workspace www"
+  __pnpmCommand__="pnpm --filter www dev"
+  __yarnCommand__="yarn workspace www dev"
+/>
+
+然后在另一个终端运行公开编辑器基准测试：
+
+<CodeBlockCommand
+  __bunCommand__="bun run --filter www perf:editor:public"
+  __npmCommand__="npm run perf:editor:public --workspace www"
+  __pnpmCommand__="pnpm --filter www perf:editor:public"
+  __yarnCommand__="yarn workspace www perf:editor:public"
+/>
+
+运行器会将精简的 JSON 摘要写入 `apps/www/.tmp/editor-perf-public-summary.json`。
+
+## 测量内容
+
+该基准测试刻意将公开对比范围保持精简：
+
+| 指标 | 说明 |
+| --- | --- |
+| 打开混合内容文档 | 在常见富文本混合形态下挂载大型编辑器的开销。 |
+| 在混合内容文档中输入 | 在已加载的大型文档中编辑器是否仍保持响应。 |
+| 打开代码密集型文档 | 标记密集型渲染场景下的更高压力开销。 |
+
+Plate 核心用于隔离编辑器包装层的开销；Plate（含基础插件）在此基础上加入大多数编辑器起步时使用的常用区块与行内标记插件。
+
+## 解读数据
+
+请以同类指标进行比较：
+
+- 用挂载时间衡量启动开销
+- 用输入延迟衡量交互开销
+- 关注真实 Plate 装配时，请参考基础插件列
+- 在对外发布性能声明前，务必在你的机器上重新运行基准测试
+
+原始输出还包含更底层的 Plate 诊断信息，例如 node-id 开销。这些数据适合用于调试 Plate 本身，但不属于公开基准结论的一部分。
+
+## 源码
+
+你可以使用[超大文档](/cn/docs/examples/huge-document)与[数百个编辑器](/cn/docs/examples/hundreds-editors)演示进行手动观察。基准测试路由位于 `/dev/editor-perf`，运行脚本位于 `apps/www/scripts/run-editor-perf.mts`。
+
+## 优化实测开销
+
+请对完整交互链路进行性能分析：输入、选区变化、粘贴、撤销与滚动的开销各不相同。在更改编辑器渲染模式之前，先区分事务计算、React 订阅、DOM 挂载与浏览器绘制各自的占比。
+
+让[规范化修正](/cn/docs/editing-behavior#correction-timing)局限于受影响的节点。全文档维护应放在显式修复流程中，而不是每次按键时执行。保持插件组件定义引用稳定，并让 UI 仅订阅所需的最小状态：编辑器与选区状态使用带 `dependsOn` 的 `useEditorSelector`，渲染内容使用节点作用域 hook。
+
+`EditorContent` 会挂载整个文档。仅当实测 DOM 预算确实要求省略离屏节点时，再使用 [`VirtualizedEditorContent`](/cn/docs/virtualized-rendering)。启用后，离屏内容需要单独处理浏览器原生查找、无障碍访问、打印以及第三方 DOM 集成。分页几何本身并不构成虚拟化挂载的依据。
+
+即使事务与 React 已经足够快，浏览器绘制仍可能在大型树上占主导。对你支持的浏览器实测任何 `content-visibility` 策略，因为它的单元素开销与无障碍行为同样会影响结果。

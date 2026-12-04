@@ -1,0 +1,149 @@
+---
+title: 协作
+description: 在同一个协作编辑器中组合实时同步、评论、建议、作者修订与区块锁定。
+docs:
+  - route: /docs/sync
+    title: 实时同步
+  - route: /docs/local-sync
+    title: 本地同步
+  - route: /docs/workspace
+    title: 工作区
+  - route: /docs/comment
+    title: 评论
+  - route: /docs/suggestion
+    title: 建议
+  - route: /docs/discussion
+    title: 讨论
+  - route: /docs/authored-changes
+    title: Authored Changes
+  - route: /docs/lock
+    title: 区块锁定
+---
+
+通过组合独立的能力层来构建协作编辑，而不是将传输、评论与审阅 UI 耦合在一个庞大单体中。从产品所需的最小层开始，随后按需叠加其余层，无需更改文档格式。
+
+## 选择你的技术栈
+
+| 需求 | 入口或套件 | 指南 |
+| --- | --- | --- |
+| 实时房间、断线重连缓冲、远端光标 | `platejs/sync`、`platejs/sync/react`、`platejs/sync/server` | [实时同步](/cn/docs/sync) |
+| PostgreSQL 或 Cloudflare Durable Objects 房间存储 | `platejs/sync/postgres`、`platejs/sync/cloudflare` | [实时同步](/cn/docs/sync) |
+| 离线持久化、因果操作日志、冷合并与 WebCrypto 端到端加密 | `platejs/sync/local`（`LocalSyncPlugin`、`createLocalOplog`、`createBlindRelay`） | [本地同步](/cn/docs/local-sync) |
+| 多文档关系图、反向链接、索引、原子事务与 Shape 局部同步 | `platejs/workspace`、`platejs/workspace/react`、`platejs/workspace/server` | [工作区](/cn/docs/workspace) |
+| 文档内的编辑建议与审阅决策 | `platejs/authored`、`SuggestionKit` | [建议](/cn/docs/suggestion)、[Authored Changes](/cn/docs/authored-changes) |
+| 锚定评论线程与回复 | `platejs/comments`、`platejs/comments/react` | [评论](/cn/docs/comment) |
+| 按区块合并展示的评论与建议卡片 | `DiscussionKit`、`UserDirectoryProvider`、`SuggestionReviewBar` | [讨论](/cn/docs/discussion)、[建议审阅栏](/cn/docs/components/suggestion-review-bar) |
+| 实时多智能体房间追踪检查 | `createSyncServerAgent`（`platejs/ai`）、`AgentTraceDrawer` | [AI 与编辑器智能体](/cn/docs/ai-agents)、[智能体追踪抽屉](/cn/docs/components/agent-trace-drawer) |
+| 对选定区块实施客户端防误改保护 | `LockPlugin`、`LockKit` | [区块锁定](/cn/docs/lock) |
+
+## 各层如何组合
+
+每一层负责一部分独立状态，并写入规范的文档变更：
+
+- **实时同步负责排序文档与审阅变更。** `platejs/sync/server` 使用与客户端相同的插件和命名 schema 运行权威房间，校验每次提交的批次，并按连接强制执行 `'read' | 'suggest' | 'edit'` 权限。主文档区块、命名内容根、作者审阅标记与手写批注标记都在同一次提交中原子同步。
+- **Authored changes 管理建议记录。** `AuthoredPlugin` 使用稳定的变更 ID 在文档内保存待处理的插入、删除、格式与结构变更。`SuggestionKit` 在同一记录格式之上提供建议模式交互与审阅高亮。
+- **评论保留在你的数据库中。** `CommentsPlugin` 随每个文档修订保存带引用校验的锚点（`api.anchors()`），同时由你的应用存储线程行并通过 `initialState.mutate` 鉴权写入。评论线程既可指向文本范围，也可指向某条作者修订（`{ type: 'change', id }`）。
+- **Discussion 统一审阅界面。** 复制的 `DiscussionKit` 同时为评论与作者修订渲染区块标记和悬浮讨论卡片，并从 `UserDirectoryProvider` 读取作者姓名与头像。
+- **在线状态保持临时性。** `platejs/sync/react` 跟踪远端选区与有界在线元数据（`setPresenceMeta`），不会写入文档历史，可与复制的 `remote-cursor-overlay` 组件配合使用。
+
+## 快速组合
+
+安装 `platejs` 并复制所需的协作 UI 组件：
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/discussion @plate/suggestion @plate/remote-cursor-overlay @plate/sync-review
+```
+
+只要有超过一人编辑同一文档，就向 `useCreateEditor` 传入经认证的稳定 `userId` 与命名 `schema`：
+
+```tsx title="collaborative-editor.tsx"
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { webSocketTransport } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { CollaborationPlugin } from '@/components/editor/remote-cursor-overlay';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SyncReview } from '@/components/editor/sync-review';
+import { UserDirectoryProvider } from '@/components/editor/user-directory';
+
+export function CollaborativeEditor({
+  fetchSyncToken,
+  roomId,
+  user,
+  users,
+}: {
+  fetchSyncToken: (room: string) => Promise<string>;
+  roomId: string;
+  user: { id: string; name: string };
+  users: Record<string, { avatarUrl?: string; id: string; name: string }>;
+}) {
+  const editor = useCreateEditor(
+    {
+      id: `doc-${roomId}`,
+      plugins: [
+        ...BasicBlocksKit,
+        ...SuggestionKit,
+        ...DiscussionKit,
+        CollaborationPlugin.create({
+          room: roomId,
+          transport: webSocketTransport({
+            token: () => fetchSyncToken(roomId),
+            url: `wss://sync.example.com/rooms/${roomId}`,
+          }),
+        }),
+      ],
+      schema: { id: 'workspace-doc', version: 1 },
+      userId: user.id,
+    },
+    [roomId, user.id]
+  );
+
+  const status = useSyncStatus(editor);
+  const readOnly =
+    status.connection === 'opening' ||
+    status.connection === 'stopped' ||
+    status.access === 'read';
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <SyncReview editor={editor} />
+        <EditorContainer>
+          <Editor
+            aria-busy={status.connection === 'opening'}
+            readOnly={readOnly}
+          />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
+```
+
+使用 `platejs/sync/server` 中的 `createSyncServer`，搭配 `postgresStorage`（`platejs/sync/postgres`）或 `syncRoom`（`platejs/sync/cloudflare`）搭建匹配的权威服务端。完整的服务端配置与离线冲突处理请参阅[实时同步](/cn/docs/sync)。
+
+## 授权与安全边界
+
+不要依赖 UI 模式或客户端插件来实现访问控制：
+
+- **在同步服务端强制执行写权限。** 在 `createSyncServer` 的 `authorize` 中返回带有 `'read'`、`'suggest'` 或 `'edit'` 的 `SyncGrant`，使用 `onAdmit` 执行自定义策略检查，并在敏感内容离开服务端前使用 `projectRead` 完成脱敏。
+- **让 `'suggest'` 权限保持仅建议。** 被授予 `'suggest'` 权限的协作者或智能体只能提交作者建议，无法写入直接编辑。
+- **将区块锁定视为编辑体验保护。** [区块锁定](/cn/docs/lock)在客户端防止对锁定条款的误编辑、拖拽与 AI 改写，但不提供服务端按用户鉴权。
+- **在你的 API 中鉴权评论变更。** `CommentsPlugin` 将持久化的创建、回复、编辑与解决操作委托给 `mutate` 处理函数，确保后端在落库前校验权限。
+
+## 下一步
+
+- 在[实时同步](/cn/docs/sync)中配置实时房间、存储适配器与离线恢复。
+- 在[本地同步](/cn/docs/local-sync)中持久化离线操作日志、执行冷合并与 WebCrypto 端到端加密。
+- 在[工作区](/cn/docs/workspace)中协调关联文档、跨文档索引与 Shape 局部同步。
+- 在[建议](/cn/docs/suggestion)与 [Authored Changes](/cn/docs/authored-changes) 中配置提交、接受与拒绝编辑。
+- 在[评论](/cn/docs/comment)与[讨论](/cn/docs/discussion)中为文本范围或建议附加对话线程。
+- 在[区块锁定](/cn/docs/lock)中保护模板区域免受误改。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/collab-do`](/cn/docs/pro/slices/collab-do)（支持休眠的 Cloudflare Durable Object 房间与 D1 投影）、[`@plate-pro/synced-block`](/cn/docs/pro/slices/synced-block)（跨文档同步根）以及 [`@plate-pro/disclosure`](/cn/docs/pro/slices/disclosure)（受众投影与交易对手子房间），并配套 `Potion` 与 `Paper` 旗舰模板。Plate Business 增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（线上读取脱敏与哈希链 WORM 审计日志）、[`@plate-business/security-proof`](/cn/docs/business/security-proof) 以及 `plate verify --suite sync-security` CI。详见[定价](/cn/pricing)。

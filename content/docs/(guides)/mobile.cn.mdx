@@ -1,0 +1,426 @@
+---
+title: Mobile WebView
+description: 通过类型化的 JSON postMessage 桥接在 Expo、React Native、SwiftUI、Android 或 Flutter 中嵌入 Plate 编辑器。
+docs:
+  - route: /docs/installation/react
+    title: React 安装
+  - route: /docs/controlled
+    title: 受控值
+  - route: /docs/markdown
+    title: Markdown
+  - route: /pricing
+    title: Pro 与 Business
+---
+
+无需编写原生 Objective-C 或 Kotlin 编辑器模块，即可在移动应用中嵌入完整的 Plate 编辑器。使用 `vite-plugin-singlefile` 将 Plate 编辑器编译为单个本地 HTML 资源，再通过可复制、归你所有的类型化 JSON `postMessage` 桥接，从 `react-native-webview`、SwiftUI `WKWebView`、Android `WebView` 或 Flutter 驱动编辑器。
+
+这种架构在 WebView 内完整复用每个 Plate 插件、移动端 `KeyboardToolbar` 与输入法（IME）行为，同时让宿主工具栏、导航、离线存储与身份认证保持原生。完整块级编辑适合使用此桥接；如果是简单的单输入框聊天或评论框，请改用 `react-native-enriched-html` 或 `enriched-markdown` 等原生输入库，并通过 Plate 的 [HTML](/cn/docs/html) 或 [Markdown](/cn/docs/markdown) 编解码器交换内容。
+
+<ComponentPreview
+  name="mobile-webview-bridge-demo"
+  caption="编辑文本、执行原生工具栏命令、调整底部安全区高度，或触发模拟的 WKWebView 重载以观察 lastContent 重放。"
+/>
+
+## 安装
+
+将零原生代码的桥接文件复制到你的项目中：
+
+```bash
+npx shadcn@latest add @plate/mobile-webview-bridge
+```
+
+这会添加 `mobile-webview-bridge.ts`，导出通信消息类型、边界解析器、WebView 挂载辅助函数（`attachEditorMobileBridge`）、宿主控制器（`createMobileBridgeHostController`）以及 `injectJavaScript` 编码器（`encodeHostMessageForInjectJavaScript`）。
+
+<ComponentSource name="mobile-webview-bridge" />
+
+## 单文件 Vite 打包
+
+将 Plate 编辑器打包为单个自包含的 `dist/index.html` 文件，使移动应用能够完全离线加载编辑器，零远程 Web 依赖。
+
+在你的 Web 编辑器打包工程中安装 Vite 与 `vite-plugin-singlefile`：
+
+```bash
+npm install platejs vite vite-plugin-singlefile @vitejs/plugin-react
+```
+
+配置 Vite，将所有脚本和样式表内联到同一个 HTML 文件中：
+
+```ts title="editor-bundle/vite.config.ts"
+import viteReact from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+import { viteSingleFile } from 'vite-plugin-singlefile';
+
+export default defineConfig({
+  build: {
+    cssCodeSplit: false,
+    outDir: 'dist',
+    target: 'es2020',
+  },
+  plugins: [viteReact(), viteSingleFile()],
+});
+```
+
+创建尊重安全区边距的 HTML 入口文件：
+
+```html title="editor-bundle/index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <title>Editor</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+```
+
+在入口文件中挂载 Plate 并连接 `attachEditorMobileBridge`。将 `--editor-mobile-inset-bottom` 绑定到滚动容器的底部内边距，使文档内容避开原生键盘和辅助工具栏。
+
+```tsx title="editor-bundle/src/main.tsx"
+import * as React from 'react';
+import { createRoot } from 'react-dom/client';
+import { createEditor, EditorRoot } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { Editor, EditorContainer, EditorFrame } from '@/components/editor/editor';
+import { ListKit } from '@/components/editor/list';
+import { attachEditorMobileBridge } from '@/components/editor/mobile-webview-bridge';
+
+function MobileEditorApp() {
+  const [editor] = React.useState(() =>
+    createEditor({
+      plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ListKit],
+    })
+  );
+  const [readOnly, setReadOnly] = React.useState(false);
+
+  React.useEffect(() => {
+    const bridge = attachEditorMobileBridge(editor, {
+      onReadOnlyChange: setReadOnly,
+    });
+
+    return () => bridge.dispose();
+  }, [editor]);
+
+  return (
+    <div style={{ height: '100dvh', paddingBottom: 'var(--editor-mobile-inset-bottom, 0px)' }}>
+      <EditorRoot editor={editor} readOnly={readOnly}>
+        <EditorFrame>
+          <EditorContainer>
+            <Editor placeholder="Start writing..." variant="none" />
+          </EditorContainer>
+        </EditorFrame>
+      </EditorRoot>
+    </div>
+  );
+}
+
+const rootElement = document.getElementById('root');
+
+if (rootElement) {
+  createRoot(rootElement).render(<MobileEditorApp />);
+}
+```
+
+运行 `npx vite build` 生成 `editor-bundle/dist/index.html`，然后将其随 Expo、SwiftUI、Android 或 Flutter 应用一起打包发布。
+
+## Expo (`react-native-webview`) 示例
+
+在 Expo 中请使用标准的 `react-native-webview`，不要使用 `@expo/dom-webview`（`'use dom'`）或原生模块键盘 swizzle。`createMobileBridgeHostController` 会在每一帧 `change` 上记录 `lastContent`，当 iOS 终止 `WKWebView` 内容进程（`onContentProcessDidTerminate`）时自动重放 `init` 和 `setInset`。
+
+在你的 Expo 应用中安装 `react-native-webview`：
+
+```bash
+npx expo install react-native-webview
+```
+
+用 `createMobileBridgeHostController` 包装 `WebView`，并将键盘高度转发给 `setInset`：
+
+```tsx title="app/components/PlateWebViewEditor.tsx"
+import * as React from 'react';
+import { Keyboard, Pressable, Text, View } from 'react-native';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { Value } from 'platejs';
+
+import {
+  createMobileBridgeHostController,
+  encodeHostMessageForInjectJavaScript,
+  type MobileEditorStateSnapshot,
+} from './mobile-webview-bridge';
+
+export function PlateWebViewEditor({
+  authToken,
+  editorHtml,
+  initialValue,
+  onChange,
+  readOnly = false,
+}: {
+  authToken?: string;
+  editorHtml: string;
+  initialValue: Value;
+  onChange?: (value: Value) => void;
+  readOnly?: boolean;
+}) {
+  const webViewRef = React.useRef<WebView | null>(null);
+  const [editorState, setEditorState] =
+    React.useState<MobileEditorStateSnapshot | null>(null);
+
+  const hostRef = React.useRef(
+    createMobileBridgeHostController({
+      authToken,
+      initialValue,
+      onChange,
+      onState: setEditorState,
+      readOnly,
+      send: (message) => {
+        webViewRef.current?.injectJavaScript(
+          encodeHostMessageForInjectJavaScript(message)
+        );
+      },
+    })
+  );
+
+  React.useEffect(() => {
+    hostRef.current.setReadOnly(readOnly);
+  }, [readOnly]);
+
+  React.useEffect(() => {
+    hostRef.current.setAuthToken(authToken);
+  }, [authToken]);
+
+  React.useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      hostRef.current.setInset(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      hostRef.current.setInset(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    hostRef.current.handleWebViewMessage(event.nativeEvent.data);
+  };
+
+  const handleProcessTerminate = () => {
+    hostRef.current.handleWebViewTerminate();
+    webViewRef.current?.reload();
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <WebView
+        hideKeyboardAccessoryView
+        keyboardDisplayRequiresUserAction={false}
+        onContentProcessDidTerminate={handleProcessTerminate}
+        onMessage={handleMessage}
+        originWhitelist={['*']}
+        ref={webViewRef}
+        source={{ html: editorHtml }}
+        style={{ flex: 1 }}
+      />
+
+      <View style={{ flexDirection: 'row', gap: 8, padding: 8 }}>
+        <Pressable
+          onPress={() => {
+            void hostRef.current.sendCommand('bold');
+          }}
+        >
+          <Text style={{ fontWeight: editorState?.active.bold ? '700' : '400' }}>
+            Bold
+          </Text>
+        </Pressable>
+        <Pressable
+          disabled={!editorState?.canUndo}
+          onPress={() => {
+            void hostRef.current.sendCommand('undo');
+          }}
+        >
+          <Text>Undo</Text>
+        </Pressable>
+        <Pressable
+          disabled={!editorState?.canRedo}
+          onPress={() => {
+            void hostRef.current.sendCommand('redo');
+          }}
+        >
+          <Text>Redo</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+```
+
+## SwiftUI `WKWebView` 示例
+
+同一份 `dist/index.html` 产物无需修改任何 JavaScript 即可运行在 SwiftUI 中。注册名为 `"editorBridge"` 的 `WKScriptMessageHandler`（`attachEditorMobileBridge` 会自动向 `window.webkit.messageHandlers.editorBridge.postMessage` 发送消息），在 `lastContentJSON` 中保留最新的 `change` JSON 负载，并在 `webViewWebContentProcessDidTerminate` 中重新加载并重放 `init`。
+
+```swift title="PlateWebView.swift"
+import SwiftUI
+import WebKit
+
+final class PlateWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+  weak var webView: WKWebView?
+  var lastContentJSON: String
+  var readOnly: Bool
+  var bottomInset: Double = 0
+  var onStateChange: (([String: Any]) -> Void)?
+  var onValueChange: ((String) -> Void)?
+  private var nextCommandId = 1
+
+  init(initialValueJSON: String, readOnly: Bool = false) {
+    self.lastContentJSON = initialValueJSON
+    self.readOnly = readOnly
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    guard
+      let raw = message.body as? String,
+      let data = raw.data(using: .utf8),
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let type = json["type"] as? String
+    else { return }
+
+    switch type {
+    case "ready":
+      replayInit()
+    case "change":
+      if let value = json["value"],
+         let encoded = try? JSONSerialization.data(withJSONObject: value),
+         let valueJSON = String(data: encoded, encoding: .utf8) {
+        lastContentJSON = valueJSON
+        onValueChange?(valueJSON)
+      }
+    case "state":
+      onStateChange?(json)
+    default:
+      break
+    }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    webView.reload()
+  }
+
+  func replayInit() {
+    let payload = "{\"type\":\"init\",\"value\":\(lastContentJSON),\"readOnly\":\(readOnly ? "true" : "false")}"
+    deliver(rawJSON: payload)
+    if bottomInset > 0 {
+      setInset(bottom: bottomInset)
+    }
+  }
+
+  func sendCommand(_ name: String) {
+    let id = "swift-\(nextCommandId)"
+    nextCommandId += 1
+    let payload = "{\"type\":\"command\",\"id\":\"\(id)\",\"name\":\"\(name)\"}"
+    deliver(rawJSON: payload)
+  }
+
+  func setInset(bottom: Double) {
+    bottomInset = max(0, bottom)
+    deliver(rawJSON: "{\"type\":\"setInset\",\"bottom\":\(bottomInset)}")
+  }
+
+  private func deliver(rawJSON: String) {
+    guard let escaped = try? JSONSerialization.data(withJSONObject: [rawJSON]),
+          let arrayString = String(data: escaped, encoding: .utf8) else { return }
+    let literal = String(arrayString.dropFirst().dropLast())
+    webView?.evaluateJavaScript(
+      "window.__editorMobileBridge&&window.__editorMobileBridge.receive(\(literal));true;"
+    )
+  }
+}
+
+struct PlateWebView: UIViewRepresentable {
+  let html: String
+  let coordinator: PlateWebViewCoordinator
+
+  func makeCoordinator() -> PlateWebViewCoordinator {
+    coordinator
+  }
+
+  func makeUIView(context: Context) -> WKWebView {
+    let controller = WKUserContentController()
+    controller.add(context.coordinator, name: "editorBridge")
+
+    let config = WKWebViewConfiguration()
+    config.userContentController = controller
+
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.navigationDelegate = context.coordinator
+    context.coordinator.webView = webView
+    webView.loadHTMLString(html, baseURL: nil)
+    return webView
+  }
+
+  func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+```
+
+## 桥接协议
+
+所有消息都以序列化 JSON 跨越 WebView 边界。桥接会忽略无关的 `window` 消息，并在修改编辑器状态前校验每个字段。
+
+### 宿主到编辑器
+
+| 消息 | 负载 | 行为 |
+| --- | --- | --- |
+| `init` | `{ type: 'init', value, readOnly?, authToken? }` | 使用 `history.skip()` 替换编辑器内容而不触发回声 `change`，更新只读状态，将 `authToken` 转发给 `onAuthToken`（用于 `file://` Cookie 不可用时的 API 或同步鉴权），并立即刷出一份新的 `state` 快照。 |
+| `command` | `{ type: 'command', id, name, args? }` | 执行内置或自定义命令；当 `readOnly` 为 `true` 时拒绝会修改文档的命令，发送对应 `id` 的 `result` 帧并刷新 `state`。 |
+| `setInset` | `{ type: 'setInset', bottom }` | 将 `--editor-mobile-inset-bottom` 设为 `<bottom>px` 并调用 `onInsetChange`，让滚动内边距避开原生键盘。 |
+
+### 编辑器到宿主
+
+| 消息 | 负载 | 行为 |
+| --- | --- | --- |
+| `ready` | `{ type: 'ready' }` | 每个挂载的 WebView 在绑定监听器后触发一次。用于触发初始 `init`，或在 `WKWebView` Jetsam 重载后自动重放 `lastContent`。 |
+| `state` | `{ type: 'state', selection, active, canUndo, canRedo, readOnly }` | 在 10ms 窗口（`stateCoalesceMs`）内合并并去重，避免快速打字淹没原生线程。 |
+| `change` | `{ type: 'change', value }` | 每次文档提交时发出，便于宿主更新 `lastContent` 并持久化编辑。 |
+| `result` | `{ type: 'result', id, ok, error? }` | 按 `id` 结算对应的 `command` 请求。 |
+
+### 内置与自定义命令
+
+`attachEditorMobileBridge` 内置支持 `bold`、`italic`、`underline`、`strikethrough`、`code`、`highlight`、`paragraph`、`heading`（`{ level: 1..6 }`）、`h1` 到 `h6`、`blockquote`、`bulletedList`、`numberedList`、`todoList`、`undo`、`redo`、`focus`、`blur` 和 `setValue`。通过 `options.commands` 扩展或覆盖命令，并通过 `options.readActive` 暴露自定义激活状态标记：
+
+```ts
+const customCommands = {
+  insertDivider: (currentEditor) => {
+    currentEditor.update((tx) => {
+      tx.nodes.insert({ children: [{ text: '' }], type: 'hr' });
+    });
+  },
+};
+
+attachEditorMobileBridge(editor, {
+  commands: customCommands,
+  onAuthToken: (token) => {
+    setBearerToken(token);
+  },
+});
+```
+
+## 限制
+
+- **内存基线：** 每个挂载的 `WKWebView` 或 Android `WebView` 大约增加 30 到 80 MB 进程内存。请在每个页面复用单个编辑器 WebView，不要为列表的每一行单独挂载。
+- **行内原生视图：** 桥接将所有文档区块保留在 HTML 与 CSS 中，不会在文本流中嵌入原生 UIKit 或 Android 视图。
+- **真机验证：** 浏览器与单元测试覆盖了 JSON 协议、命令执行、10ms 状态合并与 `lastContent` 重放。上架应用商店前，请在真实 iOS 和 Android 设备上验证键盘辅助栏、IME 组合输入与 Jetsam 进程恢复。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/potion-mobile`](/cn/docs/pro/slices/potion-mobile)，在 `@plate/mobile-webview-bridge` 之上构建完整的 Expo 与 `react-native-webview` 伴侣应用（原生 Expo Router 标签栏、不依赖 `file://` Cookie 的 `@better-auth/expo` Bearer 认证、`expo-sqlite` 离线缓存与搜索、支持 `Origin: null` 的 Cloudflare Durable Object 同步网关、生物识别锁以及 iOS Jetsam 恢复），并配套 `plate-deploy-expo` 一键 EAS Build 与 Submit 技能。详见[定价](/cn/pricing)。

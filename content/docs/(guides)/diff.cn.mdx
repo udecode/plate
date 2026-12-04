@@ -1,0 +1,113 @@
+---
+title: 对比与合并
+description: 对比不可变 Plate 文档、解决三方合并冲突，并在一次可撤销步骤中应用经校验的差异。
+docs:
+  - route: /pricing
+    title: Plate Pro
+---
+
+`platejs/diff` 在不修改编辑器状态的前提下对比不可变且符合 schema 的 Plate 文档，并将经校验的差异直接应用到单机或实时同步的运行中编辑器。当用户需要审阅修订或合并分叉草稿时，可配合 Plate UI 注册表中的 `<DocumentDiff>` 和 `<MergeView>` 使用。
+
+## 安装
+
+`platejs/diff` 需要可选对等依赖 `diff-match-patch-ts`：
+
+```bash
+npm install platejs diff-match-patch-ts
+```
+
+如需复制的对比与合并 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/diff @plate/merge-view
+```
+
+## 对比两个修订版本
+
+向 `compare` 传入 `before`、`after` 以及编辑器编译后的 `schema`：
+
+```ts
+import { compare } from "platejs/diff";
+
+const comparison = await compare({
+  before: previousDocument,
+  after: nextDocument,
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+```
+
+返回的每个 `Comparison` 包含：
+
+- `change`：从 `before` 到 `after` 的规范 `DocumentChange`。
+- `changes`：分组后的 `ComparedChange` 条目，包含范围、对应关系、效果以及 `requiredChangeIds`。
+- `diagnostics`：诊断提示，例如 `ambiguous`、`coarse-replacement`、`unsupported-structure` 或 `work-limit`。
+- `before` 与 `after`：`ComparisonSnapshot` 值，持有经校验的文档、schema 标识与非内容信封指纹。
+
+当两份快照来自同一文档且带有元素 ID 时，请传入 `identity: "authoritative"`，这样匹配会保留每个元素的所属 ID，而不是仅凭文本对齐。传入 `signal` 可通过 `AbortSignal` 取消耗时对比。对比带有待处理审阅标记的文档时，先使用 [Authored Changes](/cn/docs/authored-changes) 中的 `projectAuthoredDocument` 对两侧进行投影。
+
+## 直接应用全部或所选变更
+
+使用 `prepareDiff` 编译不透明的 `PreparedDiff`，再无需安装 `AuthoredPlugin` 即可通过 `applyDiff` 在一次可撤销更新中提交：
+
+```ts
+import { applyDiff, compare, prepareDiff } from "platejs/diff";
+
+const comparison = await compare({
+  before: editor.read.value(),
+  after: savedRevision,
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+
+const prepared = prepareDiff({
+  comparison,
+  groupIds: selectedGroupIds,
+  schema: editor.read.schema,
+});
+
+if (prepared.kind === "ready") {
+  const outcome = await applyDiff({
+    editor,
+    diff: prepared.diff,
+  });
+}
+```
+
+- `prepareDiff` 校验对比完整性、schema 标识、元素 ID 与 `requiredChangeIds` 闭包（当 `editor` 连接到同步房间时会捕获 `{ epoch, version }`），并返回 `{ kind: "ready", diff }` 或 `{ kind: "blocked", reason }`。
+- `applyDiff` 检查房间可用性、写入策略以及精确基线（`schema`、`document`、`envelope`），通过运行中的编辑器为新引入的元素重新分配 ID，保留当前文档的 `meta` 和 `records`，并在一次可撤销步骤中提交。连接到实时同步房间且无未发送编辑时，`applyDiff` 通过条件头部提交原子落地；如果房间并发推进或本地仍有未发送编辑，则返回 `{ kind: "stale", reason: "room-head" }`。同步房间断开、停止或尚未追平时返回 `{ kind: "blocked", reason: "room-unavailable" }`；处于只读或建议视图时返回 `{ kind: "blocked", reason: "write-policy" }`。
+
+请参阅交互式[版本历史演示](/cn/docs/examples/version-history)，了解 Unified 和 Split `<DocumentDiff>` 检查、未改动区块折叠、键盘差异块步进（`F7` / `Shift+F7` 与 `Mod+Alt+[` / `Mod+Alt+]`）以及按组选择性恢复。
+
+## 三方合并
+
+使用 `merge` 合并共同的 `base` 快照、实时 `current` 快照与 `incoming` 草稿（包括不含 ID 的 AI 或 Markdown 输出）：
+
+```ts
+import { applyDiff, merge, type MergeResolution } from "platejs/diff";
+
+const result = await merge({
+  base,
+  current: editor.read.value(),
+  incoming: aiDraft,
+  resolutions: selectedResolutions as readonly MergeResolution[],
+  schema: editor.read.schema,
+});
+
+if (result.kind === "ready") {
+  await applyDiff({ diff: result.diff, editor });
+}
+```
+
+互不重叠的编辑会自动合并；重叠编辑会返回带确定性 ID 的结构化冲突，确保无关的实时编辑不会破坏已有的冲突选择。持续传入决议直到 `result.kind === "ready"`，然后应用 `result.diff`。
+
+请参阅交互式[合并演示](/cn/docs/examples/merge)，体验 `<MergeView>` 的实时预览冲突高亮、行内词级冲突差异、批量解决、键盘步进（`F7` / `Shift+F7`）、冲突卡片（**Keep current**、**Take incoming**、**Keep both**、**Custom**）以及流式草稿。
+
+## 在直接差异与建议之间做选择
+
+- 当用户对比已保存快照或合并分叉草稿，并希望在一次可撤销步骤中直接应用结果时，使用 `platejs/diff`。
+- 当编辑必须作为带作者归属的审阅标记保留在文档中，用于多人协作接受或拒绝工作流时，使用 [Authored Changes](/cn/docs/authored-changes)（`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`）和[建议](/cn/docs/suggestion)。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/change-requests`](/cn/docs/pro/slices/change-requests)，支持基于 `platejs/diff` 与 `AuthoredPlugin` 构建的 Word `.docx` 修订记录导入（支持基于当前内容提议与直接红线两种模式，并提供 `lossy-content` 诊断）及无头多作者变更请求审阅助手。Plate Business 增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`pcr1.` 签名对比回执、锁定修订的审批门禁与 WORM 审计日志）及 `plate verify` CI 探针（`CHANGE-REQUEST-STALE-COMPARISON`、`CHANGE-REQUEST-RECEIPT-TAMPER`、`CHANGE-REQUEST-WORD-REDLINE-FIDELITY`）。详见[定价](/cn/pricing)。
