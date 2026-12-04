@@ -638,6 +638,26 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
+    files: [
+      {
+        path: 'examples/workspace-query-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/workspace-query-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/workspace', title: 'Workspace' }],
+    },
+    name: 'workspace-query-demo',
+    title: 'Workspace Query',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/installation-next-04-value-demo.tsx',

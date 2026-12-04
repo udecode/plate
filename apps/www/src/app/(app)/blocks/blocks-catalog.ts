@@ -348,6 +348,13 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
+      'Search a release workspace with SQLite in the browser: live BM25 snippets, facet filters, keyset pages and a budget rollup that moves as you edit.',
+    docHref: '/docs/workspace',
+    slug: 'workspace-query-demo',
+    title: 'Workspace Query',
+  },
+  {
+    description:
       'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
     docHref: '/docs/ink',
     slug: 'ink-steer-chat-demo',

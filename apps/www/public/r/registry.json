@@ -2547,6 +2547,39 @@
       "type": "registry:component"
     },
     {
+      "name": "workspace-query-bar",
+      "title": "Workspace Query Palette",
+      "description": "Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.",
+      "dependencies": [
+        "cn",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/workspace-query-bar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/workspace-query-bar.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/workspace",
+            "title": "Workspace"
+          }
+        ],
+        "examples": [
+          "workspace-query-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "editor-context-menu",
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -9237,6 +9270,43 @@
           {
             "route": "/docs/markdown",
             "title": "Markdown"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "workspace-query-demo",
+      "title": "Workspace Query",
+      "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
+      "dependencies": [
+        "@sqlite.org/sqlite-wasm",
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/workspace-query-bar.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/workspace-query-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/workspace-query-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/workspace",
+            "title": "Workspace"
           }
         ]
       },

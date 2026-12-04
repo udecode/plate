@@ -196,6 +196,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-workspace-query-bar",
+      "href": "/registry/changelog/2026-12-04-workspace-query-bar.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add WorkspaceQueryPalette and interactive SQLite workspace query demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["workspace-query-bar", "workspace-query-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-artifact-workspace",
       "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
       "status": "draft",

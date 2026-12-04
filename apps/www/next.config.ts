@@ -220,6 +220,9 @@ const nextConfig = (_phase: string) => {
       : {}),
 
     turbopack: {
+      // sqlite-wasm's Worker1 helper builds its OPFS proxy URL at runtime, which
+      // Turbopack cannot resolve; the workspace query demo never starts that worker.
+      ignoreIssue: [{ path: '**/sqlite-wasm/dist/sqlite3-worker1.mjs' }],
       root: REPO_ROOT,
       ...(isDev
         ? {

@@ -1,5 +1,5 @@
 {
-  "generation": "e398a8cccfdfde031c30ababd167baba3efc6c1333661b1d13893655c3b11a5d",
+  "generation": "4fb1ecd02292e9a687fc236babde17d75d0792fdc93dd92a4161a8afffcc82f3",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2599,6 +2599,40 @@
             "@plate/link",
             "@plate/list",
             "@plate/reference",
+            "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.",
+          "files": [
+            {
+              "path": "components/editor/workspace-query-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-query-bar.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ],
+            "examples": [
+              "workspace-query-demo"
+            ],
+            "label": "New"
+          },
+          "name": "workspace-query-bar",
+          "title": "Workspace Query Palette",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
             "button",
             "popover"
           ]
@@ -9382,6 +9416,44 @@
           ]
         },
         {
+          "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
+          "files": [
+            {
+              "path": "examples/workspace-query-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/workspace-query-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ]
+          },
+          "name": "workspace-query-demo",
+          "title": "Workspace Query",
+          "type": "registry:example",
+          "dependencies": [
+            "@sqlite.org/sqlite-wasm",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/workspace-query-bar",
+            "button"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -15588,6 +15660,40 @@
             "@plate/link",
             "@plate/list",
             "@plate/reference",
+            "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.",
+          "files": [
+            {
+              "path": "components/editor/workspace-query-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-query-bar.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ],
+            "examples": [
+              "workspace-query-demo"
+            ],
+            "label": "New"
+          },
+          "name": "workspace-query-bar",
+          "title": "Workspace Query Palette",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
             "button",
             "popover"
           ]
@@ -22368,6 +22474,44 @@
           ]
         },
         {
+          "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
+          "files": [
+            {
+              "path": "examples/workspace-query-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/workspace-query-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ]
+          },
+          "name": "workspace-query-demo",
+          "title": "Workspace Query",
+          "type": "registry:example",
+          "dependencies": [
+            "@sqlite.org/sqlite-wasm",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/workspace-query-bar",
+            "button"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-04-value-demo.tsx",
@@ -28574,6 +28718,40 @@
             "@plate/link",
             "@plate/list",
             "@plate/reference",
+            "button",
+            "popover"
+          ]
+        },
+        {
+          "description": "Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.",
+          "files": [
+            {
+              "path": "components/editor/workspace-query-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/workspace-query-bar.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ],
+            "examples": [
+              "workspace-query-demo"
+            ],
+            "label": "New"
+          },
+          "name": "workspace-query-bar",
+          "title": "Workspace Query Palette",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
             "button",
             "popover"
           ]
@@ -35349,6 +35527,44 @@
           "type": "registry:example",
           "registryDependencies": [
             "@plate/markdown-vault-bridge"
+          ]
+        },
+        {
+          "description": "Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.",
+          "files": [
+            {
+              "path": "examples/workspace-query-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/workspace-query-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/workspace",
+                "title": "Workspace"
+              }
+            ]
+          },
+          "name": "workspace-query-demo",
+          "title": "Workspace Query",
+          "type": "registry:example",
+          "dependencies": [
+            "@sqlite.org/sqlite-wasm",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/workspace-query-bar",
+            "button"
           ]
         },
         {

@@ -1303,6 +1303,24 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Search palette for a SQLite workspace query store: BM25 full-text hits with highlighted snippets, facet filters, keyset pagination, a live record rollup and a cache health popover, all refreshed on every workspace change.',
+    files: [
+      {
+        path: 'components/editor/workspace-query-bar.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/workspace', title: 'Workspace' }],
+      examples: ['workspace-query-demo'],
+      label: 'New',
+    },
+    name: 'workspace-query-bar',
+    title: 'Workspace Query Palette',
+    type: 'registry:component',
+  },
+  {
     description: 'Provider-neutral context menu behavior for Plate UI.',
     files: [
       {

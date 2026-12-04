@@ -8017,6 +8017,38 @@
         ]
       }
     ],
+    "workspace-query-bar": [
+      {
+        "name": "WorkspaceQueryPalette",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/workspace-query-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-highlighted"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-query-aggregates",
+              "workspace-query-facets",
+              "workspace-query-health",
+              "workspace-query-input",
+              "workspace-query-latency",
+              "workspace-query-pagination",
+              "workspace-query-palette",
+              "workspace-query-rebuild",
+              "workspace-query-rebuild-trigger"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ activeDocId?: DocId | null; className?: string; facets?: readonly WorkspaceQueryFacet[]; formatMetric?: (metric: string, value: MetricValue) => string; onRebuild?: () => Promise<void> | void; onSelectDoc: (docId: DocId) => void; pageSize?: number; placeholder?: string; /** Rolled up on mount and after every committed store change. */ recordAggregate?: RecordAggregateSpec; store: WorkspaceQueryStore; }>"
+        ]
+      }
+    ],
     "writing-replay": [
       {
         "name": "WritingReplayPlayer",

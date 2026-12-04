@@ -132,6 +132,8 @@
       "2026-12-04-synced-transclusion-unlinked-mentions",
       "2026-12-02-polish-synced-block-demo"
     ],
+    "workspace-query-bar": ["2026-12-04-workspace-query-bar"],
+    "workspace-query-demo": ["2026-12-04-workspace-query-bar"],
     "agent-canvas": [
       "2026-12-03-add-agent-canvas",
       "2026-12-03-slim-agent-registry-exports"

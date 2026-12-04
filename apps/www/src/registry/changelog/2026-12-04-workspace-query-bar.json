@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-workspace-query-bar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-workspace-query-bar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add WorkspaceQueryPalette and interactive SQLite workspace query demo",
+  "targets": [
+    {
+      "name": "workspace-query-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-query-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-query-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-query-value.ts",
+        "apps/www/src/registry/examples/workspace-query-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-workspace-query-bar-workspacequerypalette-interactive-sqlite-demo-239d9bbd",
+      "kind": "new",
+      "summary": "Add `WorkspaceQueryPalette`, a search palette for a SQLite workspace query store with BM25 snippets, facet filters, keyset pagination and a live record rollup, plus a demo that runs it against SQLite in the browser.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-query-bar", "workspace-query-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-workspace-query-bar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
