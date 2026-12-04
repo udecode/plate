@@ -39,7 +39,7 @@
     "clean": "rimraf dist",
     "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
-    "test": "bun test src test",
+    "test": "GOMAXPROCS=2 bun test --parallel=3 --max-concurrency=4 src test",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs @platejs/cli"
   },
   "dependencies": {

@@ -200,10 +200,18 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
     } else if (coreBudget === null) {
       maxWorkers = Math.min(turboCap, Math.floor(cpus / 6));
     } else if (coreBudget <= 4) {
-      maxWorkers =
-        !isolated && coreBudget >= 2 && (fileCount >= 35 || batchMs >= 40_000)
-          ? 2
-          : 1;
+      if (
+        !isolated &&
+        coreBudget >= 4 &&
+        (fileCount >= 40 || batchMs >= 100_000)
+      ) {
+        maxWorkers = 3;
+      } else {
+        maxWorkers =
+          !isolated && coreBudget >= 2 && (fileCount >= 35 || batchMs >= 40_000)
+            ? 2
+            : 1;
+      }
     } else {
       maxWorkers = Math.min(turboCap, Math.floor(coreBudget / 3));
     }

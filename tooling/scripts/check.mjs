@@ -1843,7 +1843,7 @@ export const steps = [
   },
   {
     name: 'cli-test',
-    cores: 2,
+    cores: 3,
     holds: [
       'packages/cli/tmp-*',
       'packages/plitejs/dist',
