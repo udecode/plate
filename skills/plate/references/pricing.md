@@ -8,11 +8,11 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
 - **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, early access):** Flat rate per org (unlimited devs and own apps, no monthly plan, perpetual fallback on cancel, no OEM redistribution). Zero Plate hosting or private `.npmrc`:
   - **Templates:** Potion (available now), Paper, Potion Mobile (`potion-mobile`), and Plate Agent (`agent-starter`).
   - **AI & interactive blocks:** `agent-workspace`, `workspace-ai`, `live-blocks`, `mcp-apps`, `context-chips`, `ink-loop`, `meeting-docs`.
-  - **Sync & workspaces:** `collab-do`, `board-workspace`, `e2ee-vault`, `floating-discussion`, `document-tabs`.
+  - **Sync & workspaces:** `collab-do`, `board-workspace`, `e2ee-vault`, `floating-discussion`, `document-tabs`, `workspace-types`.
   - **Data & publishing:** `database-block`, `deck`, `docs-press`, `emailpress`, `citations`, `smart-chips`, and `sources`.
-  - **Local-first vaults:** `gitsync` and `vault-mcp`.
+  - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
-  - **35 `@plate-pro/*` modules & skills:** Includes `e2ee-vault`, `workspace-ai`, `workspace-migrator`, `workspace-types`, `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
+  - **35 `@plate-pro/*` modules & skills:** Includes `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
 - **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 52 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.

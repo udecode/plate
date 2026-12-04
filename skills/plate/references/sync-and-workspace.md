@@ -4,7 +4,7 @@ Pick the narrowest sync layer the app needs:
 
 - **Single-room real-time sync:** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server`, `platejs/sync/postgres`, `platejs/sync/cloudflare` (`SyncPlugin`, `createSyncServer`, `postgresStorage`, `syncRoom`). See `sync.md` in `node_modules/platejs/dist/docs/`.
 - **Offline persistence, cold merge, and E2EE:** `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`, storage adapters, WebCrypto E2EE, `createBlindRelay`). See `local-sync.md`.
-- **Multi-document graph, indexes, transactions, and Shape partial sync:** `platejs/workspace`, `platejs/workspace/query`, `platejs/workspace/react`, `platejs/workspace/server`. See `workspace.md`.
+- **Multi-document graph, indexes, transactions, Shape partial sync, query cache, and content-addressed blobs:** `platejs/workspace`, `platejs/workspace/blobs`, `platejs/workspace/query`, `platejs/workspace/react`, `platejs/workspace/server`. See `workspace.md`.
 
 ## Offline storage and E2EE (`platejs/sync/local`)
 
@@ -39,6 +39,14 @@ Pick the narrowest sync layer the app needs:
 3. Run BM25 full-text search via `store.searchDocs({ query, where?, limit?, cursor?, includeTotal?, prefix?, weights?, snippet?, signal? })` (default weights `{ title: 10, tags: 4, aliases: 4, body: 1 }`; returns XSS-safe `snippetSegments` and throws `WorkspaceQueryError('invalid-cursor')` if `indexGeneration` changes between pages). Use `store.queryDocs(spec)` and `store.queryRecords(spec)` for keyset-paginated queries (`limit` default `50`, `1..1000`), and declare `generatedColumns` (`table: 'docs' | 'records'`, `path`, `type: 'boolean' | 'number' | 'text'`, `storage?: 'virtual' | 'stored'`) for B-tree indexed JSON1 filter pushdown (`compileShapeFilterToSql`, `compileRecordFilterToSql`, `compileFts5Query`, `extractDocumentBodyText`).
 4. Compute typed record rollups via `store.aggregateRecords({ aggregates, groupBy?, where?, docId?, recordSet?, orderBy?, limit?, signal? })` supporting `count`, `sum`, `avg`, `min`, and `max` (`sum`/`avg` aggregate only numeric JSON values; aliases cannot collide with `'count'` or `'groupkey'`).
 5. Run SQLite off the main thread without `COOP`/`COEP` or `SharedArrayBuffer` by pairing `createWorkspaceQueryWorkerHost({ ownsStore?, port, store })` inside a Worker with `createWorkspaceQueryWorkerClient({ port, rebuildChunkSize?, requestTimeoutMs?, rebuildTimeoutMs?, bodyTextExtractor? })` on the main thread.
+
+## Content-addressed blob store (`platejs/workspace/blobs`)
+
+1. Keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes) outside CRDT documents under canonical `blob:<sha256>` handles (`isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, `parseBlobHash`).
+2. Create a store with `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks? })` over any `StorageAdapter` (such as `indexedDbStorageAdapter`/`opfsStorageAdapter` from `platejs/sync/local` or `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')`), or pair `createMemoryBlobRemote()` in tests. Defaults: `chunkSize: DEFAULT_BLOB_CHUNK_BYTES` (`262_144`, clamped to `MIN_BLOB_CHUNK_BYTES` `4096`..`MAX_BLOB_CHUNK_BYTES` `4_194_304`), `namespace: 'blobs'`.
+3. Wire uploads directly into `UploadPlugin` via `createBlobUploadHandler(store, { maxBytes?, push? })` (streams `File` bytes with progress and `AbortSignal` cancellation into `blob:<sha256>`). Media plugins accept canonical `blob:<sha256>` URIs by default, and `UploadPlugin`'s paste interceptor leaves them untouched.
+4. Resolve `blob:<sha256>` URIs for rendering via `createBlobUrlCache(store, { maxBytes?, urlApi? })` (`acquire(uri, { fetchRemote?, maxBytes?, signal? })` coalesces loads, runs magic-byte `sniffSafeBlobMimeType` so HTML/SVG falls back to `'application/octet-stream'`, and revokes URLs when `handle.release()` drops refs to zero; call `dispose()` and `store.destroy()` on teardown).
+5. Scan, sync, and clean up workspace blobs via `scanDocumentBlobRefs(doc)`, `syncWorkspaceBlobs({ workspace, blobs, authorizeDoc?, pull?, signal? })`, and fail-closed `collectWorkspaceBlobGarbage({ workspace, blobs, extraRoots?, gracePeriodMs?, allowPartialCoverage? })` (throws `BlobStoreError('incomplete-coverage')` if any listed document is unread unless `allowPartialCoverage: true`; default `gracePeriodMs: 60_000`). In E2EE mode, `deriveBlobSlotId` hides plaintext hashes on local heads, `store.rewrap` re-seals epochs in O(1), and `store.reencrypt` re-keys streams after revocation.
 
 ## Copied MIT workspace UI components
 

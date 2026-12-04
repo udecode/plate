@@ -263,6 +263,53 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 
 拖入的 HTML 中的图片也会这样上传。使用 React 版 `UploadPlugin` 时，带有文件的拖放会改为上传这些文件，详见[拖入的文件](#拖入的文件)。
 
+## 内容寻址工作区 Blob
+
+在本地优先或多文档工作区应用中，可将 `platejs/workspace/blobs` 中的 `createBlobUploadHandler` 直接用作 `UploadPlugin` 的 `upload` 处理函数。它会带实时字节进度和 `AbortSignal` 取消支持将浏览器 `File` 流式写入内容寻址 `BlobStore`，并在完成后的媒体节点中保存规范 `blob:<sha256>` URI，而不是临时的标签页对象 URL 或外部存储桶链接。超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源应保存在 Blob 存储中，而不是内联进 CRDT 文档。
+
+```tsx title="blob-upload-editor.tsx" showLineNumbers
+import { createEditor } from 'platejs/react';
+import { indexedDbStorageAdapter } from 'platejs/sync/local';
+import { UploadPlugin } from 'platejs/upload/react';
+import {
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  isBlobUri,
+} from 'platejs/workspace/blobs';
+
+import { MediaKit } from '@/components/editor/media';
+import { UploadElement } from '@/components/editor/upload';
+
+export function createLocalBlobEditor() {
+  const store = createBlobStore({
+    storage: indexedDbStorageAdapter(),
+  });
+  const blobUrls = createBlobUrlCache(store);
+
+  const editor = createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({
+        component: UploadElement,
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            maxBytes: 16 * 1024 * 1024,
+            push: false,
+          }),
+        },
+      }),
+    ],
+  });
+
+  return { blobUrls, editor, isBlobUri, store };
+}
+```
+
+- **媒体与粘贴集成：** 媒体插件（`BaseImagePlugin`、`BaseFilePlugin`、`BaseMediaPlugin`）默认接受规范 `blob:<sha256>` URI 且不会把原始 SHA-256 摘要显示为文件名；`UploadPlugin` 的粘贴拦截器只上传浏览器临时 `blob:<origin>/...` 与 `data:` 图片，不会重复上传已保存的 `blob:<sha256>` 句柄。
+- **渲染 `blob:<sha256>` 节点：** 在自定义媒体组件中通过 `blobUrls.acquire(url, { signal })` 解析存储的 `blob:<sha256>` URI，并在卸载时调用 `handle.release()`。`createBlobUrlCache` 会合并并发读取，在创建对象 URL 前通过 `sniffSafeBlobMimeType` 校验安全 MIME 类型，并在引用计数归零时立即撤销对象 URL。
+- **存储、同步与垃圾回收：** 磁盘知识库可使用 `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')`，通过 `scanDocumentBlobRefs` 扫描文档引用，使用 `syncWorkspaceBlobs` 与 `BlobRemote` 推送或拉取对象，并通过 `collectWorkspaceBlobGarbage` 执行默认拒绝垃圾回收。完整存储、URI 辅助函数（`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`）与 E2EE 契约详见[工作区 Blob 存储](/cn/docs/workspace)。
+
 ## API 参考
 
 | 接口 | 用途 |
@@ -277,6 +324,7 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 | `editor.plugin(UploadPlugin).store.get('accept', kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | 中止一个草稿的实时任务。 |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | 返回同类的第二个草稿能否放在 `key` 处的草稿之后。不写入任何内容。 |
+| `platejs/workspace/blobs` 的 `createBlobUploadHandler(store, options?)` | 将 `BlobStore` 适配为带进度与 `AbortSignal` 取消支持的 `UploadHandler`，解析为规范 `blob:<sha256>` URI（`options`：`{ maxBytes?, push? }`）。 |
 
 草稿持久化类型是 `upload`，并且需要 `kind`。`File`、进度和错误只留在
 编辑器状态中。已完成的媒体保存 URL 和普通媒体字段。JSON 保留未完成草稿；

@@ -1,6 +1,6 @@
 ---
 title: 工作区
-description: 管理多文档工作区、反向链接图谱、跨文档索引、可重建 SQLite FTS5 查询缓存、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
+description: 管理多文档工作区、反向链接图谱、跨文档索引、可重建 SQLite FTS5 查询缓存、内容寻址 Blob 存储、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
 toc: true
 docs:
   - route: /cn/docs/sync
@@ -24,6 +24,7 @@ docs:
 - **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
 - **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
 - **可重建 SQLite FTS5 查询缓存（`platejs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页、类型化记录聚合、`workspace.subscribeDeltas()` 增量订阅与零 COOP/COEP Web Worker RPC。
+- **内容寻址 Blob 存储（`platejs/workspace/blobs`）：** 将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源存放在 CRDT 文档之外，使用规范 `blob:<sha256>` URI 引用，支持分块流式写入、SHA-256 校验、可选零知识 E2EE、引用计数对象 URL、工作区同步与默认拒绝垃圾回收。
 - **自有源码 MIT 工作区 UI 组件：** 通过 `<WorkspaceBranchInbox>`（`@plate/workspace-branch-inbox`，含零 JS `<WorkspaceBranchInboxStatic>`）审阅多文档智能体分支并预览原子工作区重构，通过 `<WorkspaceQueryPalette>`（`@plate/workspace-query-bar`）实现即时 SQLite FTS5 BM25 检索与类型化记录汇总。
 
 ## 快速开始
@@ -404,6 +405,63 @@ export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
 
 `createWorkspaceQueryWorkerClient` 在主线程执行 `extractDocumentBodyText` 与分块 `rebuild` 流式发送，通过本地发送屏障保证写后可读顺序，透传 `AbortSignal` 取消信号，并暴露与同线程存储一致的 `WorkspaceQueryStore` 接口。
 
+## 内容寻址 Blob 存储（`platejs/workspace/blobs`）
+
+使用 `platejs/workspace/blobs` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
+
+```ts title="workspace-blobs.ts" showLineNumbers
+import type { FileSystemAdapter, Workspace } from "platejs/workspace";
+import {
+  collectWorkspaceBlobGarbage,
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  fileSystemBlobStorageAdapter,
+  isBlobUri,
+  scanDocumentBlobRefs,
+  syncWorkspaceBlobs,
+  type BlobRemote,
+} from "platejs/workspace/blobs";
+
+export async function setupWorkspaceBlobs(
+  workspace: Workspace,
+  fs: FileSystemAdapter,
+  remote?: BlobRemote
+) {
+  const store = createBlobStore({
+    remote,
+    storage: fileSystemBlobStorageAdapter(fs, ".workspace/blobs"),
+  });
+  const upload = createBlobUploadHandler(store, { push: Boolean(remote) });
+  const urls = createBlobUrlCache(store);
+
+  const syncReport = await syncWorkspaceBlobs({
+    blobs: store,
+    pull: true,
+    workspace,
+  });
+
+  const gcReport = await collectWorkspaceBlobGarbage({
+    blobs: store,
+    gracePeriodMs: 60_000,
+    workspace,
+  });
+
+  return { gcReport, isBlobUri, scanDocumentBlobRefs, store, syncReport, upload, urls };
+}
+```
+
+卸载时调用 `urls.dispose()` 与 `store.destroy()`。将 `createBlobUploadHandler(store)` 直接接入 [`UploadPlugin`](/cn/docs/upload#内容寻址工作区-blob)，即可把拖入或选择的文件持久化为 `blob:<sha256>` 句柄。
+
+### Blob 存储契约
+
+- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync/local` 中的 `indexedDbStorageAdapter`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
+- **流式写入、字节范围读取与完整性校验：** 通过 `store.put(source, options?)`（支持 `Uint8Array`、`ReadableStream<Uint8Array>` 或 `AsyncIterable<Uint8Array>`）或 `store.openWrite(options?)`（`write`、`commit`、`abort`）写入对象。写入流每 8 个分块或每 15 秒续约租期，且禁止并发未等待的 `write()`/`commit()` 调用。读取使用 `store.stat`、`store.read`（`maxBytes` 默认为 `maxBlobBytes ?? 64 * 1024 * 1024`）、`store.openRead`（支持 `{ range: { start, end? }, fetchRemote?: true }`）、`store.pull` 与 `store.push`。完整读取通过 `createSha256Hasher()` 校验整对象 SHA-256；字节范围读取校验本地分块索引哈希或 E2EE AES-256-GCM AEAD 标签。
+- **规范 URI 与防 XSS MIME 嗅探：** `isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash` 与 `parseBlobHash` 校验小写 64 位十六进制 `blob:<sha256>` 句柄（与浏览器临时 `blob:<origin>/<uuid>` URL 严格区分）。`sniffSafeBlobMimeType(bytes)` 仅依据魔数白名单识别安全类型（PNG、JPEG、GIF、WebP、BMP、AVIF、PDF、MP4、WebM、WAV、OGG、FLAC、MPEG），其余一律回退为 `'application/octet-stream'`，绝不返回 `text/html` 或 `image/svg+xml`。
+- **引用计数对象 URL 缓存：** `createBlobUrlCache(store, { maxBytes?, urlApi? })` 返回 `{ acquire, dispose }`。`acquire(uri, { fetchRemote?, maxBytes?, signal? })` 合并并发读取，在创建对象 URL 前嗅探安全 MIME 类型，并在所有 `handle.release()` 调用将引用计数降至 0 时立即撤销 URL。
+- **工作区引用扫描、同步与默认拒绝垃圾回收：** `scanDocumentBlobRefs(doc)` 遍历 `children`、`roots`、`records` 与 `meta` 提取全部 `BlobUri`。`syncWorkspaceBlobs({ workspace, blobs, authorizeDoc?, pull?, signal? })` 区分本地与缺失引用并顺序执行 `store.sync()`，在 `report.failed` 中记录单对象错误（同时遵守 `authorizeDoc` 与 `authorizeEgress`）。`collectWorkspaceBlobGarbage({ workspace, blobs, extraRoots?, gracePeriodMs?, allowPartialCoverage? })` 在工作区存在无法读取的文档时默认抛出 `BlobStoreError('incomplete-coverage')`（除非传入 `allowPartialCoverage: true`），并保留处于 `gracePeriodMs`（默认 `60_000` 毫秒）宽限期内的对象。
+- **可选零知识 E2EE：** 传入 `e2ee: BlobE2eeConfig` 可用独立随机对象密钥与 Ed25519 签名信封封装槽位，通过 `deriveBlobSlotId` 保护槽位隐私（本地头记录不存储明文哈希），支持 `store.rewrap(uri, targetEpochId)` 进行 O(1) 纪元重封装，以及 `store.reencrypt(uri, targetEpochId)` 进行撤销后流式重加密。垃圾回收遇到缺失或不可读 E2EE 密钥时默认安全跳过并计入 `skippedUnreadable`。
+
 ## React Hooks（`platejs/workspace/react`）
 
 用 `<WorkspaceProvider workspace={workspace}>` 包裹应用，并使用基于 `useSyncExternalStore` 的 Hook 订阅状态：
@@ -572,6 +630,7 @@ export function WorkspaceSearch({
 | 入口 | 导出符号 |
 | --- | --- |
 | `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
+| `platejs/workspace/blobs` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
 | `platejs/workspace/query` | `createWorkspaceQueryStore`、`createWorkspaceQueryWorkerHost`、`createWorkspaceQueryWorkerClient`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |

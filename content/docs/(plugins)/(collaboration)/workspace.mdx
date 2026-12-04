@@ -1,6 +1,6 @@
 ---
 title: Workspace
-description: Manage multi-document workspaces, backlink graphs, cross-document indexes, disposable SQLite FTS5 query caches, atomic transactions, Shape partial sync, and Markdown vault bridges.
+description: Manage multi-document workspaces, backlink graphs, cross-document indexes, disposable SQLite FTS5 query caches, content-addressed blob storage, atomic transactions, Shape partial sync, and Markdown vault bridges.
 toc: true
 docs:
   - route: /docs/sync
@@ -24,6 +24,7 @@ Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](
 - **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
 - **Markdown vault bridge and CloudSafe gate:** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter`, `verifyCloudSafeFile`, `CloudSafeReceipt`).
 - **Disposable SQLite FTS5 query cache (`platejs/workspace/query`):** Index workspace documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, typed aggregations, `workspace.subscribeDeltas()`, and zero-COOP/COEP Web Worker RPC.
+- **Content-addressed blob store (`platejs/workspace/blobs`):** Store large binary assets outside CRDT documents (`BLOB_INLINE_THRESHOLD_BYTES`, `65_536` bytes) under canonical `blob:<sha256>` URIs with chunked streaming writes, SHA-256 verification, optional zero-knowledge E2EE, ref-counted object URLs, workspace sync, and fail-closed garbage collection.
 - **Copied MIT workspace UI components:** Add `<WorkspaceBranchInbox>` (`@plate/workspace-branch-inbox`, zero-JS `<WorkspaceBranchInboxStatic>`) for multi-document agent branch review and atomic workspace refactor previews, and `<WorkspaceQueryPalette>` (`@plate/workspace-query-bar`) for instant SQLite FTS5 BM25 search and typed record rollups.
 
 ## Quickstart
@@ -433,6 +434,63 @@ export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
 
 `createWorkspaceQueryWorkerClient` runs `extractDocumentBodyText` and chunked `rebuild` streaming on the main thread, preserves read-after-write ordering with a local post barrier, forwards `AbortSignal` cancellations, and returns the same `WorkspaceQueryStore` interface as an in-thread store.
 
+## Content-addressed blob store (`platejs/workspace/blobs`)
+
+Use `platejs/workspace/blobs` to keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes / 64 KiB) out of CRDT documents while referencing them by immutable, content-addressed `blob:<sha256>` URIs.
+
+```ts title="workspace-blobs.ts" showLineNumbers
+import type { FileSystemAdapter, Workspace } from "platejs/workspace";
+import {
+  collectWorkspaceBlobGarbage,
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  fileSystemBlobStorageAdapter,
+  isBlobUri,
+  scanDocumentBlobRefs,
+  syncWorkspaceBlobs,
+  type BlobRemote,
+} from "platejs/workspace/blobs";
+
+export async function setupWorkspaceBlobs(
+  workspace: Workspace,
+  fs: FileSystemAdapter,
+  remote?: BlobRemote
+) {
+  const store = createBlobStore({
+    remote,
+    storage: fileSystemBlobStorageAdapter(fs, ".workspace/blobs"),
+  });
+  const upload = createBlobUploadHandler(store, { push: Boolean(remote) });
+  const urls = createBlobUrlCache(store);
+
+  const syncReport = await syncWorkspaceBlobs({
+    blobs: store,
+    pull: true,
+    workspace,
+  });
+
+  const gcReport = await collectWorkspaceBlobGarbage({
+    blobs: store,
+    gracePeriodMs: 60_000,
+    workspace,
+  });
+
+  return { gcReport, isBlobUri, scanDocumentBlobRefs, store, syncReport, upload, urls };
+}
+```
+
+Call `urls.dispose()` and `store.destroy()` during teardown. Pair `createBlobUploadHandler(store)` directly with [`UploadPlugin`](/docs/upload#content-addressed-workspace-blobs) to persist dropped or picked files as `blob:<sha256>` handles.
+
+### Blob store contracts
+
+- **Storage adapters and remotes:** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` works over any `StorageAdapter` (such as `indexedDbStorageAdapter` or `opfsStorageAdapter` from `platejs/sync/local`, or `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')` over a `FileSystemAdapter`). Use `createMemoryBlobRemote()` in tests. Defaults: `chunkSize: DEFAULT_BLOB_CHUNK_BYTES` (`262_144` bytes; bounded by `MIN_BLOB_CHUNK_BYTES` `4096` and `MAX_BLOB_CHUNK_BYTES` `4_194_304`), `namespace: 'blobs'`.
+- **Streaming writes, range reads, and integrity:** Write blobs via `store.put(source, options?)` (`Uint8Array`, `ReadableStream<Uint8Array>`, or `AsyncIterable<Uint8Array>`) or `store.openWrite(options?)` (`write`, `commit`, `abort`). Active write streams refresh their lease every 8 chunks or 15 seconds and forbid concurrent un-awaited `write()`/`commit()` calls. Read blobs via `store.stat`, `store.read` (`maxBytes` defaults to `maxBlobBytes ?? 64 * 1024 * 1024`), `store.openRead` (supports `{ range: { start, end? }, fetchRemote?: true }`), `store.pull`, and `store.push`. Full reads verify whole-blob SHA-256 through `createSha256Hasher()`; partial range reads verify per-chunk hashes against the local chunk index or E2EE AES-256-GCM AEAD tags.
+- **Canonical URIs and XSS-safe MIME sniffing:** `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, and `parseBlobHash` validate lowercase 64-hex `blob:<sha256>` handles (disjoint from ephemeral browser `blob:<origin>/<uuid>` URLs). `sniffSafeBlobMimeType(bytes)` inspects magic bytes against an explicit safe allowlist (PNG, JPEG, GIF, WebP, BMP, AVIF, PDF, MP4, WebM, WAV, OGG, FLAC, MPEG) and falls back to `'application/octet-stream'`, never returning `text/html` or `image/svg+xml`.
+- **Ref-counted object URLs:** `createBlobUrlCache(store, { maxBytes?, urlApi? })` returns `{ acquire, dispose }`. `acquire(uri, { fetchRemote?, maxBytes?, signal? })` coalesces concurrent loads, sniffs a safe MIME type before creating the object URL, and revokes the URL as soon as all `handle.release()` calls drop the reference count to zero.
+- **Workspace scanning, sync, and fail-closed GC:** `scanDocumentBlobRefs(doc)` walks `children`, `roots`, `records`, and `meta` to collect every referenced `BlobUri`. `syncWorkspaceBlobs({ workspace, blobs, authorizeDoc?, pull?, signal? })` partitions local and missing refs and runs `store.sync()` sequentially while recording per-blob errors in `report.failed` (respecting `authorizeDoc` and `authorizeEgress`). `collectWorkspaceBlobGarbage({ workspace, blobs, extraRoots?, gracePeriodMs?, allowPartialCoverage? })` throws `BlobStoreError('incomplete-coverage')` if any listed workspace document cannot be read unless `allowPartialCoverage: true`, keeping unreferenced objects inside `gracePeriodMs` (default `60_000` ms) intact.
+- **Optional zero-knowledge E2EE:** Pass `e2ee: BlobE2eeConfig` to seal slots in Ed25519-signed envelopes with per-object random keys, `deriveBlobSlotId` slot privacy (omitting plaintext hashes from local heads), `store.rewrap(uri, targetEpochId)` for O(1) epoch re-sealing, and `store.reencrypt(uri, targetEpochId)` for post-revocation streaming re-keying. Missing or unreadable E2EE keys are skipped fail-closed during GC (`skippedUnreadable`).
+
 ## React hooks (`platejs/workspace/react`)
 
 Wrap your app in `<WorkspaceProvider workspace={workspace}>` and subscribe with hooks built on `useSyncExternalStore`:
@@ -600,7 +658,8 @@ export function WorkspaceSearch({
 
 | Entrypoint | Exports |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
+| `platejs/workspace/blobs` | `createBlobStore`, `createBlobUploadHandler`, `createBlobUrlCache`, `fileSystemBlobStorageAdapter`, `createMemoryBlobRemote`, `scanDocumentBlobRefs`, `collectWorkspaceBlobGarbage`, `syncWorkspaceBlobs`, `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, `parseBlobHash`, `sniffSafeBlobMimeType`, `deriveBlobSlotId`, `createSha256Hasher`, `BLOB_INLINE_THRESHOLD_BYTES`, `DEFAULT_BLOB_CHUNK_BYTES`, `MIN_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_INDEX`, `BlobStoreError` |
 | `platejs/workspace/query` | `createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `extractDocumentBodyText`, `WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `memoryWorkspaceStorage` |

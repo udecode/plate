@@ -362,6 +362,53 @@ An HTML drop uploads its pictures the same way. With the React `UploadPlugin`,
 a drop that carries files uploads those files instead, as
 [Dropped files](#dropped-files) describes.
 
+## Content-addressed workspace blobs
+
+For local-first or multi-document workspaces, use `createBlobUploadHandler` from `platejs/workspace/blobs` as `UploadPlugin`'s `upload` handler. It streams browser `File` bytes into a content-addressed `BlobStore` with real byte progress and `AbortSignal` cancellation, then writes a canonical `blob:<sha256>` URI into the completed media node instead of an ephemeral tab-local URL or external bucket URL. Keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes) in the blob store rather than inline inside CRDT documents.
+
+```tsx title="blob-upload-editor.tsx" showLineNumbers
+import { createEditor } from 'platejs/react';
+import { indexedDbStorageAdapter } from 'platejs/sync/local';
+import { UploadPlugin } from 'platejs/upload/react';
+import {
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  isBlobUri,
+} from 'platejs/workspace/blobs';
+
+import { MediaKit } from '@/components/editor/media';
+import { UploadElement } from '@/components/editor/upload';
+
+export function createLocalBlobEditor() {
+  const store = createBlobStore({
+    storage: indexedDbStorageAdapter(),
+  });
+  const blobUrls = createBlobUrlCache(store);
+
+  const editor = createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({
+        component: UploadElement,
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            maxBytes: 16 * 1024 * 1024,
+            push: false,
+          }),
+        },
+      }),
+    ],
+  });
+
+  return { blobUrls, editor, isBlobUri, store };
+}
+```
+
+- **Media and paste integration:** Media plugins (`BaseImagePlugin`, `BaseFilePlugin`, `BaseMediaPlugin`) accept canonical `blob:<sha256>` URIs by default without surfacing raw SHA-256 digests as filenames, and `UploadPlugin`'s paste interceptor leaves canonical `blob:<sha256>` handles untouched while still uploading ephemeral browser `blob:<origin>/...` and `data:` images.
+- **Rendering `blob:<sha256>` nodes:** Resolve stored `blob:<sha256>` URLs in your media component with `blobUrls.acquire(url, { signal })` and call `handle.release()` on unmount. `createBlobUrlCache` coalesces concurrent reads, runs `sniffSafeBlobMimeType` before creating an object URL, and revokes the URL when its reference count hits zero.
+- **Storage, sync, and garbage collection:** Use `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')` for disk vaults, `scanDocumentBlobRefs` to inspect document references, `syncWorkspaceBlobs` to push or pull blobs across a `BlobRemote`, and `collectWorkspaceBlobGarbage` for fail-closed cleanup. See [Workspace blob store](/docs/workspace#content-addressed-blob-store-platejsworkspaceblobs) for full store, URI helper (`isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`), and E2EE contracts.
+
 ## API reference
 
 | Surface | Purpose |
@@ -376,6 +423,7 @@ a drop that carries files uploads those files instead, as
 | `editor.plugin(UploadPlugin).store.get('accept', kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | Abort the live task for one draft. |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
+| `createBlobUploadHandler(store, options?)` from `platejs/workspace/blobs` | Adapt a `BlobStore` into an `UploadHandler` that streams files with progress and `AbortSignal` support and resolves to `blob:<sha256>` (`options`: `{ maxBytes?, push? }`). |
 
 The draft has persisted type `upload` and a required `kind`, while its
 `File`, progress, and failure stay in editor state. Completed media stores a
