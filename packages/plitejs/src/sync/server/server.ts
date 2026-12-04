@@ -660,10 +660,65 @@ type ServerPresenceLease = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
+const MAX_HOOK_DEPTH = 4;
+
+type HookAsyncFrame = Readonly<{
+  depth: number;
+  room: string;
+  serverToken: object;
+}>;
+
+type HookAsyncStorageLike = Readonly<{
+  getStore: () => HookAsyncFrame | undefined;
+  run: <T>(store: HookAsyncFrame, callback: () => T) => T;
+}>;
+
+const createHookAsyncStorage = (): HookAsyncStorageLike | null => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    const mod = proc?.getBuiltinModule?.('node:async_hooks') as
+      | { AsyncLocalStorage?: new () => HookAsyncStorageLike }
+      | undefined;
+
+    return mod?.AsyncLocalStorage ? new mod.AsyncLocalStorage() : null;
+  } catch {
+    return null;
+  }
+};
+
+const HOOK_ASYNC_STORAGE = createHookAsyncStorage();
+
+const sameGrantAuthorization = (
+  left: SyncGrant | null,
+  right: SyncGrant | null
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (
+    left.access !== right.access ||
+    left.actor !== right.actor ||
+    left.decide !== right.decide
+  ) {
+    return false;
+  }
+
+  return (
+    JSON.stringify(left.delegatedActors ?? null) ===
+      JSON.stringify(right.delegatedActors ?? null) &&
+    JSON.stringify(left.meta ?? null) === JSON.stringify(right.meta ?? null)
+  );
+};
+
 type Slot = {
   actorGrantEpoch: Map<string, number>;
   connections: Set<Peer>;
   grantEpoch: number;
+  hookDepth: number;
+  hookTurns: Array<Promise<unknown>>;
   idle?: ReturnType<typeof setTimeout>;
   observerChain: Promise<void>;
   peers: Set<Peer>;
@@ -671,7 +726,7 @@ type Slot = {
   pendingTurns: number;
   room: LoadedRoom | null;
   serverPresence: Map<string, ServerPresenceLease>;
-  turn: Promise<unknown>;
+  syncHookDepth: number;
 };
 
 type InternalServerLeaseHooks = Readonly<{
@@ -1304,7 +1359,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (unloadAfter === 'host') return;
     clearTimeout(slot.idle);
     slot.idle = setTimeout(() => {
-      slot.turn = slot.turn.then(() => {
+      slot.hookTurns[0] = (slot.hookTurns[0] ?? Promise.resolve()).then(() => {
         unload(name, slot);
       });
     }, IDLE_MS);
@@ -1318,18 +1373,94 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         actorGrantEpoch: new Map(),
         connections: new Set(),
         grantEpoch: 0,
+        hookDepth: 0,
+        hookTurns: [Promise.resolve()],
         observerChain: Promise.resolve(),
         peers: new Set(),
         pendingObservers: 0,
         pendingTurns: 0,
         room: null,
         serverPresence: new Map(),
-        turn: Promise.resolve(),
+        syncHookDepth: 0,
       };
       slots.set(name, slot);
     }
 
     return slot;
+  };
+
+  const serverHookToken = {};
+
+  const resolveHookDepth = (
+    name: string,
+    slot: Slot,
+    nestedKind: 'control' | 'none' | 'write'
+  ): number => {
+    if (nestedKind === 'none' || slot.hookDepth === 0) return 0;
+
+    if (HOOK_ASYNC_STORAGE) {
+      const frame = HOOK_ASYNC_STORAGE.getStore();
+
+      if (
+        frame &&
+        frame.serverToken === serverHookToken &&
+        frame.room === name
+      ) {
+        return frame.depth;
+      }
+
+      return 0;
+    }
+
+    // Without AsyncLocalStorage (e.g. pure browsers), control ops never mutate
+    // room.head/value so they can safely run on the hook queue, while write ops
+    // only enter nested mode on the synchronous hook call stack.
+    return nestedKind === 'control' ? slot.hookDepth : slot.syncHookDepth;
+  };
+
+  const enqueueSlotTurn = <T>(
+    name: string,
+    slot: Slot,
+    fn: () => Promise<T> | T,
+    options?: Readonly<{
+      checkUnload?: boolean;
+      nestedKind?: 'control' | 'none' | 'write';
+      touchIdle?: boolean;
+    }>
+  ): Promise<T> => {
+    const depth = resolveHookDepth(name, slot, options?.nestedKind ?? 'none');
+
+    if (depth >= MAX_HOOK_DEPTH) {
+      return Promise.reject(
+        new RangeError(
+          'SyncServer exceeded maximum re-entrant hook depth inside onAdmit or onBeforeCompact.'
+        )
+      );
+    }
+    while (slot.hookTurns.length <= depth) {
+      slot.hookTurns.push(Promise.resolve());
+    }
+    if (options?.touchIdle !== false) touch(name, slot);
+    slot.pendingTurns += 1;
+
+    const prev = slot.hookTurns[depth] ?? Promise.resolve();
+    const task = prev.then(() => fn());
+
+    slot.hookTurns[depth] = task.catch(() => {});
+
+    return task.finally(() => {
+      slot.pendingTurns -= 1;
+      if (
+        options?.checkUnload &&
+        slot.pendingTurns === 0 &&
+        !slot.room &&
+        slot.connections.size === 0 &&
+        slot.peers.size === 0 &&
+        slot.serverPresence.size === 0
+      ) {
+        unload(name, slot);
+      }
+    });
   };
 
   const enqueueObserver = (name: string, fn: () => Promise<void> | void) => {
@@ -1445,31 +1576,28 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const inRoom = <T>(
     name: string,
-    fn: (room: LoadedRoom, slot: Slot) => Promise<T> | T
+    fn: (room: LoadedRoom, slot: Slot) => Promise<T> | T,
+    options?: Readonly<{ nestedKind?: 'control' | 'none' | 'write' }>
   ): Promise<T> => {
     const slot = slotOf(name);
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        try {
+          slot.room ??= await load(name);
+          refuseOtherEpochs(slot.room, slot);
+          initRestoredPeers(slot.room, slot);
 
-    const run = slot.turn.then(async () => {
-      try {
-        slot.room ??= await load(name);
-        refuseOtherEpochs(slot.room, slot);
-        initRestoredPeers(slot.room, slot);
-
-        return await fn(slot.room, slot);
-      } catch (error) {
-        slot.room = null;
-        throw error;
-      } finally {
-        slot.pendingTurns -= 1;
-      }
-    });
-
-    slot.turn = run.catch(() => {});
-
-    return run;
+          return await fn(slot.room, slot);
+        } catch (error) {
+          slot.room = null;
+          throw error;
+        }
+      },
+      { nestedKind: options?.nestedKind ?? 'none' }
+    );
   };
 
   const coveredStepOf = async (
@@ -1748,14 +1876,61 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         countAbuse?: boolean;
         kind: 'receipt';
         receipt: SyncReceipt | null;
-      }>;
+      }>
+    | Readonly<{ kind: 'retry-hook' }>;
+
+  const runInsideRoomHook = async <T>(
+    room: LoadedRoom,
+    admittedCommit: DocumentChange,
+    alreadyRolledBack: boolean,
+    fn: () => Promise<T> | T
+  ): Promise<T> => {
+    const slot = slots.get(room.name);
+
+    if (!slot) return await fn();
+    if (!alreadyRolledBack) {
+      rollbackRoomEditor(room, admittedCommit);
+    }
+
+    const nextDepth = slot.hookDepth + 1;
+
+    while (slot.hookTurns.length <= nextDepth) {
+      slot.hookTurns.push(Promise.resolve());
+    }
+    slot.hookDepth = nextDepth;
+
+    const invoke = (): Promise<T> | T => {
+      slot.syncHookDepth = nextDepth;
+      try {
+        return fn();
+      } finally {
+        slot.syncHookDepth = nextDepth - 1;
+      }
+    };
+
+    try {
+      const pending = HOOK_ASYNC_STORAGE
+        ? HOOK_ASYNC_STORAGE.run(
+            { depth: nextDepth, room: room.name, serverToken: serverHookToken },
+            invoke
+          )
+        : invoke();
+
+      return await pending;
+    } finally {
+      await slot.hookTurns[nextDepth];
+      slot.hookDepth = nextDepth - 1;
+    }
+  };
 
   const settleIn = async (
     room: LoadedRoom,
     member: Member,
     submit: SyncSubmit,
     source: 'peer' | 'server' = 'peer',
-    beforeSettle: () => boolean = () => true
+    beforeSettle: () => boolean = () => true,
+    hasGrantChanged: () => boolean = () => false,
+    allowOwnGap = false
   ): Promise<SettleOutcome> => {
     const { base, seq, writer } = submit;
     const done = (receipt: SyncReceipt | null): SettleOutcome => ({
@@ -1877,7 +2052,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (!own) return refuse('invalid');
 
-    const skipsOwnEntry = gap.some((entry) => entry.writer === writer);
+    const skipsOwnEntry =
+      !allowOwnGap && gap.some((entry) => entry.writer === writer);
 
     if (skipsOwnEntry) return refuse('invalid');
 
@@ -2121,26 +2297,44 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     let entryMeta: Readonly<Record<string, unknown>> | undefined;
+    let rolledBackForHook = false;
+    const snapEpoch = room.epoch;
+    const snapHead = room.head;
+    const snapRevision = room.revision;
+    const roomOrGrantMutated = (): boolean => {
+      const currentSlot = slots.get(room.name);
+
+      return (
+        hasGrantChanged() ||
+        currentSlot?.room !== room ||
+        room.epoch !== snapEpoch ||
+        room.head !== snapHead ||
+        room.revision !== snapRevision
+      );
+    };
 
     if (onAdmit) {
       let decision: SyncAdmitDecision;
+      const admitContext: SyncAdmitContext = {
+        after: structuredClone(documentOf(headValue)),
+        before: structuredClone(documentOf(room.value)),
+        change: structuredClone(published),
+        epoch: room.epoch,
+        grant: effectiveGrant,
+        principal: member.grant.actor,
+        room: room.name,
+        source,
+        version,
+        writer,
+      };
 
       try {
-        decision = await onAdmit({
-          after: structuredClone(documentOf(headValue)),
-          before: structuredClone(documentOf(room.value)),
-          change: structuredClone(published),
-          epoch: room.epoch,
-          grant: effectiveGrant,
-          principal: member.grant.actor,
-          room: room.name,
-          source,
-          version,
-          writer,
-        });
+        rolledBackForHook = true;
+        decision = await runInsideRoomHook(room, admittedCommit, false, () =>
+          onAdmit(admitContext)
+        );
       } catch (error) {
         reportError(error);
-        renewEditor(room);
 
         return {
           countAbuse: false,
@@ -2159,7 +2353,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             'SyncServerOptions.onAdmit returned an invalid decision.'
           )
         );
-        renewEditor(room);
 
         return {
           countAbuse: false,
@@ -2174,7 +2367,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const codeValid =
           decision.code === undefined || isValidPolicyCode(decision.code);
 
-        renewEditor(room);
         if (!reasonValid || !codeValid) {
           reportError(
             new TypeError(
@@ -2205,7 +2397,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               'SyncServerOptions.onAdmit returned invalid or oversized entryMeta.'
             )
           );
-          renewEditor(room);
 
           return {
             countAbuse: false,
@@ -2217,9 +2408,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
 
       if (!beforeSettle()) {
-        renewEditor(room);
-
         return done(null);
+      }
+      if (roomOrGrantMutated()) {
+        return { kind: 'retry-hook' };
       }
     }
 
@@ -2242,14 +2434,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (eligible && eligible.version > room.floor) {
         if (onBeforeCompact) {
           let allowCompact = true;
+          const compactContext: SyncBeforeCompactContext = {
+            epoch: room.epoch,
+            floor: room.floor,
+            room: room.name,
+            throughVersion: eligible.version,
+          };
 
           try {
-            const decision = await onBeforeCompact({
-              epoch: room.epoch,
-              floor: room.floor,
-              room: room.name,
-              throughVersion: eligible.version,
-            });
+            const wasRolledBack = rolledBackForHook;
+
+            rolledBackForHook = true;
+            const decision = await runInsideRoomHook(
+              room,
+              admittedCommit,
+              wasRolledBack,
+              () => onBeforeCompact(compactContext)
+            );
 
             if (decision === false) allowCompact = false;
           } catch (error) {
@@ -2264,9 +2465,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
       }
       if (!beforeSettle()) {
-        renewEditor(room);
+        if (!rolledBackForHook) renewEditor(room);
 
         return done(null);
+      }
+      if (rolledBackForHook && roomOrGrantMutated()) {
+        return { kind: 'retry-hook' };
       }
     }
 
@@ -2307,7 +2511,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
 
     if (!settled.ok) {
-      renewEditor(room);
+      if (!rolledBackForHook) renewEditor(room);
 
       return { actual: settled.actual, kind: 'conflict' };
     }
@@ -2321,6 +2525,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     room.value = headValue;
     room.checkpointed = due ? version : room.checkpointed;
     room.logged = due ? 0 : room.logged + bytes;
+
+    if (rolledBackForHook) {
+      try {
+        room.editor.update(REMOTE, () => {
+          applyDocumentChange(
+            getEditorRuntimeOwner(room.editor),
+            admittedCommit
+          );
+        });
+      } catch {
+        renewEditor(room);
+      }
+      if (!sameDocument(valueOf(room.editor), room.value)) {
+        renewEditor(room);
+      }
+    }
 
     const activeSlot = slots.get(room.name);
 
@@ -2626,7 +2846,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const delay = Math.max(0, lease.expiresAt - now);
 
     lease.timer = setTimeout(() => {
-      const task = slot.turn.then(() => {
+      const task = (slot.hookTurns[0] ?? Promise.resolve()).then(() => {
         const current = slot.serverPresence.get(peer);
 
         if (!current || current.generation !== generation) return;
@@ -2642,7 +2862,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
       });
 
-      slot.turn = task.catch(() => {});
+      slot.hookTurns[0] = task.catch(() => {});
     }, delay);
   };
 
@@ -2908,19 +3128,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const writeTurn = <T>(
     name: string,
-    fn: (room: LoadedRoom, slot: Slot) => Promise<T>
+    fn: (room: LoadedRoom, slot: Slot) => Promise<T>,
+    options?: Readonly<{ nestedKind?: 'control' | 'none' | 'write' }>
   ) =>
-    inRoom(name, async (room, slot) => {
-      await bringUp(room, slot);
+    inRoom(
+      name,
+      async (room, slot) => {
+        await bringUp(room, slot);
 
-      const result = await fn(room, slot);
+        const result = await fn(room, slot);
 
-      if (slot.room) {
-        await bringUp(slot.room, slot);
-      }
+        if (slot.room) {
+          await bringUp(slot.room, slot);
+        }
 
-      return result;
-    });
+        return result;
+      },
+      options
+    );
 
   const welcome = async (
     room: LoadedRoom,
@@ -3418,47 +3643,35 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       const slot = slotOf(request.room);
 
-      touch(request.room, slot);
-      slot.pendingTurns += 1;
+      await enqueueSlotTurn(
+        request.room,
+        slot,
+        async () => {
+          if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+          if (peer.grantRevision !== peerRevBefore) {
+            peer.deliver({
+              ...grantWireFields(peer.grant),
+              ...(isProjectedGrant(peer.grant) ? { projected: true } : {}),
+              type: 'grant',
+            });
 
-      const task = slot.turn.then(async () => {
-        if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
-        if (peer.grantRevision !== peerRevBefore) {
-          peer.deliver({
-            ...grantWireFields(peer.grant),
-            ...(isProjectedGrant(peer.grant) ? { projected: true } : {}),
-            type: 'grant',
-          });
+            return;
+          }
+          if (nextGrant === null || nextGrant.actor !== currentActor) {
+            peer.deliver({ reason: 'unauthorized', type: 'refused' });
+            teardown(SYNC_CLOSE.unauthorized, 'Reauthorization failed.');
 
-          return;
-        }
-        if (nextGrant === null || nextGrant.actor !== currentActor) {
-          peer.deliver({ reason: 'unauthorized', type: 'refused' });
-          teardown(SYNC_CLOSE.unauthorized, 'Reauthorization failed.');
+            return;
+          }
+          if (isGrantExpired(nextGrant, Date.now())) {
+            teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
 
-          return;
-        }
-        if (isGrantExpired(nextGrant, Date.now())) {
-          teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
-
-          return;
-        }
-        await applyGrantTransition(request.room, slot, peer, nextGrant);
-      });
-
-      slot.turn = task.catch(() => {});
-
-      await task.finally(() => {
-        slot.pendingTurns -= 1;
-        if (
-          slot.pendingTurns === 0 &&
-          !slot.room &&
-          slot.connections.size === 0 &&
-          slot.peers.size === 0
-        ) {
-          unload(request.room, slot);
-        }
-      });
+            return;
+          }
+          await applyGrantTransition(request.room, slot, peer, nextGrant);
+        },
+        { checkUnload: true, nestedKind: 'none' }
+      );
     };
 
     const submit = async (message: SyncSubmit) => {
@@ -3478,8 +3691,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         let activeRoom = initialRoom;
         let receipt: SyncReceipt | null = null;
         let countAbuse = true;
+        let storageConflicts = 0;
+        let hookRetries = 0;
 
-        for (let attemptIndex = 0; attemptIndex < 2; attemptIndex += 1) {
+        while (true) {
           if (!live(peer, Date.now())) return;
           if (refused >= MAX_REFUSED) {
             teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
@@ -3492,13 +3707,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             return;
           }
 
+          const startGrant = peer.grant;
           const member: Member = { ...joined, grant: peer.grant };
           const outcome = await settleIn(
             activeRoom,
             member,
             message,
             'peer',
-            () => live(peer, Date.now())
+            () => live(peer, Date.now()),
+            () => !sameGrantAuthorization(startGrant, peer.grant)
           );
 
           if (outcome.kind === 'receipt') {
@@ -3507,8 +3724,33 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             break;
           }
 
+          if (outcome.kind === 'retry-hook') {
+            hookRetries += 1;
+            if (hookRetries >= 4) {
+              receipt = refusal(
+                message,
+                'lost',
+                slot.room?.head ?? activeRoom.head
+              );
+              countAbuse = false;
+              break;
+            }
+            if (!slot.room) {
+              slot.room = await load(request.room);
+            }
+            activeRoom = slot.room;
+            refuseOtherEpochs(activeRoom, slot);
+            initRestoredPeers(activeRoom, slot);
+            if (!live(peer, Date.now()) || !joined || peer.grant === null) {
+              return;
+            }
+            await bringUp(activeRoom, slot);
+            continue;
+          }
+
           slot.room = null;
-          if (attemptIndex === 1) {
+          storageConflicts += 1;
+          if (storageConflicts >= 2) {
             teardown(
               SYNC_CLOSE.error,
               'The sync room encountered concurrent write contention.'
@@ -3905,59 +4147,103 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           );
         }
 
-        const submit = {
-          base: room.head,
-          change: changes.toJSON(),
-          ...(ifHead
-            ? { exactHead: true as const, expectedEpoch: ifHead.epoch }
-            : {}),
-          seq: await nextSeq(),
-          writer,
-        };
-        const outcome = await settleIn(
-          room,
-          { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
-          { ...submit, digest: await digestOf(submit), type: 'submit' },
-          'server',
-          () => !isGrantExpired(checkedGrant, Date.now())
-        );
+        const baseHead = room.head;
+        const changeJson = changes.toJSON();
+        let hookRetries = 0;
 
-        if (outcome.kind === 'conflict') {
-          slot.room = null;
-          if (
-            outcome.actual &&
-            outcome.actual.epoch !== (ifHead?.epoch ?? room.epoch)
-          ) {
-            return failRun({
-              epoch: outcome.actual.epoch,
-              reason: 'epoch',
-              seq: submit.seq,
-              status: 'refused',
-              type: 'receipt',
-              version: outcome.actual.head,
-              writer,
-            });
+        while (true) {
+          const submit = {
+            base: baseHead,
+            change: changeJson,
+            ...(ifHead
+              ? { exactHead: true as const, expectedEpoch: ifHead.epoch }
+              : {}),
+            seq: await nextSeq(),
+            writer,
+          };
+          const outcome = await settleIn(
+            room,
+            { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
+            { ...submit, digest: await digestOf(submit), type: 'submit' },
+            'server',
+            () => !isGrantExpired(checkedGrant, Date.now()),
+            undefined,
+            hookRetries > 0
+          );
+
+          if (outcome.kind === 'retry-hook') {
+            if (!slot.room) {
+              slot.room = await load(name);
+            }
+            const nextRoom = slot.room;
+
+            if (nextRoom.epoch !== (ifHead?.epoch ?? room.epoch)) {
+              return failRun({
+                epoch: nextRoom.epoch,
+                reason: 'epoch',
+                seq: submit.seq,
+                status: 'refused',
+                type: 'receipt',
+                version: nextRoom.head,
+                writer,
+              });
+            }
+            if (ifHead) {
+              return failRun(
+                refusal({ seq: submit.seq, writer }, 'room-head', nextRoom.head)
+              );
+            }
+            hookRetries += 1;
+            if (hookRetries >= 4) {
+              return failRun(
+                refusal({ seq: submit.seq, writer }, 'lost', nextRoom.head)
+              );
+            }
+            room = nextRoom;
+            refuseOtherEpochs(room, slot);
+            initRestoredPeers(room, slot);
+            continue;
           }
 
-          return failRun(
-            refusal(
-              { seq: submit.seq, writer },
-              ifHead ? 'room-head' : 'lost',
-              outcome.actual?.head ?? room.head
-            )
-          );
+          if (outcome.kind === 'conflict') {
+            slot.room = null;
+            if (
+              outcome.actual &&
+              outcome.actual.epoch !== (ifHead?.epoch ?? room.epoch)
+            ) {
+              return failRun({
+                epoch: outcome.actual.epoch,
+                reason: 'epoch',
+                seq: submit.seq,
+                status: 'refused',
+                type: 'receipt',
+                version: outcome.actual.head,
+                writer,
+              });
+            }
+
+            return failRun(
+              refusal(
+                { seq: submit.seq, writer },
+                ifHead ? 'room-head' : 'lost',
+                outcome.actual?.head ?? room.head
+              )
+            );
+          }
+
+          const { receipt } = outcome;
+
+          if (!receipt || receipt.status === 'refused') {
+            return failRun(
+              receipt ??
+                refusal({ seq: submit.seq, writer }, 'grant', room.head)
+            );
+          }
+
+          return { epoch: room.epoch, ok: true, receipt, value };
         }
-
-        const { receipt } = outcome;
-
-        if (!receipt || receipt.status === 'refused') {
-          return failRun(
-            receipt ?? refusal({ seq: submit.seq, writer }, 'grant', room.head)
-          );
-        }
-
-        return { epoch: room.epoch, ok: true, receipt, value };
-      }
+      },
+      { nestedKind: 'write' }
     );
   };
 
@@ -3993,82 +4279,75 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const resetEpoch = (name: string): Promise<StoredRoom> => {
     const slot = slotOf(name);
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        try {
+          const editor = createRoomEditor();
+          const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
+            editor,
+            authored
+          );
+          const schema = await schemaFingerprintOf(editor);
+          const schemaIdentity = editor.read.schema.identity();
+          const document = valueOf(editor);
+          const resetResult = await storage.reset(name, {
+            checkpoint: { at: Date.now(), document, version: 0 },
+            owners: () =>
+              seedOwnersOf(
+                roomAuthored.claimsIn(document),
+                roomAuthored.decidedIn(document)
+              ),
+            rules: SYNC_RULES,
+            schema,
+            schemaIdentity,
+            scopes: () => seedScopesOf(document),
+          });
 
-    const task = slot.turn.then(async () => {
-      try {
-        const editor = createRoomEditor();
-        const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
-          editor,
-          authored
-        );
-        const schema = await schemaFingerprintOf(editor);
-        const schemaIdentity = editor.read.schema.identity();
-        const document = valueOf(editor);
-        const resetResult = await storage.reset(name, {
-          checkpoint: { at: Date.now(), document, version: 0 },
-          owners: () =>
-            seedOwnersOf(
-              roomAuthored.claimsIn(document),
-              roomAuthored.decidedIn(document)
-            ),
-          rules: SYNC_RULES,
-          schema,
-          schemaIdentity,
-          scopes: () => seedScopesOf(document),
-        });
+          if (!resetResult.ok) {
+            throw new Error(`Room ${name} reset failed unexpectedly.`);
+          }
 
-        if (!resetResult.ok) {
-          throw new Error(`Room ${name} reset failed unexpectedly.`);
+          const stored = resetResult.room;
+          const room: LoadedRoom = {
+            actorMints: new Map(),
+            authored: roomAuthored,
+            checkpointed: stored.floor,
+            editor,
+            epoch: stored.epoch,
+            floor: stored.floor,
+            gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
+            hasAuthored,
+            head: stored.head,
+            headEntry: null,
+            isSetValued: setValuedIn(editor),
+            logged: 0,
+            name,
+            projectionCache: new Map(),
+            projectionCacheVersion: -1,
+            revision: stored.revision,
+            rules: stored.rules,
+            schema,
+            schemaIdentity: stored.schemaIdentity,
+            serving: false,
+            upgradeVersion: stored.upgradeVersion,
+            value: document,
+          };
+
+          serveFromHead(room);
+          slot.room = room;
+          clearServerPresenceLeases(name, slot, false);
+          refuseOtherEpochs(room, slot);
+
+          return stored;
+        } catch (error) {
+          slot.room = null;
+          throw error;
         }
-
-        const stored = resetResult.room;
-        const room: LoadedRoom = {
-          actorMints: new Map(),
-          authored: roomAuthored,
-          checkpointed: stored.floor,
-          editor,
-          epoch: stored.epoch,
-          floor: stored.floor,
-          gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
-          hasAuthored,
-          head: stored.head,
-          headEntry: null,
-          isSetValued: setValuedIn(editor),
-          logged: 0,
-          name,
-          projectionCache: new Map(),
-          projectionCacheVersion: -1,
-          revision: stored.revision,
-          rules: stored.rules,
-          schema,
-          schemaIdentity: stored.schemaIdentity,
-          serving: false,
-          upgradeVersion: stored.upgradeVersion,
-          value: document,
-        };
-
-        serveFromHead(room);
-        slot.room = room;
-        clearServerPresenceLeases(name, slot, false);
-        refuseOtherEpochs(room, slot);
-
-        return stored;
-      } catch (error) {
-        slot.room = null;
-        throw error;
-      } finally {
-        slot.pendingTurns -= 1;
-        if (slot.pendingTurns === 0 && !slot.room && slot.peers.size === 0) {
-          unload(name, slot);
-        }
-      }
-    });
-
-    slot.turn = task.catch(() => {});
-
-    return task;
+      },
+      { checkUnload: true, nestedKind: 'write' }
+    );
   };
 
   /**
@@ -4120,52 +4399,74 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const slot = slotOf(name);
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
-
-    const task = slot.turn.then(() => {
-      slot.grantEpoch += 1;
-      if (match === undefined) {
-        for (const peer of [...slot.connections]) {
-          peer.grantRevision += 1;
-          peer.deliver({ reason: 'unauthorized', type: 'refused' });
-          peer.teardown(
-            SYNC_CLOSE.unauthorized,
-            'The sync session was disconnected.'
-          );
-        }
-
-        return;
-      }
-      if (typeof match === 'function') {
-        for (const peer of slot.connections) {
-          if (peer.grant === null) {
+    return enqueueSlotTurn(
+      name,
+      slot,
+      () => {
+        slot.grantEpoch += 1;
+        if (match === undefined) {
+          for (const peer of [...slot.connections]) {
             peer.grantRevision += 1;
-          }
-        }
-        for (const peer of [...slot.peers]) {
-          const now = Date.now();
-
-          if (!peer.open || peer.grant === null || !live(peer, now)) {
-            continue;
-          }
-
-          let matched = false;
-
-          try {
-            const verdict: unknown = match(
-              freezeGrantForPredicate(peer.grant),
-              peer.id
+            peer.deliver({ reason: 'unauthorized', type: 'refused' });
+            peer.teardown(
+              SYNC_CLOSE.unauthorized,
+              'The sync session was disconnected.'
             );
+          }
 
-            matched = verdict === true;
-          } catch (error: unknown) {
-            reportError(error);
-            continue;
+          return;
+        }
+        if (typeof match === 'function') {
+          for (const peer of slot.connections) {
+            if (peer.grant === null) {
+              peer.grantRevision += 1;
+            }
           }
-          if (!matched || !slot.connections.has(peer) || !peer.open) {
-            continue;
+          for (const peer of [...slot.peers]) {
+            const now = Date.now();
+
+            if (!peer.open || peer.grant === null || !live(peer, now)) {
+              continue;
+            }
+
+            let matched = false;
+
+            try {
+              const verdict: unknown = match(
+                freezeGrantForPredicate(peer.grant),
+                peer.id
+              );
+
+              matched = verdict === true;
+            } catch (error: unknown) {
+              reportError(error);
+              continue;
+            }
+            if (!matched || !slot.connections.has(peer) || !peer.open) {
+              continue;
+            }
+            peer.grantRevision += 1;
+            peer.deliver({ reason: 'unauthorized', type: 'refused' });
+            peer.teardown(
+              SYNC_CLOSE.unauthorized,
+              'The sync session was disconnected.'
+            );
           }
+
+          return;
+        }
+        if (match.actor !== undefined) {
+          slot.actorGrantEpoch.set(match.actor, slot.grantEpoch);
+        }
+        if (match.peer !== undefined && match.actor === undefined) {
+          for (const peer of slot.connections) {
+            if (peer.grant === null && peer.id === match.peer) {
+              peer.grantRevision += 1;
+            }
+          }
+        }
+        for (const peer of [...slot.connections]) {
+          if (!matchesPeer(peer, match)) continue;
           peer.grantRevision += 1;
           peer.deliver({ reason: 'unauthorized', type: 'refused' });
           peer.teardown(
@@ -4173,43 +4474,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             'The sync session was disconnected.'
           );
         }
-
-        return;
-      }
-      if (match.actor !== undefined) {
-        slot.actorGrantEpoch.set(match.actor, slot.grantEpoch);
-      }
-      if (match.peer !== undefined && match.actor === undefined) {
-        for (const peer of slot.connections) {
-          if (peer.grant === null && peer.id === match.peer) {
-            peer.grantRevision += 1;
-          }
-        }
-      }
-      for (const peer of [...slot.connections]) {
-        if (!matchesPeer(peer, match)) continue;
-        peer.grantRevision += 1;
-        peer.deliver({ reason: 'unauthorized', type: 'refused' });
-        peer.teardown(
-          SYNC_CLOSE.unauthorized,
-          'The sync session was disconnected.'
-        );
-      }
-    });
-
-    slot.turn = task.catch(() => {});
-
-    return task.finally(() => {
-      slot.pendingTurns -= 1;
-      if (
-        slot.pendingTurns === 0 &&
-        !slot.room &&
-        slot.connections.size === 0 &&
-        slot.peers.size === 0
-      ) {
-        unload(name, slot);
-      }
-    });
+      },
+      { checkUnload: true, nestedKind: 'control' }
+    );
   };
 
   /**
@@ -4229,59 +4496,47 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const slot = slotOf(name);
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        const now = Date.now();
 
-    const task = slot.turn.then(async () => {
-      const now = Date.now();
-
-      if (isGrantExpired(checked, now)) {
-        throw new TypeError('Invalid or expired sync grant.');
-      }
-
-      const matched: Peer[] = [];
-
-      for (const peer of [...slot.connections]) {
-        if (!matchesPeer(peer, match)) continue;
-        if (!live(peer, now) || peer.grant === null) continue;
-        if (peer.grant.actor !== checked.actor) {
-          throw new TypeError(
-            'Cannot change the actor of a connected sync peer.'
-          );
+        if (isGrantExpired(checked, now)) {
+          throw new TypeError('Invalid or expired sync grant.');
         }
-        matched.push(peer);
-      }
 
-      slot.grantEpoch += 1;
-      if (match.actor !== undefined) {
-        slot.actorGrantEpoch.set(match.actor, slot.grantEpoch);
-      }
-      if (match.peer !== undefined && match.actor === undefined) {
-        for (const peer of slot.connections) {
-          if (peer.grant === null && peer.id === match.peer) {
-            peer.grantRevision += 1;
+        const matched: Peer[] = [];
+
+        for (const peer of [...slot.connections]) {
+          if (!matchesPeer(peer, match)) continue;
+          if (!live(peer, now) || peer.grant === null) continue;
+          if (peer.grant.actor !== checked.actor) {
+            throw new TypeError(
+              'Cannot change the actor of a connected sync peer.'
+            );
+          }
+          matched.push(peer);
+        }
+
+        slot.grantEpoch += 1;
+        if (match.actor !== undefined) {
+          slot.actorGrantEpoch.set(match.actor, slot.grantEpoch);
+        }
+        if (match.peer !== undefined && match.actor === undefined) {
+          for (const peer of slot.connections) {
+            if (peer.grant === null && peer.id === match.peer) {
+              peer.grantRevision += 1;
+            }
           }
         }
-      }
-      for (const peer of matched) {
-        peer.grantRevision += 1;
-        await applyGrantTransition(name, slot, peer, checked);
-      }
-    });
-
-    slot.turn = task.catch(() => {});
-
-    return task.finally(() => {
-      slot.pendingTurns -= 1;
-      if (
-        slot.pendingTurns === 0 &&
-        !slot.room &&
-        slot.connections.size === 0 &&
-        slot.peers.size === 0
-      ) {
-        unload(name, slot);
-      }
-    });
+        for (const peer of matched) {
+          peer.grantRevision += 1;
+          await applyGrantTransition(name, slot, peer, checked);
+        }
+      },
+      { checkUnload: true, nestedKind: 'control' }
+    );
   };
 
   /**
@@ -4411,91 +4666,79 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (!slot || slot.peers.size === 0) return;
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        if (slot.peers.size === 0) return;
 
-    const task = slot.turn.then(async () => {
-      if (slot.peers.size === 0) return;
+        let epoch = slot.room?.epoch ?? null;
 
-      let epoch = slot.room?.epoch ?? null;
+        if (epoch === null) {
+          const stored = await storage.peek(name);
 
-      if (epoch === null) {
-        const stored = await storage.peek(name);
-
-        if (!stored) return;
-        ({ epoch } = stored);
-        refuseOtherEpochsForEpoch(epoch, slot);
-      }
-
-      for (const peer of [...slot.peers]) {
-        const now = Date.now();
-
-        if (peer.grant === null || peer.rejoining || !live(peer, now)) {
-          continue;
-        }
-        if (peer.welcomedEpoch !== epoch) continue;
-        // Fail closed under projectRead: projected peers only receive room
-        // events when the caller supplies an explicit predicate inspecting grant.
-        if (isProjectedGrant(peer.grant) && typeof match !== 'function') {
-          continue;
+          if (!stored) return;
+          ({ epoch } = stored);
+          refuseOtherEpochsForEpoch(epoch, slot);
         }
 
-        if (match !== undefined) {
-          if (typeof match === 'function') {
-            let allowed = false;
+        for (const peer of [...slot.peers]) {
+          const now = Date.now();
 
-            try {
-              const verdict: unknown = match(
-                freezeGrantForPredicate(peer.grant),
-                peer.id
-              );
-
-              if (
-                (typeof verdict === 'object' ||
-                  typeof verdict === 'function') &&
-                verdict !== null &&
-                typeof (verdict as { then?: unknown }).then === 'function'
-              ) {
-                void Promise.resolve(verdict).catch(reportError);
-                allowed = false;
-              } else {
-                allowed = verdict === true;
-              }
-            } catch (error: unknown) {
-              reportError(error);
-              continue;
-            }
-            if (!allowed) continue;
-            if (
-              !slot.peers.has(peer) ||
-              peer.grant === null ||
-              peer.rejoining ||
-              !live(peer, Date.now())
-            ) {
-              continue;
-            }
-          } else if (!matchesPeer(peer, match)) {
+          if (peer.grant === null || peer.rejoining || !live(peer, now)) {
             continue;
           }
+          if (peer.welcomedEpoch !== epoch) continue;
+          // Fail closed under projectRead: projected peers only receive room
+          // events when the caller supplies an explicit predicate inspecting grant.
+          if (isProjectedGrant(peer.grant) && typeof match !== 'function') {
+            continue;
+          }
+
+          if (match !== undefined) {
+            if (typeof match === 'function') {
+              let allowed = false;
+
+              try {
+                const verdict: unknown = match(
+                  freezeGrantForPredicate(peer.grant),
+                  peer.id
+                );
+
+                if (
+                  (typeof verdict === 'object' ||
+                    typeof verdict === 'function') &&
+                  verdict !== null &&
+                  typeof (verdict as { then?: unknown }).then === 'function'
+                ) {
+                  void Promise.resolve(verdict).catch(reportError);
+                  allowed = false;
+                } else {
+                  allowed = verdict === true;
+                }
+              } catch (error: unknown) {
+                reportError(error);
+                continue;
+              }
+              if (!allowed) continue;
+              if (
+                !slot.peers.has(peer) ||
+                peer.grant === null ||
+                peer.rejoining ||
+                !live(peer, Date.now())
+              ) {
+                continue;
+              }
+            } else if (!matchesPeer(peer, match)) {
+              continue;
+            }
+          }
+
+          peer.sendRaw(parsed.frame);
         }
-
-        peer.sendRaw(parsed.frame);
-      }
-    });
-
-    slot.turn = task.catch(() => {});
-
-    return task.finally(() => {
-      slot.pendingTurns -= 1;
-      if (
-        slot.pendingTurns === 0 &&
-        !slot.room &&
-        slot.connections.size === 0 &&
-        slot.peers.size === 0
-      ) {
-        unload(name, slot);
-      }
-    });
+      },
+      { checkUnload: true, nestedKind: 'control' }
+    );
   };
 
   /**
@@ -4599,108 +4842,98 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const peerId = serverPresencePeerIdOf(checkedGrant.actor, leaseId);
     const slot = slotOf(name);
 
-    touch(name, slot);
-    slot.pendingTurns += 1;
+    return enqueueSlotTurn(
+      name,
+      slot,
+      () => {
+        const now = Date.now();
 
-    const task = slot.turn.then(() => {
-      const now = Date.now();
+        if (presence === null) {
+          removeServerPresenceLease(name, slot, peerId, true);
 
-      if (presence === null) {
-        removeServerPresenceLease(name, slot, peerId, true);
+          return;
+        }
 
-        return;
-      }
+        if (isGrantExpired(checkedGrant, now)) {
+          throw new TypeError('Invalid or expired sync grant.');
+        }
 
-      if (isGrantExpired(checkedGrant, now)) {
-        throw new TypeError('Invalid or expired sync grant.');
-      }
-
-      const expiresAt = Math.min(
-        now + ttlMs,
-        checkedGrant.expiresAt ?? Number.POSITIVE_INFINITY
-      );
-
-      if (expiresAt <= now) {
-        throw new TypeError('Invalid or expired sync grant.');
-      }
-
-      if (
-        requestedEpoch !== undefined &&
-        slot.room &&
-        requestedEpoch !== slot.room.epoch
-      ) {
-        return;
-      }
-
-      pruneExpiredServerLeases(name, slot, now, true);
-
-      const existing = slot.serverPresence.get(peerId);
-
-      if (!existing && slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES) {
-        throw new RangeError(
-          `SyncServer.setPresence supports at most ${MAX_SERVER_PRESENCE_LEASES} active leases per room.`
+        const expiresAt = Math.min(
+          now + ttlMs,
+          checkedGrant.expiresAt ?? Number.POSITIVE_INFINITY
         );
-      }
 
-      const projectedSender = isProjectedGrant(checkedGrant);
-      const effectiveSelection = projectedSender ? null : parsedSelection;
-      const effectiveMeta = projectedSender ? undefined : parsedMeta;
+        if (expiresAt <= now) {
+          throw new TypeError('Invalid or expired sync grant.');
+        }
 
-      let effectiveVersion: number;
+        if (
+          requestedEpoch !== undefined &&
+          slot.room &&
+          requestedEpoch !== slot.room.epoch
+        ) {
+          return;
+        }
 
-      if (effectiveSelection !== null) {
-        const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
+        pruneExpiredServerLeases(name, slot, now, true);
 
-        if (resolvedVersion === null) {
-          throw new TypeError(
-            'SyncServer.setPresence requires version when selection is non-null on an unloaded room.'
+        const existing = slot.serverPresence.get(peerId);
+
+        if (
+          !existing &&
+          slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES
+        ) {
+          throw new RangeError(
+            `SyncServer.setPresence supports at most ${MAX_SERVER_PRESENCE_LEASES} active leases per room.`
           );
         }
-        effectiveVersion = resolvedVersion;
-      } else {
-        effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
-      }
 
-      const nextPresence: SyncPresencePeerState = {
-        actor: checkedGrant.actor,
-        ...(effectiveMeta === undefined ? {} : { meta: effectiveMeta }),
-        peer: peerId,
-        selection: effectiveSelection,
-        version: effectiveVersion,
-      };
-      const generation = (existing?.generation ?? 0) + 1;
+        const projectedSender = isProjectedGrant(checkedGrant);
+        const effectiveSelection = projectedSender ? null : parsedSelection;
+        const effectiveMeta = projectedSender ? undefined : parsedMeta;
 
-      if (existing) clearTimeout(existing.timer);
+        let effectiveVersion: number;
 
-      const nextLease: ServerPresenceLease = {
-        actor: checkedGrant.actor,
-        epoch: requestedEpoch ?? slot.room?.epoch ?? null,
-        expiresAt,
-        generation,
-        peer: peerId,
-        presence: nextPresence,
-      };
+        if (effectiveSelection !== null) {
+          const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
 
-      slot.serverPresence.set(peerId, nextLease);
-      presenceLeaseHost?.put(name, toLeaseSnapshot(nextLease));
-      armServerLeaseTimer(name, slot, nextLease, now);
-      broadcastPresenceToAll(slot, nextPresence);
-    });
+          if (resolvedVersion === null) {
+            throw new TypeError(
+              'SyncServer.setPresence requires version when selection is non-null on an unloaded room.'
+            );
+          }
+          effectiveVersion = resolvedVersion;
+        } else {
+          effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
+        }
 
-    slot.turn = task.catch(() => {});
+        const nextPresence: SyncPresencePeerState = {
+          actor: checkedGrant.actor,
+          ...(effectiveMeta === undefined ? {} : { meta: effectiveMeta }),
+          peer: peerId,
+          selection: effectiveSelection,
+          version: effectiveVersion,
+        };
+        const generation = (existing?.generation ?? 0) + 1;
 
-    return task.finally(() => {
-      slot.pendingTurns -= 1;
-      if (
-        slot.pendingTurns === 0 &&
-        !slot.room &&
-        slot.connections.size === 0 &&
-        slot.peers.size === 0 &&
-        slot.serverPresence.size === 0
-      ) {
-        unload(name, slot);
-      }
-    });
+        if (existing) clearTimeout(existing.timer);
+
+        const nextLease: ServerPresenceLease = {
+          actor: checkedGrant.actor,
+          epoch: requestedEpoch ?? slot.room?.epoch ?? null,
+          expiresAt,
+          generation,
+          peer: peerId,
+          presence: nextPresence,
+        };
+
+        slot.serverPresence.set(peerId, nextLease);
+        presenceLeaseHost?.put(name, toLeaseSnapshot(nextLease));
+        armServerLeaseTimer(name, slot, nextLease, now);
+        broadcastPresenceToAll(slot, nextPresence);
+      },
+      { checkUnload: true, nestedKind: 'control' }
+    );
   };
 
   const server: SyncServer<TEditor> = {
@@ -4750,25 +4983,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       if (!slot || slot.serverPresence.size === 0) return Promise.resolve();
 
-      slot.pendingTurns += 1;
-      const task = slot.turn.then(() => {
-        pruneExpiredServerLeases(name, slot, now, true);
-      });
-
-      slot.turn = task.catch(() => {});
-
-      return task.finally(() => {
-        slot.pendingTurns -= 1;
-        if (
-          slot.pendingTurns === 0 &&
-          !slot.room &&
-          slot.connections.size === 0 &&
-          slot.peers.size === 0 &&
-          slot.serverPresence.size === 0
-        ) {
-          unload(name, slot);
-        }
-      });
+      return enqueueSlotTurn(
+        name,
+        slot,
+        () => {
+          pruneExpiredServerLeases(name, slot, now, true);
+        },
+        { checkUnload: true, nestedKind: 'control', touchIdle: false }
+      );
     },
   });
 

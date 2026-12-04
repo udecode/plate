@@ -401,6 +401,27 @@ const sameCursor = (
   sameRange(left.selection, right.selection) &&
   canonicalPresenceMeta(left.meta) === canonicalPresenceMeta(right.meta);
 
+type TrackedRawPeer = SyncPresencePeerState &
+  Readonly<{
+    sourceSelection: SyncWireSelection | null;
+    sourceVersion: number;
+  }>;
+
+const sameWirePoint = (left: SyncWirePoint, right: SyncWirePoint): boolean =>
+  left.id === right.id &&
+  left.offset === right.offset &&
+  left.root === right.root;
+
+const sameWireSelection = (
+  left: SyncWireSelection | null,
+  right: SyncWireSelection | null
+): boolean =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    sameWirePoint(left.anchor, right.anchor) &&
+    sameWirePoint(left.focus, right.focus));
+
 /**
  * Tracks ephemeral remote collaborator presence, projecting each remote
  * selection forward through confirmed entries (via a bounded ring buffer +
@@ -408,7 +429,7 @@ const sameCursor = (
  * document.
  */
 export const createPresenceTracker = () => {
-  const rawPeers = new Map<string, SyncPresencePeerState>();
+  const rawPeers = new Map<string, TrackedRawPeer>();
   const projected = new Map<string, SyncRemoteCursor>();
   const ring: RingEntry[] = [];
   let confirmedVersion: number | null = null;
@@ -574,6 +595,54 @@ export const createPresenceTracker = () => {
     }
   };
 
+  const advanceRawPeersThrough = (entry: RingEntry) => {
+    for (const [peerId, raw] of rawPeers) {
+      if (raw.version >= entry.version) continue;
+      const nextSelection =
+        raw.selection === null
+          ? null
+          : mapWireSelectionThroughChange(
+              raw.selection,
+              entry.change,
+              entry.before
+            );
+
+      rawPeers.set(peerId, {
+        ...raw,
+        selection: nextSelection,
+        version: entry.version,
+      });
+    }
+  };
+
+  const mergeIncomingPeer = (
+    incoming: SyncPresencePeerState,
+    previous: TrackedRawPeer | undefined
+  ): TrackedRawPeer => {
+    if (
+      previous &&
+      previous.sourceVersion === incoming.version &&
+      previous.version > incoming.version &&
+      sameWireSelection(previous.sourceSelection, incoming.selection)
+    ) {
+      return {
+        actor: incoming.actor,
+        ...(incoming.meta === undefined ? {} : { meta: incoming.meta }),
+        peer: incoming.peer,
+        selection: previous.selection,
+        sourceSelection: previous.sourceSelection,
+        sourceVersion: previous.sourceVersion,
+        version: previous.version,
+      };
+    }
+
+    return {
+      ...incoming,
+      sourceSelection: incoming.selection,
+      sourceVersion: incoming.version,
+    };
+  };
+
   return {
     clear: () => {
       if (rawPeers.size === 0 && projected.size === 0) return;
@@ -591,13 +660,18 @@ export const createPresenceTracker = () => {
     ) => {
       switch (frame.type) {
         case 'presence': {
-          rawPeers.set(frame.peer, {
+          const incoming: SyncPresencePeerState = {
             actor: frame.actor,
             ...(frame.meta === undefined ? {} : { meta: frame.meta }),
             peer: frame.peer,
             selection: frame.selection,
             version: frame.version,
-          });
+          };
+
+          rawPeers.set(
+            frame.peer,
+            mergeIncomingPeer(incoming, rawPeers.get(frame.peer))
+          );
           break;
         }
         case 'presence_leave': {
@@ -605,9 +679,14 @@ export const createPresenceTracker = () => {
           break;
         }
         case 'presence_state': {
+          const previousPeers = new Map(rawPeers);
+
           rawPeers.clear();
           for (const peer of frame.peers) {
-            rawPeers.set(peer.peer, peer);
+            rawPeers.set(
+              peer.peer,
+              mergeIncomingPeer(peer, previousPeers.get(peer.peer))
+            );
           }
           break;
         }
@@ -624,7 +703,11 @@ export const createPresenceTracker = () => {
     ) => {
       confirmedVersion = version;
       ring.push({ before, change, version });
-      if (ring.length > MAX_ENTRY_RING) ring.shift();
+      if (ring.length > MAX_ENTRY_RING) {
+        const evicted = ring.shift();
+
+        if (evicted) advanceRawPeersThrough(evicted);
+      }
       reproject(currentDoc, unsentChanges, unsentBase);
     },
     recordSnapshot: (
@@ -634,6 +717,11 @@ export const createPresenceTracker = () => {
       unsentBase?: JsonEditorValue
     ) => {
       confirmedVersion = version;
+      for (const entry of ring) {
+        if (entry.version <= version) {
+          advanceRawPeersThrough(entry);
+        }
+      }
       ring.length = 0;
       reproject(currentDoc, unsentChanges, unsentBase);
     },

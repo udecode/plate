@@ -43,6 +43,7 @@ import {
   getActiveLensDraftScope,
   toIndexRecordsApi,
 } from './lens-runtime';
+import { getActiveDocumentChangeBuilder } from './owner-store';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { EditorReadOnlyError } from './refusal';
 import { snapshotIndexOf } from './snapshot-index';
@@ -397,6 +398,21 @@ export const wrapLensTransaction = <V extends Value>(
     const snap = liveSnap();
     const mode = opts.mode ?? 'existing';
 
+    const runDecomposed = (subRanges: readonly Range[]): T | undefined => {
+      let result: T | undefined;
+
+      for (const subRange of subRanges) {
+        const next = invoke({ ...options, at: subRange });
+
+        result =
+          typeof result === 'boolean' && typeof next === 'boolean'
+            ? result || next
+            : next;
+      }
+
+      return result;
+    };
+
     if (options?.at !== undefined) {
       if (RangeApi.isRange(options.at)) {
         const lifted = session.liftViewRange(options.at, viewRoot, snap);
@@ -407,13 +423,7 @@ export const wrapLensTransaction = <V extends Value>(
         });
 
         if (!lifted.contiguous && opts.allowGapDecompose) {
-          let last: T | undefined;
-
-          for (const subRange of lifted.visibleRanges) {
-            last = invoke({ ...options, at: subRange });
-          }
-
-          return last;
+          return runDecomposed(lifted.visibleRanges);
         }
 
         return invoke({ ...options, at: lifted.range });
@@ -483,13 +493,7 @@ export const wrapLensTransaction = <V extends Value>(
     const lifted = session.liftViewRange(activeRange, viewRoot, snap);
 
     if (!lifted.contiguous && opts.allowGapDecompose) {
-      let last: T | undefined;
-
-      for (const subRange of lifted.visibleRanges) {
-        last = invoke({ ...options, at: subRange });
-      }
-
-      return last;
+      return runDecomposed(lifted.visibleRanges);
     }
 
     return invoke(options);
@@ -1183,12 +1187,223 @@ export const wrapLensTransaction = <V extends Value>(
         { allowGapDecompose: true, mode: 'existing' },
         (lifted) => Boolean(rawTx.blocks.set(props, lifted))
       ) ?? false,
-    toggle: (props: unknown, options?: { at?: unknown }) =>
-      runForTargetOrSelection(
-        options,
-        { allowGapDecompose: true, mode: 'existing' },
-        (lifted) => Boolean(rawTx.blocks.toggle(props, lifted))
-      ) ?? false,
+    toggle: (
+      props: unknown,
+      options?: { at?: unknown; voids?: boolean; wrap?: boolean }
+    ) => {
+      const snap = liveSnap();
+      const rangeTarget =
+        options?.at !== undefined
+          ? RangeApi.isRange(options.at)
+            ? options.at
+            : null
+          : getActiveViewRange(snap);
+
+      if (rangeTarget) {
+        const lifted = session.liftViewRange(rangeTarget, viewRoot, snap);
+
+        if (!lifted.contiguous) {
+          assertLocationWritable(rangeTarget, snap, { allowGap: true });
+
+          const voids = options?.voids;
+          const wrap = options?.wrap;
+          const propsRecord = props as Readonly<Record<string, unknown>>;
+          const propsMatch = (node: unknown) =>
+            ElementApi.isElement(node) &&
+            ElementApi.matches(node, props as Partial<Element>);
+          const schema = getEditorSchema(owner);
+          const segments = lifted.visibleRanges.map((subRange) => {
+            const root = toInternalRoot(subRange.anchor.root) || viewRoot;
+            const blocks = baseTx.nodes.blocks({ at: subRange, voids });
+            const active = wrap
+              ? baseTx.nodes.some({
+                  at: subRange,
+                  match: propsMatch,
+                  voids,
+                })
+              : blocks.some(([node]) => propsMatch(node));
+
+            return { active, blocks, range: subRange, root };
+          });
+          const isActive = segments.some((segment) => segment.active);
+          const canPlaceBlockCandidate = (
+            node: Element,
+            path: Path,
+            root: RootKey,
+            patchProps: Readonly<Record<string, unknown>>,
+            unsetKeys: readonly string[]
+          ): boolean => {
+            const candidate: Record<string, unknown> = { ...node };
+
+            for (const key of unsetKeys) {
+              if (key !== 'children' && key !== 'text') delete candidate[key];
+            }
+            for (const [key, value] of Object.entries(patchProps)) {
+              if (key === 'children' || key === 'text') continue;
+              if (value == null) delete candidate[key];
+              else candidate[key] = value;
+            }
+            const parent =
+              path.length > 1
+                ? baseTx.nodes.parent(
+                    root === MAIN_ROOT_KEY ? path : { offset: 0, path, root }
+                  )?.[0]
+                : null;
+
+            return schema.canContainAt(
+              ElementApi.isElement(parent) ? parent : null,
+              candidate as Element,
+              path.at(-1) ?? 0,
+              root
+            );
+          };
+
+          if (!wrap) {
+            const propKeys = Object.keys(propsRecord);
+
+            if (isActive) {
+              const allResettable = segments.every(({ blocks, root }) =>
+                blocks.every(([node, path]) => {
+                  const element: Element = {
+                    ...Object.fromEntries(
+                      Object.entries(node).filter(
+                        ([key]) => !propKeys.includes(key)
+                      )
+                    ),
+                    children: node.children,
+                    type: node.type,
+                  };
+                  const resetProps = schema.elementPropertiesForResetAt(
+                    element,
+                    path,
+                    root
+                  );
+
+                  return (
+                    resetProps !== null &&
+                    canPlaceBlockCandidate(
+                      node,
+                      path,
+                      root,
+                      resetProps,
+                      propKeys.filter(
+                        (key) =>
+                          key !== 'type' && !Object.hasOwn(resetProps, key)
+                      )
+                    )
+                  );
+                })
+              );
+
+              if (!allResettable) return false;
+            } else {
+              const allSettable = segments.every(({ blocks, root }) =>
+                blocks.every(([node, path]) =>
+                  canPlaceBlockCandidate(node, path, root, propsRecord, [])
+                )
+              );
+
+              if (!allSettable) return false;
+            }
+
+            const before = getActiveDocumentChangeBuilder(owner).change;
+            let applied = false;
+
+            if (isActive) {
+              for (const { range } of segments) {
+                applied =
+                  Boolean(
+                    rawTx.blocks.reset({
+                      ...options,
+                      at: range,
+                      unset: propKeys,
+                    })
+                  ) || applied;
+              }
+            } else {
+              for (const { range } of segments) {
+                applied =
+                  Boolean(
+                    rawTx.blocks.toggle(props, { ...options, at: range })
+                  ) || applied;
+              }
+            }
+
+            return (
+              applied && getActiveDocumentChangeBuilder(owner).change !== before
+            );
+          }
+
+          if (!isActive) {
+            const allWrappable = segments.every(({ blocks, root }) => {
+              const runs: Array<[Element[], Path]> = [];
+
+              for (const [node, path] of blocks.toSorted(([, a], [, b]) =>
+                PathApi.compare(a, b)
+              )) {
+                const prev = runs.at(-1);
+                const prevLastPath = prev
+                  ? [
+                      ...prev[1].slice(0, -1),
+                      (prev[1].at(-1) ?? 0) + prev[0].length - 1,
+                    ]
+                  : null;
+
+                if (
+                  prev &&
+                  prevLastPath &&
+                  PathApi.equals(PathApi.next(prevLastPath), path)
+                ) {
+                  prev[0].push(node);
+                } else {
+                  runs.push([[node], path]);
+                }
+              }
+
+              return runs.every(([children, firstPath]) => {
+                const parent =
+                  firstPath.length > 1
+                    ? baseTx.nodes.parent(
+                        root === MAIN_ROOT_KEY
+                          ? firstPath
+                          : { offset: 0, path: firstPath, root }
+                      )?.[0]
+                    : null;
+
+                return schema.canWrapChildren(
+                  ElementApi.isElement(parent) ? parent : null,
+                  {
+                    ...(props as Partial<Element>),
+                    children,
+                  } as Element,
+                  firstPath.at(-1) ?? 0,
+                  root
+                );
+              });
+            });
+
+            if (!allWrappable) return false;
+          }
+
+          const before = getActiveDocumentChangeBuilder(owner).change;
+
+          for (const segment of segments.toReversed()) {
+            if (isActive && !segment.active) continue;
+            rawTx.blocks.toggle(props, { ...options, at: segment.range });
+          }
+
+          return getActiveDocumentChangeBuilder(owner).change !== before;
+        }
+      }
+
+      return (
+        runForTargetOrSelection(
+          options,
+          { allowGapDecompose: true, mode: 'existing' },
+          (lifted) => Boolean(rawTx.blocks.toggle(props, lifted))
+        ) ?? false
+      );
+    },
   });
 
   const readProjectedNodeAt = (

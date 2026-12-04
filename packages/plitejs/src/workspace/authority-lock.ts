@@ -534,16 +534,22 @@ export const acquireFolderAuthorityLock = async (
   let currentLease: FolderAuthorityLease | null = confirmParsed.lease;
   let currentSha = sha256HexSync(confirmBytes as Uint8Array);
   let pendingRenew: Promise<FolderAuthorityCheckResult> | null = null;
+  let pendingRelease: Promise<void> | null = null;
+  let explicitlyReleased = false;
+
+  const releasedResult: FolderAuthorityCheckResult = Object.freeze({
+    conflict: null,
+    ok: false,
+    reason: 'released',
+  });
+
+  const isReleased = () => explicitlyReleased;
 
   const verify = async (
     verifyOptions?: FolderAuthorityVerifyOptions
   ): Promise<FolderAuthorityCheckResult> => {
-    if (!held || !currentLease) {
-      return Object.freeze({
-        conflict: null,
-        ok: false,
-        reason: 'released',
-      });
+    if (isReleased() || !held || !currentLease) {
+      return releasedResult;
     }
 
     if (!verifyOptions?.skipSentinelScan) {
@@ -643,17 +649,20 @@ export const acquireFolderAuthorityLock = async (
       });
     }
 
+    if (isReleased()) {
+      return releasedResult;
+    }
+
     currentLease = parsed.lease;
     currentSha = sha256HexSync(diskBytes);
 
     return Object.freeze({ lease: parsed.lease, ok: true });
   };
 
-  let explicitlyReleased = false;
-
   const renew = (
     renewOptions?: FolderAuthorityRenewOptions
   ): Promise<FolderAuthorityCheckResult> => {
+    if (isReleased()) return Promise.resolve(releasedResult);
     // Coalesce concurrent renewals into one single-flight CAS write so parallel
     // `reconcileFile` calls on different paths never race and self-invalidate the lock.
     if (pendingRenew) return pendingRenew;
@@ -667,10 +676,12 @@ export const acquireFolderAuthorityLock = async (
 
         const check = await verify({ skipSentinelScan: true });
 
+        if (isReleased()) return releasedResult;
+
         if (check.ok) {
           baseLease = check.lease;
           expectedSha = currentSha;
-        } else if (renewOptions?.reclaimUncontested && !explicitlyReleased) {
+        } else if (renewOptions?.reclaimUncontested && !isReleased()) {
           // Reclaim ONLY if nobody else took over the lock AND no foreign sync sentinels exist.
           let liveSentinels: ForeignSyncSentinel[];
 
@@ -679,6 +690,7 @@ export const acquireFolderAuthorityLock = async (
           } catch {
             return check;
           }
+          if (isReleased()) return releasedResult;
           if (liveSentinels.length > 0) {
             return Object.freeze({
               conflict: makeForeignConflict(
@@ -690,6 +702,7 @@ export const acquireFolderAuthorityLock = async (
           }
           const diskBytes = await fs.readFile(lockPath);
 
+          if (isReleased()) return releasedResult;
           if (!diskBytes) return check;
           const parsed = parseLeaseBytes(diskBytes);
 
@@ -706,6 +719,8 @@ export const acquireFolderAuthorityLock = async (
           return check;
         }
 
+        if (isReleased()) return releasedResult;
+
         const renewed: FolderAuthorityLease = Object.freeze({
           ...baseLease,
           heartbeatAt: now(),
@@ -714,6 +729,8 @@ export const acquireFolderAuthorityLock = async (
 
         if (fs.writeFileIfMatch) {
           const ok = await fs.writeFileIfMatch(lockPath, encoded, expectedSha);
+
+          if (isReleased()) return releasedResult;
 
           if (!ok) {
             held = false;
@@ -731,7 +748,13 @@ export const acquireFolderAuthorityLock = async (
           ) as VaultPath;
 
           await fs.writeFile(tmpPath, encoded);
+          if (isReleased()) {
+            await fs.deleteFile(tmpPath).catch(() => {});
+
+            return releasedResult;
+          }
           await fs.rename(tmpPath, lockPath);
+          if (isReleased()) return releasedResult;
         }
 
         held = true;
@@ -751,33 +774,47 @@ export const acquireFolderAuthorityLock = async (
     return run;
   };
 
-  const release = async (): Promise<void> => {
+  const release = (): Promise<void> => {
+    if (pendingRelease) return pendingRelease;
+
+    const inflightRenew = pendingRenew;
+    const shouldRelease = held || inflightRenew !== null;
+
     explicitlyReleased = true;
-    if (!held) return;
     held = false;
     currentLease = null;
 
-    const diskBytes = await fs.readFile(lockPath);
+    if (!shouldRelease) return Promise.resolve();
 
-    if (!diskBytes) return;
-    const parsed = parseLeaseBytes(diskBytes);
+    pendingRelease = (async (): Promise<void> => {
+      if (inflightRenew) {
+        await inflightRenew.catch(() => {});
+      }
 
-    if (
-      !parsed.ok ||
-      parsed.lease.authorityId !== authorityId ||
-      parsed.lease.leaseToken !== leaseToken
-    ) {
-      // Never delete another holder's lock file after losing authority.
-      return;
-    }
+      const diskBytes = await fs.readFile(lockPath);
 
-    const diskSha = sha256HexSync(diskBytes);
+      if (!diskBytes) return;
+      const parsed = parseLeaseBytes(diskBytes);
 
-    if (fs.deleteFileIfMatch) {
-      await fs.deleteFileIfMatch(lockPath, diskSha);
-    } else {
-      await fs.deleteFile(lockPath);
-    }
+      if (
+        !parsed.ok ||
+        parsed.lease.authorityId !== authorityId ||
+        parsed.lease.leaseToken !== leaseToken
+      ) {
+        // Never delete another holder's lock file after losing authority.
+        return;
+      }
+
+      const diskSha = sha256HexSync(diskBytes);
+
+      if (fs.deleteFileIfMatch) {
+        await fs.deleteFileIfMatch(lockPath, diskSha);
+      } else {
+        await fs.deleteFile(lockPath);
+      }
+    })();
+
+    return pendingRelease;
   };
 
   const lock: FolderAuthorityLock = Object.freeze({

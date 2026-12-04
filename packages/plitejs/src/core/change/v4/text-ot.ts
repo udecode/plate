@@ -83,23 +83,41 @@ export const stripOverriddenPropDelta = (
   if (a.set) {
     for (const [key, value] of Object.entries(a.set)) {
       if (bScalarKeys.has(key)) continue;
-      if (bSetKeys.has(key) && Array.isArray(value)) {
-        const bKeyDelta: V4PropDelta = {
-          ...(b.add?.[key] ? { add: { [key]: b.add[key] } } : {}),
-          ...(b.remove?.[key] ? { remove: { [key]: b.remove[key] } } : {}),
-        };
-        const merged = applyPropDeltaToRecord(
-          { [key]: value },
-          bKeyDelta,
-          options
-        );
+      if (bSetKeys.has(key)) {
+        if (Array.isArray(value)) {
+          const bKeyDelta: V4PropDelta = {
+            ...(b.add?.[key] ? { add: { [key]: b.add[key] } } : {}),
+            ...(b.remove?.[key] ? { remove: { [key]: b.remove[key] } } : {}),
+          };
+          const merged = applyPropDeltaToRecord(
+            { [key]: value },
+            bKeyDelta,
+            options
+          );
 
-        if (Object.hasOwn(merged, key)) {
-          set[key] = cloneJson(merged[key]);
-        } else {
-          unset.push(key);
+          if (Object.hasOwn(merged, key)) {
+            set[key] = cloneJson(merged[key]);
+          } else {
+            unset.push(key);
+          }
+          continue;
         }
-        continue;
+
+        const added = b.add?.[key] ?? [];
+
+        if (added.length > 0) {
+          const removed = b.remove?.[key] ?? [];
+          const remaining = normalizeV4SetValues(
+            subtractV4SetValues(added, removed)
+          );
+
+          if (remaining.length > 0 || options.keepEmptySet) {
+            set[key] = remaining;
+          } else {
+            unset.push(key);
+          }
+          continue;
+        }
       }
       set[key] = cloneJson(value);
     }
@@ -158,6 +176,74 @@ export const stripOverriddenPropDelta = (
     ...(Object.keys(remove).length > 0 ? { remove } : {}),
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(unset.length > 0 ? { unset: [...new Set(unset)].sort() } : {}),
+  };
+};
+
+/**
+ * Adapt a winning delta `b` so it applies safely after an earlier delta `a`
+ * when `a.set[key]` wrote a non-array scalar and `b` applies set-valued
+ * `add`/`remove` on `key`.
+ */
+export const adaptOverridingPropDelta = (
+  a: V4PropDelta,
+  b: V4PropDelta,
+  options: Readonly<{
+    keepEmptySet?: boolean;
+  }> = {}
+): V4PropDelta => {
+  if (!a.set || (!b.add && !b.remove)) return b;
+
+  const bScalarKeys = new Set<string>([
+    ...Object.keys(b.set ?? {}),
+    ...(b.unset ?? []),
+  ]);
+  const conflictKeys: string[] = [];
+
+  for (const [key, value] of Object.entries(a.set)) {
+    if (Array.isArray(value) || bScalarKeys.has(key)) continue;
+    if (Object.hasOwn(b.add ?? {}, key) || Object.hasOwn(b.remove ?? {}, key)) {
+      conflictKeys.push(key);
+    }
+  }
+
+  if (conflictKeys.length === 0) return b;
+
+  const conflictSet = new Set(conflictKeys);
+  const set: JsonRecord = b.set ? cloneJson(b.set) : {};
+  const unset = new Set<string>(b.unset);
+  const add: Record<string, unknown[]> = {};
+  const remove: Record<string, unknown[]> = {};
+
+  if (b.add) {
+    for (const [key, values] of Object.entries(b.add)) {
+      if (!conflictSet.has(key)) add[key] = [...cloneJson(values)];
+    }
+  }
+  if (b.remove) {
+    for (const [key, values] of Object.entries(b.remove)) {
+      if (!conflictSet.has(key)) remove[key] = [...cloneJson(values)];
+    }
+  }
+
+  for (const key of conflictKeys) {
+    const added = b.add?.[key] ?? [];
+
+    if (added.length === 0) continue;
+    const removed = b.remove?.[key] ?? [];
+    const remaining = normalizeV4SetValues(subtractV4SetValues(added, removed));
+
+    if (remaining.length > 0 || options.keepEmptySet) {
+      set[key] = remaining;
+    } else {
+      unset.add(key);
+    }
+  }
+
+  return {
+    ...(Object.keys(add).length > 0 ? { add } : {}),
+    ...(Object.keys(remove).length > 0 ? { remove } : {}),
+    ...(Object.keys(set).length > 0 ? { set } : {}),
+    ...(unset.size > 0 ? { unset: [...unset].sort() } : {}),
   };
 };
 
@@ -637,6 +723,67 @@ export const transformSameTargetTextPair = (
     return out;
   };
 
+  const adaptWinnerAgainstLoser = (
+    winner: Extract<V4Step, { op: 'format_text' }>,
+    loser: Extract<V4Step, { op: 'format_text' }>
+  ): readonly V4Step[] => {
+    const winnerDelta = propDeltaOf(winner);
+    const loserDelta = propDeltaOf(loser);
+    const adaptedDelta = adaptOverridingPropDelta(loserDelta, winnerDelta);
+
+    if (adaptedDelta === winnerDelta) return [winner];
+
+    if (winner.length === 0) {
+      return isEmptyPropDelta(adaptedDelta)
+        ? []
+        : [
+            {
+              ...adaptedDelta,
+              length: 0,
+              offset: winner.offset,
+              op: 'format_text',
+              target,
+            },
+          ];
+    }
+
+    const wStart = winner.offset;
+    const wEnd = winner.offset + winner.length;
+    const ovStart = Math.max(wStart, loser.offset);
+    const ovEnd = Math.min(wEnd, loser.offset + loser.length);
+    const out: V4Step[] = [];
+
+    if (wStart < ovStart) {
+      out.push({
+        ...winnerDelta,
+        length: ovStart - wStart,
+        offset: wStart,
+        op: 'format_text',
+        target,
+      });
+    }
+    if (!isEmptyPropDelta(adaptedDelta)) {
+      out.push({
+        ...adaptedDelta,
+        length: ovEnd - ovStart,
+        offset: ovStart,
+        op: 'format_text',
+        target,
+      });
+    }
+    if (ovEnd < wEnd) {
+      out.push({
+        ...winnerDelta,
+        length: wEnd - ovEnd,
+        offset: ovEnd,
+        op: 'format_text',
+        target,
+      });
+    }
+
+    return out;
+  };
+
   if (fA.length === 0 && fB.length === 0) {
     if (fA.offset !== fB.offset) {
       return { aPrime: [fA], bOutcome: 'applied', bPrime: [fB], ok: true };
@@ -645,17 +792,19 @@ export const transformSameTargetTextPair = (
       const bPrime = stripLoserAgainstWinner(fB, fA);
 
       return {
-        aPrime: [fA],
+        aPrime: adaptWinnerAgainstLoser(fA, fB),
         bOutcome: bPrime.length > 0 ? 'applied' : 'satisfied',
         bPrime,
         ok: true,
       };
     }
 
+    const bPrime = adaptWinnerAgainstLoser(fB, fA);
+
     return {
       aPrime: stripLoserAgainstWinner(fA, fB),
-      bOutcome: 'applied',
-      bPrime: [fB],
+      bOutcome: bPrime.length > 0 ? 'applied' : 'satisfied',
+      bPrime,
       ok: true,
     };
   }
@@ -675,17 +824,19 @@ export const transformSameTargetTextPair = (
     const bPrime = stripLoserAgainstWinner(fB, fA);
 
     return {
-      aPrime: [fA],
+      aPrime: adaptWinnerAgainstLoser(fA, fB),
       bOutcome: bPrime.length > 0 ? 'applied' : 'satisfied',
       bPrime,
       ok: true,
     };
   }
 
+  const bPrime = adaptWinnerAgainstLoser(fB, fA);
+
   return {
     aPrime: stripLoserAgainstWinner(fA, fB),
-    bOutcome: 'applied',
-    bPrime: [fB],
+    bOutcome: bPrime.length > 0 ? 'applied' : 'satisfied',
+    bPrime,
     ok: true,
   };
 };

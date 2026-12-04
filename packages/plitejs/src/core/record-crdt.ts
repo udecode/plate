@@ -367,8 +367,10 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
 
     for (const key of setKeys) {
       const members: Record<string, RecordCrdtSetMember> = {};
+      const added = normalizeV4SetValues(delta.add?.[key] ?? []);
+      const removed = normalizeV4SetValues(delta.remove?.[key] ?? []);
 
-      for (const item of normalizeV4SetValues(delta.add?.[key] ?? [])) {
+      for (const item of added) {
         const memberKey = canonicalRecordJson(item);
 
         members[memberKey] = Object.freeze({
@@ -377,20 +379,63 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
           value: cloneJson(item) as EditorJsonValue,
         });
       }
-      for (const item of normalizeV4SetValues(delta.remove?.[key] ?? [])) {
+      for (const item of removed) {
         const memberKey = canonicalRecordJson(item);
-        const existing = members[memberKey];
+        const existingMember = members[memberKey];
 
         members[memberKey] = Object.freeze({
-          addStamp: existing?.addStamp ?? null,
+          addStamp: existingMember?.addStamp ?? null,
           removeStamp: op.stamp,
-          value: existing?.value ?? (cloneJson(item) as EditorJsonValue),
+          value: existingMember?.value ?? (cloneJson(item) as EditorJsonValue),
         });
       }
 
-      fields[key] = Object.freeze({
-        members: Object.freeze(members),
-      });
+      const existingCell = fields[key];
+
+      if (existingCell?.scalar) {
+        if (existingCell.scalar.value === undefined) {
+          fields[key] =
+            added.length > 0
+              ? Object.freeze({
+                  members: Object.freeze(members),
+                  setResetStamp: op.stamp,
+                })
+              : Object.freeze({
+                  members: Object.freeze(members),
+                  scalar: existingCell.scalar,
+                });
+        } else if (Array.isArray(existingCell.scalar.value)) {
+          const baseArray =
+            removed.length > 0
+              ? normalizeV4SetValues(
+                  existingCell.scalar.value.filter(
+                    (item) =>
+                      !removed.some(
+                        (rem) =>
+                          canonicalRecordJson(item) === canonicalRecordJson(rem)
+                      )
+                  )
+                )
+              : existingCell.scalar.value;
+
+          fields[key] = Object.freeze({
+            members: Object.freeze(members),
+            scalar: Object.freeze({
+              stamp: existingCell.scalar.stamp,
+              value: cloneJson(baseArray) as EditorJsonValue,
+            }),
+          });
+        } else {
+          fields[key] = Object.freeze({
+            members: Object.freeze(members),
+            scalar: existingCell.scalar,
+          });
+        }
+      } else {
+        fields[key] = Object.freeze({
+          members: Object.freeze(members),
+        });
+      }
     }
   }
 
@@ -471,7 +516,17 @@ const materializeEntry = (
       continue;
     }
 
-    if (scalarLive && Array.isArray(scalar.value)) {
+    const scalarSupersededBySetReset =
+      scalar !== undefined &&
+      cell.setResetStamp !== null &&
+      cell.setResetStamp !== undefined &&
+      compareRecordStamp(cell.setResetStamp, scalar.stamp) > 0;
+
+    if (
+      scalarLive &&
+      !scalarSupersededBySetReset &&
+      Array.isArray(scalar.value)
+    ) {
       const mergedMembers = new Map<string, EditorJsonValue>();
 
       for (const item of normalizeV4SetValues(scalar.value)) {
@@ -546,24 +601,6 @@ const materializeEntry = (
     }
 
     for (const member of Object.values(memberMap)) {
-      const memberTouch = maxStamp(member.addStamp, member.removeStamp);
-
-      if (
-        memberTouch !== null &&
-        stampSurvivesDrop(memberTouch, entry) &&
-        (effectiveSetReset === null ||
-          compareRecordStamp(memberTouch, effectiveSetReset) >= 0) &&
-        (!scalarLive || compareRecordStamp(memberTouch, scalar.stamp) > 0)
-      ) {
-        hasSurvivingSetActivity = true;
-        if (
-          entry.dropStamp === null ||
-          compareRecordStamp(memberTouch, entry.dropStamp) > 0
-        ) {
-          memberAfterDrop = true;
-        }
-      }
-
       if (member.addStamp === null) continue;
       if (!stampSurvivesDrop(member.addStamp, entry)) continue;
       if (
@@ -578,6 +615,15 @@ const materializeEntry = (
       ) {
         continue;
       }
+
+      hasSurvivingSetActivity = true;
+      if (
+        entry.dropStamp === null ||
+        compareRecordStamp(member.addStamp, entry.dropStamp) > 0
+      ) {
+        memberAfterDrop = true;
+      }
+
       if (
         member.removeStamp !== null &&
         compareRecordStamp(member.addStamp, member.removeStamp) < 0

@@ -34,6 +34,7 @@ import { canonicalizeRebasedGrids } from './grid';
 import { getValueIdLookup } from './lower';
 import { transformV4RecordStepPair } from './record-steps';
 import {
+  adaptOverridingPropDelta,
   isTextStep,
   stripFixedPropsFromDelta,
   stripOverriddenPropDelta,
@@ -1811,17 +1812,19 @@ export const transformV4StepPair = (
         return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
       }
 
-      const rem = stripOverriddenPropDelta(
-        propDeltaFromStep(a),
-        propDeltaFromStep(b)
-      );
+      const deltaA = propDeltaFromStep(a);
+      const deltaB = propDeltaFromStep(b);
+      const rem = stripOverriddenPropDelta(deltaA, deltaB);
+      const nextB = adaptOverridingPropDelta(deltaA, deltaB);
 
       return {
         aPrime: isEmptyPropDelta(rem)
           ? []
           : [{ ...rem, id: a.id, op: 'set_props' }],
-        bOutcome: 'applied',
-        bPrime: [b],
+        bOutcome: isEmptyPropDelta(nextB) ? 'satisfied' : 'applied',
+        bPrime: isEmptyPropDelta(nextB)
+          ? []
+          : [{ ...nextB, id: b.id, op: 'set_props' }],
         ok: true,
       };
     }
@@ -2285,17 +2288,19 @@ const transformDocFreePair = (
 }> | null => {
   if (a.op === 'set_props' || b.op === 'set_props') {
     if (a.op === 'set_props' && b.op === 'set_props' && a.id === b.id) {
-      const rem = stripOverriddenPropDelta(
-        propDeltaFromStep(a),
-        propDeltaFromStep(b)
-      );
+      const deltaA = propDeltaFromStep(a);
+      const deltaB = propDeltaFromStep(b);
+      const rem = stripOverriddenPropDelta(deltaA, deltaB);
+      const nextB = adaptOverridingPropDelta(deltaA, deltaB);
 
       return {
         aPrime: isEmptyPropDelta(rem)
           ? []
           : [{ ...rem, id: a.id, op: 'set_props' }],
-        bOutcome: 'applied',
-        bPrime: [b],
+        bOutcome: isEmptyPropDelta(nextB) ? 'satisfied' : 'applied',
+        bPrime: isEmptyPropDelta(nextB)
+          ? []
+          : [{ ...nextB, id: b.id, op: 'set_props' }],
       };
     }
 

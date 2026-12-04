@@ -410,6 +410,9 @@ const queueWrites = (
             } else {
               waiting.set(revision, [resolve]);
             }
+            if (pending !== null && !writing) {
+              flush();
+            }
           }),
     isDurable,
     retrySaves: () =>
