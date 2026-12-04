@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.29
+
+### Patch Changes
+
+- [`ed747f3`](https://github.com/udecode/plate/commit/ed747f30fbb04ecbc7935b6e4f8fa689f56f371d) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/workspace/blobs` content-addressed chunked blob store with `blob:<sha256>` handles, 64-bit streaming SHA-256, object-owned `StorageAdapter` and `FileSystemAdapter` persistence, authorization-domain E2EE signed blob slots (`rewrap` and `reencrypt`), lazy `BlobRemote` sync, fail-closed workspace GC, ref-driven workspace sync, and sniffed-MIME `createBlobUrlCache`.
+
 ## 54.0.0-beta.28
 
 ### Patch Changes

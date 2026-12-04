@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.29
+
+### Patch Changes
+
+- [`dd6eaff`](https://github.com/udecode/plate/commit/dd6eaff628e5636e21196fa66e08969104c89a7e) by [@zbeyens](https://github.com/zbeyens) – Resolve same-namespace `registryDependencies` transitively during `plate sync`.
+
 ## 54.0.0-beta.28
 
 ## 54.0.0-beta.27
