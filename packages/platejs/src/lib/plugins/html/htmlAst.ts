@@ -63,6 +63,7 @@ class HtmlParseLimitExceededError extends Error {
 export type ParsedHtmlAst = Readonly<{
   diagnostics: readonly HtmlWarningDiagnostic[];
   nodes: readonly HtmlAstChildNode[];
+  rootStyle?: string;
 }>;
 
 export type HtmlAstParseResult =
@@ -542,6 +543,7 @@ export const parseHtmlAst = (
           });
     const roots: HtmlAstElement[] = [];
     let nodes: readonly HtmlAstChildNode[];
+    let rootStyle: string | undefined;
 
     const removals: HtmlWarningDiagnostic[] = [];
 
@@ -575,6 +577,7 @@ export const parseHtmlAst = (
       }
       const root = roots[0] ?? findBody(tree);
 
+      rootStyle = root?.attrs.find(({ name }) => name === 'style')?.value;
       nodes = root ? getChildNodes(root) : getChildNodes(tree);
     } else nodes = getChildNodes(tree);
 
@@ -584,6 +587,7 @@ export const parseHtmlAst = (
       ast: Object.freeze({
         diagnostics: Object.freeze(sourceDiagnostics),
         nodes: Object.freeze(getChildNodes(container)),
+        ...(rootStyle ? { rootStyle } : {}),
       }),
       ok: true as const,
     });
@@ -666,6 +670,8 @@ export const materializeHtmlAst = (
     throw new Error('HTML DOM adapter must provide a document body.');
   }
   root.replaceChildren();
+  if (ast.rootStyle) root.setAttribute('style', ast.rootStyle);
+  else root.removeAttribute('style');
 
   ast.nodes.forEach((node) => {
     const materialized = materializeNode(node, ownerDocument);

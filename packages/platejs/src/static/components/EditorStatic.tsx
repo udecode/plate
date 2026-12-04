@@ -85,6 +85,7 @@ const RESERVED_STATIC_DECORATION_ATTRIBUTES: ReadonlySet<string> = new Set([
   'data-editor-node',
   'data-editor-node-key',
   'data-editor-path',
+  'data-editor-prevent-deserialization',
   'data-editor-replace-end',
   'data-editor-replace-start',
   'data-editor-root-chrome-ignore',
@@ -1222,6 +1223,7 @@ function BaseLeafStatic({
   authoredKey: _authoredKey,
   decorations,
   editor,
+  isLast,
   path,
   rootStack,
   text,
@@ -1229,6 +1231,7 @@ function BaseLeafStatic({
   authoredKey: string;
   decorations: readonly StaticDecoration[];
   editor: Editor;
+  isLast: boolean;
   path: Path;
   rootStack: readonly string[];
   text: Text;
@@ -1303,6 +1306,19 @@ function BaseLeafStatic({
             start: segment.start,
           }
         : undefined;
+    const string = (
+      <span
+        data-editor-end={segment.end}
+        data-editor-start={segment.start}
+        data-editor-string={true}
+      >
+        {segment.text === '' ? '\uFEFF' : segment.text}
+      </span>
+    );
+    // Browsers collapse a line break that ends a block, so a display-only
+    // second break keeps the empty line visible without entering HTML parsing.
+    const isTrailing =
+      isLast && index === segments.length - 1 && segment.text.endsWith('\n');
     const content = segment.decorations.reduceRight(
       (children, decoration) => (
         <span
@@ -1312,13 +1328,14 @@ function BaseLeafStatic({
           {children}
         </span>
       ),
-      <span
-        data-editor-end={segment.end}
-        data-editor-start={segment.start}
-        data-editor-string={true}
-      >
-        {segment.text === '' ? '\uFEFF' : segment.text}
-      </span>
+      isTrailing ? (
+        <>
+          {string}
+          <span data-editor-prevent-deserialization>{'\n'}</span>
+        </>
+      ) : (
+        string
+      )
     );
     const leafElement = withDocumentViewRead(editor, () =>
       renderLeaf({
@@ -1362,6 +1379,7 @@ const LeafStatic = React.memo(
   (prev, next) =>
     prev.editor === next.editor &&
     prev.authoredKey === next.authoredKey &&
+    prev.isLast === next.isLast &&
     prev.path.join(',') === next.path.join(',') &&
     prev.rootStack.at(-1) === next.rootStack.at(-1) &&
     TextApi.equals(next.text, prev.text) &&
@@ -1712,6 +1730,7 @@ function Children({
             authoredKey={block.authoredKey}
             decorations={ds}
             editor={editor}
+            isLast={i === nodes.length - 1}
             path={p}
             rootStack={rootStack}
             text={child}
