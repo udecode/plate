@@ -1,6 +1,6 @@
 ---
 title: GitSync
-description: Edit Git-backed Markdown and MDX files visually with diff-minimal commits, atomic GitHub or GitLab PR workflows, and webhook reconciliation.
+description: Sync local Markdown vaults and Git-backed MDX repositories visually with diff-minimal commits, wikilink preservation, fail-closed CloudSafe privacy gating, and atomic GitHub or GitLab PR workflows.
 ---
 
 <ComponentPreview
@@ -13,15 +13,21 @@ description: Edit Git-backed Markdown and MDX files visually with diff-minimal c
 
 ## What it solves
 
-- Patches only edited sections, frontmatter fields, and checklist items in `.md` and `.mdx` files while leaving untouched prose, YAML or TOML comments, reference links, and MDX blocks byte-identical.
-- Commits changes atomically to PR branches on GitHub Apps or GitLab projects with optimistic head checks, protected-branch refusal, and three-way unit conflict detection.
-- Reconciles inbound GitHub and GitLab webhooks with constant-time signature checks, body-hash replay protection, and D1 binding persistence.
-- Runs inside your own Cloudflare Worker so repository contents, GitHub App private keys, and webhook secrets never leave your environment.
+- Patches only edited sections, frontmatter fields, and checklist items in `.md` and `.mdx` files while leaving untouched prose, YAML or TOML comments, reference links, MDX blocks, and Obsidian `[[wikilink]]` or `![[embed]]` links byte-identical.
+- Plans lossless bidirectional Markdown vault sync against GitHub Apps and GitLab projects with three-way unit merges, in-place wikilink rename preservation, optimistic head checks, and protected-branch refusal.
+- Enforces fail-closed `CloudSafe` frontmatter gating before any push, PR, or cloud sync: documents marked `private: true`, `cloudSafe: false`, or carrying malformed YAML or TOML frontmatter are rejected with zero existence oracle on skipped private paths.
+- Prevents split-brain double-coverage sync loops through fenced `FolderAuthorityLock` leases in D1 and foreign-sync sentinel checks covering `.obsidian` sync plugins, `.icloud`, Dropbox, and Syncthing.
+- Reconciles inbound GitHub and GitLab webhooks inside your own Cloudflare Worker with constant-time signature checks, body-hash replay protection, and D1 persistence so keys and vault files stay inside your infrastructure.
 
 ## Quickstart
 
 ```ts
-import { createD1GitSyncStore, createGitSyncWorkerHandler, type D1LikeDatabase, type GitSyncAuthPrincipal } from '@/lib/gitsync/gitsync-worker';
+import {
+  createD1GitSyncStore,
+  createGitSyncWorkerHandler,
+  type D1LikeDatabase,
+  type GitSyncAuthPrincipal,
+} from '@/lib/gitsync/gitsync-worker';
 
 export function buildGitSyncHandler(
   db: D1LikeDatabase,
@@ -30,6 +36,7 @@ export function buildGitSyncHandler(
 ) {
   return createGitSyncWorkerHandler({
     authorize,
+    enforceCloudSafe: true,
     githubInstallationToken: env.GITHUB_TOKEN,
     githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
     protectedBranches: ['main'],
@@ -38,9 +45,18 @@ export function buildGitSyncHandler(
 }
 ```
 
+Use `planVaultBidirectionalSync`, `inspectVaultCloudSafe`, `patchVaultMarkdownPreservingSpans`, and `evaluateVaultAuthorityLock` from `@/lib/gitsync/vault-bridge-sync` to run local vault sync checks or wire the Worker handler.
+
+Validate Worker bindings and run fail-closed CloudSafe and vault-authority smoke checks with the included Cloudflare deploy skill:
+
+```bash
+node .agents/skills/plate-deploy-cloudflare/scripts/deploy-gitsync-worker.mjs --check
+node .agents/skills/plate-deploy-cloudflare/scripts/deploy-gitsync-worker.mjs --smoke-only https://<your-worker-url>
+```
+
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/gitsync` or `npx @platejs/cli sync @plate-pro/gitsync` also copies `@/lib/gitsync/README.md` into your repository. That private reference documents every exported symbol, D1 binding schema, GitHub App and GitLab adapter option, and coding-agent integration note.
+Installing this module with `npx shadcn@latest add @plate-pro/gitsync` or `npx @platejs/cli sync @plate-pro/gitsync` also copies `@/lib/gitsync/README.md` into your repository. That private reference documents every exported symbol, D1 binding and vault-lock schema, GitHub App and GitLab adapter option, and coding-agent integration note.
 
 ## Related
 
