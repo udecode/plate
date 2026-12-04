@@ -144,6 +144,74 @@ export class EditorNoncanonicalChangeError extends EditorSchemaValidationError {
   }
 }
 
+type LegacyElementTypeAlias = Readonly<{
+  detail?: string;
+  target: string;
+}>;
+
+const LEGACY_ELEMENT_TYPE_ALIASES: Readonly<
+  Record<string, LegacyElementTypeAlias>
+> = {
+  a: { target: 'link' },
+  code_block: { target: 'codeBlock' },
+  column_group: { target: 'columnGroup' },
+  h1: { detail: 'with level: 1', target: 'heading' },
+  h2: { detail: 'with level: 2', target: 'heading' },
+  h3: { detail: 'with level: 3', target: 'heading' },
+  h4: { detail: 'with level: 4', target: 'heading' },
+  h5: { detail: 'with level: 5', target: 'heading' },
+  h6: { detail: 'with level: 6', target: 'heading' },
+  hr: { target: 'horizontalRule' },
+  img: { target: 'image' },
+  inline_equation: { target: 'inlineEquation' },
+  td: { target: 'tableCell' },
+  th: { detail: 'with header: true', target: 'tableCell' },
+  tr: { target: 'tableRow' },
+};
+
+/**
+ * Format a deterministic unknown-element diagnostic message with targeted
+ * remediation hints for renamed v53 types and missing paragraph registration.
+ *
+ * @internal
+ */
+export const formatUnknownElementTypeMessage = (
+  type: string | null | undefined,
+  registeredTypes: ReadonlyMap<string, unknown> | ReadonlySet<string>,
+  path?: readonly number[]
+): string => {
+  const base =
+    path === undefined
+      ? `Unknown editor element type "${type ?? 'missing'}".`
+      : `Unknown editor element type "${type ?? 'missing'}" at [${path}].`;
+
+  if (!type) return base;
+
+  if (type === 'p') {
+    return registeredTypes.has('paragraph')
+      ? `${base} Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).`
+      : `${base} Use "paragraph" instead of "p" (renamed in v54) and ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.`;
+  }
+
+  if (type === 'paragraph') {
+    return `${base} Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.`;
+  }
+
+  if (Object.hasOwn(LEGACY_ELEMENT_TYPE_ALIASES, type)) {
+    const alias = LEGACY_ELEMENT_TYPE_ALIASES[type];
+
+    if (registeredTypes.has(alias.target)) {
+      const target = alias.detail
+        ? `"${alias.target}" (${alias.detail})`
+        : `"${alias.target}"`;
+
+      return `${base} Use ${target} instead of "${type}" (renamed in v54; migrate legacy values with migrateV54).`;
+    }
+  }
+
+  return base;
+};
+
 /**
  * Build one deterministic path-aware runtime schema error.
  *

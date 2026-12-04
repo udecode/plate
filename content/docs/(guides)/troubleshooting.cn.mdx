@@ -14,6 +14,7 @@ description: 排查 Plate 配置和运行时问题。
 | Server Component 在导入时崩溃。 | 服务端组件导入了 `platejs/react` 或功能的 React 入口。 |
 | `requires disabled plugin`。 | 已启用插件所需的依赖被应用禁用了。 |
 | `Pass a plugin descriptor, not its name.` | 依赖项使用了字符串，而不是插件描述符。 |
+| `EditorSchemaValidationError: Unknown editor element type "p"`（或其他未知节点类型）。 | 段落节点使用 `type: 'paragraph'`（不是 `'p'`），确认已注册 `ParagraphPlugin` / `BaseParagraphPlugin` 等对应插件，或使用 `migrateV54` 迁移 v53 旧文档。 |
 | Markdown、HTML 或静态渲染缺少节点。 | base kit 缺少对应节点插件或 codec。 |
 
 ## 更新并检查依赖
@@ -55,6 +56,20 @@ pnpm why react react-dom
 服务端代码使用 `BaseHeadingPlugin` 等 base 插件。
 参阅 [Node.js](/docs/installation/node)、
 [RSC](/docs/installation/rsc) 和[静态渲染](/docs/static)。
+
+## 排查未知节点类型报错
+
+`initialValue` 或校验文档中的每个节点 `type` 都必须与已编译 schema 中注册的元素类型一致。段落节点使用 `type: 'paragraph'`（由 React 端的 `ParagraphPlugin` 或 headless 端的 `BaseParagraphPlugin` 注册），而不是 `'p'`。
+
+```ts dont
+const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
+```
+
+```ts do
+const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
+```
+
+如果 `EditorSchemaValidationError` 提示未知的 `'paragraph'` 类型，请检查插件列表或自定义 schema 中是否启用了 `ParagraphPlugin`（或 `BaseParagraphPlugin`）。包含 `'p'`、`'h1'`、`'code_block'` 等 v53 旧类型名的持久化文档，请先通过 `platejs/migrations` 中的 `migrateV54` 迁移后再加载，参阅[文档模型](/docs/document-model)与[Schema](/docs/schema)。
 
 ## 检查组件绑定
 

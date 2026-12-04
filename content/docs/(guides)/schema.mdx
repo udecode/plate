@@ -43,7 +43,7 @@ const editor = createEditor({
 });
 ```
 
-Omit `root` for Plate's standard nonempty paragraph grammar. A custom root must require at least one child, either through `min` or a required prefix. Pass the installed plugin descriptor to `schema.content.element`; use `schema.content.elements` for several permitted element families. Its first descriptor supplies the construction default.
+Omit `root` for Plate's standard nonempty paragraph grammar. Standard paragraph blocks use `type: 'paragraph'` (registered by `ParagraphPlugin` in React or `BaseParagraphPlugin` headless), not `type: 'p'`. A custom root must require at least one child, either through `min` or a required prefix. Pass the installed plugin descriptor to `schema.content.element`; use `schema.content.elements` for several permitted element families. Its first descriptor supplies the construction default.
 
 Structural children use the same content grammar. Set `blockContent: false` on internal structures that must not participate in normal-flow block content. Inside a plugin's `schema: ({ plugins }) => ...` callback, use `plugins.blockContent(...)` when a container accepts normal-flow blocks.
 
@@ -129,6 +129,8 @@ editor.read.schema.assertFragment(children);
 ```
 
 Validation checks the complete document or closed children against the compiled schema. It does not publish content. A top-level field other than `children`, `roots`, `meta` and `records`, unknown vocabulary, invalid property values, illegal root ownership, and grammar violations cannot become a partially accepted document.
+
+When a document contains an unregistered element type, validation throws `EditorSchemaValidationError` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `BaseParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
 
 Use `editor.read.schema.create(...)` to construct valid nodes and `isMarkableVoid`, `isInline`, `isVoid`, `isIsolating`, and `isObject` for behavior queries. The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
 

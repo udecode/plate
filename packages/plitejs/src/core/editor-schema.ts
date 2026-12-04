@@ -151,6 +151,7 @@ import { matchesPropertyScalarKind } from './schema-compiler/property-kind';
 import {
   createEditorSchemaValidationError,
   EditorSchemaValidationError,
+  formatUnknownElementTypeMessage,
   type EditorSchemaValidationLocation,
 } from './schema-validation';
 import {
@@ -3798,7 +3799,7 @@ export const createEditorSchema = <V extends Value = Value>(
       if (!type || !schema.elements.byType.has(type)) {
         if (schema.unknown === 'reject') {
           throw new EditorSchemaValidationError(
-            `Unknown editor element type "${type ?? 'missing'}".`
+            formatUnknownElementTypeMessage(type, schema.elements.byType)
           );
         }
 
@@ -5107,7 +5108,7 @@ export const createEditorSchema = <V extends Value = Value>(
       if (schema.unknown === 'reject') {
         throw createEditorSchemaValidationError(
           'unknown-element',
-          `Unknown editor element type "${type ?? 'missing'}" at [${path}].`,
+          formatUnknownElementTypeMessage(type, schema.elements.byType, path),
           location
         );
       }
@@ -5434,7 +5435,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
         if (!element && declarative.unknown === 'reject') {
           throw new EditorSchemaValidationError(
-            `Unknown editor element type "${type ?? 'missing'}".`
+            formatUnknownElementTypeMessage(type, declarative.elements.byType)
           );
         }
         for (const [key, value] of Object.entries(node)) {

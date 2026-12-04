@@ -16,6 +16,7 @@ check runtime ownership, then inspect plugin resolution with `DebugPlugin`.
 | Server Component crashes on import. | A Server Component imported `platejs/react` or `platejs/<feature>/react`. |
 | `requires disabled plugin` in the console. | An explicitly disabled plugin is required by an enabled plugin. |
 | `Pass a plugin descriptor, not its name.` | A dependency contains a string instead of a plugin descriptor. |
+| `EditorSchemaValidationError: Unknown editor element type "p"` (or another element type). | Use `type: 'paragraph'` instead of `'p'`, confirm the owning plugin (such as `ParagraphPlugin` or `BaseParagraphPlugin`) is registered, or migrate legacy v53 values with `migrateV54`. |
 | Markdown, HTML, or static rendering misses nodes. | The static/base plugin kit does not include the serializer or node plugin. |
 
 Use the focused guide when the issue belongs to one area:
@@ -23,6 +24,8 @@ Use the focused guide when the issue belongs to one area:
 | Area | Guide |
 | --- | --- |
 | Editor creation and options | [Editor](/docs/editor) |
+| Schema validation and element types | [Schema](/docs/schema) |
+| Canonical document shapes and `migrateV54` | [Document Model](/docs/document-model) |
 | Plugin configuration | [Plugin](/docs/plugin) |
 | Plugin store state | [Plugin Context](/docs/plugin-context) |
 | Debug logging | [Debugging](/docs/debugging) |
@@ -78,6 +81,20 @@ Use React entrypoints only in client-side editor code.
 If a server route only needs serialization or transforms, use the Node path from
 [Node.js](/docs/installation/node). If it renders read-only React output, use
 [Static Rendering](/docs/static).
+
+## Fix unknown element type errors
+
+Every element in `initialValue` or a validated document must match a registered element type in the compiled schema. Paragraph elements use `type: 'paragraph'` (owned by `ParagraphPlugin` in React or `BaseParagraphPlugin` headless), not `'p'`.
+
+```ts dont
+const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
+```
+
+```ts do
+const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
+```
+
+If `EditorSchemaValidationError` reports an unknown `'paragraph'` type, confirm `ParagraphPlugin` (or `BaseParagraphPlugin`) is enabled in your plugin list or custom schema. For stored v53 documents that use legacy types such as `'p'`, `'h1'`, or `'code_block'`, run `migrateV54` from `platejs/migrations` before loading them; see [Document Model](/docs/document-model) and [Schema](/docs/schema).
 
 ## Check component wiring
 
