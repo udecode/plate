@@ -1,5 +1,5 @@
 {
-  "generation": "0c4806e97d35ed55c4906f37cc98cd9d0862e1eeafa493f2af1d669b79dab0e8",
+  "generation": "df995c47ed27b9a9703ea0df2bb4d797ef2801184b3d540a28355715a7aa6f0d",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -11309,7 +11309,6 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/link",
-            "@plate/list",
             "@plate/smart-chip",
             "button"
           ]
@@ -24027,7 +24026,6 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/link",
-            "@plate/list",
             "@plate/smart-chip",
             "button"
           ]
@@ -36743,7 +36741,6 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/link",
-            "@plate/list",
             "@plate/smart-chip",
             "button"
           ]

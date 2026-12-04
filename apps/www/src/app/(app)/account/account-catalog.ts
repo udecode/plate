@@ -144,6 +144,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },
+      {
+        id: 'smart-chips-writeback-acl-and-pinning',
+        title:
+          'Smart chip write-back ACLs, Salesforce My Domain pinning & signed WORM receipts',
+      },
       { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
       {
         id: 'board-overlay-isolation',

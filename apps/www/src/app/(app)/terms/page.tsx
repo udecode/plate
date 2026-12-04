@@ -79,7 +79,7 @@ const SECTIONS = [
           </strong>{' '}
           everything in Pro, plus <code>@plate-business/security-kernel</code>,{' '}
           <code>@plate-business/compliance-pdf</code>,{' '}
-          <code>@plate-business/security-proof</code> (41 must-fail security
+          <code>@plate-business/security-proof</code> (42 must-fail security
           canaries), the <code>plate-security-hardening</code> skill and{' '}
           <code>plate verify</code> CI. Annual only (no monthly plan).
         </li>

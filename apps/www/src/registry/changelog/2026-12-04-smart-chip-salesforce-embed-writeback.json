@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-smart-chip-salesforce-embed-writeback",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-smart-chip-salesforce-embed-writeback.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Salesforce provider, card/embed appearance mode, on-demand hover summary slot, and guarded write-back trigger to smart chips",
+  "targets": [
+    {
+      "name": "smart-chip",
+      "files": [
+        "apps/www/src/registry/components/editor/smart-chip-engine.ts",
+        "apps/www/src/registry/components/editor/smart-chip-plugin.ts",
+        "apps/www/src/registry/components/editor/smart-chip-static.tsx",
+        "apps/www/src/registry/components/editor/smart-chip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "smart-chip-demo",
+      "files": ["apps/www/src/registry/examples/smart-chip-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-smart-chip-salesforce-provider-card-embed-9e175bac",
+      "kind": "new",
+      "summary": "Add Salesforce provider, card/embed appearance mode, on-demand hover summary slot, and guarded write-back trigger to smart chips",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["smart-chip", "smart-chip-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-smart-chip-salesforce-embed-writeback",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

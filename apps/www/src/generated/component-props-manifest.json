@@ -7014,10 +7014,16 @@
         "source": "apps/www/src/registry/components/editor/smart-chip.tsx",
         "dataAttributes": [
           {
+            "name": "data-appearance"
+          },
+          {
             "name": "data-slot",
             "values": [
               "smart-chip-amount",
+              "smart-chip-appearance",
               "smart-chip-assignee",
+              "smart-chip-card",
+              "smart-chip-fields",
               "smart-chip-labels",
               "smart-chip-pill",
               "smart-chip-status",
@@ -7031,6 +7037,25 @@
         ],
         "extends": [
           "EditorElementProps<typeof SmartChipPlugin>"
+        ]
+      },
+      {
+        "name": "SmartChipStaticElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/smart-chip-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-appearance"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "smart-chip-card"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSmartChipPlugin>"
         ]
       }
     ],

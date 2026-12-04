@@ -22,13 +22,16 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 
 import {
+  type SmartChipAppearance,
   isCanonicalSmartChipUrl,
+  isValidSmartChipAppearance,
   parseSmartChipUrl,
 } from './smart-chip-engine';
 
 export const SMART_CHIP_TYPE = 'smartChip' as const;
 
 const HTML_SMART_CHIP_ATTR = 'data-editor-html-smart-chip';
+const HTML_SMART_CHIP_APPEARANCE_ATTR = 'data-editor-smart-chip-appearance';
 
 export type SmartChipInsertOptions = NodeInsertOptions & {
   /**
@@ -81,9 +84,20 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
             return undefined;
           }
 
+          const rawAppearance = element.getAttribute(
+            HTML_SMART_CHIP_APPEARANCE_ATTR
+          );
+          const appearance = isValidSmartChipAppearance(rawAppearance)
+            ? rawAppearance
+            : undefined;
+
           preserve('href', HTML_SMART_CHIP_ATTR);
+          if (appearance) {
+            preserve(HTML_SMART_CHIP_APPEARANCE_ATTR);
+          }
 
           return {
+            ...(appearance ? { appearance } : {}),
             children: [{ text: '' }],
             url: parsed.canonicalUrl,
           };
@@ -98,9 +112,18 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
             };
           }
           preserve('url');
+          const appearance = isValidSmartChipAppearance(node.appearance)
+            ? node.appearance
+            : undefined;
+          if (appearance) {
+            preserve('appearance');
+          }
 
           return {
             attributes: {
+              ...(appearance
+                ? { [HTML_SMART_CHIP_APPEARANCE_ATTR]: appearance }
+                : {}),
               [HTML_SMART_CHIP_ATTR]: 'true',
               href: parsed.canonicalUrl,
             },
@@ -141,6 +164,11 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
   schema: {
     element: {
       properties: {
+        appearance: property.string({
+          validate: (value): value is SmartChipAppearance =>
+            isValidSmartChipAppearance(value),
+          validationVersion: 1,
+        }),
         url: property.string({
           required: true,
           validate: (value): value is string =>
@@ -157,13 +185,16 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
     insert: txLocate(
       locateAt(1),
       (
-        input: Readonly<{ url: string }>,
+        input: Readonly<{ appearance?: SmartChipAppearance; url: string }>,
         options: SmartChipInsertOptions = {}
       ) => {
         const parsed = parseSmartChipUrl(input.url);
         if (!parsed || !linkUrlValidation.validate(parsed.canonicalUrl)) {
           return false;
         }
+        const appearance = isValidSmartChipAppearance(input.appearance)
+          ? input.appearance
+          : undefined;
 
         const { trailingSpace, ...insertOptions } = options;
         const useCurrentSelection = insertOptions.at === undefined;
@@ -171,6 +202,7 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
 
         tx.nodes.insert(
           {
+            ...(appearance ? { appearance } : {}),
             children: [{ text: '' }],
             type,
             url: parsed.canonicalUrl,
@@ -220,6 +252,25 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
           }
         }
 
+        return true;
+      }
+    ),
+    setAppearance: txLocate(
+      locateAt(1),
+      (appearance: SmartChipAppearance, options?: Readonly<{ at?: Path }>) => {
+        if (!isValidSmartChipAppearance(appearance)) return false;
+        const targetAt = options?.at ?? tx.selection()?.anchor;
+        if (!targetAt) return false;
+        const chipEntry =
+          (options?.at ? tx.nodes.get(options.at, { type }) : undefined) ??
+          tx.nodes.above({ at: targetAt, type });
+        if (!chipEntry) return false;
+        const [, chipPath] = chipEntry;
+        if (appearance === 'inline') {
+          tx.nodes.unset('appearance', { at: chipPath });
+        } else {
+          tx.nodes.set({ appearance }, { at: chipPath });
+        }
         return true;
       }
     ),

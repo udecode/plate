@@ -110,6 +110,11 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-06-02-improve-large-document-editing"
     ],
+    "smart-chip": ["2026-12-04-smart-chip-salesforce-embed-writeback"],
+    "smart-chip-demo": [
+      "2026-12-04-smart-chip-salesforce-embed-writeback",
+      "2026-12-03-polish-smart-chip-demo"
+    ],
     "agent-canvas": [
       "2026-12-03-add-agent-canvas",
       "2026-12-03-slim-agent-registry-exports"
@@ -533,7 +538,6 @@
       "2026-12-02-simplify-workflow-demos",
       "2026-12-01-reference-wikilinks-backlinks"
     ],
-    "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
     "mention": [
       "2026-12-03-prompt-editor-paste-and-preview-focus",
       "2026-12-01-context-chips-command-bar",

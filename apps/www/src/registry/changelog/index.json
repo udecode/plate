@@ -106,6 +106,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-smart-chip-salesforce-embed-writeback",
+      "href": "/registry/changelog/2026-12-04-smart-chip-salesforce-embed-writeback.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Salesforce provider, card/embed appearance mode, on-demand hover summary slot, and guarded write-back trigger to smart chips",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["smart-chip", "smart-chip-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-artifact-workspace",
       "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
       "status": "draft",

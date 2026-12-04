@@ -4,7 +4,18 @@
  * and Business `@plate-business/security-kernel`.
  */
 
-export type SmartChipProviderId = 'github' | 'hubspot' | 'linear';
+export type SmartChipProviderId =
+  | 'github'
+  | 'hubspot'
+  | 'linear'
+  | 'salesforce';
+
+export type SmartChipAppearance = 'card' | 'embed' | 'inline';
+
+export type SmartChipActionType =
+  | 'add_comment'
+  | 'update_stage'
+  | 'update_status';
 
 export type SmartChipEntityKind =
   | 'github-issue'
@@ -12,7 +23,11 @@ export type SmartChipEntityKind =
   | 'hubspot-company'
   | 'hubspot-deal'
   | 'hubspot-ticket'
-  | 'linear-issue';
+  | 'linear-issue'
+  | 'salesforce-account'
+  | 'salesforce-case'
+  | 'salesforce-contact'
+  | 'salesforce-opportunity';
 
 export type SmartChipFieldName =
   | 'amount'
@@ -94,8 +109,9 @@ export type SmartChipResolution =
   | Readonly<{ status: 'unavailable' }>
   | Readonly<{ code: SmartChipErrorCode; retryable?: boolean; status: 'error' }>
   | Readonly<{
-      appearance: 'card' | 'inline';
+      appearance: SmartChipAppearance;
       data: SmartChipResolvedData;
+      etag?: string;
       fetchedAt: number;
       kind: SmartChipEntityKind;
       provider: SmartChipProviderId;
@@ -107,7 +123,7 @@ export type SmartChipGuardedFetchInput = Readonly<{
   body?: string;
   headers: Readonly<Record<string, string>>;
   maxResponseBytes: number;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'PATCH' | 'POST';
   provider: SmartChipProviderId;
   timeoutMs: number;
   url: string;
@@ -127,7 +143,7 @@ export type SmartChipGuardedFetch = (
 ) => Promise<SmartChipGuardedFetchResult>;
 
 export type SmartChipConnectorResult =
-  | Readonly<{ data: SmartChipResolvedData; status: 'resolved' }>
+  | Readonly<{ data: SmartChipResolvedData; etag?: string; status: 'resolved' }>
   | Readonly<{ status: 'unauthorized' }>
   | Readonly<{ reason: 'forbidden' | 'not_found'; status: 'inaccessible' }>
   | Readonly<{
@@ -136,12 +152,77 @@ export type SmartChipConnectorResult =
       status: 'error';
     }>;
 
+export type SmartChipConnectorActionResult =
+  | Readonly<{ data: SmartChipResolvedData; etag: string; status: 'applied' }>
+  | Readonly<{ currentEtag?: string; status: 'conflict' }>
+  | Readonly<{ status: 'unauthorized' }>
+  | Readonly<{ reason: 'forbidden' | 'not_found'; status: 'inaccessible' }>
+  | Readonly<{
+      code: SmartChipErrorCode;
+      retryable?: boolean;
+      status: 'error';
+    }>;
+
+export type SmartChipActionInput = Readonly<{
+  action: SmartChipActionType;
+  idempotencyKey: string;
+  ifMatch: string;
+  payload: Readonly<Record<string, string>>;
+  url: string;
+}>;
+
+export type SmartChipActionResult =
+  | Readonly<{
+      action: SmartChipActionType;
+      auditReceipt?: string;
+      etag: string;
+      idempotentReplay?: boolean;
+      provider: SmartChipProviderId;
+      resolution: SmartChipResolution;
+      resourceId: string;
+      status: 'applied';
+    }>
+  | Readonly<{ currentEtag?: string; status: 'conflict' }>
+  | Readonly<{ provider: SmartChipProviderId; status: 'unauthorized' }>
+  | Readonly<{ status: 'forbidden' }>
+  | Readonly<{
+      code: SmartChipErrorCode;
+      retryable?: boolean;
+      status: 'error';
+    }>;
+
+export type SmartChipSummaryResult =
+  | Readonly<{
+      generatedAt: number;
+      provider: SmartChipProviderId;
+      resourceId: string;
+      status: 'ready';
+      summary: string;
+    }>
+  | Readonly<{ provider: SmartChipProviderId; status: 'unauthorized' }>
+  | Readonly<{ status: 'unavailable' }>
+  | Readonly<{
+      code: SmartChipErrorCode;
+      retryable?: boolean;
+      status: 'error';
+    }>;
+
 export type SmartChipConnector = Readonly<{
+  executeAction?: (
+    input: Readonly<{
+      accessToken: string;
+      action: SmartChipActionType;
+      fetch: SmartChipGuardedFetch;
+      ifMatch: string;
+      parsed: ParsedSmartChipUrl;
+      payload: Readonly<Record<string, string>>;
+    }>
+  ) => Promise<SmartChipConnectorActionResult>;
   provider: SmartChipProviderId;
   resolve: (
     input: Readonly<{
       accessToken: string;
-      appearance: 'card' | 'inline';
+      appearance: SmartChipAppearance;
       fetch: SmartChipGuardedFetch;
       parsed: ParsedSmartChipUrl;
     }>
@@ -154,15 +235,35 @@ export const SMART_CHIP_PROVIDER_API_HOSTS: Readonly<
   github: ['api.github.com'],
   hubspot: ['api.hubapi.com'],
   linear: ['api.linear.app'],
+  salesforce: [],
 };
 
 export const SMART_CHIP_ALLOWED_NODE_KEYS: ReadonlySet<string> = new Set([
+  'appearance',
   'authored',
   'children',
   'id',
   'type',
   'url',
 ]);
+
+export const SMART_CHIP_ACTION_TYPES: ReadonlySet<SmartChipActionType> =
+  new Set(['add_comment', 'update_stage', 'update_status']);
+
+export function isValidSmartChipAppearance(
+  value: unknown
+): value is SmartChipAppearance {
+  return value === 'inline' || value === 'card' || value === 'embed';
+}
+
+export function isValidSmartChipActionType(
+  value: unknown
+): value is SmartChipActionType {
+  return (
+    typeof value === 'string' &&
+    SMART_CHIP_ACTION_TYPES.has(value as SmartChipActionType)
+  );
+}
 
 export const SMART_CHIP_ALL_FIELDS: readonly SmartChipFieldName[] = [
   'title',
@@ -214,6 +315,10 @@ const SMART_CHIP_AVATAR_HOSTS: ReadonlySet<string> = new Set([
 
 const SMART_CHIP_NODE_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const SMART_CHIP_AUTHORED_ID_RE = /^[A-Za-z0-9._:@-]{1,64}$/;
+const SMART_CHIP_IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+const SMART_CHIP_ACTION_PAYLOAD_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const MAX_ACTION_PAYLOAD_KEYS = 8;
+const MAX_ACTION_PAYLOAD_VALUE_LENGTH = 512;
 const MAX_AUTHORED_MEMBERS = 32;
 const MAX_AUTHORED_OVER_STEPS = 16;
 const MAX_AUTHORED_OVER_LINKS = 8;
@@ -229,6 +334,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function isValidSmartChipFormatKeyValue(key: string, value: unknown): boolean {
   if (SMART_CHIP_ALLOWED_VOID_LEAF_MARKS.has(key)) {
     return typeof value === 'boolean';
+  }
+  if (key === 'appearance') {
+    return isValidSmartChipAppearance(value);
   }
   if (key === 'id') {
     return isValidSmartChipNodeId(value);
@@ -411,6 +519,7 @@ function isValidSmartChipAuthoredMember(member: unknown): boolean {
         !isAuthoredId(member.id) ||
         typeof member.key !== 'string' ||
         (!SMART_CHIP_ALLOWED_VOID_LEAF_MARKS.has(member.key) &&
+          member.key !== 'appearance' &&
           member.key !== 'id' &&
           member.key !== 'url')
       ) {
@@ -478,6 +587,69 @@ export function isValidSmartChipNodeId(value: unknown): value is string {
   return typeof value === 'string' && SMART_CHIP_NODE_ID_RE.test(value);
 }
 
+export function isValidSmartChipIdempotencyKey(
+  value: unknown
+): value is string {
+  return typeof value === 'string' && SMART_CHIP_IDEMPOTENCY_KEY_RE.test(value);
+}
+
+/**
+ * Validates and trims a flat string-valued write-back action payload. Rejects
+ * prototype-pollution keys, control characters, and oversized maps.
+ */
+export function sanitizeSmartChipActionPayload(
+  value: unknown
+): Readonly<Record<string, string>> | null {
+  if (!isPlainRecord(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length === 0 || entries.length > MAX_ACTION_PAYLOAD_KEYS) {
+    return null;
+  }
+  const clean: Record<string, string> = {};
+  for (const [key, raw] of entries) {
+    if (
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype' ||
+      !SMART_CHIP_ACTION_PAYLOAD_KEY_RE.test(key)
+    ) {
+      return null;
+    }
+    const sanitized = sanitizeString(raw, MAX_ACTION_PAYLOAD_VALUE_LENGTH);
+    if (!sanitized) return null;
+    clean[key] = sanitized;
+  }
+  return clean;
+}
+
+/**
+ * Deterministic post-projection extractive summary over viewer-authorized
+ * `SmartChipResolvedData` fields only. Never inspects unprojected fields.
+ */
+export function buildProjectedSmartChipSummary(
+  input: Readonly<{
+    data: SmartChipResolvedData;
+    kind: SmartChipEntityKind;
+    provider: SmartChipProviderId;
+  }>
+): string {
+  const { data } = input;
+  const parts: string[] = [];
+  if (data.title) parts.push(data.title);
+  if (data.status) parts.push(`status ${data.status.label}`);
+  if (data.stage) parts.push(`stage ${data.stage}`);
+  if (data.amount) parts.push(`amount ${data.amount}`);
+  if (data.priority) parts.push(`${data.priority} priority`);
+  if (data.assignee) parts.push(`assigned to ${data.assignee.name}`);
+  if (data.owner) parts.push(`owned by ${data.owner}`);
+  if (data.ci) parts.push(`CI ${data.ci.label ?? data.ci.state}`);
+  if (data.updatedAt) parts.push(`updated ${data.updatedAt}`);
+  if (parts.length === 0) {
+    return `Authorized ${input.provider} record with no visible summary fields.`;
+  }
+  return parts.join(' · ').slice(0, 320);
+}
+
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -493,6 +665,108 @@ const LINEAR_ISSUE_KEY_RE = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d{0,7}$/i;
 const HUBSPOT_REGIONAL_HOST_RE = /^app-[a-z0-9-]{1,12}\.hubspot\.com$/i;
 const HUBSPOT_PORTAL_RE = /^[1-9]\d{0,15}$/;
 const HUBSPOT_RECORD_RE = /^[1-9]\d{0,18}$/;
+const SALESFORCE_ORG_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const SALESFORCE_RECORD_ID_RE = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
+
+/**
+ * Strictly validates a Salesforce My Domain hostname (`<org>.my.salesforce.com`
+ * or `<org>.<sandbox|develop>.my.salesforce.com`). Rejects bare
+ * `my.salesforce.com`, wildcards, punycode labels, IP literals, ports, and
+ * arbitrary suffixes.
+ */
+export function isValidSalesforceMyDomainHost(hostname: string): boolean {
+  if (typeof hostname !== 'string') return false;
+  const host = hostname.trim().toLowerCase();
+  if (
+    !host ||
+    host.length > 253 ||
+    hasControlChar(host) ||
+    !host.endsWith('.my.salesforce.com')
+  ) {
+    return false;
+  }
+
+  const prefix = host.slice(0, -'.my.salesforce.com'.length);
+  if (!prefix) return false;
+  const labels = prefix.split('.');
+  if (labels.length === 1) {
+    const org = labels[0] ?? '';
+    return !org.startsWith('xn--') && SALESFORCE_ORG_LABEL_RE.test(org);
+  }
+  if (labels.length === 2) {
+    const [org = '', env = ''] = labels;
+    return (
+      !org.startsWith('xn--') &&
+      SALESFORCE_ORG_LABEL_RE.test(org) &&
+      (env === 'sandbox' || env === 'develop')
+    );
+  }
+  return false;
+}
+
+function normalizeSalesforceHost(hostname: string): string | null {
+  const host = hostname.trim().toLowerCase();
+  if (isValidSalesforceMyDomainHost(host)) {
+    return host;
+  }
+  if (host.endsWith('.lightning.force.com')) {
+    const prefix = host.slice(0, -'.lightning.force.com'.length);
+    const candidate = `${prefix}.my.salesforce.com`;
+    if (isValidSalesforceMyDomainHost(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function parseSalesforceObjectType(rawType: string): Readonly<{
+  canonicalObject: 'Account' | 'Case' | 'Contact' | 'Opportunity';
+  kind:
+    | 'salesforce-account'
+    | 'salesforce-case'
+    | 'salesforce-contact'
+    | 'salesforce-opportunity';
+  labelNoun: string;
+  resourceSegment: 'account' | 'case' | 'contact' | 'opportunity';
+}> | null {
+  switch (rawType.toLowerCase()) {
+    case 'opportunity': {
+      return {
+        canonicalObject: 'Opportunity',
+        kind: 'salesforce-opportunity',
+        labelNoun: 'Opportunity',
+        resourceSegment: 'opportunity',
+      };
+    }
+    case 'account': {
+      return {
+        canonicalObject: 'Account',
+        kind: 'salesforce-account',
+        labelNoun: 'Account',
+        resourceSegment: 'account',
+      };
+    }
+    case 'contact': {
+      return {
+        canonicalObject: 'Contact',
+        kind: 'salesforce-contact',
+        labelNoun: 'Contact',
+        resourceSegment: 'contact',
+      };
+    }
+    case 'case': {
+      return {
+        canonicalObject: 'Case',
+        kind: 'salesforce-case',
+        labelNoun: 'Case',
+        resourceSegment: 'case',
+      };
+    }
+    default: {
+      return null;
+    }
+  }
+}
 
 const MAX_URL_LENGTH = 2048;
 const MAX_FIELD_STRING_LENGTH = 240;
@@ -710,6 +984,32 @@ export function parseSmartChipUrl(rawUrl: string): ParsedSmartChipUrl | null {
     };
   }
 
+  const sfHost = normalizeSalesforceHost(host);
+  if (sfHost) {
+    if (
+      (segments.length === 4 || segments.length === 5) &&
+      segments[0] === 'lightning' &&
+      segments[1] === 'r' &&
+      (segments.length === 4 || segments[4] === 'view')
+    ) {
+      const mapped = parseSalesforceObjectType(segments[2] ?? '');
+      const recordId = segments[3] ?? '';
+      if (!mapped || !SALESFORCE_RECORD_ID_RE.test(recordId)) {
+        return null;
+      }
+
+      return {
+        canonicalUrl: `https://${sfHost}/lightning/r/${mapped.canonicalObject}/${recordId}/view`,
+        fallbackLabel: `Salesforce ${mapped.labelNoun} #${recordId}`,
+        kind: mapped.kind,
+        provider: 'salesforce',
+        resourceId: `salesforce:${sfHost}:${mapped.resourceSegment}:${recordId}`,
+        workspace: sfHost,
+      };
+    }
+    return null;
+  }
+
   return null;
 }
 
@@ -856,6 +1156,13 @@ export function findSmartChipViolations(
     if (!SMART_CHIP_ALLOWED_NODE_KEYS.has(key)) {
       violations.push(`disallowed-prop:${key}`);
     }
+  }
+
+  if (
+    node.appearance !== undefined &&
+    !isValidSmartChipAppearance(node.appearance)
+  ) {
+    violations.push('invalid-appearance');
   }
 
   if (node.id !== undefined && !isValidSmartChipNodeId(node.id)) {

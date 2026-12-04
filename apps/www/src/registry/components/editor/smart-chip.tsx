@@ -5,16 +5,20 @@ import {
   BanIcon,
   CheckCheckIcon,
   CheckIcon,
+  CloudIcon,
   Code2Icon,
   ExternalLinkIcon,
   Link2Icon,
   Loader2Icon,
   LockIcon,
+  PenLineIcon,
   RefreshCwIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TriangleAlertIcon,
   UnlinkIcon,
   UsersIcon,
+  WandSparklesIcon,
 } from 'lucide-react';
 import {
   type Editor,
@@ -63,10 +67,16 @@ import { useMounted } from '@/registry/hooks/use-mounted';
 
 import {
   type ParsedSmartChipUrl,
+  type SmartChipActionInput,
+  type SmartChipActionResult,
+  type SmartChipActionType,
+  type SmartChipAppearance,
   type SmartChipCiState,
   type SmartChipProviderId,
   type SmartChipResolution,
   type SmartChipStatusTone,
+  type SmartChipSummaryResult,
+  isValidSmartChipAppearance,
   parseSmartChipUrl,
 } from './smart-chip-engine';
 import {
@@ -83,7 +93,7 @@ const DEFAULT_STALE_MS = 60_000;
 export const SmartChipPlugin = toReactPlugin(BaseSmartChipPlugin);
 
 export type SmartChipBatchRequest = Readonly<{
-  appearance: 'card' | 'inline';
+  appearance: SmartChipAppearance;
   urls: readonly string[];
   viewerKey: string;
 }>;
@@ -101,11 +111,11 @@ export type SmartChipStoreOptions = Readonly<{
 }>;
 
 export type SmartChipStore = Readonly<{
-  ensureResolved: (url: string, appearance?: 'card' | 'inline') => void;
+  ensureResolved: (url: string, appearance?: SmartChipAppearance) => void;
   getResolution: (url: string) => SmartChipResolution;
   getViewerKey: () => string;
   invalidate: (url?: string) => void;
-  refresh: (url: string, appearance?: 'card' | 'inline') => void;
+  refresh: (url: string, appearance?: SmartChipAppearance) => void;
   setViewerKey: (nextViewerKey: string) => void;
   subscribe: (url: string, listener: () => void) => () => void;
 }>;
@@ -130,8 +140,9 @@ export function createSmartChipStore(
   const urlTokens = new Map<string, number>();
   const urlBatchController = new Map<string, AbortController>();
   const batchMembers = new Map<AbortController, Set<string>>();
-  const pendingUrls = new Map<string, 'card' | 'inline'>();
-  const pendingCardUpgrades = new Set<string>();
+  const pendingUrls = new Map<string, SmartChipAppearance>();
+  // Full-metadata appearance requested while an inline fetch was in flight.
+  const pendingUpgrades = new Map<string, SmartChipAppearance>();
   const maxBatchSize = 25;
   let nextUrlToken = 0;
   let batchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -176,7 +187,7 @@ export function createSmartChipStore(
       batchTimer = undefined;
     }
     pendingUrls.clear();
-    pendingCardUpgrades.clear();
+    pendingUpgrades.clear();
     for (const controller of batchMembers.keys()) {
       controller.abort();
     }
@@ -191,7 +202,7 @@ export function createSmartChipStore(
     const batchGeneration = viewerGeneration;
     const grouped = new Map<
       string,
-      { appearance: 'card' | 'inline'; urls: string[] }
+      { appearance: SmartChipAppearance; urls: string[] }
     >();
 
     for (const [url, appearance] of pendingUrls.entries()) {
@@ -262,12 +273,14 @@ export function createSmartChipStore(
               const next = results[url] ?? { status: 'unavailable' as const };
               entries.set(url, next);
               updated.push(url);
+              const upgrade = pendingUpgrades.get(url);
+              pendingUpgrades.delete(url);
               if (
-                pendingCardUpgrades.delete(url) &&
+                upgrade &&
                 next.status === 'resolved' &&
-                next.appearance !== 'card'
+                next.appearance === 'inline'
               ) {
-                scheduleUrl(url, 'card');
+                scheduleUrl(url, upgrade);
               }
             }
             for (const url of updated) {
@@ -281,7 +294,7 @@ export function createSmartChipStore(
               if (urlBatchController.get(url) === controller) {
                 urlBatchController.delete(url);
               }
-              pendingCardUpgrades.delete(url);
+              pendingUpgrades.delete(url);
               if (
                 batchGeneration !== viewerGeneration ||
                 urlTokens.get(url) !== chunkTokens.get(url)
@@ -303,9 +316,9 @@ export function createSmartChipStore(
     }
   };
 
-  const scheduleUrl = (url: string, appearance: 'card' | 'inline') => {
+  const scheduleUrl = (url: string, appearance: SmartChipAppearance) => {
     const existing = pendingUrls.get(url);
-    if (existing !== 'card') {
+    if (existing === undefined || existing === 'inline') {
       pendingUrls.set(url, appearance);
     }
     if (batchTimer === undefined) {
@@ -327,15 +340,15 @@ export function createSmartChipStore(
       const current = entries.get(url);
       const isFresh =
         current?.status === 'resolved' &&
-        (current.appearance === 'card' || appearance === 'inline') &&
+        (current.appearance !== 'inline' || appearance === 'inline') &&
         Date.now() - current.fetchedAt < staleTimeMs;
 
       if (current?.status === 'loading') {
-        if (appearance === 'card') {
+        if (appearance !== 'inline') {
           if (pendingUrls.has(url)) {
-            pendingUrls.set(url, 'card');
+            pendingUrls.set(url, appearance);
           } else {
-            pendingCardUpgrades.add(url);
+            pendingUpgrades.set(url, appearance);
           }
         }
         return;
@@ -357,7 +370,7 @@ export function createSmartChipStore(
     invalidate: (url) => {
       if (url) {
         pendingUrls.delete(url);
-        pendingCardUpgrades.delete(url);
+        pendingUpgrades.delete(url);
         nextUrlToken += 1;
         urlTokens.set(url, nextUrlToken);
         detachUrlFromBatch(url);
@@ -377,7 +390,7 @@ export function createSmartChipStore(
     refresh: (url, appearance = 'card') => {
       if (!parseSmartChipUrl(url)) return;
       pendingUrls.delete(url);
-      pendingCardUpgrades.delete(url);
+      pendingUpgrades.delete(url);
       nextUrlToken += 1;
       urlTokens.set(url, nextUrlToken);
       detachUrlFromBatch(url);
@@ -411,8 +424,31 @@ export function createSmartChipStore(
   };
 }
 
+export type SmartChipActionOption = Readonly<{
+  action: SmartChipActionType;
+  disabledReason?: string;
+  label: string;
+  payload: Readonly<Record<string, string>>;
+}>;
+
+export type SmartChipActionContext = Readonly<{
+  provider: SmartChipProviderId;
+  resolution: SmartChipResolution;
+  url: string;
+}>;
+
 type SmartChipContextValue = Readonly<{
+  /** Write-back actions offered for a resolved chip. Never runs on its own. */
+  getAvailableActions?: (
+    ctx: SmartChipActionContext
+  ) => readonly SmartChipActionOption[];
   onConnectProvider?: (provider: SmartChipProviderId) => void;
+  /** Runs a guarded write-back the viewer explicitly clicked. */
+  onExecuteAction?: (
+    input: SmartChipActionInput
+  ) => Promise<SmartChipActionResult>;
+  /** Builds a summary on explicit request only, never on mount or hover. */
+  onRequestSummary?: (url: string) => Promise<SmartChipSummaryResult>;
   store: SmartChipStore;
 }>;
 
@@ -422,16 +458,27 @@ const SmartChipContext = React.createContext<SmartChipContextValue | null>(
 
 export function SmartChipProvider({
   children,
+  getAvailableActions,
   onConnectProvider,
+  onExecuteAction,
+  onRequestSummary,
   store,
-}: Readonly<{
-  children: React.ReactNode;
-  onConnectProvider?: (provider: SmartChipProviderId) => void;
-  store: SmartChipStore;
-}>) {
+}: Readonly<{ children: React.ReactNode }> & SmartChipContextValue) {
   const value = React.useMemo(
-    () => ({ onConnectProvider, store }),
-    [onConnectProvider, store]
+    () => ({
+      getAvailableActions,
+      onConnectProvider,
+      onExecuteAction,
+      onRequestSummary,
+      store,
+    }),
+    [
+      getAvailableActions,
+      onConnectProvider,
+      onExecuteAction,
+      onRequestSummary,
+      store,
+    ]
   );
 
   return (
@@ -466,7 +513,8 @@ function canMutateAt(editor: Editor, at: Path, root?: string): boolean {
 
 /**
  * Converts a plain `link` node at `at` (or the current caret) into a
- * `smartChip` when its destination is a supported GitHub, Linear, or HubSpot URL.
+ * `smartChip` when its destination is a supported GitHub, Linear, HubSpot, or
+ * Salesforce URL.
  */
 export function convertLinkToSmartChip(
   editor: Editor,
@@ -594,6 +642,40 @@ export function convertSmartChipToLink(
   return converted;
 }
 
+const PROVIDER_LABELS: Readonly<Record<SmartChipProviderId, string>> = {
+  github: 'GitHub',
+  hubspot: 'HubSpot',
+  linear: 'Linear',
+  salesforce: 'Salesforce',
+};
+
+const APPEARANCE_OPTIONS = [
+  { label: 'Pill', value: 'inline' },
+  { label: 'Card', value: 'card' },
+  { label: 'Embed', value: 'embed' },
+] as const;
+
+const FAILED_REQUEST = {
+  code: 'upstream_error',
+  retryable: true,
+  status: 'error',
+} as const;
+
+type SmartChipSummaryState =
+  | Readonly<{ status: 'loading' }>
+  | SmartChipSummaryResult;
+
+type SmartChipActionState =
+  | Readonly<{ status: 'pending' }>
+  | SmartChipActionResult;
+
+type SmartChipActionRun = Readonly<{
+  id: string;
+  label: string;
+  result: SmartChipActionState;
+  scope: string;
+}>;
+
 function renderProviderIcon(parsed: ParsedSmartChipUrl | null) {
   switch (parsed?.provider) {
     case 'github': {
@@ -611,6 +693,11 @@ function renderProviderIcon(parsed: ParsedSmartChipUrl | null) {
     case 'hubspot': {
       return (
         <UsersIcon className="size-3.5 shrink-0 text-orange-600 dark:text-orange-400" />
+      );
+    }
+    case 'salesforce': {
+      return (
+        <CloudIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
       );
     }
     default: {
@@ -685,6 +772,194 @@ function renderCiBadge(state: SmartChipCiState, label?: string) {
   }
 }
 
+/** Finds the content root that owns the chip rendered at `path`. */
+function findChipRoot(
+  editor: Editor,
+  path: Path,
+  element: unknown
+): string | undefined {
+  const holdsChip = (root: string) =>
+    createEditorView(editor, { root }).read.nodes.get(path)?.[0] === element;
+  const selectionRoot = SelectionApi.root(editor.read.selection());
+  if (selectionRoot && holdsChip(selectionRoot)) return selectionRoot;
+
+  return editor.read.roots().find((entry) => holdsChip(entry.root))?.root;
+}
+
+function SmartChipSummarySlot({
+  onRequest,
+  state,
+}: Readonly<{ onRequest: () => void; state?: SmartChipSummaryState }>) {
+  if (state?.status === 'ready') {
+    return (
+      <span
+        className="flex gap-1.5 rounded-md border border-violet-500/20 bg-violet-500/5 p-2 leading-relaxed text-foreground"
+        data-slot="smart-chip-summary"
+        data-state="ready"
+      >
+        <WandSparklesIcon className="mt-0.5 size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+        <span>{state.summary}</span>
+      </span>
+    );
+  }
+
+  const loading = state?.status === 'loading';
+
+  return (
+    <span
+      className="flex flex-wrap items-center gap-2"
+      data-slot="smart-chip-summary"
+      data-state={state?.status ?? 'idle'}
+    >
+      <Button
+        disabled={loading}
+        onClick={onRequest}
+        size="xs"
+        type="button"
+        variant="outline"
+      >
+        {loading ? (
+          <Loader2Icon className="mr-1 size-3 animate-spin" />
+        ) : (
+          <WandSparklesIcon className="mr-1 size-3" />
+        )}
+        AI summary
+      </Button>
+      {state?.status === 'unavailable' && (
+        <span className="text-muted-foreground">
+          No summary at your access level.
+        </span>
+      )}
+      {state?.status === 'unauthorized' && (
+        <span className="text-amber-700 dark:text-amber-300">
+          Connect {PROVIDER_LABELS[state.provider]} to summarize.
+        </span>
+      )}
+      {state?.status === 'error' && (
+        <span className="text-rose-700 dark:text-rose-300">
+          Summary failed ({state.code}).
+        </span>
+      )}
+    </span>
+  );
+}
+
+function renderActionFeedback({ label, result }: SmartChipActionRun) {
+  switch (result.status) {
+    case 'pending': {
+      return (
+        <span className="text-muted-foreground">
+          Checking access and record version...
+        </span>
+      );
+    }
+    case 'applied': {
+      return (
+        <span className="flex flex-wrap items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+          <CheckIcon className="size-3" />
+          {label} applied
+          {result.auditReceipt && (
+            <span
+              className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium"
+              data-slot="smart-chip-receipt"
+              title={result.auditReceipt}
+            >
+              <ShieldCheckIcon className="size-3" />
+              Verified
+              <span className="max-w-24 truncate font-mono">
+                {result.auditReceipt}
+              </span>
+            </span>
+          )}
+        </span>
+      );
+    }
+    case 'forbidden': {
+      return (
+        <span className="text-rose-700 dark:text-rose-300">
+          Your role cannot change this record.
+        </span>
+      );
+    }
+    case 'conflict': {
+      return (
+        <span className="text-amber-700 dark:text-amber-300">
+          The record changed upstream. Review the refreshed values and retry.
+        </span>
+      );
+    }
+    case 'unauthorized': {
+      return (
+        <span className="text-amber-700 dark:text-amber-300">
+          Connect {PROVIDER_LABELS[result.provider]} to write back.
+        </span>
+      );
+    }
+    default: {
+      return (
+        <span className="text-rose-700 dark:text-rose-300">
+          Write-back failed ({result.code}).
+        </span>
+      );
+    }
+  }
+}
+
+function SmartChipActionSlot({
+  actions,
+  onRun,
+  run,
+}: Readonly<{
+  actions: readonly SmartChipActionOption[];
+  onRun: (option: SmartChipActionOption) => void;
+  run?: SmartChipActionRun;
+}>) {
+  const pending = run?.result.status === 'pending';
+  const reasons = actions.flatMap((option) =>
+    option.disabledReason ? [option.disabledReason] : []
+  );
+
+  return (
+    <span className="flex flex-col gap-1.5">
+      {actions.length > 0 && (
+        <span className="flex flex-wrap gap-1.5">
+          {actions.map((option) => (
+            <Button
+              key={`${option.action}:${option.label}`}
+              data-slot="smart-chip-action"
+              disabled={pending || option.disabledReason !== undefined}
+              onClick={() => onRun(option)}
+              size="xs"
+              type="button"
+              variant="secondary"
+            >
+              {pending ? (
+                <Loader2Icon className="mr-1 size-3 animate-spin" />
+              ) : (
+                <PenLineIcon className="mr-1 size-3" />
+              )}
+              {option.label}
+            </Button>
+          ))}
+        </span>
+      )}
+      {reasons.map((reason) => (
+        <span key={reason} className="text-muted-foreground">
+          {reason}
+        </span>
+      ))}
+      {run && (
+        <span
+          data-slot="smart-chip-action-result"
+          data-state={run.result.status}
+        >
+          {renderActionFeedback(run)}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function SmartChipElement(
   props: EditorElementProps<typeof SmartChipPlugin>
 ) {
@@ -697,6 +972,10 @@ export function SmartChipElement(
   const mounted = useMounted();
   const context = React.useContext(SmartChipContext);
 
+  const appearance = isValidSmartChipAppearance(element.appearance)
+    ? element.appearance
+    : 'inline';
+  const fullAppearance = appearance === 'inline' ? 'card' : appearance;
   const parsed = parseSmartChipUrl(element.url);
   const fallbackLabel = parsed?.fallbackLabel ?? element.url;
   const href = getLinkHref(element.url, { allowedSchemes: ['https'] });
@@ -704,20 +983,39 @@ export function SmartChipElement(
   const hasUnderline = leaf.underline === true;
   const hasStrikethrough = leaf.strikethrough === true;
 
+  const subscribe = React.useCallback(
+    (listener: () => void) =>
+      context ? context.store.subscribe(element.url, listener) : () => {},
+    [context, element.url]
+  );
   const resolution = React.useSyncExternalStore(
-    React.useCallback(
-      (listener) =>
-        context ? context.store.subscribe(element.url, listener) : () => {},
-      [context, element.url]
-    ),
+    subscribe,
     () =>
       context ? context.store.getResolution(element.url) : IDLE_RESOLUTION,
     () => IDLE_RESOLUTION
   );
+  const viewerKey = React.useSyncExternalStore(
+    subscribe,
+    () => context?.store.getViewerKey() ?? '',
+    () => ''
+  );
 
   React.useEffect(() => {
-    context?.store.ensureResolved(element.url, 'inline');
-  }, [context, element.url, resolution.status]);
+    context?.store.ensureResolved(element.url, appearance);
+  }, [appearance, context, element.url, resolution.status]);
+
+  // Summaries and write-back feedback belong to one viewer and URL.
+  const scope = `${viewerKey}\n${element.url}`;
+  const [summary, setSummary] = React.useState<Readonly<{
+    id: string;
+    scope: string;
+    state: SmartChipSummaryState;
+  }> | null>(null);
+  const [actionRun, setActionRun] = React.useState<SmartChipActionRun | null>(
+    null
+  );
+  if (summary && summary.scope !== scope) setSummary(null);
+  if (actionRun && actionRun.scope !== scope) setActionRun(null);
 
   const [open, setOpen] = React.useState(false);
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
@@ -757,9 +1055,310 @@ export function SmartChipElement(
     }, HOVER_CLOSE_DELAY);
   };
 
+  const requestSummary = () => {
+    const onRequestSummary = context?.onRequestSummary;
+    if (!onRequestSummary) return;
+    const id = crypto.randomUUID();
+    const settle = (state: SmartChipSummaryState) =>
+      setSummary((prev) => (prev?.id === id ? { ...prev, state } : prev));
+    setSummary({ id, scope, state: { status: 'loading' } });
+    onRequestSummary(element.url).then(settle, () => settle(FAILED_REQUEST));
+  };
+
+  const actions =
+    resolution.status === 'resolved' &&
+    context?.getAvailableActions &&
+    context.onExecuteAction
+      ? context.getAvailableActions({
+          provider: resolution.provider,
+          resolution,
+          url: element.url,
+        })
+      : [];
+
+  const runAction = (option: SmartChipActionOption) => {
+    if (
+      !context?.onExecuteAction ||
+      resolution.status !== 'resolved' ||
+      option.disabledReason !== undefined
+    ) {
+      return;
+    }
+    const { onExecuteAction, store } = context;
+    const id = crypto.randomUUID();
+    const settle = (result: SmartChipActionState) =>
+      setActionRun((prev) => (prev?.id === id ? { ...prev, result } : prev));
+    setActionRun({
+      id,
+      label: option.label,
+      result: { status: 'pending' },
+      scope,
+    });
+    onExecuteAction({
+      action: option.action,
+      idempotencyKey: id,
+      ifMatch: resolution.etag ?? '*',
+      payload: option.payload,
+      url: element.url,
+    }).then(
+      (result) => {
+        settle(result);
+        if (result.status === 'applied' || result.status === 'conflict') {
+          store.refresh(element.url, fullAppearance);
+        }
+      },
+      () => settle(FAILED_REQUEST)
+    );
+  };
+
+  const switchAppearance = (next: SmartChipAppearance) => {
+    setOpen(false);
+    const root = findChipRoot(editor, path, element);
+    if (next === appearance || !canMutateAt(editor, path, root)) return;
+    (root ? createEditorView(editor, { root }) : editor).update((tx) => {
+      tx.plugin(BaseSmartChipPlugin).setAppearance(next, { at: path });
+    });
+  };
+
   const resolvedData =
     resolution.status === 'resolved' ? resolution.data : undefined;
   const primaryText = resolvedData?.title ?? fallbackLabel;
+  const fieldRows = resolvedData
+    ? [
+        ['Stage', resolvedData.stage],
+        ['Amount', resolvedData.amount],
+        ['Owner', resolvedData.owner],
+        ['Assignee', resolvedData.assignee?.name],
+        ['CI checks', resolvedData.ci?.label ?? resolvedData.ci?.state],
+        ['Priority', resolvedData.priority],
+        ['Updated', resolvedData.updatedAt],
+      ].filter((row): row is [string, string] => Boolean(row[1]))
+    : [];
+
+  const header = (
+    <span className="flex items-start justify-between gap-2">
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
+          {renderProviderIcon(parsed)}
+          <span className="truncate">{fallbackLabel}</span>
+        </span>
+        <span className="text-sm leading-snug font-semibold text-foreground">
+          {primaryText}
+        </span>
+      </span>
+      {resolvedData?.status ? (
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 font-semibold',
+            statusPillClasses(resolvedData.status.tone)
+          )}
+          data-slot="smart-chip-status"
+        >
+          {resolvedData.status.label}
+        </span>
+      ) : (
+        (resolution.status === 'idle' || resolution.status === 'loading') && (
+          <Loader2Icon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+        )
+      )}
+    </span>
+  );
+
+  const details = (
+    <>
+      {fieldRows.length > 0 && (
+        <span
+          className={cn(
+            'grid gap-x-3 gap-y-1.5 rounded-md bg-muted/40 p-2',
+            appearance === 'embed'
+              ? 'grid-cols-2 sm:grid-cols-4'
+              : 'grid-cols-2'
+          )}
+          data-slot="smart-chip-fields"
+        >
+          {fieldRows.map(([label, value]) => (
+            <span key={label} className="flex min-w-0 flex-col">
+              <span className="text-muted-foreground">{label}</span>
+              <span className="truncate font-medium text-foreground">
+                {value}
+              </span>
+            </span>
+          ))}
+        </span>
+      )}
+
+      {resolvedData?.labels && resolvedData.labels.length > 0 && (
+        <span className="flex flex-wrap gap-1" data-slot="smart-chip-labels">
+          {resolvedData.labels.map((tag) => (
+            <span
+              key={tag}
+              className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
+            >
+              {tag}
+            </span>
+          ))}
+        </span>
+      )}
+
+      {resolution.status === 'unauthorized' && (
+        <span className="flex flex-col items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-200">
+          <span>
+            Connect your {PROVIDER_LABELS[resolution.provider]} account to see
+            live fields for this link.
+          </span>
+          {context?.onConnectProvider && (
+            <Button
+              onClick={() => context.onConnectProvider?.(resolution.provider)}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              <LockIcon className="mr-1 size-3" />
+              Connect {PROVIDER_LABELS[resolution.provider]}
+            </Button>
+          )}
+        </span>
+      )}
+
+      {resolution.status === 'unavailable' && (
+        <span className="flex items-center gap-1.5 rounded-md bg-muted/50 p-2 text-muted-foreground">
+          <LockIcon className="size-3 shrink-0" />
+          Restricted for your access level.
+        </span>
+      )}
+
+      {resolution.status === 'error' && (
+        <span className="rounded-md bg-rose-500/10 p-2 text-rose-700 dark:text-rose-300">
+          Could not load live metadata ({resolution.code}).
+        </span>
+      )}
+
+      {context?.onRequestSummary &&
+        (resolution.status === 'resolved' ||
+          resolution.status === 'unavailable') && (
+          <SmartChipSummarySlot
+            onRequest={requestSummary}
+            state={summary?.state}
+          />
+        )}
+
+      {(actions.length > 0 || actionRun) && (
+        <SmartChipActionSlot
+          actions={actions}
+          onRun={runAction}
+          run={actionRun ?? undefined}
+        />
+      )}
+    </>
+  );
+
+  const footer = (
+    <span className="flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2">
+      <span className="flex items-center gap-1">
+        {href && (
+          <Button asChild size="xs" variant="ghost">
+            <a href={href} rel="noopener noreferrer" target="_blank">
+              <ExternalLinkIcon className="mr-1 size-3" />
+              Open
+            </a>
+          </Button>
+        )}
+        {context && (
+          <Button
+            onClick={() => context.store.refresh(element.url, fullAppearance)}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            <RefreshCwIcon className="mr-1 size-3" />
+            Refresh
+          </Button>
+        )}
+        {!readOnly && (
+          <Button
+            onClick={() => {
+              convertSmartChipToLink(
+                editor,
+                path,
+                findChipRoot(editor, path, element)
+              );
+              setOpen(false);
+            }}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            <UnlinkIcon className="mr-1 size-3" />
+            Plain link
+          </Button>
+        )}
+      </span>
+      {!readOnly && (
+        <span
+          aria-label="Chip appearance"
+          className="inline-flex rounded-md bg-muted p-0.5"
+          role="group"
+        >
+          {APPEARANCE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              aria-pressed={appearance === option.value}
+              className="rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+              data-slot="smart-chip-appearance"
+              onClick={() => switchAppearance(option.value)}
+              title={
+                option.value === 'inline'
+                  ? 'Switch to pill'
+                  : `Show as ${option.label.toLowerCase()}`
+              }
+              type="button"
+            >
+              {option.label}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+
+  const attributes = {
+    ...props.attributes,
+    contentEditable: false,
+    'data-editor-smart-chip-provider': parsed?.provider,
+    'data-editor-smart-chip-url': element.url,
+    'data-slot': 'smart-chip',
+  } as const;
+
+  if (appearance !== 'inline') {
+    return (
+      <EditorElement
+        {...props}
+        as="span"
+        attributes={{ ...attributes, draggable: !readOnly }}
+        className={cn(
+          'my-1 align-top select-none',
+          appearance === 'embed' ? 'flex w-full' : 'inline-flex max-w-full'
+        )}
+      >
+        <span
+          className={cn(
+            'flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3 text-xs text-card-foreground shadow-xs',
+            appearance === 'embed' ? 'w-full' : 'w-80 max-w-full',
+            selected && focused && 'ring-2 ring-ring'
+          )}
+          data-appearance={appearance}
+          data-slot="smart-chip-card"
+          data-state={resolution.status}
+        >
+          {mounted && IS_APPLE ? props.children : null}
+          {header}
+          {details}
+          {footer}
+          {mounted && IS_APPLE ? null : props.children}
+        </span>
+      </EditorElement>
+    );
+  }
 
   const chipBody = (
     <button
@@ -866,14 +1465,7 @@ export function SmartChipElement(
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-editor-smart-chip-provider': parsed?.provider,
-        'data-editor-smart-chip-url': element.url,
-        'data-slot': 'smart-chip',
-        draggable: !readOnly && !open,
-      }}
+      attributes={{ ...attributes, draggable: !readOnly && !open }}
       className="inline-block align-baseline select-none"
     >
       <FloatingPopover
@@ -885,199 +1477,16 @@ export function SmartChipElement(
 
         <FloatingPopoverContent
           align="start"
-          className="z-50 w-80 space-y-2.5 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md"
+          className="z-50 flex w-80 flex-col gap-2.5 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md"
           contentEditable={false}
           onPointerEnter={clearHoverTimer}
           onPointerLeave={handlePointerLeave}
           side="bottom"
           sideOffset={6}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                {renderProviderIcon(parsed)}
-                <span className="truncate">{fallbackLabel}</span>
-              </div>
-              <p className="text-sm leading-snug font-semibold text-foreground">
-                {resolvedData?.title ?? fallbackLabel}
-              </p>
-            </div>
-            {resolvedData?.status && (
-              <span
-                className={cn(
-                  'shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold',
-                  statusPillClasses(resolvedData.status.tone)
-                )}
-              >
-                {resolvedData.status.label}
-              </span>
-            )}
-          </div>
-
-          {resolution.status === 'resolved' && (
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-md bg-muted/40 p-2 text-xs">
-              {resolvedData?.assignee && (
-                <div>
-                  <dt className="text-muted-foreground">Assignee</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.assignee.name}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.owner && (
-                <div>
-                  <dt className="text-muted-foreground">Owner</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.owner}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.ci && (
-                <div>
-                  <dt className="text-muted-foreground">CI Checks</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.ci.label ?? resolvedData.ci.state}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.priority && (
-                <div>
-                  <dt className="text-muted-foreground">Priority</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.priority}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.stage && (
-                <div>
-                  <dt className="text-muted-foreground">Stage</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.stage}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.amount && (
-                <div>
-                  <dt className="text-muted-foreground">Amount</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.amount}
-                  </dd>
-                </div>
-              )}
-              {resolvedData?.updatedAt && (
-                <div>
-                  <dt className="text-muted-foreground">Updated</dt>
-                  <dd className="font-medium text-foreground">
-                    {resolvedData.updatedAt}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          )}
-
-          {resolvedData?.labels && resolvedData.labels.length > 0 && (
-            <div className="flex flex-wrap gap-1" data-slot="smart-chip-labels">
-              {resolvedData.labels.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {resolution.status === 'unauthorized' && (
-            <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-200">
-              <p>
-                Connect your {resolution.provider} account to inspect live
-                fields for this link.
-              </p>
-              {context?.onConnectProvider && (
-                <Button
-                  onClick={() =>
-                    context.onConnectProvider?.(resolution.provider)
-                  }
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                >
-                  Connect {resolution.provider}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {resolution.status === 'unavailable' && (
-            <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
-              This external resource is restricted or unavailable for the
-              current viewer.
-            </p>
-          )}
-
-          {resolution.status === 'error' && (
-            <p className="rounded-md bg-rose-500/10 p-2 text-xs text-rose-700 dark:text-rose-300">
-              Could not load live metadata ({resolution.code}).
-            </p>
-          )}
-
-          <div className="flex items-center justify-between gap-1 border-t border-border pt-2">
-            <div className="flex items-center gap-1">
-              {href && (
-                <Button asChild size="xs" variant="ghost">
-                  <a href={href} rel="noopener noreferrer" target="_blank">
-                    <ExternalLinkIcon className="mr-1 size-3" />
-                    Open
-                  </a>
-                </Button>
-              )}
-              {context && (
-                <Button
-                  onClick={() => context.store.refresh(element.url, 'card')}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <RefreshCwIcon className="mr-1 size-3" />
-                  Refresh
-                </Button>
-              )}
-            </div>
-            {!readOnly && (
-              <Button
-                onClick={() => {
-                  let resolvedRoot = SelectionApi.root(editor.read.selection());
-                  if (
-                    !resolvedRoot ||
-                    createEditorView(editor, {
-                      root: resolvedRoot,
-                    }).read.nodes.get(path)?.[0] !== element
-                  ) {
-                    resolvedRoot = undefined;
-                    for (const entry of editor.read.roots()) {
-                      if (
-                        createEditorView(editor, {
-                          root: entry.root,
-                        }).read.nodes.get(path)?.[0] === element
-                      ) {
-                        resolvedRoot = entry.root;
-                        break;
-                      }
-                    }
-                  }
-                  convertSmartChipToLink(editor, path, resolvedRoot);
-                  setOpen(false);
-                }}
-                size="xs"
-                type="button"
-                variant="ghost"
-              >
-                <UnlinkIcon className="mr-1 size-3" />
-                Plain link
-              </Button>
-            )}
-          </div>
+          {header}
+          {details}
+          {footer}
         </FloatingPopoverContent>
       </FloatingPopover>
     </EditorElement>
@@ -1154,6 +1563,7 @@ function SmartChipComboboxContent({
       ...item,
       keywords: [
         item.provider,
+        PROVIDER_LABELS[item.provider],
         item.url,
         ...(item.description ? [item.description] : []),
       ],

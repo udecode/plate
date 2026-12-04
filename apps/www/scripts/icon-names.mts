@@ -276,6 +276,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiClipboardLine',
     tabler: 'IconClipboardText',
   },
+  Cloud: {
+    hugeicons: 'CloudIcon',
+    lucide: 'CloudIcon',
+    phosphor: 'CloudIcon',
+    remixicon: 'RiCloudLine',
+    tabler: 'IconCloud',
+  },
   Code2: {
     hugeicons: 'SourceCodeIcon',
     lucide: 'Code2',

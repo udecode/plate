@@ -277,6 +277,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'section-tab-redaction': '章节与标签页在线脱敏',
   'signed-comparison-receipts': '签名对比回执',
   'smart-chips-oauth-isolation': '实时智能卡片 OAuth 隔离',
+  'smart-chips-writeback-acl-and-pinning':
+    '智能卡片写回 ACL、Salesforce 域名固定与 psc1. 审计回执',
   'synced-component-acl-and-quorum': '多根同步组件 ACL 与法定人数',
   'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
