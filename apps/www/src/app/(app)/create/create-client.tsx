@@ -178,14 +178,14 @@ export function CreateClient({
             <div className="absolute inset-0 bg-muted dark:bg-muted/30" />
             <iframe
               ref={frameRef}
-              className="z-10 size-full flex-1"
+              className="z-10 size-full flex-1 [body:has([data-slot=dropdown-menu-content])_&]:pointer-events-none"
               src={previewUrl}
               title="Plate create preview"
             />
           </div>
           <div
             aria-label="Preview view"
-            className="dark absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-xl bg-card/90 p-1 shadow-xl ring-1 ring-foreground/10 backdrop-blur-xl"
+            className="dark absolute right-2.5 bottom-2.5 z-20 flex items-center gap-0.5 rounded-xl bg-card/90 p-1 text-foreground shadow-xl ring-1 ring-foreground/10 backdrop-blur-xl md:right-3 md:bottom-3"
             data-slot="preview-switcher"
             role="group"
           >
@@ -197,7 +197,7 @@ export function CreateClient({
                   key={item.value}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 min-w-8 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors',
+                    'h-7 min-w-8 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-foreground/50 focus-visible:outline-none',
                     active
                       ? 'bg-accent text-accent-foreground'
                       : 'text-muted-foreground hover:text-foreground'

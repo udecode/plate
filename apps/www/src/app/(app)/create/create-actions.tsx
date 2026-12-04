@@ -45,7 +45,7 @@ import {
 } from './picker';
 
 export const button =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-foreground/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 export const outlineButton = cn(
   button,
@@ -218,7 +218,7 @@ export function CreateMenu({
 
   return (
     <Picker>
-      <PickerTrigger className="flex items-center justify-between gap-2 rounded-lg px-1.75 ring-1 ring-foreground/10 focus-visible:ring-1">
+      <PickerTrigger className="flex items-center justify-between gap-2 rounded-lg px-1.75">
         <span className="font-medium">Menu</span>
         <svg
           aria-hidden="true"
@@ -233,29 +233,29 @@ export function CreateMenu({
           <path d="M4 8.5H20M4 15.5H20" />
         </svg>
       </PickerTrigger>
-      <PickerContent align="start" alignOffset={-8} side="right">
+      <PickerContent align="start" side="right">
         <PickerGroup>
-          <PickerItem onClick={onOpenPreset}>
+          <PickerItem onSelect={onOpenPreset}>
             Open Preset... <PickerShortcut>O</PickerShortcut>
           </PickerItem>
-          <PickerItem onClick={onRandomize}>
+          <PickerItem onSelect={onRandomize}>
             Shuffle <PickerShortcut>R</PickerShortcut>
           </PickerItem>
-          <PickerItem onClick={onToggleTheme}>
+          <PickerItem onSelect={onToggleTheme}>
             Light/Dark <PickerShortcut>D</PickerShortcut>
           </PickerItem>
         </PickerGroup>
         <PickerSeparator />
         <PickerGroup>
-          <PickerItem disabled={!canUndo} onClick={onUndo}>
+          <PickerItem disabled={!canUndo} onSelect={onUndo}>
             Undo <PickerShortcut>{isMac ? '⌘Z' : 'Ctrl+Z'}</PickerShortcut>
           </PickerItem>
-          <PickerItem disabled={!canRedo} onClick={onRedo}>
+          <PickerItem disabled={!canRedo} onSelect={onRedo}>
             Redo{' '}
             <PickerShortcut>{isMac ? '⇧⌘Z' : 'Ctrl+Shift+Z'}</PickerShortcut>
           </PickerItem>
           <PickerSeparator />
-          <PickerItem onClick={onReset}>
+          <PickerItem onSelect={onReset}>
             Reset <PickerShortcut>⇧R</PickerShortcut>
           </PickerItem>
         </PickerGroup>
@@ -292,7 +292,7 @@ export function OpenPreset({
           {label}
         </button>
       </DialogTrigger>
-      <DialogContent className="dark text-foreground">
+      <DialogContent>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -312,16 +312,25 @@ export function OpenPreset({
               Preset code
             </label>
             <Input
+              aria-describedby={invalid ? 'preset-code-error' : undefined}
               aria-invalid={invalid}
               autoCapitalize="none"
               autoCorrect="off"
-              className="h-10 md:h-8"
+              className="h-10 font-mono md:h-8"
               id="preset-code"
               onChange={(event) => setInput(event.target.value)}
               placeholder={`${PRESET_EXAMPLE} or --preset ${PRESET_EXAMPLE}`}
               spellCheck={false}
               value={input}
             />
+            {invalid && (
+              <p
+                className="mt-2 text-xs text-destructive"
+                id="preset-code-error"
+              >
+                Not a valid preset code.
+              </p>
+            )}
           </div>
           <DialogFooter>
             <DialogClose asChild>

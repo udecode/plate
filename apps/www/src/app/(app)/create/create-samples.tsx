@@ -69,10 +69,45 @@ export const baseSamples: Record<PlateRegistryBase, React.ReactNode> = {
   ),
   'ui-sdk': (
     <svg fill="currentColor" viewBox="0 0 24 24">
-      <path d="M4 5h4v9a4 4 0 0 0 8 0V5h4v9a8 8 0 0 1-16 0V5Z" />
+      <path d="M3 1.5h5.5v11a3.5 3.5 0 0 0 7 0v-11H21v11a9 9 0 0 1-18 0v-11Z" />
     </svg>
   ),
 };
+
+const swatch = (color: string) => (
+  <span
+    className="size-3 rounded-full ring-1 ring-white/15"
+    style={{ backgroundColor: color }}
+  />
+);
+
+export const colorSamples = {
+  amber: swatch('oklch(76.9% 0.188 70.08)'),
+  blue: swatch('oklch(62.3% 0.214 259.815)'),
+  cyan: swatch('oklch(71.5% 0.143 215.221)'),
+  emerald: swatch('oklch(69.6% 0.17 162.48)'),
+  fuchsia: swatch('oklch(66.7% 0.295 322.15)'),
+  gray: swatch('oklch(55.1% 0.027 264.364)'),
+  green: swatch('oklch(72.3% 0.219 149.579)'),
+  indigo: swatch('oklch(58.5% 0.233 277.117)'),
+  lime: swatch('oklch(76.8% 0.233 130.85)'),
+  mauve: swatch('oklch(54.2% 0.034 322.5)'),
+  mist: swatch('oklch(56% 0.021 213.5)'),
+  neutral: swatch('oklch(55.6% 0 0)'),
+  olive: swatch('oklch(58% 0.031 107.3)'),
+  orange: swatch('oklch(70.5% 0.213 47.604)'),
+  pink: swatch('oklch(65.6% 0.241 354.308)'),
+  purple: swatch('oklch(62.7% 0.265 303.9)'),
+  red: swatch('oklch(63.7% 0.237 25.331)'),
+  rose: swatch('oklch(64.5% 0.246 16.439)'),
+  sky: swatch('oklch(68.5% 0.169 237.323)'),
+  stone: swatch('oklch(55.3% 0.013 58.071)'),
+  taupe: swatch('oklch(54.7% 0.021 43.1)'),
+  teal: swatch('oklch(70.4% 0.14 182.503)'),
+  violet: swatch('oklch(60.6% 0.25 292.717)'),
+  yellow: swatch('oklch(79.5% 0.184 86.047)'),
+  zinc: swatch('oklch(55.2% 0.016 285.938)'),
+} satisfies Record<PlateCreateConfig['theme'], React.ReactNode>;
 
 export const iconLibrarySamples: Record<
   PlateCreateConfig['iconLibrary'],
