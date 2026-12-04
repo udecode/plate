@@ -59,8 +59,8 @@ export function RecoveryKitSheetStatic({
           To restore with no server, save the words to a file and run:
         </p>
         <code className="block overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-nowrap">
-          npx tsx e2ee-vault-cli.ts decrypt {file} --phrase-file
-          recovery-kit.txt
+          npx tsx e2ee-vault-cli.ts decrypt {file} --out ./recovered
+          --phrase-file recovery-kit.txt
         </code>
       </section>
     </article>

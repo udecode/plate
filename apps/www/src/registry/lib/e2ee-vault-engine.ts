@@ -261,12 +261,24 @@ function bytesToBase64Url(bytes: Uint8Array): string {
     .replace(/=+$/g, '');
 }
 
+const BASE64URL_CHARS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
 function base64UrlToBytes(input: string): Uint8Array | null {
   if (typeof input !== 'string' || !/^[A-Za-z0-9_-]*$/.test(input)) {
     return null;
   }
-  if (input.length % 4 === 1) return null;
-  const padded = input + '='.repeat((4 - (input.length % 4)) % 4);
+  const rem = input.length % 4;
+  if (rem === 1) return null;
+  // Reject non-canonical trailing bits in O(1) without re-encoding the full buffer
+  if (rem === 2) {
+    const lastVal = BASE64URL_CHARS.indexOf(input.at(-1) ?? '');
+    if (lastVal === -1 || (lastVal & 0x0f) !== 0) return null;
+  } else if (rem === 3) {
+    const lastVal = BASE64URL_CHARS.indexOf(input.at(-1) ?? '');
+    if (lastVal === -1 || (lastVal & 0x03) !== 0) return null;
+  }
+  const padded = input + '='.repeat((4 - rem) % 4);
   const b64 = padded.replace(/-/g, '+').replace(/_/g, '/');
   try {
     const binary = atob(b64);
@@ -274,12 +286,51 @@ function base64UrlToBytes(input: string): Uint8Array | null {
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    // Reject non-canonical trailing bits
-    if (bytesToBase64Url(bytes) !== input) return null;
     return bytes;
   } catch {
     return null;
   }
+}
+
+function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
+  const nLen = needle.byteLength;
+  if (nLen === 0 || nLen > haystack.byteLength) return false;
+  const first = needle[0];
+  const limit = haystack.byteLength - nLen;
+  for (let i = 0; i <= limit; i++) {
+    if (haystack[i] !== first) continue;
+    let match = true;
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+function containsBytesAsciiCaseInsensitive(
+  haystack: Uint8Array,
+  lowerNeedle: Uint8Array
+): boolean {
+  const nLen = lowerNeedle.byteLength;
+  if (nLen === 0 || nLen > haystack.byteLength) return false;
+  const limit = haystack.byteLength - nLen;
+  for (let i = 0; i <= limit; i++) {
+    let match = true;
+    for (let j = 0; j < nLen; j++) {
+      const b = haystack[i + j];
+      const lowerB = b >= 0x41 && b <= 0x5a ? b + 32 : b;
+      if (lowerB !== lowerNeedle[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
 }
 
 function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -1019,6 +1070,8 @@ export async function parseAndVerifyPairingOffer(
     if (
       rec.version !== 1 ||
       typeof rec.spaceId !== 'string' ||
+      rec.spaceId.length === 0 ||
+      rec.spaceId.includes('|') ||
       typeof rec.docManifestHash !== 'string' ||
       typeof rec.mailboxId !== 'string' ||
       typeof rec.nonce !== 'string' ||
@@ -1788,19 +1841,20 @@ export function encodeQrMatrix(
     }
   }
 
+  // ISO/IEC 18004 Fig. 25 format placement in grid[row][col] (MSB = bit 14, LSB = bit 0)
   const writeFormat = (grid: boolean[][], fmt: number) => {
-    for (let i = 0; i <= 5; i++) grid[8][i] = ((fmt >>> i) & 1) !== 0;
-    grid[8][7] = ((fmt >>> 6) & 1) !== 0;
+    for (let i = 0; i <= 5; i++) grid[8][i] = ((fmt >>> (14 - i)) & 1) !== 0;
+    grid[8][7] = ((fmt >>> 8) & 1) !== 0;
     grid[8][8] = ((fmt >>> 7) & 1) !== 0;
-    grid[7][8] = ((fmt >>> 8) & 1) !== 0;
-    for (let i = 9; i < 15; i++) grid[14 - i][8] = ((fmt >>> i) & 1) !== 0;
-    for (let i = 0; i < 8; i++) {
-      grid[size - 1 - i][8] = ((fmt >>> i) & 1) !== 0;
-    }
-    for (let i = 8; i < 15; i++) {
-      grid[8][size - 15 + i] = ((fmt >>> i) & 1) !== 0;
+    grid[7][8] = ((fmt >>> 6) & 1) !== 0;
+    for (let i = 0; i <= 5; i++) grid[i][8] = ((fmt >>> i) & 1) !== 0;
+    for (let i = 0; i < 7; i++) {
+      grid[size - 1 - i][8] = ((fmt >>> (14 - i)) & 1) !== 0;
     }
     grid[size - 8][8] = true;
+    for (let i = 0; i < 8; i++) {
+      grid[8][size - 8 + i] = ((fmt >>> (7 - i)) & 1) !== 0;
+    }
   };
 
   // Pick lowest-penalty mask
@@ -3529,30 +3583,31 @@ export async function inspectVaultArchiveOpacity(
     }
   }
 
-  // Deep forbidden-token scan (only tokens >= 8 bytes to prevent false positives in random ciphertext)
+  // Deep forbidden-token scan (only tokens >= 8 bytes to prevent false positives in random ciphertext).
+  // Scans decoded ciphertext in-place as raw bytes (zero large string allocations for 16 MiB archives).
   if (options?.forbiddenSubstrings && options.forbiddenSubstrings.length > 0) {
-    const lowerSerialized = serialized.toLowerCase();
-    const ctHex = ctBytes ? bytesToHex(ctBytes) : '';
-    const ctLatin1 = ctBytes
-      ? Array.from(ctBytes, (b) => String.fromCharCode(b)).join('')
-      : '';
+    const headerOnly = JSON.stringify({ ...rec, ciphertext: '' }).toLowerCase();
     for (const token of options.forbiddenSubstrings) {
       const tokenBytes = TEXT_ENCODER.encode(token);
       if (tokenBytes.byteLength < MIN_FORBIDDEN_TOKEN_BYTES) continue;
       const lower = token.toLowerCase();
+      const lowerBytes = TEXT_ENCODER.encode(lower);
       const b64u = bytesToBase64Url(tokenBytes);
       const b64 = btoa(
         Array.from(tokenBytes, (b) => String.fromCharCode(b)).join('')
       ).replace(/=+$/g, '');
       const hex = bytesToHex(tokenBytes);
+      const hexBytes = TEXT_ENCODER.encode(hex);
       if (
         serialized.includes(token) ||
-        lowerSerialized.includes(lower) ||
+        headerOnly.includes(lower) ||
         serialized.includes(b64u) ||
         serialized.includes(b64) ||
-        lowerSerialized.includes(hex) ||
-        ctHex.includes(hex) ||
-        ctLatin1.includes(token)
+        headerOnly.includes(hex) ||
+        (ctBytes !== null &&
+          (containsBytes(ctBytes, tokenBytes) ||
+            containsBytesAsciiCaseInsensitive(ctBytes, lowerBytes) ||
+            containsBytesAsciiCaseInsensitive(ctBytes, hexBytes)))
       ) {
         reasons.push(`forbidden plaintext token detected in archive`);
         break;

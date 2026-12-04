@@ -215,6 +215,56 @@ export function createRoomRotationJournal({
       head.prevEpochId === entry.fromEpochId &&
       applied(head)
     ) {
+      if (!target.localSync) {
+        let hasSnap = false;
+        let cursor: string | undefined;
+
+        do {
+          const page = await relay.listEnvelopes(spaceId, target.docId, {
+            cursor,
+          });
+
+          if (
+            page.envelopes.some(
+              ({ envelope }) =>
+                envelope.epochId === head.epochId && envelope.kind === 'snap'
+            )
+          ) {
+            hasSnap = true;
+            break;
+          }
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+
+        if (!hasSnap) {
+          const headless = await rebuildHeadless(target, chain);
+
+          try {
+            const unwrapped = await unwrapEpochKey(head, adminIdentity);
+
+            if (!unwrapped.ok) {
+              throw new Error(
+                `Could not unwrap epoch key for ${target.docId}: ${unwrapped.reason}.`
+              );
+            }
+            const sent = await relay.publishEnvelope(
+              await encryptEnvelope({
+                docId: target.docId,
+                epochKey: unwrapped.epochKey,
+                epochRecord: head,
+                identity: adminIdentity,
+                kind: 'snap',
+                plaintext: await headless.export({ mode: 'snapshot' }),
+                spaceId,
+              })
+            );
+
+            if (!sent.ok) throw new Error(sent.message);
+          } finally {
+            headless.destroy();
+          }
+        }
+      }
       set(target.docId, { epoch: head, status: 'rotated' });
 
       return;
