@@ -163,6 +163,7 @@ import {
   type NormalizedNodeMatchOptions,
   peekOwnerStore,
   type ResolvedNodeTargetOptions,
+  type TransactionSnapshot,
   type TransactionToken,
 } from './owner-store';
 import { isPluginCompartment } from './plugin-compartment';
@@ -470,7 +471,13 @@ export const createEditorViewTransactionState = <T extends object>(
     );
   }
   state.plugin = createTransactionPluginSelector(registry, state, state.plugin);
-  return Object.freeze(state) as T;
+  const frozen = Object.freeze(state) as T;
+  UPDATE_VIEW_BINDINGS.set(frozen, {
+    editor,
+    snapshot: scope.snapshot,
+    token: scope.snapshot.token,
+  });
+  return frozen;
 };
 
 export const getUpdateContext = <
@@ -3360,9 +3367,27 @@ export const getUpdateView = <
   if (!specContext) {
     throw new Error('Missing editor transaction draft.');
   }
+  UPDATE_VIEW_BINDINGS.set(view, {
+    editor: editor as Editor,
+    snapshot: specContext.snapshot,
+    token,
+  });
   specContext.updateView = { token, view };
   return view;
 };
+
+export type UpdateViewBinding = Readonly<{
+  editor: Editor;
+  snapshot: TransactionSnapshot;
+  token: TransactionToken;
+}>;
+
+const UPDATE_VIEW_BINDINGS = new WeakMap<object, UpdateViewBinding>();
+
+/** @internal */
+export const getUpdateViewBinding = (
+  tx: object
+): UpdateViewBinding | undefined => UPDATE_VIEW_BINDINGS.get(tx);
 
 export const getActiveUpdateView = <
   V extends Value,

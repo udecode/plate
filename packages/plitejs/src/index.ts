@@ -404,7 +404,16 @@ export type {
 } from './core/editor-runtime';
 export { getPublicEditorRuntimeOwner as getEditorRuntimeOwner } from './editor-runtime-view';
 
+export {
+  createSpeculativeDecorationSource,
+  getSpeculativeLane,
+  getSpeculativeLanes,
+  openSpeculativeLane,
+  speculativePromotion,
+  subscribeSpeculativeLanes,
+} from './core/speculative';
 export type * from './interfaces/decoration';
+export type * from './interfaces/speculative';
 export * from './interfaces/element';
 export type * from './interfaces/json';
 export * from './interfaces/location';

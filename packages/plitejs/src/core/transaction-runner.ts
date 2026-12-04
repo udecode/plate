@@ -5881,6 +5881,17 @@ const runEditorTransactionBody = <R>(
             );
           }
           publishTypedMarks(editor, draftContext);
+          if (
+            !options.speculative &&
+            store.dryRunDepth === 0 &&
+            store.speculativeRuntime &&
+            snapshot.stagedSpeculativeActions &&
+            snapshot.stagedSpeculativeActions.length > 0
+          ) {
+            withoutUpdateTagContext(editor, () => {
+              store.speculativeRuntime?.onUnchanged(snapshot);
+            });
+          }
           let noCommitAdmissionError: Readonly<{ value: unknown }> | null =
             null;
 
@@ -6366,10 +6377,33 @@ const runEditorTransactionBody = <R>(
                 });
               });
             }
+            let flushSpeculativeCommitNotifications: (() => void) | undefined;
+            if (store.speculativeRuntime) {
+              recordSynchronousStep(() => {
+                withoutUpdateTagContext(editor, () => {
+                  flushSpeculativeCommitNotifications =
+                    store.speculativeRuntime?.onCommit(
+                      change,
+                      snapshot,
+                      beforeValue,
+                      afterValue
+                    );
+                });
+              });
+            }
             if (store.indexRuntime) {
               recordSynchronousStep(() => {
                 withoutUpdateTagContext(editor, () => {
                   store.indexRuntime?.onCommit(change);
+                });
+              });
+            }
+            if (flushSpeculativeCommitNotifications) {
+              const runSpeculativeNotifications =
+                flushSpeculativeCommitNotifications;
+              recordSynchronousStep(() => {
+                withoutUpdateTagContext(editor, () => {
+                  runSpeculativeNotifications();
                 });
               });
             }

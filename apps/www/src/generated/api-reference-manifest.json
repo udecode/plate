@@ -1196,6 +1196,21 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:createSpeculativeDecorationSource": {
+          "aliases": [],
+          "documentation": "Create a headless-safe `#5` `DecorationSource` painting active speculative\nlanes on their single deterministic owner `NodeKey`, with `value` memoization,\nrAF-coalesced paint snapshots, IME deferral, and zero-flicker promotion settlement.",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "createSpeculativeDecorationSource",
+          "runtime": true,
+          "signature": "declare function createSpeculativeDecorationSource<TWidget = never, TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown>(options: SpeculativeDecorationSourceOptions<TWidget, TValue, TMeta>): DecorationSource<EditorRuntimeCarrier, TWidget>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never",
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
         "platejs:createTextSubstitutionInputRule": {
           "aliases": [],
           "documentation": "Create an insertText input rule that applies literal or paired text substitutions.",
@@ -4960,6 +4975,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:getSpeculativeLane": {
+          "aliases": [],
+          "documentation": "Read one speculative lane projected for `editor` (returns `null` if absent, hidden, or frozen view).",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "getSpeculativeLane",
+          "runtime": true,
+          "signature": "declare function getSpeculativeLane(editor: EditorRuntimeCarrier, id: string): SpeculativeLaneSnapshot | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:getSpeculativeLanes": {
+          "aliases": [],
+          "documentation": "Read all visible speculative lanes projected for `editor`.\nReturns a referentially stable frozen array suitable for `useSyncExternalStore`.",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "getSpeculativeLanes",
+          "runtime": true,
+          "signature": "declare function getSpeculativeLanes(editor: EditorRuntimeCarrier): readonly SpeculativeLaneSnapshot[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:HandlerReturnType": {
           "aliases": [],
           "documentation": "If true, the next handlers will be skipped.",
@@ -7263,6 +7300,34 @@
             "T"
           ]
         },
+        "platejs:openSpeculativeLane": {
+          "aliases": [],
+          "documentation": "Open an anchored ephemeral speculative streaming lane on an editor or view.\n\nRevisions never emit `DocumentChange`, never pollute undo history or CRDT\noplogs, coalesce paint via the configured scheduler (default `'raf'`), defer\npaint during IME composition, and promote atomically via `lane.promote()`.",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "openSpeculativeLane",
+          "runtime": true,
+          "signature": "declare function openSpeculativeLane<TValue extends SpeculativeValue = string, TMeta = undefined>(editor: EditorRuntimeCarrier, options: OpenSpeculativeLaneOptions<TValue, TMeta>): SpeculativeLane<WidenSpeculativeValue<TValue>, TMeta>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
+        "platejs:OpenSpeculativeLaneOptions": {
+          "aliases": [],
+          "documentation": "Options for opening a speculative streaming lane.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "OpenSpeculativeLaneOptions",
+          "runtime": false,
+          "signature": "type OpenSpeculativeLaneOptions<TValue extends SpeculativeValue = string, TMeta = undefined> = Readonly<{\n  anchor: SpeculativeAnchorInput;\n  /** Defer paint/decoration flushes while IME composition is active. Default `true`. */\n  deferDuringComposition?: boolean;\n  hypothesisTail?: TValue;\n  id?: string;\n  /**\n   * Policy when a concurrent edit mutates inside the lane's target span.\n   * Defaults to `'remap'` for `point`/`block` and `'stale'` for `range`/`blocks`.\n   */\n  onConflict?: SpeculativeConflictPolicy;\n  /** Coalescing scheduler for paint/decoration refreshes. Defaults to `'raf'`. */\n  scheduler?: SpeculativeScheduler;\n  stablePrefix?: TValue;\n  /** Optional inactivity timeout in positive ms; auto-aborts the lane if no revision arrives before expiry. */\n  ttlMs?: number;\n  /** Stage opening this lane on an active transaction (dry-run and refusal safe). */\n  tx?: SpeculativeTransaction;\n} & ([undefined] extends [TMeta] ? {\n  meta?: TMeta;\n} : {\n  meta: TMeta;\n})>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
         "platejs:OrderedListRules": {
           "aliases": [],
           "documentation": "",
@@ -8764,6 +8829,17 @@
             "TWidget = never"
           ]
         },
+        "platejs:ResolvedSpeculativeAnchor": {
+          "aliases": [],
+          "documentation": "View-projected resolved anchor of a speculative lane.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ResolvedSpeculativeAnchor",
+          "runtime": false,
+          "signature": "type ResolvedSpeculativeAnchor = Readonly<{\n  at: Point;\n  kind: 'point';\n  nodeKey: NodeKey | null;\n  root: NamedRootKey | undefined;\n  side: number;\n}> | Readonly<{\n  at: Range;\n  kind: 'range';\n  nodeKeys: readonly NodeKey[];\n  root: NamedRootKey | undefined;\n}> | Readonly<{\n  at: Path;\n  kind: 'block';\n  nodeKey: NodeKey | null;\n  root: NamedRootKey | undefined;\n  side: number;\n}> | Readonly<{\n  from: Path;\n  kind: 'blocks';\n  nodeKeys: readonly NodeKey[];\n  root: NamedRootKey | undefined;\n  to: Path;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:RootKey": {
           "aliases": [],
           "documentation": "",
@@ -9994,6 +10070,286 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:SpeculativeAnchorInput": {
+          "aliases": [],
+          "documentation": "Anchor target where a speculative lane attaches. Defaults `deletion` to `'drop'`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeAnchorInput",
+          "runtime": false,
+          "signature": "type SpeculativeAnchorInput = Readonly<{\n  association?: AnchorAssociation;\n  at: Point;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'point';\n  root?: NamedRootKey;\n  side?: number;\n}> | Readonly<{\n  association?: RangeAnchorAssociation;\n  at: Range;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'range';\n  root?: NamedRootKey;\n}> | Readonly<{\n  at: Path;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'block';\n  root?: NamedRootKey;\n  side?: number;\n}> | Readonly<{\n  deletion?: AnchorDeletionPolicy;\n  from: Path;\n  kind: 'blocks';\n  root?: NamedRootKey;\n  to?: Path;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeConflictPolicy": {
+          "aliases": [],
+          "documentation": "How a speculative lane responds when a concurrent edit conflicts with its target span.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeConflictPolicy",
+          "runtime": false,
+          "signature": "type SpeculativeConflictPolicy = 'abort' | 'remap' | 'stale';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeDecorationPresentation": {
+          "aliases": [],
+          "documentation": "Presentation mode for `range` and `blocks` lanes in `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeDecorationPresentation",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationPresentation = 'replace' | 'widget';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeDecorationSource": {
+          "aliases": [],
+          "documentation": "Decoration source returned by `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeDecorationSource",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationSource<TWidget = never> = DecorationSource<EditorRuntimeCarrier, TWidget>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never"
+          ]
+        },
+        "platejs:SpeculativeDecorationSourceOptions": {
+          "aliases": [],
+          "documentation": "Options for `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeDecorationSourceOptions",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationSourceOptions<TWidget = never, TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown> = Readonly<{\n  /** HTML host tag for block decorations (`'div' | 'li' | 'span' | 'tr'`). */\n  as?: DecorationBlockTag | ((lane: SpeculativeLaneSnapshot<TValue, TMeta>) => DecorationBlockTag | undefined);\n  attributes?: (lane: SpeculativeLaneSnapshot<TValue, TMeta>) => DecorationAttributes | undefined;\n  filter?: (lane: SpeculativeLaneSnapshot) => lane is SpeculativeLaneSnapshot<TValue, TMeta>;\n  id: string;\n  /**\n   * Presentation for `range` and `blocks` lanes. Defaults to `'widget'` so live\n   * editing semantics remain untouched; `'replace'` uses `#5` inline/block replace\n   * when structurally eligible and falls back to `'widget'` otherwise.\n   */\n  presentation?: SpeculativeDecorationPresentation;\n  render: (lane: SpeculativeLaneSnapshot<TValue, TMeta>) => TWidget;\n  /** Render lanes even when both `stablePrefix` and `hypothesisTail` are empty. Default `false`. */\n  renderEmpty?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never",
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs:SpeculativeLane": {
+          "aliases": [],
+          "documentation": "Live handle for one anchored ephemeral speculative streaming lane.",
+          "entrypoint": "platejs",
+          "kind": "interface",
+          "name": "SpeculativeLane",
+          "runtime": false,
+          "signature": "interface SpeculativeLane<TValue extends SpeculativeValue = string, TMeta = undefined> {\n  readonly id: string;\n  abort: (options?: SpeculativeTransactionOption) => boolean;\n  flush: () => void;\n  promote: {\n    <TResult>(options: SpeculativePromoteApplyOptions<TValue, TMeta, TResult>): SpeculativePromoteResult<TResult>;\n    (options?: Omit<SpeculativePromoteBaseOptions<TValue, TMeta>, '__brand'>): SpeculativePromoteResult;\n  };\n  revise: (input: SpeculativeReviseInput<TValue, TMeta>, options?: SpeculativeTransactionOption) => SpeculativeLaneSnapshot<TValue, TMeta>;\n  snapshot: (view?: EditorRuntimeCarrier) => SpeculativeLaneSnapshot<TValue, TMeta>;\n  subscribe: (listener: (snapshot: SpeculativeLaneSnapshot<TValue, TMeta>) => void) => () => void;\n}",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
+        "platejs:SpeculativeLaneSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot of a speculative lane projected for a reader view.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeLaneSnapshot",
+          "runtime": false,
+          "signature": "type SpeculativeLaneSnapshot<TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown> = Readonly<{\n  anchor: ResolvedSpeculativeAnchor | null;\n  createdAt: number;\n  hypothesisTail: TValue;\n  id: string;\n  meta: TMeta;\n  revision: number;\n  root: NamedRootKey | undefined;\n  stablePrefix: TValue;\n  staleReason: SpeculativeStaleReason | null;\n  status: SpeculativeLaneStatus;\n  unflushedCount: number;\n  updatedAt: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs:SpeculativeLaneStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle state of a speculative lane. `'aborted'`, `'promoted'`, and `'stale'` are terminal.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeLaneStatus",
+          "runtime": false,
+          "signature": "type SpeculativeLaneStatus = 'aborted' | 'active' | 'promoted' | 'stale';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativePromoteApplyOptions": {
+          "aliases": [],
+          "documentation": "Options for promoting a speculative lane with a custom `apply` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteApplyOptions",
+          "runtime": false,
+          "signature": "type SpeculativePromoteApplyOptions<TValue extends SpeculativeValue = string, TMeta = unknown, TResult = void> = Omit<SpeculativePromoteBaseOptions<TValue, TMeta>, '__brand'> & Readonly<{\n  apply: (tx: SpeculativeTransaction, context: SpeculativePromoteContext<TValue, TMeta>) => TResult;\n  /** Optional continuation anchor when `scope: 'stable'` uses a custom `apply`. */\n  nextAnchor?: (tx: SpeculativeTransaction, context: SpeculativePromoteContext<TValue, TMeta>, result: TResult) => SpeculativeAnchorInput | null | undefined;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown",
+            "TResult = void"
+          ]
+        },
+        "platejs:SpeculativePromoteBaseOptions": {
+          "aliases": [],
+          "documentation": "Base options for promoting a speculative lane without a custom `apply` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteBaseOptions",
+          "runtime": false,
+          "signature": "type SpeculativePromoteBaseOptions<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  /** History policy tag for the promotion commit (ignored on propose-only views). Default `'isolate'`. */\n  history?: EditorUpdatePolicy['history'];\n  /** `'all'` promotes `stablePrefix + hypothesisTail` and closes the lane; `'stable'` promotes `stablePrefix` only. */\n  scope?: SpeculativePromoteScope;\n  /** Selection behavior after promotion. Default `'preserve'`. */\n  selection?: 'after' | 'preserve' | 'unchanged';\n  /** Target editor or confined view (must share owner and satisfy origin confinement). */\n  target?: EditorRuntimeCarrier;\n  /** Stage promotion directly onto an active transaction instead of starting a new `update`. */\n  tx?: SpeculativeTransaction;\n}> & {\n  readonly __brand?: [TValue, TMeta];\n};",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs:SpeculativePromoteBlockedReason": {
+          "aliases": [],
+          "documentation": "Reason a promotion was blocked before mutating the document.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteBlockedReason",
+          "runtime": false,
+          "signature": "type SpeculativePromoteBlockedReason = 'active-update' | 'anchor-deleted' | 'anchor-hidden' | 'editor-destroyed' | 'invalid-target' | 'read-only' | 'unsupported-payload' | 'unsupported-scope' | 'write-policy';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativePromoteContext": {
+          "aliases": [],
+          "documentation": "Context supplied to a custom `promote({ apply })` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteContext",
+          "runtime": false,
+          "signature": "type SpeculativePromoteContext<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  anchor: ResolvedSpeculativeAnchor;\n  hypothesisTail: TValue;\n  laneId: string;\n  meta: TMeta;\n  payload: TValue;\n  revision: number;\n  scope: SpeculativePromoteScope;\n  stablePrefix: TValue;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs:SpeculativePromoteResult": {
+          "aliases": [],
+          "documentation": "Outcome of `lane.promote(...)`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteResult",
+          "runtime": false,
+          "signature": "type SpeculativePromoteResult<TResult = void> = Readonly<{\n  commitVersion: number;\n  status: 'promoted';\n  value: TResult;\n}> | Readonly<{\n  status: 'staged';\n  value: TResult;\n}> | Readonly<{\n  status: 'aborted' | 'empty';\n}> | Readonly<{\n  reason: SpeculativeStaleReason;\n  status: 'stale';\n}> | Readonly<{\n  reason: SpeculativePromoteBlockedReason;\n  status: 'blocked';\n}> | Readonly<{\n  refusal: unknown;\n  status: 'refused';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TResult = void"
+          ]
+        },
+        "platejs:SpeculativePromoteScope": {
+          "aliases": [],
+          "documentation": "Which portion of a speculative lane to promote into the canonical document.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromoteScope",
+          "runtime": false,
+          "signature": "type SpeculativePromoteScope = 'all' | 'stable';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:speculativePromotion": {
+          "aliases": [],
+          "documentation": "Commit annotation stamped on commits that promote one or more speculative lanes.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "speculativePromotion",
+          "runtime": true,
+          "signature": "speculativePromotion: EditorUpdateAnnotation<readonly Readonly<{\n  laneId: string;\n  revision: number;\n  scope: SpeculativePromoteScope;\n}>[]>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativePromotionAnnotation": {
+          "aliases": [],
+          "documentation": "Annotation type exported alongside `openSpeculativeLane`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromotionAnnotation",
+          "runtime": false,
+          "signature": "type SpeculativePromotionAnnotation = EditorUpdateAnnotation<readonly SpeculativePromotionRecord[]>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativePromotionRecord": {
+          "aliases": [],
+          "documentation": "Commit annotation payload stamped on commits that promote one or more speculative lanes.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativePromotionRecord",
+          "runtime": false,
+          "signature": "type SpeculativePromotionRecord = Readonly<{\n  laneId: string;\n  revision: number;\n  scope: SpeculativePromoteScope;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeReviseInput": {
+          "aliases": [],
+          "documentation": "Update payload passed to `lane.revise(...)`. Do not pass `stablePrefix` and `appendStable` together.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeReviseInput",
+          "runtime": false,
+          "signature": "type SpeculativeReviseInput<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  appendStable?: TValue;\n  hypothesisTail?: TValue;\n  meta?: TMeta;\n  stablePrefix?: TValue;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs:SpeculativeScheduler": {
+          "aliases": [],
+          "documentation": "Frame/paint coalescing scheduler for decoration and paint notifications.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeScheduler",
+          "runtime": false,
+          "signature": "type SpeculativeScheduler = 'microtask' | 'raf' | 'sync' | Readonly<{\n  schedule: (flush: () => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeStaleReason": {
+          "aliases": [],
+          "documentation": "Why a speculative lane transitioned to `'stale'`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeStaleReason",
+          "runtime": false,
+          "signature": "type SpeculativeStaleReason = 'anchor-deleted' | 'document-replaced' | 'editor-destroyed' | 'root-deleted' | 'target-modified';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeTransaction": {
+          "aliases": [],
+          "documentation": "Active update transaction or transaction spec builder accepted for staged lane operations.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeTransaction",
+          "runtime": false,
+          "signature": "type SpeculativeTransaction = EditorTransactionSpecBuilder<any, any> | EditorUpdateTransaction<any, any>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeTransactionOption": {
+          "aliases": [],
+          "documentation": "Option to stage a lane mutation on an active transaction or spec builder (dry-run and refusal safe).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeTransactionOption",
+          "runtime": false,
+          "signature": "type SpeculativeTransactionOption = Readonly<{\n  tx?: SpeculativeTransaction;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SpeculativeValue": {
+          "aliases": [],
+          "documentation": "Payload held by a speculative streaming lane: plain text or rich editor descendants.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SpeculativeValue",
+          "runtime": false,
+          "signature": "type SpeculativeValue = string | readonly Descendant[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:StateFieldDescriptor": {
           "aliases": [],
           "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
@@ -10088,6 +10444,17 @@
           "name": "StructuralRuleState",
           "runtime": false,
           "signature": "type StructuralRuleState = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:subscribeSpeculativeLanes": {
+          "aliases": [],
+          "documentation": "Subscribe to synchronous speculative lane changes visible on `editor`.",
+          "entrypoint": "platejs",
+          "kind": "function",
+          "name": "subscribeSpeculativeLanes",
+          "runtime": true,
+          "signature": "declare function subscribeSpeculativeLanes(editor: EditorRuntimeCarrier, listener: (lanes: readonly SpeculativeLaneSnapshot[]) => void): () => void;",
           "source": null,
           "typeParameters": []
         },
@@ -10890,6 +11257,19 @@
           "source": null,
           "typeParameters": [
             "E"
+          ]
+        },
+        "platejs:WidenSpeculativeValue": {
+          "aliases": [],
+          "documentation": "Widen string literal initializers to `string` so later revisions type-check cleanly.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WidenSpeculativeValue",
+          "runtime": false,
+          "signature": "type WidenSpeculativeValue<T extends SpeculativeValue> = T extends string ? string : T;",
+          "source": null,
+          "typeParameters": [
+            "T extends SpeculativeValue"
           ]
         },
         "platejs:WidgetDecoration": {
@@ -11772,12 +12152,12 @@
         },
         "platejs/ai/react:CopilotPlugin": {
           "aliases": [],
-          "documentation": "React plugin for inline ghost-text completions backed by `tx.setField`,\nstreaming inline Markdown parsing, parsed-node word acceptance, mark-aware\ntype-ahead, and visibility-filtered FIM prompts.",
+          "documentation": "React plugin for inline ghost-text completions backed by `SpeculativeLane`,\nstreaming inline Markdown parsing, parsed-node word acceptance, mark-aware\ntype-ahead, and visibility-filtered FIM prompts.",
           "entrypoint": "platejs/ai/react",
           "kind": "const",
           "name": "CopilotPlugin",
           "runtime": true,
-          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly wikilink?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly stateFields: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly wikilink?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -19486,6 +19866,21 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:createSpeculativeDecorationSource": {
+          "aliases": [],
+          "documentation": "Create a headless-safe `#5` `DecorationSource` painting active speculative\nlanes on their single deterministic owner `NodeKey`, with `value` memoization,\nrAF-coalesced paint snapshots, IME deferral, and zero-flicker promotion settlement.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "createSpeculativeDecorationSource",
+          "runtime": true,
+          "signature": "declare function createSpeculativeDecorationSource<TWidget = never, TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown>(options: SpeculativeDecorationSourceOptions<TWidget, TValue, TMeta>): DecorationSource<EditorRuntimeCarrier, TWidget>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never",
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
         "platejs/react:createTextSubstitutionInputRule": {
           "aliases": [],
           "documentation": "Create an insertText input rule that applies literal or paired text substitutions.",
@@ -23879,6 +24274,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:getSpeculativeLane": {
+          "aliases": [],
+          "documentation": "Read one speculative lane projected for `editor` (returns `null` if absent, hidden, or frozen view).",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "getSpeculativeLane",
+          "runtime": true,
+          "signature": "declare function getSpeculativeLane(editor: EditorRuntimeCarrier, id: string): SpeculativeLaneSnapshot | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:getSpeculativeLanes": {
+          "aliases": [],
+          "documentation": "Read all visible speculative lanes projected for `editor`.\nReturns a referentially stable frozen array suitable for `useSyncExternalStore`.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "getSpeculativeLanes",
+          "runtime": true,
+          "signature": "declare function getSpeculativeLanes(editor: EditorRuntimeCarrier): readonly SpeculativeLaneSnapshot[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:HandlerReturnType": {
           "aliases": [],
           "documentation": "If true, the next handlers will be skipped.",
@@ -26421,6 +26838,34 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs/react:openSpeculativeLane": {
+          "aliases": [],
+          "documentation": "Open an anchored ephemeral speculative streaming lane on an editor or view.\n\nRevisions never emit `DocumentChange`, never pollute undo history or CRDT\noplogs, coalesce paint via the configured scheduler (default `'raf'`), defer\npaint during IME composition, and promote atomically via `lane.promote()`.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "openSpeculativeLane",
+          "runtime": true,
+          "signature": "declare function openSpeculativeLane<TValue extends SpeculativeValue = string, TMeta = undefined>(editor: EditorRuntimeCarrier, options: OpenSpeculativeLaneOptions<TValue, TMeta>): SpeculativeLane<WidenSpeculativeValue<TValue>, TMeta>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
+        "platejs/react:OpenSpeculativeLaneOptions": {
+          "aliases": [],
+          "documentation": "Options for opening a speculative streaming lane.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "OpenSpeculativeLaneOptions",
+          "runtime": false,
+          "signature": "type OpenSpeculativeLaneOptions<TValue extends SpeculativeValue = string, TMeta = undefined> = Readonly<{\n  anchor: SpeculativeAnchorInput;\n  /** Defer paint/decoration flushes while IME composition is active. Default `true`. */\n  deferDuringComposition?: boolean;\n  hypothesisTail?: TValue;\n  id?: string;\n  /**\n   * Policy when a concurrent edit mutates inside the lane's target span.\n   * Defaults to `'remap'` for `point`/`block` and `'stale'` for `range`/`blocks`.\n   */\n  onConflict?: SpeculativeConflictPolicy;\n  /** Coalescing scheduler for paint/decoration refreshes. Defaults to `'raf'`. */\n  scheduler?: SpeculativeScheduler;\n  stablePrefix?: TValue;\n  /** Optional inactivity timeout in positive ms; auto-aborts the lane if no revision arrives before expiry. */\n  ttlMs?: number;\n  /** Stage opening this lane on an active transaction (dry-run and refusal safe). */\n  tx?: SpeculativeTransaction;\n} & ([undefined] extends [TMeta] ? {\n  meta?: TMeta;\n} : {\n  meta: TMeta;\n})>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
         "platejs/react:OrderedListRules": {
           "aliases": [],
           "documentation": "",
@@ -28207,6 +28652,17 @@
             "TWidget = never"
           ]
         },
+        "platejs/react:ResolvedSpeculativeAnchor": {
+          "aliases": [],
+          "documentation": "View-projected resolved anchor of a speculative lane.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ResolvedSpeculativeAnchor",
+          "runtime": false,
+          "signature": "type ResolvedSpeculativeAnchor = Readonly<{\n  at: Point;\n  kind: 'point';\n  nodeKey: NodeKey | null;\n  root: NamedRootKey | undefined;\n  side: number;\n}> | Readonly<{\n  at: Range;\n  kind: 'range';\n  nodeKeys: readonly NodeKey[];\n  root: NamedRootKey | undefined;\n}> | Readonly<{\n  at: Path;\n  kind: 'block';\n  nodeKey: NodeKey | null;\n  root: NamedRootKey | undefined;\n  side: number;\n}> | Readonly<{\n  from: Path;\n  kind: 'blocks';\n  nodeKeys: readonly NodeKey[];\n  root: NamedRootKey | undefined;\n  to: Path;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:RootChromeController": {
           "aliases": [],
           "documentation": "Props and root metadata for root-level mouse interaction chrome.",
@@ -29509,6 +29965,286 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SpeculativeAnchorInput": {
+          "aliases": [],
+          "documentation": "Anchor target where a speculative lane attaches. Defaults `deletion` to `'drop'`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeAnchorInput",
+          "runtime": false,
+          "signature": "type SpeculativeAnchorInput = Readonly<{\n  association?: AnchorAssociation;\n  at: Point;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'point';\n  root?: NamedRootKey;\n  side?: number;\n}> | Readonly<{\n  association?: RangeAnchorAssociation;\n  at: Range;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'range';\n  root?: NamedRootKey;\n}> | Readonly<{\n  at: Path;\n  deletion?: AnchorDeletionPolicy;\n  kind: 'block';\n  root?: NamedRootKey;\n  side?: number;\n}> | Readonly<{\n  deletion?: AnchorDeletionPolicy;\n  from: Path;\n  kind: 'blocks';\n  root?: NamedRootKey;\n  to?: Path;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeConflictPolicy": {
+          "aliases": [],
+          "documentation": "How a speculative lane responds when a concurrent edit conflicts with its target span.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeConflictPolicy",
+          "runtime": false,
+          "signature": "type SpeculativeConflictPolicy = 'abort' | 'remap' | 'stale';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeDecorationPresentation": {
+          "aliases": [],
+          "documentation": "Presentation mode for `range` and `blocks` lanes in `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeDecorationPresentation",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationPresentation = 'replace' | 'widget';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeDecorationSource": {
+          "aliases": [],
+          "documentation": "Decoration source returned by `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeDecorationSource",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationSource<TWidget = never> = DecorationSource<EditorRuntimeCarrier, TWidget>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never"
+          ]
+        },
+        "platejs/react:SpeculativeDecorationSourceOptions": {
+          "aliases": [],
+          "documentation": "Options for `createSpeculativeDecorationSource`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeDecorationSourceOptions",
+          "runtime": false,
+          "signature": "type SpeculativeDecorationSourceOptions<TWidget = never, TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown> = Readonly<{\n  /** HTML host tag for block decorations (`'div' | 'li' | 'span' | 'tr'`). */\n  as?: DecorationBlockTag | ((lane: SpeculativeLaneSnapshot<TValue, TMeta>) => DecorationBlockTag | undefined);\n  attributes?: (lane: SpeculativeLaneSnapshot<TValue, TMeta>) => DecorationAttributes | undefined;\n  filter?: (lane: SpeculativeLaneSnapshot) => lane is SpeculativeLaneSnapshot<TValue, TMeta>;\n  id: string;\n  /**\n   * Presentation for `range` and `blocks` lanes. Defaults to `'widget'` so live\n   * editing semantics remain untouched; `'replace'` uses `#5` inline/block replace\n   * when structurally eligible and falls back to `'widget'` otherwise.\n   */\n  presentation?: SpeculativeDecorationPresentation;\n  render: (lane: SpeculativeLaneSnapshot<TValue, TMeta>) => TWidget;\n  /** Render lanes even when both `stablePrefix` and `hypothesisTail` are empty. Default `false`. */\n  renderEmpty?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TWidget = never",
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs/react:SpeculativeLane": {
+          "aliases": [],
+          "documentation": "Live handle for one anchored ephemeral speculative streaming lane.",
+          "entrypoint": "platejs/react",
+          "kind": "interface",
+          "name": "SpeculativeLane",
+          "runtime": false,
+          "signature": "interface SpeculativeLane<TValue extends SpeculativeValue = string, TMeta = undefined> {\n  readonly id: string;\n  abort: (options?: SpeculativeTransactionOption) => boolean;\n  flush: () => void;\n  promote: {\n    <TResult>(options: SpeculativePromoteApplyOptions<TValue, TMeta, TResult>): SpeculativePromoteResult<TResult>;\n    (options?: Omit<SpeculativePromoteBaseOptions<TValue, TMeta>, '__brand'>): SpeculativePromoteResult;\n  };\n  revise: (input: SpeculativeReviseInput<TValue, TMeta>, options?: SpeculativeTransactionOption) => SpeculativeLaneSnapshot<TValue, TMeta>;\n  snapshot: (view?: EditorRuntimeCarrier) => SpeculativeLaneSnapshot<TValue, TMeta>;\n  subscribe: (listener: (snapshot: SpeculativeLaneSnapshot<TValue, TMeta>) => void) => () => void;\n}",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = undefined"
+          ]
+        },
+        "platejs/react:SpeculativeLaneSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot of a speculative lane projected for a reader view.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeLaneSnapshot",
+          "runtime": false,
+          "signature": "type SpeculativeLaneSnapshot<TValue extends SpeculativeValue = SpeculativeValue, TMeta = unknown> = Readonly<{\n  anchor: ResolvedSpeculativeAnchor | null;\n  createdAt: number;\n  hypothesisTail: TValue;\n  id: string;\n  meta: TMeta;\n  revision: number;\n  root: NamedRootKey | undefined;\n  stablePrefix: TValue;\n  staleReason: SpeculativeStaleReason | null;\n  status: SpeculativeLaneStatus;\n  unflushedCount: number;\n  updatedAt: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = SpeculativeValue",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs/react:SpeculativeLaneStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle state of a speculative lane. `'aborted'`, `'promoted'`, and `'stale'` are terminal.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeLaneStatus",
+          "runtime": false,
+          "signature": "type SpeculativeLaneStatus = 'aborted' | 'active' | 'promoted' | 'stale';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativePromoteApplyOptions": {
+          "aliases": [],
+          "documentation": "Options for promoting a speculative lane with a custom `apply` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteApplyOptions",
+          "runtime": false,
+          "signature": "type SpeculativePromoteApplyOptions<TValue extends SpeculativeValue = string, TMeta = unknown, TResult = void> = Omit<SpeculativePromoteBaseOptions<TValue, TMeta>, '__brand'> & Readonly<{\n  apply: (tx: SpeculativeTransaction, context: SpeculativePromoteContext<TValue, TMeta>) => TResult;\n  /** Optional continuation anchor when `scope: 'stable'` uses a custom `apply`. */\n  nextAnchor?: (tx: SpeculativeTransaction, context: SpeculativePromoteContext<TValue, TMeta>, result: TResult) => SpeculativeAnchorInput | null | undefined;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown",
+            "TResult = void"
+          ]
+        },
+        "platejs/react:SpeculativePromoteBaseOptions": {
+          "aliases": [],
+          "documentation": "Base options for promoting a speculative lane without a custom `apply` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteBaseOptions",
+          "runtime": false,
+          "signature": "type SpeculativePromoteBaseOptions<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  /** History policy tag for the promotion commit (ignored on propose-only views). Default `'isolate'`. */\n  history?: EditorUpdatePolicy['history'];\n  /** `'all'` promotes `stablePrefix + hypothesisTail` and closes the lane; `'stable'` promotes `stablePrefix` only. */\n  scope?: SpeculativePromoteScope;\n  /** Selection behavior after promotion. Default `'preserve'`. */\n  selection?: 'after' | 'preserve' | 'unchanged';\n  /** Target editor or confined view (must share owner and satisfy origin confinement). */\n  target?: EditorRuntimeCarrier;\n  /** Stage promotion directly onto an active transaction instead of starting a new `update`. */\n  tx?: SpeculativeTransaction;\n}> & {\n  readonly __brand?: [TValue, TMeta];\n};",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs/react:SpeculativePromoteBlockedReason": {
+          "aliases": [],
+          "documentation": "Reason a promotion was blocked before mutating the document.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteBlockedReason",
+          "runtime": false,
+          "signature": "type SpeculativePromoteBlockedReason = 'active-update' | 'anchor-deleted' | 'anchor-hidden' | 'editor-destroyed' | 'invalid-target' | 'read-only' | 'unsupported-payload' | 'unsupported-scope' | 'write-policy';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativePromoteContext": {
+          "aliases": [],
+          "documentation": "Context supplied to a custom `promote({ apply })` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteContext",
+          "runtime": false,
+          "signature": "type SpeculativePromoteContext<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  anchor: ResolvedSpeculativeAnchor;\n  hypothesisTail: TValue;\n  laneId: string;\n  meta: TMeta;\n  payload: TValue;\n  revision: number;\n  scope: SpeculativePromoteScope;\n  stablePrefix: TValue;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs/react:SpeculativePromoteResult": {
+          "aliases": [],
+          "documentation": "Outcome of `lane.promote(...)`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteResult",
+          "runtime": false,
+          "signature": "type SpeculativePromoteResult<TResult = void> = Readonly<{\n  commitVersion: number;\n  status: 'promoted';\n  value: TResult;\n}> | Readonly<{\n  status: 'staged';\n  value: TResult;\n}> | Readonly<{\n  status: 'aborted' | 'empty';\n}> | Readonly<{\n  reason: SpeculativeStaleReason;\n  status: 'stale';\n}> | Readonly<{\n  reason: SpeculativePromoteBlockedReason;\n  status: 'blocked';\n}> | Readonly<{\n  refusal: unknown;\n  status: 'refused';\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TResult = void"
+          ]
+        },
+        "platejs/react:SpeculativePromoteScope": {
+          "aliases": [],
+          "documentation": "Which portion of a speculative lane to promote into the canonical document.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromoteScope",
+          "runtime": false,
+          "signature": "type SpeculativePromoteScope = 'all' | 'stable';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:speculativePromotion": {
+          "aliases": [],
+          "documentation": "Commit annotation stamped on commits that promote one or more speculative lanes.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "speculativePromotion",
+          "runtime": true,
+          "signature": "speculativePromotion: EditorUpdateAnnotation<readonly Readonly<{\n  laneId: string;\n  revision: number;\n  scope: SpeculativePromoteScope;\n}>[]>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativePromotionAnnotation": {
+          "aliases": [],
+          "documentation": "Annotation type exported alongside `openSpeculativeLane`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromotionAnnotation",
+          "runtime": false,
+          "signature": "type SpeculativePromotionAnnotation = EditorUpdateAnnotation<readonly SpeculativePromotionRecord[]>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativePromotionRecord": {
+          "aliases": [],
+          "documentation": "Commit annotation payload stamped on commits that promote one or more speculative lanes.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativePromotionRecord",
+          "runtime": false,
+          "signature": "type SpeculativePromotionRecord = Readonly<{\n  laneId: string;\n  revision: number;\n  scope: SpeculativePromoteScope;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeReviseInput": {
+          "aliases": [],
+          "documentation": "Update payload passed to `lane.revise(...)`. Do not pass `stablePrefix` and `appendStable` together.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeReviseInput",
+          "runtime": false,
+          "signature": "type SpeculativeReviseInput<TValue extends SpeculativeValue = string, TMeta = unknown> = Readonly<{\n  appendStable?: TValue;\n  hypothesisTail?: TValue;\n  meta?: TMeta;\n  stablePrefix?: TValue;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TValue extends SpeculativeValue = string",
+            "TMeta = unknown"
+          ]
+        },
+        "platejs/react:SpeculativeScheduler": {
+          "aliases": [],
+          "documentation": "Frame/paint coalescing scheduler for decoration and paint notifications.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeScheduler",
+          "runtime": false,
+          "signature": "type SpeculativeScheduler = 'microtask' | 'raf' | 'sync' | Readonly<{\n  schedule: (flush: () => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeStaleReason": {
+          "aliases": [],
+          "documentation": "Why a speculative lane transitioned to `'stale'`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeStaleReason",
+          "runtime": false,
+          "signature": "type SpeculativeStaleReason = 'anchor-deleted' | 'document-replaced' | 'editor-destroyed' | 'root-deleted' | 'target-modified';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeTransaction": {
+          "aliases": [],
+          "documentation": "Active update transaction or transaction spec builder accepted for staged lane operations.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeTransaction",
+          "runtime": false,
+          "signature": "type SpeculativeTransaction = EditorTransactionSpecBuilder<any, any> | EditorUpdateTransaction<any, any>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeTransactionOption": {
+          "aliases": [],
+          "documentation": "Option to stage a lane mutation on an active transaction or spec builder (dry-run and refusal safe).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeTransactionOption",
+          "runtime": false,
+          "signature": "type SpeculativeTransactionOption = Readonly<{\n  tx?: SpeculativeTransaction;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SpeculativeValue": {
+          "aliases": [],
+          "documentation": "Payload held by a speculative streaming lane: plain text or rich editor descendants.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SpeculativeValue",
+          "runtime": false,
+          "signature": "type SpeculativeValue = string | readonly Descendant[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:StateFieldDescriptor": {
           "aliases": [],
           "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
@@ -29627,6 +30363,17 @@
           "name": "StructuralRuleState",
           "runtime": false,
           "signature": "type StructuralRuleState = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:subscribeSpeculativeLanes": {
+          "aliases": [],
+          "documentation": "Subscribe to synchronous speculative lane changes visible on `editor`.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "subscribeSpeculativeLanes",
+          "runtime": true,
+          "signature": "declare function subscribeSpeculativeLanes(editor: EditorRuntimeCarrier, listener: (lanes: readonly SpeculativeLaneSnapshot[]) => void): () => void;",
           "source": null,
           "typeParameters": []
         },
@@ -30951,6 +31698,28 @@
             "TValue"
           ]
         },
+        "platejs/react:useSpeculativeLane": {
+          "aliases": [],
+          "documentation": "Subscribe to one speculative lane by id on the active or given Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useSpeculativeLane",
+          "runtime": true,
+          "signature": "declare function useSpeculativeLane(id: string, editor?: EditorRuntimeCarrier): SpeculativeLaneSnapshot | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:useSpeculativeLanes": {
+          "aliases": [],
+          "documentation": "Subscribe to all visible speculative lanes on the active or given Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useSpeculativeLanes",
+          "runtime": true,
+          "signature": "declare function useSpeculativeLanes(editor?: EditorRuntimeCarrier): readonly SpeculativeLaneSnapshot[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:useStateFieldValue": {
           "aliases": [],
           "documentation": "Subscribe to one `defineStateField` value on the selected Plate editor.",
@@ -31073,6 +31842,19 @@
           "signature": "type ViewportRect = Readonly<{\n  bottom: number;\n  height: number;\n  left: number;\n  right: number;\n  top: number;\n  width: number;\n  x: number;\n  y: number;\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:WidenSpeculativeValue": {
+          "aliases": [],
+          "documentation": "Widen string literal initializers to `string` so later revisions type-check cleanly.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WidenSpeculativeValue",
+          "runtime": false,
+          "signature": "type WidenSpeculativeValue<T extends SpeculativeValue> = T extends string ? string : T;",
+          "source": null,
+          "typeParameters": [
+            "T extends SpeculativeValue"
+          ]
         },
         "platejs/react:WidgetDecoration": {
           "aliases": [],

@@ -155,6 +155,8 @@ export {
   useOptionalEditor,
   useRootEditor,
   useSetStateField,
+  useSpeculativeLane,
+  useSpeculativeLanes,
   useStateFieldValue,
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';

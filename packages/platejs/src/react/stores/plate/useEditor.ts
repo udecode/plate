@@ -5,12 +5,17 @@ import {
   type EditorBucketIndex,
   type EditorIndex,
   type EditorKeyedIndex,
+  type EditorRuntimeCarrier,
   type EditorStateField,
   getCarriedRootEditor,
+  getSpeculativeLane,
+  getSpeculativeLanes,
   getStateFieldEqualityFn,
   type NamedRootKey,
   readOptionalRuntimeRootEditorLookup,
   type RootKey,
+  type SpeculativeLaneSnapshot,
+  subscribeSpeculativeLanes,
   withPliteReactPreservedSelection,
 } from '../../../facade';
 import type { Editor } from '../../editor';
@@ -253,4 +258,51 @@ export function useSetStateField<TValue>(
     },
     [editor, field]
   );
+}
+
+const EMPTY_SPECULATIVE_LANES: readonly SpeculativeLaneSnapshot[] =
+  Object.freeze([]);
+const NOOP_SPECULATIVE_SUBSCRIBE = () => () => {};
+
+/** Subscribe to all visible speculative lanes on the active or given Plate editor. */
+export function useSpeculativeLanes(
+  editor?: EditorRuntimeCarrier
+): readonly SpeculativeLaneSnapshot[] {
+  const contextEditor = useOptionalEditor();
+  const target = editor ?? contextEditor;
+
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) =>
+      target ? subscribeSpeculativeLanes(target, onStoreChange) : () => {},
+    [target]
+  );
+
+  const getSnapshot = React.useCallback(
+    () => (target ? getSpeculativeLanes(target) : EMPTY_SPECULATIVE_LANES),
+    [target]
+  );
+
+  return React.useSyncExternalStore(
+    target ? subscribe : NOOP_SPECULATIVE_SUBSCRIBE,
+    getSnapshot,
+    getSnapshot
+  );
+}
+
+/** Subscribe to one speculative lane by id on the active or given Plate editor. */
+export function useSpeculativeLane(
+  id: string,
+  editor?: EditorRuntimeCarrier
+): SpeculativeLaneSnapshot | null {
+  const lanes = useSpeculativeLanes(editor);
+  const contextEditor = useOptionalEditor();
+  const target = editor ?? contextEditor;
+
+  return React.useMemo(() => {
+    for (const lane of lanes) {
+      if (lane.id === id) return lane;
+    }
+
+    return target ? getSpeculativeLane(target, id) : null;
+  }, [id, lanes, target]);
 }

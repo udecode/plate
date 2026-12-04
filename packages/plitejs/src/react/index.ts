@@ -136,6 +136,10 @@ export {
   useSetStateField,
   useStateFieldValue,
 } from './hooks/use-state-field';
+export {
+  useSpeculativeLane,
+  useSpeculativeLanes,
+} from './hooks/use-speculative-lanes';
 // Plugin
 export {
   type CreateEditorOptions,

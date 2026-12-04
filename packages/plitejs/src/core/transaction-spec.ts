@@ -347,6 +347,10 @@ const TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS = new WeakMap<
   TransactionSpec,
   readonly TransactionAfterCommitHandler[]
 >();
+const TRANSACTION_SPEC_STAGED_SPECULATIVE = new WeakMap<
+  TransactionSpec,
+  readonly unknown[]
+>();
 
 const TRANSACTION_SPEC_LANDINGS = new WeakMap<
   TransactionSpec,
@@ -1057,6 +1061,15 @@ const finalizeTransactionSpecContext = (
       Object.freeze([...snapshot.afterCommitHandlers])
     );
   }
+  if (
+    snapshot.stagedSpeculativeActions &&
+    snapshot.stagedSpeculativeActions.length > 0
+  ) {
+    TRANSACTION_SPEC_STAGED_SPECULATIVE.set(
+      spec,
+      Object.freeze([...snapshot.stagedSpeculativeActions])
+    );
+  }
   if (stagedSharedKeys) {
     TRANSACTION_SPEC_STAGED_SHARED_KEYS.set(spec, stagedSharedKeys);
   }
@@ -1416,6 +1429,12 @@ const applyTransactionSpecContents = <V extends Value>(
     snapshot.afterCommitHandlers.push(...afterCommitHandlers);
   }
 
+  const stagedSpeculative = TRANSACTION_SPEC_STAGED_SPECULATIVE.get(spec);
+
+  if (stagedSpeculative && snapshot) {
+    (snapshot.stagedSpeculativeActions ??= []).push(...stagedSpeculative);
+  }
+
   if (specBase?.updateIds && snapshot) {
     snapshot.appliedUpdateIds ??= new Set();
     for (const id of specBase.updateIds) snapshot.appliedUpdateIds.add(id);
@@ -1569,6 +1588,12 @@ const discardTransactionSpecPrefix = (
 
   if (afterCommitHandlers) {
     TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(rebased, afterCommitHandlers);
+  }
+
+  const stagedSpeculative = TRANSACTION_SPEC_STAGED_SPECULATIVE.get(result);
+
+  if (stagedSpeculative) {
+    TRANSACTION_SPEC_STAGED_SPECULATIVE.set(rebased, stagedSpeculative);
   }
 
   const resultUpdateIds = TRANSACTION_SPEC_BASE.get(result)?.updateIds;

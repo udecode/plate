@@ -1018,6 +1018,8 @@ export const PLATE_FACADE_DIFFS = {
       'usePath',
       'useRootEditor',
       'useSetStateField',
+      'useSpeculativeLane',
+      'useSpeculativeLanes',
       'useStateFieldValue',
     ],
     dropped: [

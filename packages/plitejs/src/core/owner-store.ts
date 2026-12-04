@@ -358,6 +358,7 @@ export type TransactionSnapshot = {
   settlementSplit?: SettlementSplit;
   skipCorrections: boolean;
   stagedSharedFields: Map<string, StagedSharedField>;
+  stagedSpeculativeActions?: unknown[];
   stepFirstAt?: ReadonlyMap<string, ReadonlySet<number>>;
   slotForks: SlotForkRecord[];
   tags: Set<EditorUpdateTag>;
@@ -455,6 +456,17 @@ export type EditorIndexRuntimeHooks = {
   onCommit: (commit: EditorCommit) => void;
 };
 
+export type EditorSpeculativeRuntimeHooks = {
+  destroy: () => void;
+  onCommit: (
+    commit: EditorCommit,
+    snapshot: TransactionSnapshot,
+    beforeValue: EditorDocumentValue,
+    afterValue: EditorDocumentValue
+  ) => (() => void) | undefined;
+  onUnchanged: (snapshot: TransactionSnapshot) => void;
+};
+
 /** Singly-linked causal commit node for active child document branches (no back-pointer so GC collects dead prefixes). */
 export type BranchCommitNode = {
   readonly change: DocumentChange;
@@ -524,6 +536,7 @@ export interface EditorOwnerStore {
   runtimeListeners: Set<EditorCommitListener> | undefined;
   snapshotCache: Map<string, EditorSnapshot>;
   snapshotVersion: number;
+  speculativeRuntime: EditorSpeculativeRuntimeHooks | undefined;
   stateViewTransformGeneration: number;
   typedMarks: TypedMarks | undefined;
   unloadedRecords: unknown;
@@ -599,6 +612,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   runtimeListeners: undefined,
   snapshotCache: new Map(),
   snapshotVersion: 0,
+  speculativeRuntime: undefined,
   stateViewTransformGeneration: 0,
   typedMarks: undefined,
   unloadedRecords: undefined,

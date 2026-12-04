@@ -1238,6 +1238,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'speculative-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:speculative-invariants',
+    light: 'pnpm check:speculative-invariants --light',
+    invariant:
+      'SpeculativeLane streaming zero-pollution, concurrent conflict detection, terminal stale semantics, IME paint deferral, view confinement, zero-flicker atomic promotion, and O(1) dirty emitter work counts hold.',
+    fix: "Fix packages/plitejs/src/{interfaces/speculative.ts,core/speculative.ts,core/transaction-*.ts}; debug with pnpm check:speculative-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/plitejs/scripts/speculative-invariants.ts',
+      'packages/plitejs/src/interfaces/speculative.ts',
+      'packages/plitejs/src/core/speculative.ts',
+      'packages/plitejs/src/core/owner-store.ts',
+      'packages/plitejs/src/core/transaction-runner.ts',
+      'packages/plitejs/src/core/transaction-spec.ts',
+      'packages/plitejs/src/core/transaction-view.ts',
+      'packages/plitejs/src/core/plugin-lifecycle.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'lens-invariants',
     cores: 1,
     private: true,

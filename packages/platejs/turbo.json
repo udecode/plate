@@ -5502,6 +5502,7 @@
         "source-hash:partition:markdown",
         "source-hash:partition:math",
         "source-hash:partition:mention",
+        "source-hash:partition:react",
         "source-hash:partition:react-core",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-code-block",

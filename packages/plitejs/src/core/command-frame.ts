@@ -1748,6 +1748,14 @@ export const runInEditorCommandFrame = (
         outer.changed = true;
       }
       outer.snapshot.afterCommitHandlers.push(...snapshot.afterCommitHandlers);
+      if (
+        snapshot.stagedSpeculativeActions &&
+        snapshot.stagedSpeculativeActions.length > 0
+      ) {
+        (outer.snapshot.stagedSpeculativeActions ??= []).push(
+          ...snapshot.stagedSpeculativeActions
+        );
+      }
       if (snapshot.appliedUpdateIds) {
         outer.snapshot.appliedUpdateIds ??= new Set();
         for (const id of snapshot.appliedUpdateIds) {
