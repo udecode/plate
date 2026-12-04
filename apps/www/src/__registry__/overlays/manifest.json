@@ -729,7 +729,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "bf07fb85eb39d7f1864faf953e46ec86c8641b31edb56b12d5f070c735c5b011",
+  "generation": "915d0e51eb6fbef5493fb5447c6cbf3e204a89150f06318528bb594e5c2004f3",
   "itemCount": 303,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1586,7 +1586,7 @@
     "r/records.json": "846866d7fe5b81c7c868a19a2bef02c3217f65706cd569f93b1566cb9e6e355f",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "13d715bd65081d9e0fa0ea635bb36337d88dceeaea79da1c074c733c1bf0346b",
+    "r/registry.json": "b285ccc617fa0a9f0330c9f8102c89f3584ac9c2c5d031838ed4bf61ff5dc326",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
@@ -1644,7 +1644,7 @@
     "r/voice-ledger.json": "df216f41a5039959fd16a48a0d958d3f2752b47501d2f5f3757e6b3cbcbd2aae",
     "r/voice-suggestions.json": "f918e52a61242a8c42fa96b5f18634d65376b7243a6691754c2506a36bd35221",
     "r/workspace-branch-inbox-static.json": "10a18dbf1edbed98979bac6363d1ed72ccfeffeb7582dd9d1cc5680c7d96ae48",
-    "r/workspace-branch-inbox.json": "774400d5727d8512adf4b14c345e6d0d6e1d449cdd8ff29785a4214276350b50",
+    "r/workspace-branch-inbox.json": "76d802ed91eec2df513c04809475367091e99fba69cba6a2809a44123efa7719",
     "r/workspace-query-bar.json": "ce2408f5d4a94dde28abf22e3f105135c1fa5b167daa2630f5c4e3568bfb9fa9",
     "r/workspace-query-demo.json": "c2897df0d6e59c6ff65f51b961a1103a13c3eb4a4d8f06185f8875fa8b2573a8",
     "r/writing-replay.json": "251f372cedd5d2a37f02eb63101c580e2cfa1ba67b619d787537003afdbec27d"

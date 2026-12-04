@@ -823,7 +823,7 @@ function RefactorPanel({
                 </span>
                 {doc.previews.slice(0, 2).map((preview, index) => (
                   <span className="truncate text-muted-foreground" key={index}>
-                    <span className="bg-editor-delete/22 line-through">
+                    <span className="rounded-xs bg-destructive/15 px-0.5 text-destructive line-through">
                       {preview.matchedText}
                     </span>{' '}
                     {preview.afterSnippet}

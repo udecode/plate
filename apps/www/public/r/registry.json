@@ -7342,7 +7342,6 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/diff.json",
-        "https://platejs.org/r/diff-colors.json",
         "button"
       ],
       "files": [
