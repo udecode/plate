@@ -135,14 +135,14 @@ export function MobileNav({
             <div className="relative size-4">
               <span
                 className={cn(
-                  'absolute left-0 block h-0.5 w-4 bg-foreground transition-[top,transform] duration-100',
-                  open ? '-rotate-45 top-[0.4rem]' : 'top-1'
+                  'absolute top-1/2 left-0 block h-0.5 w-4 -translate-y-1/2 bg-foreground transition-transform duration-150 ease-out',
+                  open ? '-rotate-45' : '-translate-y-1.5'
                 )}
               />
               <span
                 className={cn(
-                  'absolute left-0 block h-0.5 w-4 bg-foreground transition-[top,transform] duration-100',
-                  open ? 'top-[0.4rem] rotate-45' : 'top-2.5'
+                  'absolute top-1/2 left-0 block h-0.5 w-4 -translate-y-1/2 bg-foreground transition-transform duration-150 ease-out',
+                  open ? 'rotate-45' : 'translate-y-1'
                 )}
               />
             </div>
@@ -155,13 +155,13 @@ export function MobileNav({
       </PopoverTrigger>
       {/* oxlint-disable-next-line react-doctor/no-transition-all -- [P1 local-invariant] The shared popover owns its transition properties; this caller only sets duration and backdrop behavior. */}
       <PopoverContent
-        className="no-scrollbar h-(--radix-popper-available-height) w-(--radix-popper-available-width) overflow-y-auto rounded-none border-none bg-background/90 p-0 shadow-none backdrop-blur duration-100"
+        className="no-scrollbar h-(--radix-popper-available-height) w-(--radix-popper-available-width) overflow-y-auto overscroll-contain rounded-none border-none bg-background/90 p-0 shadow-none backdrop-blur duration-100"
         align="start"
         alignOffset={-16}
         side="bottom"
         sideOffset={12}
       >
-        <div className="flex flex-col gap-12 overflow-auto p-6">
+        <div className="flex flex-col gap-12 overflow-auto p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
           <div className="flex flex-col gap-4">
             <div className="text-sm font-medium text-muted-foreground">
               {content.menu}

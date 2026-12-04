@@ -164,7 +164,7 @@ function HomeSinkIcon({
 
 const HOME_SINK_SURFACE: SinkSurface = {
   badge:
-    'inline-flex h-5 items-center gap-1 rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium transition-all',
+    'inline-flex h-5 items-center gap-1 rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium transition-colors',
   badgeDefault: 'bg-primary text-primary-foreground',
   badgeOutline: 'border-border text-foreground',
   badgeSecondary: 'bg-secondary text-secondary-foreground',

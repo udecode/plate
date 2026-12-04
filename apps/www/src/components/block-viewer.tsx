@@ -433,8 +433,7 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
               <span
                 className={cn(
                   '-mt-12 absolute right-0 h-32 w-8 translate-x-12 rotate-12',
-                  'bg-white opacity-10',
-                  'transition-transform duration-1000 ease-out'
+                  'bg-white opacity-10'
                 )}
               />
               Get the code
@@ -638,8 +637,7 @@ function InlineBlockViewerToolbar() {
             <span
               className={cn(
                 '-mt-12 absolute right-0 h-32 w-8 translate-x-12 rotate-12',
-                'bg-white opacity-10',
-                'transition-transform duration-1000 ease-out'
+                'bg-white opacity-10'
               )}
             />
             Get the code

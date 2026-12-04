@@ -81,7 +81,12 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: META_THEME_COLORS.light,
+  interactiveWidget: 'resizes-content',
+  themeColor: [
+    { color: META_THEME_COLORS.light, media: '(prefers-color-scheme: light)' },
+    { color: META_THEME_COLORS.dark, media: '(prefers-color-scheme: dark)' },
+  ],
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({
@@ -104,13 +109,14 @@ export default function RootLayout({
             __html: `
               try {
                 if (localStorage.theme === 'dark' || ((!('theme' in localStorage) || localStorage.theme === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-                  document.querySelector('meta[name="theme-color"]').setAttribute('content', '${META_THEME_COLORS.dark}')
+                  document.querySelectorAll('meta[name="theme-color"]').forEach(function (el) { el.setAttribute('content', '${META_THEME_COLORS.dark}') })
+                } else if (localStorage.theme === 'light') {
+                  document.querySelectorAll('meta[name="theme-color"]').forEach(function (el) { el.setAttribute('content', '${META_THEME_COLORS.light}') })
                 }
               } catch (_) {}
             `,
           }}
         />
-        <meta name="theme-color" content={META_THEME_COLORS.light} />
         <script
           // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] This repository-owned bootstrap is a fixed script built from a module function and a constant key, and it must run while the HTML parses.
           dangerouslySetInnerHTML={{ __html: DOCS_NAV_SCROLL_RESTORE_SCRIPT }}

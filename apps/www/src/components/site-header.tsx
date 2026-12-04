@@ -33,20 +33,26 @@ const DESKTOP_NAV_ITEMS = [...siteConfig.navItems];
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-50 w-full bg-background">
-      <div className="container-wrapper px-6 3xl:fixed:px-0">
-        <div className="flex h-(--header-height) items-center **:data-[slot=separator]:h-4! 3xl:fixed:container">
-          <MobileNav className="flex lg:hidden" items={COMMAND_NAV_ITEMS} />
+      <div className="container-wrapper px-4 sm:px-6 3xl:fixed:px-0">
+        <div className="no-scrollbar flex h-(--header-height) min-w-0 items-center overflow-x-auto **:data-[slot=separator]:h-4! 3xl:fixed:container">
+          <MobileNav
+            className="flex shrink-0 lg:hidden"
+            items={COMMAND_NAV_ITEMS}
+          />
 
           <Logo />
-          <MainNav className="hidden lg:flex" items={DESKTOP_NAV_ITEMS} />
+          <MainNav
+            className="no-scrollbar hidden min-w-0 shrink overflow-x-auto lg:flex"
+            items={DESKTOP_NAV_ITEMS}
+          />
 
-          <div className="ml-auto flex items-center gap-2 md:flex-1 md:justify-end">
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 md:flex-1 md:justify-end">
             <CopyPromptDialog
               label="Quickstart"
               variant="outline"
               className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
             />
-            <div className="hidden w-full flex-1 md:flex md:w-auto md:flex-none">
+            <div className="hidden min-w-0 flex-1 md:flex md:max-w-64 md:flex-initial">
               <CommandMenu navItems={COMMAND_NAV_ITEMS} />
             </div>
 

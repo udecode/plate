@@ -41,7 +41,7 @@ export function AccountLink({ className }: { className?: string }) {
       size="sm"
       variant="outline"
       className={cn(
-        'h-8 w-8 rounded-md px-0 text-xs shadow-none sm:w-auto sm:px-2.5',
+        'extend-touch-target h-8 w-8 rounded-md px-0 text-xs shadow-none sm:w-auto sm:px-2.5',
         isActive && 'bg-accent text-foreground',
         className
       )}

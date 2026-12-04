@@ -246,11 +246,28 @@
   /* html {
     @apply scroll-smooth;
   } */
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     @apply overscroll-none bg-background text-foreground;
     /* font-feature-settings: "rlig" 1, "calt" 1; */
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role='button'] {
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   @supports (font: -apple-system-body) and (-webkit-appearance: none) {
@@ -259,9 +276,11 @@
     }
   }
 
-  a:active,
-  button:active {
-    @apply opacity-60 md:opacity-100;
+  @media (pointer: coarse) {
+    a:active,
+    button:active {
+      opacity: 0.6;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -274,6 +293,14 @@
       /* Nonzero durations create visibility transitions on static descendants. */
       transition-duration: 0s !important;
     }
+  }
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(1rem, 16px);
   }
 }
 
@@ -430,6 +457,7 @@
     margin-bottom: calc(var(--spacing) * 4);
     overflow: hidden;
     font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
     outline: none;
     position: relative;
   }
@@ -461,6 +489,7 @@
     margin-top: calc(var(--spacing) * 6);
     overflow: hidden;
     font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
     outline: none;
     position: relative;
     @apply md:-mx-4;

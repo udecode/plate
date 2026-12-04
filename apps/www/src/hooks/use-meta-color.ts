@@ -3,9 +3,9 @@ import { useTheme } from 'next-themes';
 import { META_THEME_COLORS } from '@/config/site';
 
 const setMetaColor = (color: string) => {
-  document
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', color);
+  for (const el of document.querySelectorAll('meta[name="theme-color"]')) {
+    el.setAttribute('content', color);
+  }
 };
 
 export function useMetaColor() {

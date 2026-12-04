@@ -30,7 +30,11 @@ export function LanguagesDropdownMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="icon" variant="ghost" className="size-8 px-0">
+        <Button
+          size="icon"
+          variant="ghost"
+          className="extend-touch-target size-8 px-0"
+        >
           <LanguagesIcon className="size-4" />
           <span className="sr-only">Language</span>
         </Button>

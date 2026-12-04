@@ -303,7 +303,7 @@ export const Pre = ({
   return (
     <Comp
       className={cn(
-        'max-h-[650px] overflow-x-auto bg-code py-4 text-code-foreground *:[code]:bg-inherit',
+        'max-h-[650px] overflow-x-auto bg-code py-4 leading-5 text-code-foreground *:[code]:bg-inherit',
         __withMeta__ ? 'mb-0 rounded-none' : 'relative mt-6 mb-4 rounded-lg',
         className
       )}
