@@ -197,6 +197,35 @@ export const failuresOf = (output, root, step) => {
       );
       continue;
     }
+    const stepReadsMissing =
+      /^\[step-reads\] ([\w-]+): (its rule misses .+?)(?:, which (\S+?) reads)?(?:;.*)?$/u.exec(
+        line
+      );
+    if (stepReadsMissing) {
+      add(
+        stepReadsMissing[3]
+          ? (resolve(stepReadsMissing[3], packageName) ?? stepReadsMissing[3])
+          : null,
+        `${stepReadsMissing[1]}: ${stepReadsMissing[2]}`
+      );
+      continue;
+    }
+    const createOptions =
+      /^(shadcn did not answer \d+ of \d+ \/create presets.+)$/u.exec(line);
+    if (createOptions) {
+      add(null, createOptions[1]);
+      continue;
+    }
+    const wranglerError = /^✘ \[ERROR\] (.+)$/u.exec(line);
+    if (wranglerError && wranglerError[1].trim().length > 0) {
+      add(null, wranglerError[1]);
+      continue;
+    }
+    const syntaxError = /^(SyntaxError: .+)$/u.exec(line);
+    if (syntaxError) {
+      add(null, syntaxError[1]);
+      continue;
+    }
     const smokeFailed = /(?:^|--message )(Smoke failed: .+)$/u.exec(line);
     if (smokeFailed) add(null, smokeFailed[1]);
   }
