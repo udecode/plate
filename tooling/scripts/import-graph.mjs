@@ -549,6 +549,11 @@ const STORED_SPECIFIERS_PER_FILE = 3;
 
 const isStringArray = (value) =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
+const isSpecifierPair = (value) =>
+  Array.isArray(value) &&
+  value.length === 2 &&
+  isStringArray(value[0]) &&
+  isStringArray(value[1]);
 // A missing or corrupt store file reads as empty, so the scan works it out again.
 const readRecord = (file) => {
   try {
@@ -608,7 +613,6 @@ const storeSalt = () => {
       fs.realpathSync(require.resolve('@babel/parser')),
       fs.realpathSync(require.resolve('@typescript/typescript6')),
       [...preloadAliases()],
-      process.cwd(),
     ])
   );
 };
@@ -629,10 +633,11 @@ const stampOf = (stat) =>
  * same answer, so a repeat scan parses and resolves only what changed. `save`
  * writes what this scan learned and drops what it did not use.
  */
-export const storedGraph = (directory, root) => {
+export const storedGraph = (directory, root, { scope } = {}) => {
   const store = path.join(directory, storeSalt());
   const specifiersFile = path.join(store, 'specifiers.json');
-  const checkoutFile = path.join(store, `checkout-${sha1(root)}.json`);
+  const checkoutKey = scope ? `${root}\0${scope}` : root;
+  const checkoutFile = path.join(store, `checkout-${sha1(checkoutKey)}.json`);
   const settled = BigInt(Date.now()) * 1_000_000n - SETTLE_NS;
 
   const storedSpecifiers = readRecord(specifiersFile);
@@ -645,36 +650,41 @@ export const storedGraph = (directory, root) => {
   let restamped = false;
 
   const knownSpecifiers = (key) => {
-    const specifiers =
+    const entry =
       usedSpecifiers.get(key) ??
       (Object.hasOwn(storedSpecifiers, key) ? storedSpecifiers[key] : null);
-    return isStringArray(specifiers) ? specifiers : undefined;
+    return isSpecifierPair(entry) ? entry : undefined;
   };
-  const specifiersOf = (filename) => {
-    if (!parsesAsModule(filename)) return [];
+  const entryOf = (filename) => {
+    if (!parsesAsModule(filename)) return [[], []];
     const stat = fs.statSync(filename, { bigint: true });
     const stamp = stampOf(stat);
     const kept = Object.hasOwn(storedFiles, filename)
       ? storedFiles[filename]
       : null;
     let key = Array.isArray(kept) && kept[0] === stamp ? kept[1] : undefined;
-    let specifiers = typeof key === 'string' && knownSpecifiers(key);
-    if (!specifiers) {
+    let entry = typeof key === 'string' && knownSpecifiers(key);
+    if (!entry) {
       const bytes = fs.readFileSync(filename);
       key = sha1(bytes);
-      specifiers = knownSpecifiers(key);
-      if (!specifiers) {
-        ({ specifiers } = parseSource(filename, () => bytes.toString('utf-8')));
+      entry = knownSpecifiers(key);
+      if (!entry) {
+        const { specifiers, valueSpecifiers } = parseSource(filename, () =>
+          bytes.toString('utf-8')
+        );
+        entry = [specifiers, valueSpecifiers];
         parsed = true;
       }
       restamped = true;
     }
-    usedSpecifiers.set(key, specifiers);
+    usedSpecifiers.set(key, entry);
     if (stat.ctimeNs < settled && stat.mtimeNs < settled) {
       files.set(filename, [stamp, key]);
     }
-    return specifiers;
+    return entry;
   };
+  const specifiersOf = (filename) => entryOf(filename)[0];
+  const valueSpecifiersOf = (filename) => entryOf(filename)[1];
 
   const texts = new Map();
   const realDirectories = new Map();
@@ -724,7 +734,7 @@ export const storedGraph = (directory, root) => {
     host ??= {
       directoryExists: (file) => askNew('directory', file),
       fileExists: (file) => askNew('file', file),
-      getCurrentDirectory: sys.getCurrentDirectory,
+      getCurrentDirectory: () => root,
       readFile: (file) =>
         askNew('read', file) === null ? undefined : texts.get(file),
       realpath: (file) => askNew('nativeRealpath', file),
@@ -869,7 +879,12 @@ export const storedGraph = (directory, root) => {
     }
   };
 
-  return { moduleSpecifiers: specifiersOf, resolveImport: resolve, save };
+  return {
+    moduleSpecifiers: specifiersOf,
+    resolveImport: resolve,
+    save,
+    valueSpecifiers: valueSpecifiersOf,
+  };
 };
 
 export const importClosure = (

@@ -44,11 +44,7 @@ import {
   stepLogger,
   typicalSeconds,
 } from './check-steps.mjs';
-import {
-  mentionsOutsideComments,
-  runtimeClosure,
-  storedGraph,
-} from './import-graph.mjs';
+import { mentionsOutsideComments, storedGraph } from './import-graph.mjs';
 import {
   PLATEJS_TEST_SHARD_NAMES,
   PLATEJS_TEST_SHARDS,
@@ -103,6 +99,47 @@ const canRetargetImports = (files, retargeted) =>
     'tooling/scripts/private-files.mjs'
   )(files) ||
   files.some((file) => RESOLVER_CONFIG.test(file));
+let runtimeImports;
+const runtimeImportGraph = () => {
+  if (runtimeImports) return runtimeImports;
+  const real = realpathSync(root);
+  const { resolveImport, save, valueSpecifiers } = storedGraph(
+    join(commonDir(root), 'plate-imports'),
+    real,
+    { scope: 'formal-runtime' }
+  );
+  const edges = new Map();
+  const edgesOf = (file) => {
+    if (!edges.has(file)) {
+      let specifiers = [];
+      try {
+        specifiers = valueSpecifiers(file);
+      } catch {
+        // Unparseable modules fail typecheck/tests directly.
+      }
+      edges.set(
+        file,
+        specifiers
+          .map((specifier) => resolveImport(file, specifier))
+          .filter(Boolean)
+      );
+    }
+    return edges.get(file);
+  };
+  const closureOf = (entry) => {
+    const seen = new Set();
+    const pending = [entry];
+    while (pending.length > 0) {
+      const file = pending.pop();
+      if (seen.has(file)) continue;
+      seen.add(file);
+      pending.push(...edgesOf(file));
+    }
+    return seen;
+  };
+  runtimeImports = { closureOf, real, save };
+  return runtimeImports;
+};
 // A formal check is one Bun script under the source aliases, so a source file
 // reaches it only through that script's runtime imports. A public checkout
 // lacks the private scripts, and drops their steps before any runs.
@@ -113,13 +150,17 @@ const runsScript = (script, ...paths) => {
     if (touches(script, 'config/plite-source-aliases.ts', ...paths)(files)) {
       return true;
     }
-    closure ??= existsSync(join(root, script))
-      ? new Set(
-          runtimeClosure([join(root, script)]).map((file) =>
-            relative(root, file)
-          )
-        )
-      : new Set();
+    if (!closure) {
+      const target = join(root, script);
+      if (existsSync(target)) {
+        const { closureOf, real } = runtimeImportGraph();
+        closure = new Set(
+          [...closureOf(join(real, script))].map((file) => relative(real, file))
+        );
+      } else {
+        closure = new Set();
+      }
+    }
     return files.some((file) => closure.has(file));
   };
 };
@@ -2234,13 +2275,14 @@ export const steps = [
     name: 'private-api',
     land: true,
     quick: true,
+    cores: 3,
     holds: [
       'packages/plitejs/dist',
       'packages/platejs/dist',
       'packages/cli/dist',
     ],
     private: true,
-    run: 'sh -c "pnpm turbo run build --filter=plitejs --filter=platejs --filter=@platejs/cli && cd api && pnpm run check:pro-catalog && pnpm run check:business && pnpm typecheck && pnpm test"',
+    run: `sh -c '(pnpm turbo run build --filter=plitejs --filter=platejs --filter=@platejs/cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
     fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
     invariant:
       'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
@@ -2520,9 +2562,11 @@ export const matchingFormalChecks = (files) => {
     (file) => !RESOLVER_CONFIG.test(file) && file !== '.gitprivate'
   );
   if (scoped.length === 0) return [];
-  return activeFormalSteps
+  const matched = activeFormalSteps
     .filter((step) => Boolean(step.affected?.(scoped, [])))
     .map((step) => step.name);
+  runtimeImports?.save();
+  return matched;
 };
 
 export const resolveStepFix = (step, { writing = false } = {}) => {
@@ -2981,6 +3025,7 @@ const main = async () => {
       step,
     });
   }
+  runtimeImports?.save();
   if (selected.some(({ step }) => step.standaloneLockfiles)) {
     const standalone = ensureStandaloneLockfiles(root, {
       onInstall: (dir) =>
