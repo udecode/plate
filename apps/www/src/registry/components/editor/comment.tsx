@@ -10,6 +10,7 @@ import {
 import {
   ArrowUpIcon,
   CheckIcon,
+  Loader2Icon,
   MoreHorizontalIcon,
   PencilIcon,
   RotateCcwIcon,
@@ -25,6 +26,7 @@ import {
 } from 'platejs';
 import {
   type CommentData,
+  type CommentInvalidReason,
   type CommentMessage,
   type CommentMutationResult,
   fitCommentBody,
@@ -75,6 +77,57 @@ const normalizeBody = (body: Value) =>
   getCommentText(body).trim() ? cloneCommentValue(body) : null;
 
 const EMPTY_COMMENT_IDS = Object.freeze([]) as readonly string[];
+
+const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
+  'ambiguous-quote': 'The quoted text appears more than once.',
+  'anchor-unavailable': 'The commented text is no longer in the document.',
+  'document-view': 'Comments cannot change in this document view.',
+  'duplicate-id': 'A comment with this ID already exists.',
+  'element-not-found': 'The commented block is no longer in the document.',
+  'empty-body': 'The comment is empty.',
+  'empty-range': 'Select some text to comment on.',
+  'invalid-data': 'The comment data is invalid.',
+  'invalid-id': 'The comment ID is invalid.',
+  'invalid-occurrence': 'The quoted text match is invalid.',
+  'invalid-projection': 'Comments cannot be placed in this view.',
+  'invalid-range': 'The selected range is invalid.',
+  'invalid-target': 'The comment target is invalid.',
+  'message-not-found': 'This comment no longer exists.',
+  'no-pending-comment': 'There is no pending comment to save.',
+  'not-resolved': 'This thread is already open.',
+  'occurrence-out-of-range': 'The quoted text is no longer in the document.',
+  'quote-not-found': 'The quoted text is no longer in the document.',
+  'root-not-found': 'The commented section is no longer in the document.',
+  'thread-not-found': 'This thread no longer exists.',
+  'thread-resolved': 'This thread is resolved. Reopen it first.',
+  'wrong-root': 'The comment belongs to another part of the document.',
+};
+
+const describeCommentFailure = (
+  failure: Exclude<CommentMutationResult<unknown>, { status: 'applied' }>
+) =>
+  failure.status === 'invalid'
+    ? COMMENT_INVALID_REASONS[failure.reason]
+    : failure.status === 'rejected'
+      ? failure.code
+        ? `The comment service refused the change (${failure.code}).`
+        : 'The comment service refused the change.'
+      : failure.status === 'stale'
+        ? 'The thread changed elsewhere. Try again.'
+        : 'The request was cancelled.';
+
+const describeCommentError = (error: unknown) =>
+  error instanceof Error && error.message
+    ? error.message
+    : 'Something went wrong. Try again.';
+
+function CommentError({ message }: { message: string }) {
+  return (
+    <p className="text-xs text-destructive" role="alert">
+      Could not save comment. {message}
+    </p>
+  );
+}
 
 export const useActiveCommentIds = () => {
   const portal = useEditor().plugin(CommentsPlugin);
@@ -226,7 +279,7 @@ function CommentInput({
     Boolean(normalizeBody(commentEditor.read.value().children))
   );
   const [saving, setSaving] = React.useState(false);
-  const [failed, setFailed] = React.useState(false);
+  const [failure, setFailure] = React.useState<string | null>(null);
   const submitting = React.useRef(false);
   const dirtyRef = React.useRef(false);
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -250,13 +303,13 @@ function CommentInput({
     );
     submitting.current = true;
     setSaving(true);
-    setFailed(false);
+    setFailure(null);
     onInteractionChange?.(true);
     let applied = false;
     try {
       const saved = await onSubmit(nextBody);
       if (saved.status !== 'applied') {
-        setFailed(true);
+        setFailure(describeCommentFailure(saved));
         return;
       }
       commentEditor.update({ history: 'skip' }).value.replace({
@@ -266,8 +319,8 @@ function CommentInput({
       applied = true;
       dirtyRef.current = false;
       setCanSubmit(false);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(describeCommentError(error));
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -373,7 +426,11 @@ function CommentInput({
                   variant="ghost"
                 >
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary">
-                    <CheckIcon className="size-3 stroke-[3px] text-primary-foreground" />
+                    {saving ? (
+                      <Loader2Icon className="size-3 animate-spin stroke-[3px] text-primary-foreground" />
+                    ) : (
+                      <CheckIcon className="size-3 stroke-[3px] text-primary-foreground" />
+                    )}
                   </span>
                 </Button>
               </div>
@@ -404,18 +461,18 @@ function CommentInput({
                   variant="ghost"
                 >
                   <span className="flex size-6 items-center justify-center rounded-full">
-                    <ArrowUpIcon />
+                    {saving ? (
+                      <Loader2Icon className="animate-spin" />
+                    ) : (
+                      <ArrowUpIcon />
+                    )}
                   </span>
                 </Button>
               </div>
             )}
           </EditorContainer>
         </EditorRoot>
-        {failed && (
-          <p className="text-xs text-destructive" role="alert">
-            Could not save comment. Try again.
-          </p>
-        )}
+        {failure && <CommentError message={failure} />}
       </div>
     </form>
   );
@@ -616,7 +673,7 @@ function CommentMessageRow({
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [reactionMenuOpen, setReactionMenuOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
-  const [failed, setFailed] = React.useState(false);
+  const [failure, setFailure] = React.useState<string | null>(null);
   const submitting = React.useRef(false);
   const interactionChangeRef = React.useRef(onInteractionChange);
   React.useEffect(() => {
@@ -640,19 +697,19 @@ function CommentMessageRow({
     if (submitting.current) return;
     submitting.current = true;
     setSaving(true);
-    setFailed(false);
+    setFailure(null);
     onInteractionChange(`${message.id}:action`, true);
     try {
       const result = await (operation === 'remove'
         ? comments.removeMessage(id, message.id)
         : comments[operation](id));
       if (result.status !== 'applied') {
-        setFailed(true);
+        setFailure(describeCommentFailure(result));
         return;
       }
       if (operation === 'remove') onEditingChange(null);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(describeCommentError(error));
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -663,7 +720,7 @@ function CommentMessageRow({
     if (submitting.current) return;
     submitting.current = true;
     setSaving(true);
-    setFailed(false);
+    setFailure(null);
     setReactionMenuOpen(false);
     onInteractionChange(`${message.id}:action`, true);
     try {
@@ -676,10 +733,10 @@ function CommentMessageRow({
         messageId: message.id,
       });
       if (result.status !== 'applied') {
-        setFailed(true);
+        setFailure(describeCommentFailure(result));
       }
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(describeCommentError(error));
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -708,6 +765,11 @@ function CommentMessageRow({
           {message.editedAt && <span>(edited)</span>}
           {resolved && index === 0 && <span className="ms-1">Resolved</span>}
         </div>
+        {saving && (
+          <span aria-label="Saving" className="ms-2 inline-flex" role="status">
+            <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+          </span>
+        )}
         {kind && (
           <span
             className={cn(
@@ -920,11 +982,7 @@ function CommentMessageRow({
             )}
           </>
         )}
-        {failed && (
-          <p className="text-xs text-destructive" role="alert">
-            Could not save comment. Try again.
-          </p>
-        )}
+        {failure && <CommentError message={failure} />}
       </div>
     </div>
   );

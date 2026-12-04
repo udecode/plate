@@ -7,6 +7,7 @@ import {
   Check,
   CheckIcon,
   CopyIcon,
+  TriangleAlertIcon,
   WrapTextIcon,
 } from 'lucide-react';
 import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
@@ -478,6 +479,10 @@ function CopyButton({
     <Button
       disabled={status === 'copying'}
       onClick={async () => {
+        if (!navigator.clipboard?.writeText) {
+          setStatus('failed');
+          return;
+        }
         setStatus('copying');
         try {
           await navigator.clipboard.writeText(
@@ -491,13 +496,18 @@ function CopyButton({
       title={status === 'failed' ? 'Copy failed. Try again.' : 'Copy'}
       {...props}
     >
-      <span className="sr-only">
+      <span
+        className="sr-only"
+        role={status === 'failed' ? 'alert' : undefined}
+      >
         {status === 'failed' ? 'Copy failed. Try again.' : 'Copy'}
       </span>
       {status === 'copied' ? (
-        <CheckIcon className="!size-3" />
+        <CheckIcon className="size-3!" />
+      ) : status === 'failed' ? (
+        <TriangleAlertIcon className="size-3! text-destructive" />
       ) : (
-        <CopyIcon className="!size-3" />
+        <CopyIcon className="size-3!" />
       )}
     </Button>
   );

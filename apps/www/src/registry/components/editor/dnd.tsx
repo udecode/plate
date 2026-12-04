@@ -261,6 +261,44 @@ const queueGutterTop = (draggable: HTMLElement, read: () => number | null) => {
   pendingGutters.set(draggable, read);
 };
 
+// One pointer hovers one block, so a single pending close is enough. Leaving a
+// block keeps its handle for a short grace so the pointer can cross the gap to
+// the gutter; hovering any other block ends that grace at once.
+const HOVER_CLOSE_GRACE_MS = 175;
+
+let pendingHoverClose: {
+  close: () => void;
+  draggable: HTMLElement;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
+
+const cancelHoverClose = (draggable: HTMLElement) => {
+  if (pendingHoverClose?.draggable !== draggable) return;
+  clearTimeout(pendingHoverClose.timer);
+  pendingHoverClose = null;
+  draggable.removeAttribute('data-hover-grace');
+};
+
+const claimHover = (draggable: HTMLElement) => {
+  const pending = pendingHoverClose;
+
+  if (!pending) return;
+  cancelHoverClose(pending.draggable);
+  if (pending.draggable !== draggable) pending.close();
+};
+
+const scheduleHoverClose = (draggable: HTMLElement, close: () => void) => {
+  claimHover(draggable);
+  draggable.setAttribute('data-hover-grace', '');
+
+  const timer = setTimeout(() => {
+    cancelHoverClose(draggable);
+    close();
+  }, HOVER_CLOSE_GRACE_MS);
+
+  pendingHoverClose = { close, draggable, timer };
+};
+
 // A slash plugin opens on typed input only, so the new block gets a real
 // beforeinput once the editor holds focus.
 const typeSlash = (editor: Editor) => {
@@ -502,6 +540,8 @@ function Draggable(props: RenderNodeWrapperProps) {
         ]
       : [];
   const setHovered = (draggable: HTMLElement, hovered: boolean) => {
+    if (hovered) claimHover(draggable);
+    else cancelHoverClose(draggable);
     if (hovered && !draggable.hasAttribute('data-hovered')) {
       writeGutterTop(draggable, readGutterTop(editor, element, draggable));
     }
@@ -512,6 +552,14 @@ function Draggable(props: RenderNodeWrapperProps) {
   };
 
   const showGutter = topLevel || ownLocked || nodeSelected || selected;
+
+  React.useEffect(() => {
+    const draggable = draggableRef.current;
+
+    return () => {
+      if (draggable) cancelHoverClose(draggable);
+    };
+  }, []);
 
   // Measured before paint and again on hover, never from React state, so the
   // handle shows where it rests. Nested unlocked blocks stay display: none
@@ -543,16 +591,21 @@ function Draggable(props: RenderNodeWrapperProps) {
         // the handles of its cell blocks do not make it flicker. Its row
         // control column stacks above this gutter, and isolate keeps that
         // stacking below menus and toolbars outside the table.
-        isTable && 'isolate hover:[&>.editor-gutterLeft]:opacity-100',
+        isTable &&
+          'isolate [&:is(:hover,[data-hover-grace])>.editor-gutterLeft]:opacity-100',
         renderPath.length > 1 &&
           isTable &&
-          'not-hover:[&>.editor-gutterLeft]:hidden',
+          '[&:not(:hover,[data-hover-grace])>.editor-gutterLeft]:hidden',
         renderPath.length > 1 &&
           !isTable &&
           'not-data-hovered:[&>.editor-gutterLeft]:hidden'
       )}
       data-locked={ownLocked ? 'true' : undefined}
-      onPointerLeave={(event) => setHovered(event.currentTarget, false)}
+      onPointerLeave={(event) => {
+        const draggable = event.currentTarget;
+
+        scheduleHoverClose(draggable, () => setHovered(draggable, false));
+      }}
       onPointerOver={(event) =>
         setHovered(
           event.currentTarget,

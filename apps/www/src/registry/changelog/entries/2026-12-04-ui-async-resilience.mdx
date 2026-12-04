@@ -1,0 +1,30 @@
+---
+id: 2026-12-04-ui-async-resilience
+date: 2026-12-04
+status: draft
+kind: fix
+summary: 'Keep hover controls steady and surface async failures'
+change: { 'type': 'source', 'date': '2026-12-04', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-04-table-dnd-hover-grace","kind":"fix","migrationNotes":[]} -->
+
+- **`table`**, **`dnd`**: Keep table extend bars, column handles and block drag handles visible while the pointer crosses the gap to them.
+
+<!-- entry: {"id":"2026-12-04-ai-menu-anchor","kind":"fix","migrationNotes":[]} -->
+
+- **`ai-menu`**: Open the AI menu on the new block without flashing at the previously used block.
+
+<!-- entry: {"id":"2026-12-04-emoji-resilience","kind":"fix","migrationNotes":[]} -->
+
+- **`emoji-data`**, **`emoji-picker`**: Load the emoji list when GitHub shortcodes fail, time out a hung CDN, add a Retry button to the picker, and resolve cached `:shortcode:` matches before the list loads.
+
+<!-- entry: {"id":"2026-12-04-diagram-timeout","kind":"fix","migrationNotes":[]} -->
+
+- **`code-block-diagram`**, **`code-block-diagram-plantuml`**: Draw the latest source when an earlier render hangs, and time out PlantUML requests after 10 seconds (configurable with `timeout`).
+
+<!-- entry: {"id":"2026-12-04-comment-clipboard-errors","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**, **`code-block-container`**, **`document-tabs`**: Show a spinner while a comment saves, name the reason a comment failed, and report a failed clipboard copy instead of a success.

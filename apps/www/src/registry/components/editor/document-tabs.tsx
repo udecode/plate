@@ -457,7 +457,10 @@ export function DocumentTabsWorkspace({
   const [showOutline, setShowOutline] = React.useState(true);
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [renameDraft, setRenameDraft] = React.useState('');
-  const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = React.useState<{
+    error: boolean;
+    text: string;
+  } | null>(null);
 
   // Fall back to first visible tab whenever active tab is removed or redacted.
   const effectiveActiveTabId = extracted.byId.has(activeTabId)
@@ -549,7 +552,9 @@ export function DocumentTabsWorkspace({
 
   const pageLayout = usePageLayout();
 
-  const flashStatus = React.useCallback((message: string) => {
+  const flashStatus = React.useCallback((text: string, error = false) => {
+    const message = { error, text };
+
     setStatusMessage(message);
     window.setTimeout(() => {
       setStatusMessage((prev) => (prev === message ? null : prev));
@@ -584,16 +589,28 @@ export function DocumentTabsWorkspace({
   );
 
   const handleCopyLink = React.useCallback(
-    (tabId: string) => {
+    async (tabId: string) => {
       const base =
         typeof window !== 'undefined'
           ? window.location.href
           : 'https://platejs.org';
       const url = formatTabUrl(base, tabId);
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(url);
+
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        flashStatus('Could not copy link: clipboard is unavailable', true);
+        return;
       }
-      flashStatus(`Copied link for ?tab=${tabId}`);
+      try {
+        await navigator.clipboard.writeText(url);
+        flashStatus(`Copied link for ?tab=${tabId}`);
+      } catch (error) {
+        flashStatus(
+          error instanceof Error && error.message
+            ? `Could not copy link: ${error.message}`
+            : 'Could not copy link',
+          true
+        );
+      }
     },
     [flashStatus]
   );
@@ -831,7 +848,7 @@ export function DocumentTabsWorkspace({
                 <CopyIcon className="mr-2 size-3.5" />
                 Duplicate
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => handleCopyLink(node.tabId)}>
+              <DropdownMenuItem onClick={() => void handleCopyLink(node.tabId)}>
                 <Link2Icon className="mr-2 size-3.5" />
                 Copy link
               </DropdownMenuItem>
@@ -994,10 +1011,15 @@ export function DocumentTabsWorkspace({
           <div className="flex shrink-0 items-center gap-2">
             {statusMessage && (
               <span
-                className="hidden max-w-64 truncate rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground md:inline"
-                role="status"
+                className={cn(
+                  'max-w-64 truncate rounded-full px-2.5 py-0.5 text-xs',
+                  statusMessage.error
+                    ? 'inline-block bg-destructive/10 text-destructive'
+                    : 'hidden bg-muted text-muted-foreground md:inline'
+                )}
+                role={statusMessage.error ? 'alert' : 'status'}
               >
-                {statusMessage}
+                {statusMessage.text}
               </span>
             )}
 

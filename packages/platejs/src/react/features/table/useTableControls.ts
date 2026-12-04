@@ -31,6 +31,7 @@ import { type TableResizeHandle, useTableResize } from './useTableResize';
 
 const TABLE_RESIZE_EDGE = 8;
 const TABLE_TOUCH_RESIZE_EDGE = 6;
+const TABLE_CONTROLS_CLOSE_GRACE_MS = 175;
 const TABLE_RESIZE_STEP = 16;
 const TABLE_EXTEND_DRAG_THRESHOLD = 8;
 const TABLE_EXTEND_ROW_STEP = 36;
@@ -152,6 +153,11 @@ export type TableControlsResult = Readonly<{
   rowsResizable: boolean;
   setMenuOpen: (open: boolean) => void;
   suggesting: boolean;
+  /**
+   * Wrapper pointer handlers. The wrapper element carries `data-table-hovered`
+   * from pointer enter until a short close grace after pointer leave, so hover
+   * chrome can stay visible while the pointer crosses to controls outside it.
+   */
   wrapperProps: React.HTMLAttributes<HTMLDivElement> & {
     'data-table-wrapper': 'true';
   };
@@ -363,9 +369,22 @@ export const useTableControls = ({
   const suppressExtendClickTimerRef = React.useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
+  const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const cancelClose = () => {
+    if (closeTimerRef.current === null) return;
+    clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+  };
 
   React.useEffect(
     () => () => {
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       if (suppressClickTimerRef.current !== null) {
         clearTimeout(suppressClickTimerRef.current);
         suppressClickTimerRef.current = null;
@@ -947,6 +966,7 @@ export const useTableControls = ({
     handle: TableResizeHandle
   ) => {
     if (!beginResize(event, handle)) return;
+    cancelClose();
     resizingRef.current = true;
     heldRef.current = false;
     insertGapRef.current = { column: null, row: null };
@@ -1382,6 +1402,13 @@ export const useTableControls = ({
   );
 
   const track = (event: React.PointerEvent<HTMLDivElement>) => {
+    cancelClose();
+    if (
+      wrapperRef.current &&
+      !wrapperRef.current.hasAttribute('data-table-hovered')
+    ) {
+      wrapperRef.current.setAttribute('data-table-hovered', 'true');
+    }
     if (
       resizingRef.current ||
       columnDragRef.current ||
@@ -1940,6 +1967,7 @@ export const useTableControls = ({
         const target = event.target as Element;
 
         if (!isOwnTarget(target)) return;
+        cancelClose();
         if (
           overlayRef.current?.contains(target) ||
           target.closest('[data-table-extend-bar]')
@@ -1969,13 +1997,24 @@ export const useTableControls = ({
         hide();
         armHeldRelease();
       },
+      onPointerEnter: () => {
+        cancelClose();
+        wrapperRef.current?.setAttribute('data-table-hovered', 'true');
+      },
       onPointerLeave: () => {
         pointerInsideRef.current = false;
-        if (resizingRef.current || columnDragRef.current) return;
-        paintIndicator(hoverIndicatorRef, null);
-        if (isLatched()) return;
-        activeRef.current = null;
-        refresh();
+        cancelClose();
+        // Grace keeps the controls alive while the pointer crosses the gap to
+        // an extend bar or the drag gutter outside the wrapper box.
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          if (resizingRef.current || columnDragRef.current) return;
+          wrapperRef.current?.removeAttribute('data-table-hovered');
+          paintIndicator(hoverIndicatorRef, null);
+          if (isLatched()) return;
+          activeRef.current = null;
+          refresh();
+        }, TABLE_CONTROLS_CLOSE_GRACE_MS);
       },
       onPointerMove: track,
       onPointerUp: (event) => {

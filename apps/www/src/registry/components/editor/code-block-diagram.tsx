@@ -941,16 +941,23 @@ function useDiagramPicture(
           }
         )
         .finally(() => {
-          current.unsettled = null;
+          if (current.unsettled === controller) current.unsettled = null;
           scheduleIdle(drain);
         });
     };
 
     current.enabled = enabled;
     current.generation = emptyGeneration;
+    // A stale render is dropped at once rather than awaited, so a slow or hung
+    // one cannot hold the latest source behind it.
     if (current.renderer !== renderer || empty) {
       current.unsettled?.abort();
+      current.unsettled = null;
       current.renderer = renderer;
+      current.requested = null;
+    } else if (current.unsettled && source !== current.requested) {
+      current.unsettled.abort();
+      current.unsettled = null;
       current.requested = null;
     }
     current.next =

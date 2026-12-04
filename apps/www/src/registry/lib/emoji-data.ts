@@ -19,6 +19,7 @@ const SHORTCODES_KEY = `emoji-shortcodes:v1:${EMOJIBASE_URL}`;
 const FREQUENT_KEY = 'emoji-frequent:v1';
 const MAX_FREQUENT = 64;
 const SKIN_TONE_KEY = 'emoji-skin-tone:v1';
+const LOAD_TIMEOUT_MS = 10_000;
 const TRAILING_COLON = /:$/;
 const SEPARATOR_PATTERN = /[\s_-]+/;
 // Shortcode files key emoji by hexcode, frimousse keeps only the glyph, and
@@ -85,22 +86,50 @@ function parseShortcodes(text: string) {
   return shortcodes.size > 0 ? shortcodes : null;
 }
 
+let storedShortcodes: Map<string, readonly string[]> | null | undefined;
+let storedGlyphByShortcode: Map<string, string> | undefined;
+
 function readStoredShortcodes() {
+  if (storedShortcodes !== undefined) return storedShortcodes;
+
   try {
     const stored = localStorage.getItem(SHORTCODES_KEY);
 
-    return stored ? parseShortcodes(stored) : null;
+    storedShortcodes = stored ? parseShortcodes(stored) : null;
   } catch {
-    return null;
+    storedShortcodes = null;
   }
+
+  return storedShortcodes;
 }
 
-async function loadShortcodes() {
+// The cached shortcodes answer an exact `:code:` while the catalog loads.
+function findStoredShortcodeGlyph(code: string) {
+  if (!storedGlyphByShortcode) {
+    storedGlyphByShortcode = new Map();
+
+    for (const [glyph, codes] of readStoredShortcodes() ?? []) {
+      for (const shortcode of codes) {
+        const lower = shortcode.toLowerCase();
+
+        if (!storedGlyphByShortcode.has(lower)) {
+          storedGlyphByShortcode.set(lower, glyph);
+        }
+      }
+    }
+  }
+
+  return storedGlyphByShortcode.get(code);
+}
+
+async function loadShortcodes(signal: AbortSignal) {
   const stored = readStoredShortcodes();
 
   if (stored) return stored;
 
-  const response = await fetch(`${EMOJIBASE_URL}/en/shortcodes/github.json`);
+  const response = await fetch(`${EMOJIBASE_URL}/en/shortcodes/github.json`, {
+    signal,
+  });
 
   if (!response.ok) {
     throw new Error(`Emoji shortcodes failed to load (${response.status}).`);
@@ -132,15 +161,19 @@ const setStatus = (next: EmojiStatus) => {
 
 /**
  * frimousse caches Emojibase in localStorage and drops emoji the device
- * cannot draw, so only the shortcodes need a cache of their own.
+ * cannot draw, so only the shortcodes need a cache of their own. Shortcodes
+ * are optional: without them the list still loads and only `:code:` matching
+ * goes away. Both requests time out, so a hung CDN ends in `failed`.
  */
 function loadEmojis() {
   if (!pending) {
     if (status === 'failed') setStatus('loading');
 
+    const signal = AbortSignal.timeout(LOAD_TIMEOUT_MS);
+
     pending = Promise.all([
-      defaultEmojiDataResolver('en', { emojibaseUrl: EMOJIBASE_URL }),
-      loadShortcodes(),
+      defaultEmojiDataResolver('en', { emojibaseUrl: EMOJIBASE_URL, signal }),
+      loadShortcodes(signal).catch(() => new Map<string, readonly string[]>()),
     ]).then(([data, shortcodes]) => {
       const byShortcode = new Map<string, EmojiEntry>();
       const entryByGlyph = new Map<string, EmojiEntry>();
@@ -193,6 +226,11 @@ function loadEmojis() {
 
 /** The data source for frimousse pickers, shared with the `:` popup. */
 export const resolveEmojiData: EmojiDataResolver = () => loadEmojis();
+
+/** Starts loading the shared emoji list, or retries it after a failure. */
+export function loadEmojiData() {
+  void loadEmojis();
+}
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -268,16 +306,27 @@ export function getEmojiShortcode(emoji: string) {
 }
 
 /**
- * Synchronously resolves an exact GitHub shortcode from the loaded catalog,
- * applying the user's persisted skin tone. Returns null before the catalog loads.
+ * Synchronously resolves an exact GitHub shortcode, applying the user's
+ * persisted skin tone. Before the catalog loads, it answers from shortcodes
+ * cached by an earlier visit, without skin tone, or returns null.
  */
 export function findExactShortcodeEmoji(code: string): EmojiPick | null {
+  const normalized = code.toLowerCase();
+
   if (!catalog) {
     void loadEmojis();
-    return null;
+
+    const glyph = findStoredShortcodeGlyph(normalized);
+
+    return glyph
+      ? {
+          emoji: glyph,
+          label: normalized.replaceAll('_', ' '),
+          shortcode: normalized,
+        }
+      : null;
   }
 
-  const normalized = code.toLowerCase();
   const entry = catalog.byShortcode.get(normalized);
 
   if (!entry) return null;
@@ -400,9 +449,9 @@ export function useFrequentEmojis(limit = 9): readonly EmojiPick[] {
 }
 
 /**
- * Loads the shared emoji list for a non-null query and returns its status and
- * ranked matches with the user's persisted skin tone applied. After a failure,
- * each new query retries the load.
+ * Loads the shared emoji list on mount and returns its status and ranked
+ * matches for a non-null query with the user's persisted skin tone applied.
+ * After a failure, each new query retries the load.
  */
 export function useEmojiSearch(query: string | null) {
   const current = React.useSyncExternalStore(
@@ -426,7 +475,7 @@ export function useEmojiSearch(query: string | null) {
   }, [current, query, skinTone]);
 
   React.useEffect(() => {
-    if (query !== null) void loadEmojis();
+    void loadEmojis();
   }, [query]);
 
   return { results, status: current };

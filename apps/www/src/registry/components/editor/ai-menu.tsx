@@ -261,6 +261,9 @@ export function AIChatEditor({
   );
 }
 
+const toAnchorElement = (dom: HTMLElement | null | undefined) =>
+  dom?.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ?? dom ?? null;
+
 const isChatBusy = (chat: InlineAIChat | null) =>
   chat?.status === 'submitted' || chat?.status === 'streaming';
 
@@ -281,9 +284,6 @@ export function AIMenu() {
   const isFocusedLast = useFocusedLast();
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
-  const [anchorElement, setAnchorElement] = React.useState<HTMLElement | null>(
-    null
-  );
   const busy = status === 'streaming' || isChatBusy(chat);
   const anchorNode = useEditorSelector((current) => {
     if (!storeOpen) return null;
@@ -321,19 +321,42 @@ export function AIMenu() {
     return current.read.nodes.block()?.[0] ?? null;
   });
 
-  // The anchor moves when the menu opens on another block, when the anchored
-  // block is replaced, and when a draft wraps its block, so it resolves once
-  // after each of those commits.
+  // Closing drops the anchor, and opening or moving to another block resolves
+  // the new one during render, so the popover never paints a frame against
+  // the previous block. A node not mounted yet keeps the open anchor until the
+  // frame below resolves it.
+  const [anchor, setAnchor] = React.useState<{
+    element: HTMLElement | null;
+    node: typeof anchorNode;
+    open: boolean;
+  }>({ element: null, node: null, open: false });
+
+  if (anchor.open !== storeOpen || anchor.node !== anchorNode) {
+    setAnchor({
+      element: storeOpen
+        ? (toAnchorElement(
+            anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null
+          ) ?? (anchor.open ? anchor.element : null))
+        : null,
+      node: anchorNode,
+      open: storeOpen,
+    });
+  }
+
+  const anchorElement = anchor.element;
+
+  // A draft wraps its block after the commit that creates it, so the anchor
+  // resolves again once the DOM settles.
   React.useEffect(() => {
     if (!storeOpen) return undefined;
 
     const frame = window.requestAnimationFrame(() => {
-      const dom = anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null;
+      const element = toAnchorElement(
+        anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null
+      );
 
-      setAnchorElement(
-        dom?.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ??
-          dom ??
-          null
+      setAnchor((current) =>
+        current.open ? { ...current, element } : current
       );
     });
 

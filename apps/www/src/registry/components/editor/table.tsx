@@ -673,7 +673,7 @@ function TableControls({
       ref={wrapperRef}
       {...controls.wrapperProps}
       className={cn(
-        'group/table relative [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:hover>[data-table-extend-bar]]:opacity-100 [&:hover>[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100',
+        'group/table relative [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])>[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])>[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100',
         fitContent ? 'w-fit' : 'w-full'
       )}
     >
@@ -694,7 +694,9 @@ function TableControls({
             {...extendRowProps}
             aria-label="Add row"
             className={cn(
-              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none',
+              // The before: bridge fills the 4px gap above the bar, so the
+              // pointer never leaves the wrapper on its way to the button.
+              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
               'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
               'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
               controls.extendPreview?.axis === 'row' &&
@@ -720,7 +722,7 @@ function TableControls({
             {...extendColProps}
             aria-label="Add column"
             className={cn(
-              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none',
+              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
               'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
               'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
               controls.extendPreview?.axis === 'column' &&

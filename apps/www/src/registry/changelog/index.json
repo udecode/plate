@@ -256,6 +256,35 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-ui-async-resilience",
+      "href": "/registry/changelog/2026-12-04-ui-async-resilience.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep hover controls steady and surface async failures",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "table",
+        "dnd",
+        "ai-menu",
+        "emoji-data",
+        "emoji-picker",
+        "code-block-diagram",
+        "code-block-diagram-plantuml",
+        "comment",
+        "code-block-container",
+        "document-tabs"
+      ],
+      "entries": 5,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-vault-bridge-workbench-and-demo",
       "href": "/registry/changelog/2026-12-04-vault-bridge-workbench-and-demo.json",
       "status": "draft",

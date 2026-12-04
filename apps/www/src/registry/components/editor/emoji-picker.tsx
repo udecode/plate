@@ -34,6 +34,7 @@ import {
 import {
   type EmojiPick,
   getEmojiShortcode,
+  loadEmojiData,
   recordFrequentEmoji,
   resolveEmojiData,
   useEmojiSearch,
@@ -258,7 +259,19 @@ function EmojiPickerPanel({
 
   const overlay =
     status === 'failed' ? (
-      <EmojiPickerStatus>Emoji unavailable</EmojiPickerStatus>
+      <EmojiPickerStatus>
+        <div className="flex flex-col items-center gap-2" role="alert">
+          Emoji failed to load.
+          <button
+            className="h-7 rounded-md border px-2.5 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+            data-slot="emoji-picker-retry"
+            type="button"
+            onClick={loadEmojiData}
+          >
+            Retry
+          </button>
+        </div>
+      </EmojiPickerStatus>
     ) : search ? (
       <EmojiSearchResults
         active={active}

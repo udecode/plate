@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-ui-async-resilience",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-ui-async-resilience.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep hover controls steady and surface async failures",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-data",
+      "files": ["apps/www/src/registry/lib/emoji-data.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-picker",
+      "files": ["apps/www/src/registry/components/editor/emoji-picker.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-diagram",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram-static.tsx",
+        "apps/www/src/registry/components/editor/code-block-diagram.tsx",
+        "apps/www/src/registry/components/editor/live-explainer-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-diagram-plantuml",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram-plantuml.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-table-dnd-hover-grace",
+      "kind": "fix",
+      "summary": "Keep table extend bars, column handles and block drag handles visible while the pointer crosses the gap to them.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "dnd"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ui-async-resilience",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-ai-menu-anchor",
+      "kind": "fix",
+      "summary": "Open the AI menu on the new block without flashing at the previously used block.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ui-async-resilience",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-emoji-resilience",
+      "kind": "fix",
+      "summary": "Load the emoji list when GitHub shortcodes fail, time out a hung CDN, add a Retry button to the picker, and resolve cached `:shortcode:` matches before the list loads.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["emoji-data", "emoji-picker"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ui-async-resilience",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-diagram-timeout",
+      "kind": "fix",
+      "summary": "Draw the latest source when an earlier render hangs, and time out PlantUML requests after 10 seconds (configurable with `timeout`).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-diagram", "code-block-diagram-plantuml"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ui-async-resilience",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-comment-clipboard-errors",
+      "kind": "fix",
+      "summary": "Show a spinner while a comment saves, name the reason a comment failed, and report a failed clipboard copy instead of a success.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment", "code-block-container", "document-tabs"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-ui-async-resilience",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
