@@ -268,6 +268,7 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'playbook-ethical-wall-and-clause-lock': '条款手册锁定与伦理隔离墙',
   'press-redaction': '发布文档与 /llms.txt 脱敏',
   'procedure-enforcement': '流程步骤强制执行',
+  'raster-image-region-redaction': '字节级光栅图像区域脱敏',
   'records-aggregate-oracle': '聚合查询小分桶防推断抑制',
   'records-field-acl': '记录字段级 ACL',
   'relations-workbook-acl': '关联汇总与多表工作簿证明',

@@ -196,6 +196,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       { id: 'gitsync-premerge-security', title: 'Git/MDX pre-merge gates' },
       { id: 'immutable-audit-chain', title: 'Immutable audit chain' },
       { id: 'compliance-pdf', title: 'Compliance PDF export' },
+      {
+        id: 'raster-image-region-redaction',
+        title: 'Byte-stripped raster image-region redaction',
+      },
     ],
     id: 'publishing',
   },

@@ -1,16 +1,16 @@
 ---
 title: 安全验证包
-description: 在发布变更前于 CI 中运行 40 项确定性必拦安全金丝雀测试并校验实时安全配置。
+description: 在发布变更前于 CI 中运行 41 项确定性必拦安全金丝雀测试并校验实时安全配置。
 ---
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它会检查你的实时 `PlateSecurityKernel` 配置是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 40 项必拦安全金丝雀测试。
+`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它会检查你的实时 `PlateSecurityKernel` 配置是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 41 项必拦安全金丝雀测试。
 
 ## 强制保障内容
 
 - **快速失败的配置就绪门禁：** `assertSecurityProfileReady(kernel.profile)` 在 CI 运行更深层套件之前，先拒绝缺少非空 `policyVersion`、脱敏规则、仅建议式智能体限制、审计哈希链、审批门禁或媒体白名单的策略。
-- **40 项确定性必拦安全金丝雀（`runPlateSecurityCanaries`）：** 覆盖四大安全类别：
+- **41 项确定性必拦安全金丝雀（`runPlateSecurityCanaries`）：** 覆盖四大安全类别：
   - **数据脱敏与 ACL：** 线上级区块、章节、标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
   - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 智能体限制、托管工作区策略、输入器 DLP、Live Blocks 与 MCP Apps CSP 守卫、产物锁定、分享/二创分支与白板隔离。
   - **审批与审计追踪：** 修订版锁定审批、职责分离、投票法定人数、签署包、手写审阅门禁与防篡改 WORM 审计链。
