@@ -693,6 +693,30 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A launch spec with in-page tabs for Overview, API Spec and Rollout, toggle headings 2 to 4, and an AI block that refreshes its risk summary as a tracked suggestion; switch the page to CloudSafe private and every AI path locks.',
+    files: [
+      {
+        path: 'examples/inline-tabs-ai-block-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/inline-tabs-ai-block-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [
+        { route: '/docs/details', title: 'Details' },
+        { route: '/docs/suggestion', title: 'Suggestion' },
+      ],
+    },
+    name: 'inline-tabs-ai-block-demo',
+    title: 'Inline tabs and AI blocks',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

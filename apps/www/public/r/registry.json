@@ -5140,6 +5140,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-tooltip.json",
+        "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/use-shortcut-props.json",
         "button",
@@ -6132,8 +6133,10 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/ai-block-static.json",
         "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
+        "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/media-url-dialog.json",
         "https://platejs.org/r/turn-into-block.json"
       ],
@@ -6247,6 +6250,7 @@
         "sonner"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/user-directory.json",
         "button",
         "native-select"
@@ -7768,6 +7772,189 @@
       "type": "registry:component"
     },
     {
+      "name": "inline-tabs",
+      "title": "Inline Tabs",
+      "description": "In-page tabs: each reader picks a tab without editing the page, Find opens the tab that holds a match, tabs cap at 12, and removing the last tab keeps its content.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block-engine.json",
+        "https://platejs.org/r/inline-tabs-static.json",
+        "button",
+        "input",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/inline-tabs.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/inline-tabs.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/details",
+            "title": "Details"
+          }
+        ],
+        "examples": [
+          "inline-tabs-ai-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "inline-tabs-static",
+      "title": "Inline Tabs Static",
+      "description": "Server plugin and zero-JS renderer for inline tabs: every tab stacks under its title, with symmetric HTML and Markdown codecs.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block-engine.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/inline-tabs-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/inline-tabs-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/inline-tabs-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/inline-tabs-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/details",
+            "title": "Details"
+          }
+        ],
+        "examples": [
+          "inline-tabs-ai-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "ai-block",
+      "title": "AI Block",
+      "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block-engine.json",
+        "https://platejs.org/r/ai-block-static.json",
+        "button",
+        "native-select",
+        "popover",
+        "textarea"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/ai-block.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/ai-block.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "inline-tabs-ai-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "ai-block-static",
+      "title": "AI Block Static",
+      "description": "Server plugin and zero-JS renderer for AI blocks: prompt, scope and the last accepted body, with forged approval fields dropped on import.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block-engine.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/ai-block-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/ai-block-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/ai-block-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/ai-block-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "inline-tabs-ai-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "page-ai-menu",
+      "title": "Page AI Menu",
+      "description": "Page header actions: Copy page as Markdown and Use with AI (ChatGPT, Claude, Copy Markdown for AI), turned off with a shield badge on CloudSafe-private or secret-bearing pages.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "sonner",
+        "unified@^11.0.5"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block-engine.json",
+        "button",
+        "dropdown-menu"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/page-ai-menu.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/page-ai-menu.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/markdown",
+            "title": "Markdown"
+          }
+        ],
+        "examples": [
+          "inline-tabs-ai-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "supertags",
       "title": "Workspace Supertags",
       "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
@@ -8536,6 +8723,18 @@
       "files": [
         {
           "path": "src/registry/lib/workspace-ai-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "ai-block-engine",
+      "description": "Zero-dependency engine for inline tabs and AI blocks: tab title and cap rules, CloudSafe page and section checks, prompt approval digests, secret-taint and prompt-injection guards, and page AI share links.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/ai-block-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -10042,6 +10241,54 @@
       "meta": {
         "containerClassName": "h-dvh",
         "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "inline-tabs-ai-block-demo",
+      "title": "Inline tabs and AI blocks",
+      "description": "A launch spec with in-page tabs for Overview, API Spec and Rollout, toggle headings 2 to 4, and an AI block that refreshes its risk summary as a tracked suggestion; switch the page to CloudSafe private and every AI path locks.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-block.json",
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/details.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/inline-tabs.json",
+        "https://platejs.org/r/markdown.json",
+        "https://platejs.org/r/page-ai-menu.json",
+        "https://platejs.org/r/slash.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "label",
+        "switch"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/inline-tabs-ai-block-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/inline-tabs-ai-block-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
+        "docs": [
+          {
+            "route": "/docs/details",
+            "title": "Details"
+          },
           {
             "route": "/docs/suggestion",
             "title": "Suggestion"

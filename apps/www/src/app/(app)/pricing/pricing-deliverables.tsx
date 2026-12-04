@@ -251,7 +251,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'workspace-ai': {
     description:
-      '独立 Cloudflare Worker（无需编辑器运行时）、D1/Cron 原子日配额与租约围栏定时 AI 任务、页面级指令与工作区技能上下文编译、共享弹窗页面级智能体访问控制、防 SSRF 自带密钥 LLM 出站以及通用的 Potion 就绪 Workspace AI 客户端。',
+      '独立 Cloudflare Worker（无需编辑器运行时）、D1/Cron 原子日配额与租约围栏定时 AI 任务、定时 AI Block 刷新提案与审批引擎、页面级指令与工作区技能上下文编译、共享弹窗页面级智能体访问控制、防 SSRF 自带密钥 LLM 出站，以及通用的 Potion 就绪辅助函数（Workspace AI 客户端与 createPotionPageAiActions）。',
     infra: 'Cloudflare Workers + D1 + Cron 触发器（无需 platejs 运行时）',
     title: '工作区伴随 AI 对话与定时任务 Worker',
   },
@@ -336,6 +336,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'wire-redaction': '同步帧线上级读取脱敏',
   'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
     '工作区 AI 共享弹窗智能体访问授权、定时任务防提权、零泄露上下文/技能防火墙与 WORM pwa1. 回执',
+  'ai-block-prompt-injection-and-cloudsafe-egress':
+    'AI Block 提示词注入漂移防护、CloudSafe 出站拦截、受众越权外泄防火墙、直接写入绕过拦截与 WORM pwa1. 回执',
   'workspace-branch-inbox-and-refactor-locks':
     '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
   'workspace-migration-quarantine-dlp-and-cloudsafe':

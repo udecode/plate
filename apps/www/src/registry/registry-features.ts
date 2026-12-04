@@ -2246,6 +2246,99 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'In-page tabs: each reader picks a tab without editing the page, Find opens the tab that holds a match, tabs cap at 12, and removing the last tab keeps its content.',
+    files: [
+      {
+        path: 'components/editor/inline-tabs.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/details', title: 'Details' }],
+      examples: ['inline-tabs-ai-block-demo'],
+    },
+    name: 'inline-tabs',
+    title: 'Inline Tabs',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugin and zero-JS renderer for inline tabs: every tab stacks under its title, with symmetric HTML and Markdown codecs.',
+    files: [
+      {
+        path: 'components/editor/inline-tabs-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/inline-tabs-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/details', title: 'Details' }],
+      examples: ['inline-tabs-ai-block-demo'],
+    },
+    name: 'inline-tabs-static',
+    title: 'Inline Tabs Static',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
+    files: [
+      {
+        path: 'components/editor/ai-block.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['inline-tabs-ai-block-demo'],
+    },
+    name: 'ai-block',
+    title: 'AI Block',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugin and zero-JS renderer for AI blocks: prompt, scope and the last accepted body, with forged approval fields dropped on import.',
+    files: [
+      {
+        path: 'components/editor/ai-block-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/ai-block-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['inline-tabs-ai-block-demo'],
+    },
+    name: 'ai-block-static',
+    title: 'AI Block Static',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Page header actions: Copy page as Markdown and Use with AI (ChatGPT, Claude, Copy Markdown for AI), turned off with a shield badge on CloudSafe-private or secret-bearing pages.',
+    files: [
+      {
+        path: 'components/editor/page-ai-menu.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/markdown', title: 'Markdown' }],
+      examples: ['inline-tabs-ai-block-demo'],
+    },
+    name: 'page-ai-menu',
+    title: 'Page AI Menu',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.',
     files: [
       {

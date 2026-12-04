@@ -73,7 +73,10 @@ export interface PinnedContextDigest {
 
 export interface ScheduledAiTask {
   readonly approvalMode: WorkspaceAiApprovalMode;
+  readonly approvedApprovalDigestSha256?: string;
   readonly attachedPageIds: readonly string[];
+  readonly contextScope?: 'page' | 'section' | 'tab';
+  readonly contextTargetId?: string | null;
   readonly createdAtMs: number;
   readonly creatorActorId: string;
   readonly creatorCeilingAccess: WorkspaceAgentAccessLevel;
@@ -86,12 +89,14 @@ export interface ScheduledAiTask {
   readonly maxRunsPerDay: number;
   readonly nextRunAtMs: number;
   readonly onInstructionDrift?: ScheduledInstructionDriftPolicy;
+  readonly pausedReason?: string | null;
   readonly pinnedContextDigests: readonly PinnedContextDigest[];
   readonly pinnedGrantId: string;
   readonly prompt: string;
   readonly revision: number;
   readonly skillPageIds: readonly string[];
   readonly spaceId: string;
+  readonly targetBlockId?: string;
   readonly targetPageId: string;
   readonly taskId: string;
   readonly title: string;

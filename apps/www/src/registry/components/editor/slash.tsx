@@ -15,6 +15,7 @@ import {
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
+  Heading4Icon,
   ImageIcon,
   LightbulbIcon,
   ListIcon,
@@ -41,9 +42,13 @@ import {
   BaseListPlugin,
   BaseParagraphPlugin,
   type Element as PlateElement,
+  ElementApi,
   type PluginTransaction,
+  type Path,
+  PathApi,
   type Range,
   RangeApi,
+  SelectionApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { BaseBoardPlugin } from 'platejs/board';
@@ -79,6 +84,7 @@ import {
   type LeafFormat,
 } from '@/registry/lib/turn-into-block';
 
+import { BaseAiBlockPlugin } from './ai-block-plugin';
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
   type CommandArgument,
@@ -96,6 +102,10 @@ import {
   useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
+import {
+  BaseInlineTabGroupPlugin,
+  INLINE_TAB_ITEM_TYPE,
+} from './inline-tabs-plugin';
 import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
@@ -230,10 +240,18 @@ const isTitle = (editor: Editor, tx: CanTransaction) => {
   );
 };
 
+type SlashHeadingLevel = 1 | 2 | 3 | 4;
+
+const hasHeadingLevel = (editor: Editor, level: SlashHeadingLevel) => {
+  const heading = editor.plugin(BaseHeadingPlugin);
+
+  return heading.installed && heading.store.get().levels.includes(level);
+};
+
 const upsertHeading = (
   editor: Editor,
   tx: CanTransaction,
-  level: 1 | 2 | 3
+  level: SlashHeadingLevel
 ) => {
   const heading = tx.plugin(BaseHeadingPlugin);
 
@@ -242,7 +260,129 @@ const upsertHeading = (
     : heading.upsert({ level }, { select: true });
 };
 
+const hasToggleHeading = (editor: Editor, level: SlashHeadingLevel) =>
+  editor.plugin(BaseDetailsPlugin).installed &&
+  editor.plugin(BaseDetailsSummaryPlugin).installed &&
+  hasHeadingLevel(editor, level);
+
+const summaryLevelAtSelection = (editor: Editor) => {
+  const summary = editor.plugin(BaseDetailsSummaryPlugin);
+  const block = editor.read.selection() ? editor.read.nodes.block() : undefined;
+
+  return summary.installed && block?.[0].type === summary.schema.type
+    ? ((block[0].level as number | undefined) ?? 0)
+    : undefined;
+};
+
+/**
+ * Toggle heading N: a details block whose summary has heading level N. On a
+ * summary it only changes the level. Elsewhere it inserts (`upsert`) or wraps
+ * the selected blocks (`wrap`) in a details block, then sets the level on that
+ * block's summary alone, so the wrapped body blocks keep their own types.
+ */
+export const applyToggleHeading = (
+  editor: Editor,
+  tx: CanTransaction,
+  level: SlashHeadingLevel,
+  mode: 'insert' | 'turn-into'
+): boolean => {
+  const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
+  const block = tx.nodes.block();
+
+  if (block?.[0].type === summaryType) {
+    if (block[0].level === level) return false;
+
+    tx.nodes.set({ level } as Partial<PlateElement>, { at: block[1] });
+
+    return true;
+  }
+
+  const before = tx.selection();
+  // Wrapping selected blocks puts the details block where the first one was.
+  const firstSelectedPath =
+    before && SelectionApi.isNode(before)
+      ? before.paths.toSorted(PathApi.compare)[0]
+      : undefined;
+  const details = tx.plugin(BaseDetailsPlugin);
+  const applied =
+    mode === 'insert' ? details.upsert({}, { select: true }) : details.wrap();
+
+  if (!applied) return false;
+
+  const detailsType = editor.plugin(BaseDetailsPlugin).schema.type;
+  const after = tx.selection();
+  const detailsPath = firstSelectedPath
+    ? ElementApi.isElementType(
+        tx.nodes.get(firstSelectedPath)?.[0],
+        detailsType
+      )
+      ? firstSelectedPath
+      : undefined
+    : after && !SelectionApi.isNode(after)
+      ? tx.nodes.above({
+          at: RangeApi.start(after),
+          type: BaseDetailsPlugin,
+        })?.[1]
+      : undefined;
+
+  if (!detailsPath) return false;
+
+  const summaryPath: Path = [...detailsPath, 0];
+
+  if (!ElementApi.isElementType(tx.nodes.get(summaryPath)?.[0], summaryType)) {
+    return false;
+  }
+
+  tx.nodes.set({ level } as Partial<PlateElement>, { at: summaryPath });
+
+  return true;
+};
+
+const HEADING_ICONS: Record<SlashHeadingLevel, React.ReactNode> = {
+  1: <Heading1Icon />,
+  2: <Heading2Icon />,
+  3: <Heading3Icon />,
+  4: <Heading4Icon />,
+};
+
+const headingItem = (
+  level: SlashHeadingLevel,
+  keywords: readonly string[]
+): Item => ({
+  icon: HEADING_ICONS[level],
+  isAvailable: (editor) => hasHeadingLevel(editor, level),
+  keywords: [...keywords, `h${level}`],
+  label: `Heading ${level}`,
+  shortcut: '#'.repeat(level),
+  onSelect: (editor, tx) => upsertHeading(editor, tx, level),
+});
+
+const ToggleHeadingIcon = ({ level }: { level: SlashHeadingLevel }) => (
+  <span className="flex items-center text-xs leading-none font-semibold">
+    <ChevronRightIcon className="size-3! [&:dir(rtl)]:rotate-180" />
+    {level}
+  </span>
+);
+
+const toggleHeadingItem = (level: SlashHeadingLevel): Item => ({
+  icon: <ToggleHeadingIcon level={level} />,
+  isAvailable: (editor) => hasToggleHeading(editor, level),
+  keywords: ['toggle', 'collapsible', `toggle h${level}`, `th${level}`],
+  label: `Toggle heading ${level}`,
+  onSelect: (editor, tx) => applyToggleHeading(editor, tx, level, 'insert'),
+});
+
 const TURN_INTO_PREFIX = 'Turn into ';
+
+const turnIntoToggleHeadingItem = (level: SlashHeadingLevel): Item => ({
+  icon: <ToggleHeadingIcon level={level} />,
+  isAvailable: (editor) =>
+    hasToggleHeading(editor, level) &&
+    summaryLevelAtSelection(editor) !== level,
+  keywords: ['convert', `turn toggle h${level}`, 'turn toggle heading'],
+  label: `${TURN_INTO_PREFIX}Toggle heading ${level}`,
+  onSelect: (editor, tx) => applyToggleHeading(editor, tx, level, 'turn-into'),
+});
 
 const turnIntoLeafItem = ({
   format,
@@ -310,30 +450,10 @@ const groups: Group[] = [
             ? tx.blocks.reset({ unset: ['level'] })
             : tx.plugin(BaseParagraphPlugin).upsert({}, { select: true }),
       },
-      {
-        icon: <Heading1Icon />,
-        isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
-        keywords: ['title', 'h1'],
-        label: 'Heading 1',
-        shortcut: '#',
-        onSelect: (editor, tx) => upsertHeading(editor, tx, 1),
-      },
-      {
-        icon: <Heading2Icon />,
-        isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
-        keywords: ['subtitle', 'h2'],
-        label: 'Heading 2',
-        shortcut: '##',
-        onSelect: (editor, tx) => upsertHeading(editor, tx, 2),
-      },
-      {
-        icon: <Heading3Icon />,
-        isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
-        keywords: ['subtitle', 'h3'],
-        label: 'Heading 3',
-        shortcut: '###',
-        onSelect: (editor, tx) => upsertHeading(editor, tx, 3),
-      },
+      headingItem(1, ['title']),
+      headingItem(2, ['subtitle']),
+      headingItem(3, ['subtitle']),
+      headingItem(4, ['subheading']),
       {
         icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
         isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
@@ -373,6 +493,10 @@ const groups: Group[] = [
         onSelect: (_editor, tx) =>
           tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
       },
+      toggleHeadingItem(1),
+      toggleHeadingItem(2),
+      toggleHeadingItem(3),
+      toggleHeadingItem(4),
       {
         icon: <Code2 />,
         isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
@@ -479,6 +603,29 @@ const groups: Group[] = [
       columnsItem(2),
       columnsItem(3),
       {
+        icon: <Columns2Icon />,
+        // Tab groups never nest, even through a details or a callout.
+        isAvailable: (editor) =>
+          editor.plugin(BaseInlineTabGroupPlugin).installed &&
+          !editor.read.nodes.above({ type: INLINE_TAB_ITEM_TYPE }),
+        keywords: ['tabs', 'tabbed', 'segmented'],
+        label: 'Inline tabs',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseInlineTabGroupPlugin).insert(undefined, {
+            select: true,
+          }),
+      },
+      {
+        icon: <SparklesIcon />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseAiBlockPlugin).installed &&
+          !editor.read.nodes.above({ type: BaseAiBlockPlugin }),
+        keywords: ['ai block', 'prompt', 'refresh', 'summary'],
+        label: 'AI block',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseAiBlockPlugin).insert({}, { select: true }),
+      },
+      {
         focusEditor: false,
         icon: <RadicalIcon />,
         isAvailable: (editor) => editor.plugin(BaseEquationPlugin).installed,
@@ -571,6 +718,13 @@ const groups: Group[] = [
         target: 'Heading 3',
       }),
       turnIntoLeafItem({
+        format: 'heading-4',
+        icon: <Heading4Icon />,
+        isInstalled: (editor) => hasHeadingLevel(editor, 4),
+        keywords: ['turn h4', 'turn subheading'],
+        target: 'Heading 4',
+      }),
+      turnIntoLeafItem({
         format: 'bulleted',
         icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
         isInstalled: (editor) => editor.plugin(BaseListPlugin).installed,
@@ -600,6 +754,10 @@ const groups: Group[] = [
         label: `${TURN_INTO_PREFIX}Details`,
         onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
       },
+      turnIntoToggleHeadingItem(1),
+      turnIntoToggleHeadingItem(2),
+      turnIntoToggleHeadingItem(3),
+      turnIntoToggleHeadingItem(4),
       {
         icon: <Code2 />,
         isAvailable: (editor) =>

@@ -13,11 +13,11 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
   - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
   - **35 `@plate-pro/*` modules & skills:** Includes `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
-- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 54 deterministic must-fail security canaries:
+- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 55 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.
   - **Approvals, audit & compliance PDF:** Revision-pinned approvals, separation of duties, tamper-evident WORM audit chains, and zero-network redacted PDF/A exports.
-  - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, and PR-blocking `plate verify` SARIF suites.
+  - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, 55 deterministic security canaries, and PR-blocking `plate verify` SARIF suites (18 suites including `--suite ai-blocks`).
 - **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, invoice billing, custom DPA/MSA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).
 - **Founding Plus (legacy lifetime buyers):** Existing `€299` Personal and `€799` Teams buyers keep lifetime template access for 1 org (unlimited devs and own apps) plus 20% off Business. `https://pro.platejs.org` stays live for Plate v53 buyers.
 

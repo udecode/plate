@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-inline-tabs-ai-block",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-inline-tabs-ai-block.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add inline tabs, AI blocks, toggle headings 1-4 in the slash menu, page AI menu, and inline-tabs-ai-block-demo",
+  "targets": [
+    {
+      "name": "ai-block-engine",
+      "files": ["apps/www/src/registry/lib/ai-block-engine.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-tabs",
+      "files": ["apps/www/src/registry/components/editor/inline-tabs.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-tabs-static",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/inline-tabs-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block-static",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-block-plugin.ts",
+        "apps/www/src/registry/components/editor/ai-block-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-ai-menu",
+      "files": ["apps/www/src/registry/components/editor/page-ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-tabs-ai-block-demo",
+      "files": [
+        "apps/www/src/registry/examples/inline-tabs-ai-block-demo.tsx",
+        "apps/www/src/registry/examples/values/inline-tabs-ai-block-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-inline-tabs-ai-block-page-ai-menu-toggle-headings",
+      "kind": "new",
+      "summary": "Add in-page tabs with a per-reader active tab, a persistent AI block that refreshes as a tracked suggestion, and a CloudSafe-aware page AI menu.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "ai-block-engine",
+        "inline-tabs",
+        "inline-tabs-static",
+        "ai-block",
+        "ai-block-static",
+        "page-ai-menu",
+        "inline-tabs-ai-block-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-inline-tabs-ai-block",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-inline-tabs-ai-block-2",
+      "kind": "behavior",
+      "summary": "Add Heading 4, Toggle heading 1-4 and their Turn into items, plus Inline tabs and AI block inserts when those plugins are installed.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-inline-tabs-ai-block",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-inline-tabs-ai-block-3",
+      "kind": "behavior",
+      "summary": "Open the hidden inline tab that holds a match or suggestion.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find", "suggestion-review-bar"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-inline-tabs-ai-block",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

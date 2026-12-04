@@ -128,4 +128,17 @@ export const registryLib: Registry['items'] = [
     name: 'workspace-ai-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency engine for inline tabs and AI blocks: tab title and cap rules, CloudSafe page and section checks, prompt approval digests, secret-taint and prompt-injection guards, and page AI share links.',
+    files: [
+      {
+        path: 'lib/ai-block-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'ai-block-engine',
+    type: 'registry:lib',
+  },
 ];

@@ -35,6 +35,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
+import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import {
   Tooltip,
@@ -211,8 +212,11 @@ const revealMatchInDetails = (
   if (!view) return false;
 
   const details = view.plugin(BaseDetailsPlugin);
+  const tabs = view.plugin(BaseInlineTabGroupPlugin);
+  const revealedTab = tabs.installed && tabs.api.reveal(range);
+  const revealedDetails = details.installed && details.api.reveal(range);
 
-  return details.installed && details.api.reveal(range);
+  return revealedTab || revealedDetails;
 };
 
 const scrollMatchIntoView = ({

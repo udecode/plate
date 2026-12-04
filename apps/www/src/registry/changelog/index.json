@@ -173,6 +173,35 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-inline-tabs-ai-block",
+      "href": "/registry/changelog/2026-12-04-inline-tabs-ai-block.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add inline tabs, AI blocks, toggle headings 1-4 in the slash menu, page AI menu, and inline-tabs-ai-block-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ai-block-engine",
+        "inline-tabs",
+        "inline-tabs-static",
+        "ai-block",
+        "ai-block-static",
+        "page-ai-menu",
+        "inline-tabs-ai-block-demo",
+        "slash",
+        "find",
+        "suggestion-review-bar"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-local-sync-status-and-demo",
       "href": "/registry/changelog/2026-12-04-local-sync-status-and-demo.json",
       "status": "draft",

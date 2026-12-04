@@ -42,6 +42,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
+import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
 import { useUser } from '@/registry/components/editor/user-directory';
 
 const PREV_HUNK_KEYS = [
@@ -231,8 +232,11 @@ const firstGroupRange = (editor: Editor, groupId: string): Range | null => {
 const revealInDetails = (view: Editor | null | undefined, range: Range) => {
   if (!view) return false;
   const details = view.plugin(BaseDetailsPlugin);
+  const tabs = view.plugin(BaseInlineTabGroupPlugin);
+  const revealedTab = tabs.installed && tabs.api.reveal(range);
+  const revealedDetails = details.installed && details.api.reveal(range);
 
-  return details.installed && details.api.reveal(range);
+  return revealedTab || revealedDetails;
 };
 
 const scrollGroupRangeIntoView = ({

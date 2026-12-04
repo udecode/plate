@@ -1205,6 +1205,50 @@
         ]
       }
     ],
+    "ai-block": [
+      {
+        "name": "AiBlockElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/ai-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ai-block-action",
+            "values": [
+              "refresh"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "ai-block",
+              "ai-block-header",
+              "ai-block-status"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof AiBlockPlugin>"
+        ]
+      }
+    ],
+    "ai-block-static": [
+      {
+        "name": "AiBlockElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/ai-block-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "ai-block"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseAiBlockPlugin>"
+        ]
+      }
+    ],
     "ai-caret": [
       {
         "name": "AiCaret",
@@ -4669,6 +4713,79 @@
         "description": "AI chat whose response is a live Plate document: draw on it with the red pen, then send. The next turn rewrites only what the ink marked, as tracked word-level diffs plus a pending card proposal."
       }
     ],
+    "inline-tabs": [
+      {
+        "name": "InlineTabGroupElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/inline-tabs.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-tabs",
+              "inline-tabs-list"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof InlineTabGroupPlugin>"
+        ]
+      },
+      {
+        "name": "InlineTabItemElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/inline-tabs.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-tab"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof InlineTabItemPlugin>"
+        ]
+      }
+    ],
+    "inline-tabs-static": [
+      {
+        "name": "InlineTabGroupElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/inline-tabs-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-tabs"
+            ]
+          }
+        ],
+        "description": "Without JavaScript nothing can switch tabs, so the server render stacks every tab under its title instead of hiding all but one.",
+        "extends": [
+          "EditorElementProps<typeof BaseInlineTabGroupPlugin>"
+        ]
+      },
+      {
+        "name": "InlineTabItemElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/inline-tabs-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "inline-tab"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseInlineTabItemPlugin>"
+        ]
+      }
+    ],
     "link": [
       {
         "name": "LinkSuggestionsProvider",
@@ -5273,6 +5390,73 @@
         ],
         "source": "apps/www/src/registry/components/editor/mobile-diff.tsx",
         "description": "One-thumb mobile swipe review deck bound to live `AuthoredPlugin` suggestion groups. Swipe right to accept, swipe left to reject, or tap the thumb-zone buttons; locks horizontal drag cleanly against Safari vertical scrolling."
+      }
+    ],
+    "page-ai-menu": [
+      {
+        "name": "PageAiMenu",
+        "props": [
+          {
+            "name": "pageTitle",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "docMeta",
+            "required": false,
+            "type": "Readonly<Record<string, unknown>> | null",
+            "description": "Page metadata checked for CloudSafe markers such as `private` or `noAi`."
+          },
+          {
+            "name": "frontmatter",
+            "required": false,
+            "type": "string | null",
+            "description": "Raw YAML or TOML frontmatter, checked the same way."
+          },
+          {
+            "name": "onAskAi",
+            "required": false,
+            "type": "(markdown: string) => void",
+            "description": "Adds an \"Ask AI\" item that hands the page Markdown to the host's assistant."
+          },
+          {
+            "name": "pageUrl",
+            "required": false,
+            "type": "string | null",
+            "description": "Public `https:` link sent to external assistants; private links are dropped."
+          },
+          {
+            "name": "sections",
+            "required": false,
+            "type": "readonly AiBlockContextSection[]",
+            "description": "Sections the viewer may share. When given, Copy and Use with AI use only these instead of the whole document."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-ai-menu.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cloudsafe"
+          },
+          {
+            "name": "data-cloudsafe-blocked"
+          },
+          {
+            "name": "data-page-ai-provider"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "page-ai-menu",
+              "page-ai-menu-trigger"
+            ]
+          }
+        ],
+        "description": "Page actions for a document header: copy the page as Markdown, or take it to an AI assistant. CloudSafe-private or secret-bearing pages keep Copy but turn off every AI path, and say why."
       }
     ],
     "pengpt": [

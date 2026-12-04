@@ -193,6 +193,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Workspace AI Share-modal agent access grants, scheduled non-escalation, zero-oracle context/skills firewall & WORM pwa1. receipts',
       },
+      {
+        id: 'ai-block-prompt-injection-and-cloudsafe-egress',
+        title:
+          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & WORM pwa1. receipts',
+      },
     ],
     id: 'agents',
   },
@@ -939,10 +944,11 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/workspace-ai-chat-demo',
     description:
-      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and a generic Potion-ready Workspace AI client.',
+      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, scheduled AI Block refresh proposals and approval engine, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and generic Potion-ready helpers (Workspace AI client + createPotionPageAiActions).',
     docHref: '/docs/pro/slices/workspace-ai',
     files: [
       '@lib/workspace-ai/workspace-ai-engine.ts',
+      '@lib/workspace-ai/ai-block-engine.ts',
       '@lib/workspace-ai/workspace-ai-store.ts',
       '@lib/workspace-ai/workspace-ai-worker.ts',
       '@lib/workspace-ai/README.md',
@@ -1061,7 +1067,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
