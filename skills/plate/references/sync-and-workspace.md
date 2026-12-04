@@ -2,9 +2,16 @@
 
 Pick the narrowest sync layer the app needs:
 
-- **Single-room real-time sync:** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server`, `platejs/sync/postgres`, `platejs/sync/cloudflare` (`SyncPlugin`, `createSyncServer`, `postgresStorage`, `syncRoom`). See `sync.md` in `node_modules/platejs/dist/docs/`.
+- **Single-room real-time sync:** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server`, `platejs/sync/postgres`, `platejs/sync/cloudflare` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `postgresStorage`, `syncRoom`). See `sync.md` in `node_modules/platejs/dist/docs/`.
 - **Offline persistence, cold merge, and E2EE:** `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`, storage adapters, WebCrypto E2EE, `createBlindRelay`). See `local-sync.md`.
 - **Multi-document graph, indexes, transactions, Shape partial sync, query cache, and content-addressed blobs:** `platejs/workspace`, `platejs/workspace/blobs`, `platejs/workspace/query`, `platejs/workspace/react`, `platejs/workspace/server`. See `workspace.md`.
+
+## Grant-bound bidirectional lens sync (`platejs`, `platejs/sync/server`)
+
+1. Define a declarative `EditorLens` with `defineLens` (`platejs`), including optional sub-block `text.mask` (`EditorLensTextSpec`, returning non-overlapping canonical UTF-16 `EditorLensTextMask` `[start, end)` spans with `replacement`) alongside block, root, and record rules.
+2. Project canonical changes into lens coordinates with `projectDocumentChange({ base, change, editor, lens })` (`ProjectDocumentChangeOptions`) and lift projected writes back into canonical coordinates with `liftLensChange({ authored?, base, change, editor, isReservedId?, lens, mintId? })` (`LiftLensChangeOptions`, passing `authored: { authorId, intent: 'propose' }` to replay plain projected edits as canonical authored proposals).
+3. Wire per-grant lenses into one canonical room with `SyncServerOptions.lens(grant, { room })` (`platejs/sync/server`, types `SyncLensContext` and `SyncProjectedConnectionCursor`). When `lens` returns an `EditorLens` for a `'read'`, `'suggest'`, or `'edit'` grant, it takes precedence over `projectRead` for that grant: the server streams ID-anchored `projectDocumentChange` deltas, emits zero frames and zero version bumps on hidden-only commits, lifts submissions via `liftLensChange` (converting plain `'suggest'` edits into authored proposals when `AuthoredPlugin` is installed), fences grant transitions with `projectionToken`, reconciles server-rewritten origin echoes through `txId`, fails closed (`1011`) on Cloudflare DO restore errors, and remaps presence coordinates bidirectionally across `text.mask` while suppressing hidden blocks and masked spans.
+4. `createWorkspaceSyncServer` (`platejs/workspace/server`) uses the same `projectDocumentChange` and `liftLensChange` operators for scoped multi-document views. For Business redaction policies, `@plate-business/security-kernel` exports `createRedactedEditorLens(grant, policy, options?)` supporting `redactTextPatterns` (with structural proof-by-simulation fallback when a pattern spans rich slots or inline boundaries).
 
 ## Offline storage and E2EE (`platejs/sync/local`)
 

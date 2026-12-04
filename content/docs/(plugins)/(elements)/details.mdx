@@ -48,7 +48,7 @@ The Details schema enforces this shape. Turning a title into Quote, Callout or C
 
 Set `level` from `1` to `6` on a Summary to render it as a heading. Omit `level` for a plain title. The Summary stays the first child; the heading commands below never move its text into the body.
 
-With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. Text in the same menus removes the level. The headless equivalent is:
+With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. `SlashKit` includes `Toggle heading 1` through `Toggle heading 4` insert and `Turn into` commands whenever `DetailsPlugin` and `HeadingPlugin` enable those levels (see the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)). Text in the same menus removes the level. The headless equivalent is:
 
 ```tsx
 import { BaseHeadingPlugin } from 'platejs';
@@ -265,6 +265,31 @@ HTML follows the browser's rule for the title. The first `<summary>` child is th
 ## Toolbar
 
 Use [`DetailsToolbarButton`](/docs/components/details-toolbar-button) to wrap the current blocks or unwrap the active Details node.
+
+## Inline tabs
+
+Use `@plate/inline-tabs` (`InlineTabsKit`) when a page needs tabbed block sections instead of stacked disclosures, and `@plate/inline-tabs-static` (`InlineTabsStaticKit`) for zero-JS server rendering. Like `DetailsPlugin`, the active tab lives in each view's store (`BaseInlineTabGroupPlugin`), so two collaborators can inspect different tabs without mutating document state or undo history. See the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo).
+
+```bash
+npx shadcn@latest add @plate/inline-tabs
+```
+
+```tsx title="editor.tsx"
+import { useCreateEditor } from 'platejs/react';
+
+import { InlineTabsKit } from '@/components/editor/inline-tabs';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...InlineTabsKit,
+  ],
+});
+```
+
+- **Commands and limits:** `SlashKit` registers `/Inline tabs`. `BaseInlineTabGroupPlugin.update` exposes `insert`, `addTab`, `removeTab`, `renameTab`, `reorderTab`, and `unwrap`. Groups cap at `12` tabs (`INLINE_TABS_MAX_COUNT`), removing the last tab unwraps the group while keeping its content, and nested tab groups flatten automatically on paste or normalization.
+- **Reveal on search and review:** `BaseInlineTabGroupPlugin.api.reveal(target)` switches any inactive ancestor tab that holds a target location or `NodeKey` in the calling view. `FindKit` and `SuggestionReviewBar` call `reveal` before jumping to hidden matches or suggestions.
+- **Static rendering and codecs:** `InlineTabsStaticKit` stacks every tab under its title for SSR and export, with symmetric HTML (`data-inline-tabs`, `data-inline-tab-title`) and Markdown codecs.
 
 ## Plugins
 

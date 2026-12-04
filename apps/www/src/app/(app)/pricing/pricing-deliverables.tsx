@@ -337,7 +337,7 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
     '工作区 AI 共享弹窗智能体访问授权、定时任务防提权、零泄露上下文/技能防火墙与 WORM pwa1. 回执',
   'ai-block-prompt-injection-and-cloudsafe-egress':
-    'AI Block 提示词注入漂移防护、CloudSafe 出站拦截、受众越权外泄防火墙、直接写入绕过拦截与 WORM pwa1. 回执',
+    'AI Block 提示词注入漂移防护、CloudSafe 出站拦截、受众越权外泄防火墙、直接写入绕过拦截与 WORM pab1. 回执',
   'workspace-branch-inbox-and-refactor-locks':
     '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
   'workspace-migration-quarantine-dlp-and-cloudsafe':

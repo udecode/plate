@@ -16,6 +16,7 @@ docs:
 - **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
 - **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) in `platejs/ai` with zero AI SDK or React dependencies.
 - **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
+- **Refreshable AI blocks and page AI chrome** (`AIBlockKit`, `AiBlockStaticKit`, `PageAiMenu`) for saved block prompts that refresh into tracked `AuthoredPlugin` suggestions and `CloudSafe`-gated Markdown copy/AI actions.
 - **Safety boundaries** including recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
 
 </PackageInfo>
@@ -719,6 +720,75 @@ export function CollaborativeRoom({ editor }: { editor: AppEditor }) {
 
 <ComponentPreview name="markdown-streaming-demo" caption="Click Stream to watch incremental Markdown tokens parse and render into a live Plate document." />
 
+## Refreshable AI blocks and page AI menu
+
+Add persistent prompt blocks that refresh into tracked `AuthoredPlugin` suggestions and a header menu for copying page Markdown or opening external assistants. See the interactive [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo).
+
+### Installation
+
+Install the client kits with the Plate CLI (add `@plate/ai-block-static` when rendering zero-JS server previews with `AiBlockStaticKit` and `AiBlockElementStatic`):
+
+```bash
+npx shadcn@latest add @plate/ai-block @plate/page-ai-menu
+```
+
+### Usage
+
+Mount `AIBlockKit` alongside `SuggestionKit`, `MarkdownKit`, and `SlashKit` (which adds the `/AI block` command), wrap the editor tree in `AiBlockRefreshProvider`, and render `<PageAiMenu>` inside the same `EditorRoot`:
+
+```tsx
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import {
+  type AiBlockRefreshHandler,
+  AIBlockKit,
+  AiBlockRefreshProvider,
+} from '@/components/editor/ai-block';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { MarkdownKit } from '@/components/editor/markdown';
+import { PageAiMenu } from '@/components/editor/page-ai-menu';
+import { SlashKit } from '@/components/editor/slash';
+import { SuggestionKit } from '@/components/editor/suggestion';
+
+const onRefresh: AiBlockRefreshHandler = async ({
+  spotlitContext,
+  spotlitPrompt,
+  systemPreamble,
+}) => fetchBlockDigest({ spotlitContext, spotlitPrompt, systemPreamble });
+
+export function RefreshableAiEditor({
+  docMeta,
+}: {
+  docMeta?: Readonly<Record<string, unknown>> | null;
+}) {
+  const editor = useCreateEditor({
+    plugins: [...AIBlockKit, ...SuggestionKit, ...MarkdownKit, ...SlashKit],
+    userId: 'maya',
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <AiBlockRefreshProvider docMeta={docMeta} onRefresh={onRefresh}>
+        <PageAiMenu
+          docMeta={docMeta}
+          pageTitle="Launch spec"
+          pageUrl="https://example.com/specs/launch"
+        />
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </AiBlockRefreshProvider>
+    </EditorRoot>
+  );
+}
+```
+
+Key runtime contracts:
+
+- **Propose-only refresh:** `AIBlockKit` stores `blockId`, `prompt`, `contextScope` (`'page' | 'section' | 'tab'`), optional `contextTargetId`, and `scheduleCron` on each `ai_block` element. Clicking refresh calls `refreshAiBlock`, compiles bounded XML-escaped context via `ai-block-engine.ts`, and lands the updated body as a reviewable `AuthoredPlugin` suggestion under `'agent:ai-block'` so readers accept or reject changes explicitly.
+- **Sanitized persistence and static rendering:** HTML (`data-ai-block`) and Markdown codecs strip forged approval attributes on import, mint fresh `blockId` values when blocks are duplicated, and flatten nested AI blocks. `AiBlockStaticKit` renders the saved prompt, scope, and last accepted body with zero client JS.
+- **`CloudSafe` and secret gating:** When `docMeta` or `frontmatter` marks a page private (`private: true`, `cloudSafe: false`, `ai: false`, `local_only: true`, or `no_cloud: true`) or `detectAiBlockSecretTaint` finds a secret, `AiBlockRefreshProvider` blocks refreshes and `<PageAiMenu>` disables external AI items (`Ask in ChatGPT`, `Ask in Claude`, `Copy Markdown for AI`, and `onAskAi`) with a shield badge while keeping local Markdown copy enabled. Pass `sections` to `<PageAiMenu>` to restrict copied and shared output to viewer-authorized sections.
+
 ## API Reference
 
 ### `AIPlugin`
@@ -839,4 +909,4 @@ Review states switch automatically inside `AIMenuItems`:
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for docked workspace companion AI chat, Page-as-Instructions, Workspace Skills, scheduled AI tasks, and a generic Potion-ready Worker client, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) with a Streamable HTTP MCP agent room endpoint, [`@plate-pro/context-chips`](/docs/pro/slices/context-chips) for multi-source `@` context expansion, and the `Potion` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-enforced propose-only agent sandboxes, per-page `policy.agentAccessGrant` governance, mutation budgets, and agent trace redaction, plus `plate verify --suite ai-sandbox` and `plate verify --suite workspace-ai` CI. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for docked workspace companion AI chat, Page-as-Instructions, Workspace Skills, scheduled AI tasks, scheduled AI Block refreshes, `createPotionPageAiActions` for `<PageAiMenu>`, and a generic Potion-ready Worker client, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) with a Streamable HTTP MCP agent room endpoint, [`@plate-pro/context-chips`](/docs/pro/slices/context-chips) for multi-source `@` context expansion, and the `Potion` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-enforced propose-only agent sandboxes, per-page agent access governance, AI Block prompt-approval and `CloudSafe` egress enforcement, mutation budgets, and agent trace redaction, plus `plate verify --suite ai-sandbox,workspace-ai,ai-blocks` CI. See [Pricing](/pricing).

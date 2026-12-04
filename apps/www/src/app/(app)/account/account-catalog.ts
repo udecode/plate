@@ -196,7 +196,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'ai-block-prompt-injection-and-cloudsafe-egress',
         title:
-          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & WORM pwa1. receipts',
+          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & WORM pab1. receipts',
       },
     ],
     id: 'agents',
