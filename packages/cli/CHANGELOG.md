@@ -1,5 +1,13 @@
 # @platejs/cli
 
+## 54.0.0-beta.23
+
+### Patch Changes
+
+- [`ebc3a56`](https://github.com/udecode/plate/commit/ebc3a56c9690eaeaaad9fdbb585a6d5bcc69869d) by [@zbeyens](https://github.com/zbeyens) –
+  - Default `plate sync` style resolution to `ui-sdk-nova` when `components.json` omits `style`
+  - Preserve `import { cn } from 'cn'` during `plate sync` so files installed with `npx shadcn@latest add` match without false-positive review conflicts
+
 ## 54.0.0-beta.22
 
 ## 54.0.0-beta.21

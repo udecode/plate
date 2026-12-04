@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.23
+
+### Patch Changes
+
+- [`76e463f`](https://github.com/udecode/plate/commit/76e463fc73aacbf69c717122b9a58ed9bd8cc813) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/workspace`, `platejs/workspace/server`, and `platejs/workspace/react` re-exporting `plitejs/workspace*` along with `extractPlateDocProjection` and `createPlateDocProjection` for Plate documents.
+
 ## 54.0.0-beta.22
 
 ### Patch Changes

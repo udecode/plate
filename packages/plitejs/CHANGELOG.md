@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.23
+
+### Patch Changes
+
+- [`76e463f`](https://github.com/udecode/plate/commit/76e463fc73aacbf69c717122b9a58ed9bd8cc813) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/workspace`, `plitejs/workspace/server`, and `plitejs/workspace/react` for multi-document workspace graphs, lazy `DocHandle` lifecycles, early-cutoff cross-document indexes, Electric-style Shape partial sync with wire ACL and `EditorLens` confinement, and atomic multi-document branches and transactions.
+
 ## 54.0.0-beta.22
 
 ### Patch Changes
