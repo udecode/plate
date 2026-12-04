@@ -445,11 +445,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'governance',
+    demoHref: '/blocks/blackout-redaction-demo',
     description:
-      'Audience document projection across headings and tabs, clean DOCX/HTML/Markdown export, and counterparty sub-room reconciliation.',
+      'Audience document projection across headings and tabs, deterministic + pluggable AI PII and privileged-clause detection, clean DOCX/HTML/Markdown export, and counterparty sub-room reconciliation.',
     docHref: '/docs/pro/slices/disclosure',
     files: [
       '@lib/disclosure/disclosure.ts',
+      '@lib/disclosure/pii-detector.ts',
       '@lib/disclosure/counterparty-room.ts',
       '@lib/disclosure/README.md',
     ],
@@ -457,7 +459,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     name: 'disclosure',
     registryDependencies: [],
     relatedPluginHref: '/docs/lock',
-    title: 'Audience Disclosure & Clean Export',
+    title: 'Audience Disclosure, PII Detector & Clean Export',
   },
   {
     category: 'publishing',

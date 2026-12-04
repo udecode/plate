@@ -750,7 +750,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Drag a black marker across an offer letter to redact salary, tax IDs and internal notes, then flip to the client view to see a verified copy with zero sensitive bytes.',
+        'Drag a black marker or run a 1-click PII and privileged-clause scan to review, accept, or dismiss proposed redactions as undoable transactions, then flip to the client view and export a verified zero-leak copy.',
       files: [
         {
           path: 'examples/blackout-redaction-demo.tsx',

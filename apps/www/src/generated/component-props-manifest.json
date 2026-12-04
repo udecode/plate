@@ -1781,6 +1781,30 @@
           }
         ],
         "description": "Converts each committed black-marker stroke into `redacted` marks across every block it touched, leaving a 200ms ink-settle ghost behind."
+      },
+      {
+        "name": "BlackoutPiiButton",
+        "props": [
+          {
+            "name": "aiScanner",
+            "required": false,
+            "type": "SensitiveAiScanner"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/blackout-redaction.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "blackout-pii",
+              "blackout-pii-empty",
+              "blackout-pii-footer",
+              "blackout-pii-header",
+              "blackout-pii-list"
+            ]
+          }
+        ],
+        "description": "Toolbar popover that reviews PII and privilege proposals one by one: each accept is one undoable transaction and a dismiss never touches the document."
       }
     ],
     "board": [

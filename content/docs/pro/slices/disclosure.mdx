@@ -1,12 +1,13 @@
 ---
 title: Audience Disclosure
-description: Project audience-filtered views, export clean DOCX, HTML, Markdown, or JSON copies, and reconcile edits from counterparty sub-rooms.
+description: Project audience-filtered views, detect PII and privileged clauses, export clean DOCX, HTML, Markdown, or JSON copies, and reconcile edits from counterparty sub-rooms.
 ---
 
 <ProSliceInfo name="disclosure" />
 
 ## What it solves
 
+- Detects unredacted PII (SSN, email, phone, IBAN, payment cards) and legal privilege clauses with zero-network checksum rules plus a pluggable AI model scanner, returning stable block and offset proposals with confidence scores and rationale.
 - Projects a document for a target audience by filtering restricted blocks, heading sections, named tab roots, and record sets while scrubbing sensitive text patterns.
 - Exports clean external copies in DOCX, HTML, Markdown, plain text, or JSON with pending suggestions, internal comments, and private records stripped.
 - Provisions isolated counterparty sub-rooms with downgraded non-deciding grants and redacted initial state so external collaborators never receive restricted sections.

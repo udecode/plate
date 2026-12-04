@@ -77,12 +77,16 @@ const createInitialValue = (): Value => [
   ),
   paragraph(
     'offer-onboarding',
-    'To complete onboarding verification, please confirm your personal email maya.chen@proton.me and tax identifier 194-82-4821 through our encrypted HR portal prior to your start date.'
+    'To complete onboarding verification, please confirm your personal email maya.chen@proton.me, direct line +1 (415) 555-0192, and tax identifier 194-82-4821 through our encrypted HR portal. Your first payroll wire goes to IBAN DE89 3704 0044 0532 0130 00 once verified.'
   ),
   paragraph(
     'offer-internal',
     'Internal Comp Note: Board approved up to $315,000 base ceiling and accelerated 6-month cliff if candidate pushes back on Series B dilution.',
     true
+  ),
+  paragraph(
+    'offer-counsel',
+    'Attorney-Client Privileged: Outside counsel flagged non-compete carve-outs for California hires; remove this note before sending externally.'
   ),
   paragraph(
     'offer-closing',
@@ -142,10 +146,10 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
 
   return (
     <>
-      <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b px-2 sm:px-3">
+      <FixedToolbar className="h-11 justify-start gap-0.5 rounded-none border-b px-1.5 sm:gap-1 sm:px-3">
         <ToolbarGroup>
           <ToolbarButton
-            className="gap-1.5 px-2 text-xs font-medium"
+            className="gap-1.5 px-1.5 text-xs font-medium sm:px-2"
             disabled={view === 'client'}
             onClick={() => setMarker(true)}
             pressed={marking}
@@ -155,7 +159,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
             <span className="hidden sm:inline">Marker</span>
           </ToolbarButton>
           <ToolbarButton
-            className="gap-1.5 px-2 text-xs font-medium"
+            className="gap-1.5 px-1.5 text-xs font-medium sm:px-2"
             disabled={view === 'client'}
             onClick={() => setMarker(false)}
             pressed={!marking}
@@ -168,21 +172,24 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
 
         <ToolbarGroup>
           <UndoToolbarButton aria-label="Undo" />
-          <RedoToolbarButton aria-label="Redo" />
+          <RedoToolbarButton
+            aria-label="Redo"
+            className="hidden sm:inline-flex"
+          />
           <BlackoutPiiButton />
         </ToolbarGroup>
 
-        <div className="ms-auto flex items-center gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           <div
             aria-label="Document view"
-            className="flex items-center rounded-full border bg-muted/60 p-1 text-xs font-medium"
+            className="flex items-center rounded-full border bg-muted/60 p-0.5 text-xs font-medium sm:p-1"
             role="group"
           >
             {(['author', 'client'] as const).map((option) => (
               <button
                 aria-pressed={view === option}
                 className={cn(
-                  'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground transition-colors',
+                  'inline-flex h-6 items-center gap-1 rounded-full px-2 text-muted-foreground transition-colors sm:gap-1.5 sm:px-2.5',
                   view === option &&
                     'bg-background text-foreground shadow-sm ring-1 ring-border'
                 )}
@@ -192,7 +199,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
               >
                 {option === 'author' ? 'Author' : 'Client'}
                 {option === 'author' && redactions > 0 && (
-                  <span className="rounded-full bg-zinc-950 px-1.5 text-[10px] text-zinc-100 tabular-nums dark:bg-zinc-100 dark:text-zinc-900">
+                  <span className="hidden rounded-full bg-zinc-950 px-1.5 text-[10px] text-zinc-100 tabular-nums sm:inline-flex dark:bg-zinc-100 dark:text-zinc-900">
                     {redactions}
                   </span>
                 )}
@@ -202,6 +209,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
           <BlackoutExportPopover />
           <ToolbarButton
             aria-label="Reset draft"
+            className="hidden sm:inline-flex"
             onClick={onReset}
             tooltip="Reset draft"
           >

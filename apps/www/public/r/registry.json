@@ -1351,7 +1351,7 @@
     {
       "name": "blackout-redaction",
       "title": "Blackout Redaction",
-      "description": "Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.",
+      "description": "Black marker redaction with reviewable PII and privileged-clause scanning (SSN, email, phone, IBAN MOD-97, Luhn cards, legal privilege markers, and pluggable AI scanning), undoable accept/dismiss proposals, visibility filtering, and verified clean text or HTML export.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",

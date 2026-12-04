@@ -683,7 +683,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Black marker redaction: Plate Ink strokes become redacted marks, fully redacted blocks drop out through a visibility filter, and a verified client copy exports as clean text or HTML.',
+      'Black marker redaction with reviewable PII and privileged-clause scanning (SSN, email, phone, IBAN MOD-97, Luhn cards, legal privilege markers, and pluggable AI scanning), undoable accept/dismiss proposals, visibility filtering, and verified clean text or HTML export.',
     files: [
       {
         path: 'components/editor/blackout-redaction-engine.ts',
