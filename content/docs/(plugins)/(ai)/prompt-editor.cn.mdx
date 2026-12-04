@@ -1,15 +1,15 @@
 ---
 title: Prompt Editor
-description: 聊天消息输入框，可以包含 @ 标签，按 Enter 发送。
+description: 构建支持行内 @ 提及标签、幽灵补全、流式期间排队与即时引导（Queue & Steer）以及引用回复标签的聊天消息输入框。
 docs:
   - route: /docs/components/prompt-editor
   - route: /docs/mention
     title: 提及功能
 ---
 
-<ComponentPreview name="prompt-editor-demo" />
+<ComponentPreview name="prompt-editor-demo" caption="输入 @ 插入上下文标签，按 Tab 接受行内幽灵补全，选中助手回复文本进行引用，流式输出期间按 Enter 排队后续消息，按 Alt+Up 编辑排队内容，或按 Cmd+Enter 立即引导。" />
 
-`PromptEditor` 是聊天表单的消息输入框，用来代替文本框。输入 @ 会打开应用 `items` 的菜单，选中的条目会变成标签。按 Enter 会按下表单的发送按钮。消息是一个字符串：输入的文本，每个标签写成一个 `<mention>` 标记。
+`PromptEditor` 是聊天表单的消息输入框，用来代替文本框。输入 `@` 会打开应用 `items` 的菜单，选中的条目会变成标签。传入 `complete` 后可基于 `CopilotPlugin` 渲染多行行内幽灵文本补全（`Tab` 接受全部、`Mod+Right` 接受下一个词、`Escape` 取消、`Ctrl+Space` 手动触发）。按 Enter 会按下表单的发送按钮。消息是一个字符串：输入的文本，每个标签写成一个 `<mention>` 标记。
 
 ## 安装
 
@@ -136,6 +136,23 @@ Enter 会按下表单的第一个提交按钮，所以表单和使用文本框�
 
 ## 示例
 
+### 行内幽灵补全
+
+传入 `complete` 可在多行草稿与 `<mention>` 标签间启用行内幽灵文本补全。`complete` 接受同步、异步或流式函数 `({ prefix, suffix, message, signal }) => string | AsyncIterable<string> | null`，或 `CopilotCompleteOptions`（`{ api: '/api/ai/copilot' }`）：
+
+```tsx
+<PromptEditor
+  aria-label="Message"
+  complete={({ prefix, signal }) => suggestContinuation(prefix, { signal })}
+  completionDebounceMs={250}
+  items={items}
+  value={message}
+  onChange={setMessage}
+/>
+```
+
+当 `@`、`/`、`$` 或 `#` 菜单处于打开状态、光标位于代码上下文中或正在执行受控 `value` 更新时，幽灵补全会自动抑制。按 `Tab` 接受完整建议，`Mod+Right` 接受下一个词，`Escape` 取消建议，`Ctrl+Space` 手动触发建议。未接受的幽灵文本不会进入 `onChange`、`FormData` 或已发送的消息。
+
 ### AI SDK 聊天
 
 这个演示通过 AI SDK 的 `useChat` 发送消息和附加的文件。它使用一个本地传输层，流式输出固定的回复，而不调用模型。粘贴和拖放的文件会交给 `onFiles`，移除一个文件后，焦点会通过输入框的 `ref` 回到输入框。
@@ -235,6 +252,7 @@ const parts = parsePromptMessage(
 - Shift+Enter 换行。
 - 输入法正在组合输入时，Enter 不会发送。
 - @ 菜单显示匹配项时，Enter 和 Tab 选中它。菜单没有找到任何结果时，Enter 发送输入的文本。
+- 传入 `complete` 且未打开任何组合框菜单时，`Tab` 会接受当前活跃的幽灵补全（无活跃补全时回退至 `{{slot}}` 跳转），`Mod+Right` 接受下一个词，`Escape` 取消补全，`Ctrl+Space` 手动触发补全。未接受的幽灵文本不会进入 `onChange` 或表单提交内容。
 - 没有 `items` 时，输入的 @ 保持为文本。
 - 输入框最高增长到 `max-h-48`，超出后内部滚动。可通过 `className` 覆盖。
 - 传入 `onFiles` 时，粘贴或拖放的文件会交给 `onFiles`，不会进入文本，拖放悬停时会设置 `data-drag-over="true"`。未传 `onFiles` 时，拖放文件同样不会进入文本或触发浏览器跳转，但会继续冒泡给外层拖放监听器。禁用的输入框不会传出任何文件。
@@ -258,6 +276,13 @@ const parts = parsePromptMessage(
 <APIProps>
   <APIItem name="items" type="readonly PromptEditorItem[]" optional>
     @ 菜单提供的条目（`{ label, ref, description? }`）。提供 `description` 时显示在 `label` 下方，菜单会匹配 `label`、`ref` 或 `description` 中任意词的开头。
+  </APIItem>
+  <APIItem name="complete" type="PromptCompletionProvider | CopilotCompleteOptions" optional>
+    行内幽灵文本补全提供函数（`({ message, prefix, signal, suffix }) => string | AsyncIterable<string> | null`）或 `CopilotPlugin` HTTP 选项（`{ api, body?, fetch?, headers? }`）。
+  </APIItem>
+  <APIItem name="completionDebounceMs" type="number" optional>
+    请求行内幽灵补全前的防抖延迟（毫秒）。
+    - **默认值：** `300`
   </APIItem>
   <APIItem name="name" type="string" optional>
     消息在表单 `FormData` 中使用的键。

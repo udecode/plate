@@ -416,6 +416,8 @@ revision 时使用 DOCX review export。参阅
 
 编辑磁盘上现有的 `.md` 文件且需要原样保留未改动块、YAML 或 TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符及 UTF-8 BOM 字节时，使用 `parseMarkdownWithSpans` 与 `serializeMarkdownPreservingSpans`。
 
+<ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 中输入并观察右侧原始 .md 文件：仅改动所编辑的块，wikilink 保持纯文本写法，且不会向文件写入任何块 ID。" />
+
 ```ts
 import { BaseHeadingPlugin, type EditorDocumentValue } from 'platejs';
 import {

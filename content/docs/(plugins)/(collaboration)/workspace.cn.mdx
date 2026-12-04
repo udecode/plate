@@ -183,6 +183,10 @@ const shape = workspace.subscribeShape({
 
 结合 `openWorkspaceFilesystemBridge` 与 [`createMarkdownBridgeCodec`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `Workspace` 执行无损三方磁盘与 CRDT 同步。
 
+<ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 或右侧原始 .md 文件中编辑笔记，然后点击 Reconcile。将笔记标记为 Private 后云端发送计数立即停止。Agent diff 会以追踪建议形式暂存修改，在你接受前不会改动磁盘文件。" />
+
+该演示中的 `VaultBridgeWorkbench` 使用 `conflictPolicy: 'conflict-file'` 连接桥接器：当双端修改了同一行时，编辑器保留当前版本，磁盘版本则写入同级 `.conflict-<sha>.md` 文件。Keep editor 会删除冲突副本，Keep disk 会将其写回并对账，Keep both 则将其块追加到当前笔记。在 Chromium 浏览器中，Open folder 可通过 `directoryHandleFileSystemAdapter` 连接真实本地目录。
+
 ```ts title="vault-bridge.ts"
 import { BaseHeadingPlugin, createEditor } from "platejs";
 import { createMarkdownBridgeCodec } from "platejs/markdown";
@@ -567,7 +571,7 @@ export function WorkspaceSearch({
 
 | 入口 | 导出符号 |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
 | `platejs/workspace/query` | `createWorkspaceQueryStore`、`createWorkspaceQueryWorkerHost`、`createWorkspaceQueryWorkerClient`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
