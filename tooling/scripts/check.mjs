@@ -1219,7 +1219,7 @@ export const steps = [
   },
   {
     name: 'authored-recording',
-    cores: 4,
+    cores: 8,
     private: true,
     optIn: '--audit',
     run: 'pnpm check:authored-recording',
