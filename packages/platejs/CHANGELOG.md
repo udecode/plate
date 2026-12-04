@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.29
+
+### Patch Changes
+
+- [`984c23e`](https://github.com/udecode/plate/commit/984c23e7a11312adb8493c0d1dd487ebadacd90d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `EditorStatic` and `renderStaticHtml` hiding the empty line when the last text of a block ends with a line break, and preserve root `style` attributes such as `white-space: pre-wrap` when parsing static HTML documents.
+
+- [`ed747f3`](https://github.com/udecode/plate/commit/ed747f30fbb04ecbc7935b6e4f8fa689f56f371d) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/workspace/blobs` with `createBlobUploadHandler`, accept canonical `blob:<sha256>` URIs natively in `platejs/media` and `platejs/upload`, and add optional `blobs` offload and read support to `importDocx` and `exportDocx`.
+
+- [`6202bcf`](https://github.com/udecode/plate/commit/6202bcf1ebf9fe06bc1c1dc1804cd06e15945c45) by [@zbeyens](https://github.com/zbeyens) – Keep table controls visible briefly after the pointer leaves the table, and mark the wrapper with `data-table-hovered` meanwhile
+
 ## 54.0.0-beta.28
 
 ### Patch Changes
