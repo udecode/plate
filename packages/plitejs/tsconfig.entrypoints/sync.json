@@ -21,6 +21,7 @@
   "include": [
     "../src/sync/wire/**/*",
     "../src/sync/**/*",
+    "../src/sync/local/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",

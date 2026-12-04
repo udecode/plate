@@ -803,10 +803,15 @@ export const createWriter = ({
     !referencedTakesBack.has(batch.seq) &&
     !excluded?.has(batch.seq);
 
+  const canKeepFullBefore = (before: JsonEditorValue | undefined): boolean =>
+    before !== undefined &&
+    measureMessage(JSON.stringify(before), SYNC_MAX_MESSAGE_BYTES) !== null;
+
   const coalesceSavedRunForKept = ({
     batches,
     excluded,
     gapSaved,
+    keepFullBefore = false,
     positions,
     reason,
     referencedTakesBack,
@@ -815,6 +820,7 @@ export const createWriter = ({
     batches: readonly SavedBatch[];
     excluded?: ReadonlySet<number>;
     gapSaved: boolean;
+    keepFullBefore?: boolean;
     positions: ReadonlyMap<number, JsonEditorValue>;
     reason: KeptReason;
     referencedTakesBack: ReadonlySet<number>;
@@ -826,6 +832,7 @@ export const createWriter = ({
   }> => {
     const first = batches[startIndex] as UnsentBatch;
     const before0 = positions.get(first.seq);
+    const preserveBefore = keepFullBefore && canKeepFullBefore(before0);
 
     if (
       before0 === undefined ||
@@ -833,7 +840,14 @@ export const createWriter = ({
     ) {
       return {
         drop: [],
-        kept: leaving(first, before0, reason, undefined, gapSaved),
+        kept: leaving(
+          first,
+          before0,
+          reason,
+          undefined,
+          gapSaved,
+          preserveBefore
+        ),
         nextIndex: startIndex + 1,
       };
     }
@@ -853,7 +867,14 @@ export const createWriter = ({
     } catch {
       return {
         drop: [],
-        kept: leaving(first, before0, reason, undefined, gapSaved),
+        kept: leaving(
+          first,
+          before0,
+          reason,
+          undefined,
+          gapSaved,
+          preserveBefore
+        ),
         nextIndex: startIndex + 1,
       };
     }
@@ -920,7 +941,14 @@ export const createWriter = ({
     if (absorbed.length === 0) {
       return {
         drop: [],
-        kept: leaving(first, before0, reason, undefined, gapSaved),
+        kept: leaving(
+          first,
+          before0,
+          reason,
+          undefined,
+          gapSaved,
+          preserveBefore
+        ),
         nextIndex: startIndex + 1,
       };
     }
@@ -943,7 +971,14 @@ export const createWriter = ({
 
     return {
       drop: absorbedSeqs,
-      kept: leaving(composedBatch, before0, reason, undefined, gapSaved),
+      kept: leaving(
+        composedBatch,
+        before0,
+        reason,
+        undefined,
+        gapSaved,
+        preserveBefore
+      ),
       nextIndex: index,
     };
   };
@@ -1631,13 +1666,17 @@ export const createWriter = ({
         continue;
       }
       if (batch.state === 'sent') {
+        const sentBefore = positions.get(batch.seq);
+        const sentReason = movedDecision(batch);
+
         batches.push(
           leaving(
             batch,
-            positions.get(batch.seq),
-            movedDecision(batch),
+            sentBefore,
+            sentReason,
             undefined,
-            true
+            true,
+            sentReason === null && canKeepFullBefore(sentBefore)
           )
         );
         i += 1;
@@ -1648,6 +1687,7 @@ export const createWriter = ({
         batches: record.batches,
         excluded: groupSeqs,
         gapSaved: true,
+        keepFullBefore: true,
         positions,
         reason: { kind: 'expired' },
         referencedTakesBack,

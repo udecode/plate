@@ -12,6 +12,7 @@ export type {
   DocSummary,
   DocSummaryInput,
   DocUrl,
+  OpenWorkspaceOptions,
   ParsedDocUrl,
   ShapeCursor,
   ShapeFilter,
@@ -64,4 +65,4 @@ export {
   parseDocId,
   parseDocUrl,
 } from './url';
-export { createWorkspace } from './workspace';
+export { createWorkspace, openWorkspace } from './workspace';

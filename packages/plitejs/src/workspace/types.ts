@@ -18,6 +18,7 @@ import type {
 import type { IndexReadContext } from '../interfaces/index-engine';
 import type { EditorJsonValue } from '../interfaces/json';
 import type { EditorLens } from '../interfaces/lens';
+import type { StorageAdapter } from '../sync/wire/storage-adapter';
 
 declare const docIdBrand: unique symbol;
 declare const workspaceIndexBrand: unique symbol;
@@ -735,6 +736,17 @@ export type CreateWorkspaceOptions<
   transport?: WorkspaceTransport;
 }>;
 
+/** Options passed to `openWorkspace` for durable lock-free local persistence. */
+export type OpenWorkspaceOptions<
+  TEditor extends EditorRuntimeCarrier = Editor,
+> = CreateWorkspaceOptions<TEditor> &
+  Readonly<{
+    /** Optional storage key namespace prefix (default `'workspace'`). */
+    namespace?: string;
+    /** Lock-free `StorageAdapter` persisting committed cohorts and document snapshots. */
+    storage: StorageAdapter;
+  }>;
+
 /** Multi-document workspace graph, partial-sync, and atomic transaction runtime. */
 export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
   Readonly<{
@@ -753,6 +765,8 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
      * Returns `false` if the handle is not hydrated, retained, dirty, or currently committing.
      */
     evict: (idOrUrl: DocId | DocUrl) => boolean;
+    /** Awaits durability of all pending local persistence cohort writes (no-op without storage). */
+    flush: () => Promise<void>;
     /** Incremental backlink, unresolved-link, alias, and cycle-check reader. */
     readonly graph: WorkspaceGraphReader;
     /** Lists all known authorized `DocSummary` entries sorted by `DocId`. */

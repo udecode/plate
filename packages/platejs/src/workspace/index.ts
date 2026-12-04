@@ -276,6 +276,8 @@ export {
   formatDocUrl,
   isDocUrl,
   isValidDocId,
+  openWorkspace,
+  type OpenWorkspaceOptions,
   type ParsedDocUrl,
   parseDocId,
   parseDocUrl,

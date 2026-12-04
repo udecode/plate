@@ -42,6 +42,7 @@
     "../src/root.*",
     "../src/static/**/*",
     "../src/sync/**/*",
+    "../src/sync/local/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",

@@ -1,0 +1,2671 @@
+import { computeThreeWayBranchMerge } from '../../core/branch-merge';
+import {
+  createV4DocumentChange,
+  DocumentChange,
+  type DocumentChangeJson,
+  documentChangeBetween,
+  getV4RecordSteps,
+  getV4Steps,
+} from '../../core/change/document-change';
+import { cloneJson, isRecord } from '../../core/change/json';
+import type { JsonEditorValue } from '../../core/change/tokens';
+import { extractV4Between } from '../../core/change/v4/extract';
+import { gridSchemaSpecOf } from '../../core/change/v4/grid';
+import {
+  collectAllValueElementIds,
+  remintIntroducedV4Steps,
+} from '../../core/change/v4/ids';
+import {
+  V4_RECORD_META_SET,
+  V4_REGISTER_SET,
+} from '../../core/change/v4/types';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntimeOwner,
+} from '../../core/editor-runtime';
+import { getCompiledEditorSchema } from '../../core/plugin-registry';
+import {
+  applyRecordCrdtOp,
+  createRecordCrdtState,
+  createRecordStamp,
+  materializeRecordCrdtState,
+  type RecordCrdtOp,
+  type RecordCrdtState,
+} from '../../core/record-crdt';
+import { schemaSetValuedResolver } from '../../core/schema-compiler';
+import { createEditor } from '../../create-editor';
+import type {
+  EditorBranchConflict,
+  EditorBranchConflictChoice,
+} from '../../interfaces/branch';
+import type { EditorDocumentValue } from '../../interfaces/editor';
+import type { EditorJsonValue } from '../../interfaces/json';
+import { rebaseOver, schemaFingerprintOf, SYNC_REBASE } from '../wire/protocol';
+import type {
+  StorageAdapter,
+  StorageChunk,
+  StorageKey,
+} from '../wire/storage-adapter';
+import {
+  compareOpId,
+  formatOpId,
+  type Frontiers,
+  frontiersEqual,
+  generatePeerId,
+  normalizeFrontiers,
+  normalizeVersionVector,
+  type OpId,
+  type OpSpan,
+  parsePeerId,
+  type PeerId,
+  type VersionVector,
+  versionVectorContains,
+  versionVectorGet,
+  versionVectorMerge,
+} from './coordinates';
+import {
+  decodeJsonBytes,
+  decryptEnvelope,
+  type DeviceIdentity,
+  encodeJsonBytes,
+  encryptEnvelope,
+  type EncryptedEnvelope,
+  envelopeIdOf,
+  isValidKeyEpochId,
+  isWithinRevokedCutoff,
+  type KeyEpochId,
+  type KeyEpochRecord,
+  sha256HexBytes,
+  type UnreadableEnvelope,
+  unwrapEpochKey,
+  verifyKeyEpochChain,
+} from './crypto';
+import { LocalSyncError } from './errors';
+import {
+  computeBaseDocumentHash,
+  computeOplogEntryHash,
+  decodeOplogPayload,
+  encodeOplogPayload,
+  type OplogEntry,
+  type OplogWirePayload,
+} from './oplog-format';
+import type { BlindRelayTransport } from './relay';
+
+const DEFAULT_NAMESPACE = 'oplog';
+const PLAINTEXT_EPOCH_SEGMENT = 'plain';
+
+/** Loro-inspired 4-mode export selector. */
+export type OplogExportMode =
+  | Readonly<{ from?: VersionVector; mode: 'update' }>
+  | Readonly<{ mode: 'updates-in-range'; spans: readonly OpSpan[] }>
+  | Readonly<{ mode: 'snapshot' }>
+  | Readonly<{ frontiers?: Frontiers; mode: 'shallow-snapshot' }>;
+
+/** Conflict policy when importing concurrent edits or running explicit cold 3-way merge. */
+export type ColdMergeStrategy = 'auto' | 'keep-conflicts';
+
+/** Options for `LocalOplog.importBatch`. */
+export type OplogImportOptions = Readonly<{
+  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
+  strategy?: ColdMergeStrategy;
+}>;
+
+/** Discriminated result of `LocalOplog.importBatch` and `LocalOplog.mergeCold`. */
+export type OplogImportResult =
+  | Readonly<{
+      appliedCount: number;
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      pendingCount: number;
+      status: 'imported';
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      pendingCount: number;
+      status: 'noop';
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      missingDeps: Frontiers;
+      pendingCount: number;
+      status: 'pending';
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      mergeBase: EditorDocumentValue;
+      pendingCount: number;
+      remoteDocument: EditorDocumentValue;
+      status: 'conflict';
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      missingFrontiers: Frontiers;
+      shallowRoot: Frontiers;
+      status: 'shallow-root-mismatch';
+    }>
+  | Readonly<{
+      actualSchema: string;
+      expectedSchema: string;
+      status: 'schema-mismatch';
+    }>
+  | Readonly<{
+      message: string;
+      status: 'invalid';
+    }>;
+
+/** Discriminated result of `LocalOplog.load`. */
+export type OplogLoadResult =
+  | Readonly<{
+      appliedCount: number;
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      pendingCount: number;
+      status: 'empty' | 'loaded';
+      unreadable: readonly UnreadableEnvelope[];
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      missingDeps: Frontiers;
+      pendingCount: number;
+      status: 'pending';
+      unreadable: readonly UnreadableEnvelope[];
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      mergeBase: EditorDocumentValue;
+      pendingCount: number;
+      remoteDocument: EditorDocumentValue;
+      status: 'conflict';
+      unreadable: readonly UnreadableEnvelope[];
+      versionVector: VersionVector;
+    }>
+  | Readonly<{
+      missingFrontiers: Frontiers;
+      shallowRoot: Frontiers;
+      status: 'shallow-root-mismatch';
+      unreadable: readonly UnreadableEnvelope[];
+    }>
+  | Readonly<{
+      actualSchema: string;
+      expectedSchema: string;
+      status: 'schema-mismatch';
+      unreadable: readonly UnreadableEnvelope[];
+    }>
+  | Readonly<{
+      conflictingEpochIds: readonly KeyEpochId[];
+      status: 'epoch-fork';
+      unreadable: readonly UnreadableEnvelope[];
+    }>;
+
+/** Options for `LocalOplog.compact`. */
+export type OplogCompactOptions = Readonly<{
+  frontiers?: Frontiers;
+  shallow?: boolean;
+}>;
+
+/** Receipt returned by `LocalOplog.compact`. */
+export type OplogCompactResult = Readonly<{
+  frontiers: Frontiers;
+  removedKeys: readonly StorageKey[];
+  shallow: boolean;
+  snapshotKey: StorageKey;
+}>;
+
+/** E2EE configuration for `LocalOplog` and `localSync`. */
+export type LocalE2eeConfig = Readonly<{
+  identity: DeviceIdentity;
+  initialEpochs: readonly [KeyEpochRecord, ...KeyEpochRecord[]];
+  relay?: BlindRelayTransport;
+  spaceId: string;
+  trustedGenesisEpochId: KeyEpochId;
+}>;
+
+/** Options for `createLocalOplog`. */
+export type CreateLocalOplogOptions = Readonly<{
+  compactAfterOps?: number;
+  createEditor?: (initialValue?: EditorDocumentValue) => EditorRuntimeCarrier;
+  docId: string;
+  e2ee?: LocalE2eeConfig;
+  editor?: EditorRuntimeCarrier;
+  initialValue?: EditorDocumentValue;
+  maxChunkBytes?: number;
+  namespace?: string;
+  peerId?: PeerId;
+  storage?: StorageAdapter;
+}>;
+
+/** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, cold merge, and E2EE. */
+export type LocalOplog = Readonly<{
+  commit: (
+    change: DocumentChange | DocumentChangeJson,
+    options?: Readonly<{ timestamp?: number }>
+  ) => OplogEntry;
+  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
+  conflicts: () => readonly EditorBranchConflict[];
+  destroy: () => void;
+  readonly docId: string;
+  document: () => EditorDocumentValue;
+  export: (mode: OplogExportMode) => Promise<Uint8Array>;
+  flush: () => Promise<StorageKey | null>;
+  frontiers: () => Frontiers;
+  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;
+  importBatch: (
+    payloads: readonly Uint8Array[],
+    options?: OplogImportOptions
+  ) => Promise<OplogImportResult>;
+  load: () => Promise<OplogLoadResult>;
+  mergeCold: (
+    options: Readonly<{
+      base: EditorDocumentValue;
+      remote: EditorDocumentValue;
+      resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
+      strategy?: ColdMergeStrategy;
+    }>
+  ) => OplogImportResult;
+  readonly peerId: PeerId;
+  pendingCount: () => number;
+  recordCrdtState: () => RecordCrdtState;
+  resolveConflicts: (
+    resolutions: Readonly<Record<string, EditorBranchConflictChoice>>
+  ) => OplogEntry | null;
+  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;
+  schemaFingerprint: () => Promise<string>;
+  shallowRoot: () => Frontiers | null;
+  versionVector: () => VersionVector;
+}>;
+
+const compareCanonicalEntries = (a: OplogEntry, b: OplogEntry): number => {
+  if (a.lamport !== b.lamport) return a.lamport - b.lamport;
+
+  return compareOpId(a.id, b.id);
+};
+
+const frontiersKey = (frontiers: Frontiers): string =>
+  frontiers.map(formatOpId).join('|');
+
+const extractRecordOpsFromChange = (
+  change: DocumentChange,
+  entry: OplogEntry,
+  mutableSets: ReadonlySet<string>,
+  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>
+): readonly RecordCrdtOp[] => {
+  const ops: RecordCrdtOp[] = [];
+  const stamp = createRecordStamp(
+    entry.lamport,
+    entry.id.peer,
+    entry.id.counter
+  );
+  const steps = getV4RecordSteps(change);
+
+  for (const step of steps) {
+    if (
+      step.recordSet === V4_RECORD_META_SET ||
+      step.recordSet === V4_REGISTER_SET ||
+      !mutableSets.has(step.recordSet)
+    ) {
+      continue;
+    }
+    if (step.action === 'put') {
+      const setFields = setFieldsByRecordSet.get(step.recordSet);
+
+      ops.push({
+        action: 'put',
+        id: step.id,
+        record: cloneJson(step.record) as Readonly<
+          Record<string, EditorJsonValue>
+        >,
+        recordSet: step.recordSet,
+        ...(setFields && setFields.length > 0 ? { setFields } : {}),
+        stamp,
+      });
+    } else if (step.action === 'patch') {
+      ops.push({
+        action: 'patch',
+        delta: step.delta,
+        id: step.id,
+        recordSet: step.recordSet,
+        stamp,
+      });
+    } else if (step.action === 'drop') {
+      ops.push({
+        action: 'drop',
+        id: step.id,
+        recordSet: step.recordSet,
+        stamp,
+      });
+    }
+  }
+
+  return ops;
+};
+
+const seedRecordCrdtFromDocument = (
+  doc: EditorDocumentValue,
+  mutableSets: ReadonlySet<string>,
+  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>
+): RecordCrdtState => {
+  let state = createRecordCrdtState();
+  const baseStamp = createRecordStamp(0, '0-base', 0);
+  const rawRecords = (doc as JsonEditorValue).records;
+
+  if (!rawRecords) return state;
+
+  for (const [recordSet, entries] of Object.entries(rawRecords)) {
+    if (!mutableSets.has(recordSet) || !isRecord(entries)) continue;
+    const setFields = setFieldsByRecordSet.get(recordSet);
+
+    for (const [id, rec] of Object.entries(entries)) {
+      if (!isRecord(rec)) continue;
+      state = applyRecordCrdtOp(state, {
+        action: 'put',
+        id,
+        record: cloneJson(rec) as Readonly<Record<string, EditorJsonValue>>,
+        recordSet,
+        ...(setFields && setFields.length > 0 ? { setFields } : {}),
+        stamp: baseStamp,
+      });
+    }
+  }
+
+  return state;
+};
+
+const applyMaterializedRecords = (
+  doc: JsonEditorValue,
+  crdtState: RecordCrdtState,
+  mutableSets: ReadonlySet<string>
+): JsonEditorValue => {
+  if (mutableSets.size === 0) return doc;
+
+  const materialized = materializeRecordCrdtState(crdtState);
+  const nextRecords: Record<string, Record<string, unknown>> = {};
+
+  if (doc.records) {
+    for (const [setName, entries] of Object.entries(doc.records)) {
+      if (!mutableSets.has(setName)) {
+        nextRecords[setName] = cloneJson(entries);
+      }
+    }
+  }
+
+  for (const [setName, entries] of Object.entries(materialized)) {
+    if (Object.keys(entries).length > 0) {
+      nextRecords[setName] = cloneJson(entries);
+    }
+  }
+
+  const nextDoc: Record<string, unknown> = { ...doc };
+
+  if (Object.keys(nextRecords).length > 0) {
+    nextDoc.records = nextRecords;
+  } else {
+    delete nextDoc.records;
+  }
+
+  return nextDoc as JsonEditorValue;
+};
+
+const applyChangeWithDeterministicSalvage = (
+  change: DocumentChange,
+  doc: JsonEditorValue
+): Readonly<{ applied: DocumentChange; document: JsonEditorValue }> => {
+  try {
+    return { applied: change, document: change.apply(doc) };
+  } catch {
+    const steps = getV4Steps(change);
+
+    if (!steps || steps.length === 0) {
+      return { applied: DocumentChange.empty, document: doc };
+    }
+
+    let cur = doc;
+    const keptSteps = [];
+
+    for (const step of steps) {
+      const single = createV4DocumentChange([step]);
+
+      try {
+        cur = single.apply(cur);
+        keptSteps.push(step);
+      } catch {
+        // Step targets a node deleted by an earlier canonical entry; skip deterministically.
+      }
+    }
+
+    return {
+      applied:
+        keptSteps.length > 0
+          ? createV4DocumentChange(keptSteps)
+          : DocumentChange.empty,
+      document: cur,
+    };
+  }
+};
+
+const remintCollidingIdsForEntry = (
+  change: DocumentChange,
+  currentDoc: JsonEditorValue,
+  entryIdKey: string
+): DocumentChange => {
+  const steps = getV4Steps(change);
+
+  if (!steps || steps.length === 0) return change;
+
+  const occupied = collectAllValueElementIds(currentDoc);
+  let seq = 0;
+  const reminted = remintIntroducedV4Steps(steps, occupied, () => {
+    seq += 1;
+
+    return `lo.${entryIdKey}.${seq.toString(36)}`;
+  });
+
+  if (reminted.idMap.size === 0) return change;
+
+  return createV4DocumentChange(reminted.steps, change.toJSON().records);
+};
+
+/**
+ * Verifies whether a decoded payload from a revoked/downgraded writer satisfies
+ * a signed `revokedCutoff` version vector. Rejects snapshots and checks both
+ * `entries` and `pending` arrays so post-cutoff ops cannot be smuggled.
+ */
+export const isPayloadAllowedByRevokedCutoff = (
+  payload: OplogWirePayload,
+  revokedCutoff: VersionVector
+): boolean => {
+  if (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') {
+    return false;
+  }
+
+  for (const entry of payload.entries) {
+    if (
+      !isWithinRevokedCutoff(revokedCutoff, entry.id.peer, entry.id.counter)
+    ) {
+      return false;
+    }
+  }
+  for (const entry of payload.pending ?? []) {
+    if (
+      !isWithinRevokedCutoff(revokedCutoff, entry.id.peer, entry.id.counter)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+/**
+ * Creates a pure-TypeScript causal `LocalOplog` backed by canonical v4
+ * `DocumentChange`, `#1 RecordCrdtState` join-semilattice, Loro 4-mode export,
+ * durable pending-dependency queue, proof-of-coverage lock-free compaction, and
+ * optional WebCrypto E2EE envelopes.
+ */
+export const createLocalOplog = (
+  options: CreateLocalOplogOptions
+): LocalOplog => {
+  if (typeof options.docId !== 'string' || options.docId.length === 0) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      'createLocalOplog requires a non-empty docId.'
+    );
+  }
+
+  const { docId } = options;
+  const peerId = options.peerId ?? generatePeerId('p');
+  const namespace = options.namespace ?? DEFAULT_NAMESPACE;
+  const { storage } = options;
+  const { compactAfterOps } = options;
+
+  const authorityCarrier =
+    options.editor ??
+    (options.createEditor
+      ? options.createEditor(options.initialValue)
+      : createEditor({
+          ...(options.initialValue !== undefined
+            ? { initialValue: options.initialValue }
+            : {}),
+        }));
+  const authorityOwner = getEditorRuntimeOwner(authorityCarrier);
+  const ownsAuthorityEditor = options.editor === undefined;
+  const compiledSchema = getCompiledEditorSchema(authorityOwner);
+  const gridSpec = gridSchemaSpecOf(compiledSchema);
+  const isSetValued = schemaSetValuedResolver(compiledSchema);
+  const schemaApi: Readonly<{
+    assertDocument: (doc: EditorDocumentValue) => void;
+  }> = authorityOwner.read.schema;
+  const validateDocument = (doc: EditorDocumentValue): void => {
+    schemaApi.assertDocument(doc);
+  };
+
+  const mutableRecordSets = new Set<string>();
+  const setFieldsByRecordSet = new Map<string, readonly string[]>();
+
+  for (const [setName, spec] of compiledSchema.recordSets) {
+    if (spec.mutable) {
+      mutableRecordSets.add(setName);
+      const setFields: string[] = [];
+
+      if (spec.fields) {
+        for (const [fieldName, fieldSpec] of spec.fields) {
+          if (fieldSpec.descriptor.kind === 'set') setFields.push(fieldName);
+        }
+      }
+      if (spec.mixins) {
+        for (const mixinFields of spec.mixins.values()) {
+          for (const [fieldName, fieldSpec] of mixinFields) {
+            if (
+              fieldSpec.descriptor.kind === 'set' &&
+              !setFields.includes(fieldName)
+            ) {
+              setFields.push(fieldName);
+            }
+          }
+        }
+      }
+      setFieldsByRecordSet.set(setName, Object.freeze(setFields));
+    }
+  }
+
+  let cachedSchemaFingerprint: Promise<string> | null = null;
+  const getSchemaFingerprint = (): Promise<string> => {
+    if (!cachedSchemaFingerprint) {
+      cachedSchemaFingerprint = schemaFingerprintOf(authorityOwner);
+    }
+
+    return cachedSchemaFingerprint;
+  };
+
+  let baseDocument: EditorDocumentValue = cloneJson(
+    options.initialValue ?? authorityOwner.read.value()
+  );
+  let currentDocument: EditorDocumentValue = cloneJson(baseDocument);
+  let currentRecordCrdt: RecordCrdtState = seedRecordCrdtFromDocument(
+    baseDocument,
+    mutableRecordSets,
+    setFieldsByRecordSet
+  );
+  let shallowRootState: Frontiers | null = null;
+  let shallowBaseVvState: VersionVector = Object.freeze({});
+
+  const readyEntries = new Map<string, OplogEntry>();
+  const pendingEntries = new Map<string, OplogEntry>();
+  const flushedEntryKeys = new Set<string>();
+  const flushedPendingKeys = new Set<string>();
+  let currentFrontiers: Frontiers = Object.freeze([]);
+  let currentVv: VersionVector = Object.freeze({});
+  let maxLamport = 0;
+  let localCounter = 0;
+  let opsSinceCompact = 0;
+  let activeConflicts: readonly EditorBranchConflict[] = Object.freeze([]);
+  let flushedBaseDocument = false;
+  let hasAuthoritativeBase = false;
+  let pendingConflictContext: Readonly<{
+    base: EditorDocumentValue;
+    conflictMaterializedDoc: EditorDocumentValue;
+    localHead: EditorDocumentValue;
+    remoteHead: EditorDocumentValue;
+  }> | null = null;
+  let destroyed = false;
+
+  let e2eeEpochs: readonly KeyEpochRecord[] = options.e2ee
+    ? [...options.e2ee.initialEpochs]
+    : [];
+  let e2eeVerified = false;
+  let activeEpochRecord: KeyEpochRecord | null = null;
+  let activeEpochKey: CryptoKey | null = null;
+
+  const assertAlive = (): void => {
+    if (destroyed) {
+      throw new LocalSyncError('destroyed', 'LocalOplog has been destroyed.');
+    }
+  };
+
+  const ensureE2eeReady = async (): Promise<Readonly<{
+    epochKey: CryptoKey;
+    epochRecord: KeyEpochRecord;
+  }> | null> => {
+    if (!options.e2ee) return null;
+    if (e2eeVerified && activeEpochRecord && activeEpochKey) {
+      return { epochKey: activeEpochKey, epochRecord: activeEpochRecord };
+    }
+
+    const verified = await verifyKeyEpochChain(e2eeEpochs, {
+      docId,
+      spaceId: options.e2ee.spaceId,
+      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+    });
+
+    if (!verified.ok) {
+      if (verified.reason === 'epoch-fork') {
+        throw new LocalSyncError(
+          'epoch-fork',
+          `Detected key epoch fork at seq ${verified.seq}: ${verified.conflictingEpochIds.join(', ')}`
+        );
+      }
+      throw new LocalSyncError('invalid-epoch-chain', verified.message);
+    }
+
+    e2eeEpochs = verified.ordered;
+    const latest = verified.latestEpoch;
+    const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+
+    if (!unwrapped.ok) {
+      throw new LocalSyncError(
+        'unauthorized',
+        `Unable to unwrap active epoch ${latest.epochId}: ${unwrapped.reason}`
+      );
+    }
+
+    activeEpochRecord = latest;
+    activeEpochKey = unwrapped.epochKey;
+    e2eeVerified = true;
+
+    return { epochKey: activeEpochKey, epochRecord: activeEpochRecord };
+  };
+
+  const isDepSatisfied = (dep: OpId): boolean => {
+    const key = formatOpId(dep);
+
+    if (readyEntries.has(key)) return true;
+    if (
+      shallowRootState !== null &&
+      shallowRootState.some((rootId) => compareOpId(rootId, dep) === 0)
+    ) {
+      return true;
+    }
+
+    return false;
+  };
+
+  const isEntryIncompatibleWithShallowRoot = (
+    entry: OplogEntry,
+    pool: ReadonlyMap<string, OplogEntry>,
+    activeShallowRoot: Frontiers | null,
+    activeShallowVv: VersionVector
+  ): boolean => {
+    if (activeShallowRoot === null || activeShallowRoot.length === 0) {
+      return false;
+    }
+    if (entry.deps.length === 0) {
+      return true;
+    }
+
+    const rootKeys = new Set(activeShallowRoot.map(formatOpId));
+    let touchesRootDirectly = false;
+
+    for (const dep of entry.deps) {
+      const depKey = formatOpId(dep);
+
+      if (pool.has(depKey)) continue;
+      if (rootKeys.has(depKey)) {
+        touchesRootDirectly = true;
+        continue;
+      }
+      if (versionVectorContains(activeShallowVv, dep)) {
+        return true;
+      }
+    }
+
+    if (touchesRootDirectly && activeShallowRoot.length > 1) {
+      const depKeys = new Set(entry.deps.map(formatOpId));
+      const coversAllRootTips = [...rootKeys].every((rk) => depKeys.has(rk));
+
+      if (!coversAllRootTips) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const topologicalOrder = (
+    subset: ReadonlyMap<string, OplogEntry>
+  ): OplogEntry[] => {
+    const inDegree = new Map<string, number>();
+    const children = new Map<string, string[]>();
+
+    for (const [key, entry] of subset) {
+      let deg = 0;
+
+      for (const dep of entry.deps) {
+        const depKey = formatOpId(dep);
+
+        if (subset.has(depKey)) {
+          deg += 1;
+          const list = children.get(depKey);
+
+          if (list) list.push(key);
+          else children.set(depKey, [key]);
+        }
+      }
+      inDegree.set(key, deg);
+    }
+
+    const available: OplogEntry[] = [];
+
+    for (const [key, deg] of inDegree) {
+      if (deg === 0) {
+        const entry = subset.get(key);
+
+        if (entry) available.push(entry);
+      }
+    }
+
+    const ordered: OplogEntry[] = [];
+
+    while (available.length > 0) {
+      available.sort(compareCanonicalEntries);
+      const next = available.shift();
+
+      if (!next) break;
+      const nextKey = formatOpId(next.id);
+
+      ordered.push(next);
+
+      for (const childKey of children.get(nextKey) ?? []) {
+        const nextDeg = (inDegree.get(childKey) ?? 1) - 1;
+
+        inDegree.set(childKey, nextDeg);
+        if (nextDeg === 0) {
+          const childEntry = subset.get(childKey);
+
+          if (childEntry) available.push(childEntry);
+        }
+      }
+    }
+
+    return ordered;
+  };
+
+  const collectAncestors = (
+    entryKeys: readonly string[],
+    pool: ReadonlyMap<string, OplogEntry>
+  ): Map<string, OplogEntry> => {
+    const result = new Map<string, OplogEntry>();
+    const stack = [...entryKeys];
+
+    while (stack.length > 0) {
+      const key = stack.pop();
+
+      if (key === undefined) break;
+
+      if (result.has(key)) continue;
+      const entry = pool.get(key);
+
+      if (!entry) continue;
+      result.set(key, entry);
+      for (const dep of entry.deps) {
+        const depKey = formatOpId(dep);
+
+        if (!result.has(depKey) && pool.has(depKey)) {
+          stack.push(depKey);
+        }
+      }
+    }
+
+    return result;
+  };
+
+  const materializeSubset = (
+    subset: ReadonlyMap<string, OplogEntry>,
+    sharedStateCache?: Map<string, JsonEditorValue>
+  ): Readonly<{
+    document: EditorDocumentValue;
+    recordCrdt: RecordCrdtState;
+  }> => {
+    const ordered = topologicalOrder(subset);
+    let doc: JsonEditorValue = cloneJson(baseDocument);
+    let crdt = seedRecordCrdtFromDocument(
+      baseDocument,
+      mutableRecordSets,
+      setFieldsByRecordSet
+    );
+    const stateCache = sharedStateCache ?? new Map<string, JsonEditorValue>();
+
+    if (!stateCache.has('')) {
+      stateCache.set('', cloneJson(doc));
+    }
+
+    const getStateAtDeps = (deps: Frontiers): JsonEditorValue => {
+      if (
+        deps.length === 0 ||
+        (shallowRootState !== null && frontiersEqual(deps, shallowRootState))
+      ) {
+        return cloneJson(baseDocument);
+      }
+      const cacheKey = frontiersKey(deps);
+      const cached = stateCache.get(cacheKey);
+
+      if (cached) return cloneJson(cached);
+
+      const ancMap = collectAncestors(deps.map(formatOpId), subset);
+      const subResult = materializeSubset(ancMap, stateCache);
+      const subDoc = subResult.document as JsonEditorValue;
+
+      stateCache.set(cacheKey, cloneJson(subDoc));
+
+      return subDoc;
+    };
+
+    // Track only the maximal frontier tips of already-applied entries (O(|frontiers|) memory).
+    // Because every element of `appliedFrontiers` has out-degree 0 among applied entries,
+    // an entry causally dominates all previously applied entries iff every tip in
+    // `appliedFrontiers` appears directly in `entry.deps`.
+    const appliedFrontiers = new Set<string>();
+
+    for (const entry of ordered) {
+      const entryKey = formatOpId(entry.id);
+      const entryDepKeys = new Set<string>();
+
+      for (const dep of entry.deps) {
+        const depKey = formatOpId(dep);
+
+        if (subset.has(depKey)) {
+          entryDepKeys.add(depKey);
+        }
+      }
+
+      const rawChange = DocumentChange.fromJSON(entry.change);
+
+      for (const recOp of extractRecordOpsFromChange(
+        rawChange,
+        entry,
+        mutableRecordSets,
+        setFieldsByRecordSet
+      )) {
+        crdt = applyRecordCrdtOp(crdt, recOp);
+      }
+
+      let isLinear = true;
+
+      for (const frontierKey of appliedFrontiers) {
+        if (!entryDepKeys.has(frontierKey)) {
+          isLinear = false;
+          break;
+        }
+      }
+      let nextChange = rawChange;
+
+      if (!isLinear) {
+        const depDoc = getStateAtDeps(entry.deps);
+        const reminted = remintCollidingIdsForEntry(rawChange, doc, entryKey);
+        const deltaSteps = extractV4Between(depDoc, doc, { isSetValued });
+        const bridgeChange =
+          deltaSteps.length > 0
+            ? createV4DocumentChange(deltaSteps)
+            : DocumentChange.empty;
+
+        nextChange = reminted;
+
+        if (!bridgeChange.empty) {
+          const rebased = rebaseOver([bridgeChange], reminted, depDoc, {
+            ...SYNC_REBASE,
+            ...(gridSpec ? { gridSpec } : {}),
+            isSetValued,
+          });
+
+          if (rebased.kind === 'rebased') {
+            nextChange = rebased.change;
+          }
+        }
+      }
+
+      const applied = applyChangeWithDeterministicSalvage(nextChange, doc);
+
+      doc = applied.document;
+
+      for (const depKey of entryDepKeys) {
+        appliedFrontiers.delete(depKey);
+      }
+      appliedFrontiers.add(entryKey);
+      const docWithRecords = applyMaterializedRecords(
+        doc,
+        crdt,
+        mutableRecordSets
+      );
+
+      doc = docWithRecords;
+    }
+
+    const finalDoc = cloneJson(doc) as EditorDocumentValue;
+
+    validateDocument(finalDoc);
+
+    return { document: finalDoc, recordCrdt: crdt };
+  };
+
+  const recomputeCoordinates = (): void => {
+    // 1. Compute Frontiers: ready entries that are not cited as a dep by any other ready entry.
+    const referenced = new Set<string>();
+
+    for (const entry of readyEntries.values()) {
+      for (const dep of entry.deps) {
+        referenced.add(formatOpId(dep));
+      }
+    }
+
+    const tips: OpId[] = [];
+
+    for (const [key, entry] of readyEntries) {
+      if (!referenced.has(key)) {
+        tips.push(entry.id);
+      }
+    }
+
+    if (tips.length === 0 && shallowRootState !== null) {
+      currentFrontiers = shallowRootState;
+    } else {
+      currentFrontiers = normalizeFrontiers(tips);
+    }
+
+    // 2. Compute contiguous VersionVector (base shallowBaseVv + contiguous ready entries per peer).
+    const countersByPeer = new Map<PeerId, Set<number>>();
+
+    for (const entry of readyEntries.values()) {
+      let set = countersByPeer.get(entry.id.peer);
+
+      if (!set) {
+        set = new Set();
+        countersByPeer.set(entry.id.peer, set);
+      }
+      set.add(entry.id.counter);
+    }
+
+    const vv: Record<string, number> = {};
+
+    for (const key of Object.keys(shallowBaseVvState)) {
+      const peer = parsePeerId(key);
+
+      if (peer) {
+        vv[peer] = versionVectorGet(shallowBaseVvState, peer);
+      }
+    }
+
+    for (const [peer, set] of countersByPeer) {
+      let cursor = Object.hasOwn(vv, peer) ? vv[peer] : 0;
+
+      while (set.has(cursor + 1)) {
+        cursor += 1;
+      }
+      if (cursor >= 1) {
+        vv[peer] = cursor;
+      }
+    }
+
+    currentVv = normalizeVersionVector(vv);
+    const knownLocalCounter = Math.max(
+      versionVectorGet(shallowBaseVvState, peerId),
+      versionVectorGet(currentVv, peerId)
+    );
+
+    if (knownLocalCounter > localCounter) {
+      localCounter = knownLocalCounter;
+    }
+  };
+
+  const drainPending = (): number => {
+    let promoted = 0;
+    let progress = true;
+
+    while (progress) {
+      progress = false;
+      for (const [key, entry] of [...pendingEntries.entries()]) {
+        if (entry.deps.every(isDepSatisfied)) {
+          pendingEntries.delete(key);
+          flushedPendingKeys.delete(key);
+          readyEntries.set(key, entry);
+          if (entry.lamport > maxLamport) maxLamport = entry.lamport;
+          if (entry.id.peer === peerId && entry.id.counter > localCounter) {
+            localCounter = entry.id.counter;
+          }
+          promoted += 1;
+          progress = true;
+        }
+      }
+    }
+
+    return promoted;
+  };
+
+  const rebuildMaterializedState = (): void => {
+    recomputeCoordinates();
+    const materialized = materializeSubset(readyEntries);
+
+    currentDocument = materialized.document;
+    currentRecordCrdt = materialized.recordCrdt;
+  };
+
+  const computeFrontiersToVv = (frontiers: Frontiers): VersionVector | null => {
+    const normalized = normalizeFrontiers(frontiers);
+
+    if (normalized.length === 0) {
+      return shallowRootState === null ? Object.freeze({}) : null;
+    }
+    if (
+      shallowRootState !== null &&
+      frontiersEqual(normalized, shallowRootState)
+    ) {
+      return shallowBaseVvState;
+    }
+
+    for (const tip of normalized) {
+      const key = formatOpId(tip);
+
+      if (
+        !readyEntries.has(key) &&
+        (shallowRootState === null ||
+          !shallowRootState.some((rootId) => compareOpId(rootId, tip) === 0))
+      ) {
+        return null;
+      }
+    }
+
+    const anc = collectAncestors(normalized.map(formatOpId), readyEntries);
+    const countersByPeer = new Map<PeerId, Set<number>>();
+
+    for (const entry of anc.values()) {
+      let set = countersByPeer.get(entry.id.peer);
+
+      if (!set) {
+        set = new Set();
+        countersByPeer.set(entry.id.peer, set);
+      }
+      set.add(entry.id.counter);
+    }
+
+    const vv: Record<string, number> = {};
+
+    for (const key of Object.keys(shallowBaseVvState)) {
+      const peer = parsePeerId(key);
+
+      if (peer) vv[peer] = versionVectorGet(shallowBaseVvState, peer);
+    }
+    for (const [peer, set] of countersByPeer) {
+      let cursor = Object.hasOwn(vv, peer) ? vv[peer] : 0;
+
+      while (set.has(cursor + 1)) cursor += 1;
+      if (cursor >= 1) vv[peer] = cursor;
+    }
+
+    return normalizeVersionVector(vv);
+  };
+
+  const commitInternal = (
+    changeInput: DocumentChange | DocumentChangeJson,
+    commitOptions?: Readonly<{ timestamp?: number }>
+  ): OplogEntry => {
+    assertAlive();
+    const change =
+      changeInput instanceof DocumentChange
+        ? changeInput
+        : DocumentChange.fromJSON(changeInput);
+    const changeJson = change.toJSON();
+    const nextCounter = localCounter + 1;
+    const nextLamport = maxLamport + 1;
+    const id: OpId = Object.freeze({ counter: nextCounter, peer: peerId });
+    const deps = currentFrontiers;
+    const unsigned: Omit<OplogEntry, 'contentHash'> = {
+      change: changeJson,
+      deps,
+      id,
+      lamport: nextLamport,
+      ...(commitOptions?.timestamp !== undefined
+        ? { timestamp: commitOptions.timestamp }
+        : {}),
+      ...(options.e2ee
+        ? { writerDeviceId: options.e2ee.identity.deviceId }
+        : {}),
+    };
+    const entry: OplogEntry = Object.freeze({
+      ...unsigned,
+      contentHash: computeOplogEntryHash(unsigned),
+    });
+
+    let nextCrdt = currentRecordCrdt;
+
+    for (const recOp of extractRecordOpsFromChange(
+      change,
+      entry,
+      mutableRecordSets,
+      setFieldsByRecordSet
+    )) {
+      nextCrdt = applyRecordCrdtOp(nextCrdt, recOp);
+    }
+    const applied = applyChangeWithDeterministicSalvage(
+      change,
+      cloneJson(currentDocument)
+    );
+    const nextDoc = cloneJson(
+      applyMaterializedRecords(applied.document, nextCrdt, mutableRecordSets)
+    ) as EditorDocumentValue;
+
+    validateDocument(nextDoc);
+
+    localCounter = nextCounter;
+    maxLamport = nextLamport;
+    hasAuthoritativeBase = true;
+    readyEntries.set(formatOpId(id), entry);
+    opsSinceCompact += 1;
+    activeConflicts = Object.freeze([]);
+    pendingConflictContext = null;
+    currentDocument = nextDoc;
+    currentRecordCrdt = nextCrdt;
+    currentFrontiers = Object.freeze([id]);
+    currentVv = versionVectorMerge(currentVv, { [peerId]: nextCounter });
+
+    return entry;
+  };
+
+  const exportPayload = async (mode: OplogExportMode): Promise<Uint8Array> => {
+    assertAlive();
+    const schema = await getSchemaFingerprint();
+
+    if (mode.mode === 'snapshot') {
+      const ordered = topologicalOrder(readyEntries);
+
+      return encodeOplogPayload({
+        baseDocument: cloneJson(baseDocument),
+        docId,
+        entries: ordered,
+        mode: shallowRootState ? 'shallow-snapshot' : 'snapshot',
+        ...(pendingEntries.size > 0
+          ? {
+              pending: [...pendingEntries.values()].sort(
+                compareCanonicalEntries
+              ),
+            }
+          : {}),
+        schema,
+        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
+        ...(shallowRootState ? { shallowRoot: shallowRootState } : {}),
+      });
+    }
+
+    if (mode.mode === 'shallow-snapshot') {
+      const targetFrontiers = normalizeFrontiers(
+        mode.frontiers ?? currentFrontiers
+      );
+      const targetVv = computeFrontiersToVv(targetFrontiers);
+
+      if (targetVv === null) {
+        throw new LocalSyncError(
+          'shallow-root-mismatch',
+          'Requested shallow-snapshot frontiers are unknown or predate current shallowRoot.'
+        );
+      }
+
+      const ancMap = collectAncestors(
+        targetFrontiers.map(formatOpId),
+        readyEntries
+      );
+      const materializedAtRoot = materializeSubset(ancMap);
+      const postRootEntries = topologicalOrder(readyEntries).filter(
+        (entry) => !ancMap.has(formatOpId(entry.id))
+      );
+      const retainedPool = new Map<string, OplogEntry>();
+
+      for (const entry of postRootEntries) {
+        retainedPool.set(formatOpId(entry.id), entry);
+      }
+      for (const entry of pendingEntries.values()) {
+        if (!versionVectorContains(targetVv, entry.id)) {
+          retainedPool.set(formatOpId(entry.id), entry);
+        }
+      }
+      for (const entry of retainedPool.values()) {
+        if (
+          isEntryIncompatibleWithShallowRoot(
+            entry,
+            retainedPool,
+            targetFrontiers,
+            targetVv
+          )
+        ) {
+          throw new LocalSyncError(
+            'shallow-root-mismatch',
+            'Cannot produce a shallow snapshot while post-root or pending entries depend on pruned pre-root history.'
+          );
+        }
+      }
+
+      return encodeOplogPayload({
+        baseDocument: cloneJson(materializedAtRoot.document),
+        docId,
+        entries: postRootEntries,
+        mode: 'shallow-snapshot',
+        ...(pendingEntries.size > 0
+          ? {
+              pending: [...pendingEntries.values()].sort(
+                compareCanonicalEntries
+              ),
+            }
+          : {}),
+        schema,
+        shallowBaseVv: targetVv,
+        shallowRoot: targetFrontiers,
+      });
+    }
+
+    if (mode.mode === 'update') {
+      const fromVv = mode.from ? normalizeVersionVector(mode.from) : null;
+
+      if (shallowRootState !== null && fromVv !== null) {
+        for (const key of Object.keys(shallowBaseVvState)) {
+          const peer = parsePeerId(key);
+
+          if (!peer) continue;
+          const needed = versionVectorGet(shallowBaseVvState, peer);
+          const remoteHas = versionVectorGet(fromVv, peer);
+
+          if (remoteHas < needed) {
+            throw new LocalSyncError(
+              'shallow-root-mismatch',
+              `Peer version vector for "${peer}" (${remoteHas}) predates shallowRoot (${needed}).`
+            );
+          }
+        }
+      }
+
+      const ordered = topologicalOrder(readyEntries).filter((entry) =>
+        fromVv === null ? true : !versionVectorContains(fromVv, entry.id)
+      );
+
+      return encodeOplogPayload({
+        ...(shallowRootState === null
+          ? { baseHash: computeBaseDocumentHash(baseDocument) }
+          : {}),
+        docId,
+        entries: ordered,
+        mode: 'update',
+        schema,
+      });
+    }
+
+    const selected: OplogEntry[] = [];
+    const seen = new Set<string>();
+
+    for (const span of mode.spans) {
+      if (
+        !Number.isSafeInteger(span.counter) ||
+        span.counter < 1 ||
+        !Number.isSafeInteger(span.len) ||
+        span.len < 0
+      ) {
+        throw new LocalSyncError(
+          'invalid-payload',
+          `Invalid OpSpan for peer "${span.peer}".`
+        );
+      }
+      for (let offset = 0; offset < span.len; offset += 1) {
+        const id: OpId = { counter: span.counter + offset, peer: span.peer };
+        const key = formatOpId(id);
+
+        if (seen.has(key)) continue;
+        const entry = readyEntries.get(key);
+
+        if (entry) {
+          seen.add(key);
+          selected.push(entry);
+        } else if (
+          shallowRootState !== null &&
+          versionVectorContains(shallowBaseVvState, id)
+        ) {
+          throw new LocalSyncError(
+            'shallow-root-mismatch',
+            `Requested span includes pruned entry ${key} before shallowRoot.`
+          );
+        }
+      }
+    }
+
+    selected.sort(compareCanonicalEntries);
+
+    return encodeOplogPayload({
+      ...(shallowRootState === null
+        ? { baseHash: computeBaseDocumentHash(baseDocument) }
+        : {}),
+      docId,
+      entries: selected,
+      mode: 'updates-in-range',
+      schema,
+    });
+  };
+
+  const ingestDecodedPayloads = async (
+    decodedPayloads: readonly OplogWirePayload[],
+    importOptions: OplogImportOptions = {}
+  ): Promise<OplogImportResult> => {
+    const expectedSchema = await getSchemaFingerprint();
+    const strategy = importOptions.strategy ?? 'auto';
+
+    for (const payload of decodedPayloads) {
+      if (payload.docId !== docId) {
+        return Object.freeze({
+          message: `Oplog docId mismatch: expected "${docId}", received "${payload.docId}".`,
+          status: 'invalid',
+        });
+      }
+      if (payload.schema !== expectedSchema) {
+        return Object.freeze({
+          actualSchema: payload.schema,
+          expectedSchema,
+          status: 'schema-mismatch',
+        });
+      }
+    }
+
+    const savedBaseDoc = cloneJson(baseDocument);
+    const savedCurrentDoc = cloneJson(currentDocument);
+    const savedRecordCrdt = currentRecordCrdt;
+    const savedShallowRoot = shallowRootState;
+    const savedShallowBaseVv = shallowBaseVvState;
+    const savedReadyEntries = new Map(readyEntries);
+    const savedPendingEntries = new Map(pendingEntries);
+    const savedFrontiers = currentFrontiers;
+    const savedVv = currentVv;
+    const savedMaxLamport = maxLamport;
+    const savedLocalCounter = localCounter;
+    const savedConflicts = activeConflicts;
+    const savedConflictContext = pendingConflictContext;
+    const savedAuthoritativeBase = hasAuthoritativeBase;
+
+    const rollbackIngest = (): void => {
+      baseDocument = savedBaseDoc;
+      currentDocument = savedCurrentDoc;
+      currentRecordCrdt = savedRecordCrdt;
+      shallowRootState = savedShallowRoot;
+      shallowBaseVvState = savedShallowBaseVv;
+      readyEntries.clear();
+      for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
+      pendingEntries.clear();
+      for (const [k, v] of savedPendingEntries) pendingEntries.set(k, v);
+      currentFrontiers = savedFrontiers;
+      currentVv = savedVv;
+      maxLamport = savedMaxLamport;
+      localCounter = savedLocalCounter;
+      activeConflicts = savedConflicts;
+      pendingConflictContext = savedConflictContext;
+      hasAuthoritativeBase = savedAuthoritativeBase;
+    };
+
+    const beforeDoc = cloneJson(currentDocument);
+    const beforeFrontiers = currentFrontiers;
+    const beforeEntriesCount = readyEntries.size;
+    let appliedCount = 0;
+    let snapshotAdopted = false;
+
+    // 1. Adopt snapshots (or initial baseDocument) safely, comparing against merged effective VV.
+    for (const payload of decodedPayloads) {
+      if (payload.baseDocument === undefined) continue;
+
+      if (
+        (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') &&
+        readyEntries.size === 0 &&
+        shallowRootState === null &&
+        !hasAuthoritativeBase &&
+        !snapshotAdopted
+      ) {
+        baseDocument = cloneJson(payload.baseDocument);
+        if (payload.mode === 'shallow-snapshot') {
+          shallowRootState = payload.shallowRoot ?? Object.freeze([]);
+          shallowBaseVvState = payload.shallowBaseVv ?? Object.freeze({});
+        }
+        snapshotAdopted = true;
+        hasAuthoritativeBase = true;
+      } else if (
+        payload.mode === 'shallow-snapshot' &&
+        payload.shallowRoot &&
+        payload.shallowBaseVv
+      ) {
+        const incomingShallowVv = payload.shallowBaseVv;
+        const effectiveVv = versionVectorMerge(shallowBaseVvState, currentVv);
+        const dominates = Object.keys(effectiveVv).every((key) => {
+          const p = parsePeerId(key);
+
+          if (!p) return true;
+
+          return (
+            versionVectorGet(incomingShallowVv, p) >=
+            versionVectorGet(effectiveVv, p)
+          );
+        });
+        const strictlyNewer = Object.keys(incomingShallowVv).some((key) => {
+          const p = parsePeerId(key);
+
+          if (!p) return false;
+
+          return (
+            versionVectorGet(incomingShallowVv, p) >
+            versionVectorGet(effectiveVv, p)
+          );
+        });
+
+        if (dominates && strictlyNewer && readyEntries.size === 0) {
+          baseDocument = cloneJson(payload.baseDocument);
+          shallowRootState = payload.shallowRoot;
+          shallowBaseVvState = payload.shallowBaseVv;
+          snapshotAdopted = true;
+          hasAuthoritativeBase = true;
+        }
+      } else if (
+        payload.mode === 'update' &&
+        readyEntries.size === 0 &&
+        shallowRootState === null &&
+        !hasAuthoritativeBase &&
+        !snapshotAdopted
+      ) {
+        baseDocument = cloneJson(payload.baseDocument);
+        snapshotAdopted = true;
+        hasAuthoritativeBase = true;
+      } else if (
+        (payload.mode === 'snapshot' || payload.mode === 'update') &&
+        shallowRootState === null &&
+        computeBaseDocumentHash(payload.baseDocument) !==
+          computeBaseDocumentHash(baseDocument)
+      ) {
+        rollbackIngest();
+
+        return Object.freeze({
+          message:
+            'Incoming payload base document does not match local base document.',
+          status: 'invalid',
+        });
+      }
+    }
+
+    // 1b. Verify baseHash on update payloads against local baseDocument when full history is active.
+    const activeBaseHash = computeBaseDocumentHash(baseDocument);
+
+    for (const payload of decodedPayloads) {
+      if (
+        (payload.mode === 'update' || payload.mode === 'updates-in-range') &&
+        payload.baseHash !== undefined &&
+        shallowRootState === null &&
+        payload.baseHash !== activeBaseHash
+      ) {
+        rollbackIngest();
+
+        return Object.freeze({
+          message:
+            'Incoming update base document hash does not match local base document.',
+          status: 'invalid',
+        });
+      }
+    }
+
+    // 2. Stage all entries, rejecting OpId collisions (including intra-batch) and shallow-root mismatches.
+    const newlyStaged: OplogEntry[] = [];
+    const batchSeenHashes = new Map<string, string>();
+    const missingPreRoot: OpId[] = [];
+    const prospectivePool = new Map(readyEntries);
+
+    for (const payload of decodedPayloads) {
+      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
+        if (
+          shallowRootState !== null &&
+          versionVectorContains(shallowBaseVvState, entry.id)
+        ) {
+          continue;
+        }
+        prospectivePool.set(formatOpId(entry.id), entry);
+      }
+    }
+
+    for (const payload of decodedPayloads) {
+      const allIncoming = [...payload.entries, ...(payload.pending ?? [])];
+
+      for (const entry of allIncoming) {
+        const key = formatOpId(entry.id);
+        const batchHash = batchSeenHashes.get(key);
+
+        if (batchHash !== undefined) {
+          if (batchHash !== entry.contentHash) {
+            rollbackIngest();
+
+            return Object.freeze({
+              message: `OpId collision detected inside importBatch for ${key}: conflicting content hashes.`,
+              status: 'invalid',
+            });
+          }
+          continue;
+        }
+        batchSeenHashes.set(key, entry.contentHash);
+
+        const existingReady = readyEntries.get(key);
+
+        if (existingReady) {
+          if (existingReady.contentHash !== entry.contentHash) {
+            rollbackIngest();
+
+            return Object.freeze({
+              message: `OpId collision detected for ${key}: conflicting content hashes.`,
+              status: 'invalid',
+            });
+          }
+          continue;
+        }
+        const existingPending = pendingEntries.get(key);
+
+        if (existingPending) {
+          if (existingPending.contentHash !== entry.contentHash) {
+            rollbackIngest();
+
+            return Object.freeze({
+              message: `OpId collision detected for pending ${key}: conflicting content hashes.`,
+              status: 'invalid',
+            });
+          }
+          continue;
+        }
+        if (
+          shallowRootState !== null &&
+          versionVectorContains(shallowBaseVvState, entry.id)
+        ) {
+          continue;
+        }
+
+        if (
+          isEntryIncompatibleWithShallowRoot(
+            entry,
+            prospectivePool,
+            shallowRootState,
+            shallowBaseVvState
+          )
+        ) {
+          for (const dep of entry.deps) missingPreRoot.push(dep);
+          if (entry.deps.length === 0 && shallowRootState) {
+            for (const tip of shallowRootState) missingPreRoot.push(tip);
+          }
+        }
+        newlyStaged.push(entry);
+      }
+    }
+
+    if (missingPreRoot.length > 0 && shallowRootState !== null) {
+      const mismatchRoot = shallowRootState;
+
+      rollbackIngest();
+
+      return Object.freeze({
+        missingFrontiers: normalizeFrontiers(missingPreRoot),
+        shallowRoot: mismatchRoot,
+        status: 'shallow-root-mismatch',
+      });
+    }
+
+    try {
+      // Detect concurrent keep-conflicts BEFORE mutating readyEntries if requested
+      let resolvedTargetDoc: EditorDocumentValue | null = null;
+
+      if (
+        strategy === 'keep-conflicts' &&
+        beforeEntriesCount > 0 &&
+        newlyStaged.length > 0
+      ) {
+        const candidatePool = new Map(readyEntries);
+
+        for (const e of newlyStaged) {
+          candidatePool.set(formatOpId(e.id), e);
+        }
+        const remoteOnlyPool = new Map<string, OplogEntry>();
+
+        for (const [k, e] of candidatePool) {
+          if (!readyEntries.has(k)) remoteOnlyPool.set(k, e);
+        }
+
+        const localAnc = collectAncestors(
+          beforeFrontiers.map(formatOpId),
+          readyEntries
+        );
+        const remoteDeps = new Set<string>();
+
+        for (const e of remoteOnlyPool.values()) {
+          for (const d of e.deps) {
+            const dk = formatOpId(d);
+
+            if (localAnc.has(dk)) remoteDeps.add(dk);
+          }
+        }
+        const lcaSubset = collectAncestors([...remoteDeps], readyEntries);
+        const lcaDoc = materializeSubset(lcaSubset).document;
+
+        if (lcaSubset.size < readyEntries.size && remoteOnlyPool.size > 0) {
+          const remoteFull = new Map(lcaSubset);
+          let stagedMore = true;
+
+          while (stagedMore) {
+            stagedMore = false;
+            for (const [k, e] of remoteOnlyPool) {
+              if (remoteFull.has(k)) continue;
+              if (
+                e.deps.every(
+                  (d) => remoteFull.has(formatOpId(d)) || isDepSatisfied(d)
+                )
+              ) {
+                remoteFull.set(k, e);
+                stagedMore = true;
+              }
+            }
+          }
+          const remoteDoc = materializeSubset(remoteFull).document;
+          const localBranchChange = documentChangeBetween(lcaDoc, beforeDoc, {
+            isSetValued,
+          });
+          const remoteBranchChange = documentChangeBetween(lcaDoc, remoteDoc, {
+            isSetValued,
+          });
+          const branchMerge = computeThreeWayBranchMerge({
+            base: lcaDoc,
+            branchChanges: [remoteBranchChange],
+            branchHead: remoteDoc,
+            gridSpec,
+            isSetValued,
+            parentChanges: [localBranchChange],
+            parentHead: beforeDoc,
+            resolutions: importOptions.resolutions,
+            schema: compiledSchema,
+            strategy: 'abort',
+            validateDocument,
+          });
+
+          if (branchMerge.kind === 'conflict') {
+            for (const e of newlyStaged) {
+              pendingEntries.set(formatOpId(e.id), e);
+            }
+            drainPending();
+            rebuildMaterializedState();
+            activeConflicts = branchMerge.conflicts;
+            pendingConflictContext = {
+              base: cloneJson(lcaDoc),
+              conflictMaterializedDoc: cloneJson(currentDocument),
+              localHead: cloneJson(beforeDoc),
+              remoteHead: cloneJson(remoteDoc),
+            };
+
+            return Object.freeze({
+              conflicts: branchMerge.conflicts,
+              document: cloneJson(currentDocument),
+              frontiers: currentFrontiers,
+              mergeBase: cloneJson(lcaDoc),
+              pendingCount: pendingEntries.size,
+              remoteDocument: cloneJson(remoteDoc),
+              status: 'conflict',
+              versionVector: currentVv,
+            });
+          }
+          if (importOptions.resolutions) {
+            resolvedTargetDoc =
+              branchMerge.kind === 'merged' ? branchMerge.document : beforeDoc;
+          }
+        }
+      }
+
+      for (const entry of newlyStaged) {
+        pendingEntries.set(formatOpId(entry.id), entry);
+      }
+
+      appliedCount = drainPending();
+
+      if (appliedCount > 0 || snapshotAdopted) {
+        rebuildMaterializedState();
+        if (resolvedTargetDoc !== null) {
+          const net = documentChangeBetween(
+            currentDocument,
+            resolvedTargetDoc,
+            {
+              isSetValued,
+            }
+          );
+
+          if (!net.empty) {
+            commitInternal(net);
+          }
+        }
+        if (appliedCount > 0 && importOptions.resolutions) {
+          activeConflicts = Object.freeze([]);
+          pendingConflictContext = null;
+        }
+
+        return Object.freeze({
+          appliedCount,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'imported',
+          versionVector: currentVv,
+        });
+      }
+
+      if (pendingEntries.size > 0 && newlyStaged.length > 0) {
+        const missing: OpId[] = [];
+
+        for (const entry of pendingEntries.values()) {
+          for (const dep of entry.deps) {
+            if (!isDepSatisfied(dep)) missing.push(dep);
+          }
+        }
+
+        return Object.freeze({
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          missingDeps: normalizeFrontiers(missing),
+          pendingCount: pendingEntries.size,
+          status: 'pending',
+          versionVector: currentVv,
+        });
+      }
+
+      return Object.freeze({
+        document: cloneJson(currentDocument),
+        frontiers: currentFrontiers,
+        pendingCount: pendingEntries.size,
+        status: 'noop',
+        versionVector: currentVv,
+      });
+    } catch (error) {
+      rollbackIngest();
+
+      return Object.freeze({
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Failed to apply incoming oplog payload.',
+        status: 'invalid',
+      });
+    }
+  };
+
+  const storagePrefix = (epochSegment: string): StorageKey => [
+    namespace,
+    docId,
+    epochSegment,
+  ];
+
+  const writeChunkToStorage = async (
+    kind: 'inc' | 'shallow' | 'snap',
+    plaintext: Uint8Array
+  ): Promise<StorageKey> => {
+    if (!storage) {
+      throw new LocalSyncError(
+        'storage-error',
+        'No StorageAdapter configured on LocalOplog.'
+      );
+    }
+
+    if (options.e2ee) {
+      const ctx = await ensureE2eeReady();
+
+      if (!ctx) {
+        throw new LocalSyncError('unauthorized', 'E2EE context unavailable.');
+      }
+
+      const envelope = await encryptEnvelope({
+        docId,
+        epochKey: ctx.epochKey,
+        epochRecord: ctx.epochRecord,
+        identity: options.e2ee.identity,
+        kind,
+        plaintext,
+        spaceId: options.e2ee.spaceId,
+      });
+      const envId = await envelopeIdOf(envelope);
+      const key: StorageKey = Object.freeze([
+        ...storagePrefix(ctx.epochRecord.epochId),
+        kind,
+        envId,
+      ]);
+
+      await storage.save(key, encodeJsonBytes(envelope));
+
+      return key;
+    }
+
+    const hash = await sha256HexBytes(plaintext);
+    const key: StorageKey = Object.freeze([
+      ...storagePrefix(PLAINTEXT_EPOCH_SEGMENT),
+      kind,
+      hash,
+    ]);
+
+    await storage.save(key, plaintext);
+
+    return key;
+  };
+
+  const decodeStorageChunk = async (
+    chunk: StorageChunk,
+    verifiedChain: readonly KeyEpochRecord[]
+  ): Promise<
+    | Readonly<{ ok: true; payload: OplogWirePayload }>
+    | Readonly<{ ok: false; unreadable?: UnreadableEnvelope }>
+  > => {
+    if (options.e2ee) {
+      const parsed = decodeJsonBytes(chunk.data);
+
+      if (!isRecord(parsed)) {
+        return { ok: false };
+      }
+
+      const envelope = parsed as unknown as EncryptedEnvelope;
+      const envId = chunk.key.at(-1) ?? (await envelopeIdOf(envelope));
+      const decrypted = await decryptEnvelope({
+        allowRevokedWithCutoff: true,
+        envelope,
+        expectedDocId: docId,
+        expectedSpaceId: options.e2ee.spaceId,
+        identity: options.e2ee.identity,
+        verifiedChain,
+      });
+
+      if (!decrypted.ok) {
+        return {
+          ok: false,
+          unreadable: Object.freeze({
+            docId,
+            envelopeId: envId,
+            epochId: isValidKeyEpochId(envelope.epochId)
+              ? envelope.epochId
+              : options.e2ee.trustedGenesisEpochId,
+            reason: decrypted.reason,
+            writerDeviceId:
+              typeof envelope.writerDeviceId === 'string'
+                ? envelope.writerDeviceId
+                : '',
+          }),
+        };
+      }
+
+      const decoded = await decodeOplogPayload(decrypted.plaintext);
+
+      if (!decoded.ok) {
+        return { ok: false };
+      }
+
+      // Enforce per-peer revokedCutoff across entries, pending, and reject snapshots.
+      const { revokedCutoff } = decrypted;
+
+      if (
+        revokedCutoff &&
+        !isPayloadAllowedByRevokedCutoff(decoded.payload, revokedCutoff)
+      ) {
+        return {
+          ok: false,
+          unreadable: Object.freeze({
+            docId,
+            envelopeId: envId,
+            epochId: envelope.epochId,
+            reason: 'stale-epoch',
+            writerDeviceId: envelope.writerDeviceId,
+          }),
+        };
+      }
+
+      return { ok: true, payload: decoded.payload };
+    }
+
+    const decoded = await decodeOplogPayload(chunk.data);
+
+    return decoded.ok ? { ok: true, payload: decoded.payload } : { ok: false };
+  };
+
+  /**
+   * Consistent lock-free read protocol:
+   * Lists `'inc'` chunks BEFORE `'snap'`/`'shallow'` chunks so a concurrent compactor
+   * (which writes `'snap'` strictly BEFORE deleting covered `'inc'` keys) can never
+   * hide an entry from a concurrent reader.
+   */
+  const scanDocChunksConsistent = async (): Promise<
+    readonly StorageChunk[]
+  > => {
+    if (!storage) return Object.freeze([]);
+
+    const allFirst = await storage.loadRange([namespace, docId]);
+    const incChunks: StorageChunk[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const chunk of allFirst) {
+      const kind = chunk.key[3];
+
+      if (kind === 'inc') {
+        incChunks.push(chunk);
+        seenKeys.add(chunk.key.join('\u0000'));
+      }
+    }
+
+    // Second pass captures any snapshot written concurrently before inc deletion
+    const allSecond = await storage.loadRange([namespace, docId]);
+    const snapChunks: StorageChunk[] = [];
+
+    for (const chunk of allSecond) {
+      const kind = chunk.key[3];
+
+      if (kind === 'snap' || kind === 'shallow') {
+        snapChunks.push(chunk);
+      } else if (kind === 'inc') {
+        const k = chunk.key.join('\u0000');
+
+        if (!seenKeys.has(k)) {
+          incChunks.push(chunk);
+          seenKeys.add(k);
+        }
+      }
+    }
+
+    return Object.freeze([...snapChunks, ...incChunks]);
+  };
+
+  const oplog: LocalOplog = Object.freeze({
+    commit: (change, commitOptions) => commitInternal(change, commitOptions),
+    compact: async (compactOptions = {}) => {
+      assertAlive();
+      if (!storage) {
+        throw new LocalSyncError(
+          'storage-error',
+          'Cannot compact LocalOplog without a StorageAdapter.'
+        );
+      }
+
+      const shallow = compactOptions.shallow === true;
+
+      if (options.e2ee) {
+        const ready = await ensureE2eeReady();
+
+        if (!ready) {
+          throw new LocalSyncError(
+            'invalid-epoch-chain',
+            'Active E2EE key epoch is unavailable for compaction.'
+          );
+        }
+      }
+
+      // 1. Scan ALL epoch prefixes for this doc so superseded old-epoch chunks are also reclaimed,
+      //    while recording full entries, pending, and shallowBaseVv for exact coverage proofs.
+      const existingChunks = await storage.loadRange([namespace, docId]);
+      const verifiedChain = options.e2ee ? e2eeEpochs : [];
+      const loadedEntriesByKey: Array<
+        Readonly<{
+          entries: readonly OplogEntry[];
+          key: StorageKey;
+          kind: string;
+          pending: readonly OplogEntry[];
+          shallowBaseVv: VersionVector | undefined;
+        }>
+      > = [];
+
+      for (const chunk of existingChunks) {
+        const kind = chunk.key[3];
+
+        if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
+        const decoded = await decodeStorageChunk(chunk, verifiedChain);
+
+        if (!decoded.ok) continue;
+        loadedEntriesByKey.push({
+          entries: decoded.payload.entries,
+          key: chunk.key,
+          kind,
+          pending: decoded.payload.pending ?? Object.freeze([]),
+          shallowBaseVv: decoded.payload.shallowBaseVv,
+        });
+      }
+
+      // 2. Capture exact coverage BEFORE any await so concurrent imports during write
+      //    can never inflate coverage and delete an uncovered chunk.
+      const targetFrontiers = compactOptions.frontiers
+        ? normalizeFrontiers(compactOptions.frontiers)
+        : currentFrontiers;
+      const coveredVvBeforeWrite = versionVectorMerge(
+        shallowBaseVvState,
+        currentVv
+      );
+      const coveredPendingKeysBeforeWrite = new Set(pendingEntries.keys());
+      const snapshotBytes = shallow
+        ? await exportPayload({
+            frontiers: targetFrontiers,
+            mode: 'shallow-snapshot',
+          })
+        : await exportPayload({ mode: 'snapshot' });
+      const snapshotKey = await writeChunkToStorage(
+        shallow ? 'shallow' : 'snap',
+        snapshotBytes
+      );
+
+      flushedBaseDocument = true;
+
+      if (shallow) {
+        const targetVv = computeFrontiersToVv(targetFrontiers);
+
+        if (targetVv) {
+          const ancMap = collectAncestors(
+            targetFrontiers.map(formatOpId),
+            readyEntries
+          );
+
+          baseDocument = cloneJson(materializeSubset(ancMap).document);
+          for (const ancKey of ancMap.keys()) {
+            readyEntries.delete(ancKey);
+          }
+          shallowRootState = targetFrontiers;
+          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
+          rebuildMaterializedState();
+        }
+      }
+
+      // 3. Proof-of-coverage deletion: remove ONLY chunks whose entries, pending ops, AND
+      //    shallowBaseVv are all non-vacuously proven covered by the newly written snapshot.
+      const snapshotKeyStr = snapshotKey.join('\u0000');
+      const removedKeys: StorageKey[] = [];
+
+      for (const loaded of loadedEntriesByKey) {
+        if (loaded.key.join('\u0000') === snapshotKeyStr) continue;
+        const hasAnyContent =
+          loaded.entries.length > 0 ||
+          loaded.pending.length > 0 ||
+          (loaded.shallowBaseVv !== undefined &&
+            Object.keys(loaded.shallowBaseVv).length > 0);
+
+        if (!hasAnyContent) continue;
+
+        const entriesCovered = loaded.entries.every((e) =>
+          versionVectorContains(coveredVvBeforeWrite, e.id)
+        );
+        const pendingCovered = loaded.pending.every(
+          (p) =>
+            versionVectorContains(coveredVvBeforeWrite, p.id) ||
+            coveredPendingKeysBeforeWrite.has(formatOpId(p.id))
+        );
+        const loadedShallowVv = loaded.shallowBaseVv;
+        const shallowCovered =
+          loadedShallowVv === undefined ||
+          Object.keys(loadedShallowVv).every((rawPeer) => {
+            const peer = parsePeerId(rawPeer);
+
+            if (!peer) return true;
+
+            return (
+              versionVectorGet(coveredVvBeforeWrite, peer) >=
+              versionVectorGet(loadedShallowVv, peer)
+            );
+          });
+
+        if (entriesCovered && pendingCovered && shallowCovered) {
+          await storage.remove(loaded.key);
+          removedKeys.push(loaded.key);
+        }
+      }
+
+      opsSinceCompact = 0;
+
+      return Object.freeze({
+        frontiers: targetFrontiers,
+        removedKeys: Object.freeze(removedKeys),
+        shallow,
+        snapshotKey,
+      });
+    },
+    conflicts: () => activeConflicts,
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      if (ownsAuthorityEditor) {
+        authorityOwner.destroy();
+      }
+    },
+    docId,
+    document: () => cloneJson(currentDocument),
+    export: exportPayload,
+    flush: async () => {
+      assertAlive();
+      if (!storage) return null;
+
+      const unflushed = topologicalOrder(readyEntries).filter(
+        (entry) => !flushedEntryKeys.has(formatOpId(entry.id))
+      );
+      const hasUnflushedPending = [...pendingEntries.keys()].some(
+        (key) => !flushedPendingKeys.has(key)
+      );
+
+      if (unflushed.length === 0 && !hasUnflushedPending) return null;
+
+      const schema = await getSchemaFingerprint();
+      const includeBase = !flushedBaseDocument && shallowRootState === null;
+      const payload = await encodeOplogPayload({
+        ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
+        ...(shallowRootState === null
+          ? { baseHash: computeBaseDocumentHash(baseDocument) }
+          : {}),
+        docId,
+        entries: unflushed,
+        mode: 'update',
+        ...(pendingEntries.size > 0
+          ? {
+              pending: [...pendingEntries.values()].sort(
+                compareCanonicalEntries
+              ),
+            }
+          : {}),
+        schema,
+      });
+      const key = await writeChunkToStorage('inc', payload);
+
+      if (includeBase) flushedBaseDocument = true;
+      for (const entry of unflushed) {
+        flushedEntryKeys.add(formatOpId(entry.id));
+      }
+      for (const pendingKey of pendingEntries.keys()) {
+        flushedPendingKeys.add(pendingKey);
+      }
+
+      // Never run shallow compaction automatically from compactAfterOps (multi-tab safety)
+      if (
+        compactAfterOps !== undefined &&
+        compactAfterOps > 0 &&
+        opsSinceCompact >= compactAfterOps
+      ) {
+        await oplog.compact({ shallow: false });
+      }
+
+      return key;
+    },
+    frontiers: () => currentFrontiers,
+    frontiersToVersionVector: (frontiers) => computeFrontiersToVv(frontiers),
+    importBatch: async (payloads, importOptions) => {
+      assertAlive();
+      const decoded: OplogWirePayload[] = [];
+
+      for (const bytes of payloads) {
+        const res = await decodeOplogPayload(bytes);
+
+        if (!res.ok) {
+          return Object.freeze({ message: res.message, status: 'invalid' });
+        }
+        decoded.push(res.payload);
+      }
+
+      return ingestDecodedPayloads(decoded, importOptions);
+    },
+    load: async () => {
+      assertAlive();
+      if (!storage) {
+        return Object.freeze({
+          appliedCount: 0,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'empty',
+          unreadable: Object.freeze([]),
+          versionVector: currentVv,
+        });
+      }
+
+      let verifiedChain: readonly KeyEpochRecord[] = [];
+
+      if (options.e2ee) {
+        const storedEpochChunks = await storage.loadRange([
+          namespace,
+          docId,
+          'epochs',
+        ]);
+        const allEpochs: KeyEpochRecord[] = [...e2eeEpochs];
+
+        for (const chunk of storedEpochChunks) {
+          const parsed = decodeJsonBytes(chunk.data);
+
+          if (isRecord(parsed) && isValidKeyEpochId(parsed.epochId)) {
+            allEpochs.push(parsed as unknown as KeyEpochRecord);
+          }
+        }
+
+        const verified = await verifyKeyEpochChain(allEpochs, {
+          docId,
+          spaceId: options.e2ee.spaceId,
+          trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+        });
+
+        if (!verified.ok) {
+          if (verified.reason === 'epoch-fork') {
+            return Object.freeze({
+              conflictingEpochIds: verified.conflictingEpochIds,
+              status: 'epoch-fork',
+              unreadable: Object.freeze([]),
+            });
+          }
+          throw new LocalSyncError('invalid-epoch-chain', verified.message);
+        }
+
+        e2eeEpochs = verified.ordered;
+        verifiedChain = verified.ordered;
+        const latest = verified.latestEpoch;
+        const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+
+        if (unwrapped.ok) {
+          activeEpochRecord = latest;
+          activeEpochKey = unwrapped.epochKey;
+          e2eeVerified = true;
+        }
+      }
+
+      const chunks = await scanDocChunksConsistent();
+
+      if (chunks.length === 0) {
+        return Object.freeze({
+          appliedCount: 0,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'empty',
+          unreadable: Object.freeze([]),
+          versionVector: currentVv,
+        });
+      }
+
+      const decodedPayloads: OplogWirePayload[] = [];
+      const unreadable: UnreadableEnvelope[] = [];
+
+      for (const chunk of chunks) {
+        const res = await decodeStorageChunk(chunk, verifiedChain);
+
+        if (res.ok) {
+          decodedPayloads.push(res.payload);
+        } else if (res.unreadable) {
+          unreadable.push(res.unreadable);
+        }
+      }
+
+      if (decodedPayloads.length === 0) {
+        return Object.freeze({
+          appliedCount: 0,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'empty',
+          unreadable: Object.freeze(unreadable),
+          versionVector: currentVv,
+        });
+      }
+
+      const imported = await ingestDecodedPayloads(decodedPayloads);
+
+      const recordLoadedFlushedState = (): void => {
+        for (const payload of decodedPayloads) {
+          if (payload.baseDocument !== undefined) {
+            flushedBaseDocument = true;
+          }
+          for (const entry of payload.entries) {
+            flushedEntryKeys.add(formatOpId(entry.id));
+          }
+          for (const entry of payload.pending ?? []) {
+            const key = formatOpId(entry.id);
+
+            if (pendingEntries.has(key)) {
+              flushedPendingKeys.add(key);
+            }
+          }
+        }
+      };
+
+      if (imported.status === 'imported' || imported.status === 'noop') {
+        recordLoadedFlushedState();
+
+        return Object.freeze({
+          appliedCount:
+            imported.status === 'imported' ? imported.appliedCount : 0,
+          document: imported.document,
+          frontiers: imported.frontiers,
+          pendingCount: imported.pendingCount,
+          status: 'loaded',
+          unreadable: Object.freeze(unreadable),
+          versionVector: imported.versionVector,
+        });
+      }
+      if (imported.status === 'pending') {
+        recordLoadedFlushedState();
+
+        return Object.freeze({
+          document: imported.document,
+          frontiers: imported.frontiers,
+          missingDeps: imported.missingDeps,
+          pendingCount: imported.pendingCount,
+          status: 'pending',
+          unreadable: Object.freeze(unreadable),
+          versionVector: imported.versionVector,
+        });
+      }
+      if (imported.status === 'conflict') {
+        recordLoadedFlushedState();
+
+        return Object.freeze({
+          conflicts: imported.conflicts,
+          document: imported.document,
+          frontiers: imported.frontiers,
+          mergeBase: imported.mergeBase,
+          pendingCount: imported.pendingCount,
+          remoteDocument: imported.remoteDocument,
+          status: 'conflict',
+          unreadable: Object.freeze(unreadable),
+          versionVector: imported.versionVector,
+        });
+      }
+      if (imported.status === 'shallow-root-mismatch') {
+        return Object.freeze({
+          missingFrontiers: imported.missingFrontiers,
+          shallowRoot: imported.shallowRoot,
+          status: 'shallow-root-mismatch',
+          unreadable: Object.freeze(unreadable),
+        });
+      }
+      if (imported.status === 'schema-mismatch') {
+        return Object.freeze({
+          actualSchema: imported.actualSchema,
+          expectedSchema: imported.expectedSchema,
+          status: 'schema-mismatch',
+          unreadable: Object.freeze(unreadable),
+        });
+      }
+
+      throw new LocalSyncError('invalid-payload', imported.message);
+    },
+    mergeCold: ({ base, remote, resolutions, strategy = 'auto' }) => {
+      assertAlive();
+      if (!isRecord(base) || !isRecord(remote)) {
+        throw new LocalSyncError(
+          'missing-base',
+          'mergeCold requires both explicit base and remote documents.'
+        );
+      }
+
+      const localHead = cloneJson(currentDocument);
+      const localChange = documentChangeBetween(base, localHead, {
+        isSetValued,
+      });
+      const remoteChange = documentChangeBetween(base, remote, { isSetValued });
+
+      if (strategy === 'keep-conflicts') {
+        const merged = computeThreeWayBranchMerge({
+          base,
+          branchChanges: [remoteChange],
+          branchHead: remote,
+          gridSpec,
+          isSetValued,
+          parentChanges: [localChange],
+          parentHead: localHead,
+          resolutions,
+          schema: compiledSchema,
+          strategy: 'abort',
+          validateDocument,
+        });
+
+        if (merged.kind === 'conflict') {
+          activeConflicts = merged.conflicts;
+          pendingConflictContext = {
+            base: cloneJson(base),
+            conflictMaterializedDoc: cloneJson(currentDocument),
+            localHead: cloneJson(localHead),
+            remoteHead: cloneJson(remote),
+          };
+
+          return Object.freeze({
+            conflicts: merged.conflicts,
+            document: cloneJson(currentDocument),
+            frontiers: currentFrontiers,
+            mergeBase: cloneJson(base),
+            pendingCount: pendingEntries.size,
+            remoteDocument: cloneJson(remote),
+            status: 'conflict',
+            versionVector: currentVv,
+          });
+        }
+        if (merged.kind === 'unchanged') {
+          return Object.freeze({
+            document: cloneJson(currentDocument),
+            frontiers: currentFrontiers,
+            pendingCount: pendingEntries.size,
+            status: 'noop',
+            versionVector: currentVv,
+          });
+        }
+
+        const netChange = documentChangeBetween(localHead, merged.document, {
+          isSetValued,
+        });
+
+        if (netChange.empty) {
+          return Object.freeze({
+            document: cloneJson(currentDocument),
+            frontiers: currentFrontiers,
+            pendingCount: pendingEntries.size,
+            status: 'noop',
+            versionVector: currentVv,
+          });
+        }
+        commitInternal(netChange);
+
+        return Object.freeze({
+          appliedCount: 1,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'imported',
+          versionVector: currentVv,
+        });
+      }
+
+      // 'auto': preserve both sides of concurrent same-offset inserts via v4 OT rebase
+      const rebased = rebaseOver([localChange], remoteChange, base, {
+        ...SYNC_REBASE,
+        ...(gridSpec ? { gridSpec } : {}),
+        isSetValued,
+      });
+
+      if (rebased.kind === 'rebased' && !rebased.change.empty) {
+        commitInternal(rebased.change);
+
+        return Object.freeze({
+          appliedCount: 1,
+          document: cloneJson(currentDocument),
+          frontiers: currentFrontiers,
+          pendingCount: pendingEntries.size,
+          status: 'imported',
+          versionVector: currentVv,
+        });
+      }
+
+      const fallback = computeThreeWayBranchMerge({
+        base,
+        branchChanges: [remoteChange],
+        branchHead: remote,
+        gridSpec,
+        isSetValued,
+        parentChanges: [localChange],
+        parentHead: localHead,
+        resolutions,
+        schema: compiledSchema,
+        strategy: 'parent',
+        validateDocument,
+      });
+
+      if (fallback.kind === 'merged') {
+        const net = documentChangeBetween(localHead, fallback.document, {
+          isSetValued,
+        });
+
+        if (!net.empty) {
+          commitInternal(net);
+
+          return Object.freeze({
+            appliedCount: 1,
+            document: cloneJson(currentDocument),
+            frontiers: currentFrontiers,
+            pendingCount: pendingEntries.size,
+            status: 'imported',
+            versionVector: currentVv,
+          });
+        }
+      }
+
+      return Object.freeze({
+        document: cloneJson(currentDocument),
+        frontiers: currentFrontiers,
+        pendingCount: pendingEntries.size,
+        status: 'noop',
+        versionVector: currentVv,
+      });
+    },
+    peerId,
+    pendingCount: () => pendingEntries.size,
+    recordCrdtState: () => currentRecordCrdt,
+    resolveConflicts: (resolutions) => {
+      assertAlive();
+      if (!pendingConflictContext || activeConflicts.length === 0) return null;
+
+      const { base, conflictMaterializedDoc, localHead, remoteHead } =
+        pendingConflictContext;
+      const localChange = documentChangeBetween(base, localHead, {
+        isSetValued,
+      });
+      const remoteChange = documentChangeBetween(base, remoteHead, {
+        isSetValued,
+      });
+      const resolved = computeThreeWayBranchMerge({
+        base,
+        branchChanges: [remoteChange],
+        branchHead: remoteHead,
+        gridSpec,
+        isSetValued,
+        parentChanges: [localChange],
+        parentHead: localHead,
+        resolutions,
+        schema: compiledSchema,
+        strategy: 'abort',
+        validateDocument,
+      });
+
+      if (resolved.kind === 'conflict') {
+        activeConflicts = resolved.conflicts;
+
+        return null;
+      }
+
+      const targetDoc =
+        resolved.kind === 'merged' ? resolved.document : localHead;
+      const resolutionDelta = documentChangeBetween(
+        conflictMaterializedDoc,
+        targetDoc,
+        { isSetValued }
+      );
+      const laterDelta = documentChangeBetween(
+        conflictMaterializedDoc,
+        currentDocument,
+        { isSetValued }
+      );
+      let net = resolutionDelta;
+
+      if (!laterDelta.empty && !resolutionDelta.empty) {
+        const rebased = rebaseOver(
+          [laterDelta],
+          resolutionDelta,
+          conflictMaterializedDoc,
+          {
+            ...SYNC_REBASE,
+            ...(gridSpec ? { gridSpec } : {}),
+            isSetValued,
+          }
+        );
+
+        net =
+          rebased.kind === 'rebased'
+            ? rebased.change
+            : documentChangeBetween(currentDocument, targetDoc, {
+                isSetValued,
+              });
+      }
+
+      activeConflicts = Object.freeze([]);
+      pendingConflictContext = null;
+
+      if (net.empty) return null;
+
+      return commitInternal(net);
+    },
+    rotateEpoch: async (record) => {
+      assertAlive();
+      if (!options.e2ee) {
+        throw new LocalSyncError(
+          'invalid-epoch-chain',
+          'Cannot rotateEpoch on a plaintext LocalOplog.'
+        );
+      }
+
+      const nextChain = [...e2eeEpochs, record];
+      const verified = await verifyKeyEpochChain(nextChain, {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      });
+
+      if (!verified.ok) {
+        if (verified.reason === 'epoch-fork') {
+          throw new LocalSyncError(
+            'epoch-fork',
+            `Epoch fork detected at seq ${verified.seq}.`
+          );
+        }
+        throw new LocalSyncError('invalid-epoch-chain', verified.message);
+      }
+
+      e2eeEpochs = verified.ordered;
+      const latest = verified.latestEpoch;
+      const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+
+      activeEpochRecord = latest;
+      if (unwrapped.ok) {
+        activeEpochKey = unwrapped.epochKey;
+        e2eeVerified = true;
+      } else {
+        activeEpochKey = null;
+        e2eeVerified = false;
+      }
+
+      if (storage) {
+        await storage.save(
+          [
+            namespace,
+            docId,
+            'epochs',
+            String(record.seq).padStart(10, '0'),
+            record.epochId,
+          ],
+          encodeJsonBytes(record)
+        );
+        // Write a fresh snapshot under the new epoch ONLY for devices with write authority
+        // so `'read'` members never fail on epoch rotation.
+        if (
+          activeEpochKey &&
+          unwrapped.ok &&
+          (unwrapped.role === 'admin' || unwrapped.role === 'edit')
+        ) {
+          const snap = await exportPayload({ mode: 'snapshot' });
+
+          await writeChunkToStorage('snap', snap);
+        }
+      }
+    },
+    schemaFingerprint: getSchemaFingerprint,
+    shallowRoot: () => shallowRootState,
+    versionVector: () => currentVv,
+  });
+
+  return oplog;
+};

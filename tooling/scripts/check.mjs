@@ -1202,6 +1202,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'local-sync-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:local-sync-invariants',
+    light: 'pnpm check:local-sync-invariants --light',
+    invariant:
+      'StorageAdapter parity across memory/IDB/OPFS/SQLite, 3-peer permutation-invariant canonical oplog convergence, proof-of-coverage lock-free compaction, 4-mode Loro export + pending deps + shallow-root-mismatch, and pure-TS WebCrypto E2EE/KeyEpochRecord/BlindRelay confidentiality and authorization hold across seeded runs.',
+    fix: 'Fix packages/plitejs/src/sync/local/ or packages/plitejs/src/sync/wire/storage-adapter.ts; debug with pnpm check:local-sync-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/local-sync-invariants.ts',
+      'packages/plitejs/src/sync/local/',
+      'packages/plitejs/src/sync/wire/storage-adapter.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'workspace-invariants',
     cores: 2,
     private: true,

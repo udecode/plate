@@ -98,6 +98,9 @@
       "path": "./sync.json"
     },
     {
+      "path": "./sync-local.json"
+    },
+    {
       "path": "./sync-react.json"
     },
     {

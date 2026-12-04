@@ -454,6 +454,9 @@ export const entrypointDags = {
         })
       ),
       sync: headless(directory('sync', ['core'], ['plitejs/sync'])),
+      'sync/local': headless(
+        directory('sync/local', ['core'], ['plitejs/sync/local'])
+      ),
       'sync/server': headless(
         directory('sync/server', [], ['plitejs/sync/server'])
       ),
@@ -535,6 +538,7 @@ export const entrypointDags = {
         'math/react',
         'sync',
         'sync/cloudflare',
+        'sync/local',
         'sync/postgres',
         'sync/react',
         'sync/server',
@@ -588,6 +592,7 @@ export const entrypointDags = {
       root: headless(root()),
       'sync-wire': headless(privateDirectory('sync/wire', ['root'])),
       sync: headless(directory('sync', ['root', 'sync-wire'])),
+      'sync/local': headless(directory('sync/local', ['root', 'sync-wire'])),
       'sync/server': headless(directory('sync/server', ['root', 'sync-wire'])),
       'sync/cloudflare': headless(
         directory('sync/cloudflare', ['root', 'sync-wire', 'sync/server'])
@@ -627,6 +632,7 @@ export const entrypointDags = {
       sync: [
         'sync-wire',
         'sync',
+        'sync/local',
         'sync/server',
         'sync/cloudflare',
         'sync/postgres',

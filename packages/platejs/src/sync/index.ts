@@ -1,7 +1,9 @@
 export {
+  createWebLocks,
   type DocumentChangeJson,
   isSyncRefusal,
   type KeptReason,
+  type StorageAdapter,
   type SyncAccess,
   type SyncApi,
   type SyncConnectionState,
@@ -10,6 +12,7 @@ export {
   type SyncKeptItem,
   type SyncKeptRefusal,
   type SyncKeptResult,
+  type SyncLocks,
   SYNC_MAX_PRESENCE_META_BYTES,
   type SyncPresenceMeta,
   type SyncRefusal,

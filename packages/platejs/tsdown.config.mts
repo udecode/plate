@@ -60,6 +60,7 @@ export const plateAdditionalEntries = [
   'src/pagination/index.ts',
   'src/pagination/react/index.ts',
   'src/sync/index.ts',
+  'src/sync/local/index.ts',
   'src/sync/server/index.ts',
   'src/sync/cloudflare/index.ts',
   'src/sync/postgres/index.ts',
@@ -118,6 +119,10 @@ export default createPlatePackageConfig({
     { entry: 'dist/math/react/index.js', forbiddenPackages: ['katex'] },
     {
       entry: 'dist/sync/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/sync/local/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

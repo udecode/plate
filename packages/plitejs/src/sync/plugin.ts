@@ -52,9 +52,14 @@ import {
   type SyncKeptAction,
   type SyncKeptResult,
 } from './client/recovery';
+import {
+  createStorageOutboxStore,
+  createWebLocks,
+} from './client/storage-outbox';
 import type { SyncStop } from './client/writer';
 import { readPresenceMeta, type SyncPresenceMeta } from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
+import type { StorageAdapter } from './wire/storage-adapter';
 import type { Clock, SyncTransport } from './wire/transport';
 
 /** Internal non-public test-driver injection for deterministic multi-tab simulations. */
@@ -67,6 +72,18 @@ export type SyncTestDrivers = Readonly<{
 }>;
 
 const SYNC_TEST_DRIVERS = new WeakMap<SyncTransport, SyncTestDrivers>();
+const DEFAULT_STORAGE_LOCKS = new WeakMap<StorageAdapter, SyncLocks>();
+
+const defaultLocksForStorage = (storage: StorageAdapter): SyncLocks => {
+  let locks = DEFAULT_STORAGE_LOCKS.get(storage);
+
+  if (!locks) {
+    locks = createWebLocks();
+    DEFAULT_STORAGE_LOCKS.set(storage, locks);
+  }
+
+  return locks;
+};
 
 /** Registers per-tab test drivers keyed by transport without widening public `SyncPluginOptions`. */
 export const registerSyncTestDrivers = (
@@ -118,8 +135,12 @@ export type SyncPluginOptions = Readonly<{
    * SSR hydration without a redundant cold snapshot download.
    */
   initial?: SyncDocumentSnapshot;
+  /** Optional cross-tab writer ownership lock driver (defaults to Web Locks when `storage` is set). */
+  locks?: SyncLocks;
   /** Room identifier shared with the sync server. */
   room: string;
+  /** Optional lock-free `StorageAdapter` for durable offline outbox persistence across reloads. */
+  storage?: StorageAdapter;
   /** Transport connecting this editor to the sync server. */
   transport: SyncTransport;
 }>;
@@ -873,7 +894,14 @@ export const sync = (options: SyncPluginOptions) => {
         const injected = SYNC_TEST_DRIVERS.get(options.transport);
         const { locks, store } =
           injected ??
-          getSyncMemoryDrivers(JSON.stringify([options.room, actor]));
+          (options.storage
+            ? {
+                locks: options.locks ?? defaultLocksForStorage(options.storage),
+                store: createStorageOutboxStore(options.storage, {
+                  room: options.room,
+                }),
+              }
+            : getSyncMemoryDrivers(JSON.stringify([options.room, actor])));
 
         const beginOpen = () => {
           openAttempt += 1;

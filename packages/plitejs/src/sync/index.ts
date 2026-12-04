@@ -15,6 +15,7 @@ export const webSocketTransport = (
 
 export type { SyncAccess } from '../core/authored-runtime';
 export type { DocumentChangeJson } from '../core/change/document-change';
+export type { SyncLocks } from './client/claim';
 export type { SyncKeptItem } from './client/client';
 export type { KeptReason } from './client/outbox';
 export type { SyncRemoteCursor } from './client/presence';
@@ -23,6 +24,7 @@ export type {
   SyncKeptRefusal,
   SyncKeptResult,
 } from './client/recovery';
+export { createWebLocks } from './client/storage-outbox';
 export type { WebSocketTransportOptions } from './client/websocket';
 export {
   isSyncRefusal,
@@ -40,4 +42,5 @@ export {
   type SyncPresenceMeta,
 } from './wire/presence';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
+export type { StorageAdapter } from './wire/storage-adapter';
 export type { SyncTokenResult, SyncTransport } from './wire/transport';

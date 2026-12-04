@@ -96,6 +96,11 @@
       "import": "./dist/sync/index.js",
       "default": "./dist/sync/index.js"
     },
+    "./sync/local": {
+      "types": "./dist/sync/local/index.d.ts",
+      "import": "./dist/sync/local/index.js",
+      "default": "./dist/sync/local/index.js"
+    },
     "./sync/server": {
       "types": "./dist/sync/server/index.d.ts",
       "import": "./dist/sync/server/index.js",

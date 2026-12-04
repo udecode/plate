@@ -1,6 +1,8 @@
+import { computeThreeWayBranchMerge } from '../../core/branch-merge';
 import {
   bindV4DocumentChange,
   DocumentChange,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import {
@@ -11,6 +13,8 @@ import {
 } from '../../core/change/tokens';
 import { toV4TextStream } from '../../core/change/v4/apply';
 import type { V4Step } from '../../core/change/v4/types';
+import type { CompiledEditorSchema } from '../../core/schema-compiler';
+import type { EditorDocumentValue } from '../../interfaces/editor';
 import { rebaseOver, type SyncRebaseOptions, sameDocument } from '../protocol';
 import { isShown, shownValue } from './chain';
 import type { OutboxRecord, SavedBatch } from './outbox';
@@ -142,11 +146,17 @@ export const refused = (
   ...(threw ? { threw } : {}),
 });
 
+export type ColdMergeRecoveryContext = Readonly<{
+  schema: CompiledEditorSchema;
+  validateDocument: (doc: EditorDocumentValue) => void;
+}>;
+
 export const rebasedKept = (
   record: OutboxRecord,
   kept: Extract<SavedBatch, { state: 'kept' }>,
   writesAuthored: (change: DocumentChange) => boolean,
-  rebaseOptions?: SyncRebaseOptions
+  rebaseOptions?: SyncRebaseOptions,
+  coldMerge?: ColdMergeRecoveryContext
 ):
   | Readonly<{
       authored: boolean;
@@ -157,7 +167,7 @@ export const rebasedKept = (
   | Readonly<{ refused: SyncKeptRefusal }> => {
   const { origin, seq } = kept;
 
-  if (!origin || origin.gap) return { refused: 'gap' };
+  if (!origin) return { refused: 'gap' };
 
   const later = record.batches.flatMap((batch) =>
     batch.seq > seq && isShown(batch) ? [batch.change] : []
@@ -167,6 +177,76 @@ export const rebasedKept = (
     record.batches.filter((batch) => batch.seq < seq)
   );
   const view = shownValue(record.confirmed.document, record.batches);
+
+  if (origin.gap) {
+    if (
+      kept.reason.kind !== 'expired' ||
+      origin.before === undefined ||
+      coldMerge === undefined
+    ) {
+      return { refused: 'gap' };
+    }
+
+    try {
+      const own = DocumentChange.fromJSON(origin.change);
+      const branchHead = own.apply(origin.before);
+      const parentChange = documentChangeBetween(origin.before, at, {
+        isSetValued: rebaseOptions?.isSetValued,
+      });
+      const merged = computeThreeWayBranchMerge({
+        base: origin.before as EditorDocumentValue,
+        branchChanges: [own],
+        branchHead: branchHead as EditorDocumentValue,
+        gridSpec: rebaseOptions?.gridSpec,
+        isSetValued: rebaseOptions?.isSetValued,
+        parentChanges: [parentChange],
+        parentHead: at as EditorDocumentValue,
+        schema: coldMerge.schema,
+        strategy: 'abort',
+        validateDocument: coldMerge.validateDocument,
+      });
+
+      if (merged.kind === 'conflict') return { refused: 'conflict' };
+
+      const authored = writesAuthored(bindV4DocumentChange(own, origin.before));
+
+      if (merged.kind === 'unchanged') {
+        return {
+          authored,
+          change: DocumentChange.empty,
+          draft: view,
+          view,
+        };
+      }
+
+      let candidate = merged.change;
+
+      if (later.length > 0) {
+        const rebasedLater = rebaseOver(
+          later.map((json) => DocumentChange.fromJSON(json)),
+          candidate,
+          at,
+          rebaseOptions
+        );
+
+        if (rebasedLater.kind !== 'rebased') return { refused: 'conflict' };
+        candidate = rebasedLater.change;
+      }
+
+      const recoveredChange = authored
+        ? candidate
+        : dropOrphanedInheritedAuthoredMarks(candidate, view);
+
+      return {
+        authored,
+        change: recoveredChange,
+        draft: recoveredChange.apply(view),
+        view,
+      };
+    } catch {
+      return { refused: 'conflict' };
+    }
+  }
 
   if (origin.before === undefined) {
     let own: DocumentChange;

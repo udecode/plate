@@ -16,6 +16,7 @@ export default defineDirectPackageConfig(
       'react/index': 'src/react/index.ts',
       'react/virtualized': 'src/react/virtualized.tsx',
       'sync/index': 'src/sync/index.ts',
+      'sync/local/index': 'src/sync/local/index.ts',
       'sync/server/index': 'src/sync/server/index.ts',
       'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
       'sync/postgres/index': 'src/sync/postgres/index.ts',
@@ -54,6 +55,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/sync/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/sync/local/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

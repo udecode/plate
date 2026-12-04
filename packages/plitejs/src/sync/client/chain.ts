@@ -62,12 +62,15 @@ export const leaving = (
   before: JsonEditorValue | undefined,
   reason: KeptReason | null,
   records?: ConflictRecords,
-  gap = false
+  gap = false,
+  keepFullBefore = false
 ): SavedBatch => {
   const baseOrigin =
-    batch.origin ??
-    (before &&
-      createScopedOrigin(before, batch.change, batch.decision !== null));
+    keepFullBefore && before !== undefined
+      ? createScopedOrigin(before, batch.change, true)
+      : (batch.origin ??
+        (before &&
+          createScopedOrigin(before, batch.change, batch.decision !== null)));
   const origin =
     baseOrigin && gap ? { ...baseOrigin, gap: true as const } : baseOrigin;
   const withOrigin = origin ? { origin } : {};

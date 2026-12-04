@@ -1045,6 +1045,10 @@ export const PLATE_FACADE_DIFFS = {
     dropped: ['sync'],
     rebound: [],
   },
+  'platejs/sync/local': {
+    dropped: ['localSync'],
+    rebound: [],
+  },
   'platejs/sync/react': {
     dropped: ['remoteCursorDecoration'],
     rebound: [
@@ -1074,6 +1078,7 @@ function createPlateRuntimeIdentityConsumerSource() {
     "import * as releasePliteReactVirtualized from 'plitejs/react/virtualized';",
     "import * as releasePliteSync from 'plitejs/sync';",
     "import * as releasePliteSyncCloudflare from 'plitejs/sync/cloudflare';",
+    "import * as releasePliteSyncLocal from 'plitejs/sync/local';",
     "import * as releasePliteSyncPostgres from 'plitejs/sync/postgres';",
     "import * as releasePliteSyncReact from 'plitejs/sync/react';",
     "import * as releasePliteSyncServer from 'plitejs/sync/server';",
@@ -1094,6 +1099,7 @@ function createPlateRuntimeIdentityConsumerSource() {
     "import * as releasePlateReactVirtualized from 'platejs/react/virtualized';",
     "import * as releasePlateSync from 'platejs/sync';",
     "import * as releasePlateSyncCloudflare from 'platejs/sync/cloudflare';",
+    "import * as releasePlateSyncLocal from 'platejs/sync/local';",
     "import * as releasePlateSyncPostgres from 'platejs/sync/postgres';",
     "import * as releasePlateSyncReact from 'platejs/sync/react';",
     "import * as releasePlateSyncServer from 'platejs/sync/server';",
@@ -1139,8 +1145,10 @@ function createPlateRuntimeIdentityConsumerSource() {
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteLayoutReact, releasePlateLayoutReact), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/pagination/react'])});`,
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteReactVirtualized, releasePlateReactVirtualized), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/react/virtualized'])});`,
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteSync, releasePlateSync), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/sync'])});`,
+    `releasePlateDeepEqual(releaseFacadeDiff(releasePliteSyncLocal, releasePlateSyncLocal), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/sync/local'])});`,
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteSyncReact, releasePlateSyncReact), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/sync/react'])});`,
     "releasePlateIdentityEqual(typeof releasePlateSync.SyncPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateSyncLocal.LocalSyncPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateSyncReact.SyncReactPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationContent, 'function');",

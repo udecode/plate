@@ -1331,11 +1331,28 @@ const startClient = (
 
     if (!route.ok) return refused('blocked');
 
+    const coldMergeContext = () => {
+      const schemaApi: Readonly<{
+        assertDocument: (
+          doc: Parameters<typeof editor.read.schema.assertDocument>[0]
+        ) => void;
+      }> = editor.read.schema;
+
+      return {
+        schema: getCompiledEditorSchema(editor),
+        validateDocument: (
+          doc: Parameters<typeof editor.read.schema.assertDocument>[0]
+        ) => {
+          schemaApi.assertDocument(doc);
+        },
+      };
+    };
     const rebased = rebasedKept(
       writer.outbox(),
       kept,
       resolvedDecisions.writesAuthored,
-      rebaseOptions
+      rebaseOptions,
+      coldMergeContext()
     );
 
     if ('refused' in rebased) return refused(rebased.refused);
@@ -1422,11 +1439,22 @@ const startClient = (
 
         if (liveBatch?.state !== 'kept') return null;
 
+        const schemaApi: Readonly<{
+          assertDocument: (
+            doc: Parameters<typeof editor.read.schema.assertDocument>[0]
+          ) => void;
+        }> = editor.read.schema;
         const rebased = rebasedKept(
           outbox,
           liveBatch,
           resolvedDecisions.writesAuthored,
-          rebaseOptions
+          rebaseOptions,
+          {
+            schema: getCompiledEditorSchema(editor),
+            validateDocument: (doc) => {
+              schemaApi.assertDocument(doc);
+            },
+          }
         );
 
         if ('refused' in rebased || rebased.authored) return null;
@@ -1544,11 +1572,22 @@ const startClient = (
 
     if (!route.ok) return refused('blocked');
 
+    const adoptedSchemaApi: Readonly<{
+      assertDocument: (
+        doc: Parameters<typeof editor.read.schema.assertDocument>[0]
+      ) => void;
+    }> = editor.read.schema;
     const rebased = rebasedKept(
       targetWriter.outbox(),
       kept,
       resolvedDecisions.writesAuthored,
-      rebaseOptions
+      rebaseOptions,
+      {
+        schema: getCompiledEditorSchema(editor),
+        validateDocument: (doc) => {
+          adoptedSchemaApi.assertDocument(doc);
+        },
+      }
     );
 
     if ('refused' in rebased) return refused(rebased.refused);

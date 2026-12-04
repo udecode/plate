@@ -44,6 +44,12 @@ import {
   summaryContentEqual,
 } from './projection';
 import { assertValidShapeFilter, evaluateShapeFilter } from './shape-filter';
+import {
+  createWorkspacePersistenceRuntime,
+  loadCommittedWorkspaceCohort,
+  type LoadedWorkspaceCohort,
+  type WorkspacePersistenceRuntime,
+} from './storage-cohort';
 import type {
   CreateWorkspaceOptions,
   DocHandle,
@@ -53,6 +59,7 @@ import type {
   DocSummary,
   DocSummaryInput,
   DocUrl,
+  OpenWorkspaceOptions,
   ShapeCursor,
   ShapeSpec,
   ShapeSubscriptionStatus,
@@ -88,6 +95,15 @@ const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
   'createId',
   'maxOpenDocs',
   'projection',
+  'transport',
+]);
+const OPEN_WORKSPACE_ALLOWED_KEYS = new Set([
+  'createEditor',
+  'createId',
+  'maxOpenDocs',
+  'namespace',
+  'projection',
+  'storage',
   'transport',
 ]);
 const CREATE_DOC_ALLOWED_KEYS = new Set(['id', 'initialValue', 'summary']);
@@ -312,9 +328,54 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
     CREATE_WORKSPACE_ALLOWED_KEYS,
     'createWorkspace'
   );
+
+  return createWorkspaceInternal(options);
+};
+
+/**
+ * Opens a durable local-first `Workspace` backed by a lock-free `StorageAdapter`.
+ * Hydrates the latest committed cohort manifest, `DocSummary` graph, and `DocId` sequence
+ * BEFORE resolving so synchronous `list()`, `graph`, `readIndex()`, and `create()` APIs
+ * never race with background loading.
+ */
+export const openWorkspace = async <
+  TEditor extends EditorRuntimeCarrier = Editor,
+>(
+  options: OpenWorkspaceOptions<TEditor>
+): Promise<Workspace<TEditor>> => {
+  assertClosedWorkspaceOptions(
+    options,
+    OPEN_WORKSPACE_ALLOWED_KEYS,
+    'openWorkspace'
+  );
+  const namespace = options.namespace ?? 'workspace';
+  const loadedCohort = await loadCommittedWorkspaceCohort(
+    options.storage,
+    namespace
+  );
+  const persistence = createWorkspacePersistenceRuntime(
+    options.storage,
+    namespace,
+    loadedCohort
+  );
+
+  return createWorkspaceInternal(options, {
+    loadedCohort,
+    persistence,
+  });
+};
+
+const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
+  options: CreateWorkspaceOptions<TEditor>,
+  durable?: Readonly<{
+    loadedCohort: LoadedWorkspaceCohort;
+    persistence: WorkspacePersistenceRuntime;
+  }>
+): Workspace<TEditor> => {
   if (typeof options.createEditor !== 'function') {
     throw new TypeError('createWorkspace requires a createEditor function.');
   }
+  const persistence = durable?.persistence;
 
   const projection = options.projection ?? defaultDocProjection;
   const maxOpenDocs =
@@ -325,6 +386,20 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
         : Math.max(1, Math.floor(options.maxOpenDocs));
 
   let idSeq = 0;
+  const tabIdPrefix = durable
+    ? (() => {
+        const bytes = new Uint8Array(4);
+
+        crypto.getRandomValues(bytes);
+        let hex = '';
+
+        for (const byte of bytes) {
+          hex += byte.toString(16).padStart(2, '0');
+        }
+
+        return `doc-${hex}-`;
+      })()
+    : 'doc-';
   const mintDocId = (): DocId => {
     if (options.createId) {
       const candidate = options.createId();
@@ -343,7 +418,7 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
     while (candidate === null || handles.has(candidate)) {
       idSeq += 1;
-      candidate = parseDocId(`doc-${idSeq}`);
+      candidate = parseDocId(`${tabIdPrefix}${idSeq}`);
     }
 
     return candidate;
@@ -431,16 +506,83 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
     updatedShapeSubs: readonly InternalShapeSub[];
   }>;
 
+  const pendingLocalOpens = new Map<DocId, Promise<DocHandle<TEditor>>>();
+
+  const enqueuePersistenceCohort = (
+    upsertIds: Iterable<DocId>,
+    deleteIds: readonly DocId[]
+  ): void => {
+    if (!persistence) return;
+    const seen = new Set<DocId>();
+    const cohortUpserts: Array<
+      Readonly<{
+        docId: DocId;
+        document?: EditorDocumentValue;
+        summary: DocSummary;
+      }>
+    > = [];
+
+    for (const id of upsertIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const entry = handles.get(id);
+
+      if (!entry?.summary) continue;
+      const docValue =
+        entry.editor !== null
+          ? (entry.editor as unknown as Editor).read.value()
+          : entry.evictedDocument;
+
+      entry.dirty = true;
+      cohortUpserts.push({
+        docId: id,
+        ...(docValue !== undefined ? { document: docValue } : {}),
+        summary: entry.summary,
+      });
+    }
+
+    if (cohortUpserts.length === 0 && deleteIds.length === 0) return;
+
+    persistence.enqueueCohort(
+      {
+        deletes: deleteIds,
+        nextIdSeq: idSeq,
+        upserts: cohortUpserts,
+      },
+      (settledIds) => {
+        for (const settledId of settledIds) {
+          const entry = handles.get(settledId);
+
+          if (!entry) continue;
+          entry.dirty =
+            hasPendingSubmitFor(settledId) ||
+            persistence.hasPendingSave(settledId);
+          if (
+            entry.status === 'idle' &&
+            entry.editor === null &&
+            !entry.dirty
+          ) {
+            entry.evictedDocument = undefined;
+          }
+        }
+        enforceLruBudget();
+      }
+    );
+  };
+
   const commitWorkspaceState = (params: {
     added?: readonly DocId[];
+    persistDocs?: readonly DocId[];
     removed?: readonly DocId[];
     revoked?: readonly DocId[];
+    skipPersistence?: boolean;
     updated?: readonly DocId[];
   }): PreparedWorkspaceDispatch | null => {
     const added = Object.freeze([...(params.added ?? [])]);
     const updated = Object.freeze([...(params.updated ?? [])]);
     const removed = Object.freeze([...(params.removed ?? [])]);
     const revoked = Object.freeze([...(params.revoked ?? [])]);
+    const persistDocs = params.persistDocs ?? [];
     const changedSet = new Set<DocId>([
       ...added,
       ...updated,
@@ -448,7 +590,13 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
       ...revoked,
     ]);
 
-    if (changedSet.size === 0) return null;
+    if (changedSet.size === 0) {
+      if (!params.skipPersistence && persistDocs.length > 0) {
+        enqueuePersistenceCohort(persistDocs, []);
+      }
+
+      return null;
+    }
 
     const upserts: DocSummary[] = [];
     const deletes: DocId[] = [...removed, ...revoked];
@@ -463,6 +611,10 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
     const delta = graph.applyBatch(upserts, deletes);
     const indexListeners = indexRuntime.applyGraphDelta(delta);
+
+    if (!params.skipPersistence) {
+      enqueuePersistenceCohort([...added, ...updated, ...persistDocs], deletes);
+    }
     const updatedShapeSubs: InternalShapeSub[] = [];
 
     if (!transportConn && shapeSubs.size > 0) {
@@ -598,7 +750,7 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
     entry.stopEditorSub = null;
     const oldEditor = entry.editor;
 
-    if (!transportConn) {
+    if (!transportConn && (!persistence || entry.dirty)) {
       entry.evictedDocument = cloneJson(
         (oldEditor as unknown as Editor).read.value()
       );
@@ -778,6 +930,8 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
           entry.summary = updatedSummary;
           notifyHandle(entry);
           emitWorkspaceCommit({ updated: [entry.id] });
+        } else if (!commit.changes.empty) {
+          enqueuePersistenceCohort([entry.id], []);
         }
 
         if (transportConn && !commit.changes.empty) {
@@ -960,7 +1114,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
       if (!op.replace && jsonEqual(curEditor.read.value(), op.document)) {
         entry.serverVersion = op.version;
         entry.confirmedDoc = cloneJson(op.document);
-        entry.dirty = hasPendingSubmitFor(entry.id);
+        entry.dirty =
+          hasPendingSubmitFor(entry.id) ||
+          Boolean(persistence?.hasPendingSave(entry.id));
         entry.summary = op.summary;
         updateHandleSnapshotOnly(entry);
         touchedHandles.push(entry);
@@ -1007,7 +1163,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
       entry.serverVersion = op.version;
       entry.confirmedDoc = cloneJson(op.document);
-      entry.dirty = hasPendingSubmitFor(entry.id);
+      entry.dirty =
+        hasPendingSubmitFor(entry.id) ||
+        Boolean(persistence?.hasPendingSave(entry.id));
 
       const prevEditor = entry.editor;
 
@@ -1033,7 +1191,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
     } else {
       entry.serverVersion = op.version;
       entry.confirmedDoc = cloneJson(op.document);
-      entry.dirty = hasPendingSubmitFor(entry.id);
+      entry.dirty =
+        hasPendingSubmitFor(entry.id) ||
+        Boolean(persistence?.hasPendingSave(entry.id));
       const editor = options.createEditor({
         docId: entry.id,
         initialValue: cloneJson(op.document),
@@ -1580,7 +1740,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
             if (entry) {
               entry.serverVersion = Math.max(entry.serverVersion, version);
-              entry.dirty = hasPendingSubmitFor(docId);
+              entry.dirty =
+                hasPendingSubmitFor(docId) ||
+                Boolean(persistence?.hasPendingSave(docId));
 
               const appliedChanges = acceptedChangesByDoc.get(docId);
 
@@ -1819,18 +1981,69 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
 
     if (entry.summary !== null) {
-      const editor = options.createEditor({
-        docId: id,
-        initialValue: entry.evictedDocument
-          ? cloneJson(entry.evictedDocument)
-          : undefined,
-        summary: entry.summary,
-      });
+      const existingOpen = pendingLocalOpens.get(id);
 
-      entry.evictedDocument = undefined;
-      bindHydratedEditor(entry, editor, { emitCommit: false });
+      if (existingOpen) {
+        return existingOpen;
+      }
 
-      return entry.handle;
+      let settled = false;
+      const openPromise = (async (): Promise<DocHandle<TEditor>> => {
+        try {
+          let hydratedInitialValue = entry.evictedDocument
+            ? cloneJson(entry.evictedDocument)
+            : undefined;
+
+          if (hydratedInitialValue === undefined && persistence) {
+            const persistedDoc = await persistence.loadDoc(id);
+
+            if (destroyed) {
+              throw new WorkspaceError(
+                'destroyed',
+                'Workspace has been destroyed.'
+              );
+            }
+            if (persistedDoc !== null) {
+              hydratedInitialValue = persistedDoc;
+            }
+          }
+
+          if (entry.status === 'ready' && entry.editor !== null) {
+            touchLru(id);
+
+            return entry.handle;
+          }
+
+          const currentSummary = entry.summary;
+
+          if (currentSummary === null) {
+            entry.status = 'unavailable';
+            notifyHandle(entry);
+
+            return entry.handle;
+          }
+
+          const editor = options.createEditor({
+            docId: id,
+            initialValue: hydratedInitialValue,
+            summary: currentSummary,
+          });
+
+          entry.evictedDocument = undefined;
+          bindHydratedEditor(entry, editor, { emitCommit: false });
+
+          return entry.handle;
+        } finally {
+          settled = true;
+          pendingLocalOpens.delete(id);
+        }
+      })();
+
+      if (!settled) {
+        pendingLocalOpens.set(id, openPromise);
+      }
+
+      return openPromise;
     }
 
     entry.status = 'unavailable';
@@ -2715,7 +2928,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
               // Publish graph, indexes, and revision BEFORE per-editor commit observers drain.
               preparedDispatch = commitWorkspaceState({
                 added: addedSummaries,
+                persistDocs: [...createdIds, ...modifiedIds],
                 removed: removedSummaries,
+                skipPersistence: transportConn !== null,
                 updated: updatedSummaries,
               });
             } finally {
@@ -2741,6 +2956,17 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
                   syncRefusal = receipt;
                 },
               });
+              if (syncRefusal === null) {
+                enqueuePersistenceCohort(
+                  [
+                    ...addedSummaries,
+                    ...updatedSummaries,
+                    ...createdIds,
+                    ...modifiedIds,
+                  ],
+                  removedSummaries
+                );
+              }
             }
           });
         } finally {
@@ -3095,6 +3321,7 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return evictHandleInternal(entry, false);
     },
+    flush: () => (persistence ? persistence.flush() : Promise.resolve()),
     graph: graphReader,
     list: () => {
       assertAlive();
@@ -3380,6 +3607,35 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
     },
   };
+
+  if (durable && durable.loadedCohort.nextIdSeq > idSeq) {
+    idSeq = durable.loadedCohort.nextIdSeq;
+  }
+
+  if (durable && durable.loadedCohort.docs.size > 0) {
+    const initialSummaries: DocSummary[] = [];
+
+    for (const [docId, ref] of durable.loadedCohort.docs) {
+      const match = /^doc-([1-9][0-9]*)$/.exec(docId);
+
+      if (match) {
+        const parsedSeq = Number.parseInt(match[1], 10);
+
+        if (parsedSeq > idSeq) idSeq = parsedSeq;
+      }
+
+      const entry = ensureHandleEntry(docId);
+
+      entry.summary = cloneJson(ref.summary);
+      entry.status = 'idle';
+      updateHandleSnapshotOnly(entry);
+      initialSummaries.push(entry.summary);
+    }
+
+    const delta = graph.applyBatch(initialSummaries, []);
+
+    indexRuntime.applyGraphDelta(delta);
+  }
 
   Object.defineProperty(workspaceObj, '__workStats', {
     enumerable: false,
