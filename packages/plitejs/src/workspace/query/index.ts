@@ -1,0 +1,53 @@
+export { type QueryErrorCode, WorkspaceQueryError } from './errors';
+export { extractDocumentBodyText } from './extract';
+export {
+  type CompiledSqlPredicate,
+  compileFts5Query,
+  compileRecordFilterToSql,
+  compileShapeFilterToSql,
+  type FilterCompileOptions,
+} from './sql-compiler';
+export { createWorkspaceQueryStore } from './store';
+export type {
+  BodyTextExtractor,
+  CreateWorkspaceQueryStoreOptions,
+  DocQueryPage,
+  DocQuerySpec,
+  DocSearchHit,
+  DocSearchPage,
+  DocSearchSnippetOptions,
+  DocSearchSnippetSegment,
+  DocSearchSpec,
+  DocSearchWeights,
+  FtsTokenizerSpec,
+  GeneratedColumnSpec,
+  QueryMessagePortLike,
+  QueryRecordRow,
+  QuerySortSpec,
+  RecordAggregateFn,
+  RecordAggregateGroup,
+  RecordAggregateMetricSpec,
+  RecordAggregateResult,
+  RecordAggregateSpec,
+  RecordFilter,
+  RecordQueryPage,
+  RecordQuerySpec,
+  SqliteQueryDriver,
+  SqliteRow,
+  SqliteStatement,
+  SqliteValue,
+  WorkspaceQueryAttachOptions,
+  WorkspaceQueryCacheState,
+  WorkspaceQueryChangeEvent,
+  WorkspaceQueryIngestBatch,
+  WorkspaceQueryIngestDoc,
+  WorkspaceQueryIngestRecordSync,
+  WorkspaceQueryStore,
+  WorkspaceQueryStoreStatus,
+  WorkspaceQueryWorkerClientOptions,
+  WorkspaceQueryWorkerHostOptions,
+} from './types';
+export {
+  createWorkspaceQueryWorkerClient,
+  createWorkspaceQueryWorkerHost,
+} from './worker';

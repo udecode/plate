@@ -1,4 +1,3 @@
-import { jsonEqual } from '../core/change/json';
 import type { EditorJsonValue } from '../interfaces/json';
 import { WorkspaceError } from './errors';
 import type { DocSummary, ShapeFilter } from './types';
@@ -248,20 +247,83 @@ const readSummaryField = (
   }
 };
 
+/**
+ * Compares two strings in Unicode code-point order (matching UTF-8 `COLLATE BINARY`
+ * in SQLite and Postgres `C` collation across BMP and supplementary-plane characters).
+ */
+export const compareCodePoints = (left: string, right: string): number => {
+  if (left === right) return 0;
+
+  let i = 0;
+  let j = 0;
+
+  while (i < left.length && j < right.length) {
+    const a = left.codePointAt(i);
+    const b = right.codePointAt(j);
+
+    if (a === undefined || b === undefined) break;
+    if (a !== b) return a < b ? -1 : 1;
+    i += a > 0xff_ff ? 2 : 1;
+    j += b > 0xff_ff ? 2 : 1;
+  }
+
+  return i < left.length ? 1 : j < right.length ? -1 : 0;
+};
+
 const compareOrdered = (
   left: EditorJsonValue,
   right: EditorJsonValue
 ): number | null => {
   if (typeof left === 'number' && typeof right === 'number') {
-    if (Number.isNaN(left) || Number.isNaN(right)) return null;
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
 
     return left < right ? -1 : left > right ? 1 : 0;
   }
   if (typeof left === 'string' && typeof right === 'string') {
-    return left < right ? -1 : left > right ? 1 : 0;
+    return compareCodePoints(left, right);
   }
 
   return null;
+};
+
+const shapeJsonEqual = (left: unknown, right: unknown): boolean => {
+  if (typeof left === 'number' && typeof right === 'number') {
+    return left === right;
+  }
+  if (Object.is(left, right)) return true;
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== 'object' ||
+    typeof right !== 'object'
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false;
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!shapeJsonEqual(left[i], right[i])) return false;
+    }
+
+    return true;
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (
+      !Object.hasOwn(rightObj, key) ||
+      !shapeJsonEqual(leftObj[key], rightObj[key])
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 /**
@@ -277,12 +339,12 @@ export const evaluateShapeFilter = (
     case 'eq': {
       const found = readSummaryField(summary, filter.field);
 
-      return found.present && jsonEqual(found.value, filter.value);
+      return found.present && shapeJsonEqual(found.value, filter.value);
     }
     case 'neq': {
       const found = readSummaryField(summary, filter.field);
 
-      return found.present && !jsonEqual(found.value, filter.value);
+      return found.present && !shapeJsonEqual(found.value, filter.value);
     }
     case 'gt':
     case 'gte':
@@ -306,7 +368,7 @@ export const evaluateShapeFilter = (
       if (!found.present) return false;
 
       return filter.values.some((candidate) =>
-        jsonEqual(found.value, candidate)
+        shapeJsonEqual(found.value, candidate)
       );
     }
     case 'contains': {
@@ -317,7 +379,7 @@ export const evaluateShapeFilter = (
         return found.value.includes(filter.value);
       }
       if (Array.isArray(found.value)) {
-        return found.value.some((item) => jsonEqual(item, filter.value));
+        return found.value.some((item) => shapeJsonEqual(item, filter.value));
       }
 
       return false;

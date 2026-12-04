@@ -2,11 +2,13 @@ import { isEditorBranch } from '../core/branch';
 import {
   DocumentChange,
   documentChangeBetween,
+  isInternalRecordsOnlyChange,
   rebaseDocumentChange,
 } from '../core/change/document-change';
 import { cloneJson, jsonEqual } from '../core/change/json';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { gridSchemaSpecOf } from '../core/change/v4/grid';
+import { isInternalRecordSet } from '../core/change/v4/types';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -16,6 +18,13 @@ import {
 } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
+import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
+import {
+  getRecordText,
+  getValueRecords,
+  recordOpsBetween,
+  type RecordStore,
+} from '../core/record-store';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
 import { schemaSetValuedResolver } from '../core/schema-compiler/properties';
 import { runWithCohortObserverGuard } from '../core/transaction-runner';
@@ -78,9 +87,12 @@ import type {
   WorkspaceBranchConflict,
   WorkspaceBranchMergeResult,
   WorkspaceCommit,
+  WorkspaceDelta,
   WorkspaceDocCohortOp,
+  WorkspaceDocDelta,
   WorkspaceLinkRef,
   WorkspaceOpenOptions,
+  WorkspaceRecordDelta,
   WorkspaceShapeSnapshot,
   WorkspaceShapeSubscription,
   WorkspaceSubmitCreateEntry,
@@ -97,6 +109,53 @@ import {
 } from './url';
 
 const DEFAULT_MAX_OPEN_DOCS = 64;
+const UNCHANGED_RECORD_DELTA: WorkspaceRecordDelta = Object.freeze({
+  kind: 'unchanged',
+});
+const REPLACE_RECORD_DELTA: WorkspaceRecordDelta = Object.freeze({
+  kind: 'replace',
+});
+
+const extractPublicRecordDelta = (
+  before: RecordStore,
+  after: RecordStore
+): WorkspaceRecordDelta => {
+  if (before === after) return UNCHANGED_RECORD_DELTA;
+  const ops = recordOpsBetween(before, after);
+
+  if (ops.size === 0) return UNCHANGED_RECORD_DELTA;
+
+  let out: Record<string, Readonly<Record<string, string | null>>> | null =
+    null;
+
+  for (const [setName, writes] of ops) {
+    if (
+      isInternalRecordSet(setName) ||
+      AUTHORED_INTERNAL_RECORD_SETS.has(setName)
+    ) {
+      continue;
+    }
+
+    const setWrites: Record<string, string | null> = Object.create(null);
+    let count = 0;
+
+    for (const [id, text] of writes) {
+      setWrites[id] = text;
+      count += 1;
+    }
+
+    if (count > 0) {
+      out ??= Object.create(null);
+      if (out !== null) {
+        out[setName] = Object.freeze(setWrites);
+      }
+    }
+  }
+
+  return out === null
+    ? UNCHANGED_RECORD_DELTA
+    : Object.freeze({ kind: 'ops', ops: Object.freeze(out) });
+};
 const DEFAULT_RESOLVE_MAX_DOCS = 32;
 const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
   'createEditor',
@@ -465,6 +524,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const coveringShapes = new Map<DocId, Set<string>>();
   const shapeSubs = new Map<string, InternalShapeSub>();
   const workspaceListeners = new Set<(commit: WorkspaceCommit) => void>();
+  const workspaceDeltaListeners = new Set<(delta: WorkspaceDelta) => void>();
   const submitQueue: QueuedSubmit[] = [];
   let inFlightSubmit: QueuedSubmit | null = null;
 
@@ -472,6 +532,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   let committing = false;
   let applyingRemote = false;
   let workspaceRevision = 0;
+  let deltaSeq = 0;
   let shapeSubSeq = 0;
   let txSeq = 0;
   let latestGrantGeneration = 0;
@@ -720,13 +781,59 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     dispatchWorkspaceCommit(commitWorkspaceState(params));
   };
 
+  const prepareWorkspaceDelta = (
+    entries: readonly WorkspaceDocDelta[]
+  ): WorkspaceDelta | null => {
+    if (entries.length === 0) return null;
+    deltaSeq += 1;
+
+    return Object.freeze({
+      deltaSeq,
+      entries: Object.freeze([...entries]),
+      grantGeneration: latestGrantGeneration,
+    });
+  };
+
+  const pendingDeltaQueue: WorkspaceDelta[] = [];
+  let dispatchingDelta = false;
+
+  const dispatchWorkspaceDelta = (delta: WorkspaceDelta | null): void => {
+    if (!delta) return;
+    pendingDeltaQueue.push(delta);
+    if (dispatchingDelta) return;
+    dispatchingDelta = true;
+    try {
+      while (pendingDeltaQueue.length > 0) {
+        const next = pendingDeltaQueue.shift();
+
+        if (!next || workspaceDeltaListeners.size === 0) continue;
+        for (const listener of [...workspaceDeltaListeners]) {
+          try {
+            listener(next);
+          } catch {
+            // Isolate disposable delta consumers so they cannot abort workspace commits or transport submits.
+          }
+        }
+      }
+    } finally {
+      dispatchingDelta = false;
+    }
+  };
+
+  const emitWorkspaceDelta = (entries: readonly WorkspaceDocDelta[]): void => {
+    dispatchWorkspaceDelta(prepareWorkspaceDelta(entries));
+  };
+
   const clearShapeCoverage = (
-    sub: InternalShapeSub
+    sub: InternalShapeSub,
+    clearRetained = false
   ): Readonly<{
+    deltaRemoved: DocId[];
     notifyHandles: Array<InternalHandle<TEditor>>;
     removed: DocId[];
   }> => {
     const removed: DocId[] = [];
+    const deltaRemoved: DocId[] = [];
     const notifyHandles: Array<InternalHandle<TEditor>> = [];
 
     for (const id of [...sub.matchedSummaries.keys()]) {
@@ -738,18 +845,21 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           coveringShapes.delete(id);
           const entry = handles.get(id);
 
-          if (entry && entry.status !== 'ready' && entry.retainCount === 0) {
-            entry.summary = null;
-            updateHandleSnapshotOnly(entry);
-            notifyHandles.push(entry);
-            removed.push(id);
+          if (entry && entry.status !== 'ready') {
+            deltaRemoved.push(id);
+            if (clearRetained || entry.retainCount === 0) {
+              entry.summary = null;
+              updateHandleSnapshotOnly(entry);
+              notifyHandles.push(entry);
+              removed.push(id);
+            }
           }
         }
       }
     }
     sub.matchedSummaries.clear();
 
-    return { notifyHandles, removed };
+    return { deltaRemoved, notifyHandles, removed };
   };
 
   const hasPendingSubmitFor = (docId: DocId): boolean => {
@@ -999,13 +1109,63 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
         const updatedSummary = computeSummaryFromEditor(entry, editor);
         const summaryChanged = updatedSummary !== entry.summary;
+        const bodyChanged =
+          commit.changed.hasAny('replace') ||
+          (!commit.changes.empty &&
+            !isInternalRecordsOnlyChange(commit.changes));
+        const commitRecordDeltas = commit.changed.records();
+        let recordDelta: WorkspaceRecordDelta = UNCHANGED_RECORD_DELTA;
 
-        if (summaryChanged) {
-          entry.summary = updatedSummary;
-          notifyHandle(entry);
-          emitWorkspaceCommit({ updated: [entry.id] });
-        } else if (!commit.changes.empty) {
-          enqueuePersistenceCohort([entry.id], []);
+        if (commitRecordDeltas.length > 0) {
+          const afterRecords = getValueRecords(
+            (editor as unknown as Editor).read.value()
+          );
+          let opsOut: Record<string, Record<string, string | null>> | null =
+            null;
+
+          for (const recDelta of commitRecordDeltas) {
+            if (
+              recDelta.scope !== 'document' ||
+              isInternalRecordSet(recDelta.recordSet) ||
+              AUTHORED_INTERNAL_RECORD_SETS.has(recDelta.recordSet)
+            ) {
+              continue;
+            }
+            const opsMap: Record<
+              string,
+              Record<string, string | null>
+            > = opsOut ?? Object.create(null);
+            opsOut = opsMap;
+            let setWrites = opsMap[recDelta.recordSet];
+
+            if (!setWrites) {
+              setWrites = Object.create(null);
+              opsMap[recDelta.recordSet] = setWrites;
+            }
+            setWrites[recDelta.id] =
+              recDelta.action === 'drop'
+                ? null
+                : (getRecordText(
+                    afterRecords,
+                    recDelta.recordSet,
+                    recDelta.id
+                  ) ?? null);
+          }
+
+          if (opsOut !== null) {
+            const frozenSets: Record<
+              string,
+              Readonly<Record<string, string | null>>
+            > = Object.create(null);
+
+            for (const [setName, writes] of Object.entries(opsOut)) {
+              frozenSets[setName] = Object.freeze(writes);
+            }
+            recordDelta = Object.freeze({
+              kind: 'ops' as const,
+              ops: Object.freeze(frozenSets),
+            });
+          }
         }
 
         if (transportConn && !commit.changes.empty && !entry.transportBlocked) {
@@ -1013,8 +1173,48 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             docs: [{ change: commit.changes, docId: entry.id }],
           });
         }
+
+        if (summaryChanged) {
+          entry.summary = updatedSummary;
+        }
+
+        if (summaryChanged || bodyChanged || recordDelta.kind !== 'unchanged') {
+          emitWorkspaceDelta([
+            Object.freeze({
+              bodyChanged,
+              docId: entry.id,
+              kind: 'upsert' as const,
+              recordDelta,
+              summary: entry.summary ?? updatedSummary,
+              summaryChanged,
+            }),
+          ]);
+        }
+
+        if (summaryChanged) {
+          notifyHandle(entry);
+          emitWorkspaceCommit({ updated: [entry.id] });
+        } else if (!commit.changes.empty) {
+          enqueuePersistenceCohort([entry.id], []);
+        }
       }
     );
+
+    if (optionsParam.emitCommit) {
+      emitWorkspaceDelta([
+        Object.freeze({
+          bodyChanged: true,
+          docId: entry.id,
+          kind: 'upsert' as const,
+          recordDelta: REPLACE_RECORD_DELTA,
+          summary: nextSummary,
+          summaryChanged:
+            !hadSummary ||
+            prevSummary === null ||
+            !summaryContentEqual(prevSummary, nextSummary),
+        }),
+      ]);
+    }
 
     if (optionsParam.notify !== false) {
       notifyHandle(entry);
@@ -1171,7 +1371,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }>,
     added: DocId[],
     updated: DocId[],
-    touchedHandles: Array<InternalHandle<TEditor>>
+    touchedHandles: Array<InternalHandle<TEditor>>,
+    deltaEntries: WorkspaceDocDelta[]
   ): void => {
     const entry = ensureHandleEntry(op.docId);
 
@@ -1196,11 +1397,31 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         touchedHandles.push(entry);
         if (!hadSummary) {
           added.push(entry.id);
+          deltaEntries.push(
+            Object.freeze({
+              bodyChanged: false,
+              docId: entry.id,
+              kind: 'upsert' as const,
+              recordDelta: UNCHANGED_RECORD_DELTA,
+              summary: op.summary,
+              summaryChanged: true,
+            })
+          );
         } else if (
           prevSummary === null ||
           !summaryContentEqual(prevSummary, op.summary)
         ) {
           updated.push(entry.id);
+          deltaEntries.push(
+            Object.freeze({
+              bodyChanged: false,
+              docId: entry.id,
+              kind: 'upsert' as const,
+              recordDelta: UNCHANGED_RECORD_DELTA,
+              summary: op.summary,
+              summaryChanged: true,
+            })
+          );
         }
 
         return;
@@ -1226,7 +1447,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           op.grantGeneration,
           added,
           updated,
-          touchedHandles
+          touchedHandles,
+          deltaEntries
         );
 
         return;
@@ -1282,15 +1504,27 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       });
     }
 
+    const summaryChanged =
+      !hadSummary ||
+      prevSummary === null ||
+      !summaryContentEqual(prevSummary, op.summary);
+
     touchedHandles.push(entry);
     if (!hadSummary) {
       added.push(entry.id);
-    } else if (
-      prevSummary === null ||
-      !summaryContentEqual(prevSummary, op.summary)
-    ) {
+    } else if (summaryChanged) {
       updated.push(entry.id);
     }
+    deltaEntries.push(
+      Object.freeze({
+        bodyChanged: true,
+        docId: entry.id,
+        kind: 'upsert' as const,
+        recordDelta: REPLACE_RECORD_DELTA,
+        summary: op.summary,
+        summaryChanged,
+      })
+    );
   };
 
   const applySingleUpdateOp = (
@@ -1298,7 +1532,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     grantGeneration: number,
     added: DocId[],
     updated: DocId[],
-    touchedHandles: Array<InternalHandle<TEditor>>
+    touchedHandles: Array<InternalHandle<TEditor>>,
+    deltaEntries: WorkspaceDocDelta[]
   ): void => {
     const entry = ensureHandleEntry(op.docId);
 
@@ -1316,6 +1551,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
 
     const editor = entry.editor as unknown as Editor;
+    const beforeRecords = getValueRecords(editor.read.value());
+    let appliedChange: DocumentChange | null = null;
 
     if (!remoteChange.empty) {
       const pendingRefs: Array<{ change: DocumentChange; docId: DocId }> = [];
@@ -1344,6 +1581,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           });
           if (editor.read.revision() !== revBefore) {
             entry.skipNextCommitCount += 1;
+            appliedChange = remoteChange;
           }
           entry.confirmedDoc = cloneJson(editor.read.value());
           entry.serverVersion = op.version;
@@ -1401,6 +1639,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             });
             if (editor.read.revision() !== revBefore) {
               entry.skipNextCommitCount += 1;
+              appliedChange = curRemote;
             }
           }
         } catch {
@@ -1428,17 +1667,40 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
     const hadSummary = graph.hasSummary(entry.id);
     const prevSummary = entry.summary;
+    const summaryChanged =
+      !hadSummary ||
+      prevSummary === null ||
+      !summaryContentEqual(prevSummary, op.summary);
 
     entry.summary = op.summary;
     updateHandleSnapshotOnly(entry);
     touchedHandles.push(entry);
     if (!hadSummary) {
       added.push(entry.id);
-    } else if (
-      prevSummary === null ||
-      !summaryContentEqual(prevSummary, op.summary)
-    ) {
+    } else if (summaryChanged) {
       updated.push(entry.id);
+    }
+
+    const bodyChanged =
+      appliedChange !== null &&
+      !appliedChange.empty &&
+      !isInternalRecordsOnlyChange(appliedChange);
+    const recordDelta = extractPublicRecordDelta(
+      beforeRecords,
+      getValueRecords(editor.read.value())
+    );
+
+    if (summaryChanged || bodyChanged || recordDelta.kind !== 'unchanged') {
+      deltaEntries.push(
+        Object.freeze({
+          bodyChanged,
+          docId: entry.id,
+          kind: 'upsert' as const,
+          recordDelta,
+          summary: op.summary,
+          summaryChanged,
+        })
+      );
     }
   };
 
@@ -1512,6 +1774,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const updated: DocId[] = [];
         const removed: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        const deltaEntries: WorkspaceDocDelta[] = [];
 
         for (const op of message.ops) {
           if (op.op === 'upsert') {
@@ -1529,24 +1792,51 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
             const entry = ensureHandleEntry(id);
             const hadGraphSummary = graph.hasSummary(id);
+            const prevGrantGeneration = entry.grantGeneration;
 
             if (entry.status === 'unavailable') {
               entry.status = 'idle';
             }
             entry.grantGeneration = message.grantGeneration;
             const prevSummary = entry.summary;
+            const summaryChanged =
+              !hadGraphSummary ||
+              prevSummary === null ||
+              !summaryContentEqual(prevSummary, summary);
 
             entry.summary = summary;
             updateHandleSnapshotOnly(entry);
             if (!hadGraphSummary) {
               added.push(id);
               touchedHandles.push(entry);
-            } else if (
-              prevSummary === null ||
-              !summaryContentEqual(prevSummary, summary)
-            ) {
+            } else if (summaryChanged) {
               updated.push(id);
               touchedHandles.push(entry);
+            }
+
+            if (
+              entry.status !== 'ready' &&
+              prevGrantGeneration > 0 &&
+              message.grantGeneration > prevGrantGeneration
+            ) {
+              deltaEntries.push(
+                Object.freeze({
+                  docId: id,
+                  kind: 'invalidate-content' as const,
+                  summary,
+                })
+              );
+            } else if (summaryChanged) {
+              deltaEntries.push(
+                Object.freeze({
+                  bodyChanged: false,
+                  docId: id,
+                  kind: 'upsert' as const,
+                  recordDelta: UNCHANGED_RECORD_DELTA,
+                  summary,
+                  summaryChanged: true,
+                })
+              );
             }
           } else {
             const id = op.docId;
@@ -1560,17 +1850,23 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 coveringShapes.delete(id);
                 const entry = handles.get(id);
 
-                // Only remove summary from client graph if no other shape covers it
-                // and the handle is not hydrated or retained.
-                if (
-                  entry &&
-                  entry.status !== 'ready' &&
-                  entry.retainCount === 0
-                ) {
-                  entry.summary = null;
-                  updateHandleSnapshotOnly(entry);
-                  touchedHandles.push(entry);
-                  removed.push(id);
+                if (entry && entry.status !== 'ready') {
+                  if (entry.retainCount === 0) {
+                    entry.summary = null;
+                    updateHandleSnapshotOnly(entry);
+                    touchedHandles.push(entry);
+                    removed.push(id);
+                  }
+                  deltaEntries.push(
+                    Object.freeze({
+                      docId: id,
+                      kind: 'remove' as const,
+                      reason:
+                        message.grantGeneration > entry.grantGeneration
+                          ? ('revoked' as const)
+                          : ('uncovered' as const),
+                    })
+                  );
                 }
               }
             }
@@ -1581,7 +1877,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           added.length > 0 || updated.length > 0 || removed.length > 0
             ? commitWorkspaceState({ added, removed, updated })
             : null;
+        const preparedDelta = prepareWorkspaceDelta(deltaEntries);
 
+        dispatchWorkspaceDelta(preparedDelta);
         flushHandleNotifications(touchedHandles);
         dispatchWorkspaceCommit(prepared);
         notifyShapeSub(sub);
@@ -1607,13 +1905,28 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         } else {
           // must-refetch: reset ONLY this shape's membership & summaries;
           // NEVER destroy dirty hydrated editors!
-          const { notifyHandles, removed } = clearShapeCoverage(sub);
+          const { deltaRemoved, notifyHandles, removed } = clearShapeCoverage(
+            sub,
+            message.reason === 'acl-changed'
+          );
+          const removeReason =
+            message.reason === 'acl-changed' ? 'revoked' : 'uncovered';
 
           sub.cursor = null;
           sub.status = 'refetching';
           const prepared =
             removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+          const preparedDelta = prepareWorkspaceDelta(
+            deltaRemoved.map((docId) =>
+              Object.freeze({
+                docId,
+                kind: 'remove' as const,
+                reason: removeReason,
+              })
+            )
+          );
 
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(notifyHandles);
           dispatchWorkspaceCommit(prepared);
           notifyShapeSub(sub);
@@ -1634,15 +1947,24 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const added: DocId[] = [];
         const updated: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        const deltaEntries: WorkspaceDocDelta[] = [];
 
         applyingRemote = true;
         try {
-          applySingleSnapshotOp(message, added, updated, touchedHandles);
+          applySingleSnapshotOp(
+            message,
+            added,
+            updated,
+            touchedHandles,
+            deltaEntries
+          );
         } finally {
           applyingRemote = false;
         }
         const prepared = commitWorkspaceState({ added, updated });
+        const preparedDelta = prepareWorkspaceDelta(deltaEntries);
 
+        dispatchWorkspaceDelta(preparedDelta);
         flushHandleNotifications(touchedHandles);
         dispatchWorkspaceCommit(prepared);
         break;
@@ -1671,7 +1993,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const revoked: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
         const touchedShapes = new Set<InternalShapeSub>();
+        const deltaEntries: WorkspaceDocDelta[] = [];
         let prepared: PreparedWorkspaceDispatch | null = null;
+        let preparedDelta: WorkspaceDelta | null = null;
 
         try {
           runWithCohortObserverGuard(targetEditors, () => {
@@ -1684,7 +2008,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                     message.grantGeneration,
                     added,
                     updated,
-                    touchedHandles
+                    touchedHandles,
+                    deltaEntries
                   );
                 } else if (op.op === 'snapshot') {
                   applySingleSnapshotOp(
@@ -1698,7 +2023,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                     },
                     added,
                     updated,
-                    touchedHandles
+                    touchedHandles,
+                    deltaEntries
                   );
                 } else {
                   applySingleRevokedOp(
@@ -1708,14 +2034,23 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                     touchedHandles,
                     touchedShapes
                   );
+                  deltaEntries.push(
+                    Object.freeze({
+                      docId: op.docId,
+                      kind: 'remove' as const,
+                      reason: 'revoked' as const,
+                    })
+                  );
                 }
               }
               prepared = commitWorkspaceState({ added, revoked, updated });
+              preparedDelta = prepareWorkspaceDelta(deltaEntries);
             } finally {
               applyingRemote = false;
             }
           });
         } finally {
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(touchedHandles);
           for (const sub of touchedShapes) {
             notifyShapeSub(sub);
@@ -1751,7 +2086,15 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const prepared = hadSummary
           ? commitWorkspaceState({ removed: [message.docId] })
           : null;
+        const preparedDelta = prepareWorkspaceDelta([
+          Object.freeze({
+            docId: message.docId,
+            kind: 'remove' as const,
+            reason: 'revoked' as const,
+          }),
+        ]);
 
+        dispatchWorkspaceDelta(preparedDelta);
         notifyHandle(entry);
         dispatchWorkspaceCommit(prepared);
         break;
@@ -1775,7 +2118,15 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         );
         const prepared =
           revoked.length > 0 ? commitWorkspaceState({ revoked }) : null;
+        const preparedDelta = prepareWorkspaceDelta([
+          Object.freeze({
+            docId: message.docId,
+            kind: 'remove' as const,
+            reason: 'revoked' as const,
+          }),
+        ]);
 
+        dispatchWorkspaceDelta(preparedDelta);
         flushHandleNotifications(touchedHandles);
         for (const sub of touchedShapes) {
           notifyShapeSub(sub);
@@ -1890,7 +2241,17 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
           if (removed.length > 0) {
             const prepared = commitWorkspaceState({ removed });
+            const preparedDelta = prepareWorkspaceDelta(
+              removed.map((docId) =>
+                Object.freeze({
+                  docId,
+                  kind: 'remove' as const,
+                  reason: 'deleted' as const,
+                })
+              )
+            );
 
+            dispatchWorkspaceDelta(preparedDelta);
             flushHandleNotifications(touchedHandles);
             dispatchWorkspaceCommit(prepared);
           } else if (touchedHandles.length > 0) {
@@ -2002,23 +2363,37 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             coveringShapes.clear();
           }
 
+          const touchedShapes: InternalShapeSub[] = [];
+
           for (const sub of shapeSubs.values()) {
             if (!sub.closed && sub.status !== 'closed') {
               if (isRevoked) {
-                const cleared = clearShapeCoverage(sub);
+                const cleared = clearShapeCoverage(sub, true);
 
                 removed.push(...cleared.removed);
                 touchedHandles.push(...cleared.notifyHandles);
               }
               sub.status = 'connecting';
-              notifyShapeSub(sub);
+              touchedShapes.push(sub);
             }
           }
 
           const prepared =
             removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+          const preparedDelta = isRevoked
+            ? prepareWorkspaceDelta([
+                Object.freeze({
+                  kind: 'clear' as const,
+                  reason: 'revoked' as const,
+                }),
+              ])
+            : null;
 
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(touchedHandles);
+          for (const sub of touchedShapes) {
+            notifyShapeSub(sub);
+          }
           dispatchWorkspaceCommit(prepared);
         },
         onMessage: handleServerMessage,
@@ -2882,6 +3257,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const removedSummaries: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
         let preparedDispatch: PreparedWorkspaceDispatch | null = null;
+        let preparedDelta: WorkspaceDelta | null = null;
         let syncRefusal: Extract<
           WorkspaceSubmitReceipt,
           { status: 'refused' }
@@ -2891,6 +3267,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const dispatchOnce = (): void => {
           if (dispatched) return;
           dispatched = true;
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(touchedHandles);
           dispatchWorkspaceCommit(preparedDispatch);
         };
@@ -2899,11 +3276,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           runWithCohortObserverGuard(targetEditors, () => {
             committing = true;
             try {
+              const branchDeltaEntries: WorkspaceDocDelta[] = [];
+
               for (const fork of dirtyForks) {
                 const docId = fork.handleEntry.id;
-                const revBefore = (
-                  fork.baseEditorRef as unknown as Editor
-                ).read.revision();
+                const liveEditor = fork.baseEditorRef as unknown as Editor;
+                const revBefore = liveEditor.read.revision();
+                const beforeRecords = getValueRecords(liveEditor.read.value());
                 const res = fork.branch.merge({
                   resolutions: mergeOpts?.resolutions?.[docId],
                   strategy,
@@ -2916,22 +3295,44 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                     { docId }
                   );
                 }
-                if (
-                  (fork.baseEditorRef as unknown as Editor).read.revision() !==
-                  revBefore
-                ) {
+                if (liveEditor.read.revision() !== revBefore) {
                   fork.handleEntry.skipNextCommitCount += 1;
                 }
                 const updatedSummary = computeSummaryFromEditor(
                   fork.handleEntry,
                   fork.baseEditorRef
                 );
+                const summaryChanged =
+                  updatedSummary !== fork.handleEntry.summary;
 
-                if (updatedSummary !== fork.handleEntry.summary) {
+                if (summaryChanged) {
                   fork.handleEntry.summary = updatedSummary;
                   updateHandleSnapshotOnly(fork.handleEntry);
                   touchedHandles.push(fork.handleEntry);
                   updatedSummaries.push(docId);
+                }
+                const bodyChanged =
+                  !res.change.empty && !isInternalRecordsOnlyChange(res.change);
+                const recordDelta = extractPublicRecordDelta(
+                  beforeRecords,
+                  getValueRecords(liveEditor.read.value())
+                );
+
+                if (
+                  summaryChanged ||
+                  bodyChanged ||
+                  recordDelta.kind !== 'unchanged'
+                ) {
+                  branchDeltaEntries.push(
+                    Object.freeze({
+                      bodyChanged,
+                      docId,
+                      kind: 'upsert' as const,
+                      recordDelta,
+                      summary: fork.handleEntry.summary ?? updatedSummary,
+                      summaryChanged,
+                    })
+                  );
                 }
                 if (transportConn && !res.change.empty) {
                   wireDocs.push({ change: res.change, docId });
@@ -2948,6 +3349,18 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 });
                 touchedHandles.push(entry);
                 addedSummaries.push(item.docId);
+                if (entry.summary) {
+                  branchDeltaEntries.push(
+                    Object.freeze({
+                      bodyChanged: true,
+                      docId: item.docId,
+                      kind: 'upsert' as const,
+                      recordDelta: REPLACE_RECORD_DELTA,
+                      summary: entry.summary,
+                      summaryChanged: true,
+                    })
+                  );
+                }
                 if (transportConn) {
                   wireCreates.push({
                     docId: item.docId,
@@ -2995,6 +3408,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 }
                 coveringShapes.delete(docId);
                 removedSummaries.push(docId);
+                branchDeltaEntries.push(
+                  Object.freeze({
+                    docId,
+                    kind: 'remove' as const,
+                    reason: 'deleted' as const,
+                  })
+                );
               }
               deleted.clear();
               bumpBranchVersion();
@@ -3007,6 +3427,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 skipPersistence: transportConn !== null,
                 updated: updatedSummaries,
               });
+              preparedDelta = prepareWorkspaceDelta(branchDeltaEntries);
             } finally {
               committing = false;
             }
@@ -3325,6 +3746,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       entry.summary = null;
       entry.status = 'unavailable';
       coveringShapes.delete(id);
+      emitWorkspaceDelta([
+        Object.freeze({
+          docId: id,
+          kind: 'remove' as const,
+          reason: 'deleted' as const,
+        }),
+      ]);
       notifyHandle(entry);
       emitWorkspaceCommit({ removed: [id] });
 
@@ -3337,6 +3765,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return true;
     },
+    deltaSeq: () => deltaSeq,
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
@@ -3377,6 +3806,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       lruOrder.clear();
       coveringShapes.clear();
       workspaceListeners.clear();
+      workspaceDeltaListeners.clear();
       submitQueue.length = 0;
       inFlightSubmit = null;
     },
@@ -3420,6 +3850,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       if (entry.editor !== null) {
         const liveEditor = entry.editor as unknown as Editor;
         const prevDoc = cloneJson(liveEditor.read.value());
+        const prevRecords = getValueRecords(liveEditor.read.value());
+        const prevSummary = entry.summary;
 
         // Suppress subscribeCommit's side-channel emission so importCold emits and
         // enqueues at most once (eliminating hydrated double-submits).
@@ -3433,9 +3865,27 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           throw error;
         }
         const nextSummary = computeSummaryFromEditor(entry, entry.editor);
+        const summaryChanged =
+          !hadSummary ||
+          prevSummary === null ||
+          !summaryContentEqual(prevSummary, nextSummary);
+        const recordDelta = extractPublicRecordDelta(
+          prevRecords,
+          getValueRecords(liveEditor.read.value())
+        );
 
         entry.summary = nextSummary;
         entry.confirmedDoc = cloneJson(liveEditor.read.value());
+        emitWorkspaceDelta([
+          Object.freeze({
+            bodyChanged: true,
+            docId: id,
+            kind: 'upsert' as const,
+            recordDelta,
+            summary: nextSummary,
+            summaryChanged,
+          }),
+        ]);
         notifyHandle(entry);
         emitWorkspaceCommit(hadSummary ? { updated: [id] } : { added: [id] });
 
@@ -3493,9 +3943,21 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           ? entry.summary
           : candidate;
 
+      const summaryChanged = !hadSummary || entry.summary !== nextSummary;
+
       entry.evictedDocument = nextDoc;
       entry.summary = nextSummary;
       entry.status = 'idle';
+      emitWorkspaceDelta([
+        Object.freeze({
+          bodyChanged: true,
+          docId: id,
+          kind: 'upsert' as const,
+          recordDelta: REPLACE_RECORD_DELTA,
+          summary: nextSummary,
+          summaryChanged,
+        }),
+      ]);
       notifyHandle(entry);
       emitWorkspaceCommit(hadSummary ? { updated: [id] } : { added: [id] });
 
@@ -3642,6 +4104,14 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         workspaceListeners.delete(listener);
       };
     },
+    subscribeDeltas: (listener) => {
+      assertAlive();
+      workspaceDeltaListeners.add(listener);
+
+      return () => {
+        workspaceDeltaListeners.delete(listener);
+      };
+    },
     subscribeIndex: (
       handle: object,
       keyOrListener: string | number | (() => void),
@@ -3696,7 +4166,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           sub.closed = true;
           sub.status = 'closed';
           shapeSubs.delete(id);
-          const { notifyHandles, removed } = clearShapeCoverage(sub);
+          const { deltaRemoved, notifyHandles, removed } =
+            clearShapeCoverage(sub);
 
           if (transportConn) {
             sendWire({ subscriptionId: id, type: 'shape-unsubscribe' });
@@ -3710,7 +4181,17 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           }
           const prepared =
             removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+          const preparedDelta = prepareWorkspaceDelta(
+            deltaRemoved.map((docId) =>
+              Object.freeze({
+                docId,
+                kind: 'remove' as const,
+                reason: 'uncovered' as const,
+              })
+            )
+          );
 
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(notifyHandles);
           dispatchWorkspaceCommit(prepared);
           notifyShapeSub(sub);
@@ -3732,13 +4213,24 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
             return;
           }
-          const { notifyHandles, removed } = clearShapeCoverage(sub);
+          const { deltaRemoved, notifyHandles, removed } =
+            clearShapeCoverage(sub);
 
           sub.cursor = null;
           sub.status = 'refetching';
           const prepared =
             removed.length > 0 ? commitWorkspaceState({ removed }) : null;
+          const preparedDelta = prepareWorkspaceDelta(
+            deltaRemoved.map((docId) =>
+              Object.freeze({
+                docId,
+                kind: 'remove' as const,
+                reason: 'uncovered' as const,
+              })
+            )
+          );
 
+          dispatchWorkspaceDelta(preparedDelta);
           flushHandleNotifications(notifyHandles);
           dispatchWorkspaceCommit(prepared);
           notifyShapeSub(sub);
@@ -3904,6 +4396,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       entry.summary = null;
       entry.status = 'unavailable';
       coveringShapes.delete(id);
+      emitWorkspaceDelta([
+        Object.freeze({
+          docId: id,
+          kind: 'remove' as const,
+          reason: 'deleted' as const,
+        }),
+      ]);
       notifyHandle(entry);
       emitWorkspaceCommit({ removed: [id] });
 

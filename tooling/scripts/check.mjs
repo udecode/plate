@@ -1306,6 +1306,23 @@ export const steps = [
     key: [],
   },
   {
+    name: 'workspace-query-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:workspace-query-invariants',
+    light: 'pnpm check:workspace-query-invariants --light',
+    invariant:
+      'Differential ShapeFilter-to-SQLite equivalence, strict external-content FTS5 (rank=1) integrity and hostile query compilation, EXPLAIN QUERY PLAN generated-column index usage without temp sorts, and 10k-note / 100k-record scale targets hold.',
+    fix: 'Fix packages/plitejs/src/workspace/query/ or packages/plitejs/src/workspace/{shape-filter,workspace}.ts; debug with pnpm check:workspace-query-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/workspace-query-invariants.ts',
+      'packages/plitejs/src/workspace/query/',
+      'packages/plitejs/src/workspace/shape-filter.ts',
+      'packages/plitejs/src/workspace/workspace.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'markdown-bridge-invariants',
     cores: 2,
     private: true,

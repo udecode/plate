@@ -68,6 +68,7 @@ export const plateAdditionalEntries = [
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
   'src/workspace/index.ts',
+  'src/workspace/query/index.ts',
   'src/workspace/server/index.ts',
   'src/workspace/react/index.ts',
 ] as const;
@@ -139,6 +140,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/workspace/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/query/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

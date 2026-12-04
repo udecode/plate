@@ -480,6 +480,9 @@ export const entrypointDags = {
       workspace: headless(
         directory('workspace', ['core', 'reference'], ['plitejs/workspace'])
       ),
+      'workspace/query': headless(
+        directory('workspace/query', [], ['plitejs/workspace/query'])
+      ),
       'workspace/server': headless(
         directory('workspace/server', [], ['plitejs/workspace/server'])
       ),
@@ -545,6 +548,7 @@ export const entrypointDags = {
         'tabbable/react',
         'testing',
         'workspace',
+        'workspace/query',
         'workspace/react',
         'workspace/server',
       ]),
@@ -609,6 +613,9 @@ export const entrypointDags = {
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
       workspace: headless(directory('workspace', ['root', 'sync-wire'])),
+      'workspace/query': headless(
+        directory('workspace/query', ['root', 'workspace'])
+      ),
       'workspace/server': headless(
         directory('workspace/server', ['root', 'workspace', 'sync-wire'])
       ),
@@ -639,7 +646,12 @@ export const entrypointDags = {
         'sync/react',
       ],
       testing: ['hyperscript', 'testing'],
-      workspace: ['workspace', 'workspace/server', 'workspace/react'],
+      workspace: [
+        'workspace',
+        'workspace/query',
+        'workspace/server',
+        'workspace/react',
+      ],
     },
   },
   '@platejs/test': {

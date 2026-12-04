@@ -383,6 +383,11 @@
       "import": "./dist/workspace/index.js",
       "default": "./dist/workspace/index.js"
     },
+    "./workspace/query": {
+      "types": "./dist/workspace/query/index.d.ts",
+      "import": "./dist/workspace/query/index.js",
+      "default": "./dist/workspace/query/index.js"
+    },
     "./workspace/server": {
       "types": "./dist/workspace/server/index.d.ts",
       "import": "./dist/workspace/server/index.js",
@@ -487,6 +492,7 @@
     "lint:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload",
     "lint:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload-react",
     "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace",
+    "lint:partition:workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-query",
     "lint:partition:workspace-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-react",
     "lint:partition:workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-server",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",

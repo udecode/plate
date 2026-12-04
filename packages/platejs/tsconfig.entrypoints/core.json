@@ -49,6 +49,7 @@
     "../src/sync/react/**/*",
     "../src/testing/**/*",
     "../src/workspace/**/*",
+    "../src/workspace/query/**/*",
     "../src/workspace/server/**/*",
     "../src/workspace/react/**/*",
     "../src/features/basic-nodes/**/*",

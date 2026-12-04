@@ -77,6 +77,35 @@ const normalizeLinks = (
   return Object.freeze(out);
 };
 
+const sanitizeJsonValue = (value: EditorJsonValue): EditorJsonValue => {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeJsonValue(item as EditorJsonValue));
+  }
+  if (typeof value === 'object' && value !== null) {
+    const out: Record<string, EditorJsonValue> = {};
+
+    for (const key of Object.keys(value).sort()) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      const item = (value as Readonly<Record<string, EditorJsonValue>>)[key];
+
+      if (item !== undefined) {
+        out[key] = sanitizeJsonValue(item);
+      }
+    }
+
+    return out;
+  }
+
+  return value;
+};
+
 const normalizeProperties = (
   properties?: Readonly<Record<string, EditorJsonValue>>
 ): Readonly<Record<string, EditorJsonValue>> => {
@@ -90,7 +119,7 @@ const normalizeProperties = (
     const val = properties[key];
 
     if (val !== undefined) {
-      out[key] = cloneJson(val);
+      out[key] = cloneJson(sanitizeJsonValue(val));
     }
   }
 

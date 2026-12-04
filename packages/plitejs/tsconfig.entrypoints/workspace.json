@@ -20,6 +20,7 @@
   "extends": "../tsconfig.json",
   "include": [
     "../src/workspace/**/*",
+    "../src/workspace/query/**/*",
     "../src/workspace/server/**/*",
     "../src/workspace/react/**/*"
   ],

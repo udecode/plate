@@ -699,6 +699,62 @@ export type WorkspaceCommit = Readonly<{
   updated: readonly DocId[];
 }>;
 
+/**
+ * Incremental public document-scoped `#1` record delta (`recordSet -> recordId -> canonical JSON | null`).
+ * Excludes internal CRDT record sets (`shared-state`, `record-meta`, `authored-*`) and ephemeral session scope.
+ */
+export type WorkspaceRecordDelta =
+  | Readonly<{ kind: 'unchanged' }>
+  | Readonly<{
+      kind: 'ops';
+      ops: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
+    }>
+  | Readonly<{ kind: 'replace' }>;
+
+/** Reason a document was removed from the workspace's active delta stream. */
+export type WorkspaceRemoveReason = 'deleted' | 'revoked' | 'uncovered';
+
+/** Single document mutation entry inside an atomic `WorkspaceDelta` batch. */
+export type WorkspaceDocDelta =
+  | Readonly<{
+      /** True when document tree/text/root structure changed (false for pure `#1` record or summary-only edits). */
+      bodyChanged: boolean;
+      docId: DocId;
+      kind: 'upsert';
+      /** Explicit `#1` public document-record sync mode (`'unchanged'`, O(delta) `'ops'`, or full `'replace'`). */
+      recordDelta: WorkspaceRecordDelta;
+      summary: DocSummary;
+      /** True when `summary` content changed relative to the previous workspace state. */
+      summaryChanged: boolean;
+    }>
+  | Readonly<{
+      docId: DocId;
+      kind: 'remove';
+      reason: WorkspaceRemoveReason;
+    }>
+  | Readonly<{
+      /** Signals that a cold/evicted doc's grant changed; derived stores must drop cached body & records while keeping the projected summary. */
+      docId: DocId;
+      kind: 'invalidate-content';
+      summary: DocSummary;
+    }>
+  | Readonly<{
+      /** Signals workspace-wide revocation (e.g. session grant revoked); derived stores must purge all cached rows across sessions. */
+      kind: 'clear';
+      reason: 'revoked';
+    }>;
+
+/**
+ * Atomic O(delta) mutation batch emitted to `workspace.subscribeDeltas()` listeners.
+ * Fires on every authoritative workspace mutation (including body-only and `#1` record-only edits)
+ * without waking `workspace.subscribe()` or breaking `#2` Salsa early cutoff.
+ */
+export type WorkspaceDelta = Readonly<{
+  deltaSeq: number;
+  entries: readonly WorkspaceDocDelta[];
+  grantGeneration: number;
+}>;
+
 /** Options for hydrating a document (and optionally its linked neighbors) via `workspace.open()`. */
 export type WorkspaceOpenOptions = Readonly<{
   /** Optional `#4` lens composed on reads via `handle.view(lens)`. */
@@ -756,6 +812,8 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
     create: (options?: WorkspaceCreateDocOptions) => DocHandle<TEditor>;
     /** Deletes a document from the workspace, clearing its summary, graph edges, and editor. */
     delete: (idOrUrl: DocId | DocUrl) => boolean;
+    /** Monotonic delta sequence incremented on every authoritative mutation (including body/record-only edits). */
+    deltaSeq: () => number;
     /** Destroys all hydrated editors, closes shapes/transport, and releases resources. */
     destroy: () => void;
     /** Returns or registers the lazy `DocHandle` for `idOrUrl` synchronously. */
@@ -798,6 +856,12 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
     revision: () => number;
     /** Subscribes to atomic `WorkspaceCommit` deltas emitted after each consistency barrier. */
     subscribe: (listener: (commit: WorkspaceCommit) => void) => () => void;
+    /**
+     * Subscribes to atomic `WorkspaceDelta` batches for derived query/search stores.
+     * Fires on every document, summary, body, `#1` record, deletion, and ACL revocation barrier
+     * without triggering `workspace.subscribe()` on body-only or record-only commits.
+     */
+    subscribeDeltas: (listener: (delta: WorkspaceDelta) => void) => () => void;
     /** Subscribes to invalidations of a specific workspace index (and key for keyed/bucket indexes). */
     subscribeIndex: {
       <TValue>(index: WorkspaceIndex<TValue>, listener: () => void): () => void;
