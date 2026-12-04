@@ -496,7 +496,7 @@ const COPY = {
         status: '早期访问',
         templates: '模板文档',
       },
-      paperActions: ['模板文档', '浏览区块'],
+      paperActions: ['打开 Paper 在线演示', '模板文档'],
       potionActions: ['打开 Potion 在线演示', '模板文档'],
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
@@ -668,7 +668,7 @@ const COPY = {
         status: 'Early access',
         templates: 'Template docs',
       },
-      paperActions: ['Template docs', 'Browse blocks'],
+      paperActions: ['Open live Paper', 'Template docs'],
       potionActions: ['Open live Potion', 'Template docs'],
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
@@ -1041,11 +1041,11 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
           <HomeTemplatesPreview
             actions={{
               paper: [
-                { href: templatesHref, label: t.paperActions[0] },
                 {
-                  href: hrefWithLocale('/blocks', locale),
-                  label: t.paperActions[1],
+                  href: 'https://paper.platejs.org',
+                  label: t.paperActions[0],
                 },
+                { href: templatesHref, label: t.paperActions[1] },
               ],
               potion: [
                 {

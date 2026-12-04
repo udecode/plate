@@ -269,6 +269,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'early-access',
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Paginated document and review workspace template on Plate beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
@@ -279,7 +280,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'early-access',
     cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
-    demoHref: 'https://agent.ziad-beyens.workers.dev',
+    demoHref: 'https://agent.platejs.org',
     description:
       'Next.js 16 + AI SDK v7 agent workspace template with rich PromptEditor, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
