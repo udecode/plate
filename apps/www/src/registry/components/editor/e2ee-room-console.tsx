@@ -743,6 +743,14 @@ const phrasesOf = (room: E2eeRoom) =>
 
 type Envelopes = BlindRelayEnvelopePage['envelopes'];
 
+const isRelayOpaque = (envelopes: Envelopes, room: E2eeRoom) => {
+  const phrases = phrasesOf(room);
+
+  return envelopes.every(({ envelope: { ciphertext } }) =>
+    phrases.every((text) => !ciphertext.includes(text))
+  );
+};
+
 type PairingState = Readonly<{
   device: DeviceIdentity;
   matches: boolean;
@@ -794,6 +802,7 @@ export function E2eeRoomConsole({
   syncing: boolean;
 }) {
   const [envelopes, setEnvelopes] = React.useState<Envelopes>([]);
+  const [zeroPlaintext, setZeroPlaintext] = React.useState(true);
   const [headSeq, setHeadSeq] = React.useState(0);
   const [working, setWorking] = React.useState<string | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -823,6 +832,7 @@ export function E2eeRoomConsole({
       ]).then(([page, chain]) => {
         if (!live) return;
         setEnvelopes(page.envelopes);
+        setZeroPlaintext(isRelayOpaque(page.envelopes, room));
         setHeadSeq(chain.at(-1)?.seq ?? 0);
       });
 
@@ -858,10 +868,6 @@ export function E2eeRoomConsole({
   const activeDoc =
     room.docs.find(({ docId }) => docId === activeDocId) ?? room.docs[0];
   const busy = syncing || working !== null;
-  const phrases = phrasesOf(room);
-  const zeroPlaintext = envelopes.every(({ envelope: { ciphertext } }) =>
-    phrases.every((text) => !ciphertext.includes(text))
-  );
   const revokedKeys = new Set(revoked.map(({ deviceKey }) => deviceKey));
   const pairedEditor = paired?.find(({ docId }) => docId === activeDocId);
 
@@ -966,7 +972,7 @@ export function E2eeRoomConsole({
         },
       });
       const opacity = await inspectVaultArchiveOpacity(sealed, {
-        forbiddenSubstrings: phrases,
+        forbiddenSubstrings: phrasesOf(room),
         requireSigned: true,
       });
 
@@ -1045,7 +1051,11 @@ export function E2eeRoomConsole({
         </span>
       </div>
 
-      <Popover>
+      <Popover
+        onOpenChange={(open) => {
+          if (open) setZeroPlaintext(isRelayOpaque(envelopes, room));
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
             className="px-2"
