@@ -1807,6 +1807,21 @@
         "description": "Toolbar popover that reviews PII and privilege proposals one by one: each accept is one undoable transaction and a dismiss never touches the document."
       }
     ],
+    "block-menu": [
+      {
+        "name": "BlockContextMenu",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/block-menu.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          }
+        ],
+        "extends": [
+          "WrapContentProps"
+        ]
+      }
+    ],
     "board": [
       {
         "name": "BoardArrowElement",
@@ -3124,13 +3139,35 @@
     ],
     "dnd": [
       {
-        "name": "HandleActionsMenu",
+        "name": "BlockMenuSearch",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "block-menu-list",
+              "block-menu-search"
+            ]
+          }
+        ],
+        "description": "A search field over a block menu's items. Items call `useBlockMenuMatch` to hide themselves; Enter runs the first match."
+      },
+      {
+        "name": "HandleActionItems",
         "props": [
           {
             "name": "actions",
             "required": true,
             "type": "readonly HandleAction[]"
-          },
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "description": "Renders handle actions, each hidden while the menu search skips it."
+      },
+      {
+        "name": "HandleActionsMenu",
+        "props": [
           {
             "name": "onOpenChange",
             "required": true,
@@ -3145,6 +3182,12 @@
             "name": "rtl",
             "required": true,
             "type": "boolean"
+          },
+          {
+            "name": "actions",
+            "required": false,
+            "type": "readonly HandleAction[]",
+            "default": "NO_ACTIONS"
           },
           {
             "name": "className",
@@ -3163,7 +3206,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/dnd.tsx",
-        "description": "A drag handle's actions. The handle opens it on click, which a drag never fires, so the anchor stays out of pointer events."
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          }
+        ]
       }
     ],
     "document-tabs": [
@@ -3368,6 +3415,18 @@
         "extends": [
           "EditorContentProps"
         ]
+      },
+      {
+        "name": "EditorActionGuardProvider",
+        "props": [
+          {
+            "name": "guard",
+            "required": true,
+            "type": "(action: EditorAction) => boolean"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "description": "Lets the host intercept editor actions, such as opening a sign-in dialog before a signed-out viewer comments. `guard` returns `false` to block."
       },
       {
         "name": "EditorContainer",
@@ -4279,6 +4338,31 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      },
+      {
+        "name": "TextColorToolbarButton",
+        "props": [
+          {
+            "name": "tooltip",
+            "required": false,
+            "type": "string",
+            "default": "'Text color'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "color-indicator",
+              "text-color-menu"
+            ]
+          }
+        ],
+        "description": "One menu for text and background color, with named swatches instead of a custom picker. Renders nothing when neither color plugin is installed."
       }
     ],
     "footnote": [
@@ -4583,6 +4667,20 @@
         ],
         "source": "apps/www/src/registry/components/editor/ink-steer-chat.tsx",
         "description": "AI chat whose response is a live Plate document: draw on it with the red pen, then send. The next turn rewrites only what the ink marked, as tracked word-level diffs plus a pending card proposal."
+      }
+    ],
+    "link": [
+      {
+        "name": "LinkSuggestionsProvider",
+        "props": [
+          {
+            "name": "search",
+            "required": true,
+            "type": "(query: string) => readonly LinkSuggestion[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/link.tsx",
+        "description": "Offers pages under the link input. `search('')` returns recent pages; any other query returns matches."
       }
     ],
     "link-toolbar-button": [

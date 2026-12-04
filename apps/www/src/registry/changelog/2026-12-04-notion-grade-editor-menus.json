@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-notion-grade-editor-menus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-notion-grade-editor-menus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add text and background colors, page link suggestions, an action guard and searchable block menus",
+  "targets": [
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "files-api",
+      "files": ["apps/www/src/registry/lib/files.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-editor-action-guard",
+      "kind": "new",
+      "summary": "Add an optional `EditorActionGuardProvider` whose `guard(action)` can block Comment, Suggestion and Ask AI, for example to open a sign-in dialog. With a guard, a signed-out viewer still sees the Comment button.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor",
+        "comment-toolbar-button",
+        "suggestion-toolbar-button",
+        "ai-toolbar-button",
+        "floating-toolbar-buttons"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-text-color-toolbar-button",
+      "kind": "new",
+      "summary": "Add `TextColorToolbarButton`, one menu of named text and background colors, to the floating toolbar. `FontColorToolbarButton` is unchanged.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-color-toolbar-button", "floating-toolbar-buttons"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-link-suggestions",
+      "kind": "new",
+      "summary": "Add an optional `LinkSuggestionsProvider`. When provided, the link input searches pages and lists recent ones; choosing one applies its URL and title.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["link"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-block-menu-order-search",
+      "kind": "behavior",
+      "summary": "Add a search field and a Color submenu to the block handle and context menus, add Comment, and order actions as Turn into, Color, Duplicate, Delete, Comment, Ask AI, moves, Align, Indent, Outdent, Cut. `BlockHandleMenuContext` now takes `{ start, actions, end }` slots instead of one node.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-menu", "dnd"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-slash-menu-hint-footer",
+      "kind": "behavior",
+      "summary": "Show a \"Type to search\" hint after `/` and a Close menu footer, with compact rows.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-editor-surfaces-polish",
+      "kind": "behavior",
+      "summary": "Refine menu and popover surfaces, size the Turn into button to its label, highlight commented text in amber, and show inactive and block selection in a clearer blue.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "floating-toolbar",
+        "turn-into-toolbar-button",
+        "link",
+        "comment",
+        "table",
+        "editor"
+      ],
+      "source": {
+        "line": 34,
+        "row": 6,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-files-upload-hook",
+      "kind": "new",
+      "summary": "Add optional `onUploadComplete` (return a `Response` to reject an upload) and `allowedOrigins` to `createFilesGateway`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["files-api"],
+      "source": {
+        "line": 38,
+        "row": 7,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-notion-grade-editor-menus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

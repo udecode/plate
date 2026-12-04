@@ -39,6 +39,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
@@ -95,22 +97,140 @@ type HandleAction = {
   icon: React.ReactNode;
   label: string;
   run: () => void;
+  shortcut?: string;
 };
 
 /**
- * Extra items for the block handle menu, rendered below its core actions.
+ * Extra items for the block handle menu, placed among its core actions.
  * `BlockMenuKit` provides them when installed, so `DndKit` alone still opens a
  * complete menu.
  */
+export type BlockHandleMenuExtension = {
+  /** After Delete, such as Comment and Ask AI. */
+  actions?: React.ReactNode;
+  /** After the moves, such as Align and Indent. */
+  end?: React.ReactNode;
+  /** Before Duplicate, such as Turn into and Color. */
+  start?: React.ReactNode;
+};
+
 export const BlockHandleMenuContext =
-  React.createContext<React.ReactNode>(null);
+  React.createContext<BlockHandleMenuExtension | null>(null);
+
+const BlockMenuQueryContext = React.createContext('');
+
+/** The block menu's search query, trimmed and lowercased. */
+export function useBlockMenuQuery() {
+  return React.useContext(BlockMenuQueryContext);
+}
+
+/** Whether any of `terms` matches the block menu's search query. */
+export function useBlockMenuMatch(...terms: readonly string[]) {
+  const query = useBlockMenuQuery();
+
+  return !query || terms.some((term) => term.toLowerCase().includes(query));
+}
+
+const firstMenuItem = (from: HTMLElement) =>
+  from
+    .closest('[role=menu]')
+    ?.querySelector<HTMLElement>(
+      '[role^=menuitem]:not([data-disabled]):not([aria-disabled=true])'
+    );
+
+/**
+ * A search field over a block menu's items. Items call `useBlockMenuMatch` to
+ * hide themselves; Enter runs the first match.
+ */
+export function BlockMenuSearch({ children }: { children: React.ReactNode }) {
+  const [query, setQuery] = React.useState('');
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const normalizedQuery = query.trim().toLowerCase();
+
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return (
+    <BlockMenuQueryContext value={normalizedQuery}>
+      <div className="px-1 pt-0.5 pb-1" data-slot="block-menu-search">
+        <input
+          ref={inputRef}
+          aria-label="Search actions"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+          placeholder="Search actions..."
+          type="text"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              firstMenuItem(event.currentTarget)?.focus();
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              firstMenuItem(event.currentTarget)?.click();
+            } else if (event.key !== 'Escape' && event.key !== 'Tab') {
+              event.stopPropagation();
+            }
+          }}
+        />
+      </div>
+      <div data-slot="block-menu-list">
+        {children}
+        <p className="hidden px-2 py-1.5 text-sm text-muted-foreground [[data-slot=block-menu-list]:not(:has([role^=menuitem]))>&]:block">
+          No actions
+        </p>
+      </div>
+    </BlockMenuQueryContext>
+  );
+}
+
+function HandleActionItem({
+  action: { disabled, icon, label, run, shortcut },
+}: {
+  action: HandleAction;
+}) {
+  const editor = useEditor();
+
+  const visible = useBlockMenuMatch(label);
+
+  if (!visible) return null;
+
+  return (
+    <DropdownMenuItem
+      disabled={disabled}
+      finalFocus={() => editor.api.dom.focus()}
+      onSelect={run}
+    >
+      {icon}
+      {label}
+      {shortcut && (
+        <DropdownMenuShortcut aria-hidden="true">
+          {shortcut}
+        </DropdownMenuShortcut>
+      )}
+    </DropdownMenuItem>
+  );
+}
+
+/** Separates block menu sections while no search filters them. */
+export function BlockMenuSeparator() {
+  return useBlockMenuQuery() ? null : <DropdownMenuSeparator />;
+}
 
 /**
  * A drag handle's actions. The handle opens it on click, which a drag never
  * fires, so the anchor stays out of pointer events.
  */
+const NO_ACTIONS: readonly HandleAction[] = [];
+
 export function HandleActionsMenu({
-  actions,
+  actions = NO_ACTIONS,
   children,
   className,
   onOpenChange,
@@ -119,7 +239,7 @@ export function HandleActionsMenu({
   style,
   triggerRef,
 }: {
-  actions: readonly HandleAction[];
+  actions?: readonly HandleAction[];
   children?: React.ReactNode;
   className?: string;
   onOpenChange: (open: boolean) => void;
@@ -146,27 +266,32 @@ export function HandleActionsMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
+        className="w-[248px] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role^=menuitem]]:h-[30px] [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        data-editor-keep-selection-visible=""
         side={rtl ? 'right' : 'left'}
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
         }}
       >
-        {actions.map(({ disabled, icon, label, run }) => (
-          <DropdownMenuItem
-            key={label}
-            disabled={disabled}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={run}
-          >
-            {icon}
-            {label}
-          </DropdownMenuItem>
-        ))}
-        {children}
+        <BlockMenuSearch>
+          <HandleActionItems actions={actions} />
+          {children}
+        </BlockMenuSearch>
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** Renders handle actions, each hidden while the menu search skips it. */
+export function HandleActionItems({
+  actions,
+}: {
+  actions: readonly HandleAction[];
+}) {
+  return actions.map((action) => (
+    <HandleActionItem key={action.label} action={action} />
+  ));
 }
 
 const HANDLE_HEIGHT = 24;
@@ -633,7 +758,7 @@ function Draggable(props: RenderNodeWrapperProps) {
               aria-label="Add block below"
               className={cn(
                 // Hidden on phones and touch, where the gutter has no room.
-                'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground hover:bg-accent sm:flex [@media(hover:none)]:hidden',
+                'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
                 ownLocked &&
                   'opacity-0 focus-visible:opacity-100 in-data-hovered:opacity-100'
               )}
@@ -653,7 +778,7 @@ function Draggable(props: RenderNodeWrapperProps) {
                 aria-haspopup="menu"
                 aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
                 className={cn(
-                  'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center p-0 text-muted-foreground [:is(td,th)_&]:w-3',
+                  'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [:is(td,th)_&]:w-3',
                   ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
                 )}
                 data-editor-prevent-deselect
@@ -675,61 +800,75 @@ function Draggable(props: RenderNodeWrapperProps) {
           </Tooltip>
           {menu && (
             <HandleActionsMenu
-              actions={[
-                {
-                  disabled: !menu.canMoveUp,
-                  icon: <ArrowUpIcon />,
-                  label: 'Move up',
-                  run: () => move('previous', 'Moved up'),
-                },
-                {
-                  disabled: !menu.canMoveDown,
-                  icon: <ArrowDownIcon />,
-                  label: 'Move down',
-                  run: () => move('next', 'Moved down'),
-                },
-                ...menu.beside,
-                {
-                  disabled: !menu.canRemove,
-                  icon: <ScissorsIcon />,
-                  label: 'Cut',
-                  run: () => {
-                    void editor.api.dom.clipboard.cut({ at: nodes() });
-                  },
-                },
-                {
-                  disabled: !menu.canDuplicate,
-                  icon: <CopyIcon />,
-                  label: 'Duplicate',
-                  run: () => {
-                    const at = blockSelection();
-
-                    if (at) {
-                      editor.update((tx) => {
-                        tx.blocks.duplicate({ at });
-                      });
-                    }
-                  },
-                },
-                {
-                  disabled: !menu.canRemove,
-                  icon: <Trash2Icon />,
-                  label: 'Delete',
-                  run: () => {
-                    const at = blockSelection();
-
-                    if (at) editor.update.nodes.remove({ at });
-                  },
-                },
-                ...lockAction,
-              ]}
               className="start-0 top-(--editor-gutter-top) h-6 w-4.5"
               open={actionsOpen}
               rtl={menu.rtl}
               triggerRef={handleRef}
               onOpenChange={setActionsOpen}
             >
-              {menuExtension}
+              {menuExtension?.start}
+              <HandleActionItems
+                actions={[
+                  {
+                    disabled: !menu.canDuplicate,
+                    icon: <CopyIcon />,
+                    label: 'Duplicate',
+                    run: () => {
+                      const at = blockSelection();
+
+                      if (at) {
+                        editor.update((tx) => {
+                          tx.blocks.duplicate({ at });
+                        });
+                      }
+                    },
+                  },
+                  {
+                    disabled: !menu.canRemove,
+                    icon: <Trash2Icon />,
+                    label: 'Delete',
+                    run: () => {
+                      const at = blockSelection();
+
+                      if (at) editor.update.nodes.remove({ at });
+                    },
+                    shortcut: 'Del',
+                  },
+                ]}
+              />
+              {menuExtension?.actions}
+              <BlockMenuSeparator />
+              <HandleActionItems
+                actions={[
+                  {
+                    disabled: !menu.canMoveUp,
+                    icon: <ArrowUpIcon />,
+                    label: 'Move up',
+                    run: () => move('previous', 'Moved up'),
+                  },
+                  {
+                    disabled: !menu.canMoveDown,
+                    icon: <ArrowDownIcon />,
+                    label: 'Move down',
+                    run: () => move('next', 'Moved down'),
+                  },
+                  ...menu.beside,
+                ]}
+              />
+              {menuExtension?.end}
+              <HandleActionItems
+                actions={[
+                  {
+                    disabled: !menu.canRemove,
+                    icon: <ScissorsIcon />,
+                    label: 'Cut',
+                    run: () => {
+                      void editor.api.dom.clipboard.cut({ at: nodes() });
+                    },
+                  },
+                  ...lockAction,
+                ]}
+              />
             </HandleActionsMenu>
           )}
         </Gutter>

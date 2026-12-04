@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   AudioLinesIcon,
   CalendarIcon,
@@ -70,6 +71,7 @@ import { BaseTablePlugin } from 'platejs/table';
 import { BaseTocPlugin } from 'platejs/toc';
 import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   applyLeafFormat,
@@ -856,6 +858,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         trigger="/"
       >
         <SlashComboboxContent onOpenParameterized={openParameterized} />
+        <SlashQueryHint editableRef={editableRef} />
       </InlineCombobox>
 
       {pending?.item.arguments ? (
@@ -895,6 +898,78 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         />
       ) : null}
     </>
+  );
+}
+
+function SlashQueryHint({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+  const match = useInlineComboboxMatch();
+  const query = useInlineComboboxQuery();
+  const range = query === '' ? match?.range : undefined;
+  const [hint, setHint] = React.useState<{
+    body: HTMLElement;
+    style: React.CSSProperties;
+  } | null>(null);
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+    const view = editable?.ownerDocument.defaultView;
+
+    if (!range || !editable || !view) {
+      setHint(null);
+
+      return undefined;
+    }
+
+    const measure = () => {
+      const rect = editor.api.dom.resolveRangeRect(range);
+
+      if (!rect) {
+        setHint(null);
+
+        return;
+      }
+
+      const { direction, fontFamily, fontSize } =
+        view.getComputedStyle(editable);
+
+      setHint({
+        body: editable.ownerDocument.body,
+        style: {
+          fontFamily,
+          fontSize,
+          height: rect.height,
+          lineHeight: `${rect.height}px`,
+          top: rect.top,
+          ...(direction === 'rtl'
+            ? { right: view.innerWidth - rect.left + 2 }
+            : { left: rect.right + 2 }),
+        },
+      });
+    };
+
+    measure();
+    view.addEventListener('scroll', measure, true);
+    view.addEventListener('resize', measure);
+
+    return () => {
+      view.removeEventListener('scroll', measure, true);
+      view.removeEventListener('resize', measure);
+    };
+  }, [editableRef, editor, range]);
+
+  if (!hint) return null;
+
+  return createPortal(
+    <span
+      aria-hidden="true"
+      className="pointer-events-none fixed z-40 whitespace-nowrap text-muted-foreground/60 select-none print:hidden"
+      data-slot="slash-query-hint"
+      style={hint.style}
+    >
+      Type to search
+    </span>,
+    hint.body
   );
 }
 
@@ -992,7 +1067,7 @@ function SlashComboboxContentView({
     : availableGroups;
 
   return (
-    <InlineComboboxContent>
+    <InlineComboboxContent className="w-[324px] rounded-xl border border-border/80 pb-0 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]">
       <InlineComboboxEmpty>No results</InlineComboboxEmpty>
 
       {sections.map(({ group, items }) => (
@@ -1021,11 +1096,10 @@ function SlashComboboxContentView({
             return (
               <InlineComboboxItem
                 key={label}
-                className={
-                  description
-                    ? 'group/slash-item h-auto py-1.5'
-                    : 'group/slash-item'
-                }
+                className={cn(
+                  'group/slash-item rounded-md [&_svg]:size-4 [&_svg]:stroke-[1.75]',
+                  description ? 'h-auto py-1.5' : 'h-[30px] min-h-0 py-0'
+                )}
                 complete={!hasArgs}
                 focusEditor={hasArgs ? false : focusEditor}
                 onClick={() => {
@@ -1041,7 +1115,7 @@ function SlashComboboxContentView({
                 }}
                 onSelect={hasArgs ? undefined : (tx) => onSelect?.(editor, tx)}
               >
-                <div className="me-2 shrink-0 text-muted-foreground">
+                <div className="me-2 flex size-5 shrink-0 items-center justify-center text-muted-foreground">
                   {icon}
                 </div>
                 {description ? (
@@ -1107,6 +1181,22 @@ function SlashComboboxContentView({
           })}
         </InlineComboboxGroup>
       ))}
+
+      <div
+        className="sticky bottom-0 mt-1 flex h-8 items-center justify-between border-t bg-popover px-3 text-xs text-muted-foreground"
+        data-slot="slash-footer"
+        role="presentation"
+      >
+        <button
+          className="-ms-1 rounded-sm px-1 py-0.5 hover:bg-accent hover:text-accent-foreground"
+          tabIndex={-1}
+          type="button"
+          onClick={() => dismiss()}
+        >
+          Close menu
+        </button>
+        <kbd className="font-sans text-muted-foreground/80">esc</kbd>
+      </div>
     </InlineComboboxContent>
   );
 }

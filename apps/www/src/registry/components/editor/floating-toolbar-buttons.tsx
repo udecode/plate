@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  BaselineIcon,
   BoldIcon,
   Code2Icon,
   ItalicIcon,
@@ -27,8 +28,10 @@ import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 
 import { AIToolbarButton } from './ai-toolbar-button';
 import { CommentToolbarButton } from './comment-toolbar-button';
+import { useEditorActionGuard } from './editor';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
 import { FloatingToolbar } from './floating-toolbar';
+import { TextColorToolbarButton } from './font-color-toolbar-button';
 import { LinkToolbarButton } from './link-toolbar-button';
 import { MarkToolbarButton } from './mark-toolbar-button';
 import { MoreToolbarButton } from './more-toolbar-button';
@@ -42,8 +45,8 @@ export function FloatingToolbarButtons() {
     <>
       {!readOnly && (
         <ToolbarGroup>
-          <AIToolbarButton tooltip="AI commands">
-            <WandSparklesIcon />
+          <AIToolbarButton className="gap-1.5 px-2" tooltip="AI commands">
+            <WandSparklesIcon className="text-editor-primary" />
             Ask AI
           </AIToolbarButton>
         </ToolbarGroup>
@@ -53,6 +56,9 @@ export function FloatingToolbarButtons() {
         <ToolbarGroup>
           <TurnIntoToolbarButton />
           <StyleButtons />
+          <TextColorToolbarButton>
+            <BaselineIcon />
+          </TextColorToolbarButton>
           <InlineEquationToolbarButton />
           <LinkToolbarButton />
         </ToolbarGroup>
@@ -98,6 +104,7 @@ function FloatingToolbarSlot() {
   const editor = useEditor();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const guard = useEditorActionGuard();
   const commentsInstalled = useEditorSelector(
     (current) => current.plugin(CommentsPlugin).installed,
     { dependsOn: 'configuration' }
@@ -107,7 +114,9 @@ function FloatingToolbarSlot() {
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
 
   return (
-    <FloatingToolbar showInReadOnly={commentsInstalled && !syncReadOnly}>
+    <FloatingToolbar
+      showInReadOnly={commentsInstalled && (!syncReadOnly || guard !== null)}
+    >
       <FloatingToolbarButtons />
     </FloatingToolbar>
   );

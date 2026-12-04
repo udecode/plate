@@ -43,6 +43,7 @@ import {
   useCommentThread,
   usePendingComment,
 } from '@/registry/components/editor/comment';
+import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
@@ -122,6 +123,7 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
 export function CommentToolbarButton() {
   const editor = useEditor();
   const comments = editor.plugin(CommentsPlugin);
+  const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const hasSelection = useEditorSelector(
@@ -143,8 +145,9 @@ export function CommentToolbarButton() {
     <ToolbarButton
       tooltip="Comment"
       {...shortcutProps}
-      disabled={!hasSelection || syncReadOnly}
+      disabled={!hasSelection || (syncReadOnly && !guard)}
       onClick={() => {
+        if (guard && !guard('comment')) return;
         if (!syncReadOnly) comments.api.begin();
       }}
       data-editor-prevent-overlay

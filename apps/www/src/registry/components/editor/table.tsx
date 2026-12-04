@@ -696,8 +696,8 @@ function TableControls({
             className={cn(
               // The before: bridge fills the 4px gap above the bar, so the
               // pointer never leaves the wrapper on its way to the button.
-              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
-              'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
+              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
+              'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
               'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
               controls.extendPreview?.axis === 'row' &&
                 'border-ring bg-accent opacity-100'
@@ -722,8 +722,8 @@ function TableControls({
             {...extendColProps}
             aria-label="Add column"
             className={cn(
-              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
-              'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
+              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
+              'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
               'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
               controls.extendPreview?.axis === 'column' &&
                 'border-ring bg-accent opacity-100'

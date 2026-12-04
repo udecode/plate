@@ -13,6 +13,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileText,
   Link,
   Pencil,
   Text,
@@ -95,8 +96,41 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
 }
 
 const popoverVariants = cva(
-  'cn-popover-content z-50 w-auto p-1 outline-hidden transition-none print:hidden'
+  'cn-popover-content z-50 w-auto rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] outline-hidden transition-none dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden'
 );
+
+export type LinkSuggestion = {
+  id: string;
+  title: string;
+  url: string;
+  icon?: string;
+};
+
+const LinkSuggestionsContext = React.createContext<
+  ((query: string) => readonly LinkSuggestion[]) | null
+>(null);
+
+/**
+ * Offers pages under the link input. `search('')` returns recent pages; any
+ * other query returns matches.
+ */
+export function LinkSuggestionsProvider({
+  children,
+  search,
+}: {
+  children: React.ReactNode;
+  search: (query: string) => readonly LinkSuggestion[];
+}) {
+  return (
+    <LinkSuggestionsContext.Provider value={search}>
+      {children}
+    </LinkSuggestionsContext.Provider>
+  );
+}
+
+export function useLinkSuggestions() {
+  return React.useContext(LinkSuggestionsContext);
+}
 
 type FloatingLinkState =
   | { kind: 'closed' }
@@ -567,7 +601,7 @@ function FloatingLinkInput({
 
   return (
     <Input
-      className="h-7 border-none bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-transparent aria-invalid:ring-0"
+      className="h-8 border-none bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-transparent aria-invalid:ring-0"
       data-editor-keep-selection-visible
       onChange={(event) => {
         const ui = store.get('ui');
@@ -761,7 +795,10 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   }, [copied]);
 
   return (
-    <div className="box-content flex max-w-[calc(100vw-16px)] items-center gap-0.5">
+    <div
+      className="box-content flex max-w-[calc(100vw-16px)] items-center gap-0.5"
+      data-editor-keep-selection-visible=""
+    >
       {href === undefined ? (
         <span
           className="max-w-[240px] truncate px-2 text-sm text-muted-foreground"
@@ -773,7 +810,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
         <a
           className={cn(
             buttonVariants({ size: 'sm', variant: 'ghost' }),
-            'min-w-0 max-w-[240px] justify-start font-normal'
+            'min-w-0 max-w-[240px] justify-start rounded-md font-normal text-muted-foreground hover:text-foreground'
           )}
           href={href}
           rel="noopener noreferrer"
@@ -792,10 +829,11 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
         </a>
       )}
 
-      <Separator className="mx-0.5 h-5" orientation="vertical" />
+      <Separator className="mx-0.5 h-4" orientation="vertical" />
 
       <Button
         aria-label="Copy link"
+        className="rounded-md text-muted-foreground hover:text-foreground"
         size="icon-sm"
         type="button"
         variant="ghost"
@@ -821,6 +859,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
         <>
           <Button
             aria-label="Edit link"
+            className="rounded-md text-muted-foreground hover:text-foreground"
             size="sm"
             type="button"
             variant="ghost"
@@ -833,6 +872,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
           </Button>
           <Button
             aria-label="Remove link"
+            className="rounded-md text-muted-foreground hover:text-foreground"
             size="icon-sm"
             type="button"
             variant="ghost"
@@ -853,13 +893,43 @@ function LinkForm({ shown }: { shown: boolean }) {
   const { api, store } = useEditor().plugin(linkPlugin);
   const ui = usePluginStore(linkPlugin, 'ui');
   const errorId = React.useId();
+  const listId = React.useId();
   const urlInputRef = React.useRef<HTMLInputElement>(null);
+  const search = useLinkSuggestions();
+  const query = ui.kind === 'form' && ui.urlDirty ? ui.url.trim() : '';
+  const suggestions = React.useMemo(
+    () => search?.(query).slice(0, 8) ?? [],
+    [query, search]
+  );
+  const [activeOption, setActiveOption] = React.useState({
+    index: -1,
+    query,
+  });
+  const activeIndex = activeOption.query === query ? activeOption.index : -1;
+  const active = activeIndex >= 0 ? suggestions[activeIndex] : undefined;
 
   React.useEffect(() => {
     if (shown) urlInputRef.current?.focus({ preventScroll: true });
   }, [shown]);
 
   if (ui.kind !== 'form') return null;
+
+  const selectSuggestion = (suggestion: LinkSuggestion) => {
+    const current = store.get('ui');
+
+    if (current.kind !== 'form') return;
+
+    store.set({
+      ui: {
+        ...current,
+        error: null,
+        text: current.text || suggestion.title,
+        url: suggestion.url,
+        urlDirty: true,
+      },
+    });
+    api.submit();
+  };
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (
@@ -876,6 +946,35 @@ function LinkForm({ shown }: { shown: boolean }) {
     api.submit();
   };
 
+  const onUrlKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (suggestions.length > 0 && !event.nativeEvent.isComposing) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const count = suggestions.length;
+        const down = event.key === 'ArrowDown';
+        const index =
+          activeIndex === -1
+            ? down
+              ? 0
+              : count - 1
+            : (activeIndex + (down ? 1 : -1) + count) % count;
+
+        setActiveOption({ index, query });
+
+        return;
+      }
+      if (event.key === 'Enter' && active) {
+        event.preventDefault();
+        event.stopPropagation();
+        selectSuggestion(active);
+
+        return;
+      }
+    }
+
+    onInputKeyDown(event);
+  };
+
   return (
     <div className="flex w-[330px] max-w-[calc(100vw-16px)] flex-col">
       <div className="flex items-center">
@@ -890,6 +989,9 @@ function LinkForm({ shown }: { shown: boolean }) {
 
         <FloatingLinkInput
           ref={urlInputRef}
+          aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
+          aria-autocomplete={search ? 'list' : undefined}
+          aria-controls={suggestions.length > 0 ? listId : undefined}
           aria-describedby={ui.error ? errorId : undefined}
           aria-invalid={Boolean(ui.error)}
           aria-label="Link"
@@ -899,9 +1001,10 @@ function LinkForm({ shown }: { shown: boolean }) {
           enterKeyHint="go"
           field="url"
           inputMode="url"
-          placeholder="Paste link"
+          placeholder={search ? 'Paste link or search pages' : 'Paste link'}
+          role={search ? 'combobox' : undefined}
           spellCheck={false}
-          onKeyDown={onInputKeyDown}
+          onKeyDown={onUrlKeyDown}
         />
       </div>
       {ui.error && (
@@ -912,6 +1015,43 @@ function LinkForm({ shown }: { shown: boolean }) {
         >
           {ui.error}
         </p>
+      )}
+      {suggestions.length > 0 && (
+        <div className="border-t px-1 py-1" data-slot="link-suggestions">
+          <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
+            {query ? 'Pages' : 'Recents'}
+          </div>
+          <div
+            aria-label={query ? 'Pages' : 'Recent pages'}
+            className="flex max-h-[220px] flex-col overflow-y-auto"
+            id={listId}
+            role="listbox"
+          >
+            {suggestions.map((suggestion, index) => (
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
+              <div
+                key={suggestion.id}
+                aria-selected={index === activeIndex}
+                className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
+                data-editor-keep-selection-visible=""
+                id={`${listId}-${suggestion.id}`}
+                role="option"
+                tabIndex={-1}
+                onClick={() => selectSuggestion(suggestion)}
+                onMouseDown={preventFocusLoss}
+                onMouseMove={() => setActiveOption({ index, query })}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+                >
+                  {suggestion.icon ?? <FileText className="size-4" />}
+                </span>
+                <span className="truncate">{suggestion.title}</span>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
       <Separator className="my-1" />
       <div className="flex items-center">
@@ -928,7 +1068,10 @@ function LinkForm({ shown }: { shown: boolean }) {
         />
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-2 py-1">
-        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+        <label
+          className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+          data-editor-keep-selection-visible=""
+        >
           <input
             checked={ui.newTab}
             className="size-3.5 accent-primary"
@@ -950,6 +1093,8 @@ function LinkForm({ shown }: { shown: boolean }) {
           Open in new tab
         </label>
         <Button
+          className="rounded-md"
+          data-editor-keep-selection-visible=""
           size="xs"
           type="button"
           onClick={() => {

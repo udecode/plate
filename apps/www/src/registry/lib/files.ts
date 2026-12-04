@@ -1,5 +1,5 @@
 import { createFiles, FilesError, type Adapter } from 'files-sdk';
-import { createFilesRouter } from 'files-sdk/api';
+import { createFilesRouter, UploadRejectedError } from 'files-sdk/api';
 import { createRouteHandler } from 'files-sdk/next';
 
 export const requireFilesEnv = (name: string): string => {
@@ -62,6 +62,19 @@ export interface FilesGatewayOptions {
   ) => Promise<string | undefined>;
   secret: string;
   maxUploadSize: number;
+  /** Origins allowed to upload, besides this one. Defaults to same-origin. */
+  allowedOrigins?: readonly string[];
+  /**
+   * Runs once per verified upload, such as to record quota. Return a
+   * `Response` (a 413 or 429) to reject it; the stored object is deleted.
+   */
+  onUploadComplete?: (info: {
+    contentType?: string;
+    documentId: string;
+    key: string;
+    req: Request;
+    size?: number;
+  }) => Promise<Response | void> | Response | void;
 }
 
 const inlineTypes = new Set([
@@ -170,9 +183,30 @@ export const createFilesGateway = (options: FilesGatewayOptions) => {
         adapter: options.adapter,
         signal: req.signal,
       });
+      let rejection: Response | undefined;
+      const { onUploadComplete } = options;
       const router = createFilesRouter({
         files,
         secret: options.secret,
+        allowedOrigins: options.allowedOrigins && [...options.allowedOrigins],
+        onUploadComplete: onUploadComplete
+          ? async ({ file, req: completeReq }) => {
+              const result = await onUploadComplete({
+                contentType: file.contentType,
+                documentId,
+                key: file.key,
+                req: completeReq,
+                size: file.size,
+              });
+
+              if (result instanceof Response) {
+                rejection = result;
+                throw new UploadRejectedError('Upload rejected');
+              }
+
+              return undefined;
+            }
+          : undefined,
         maxUploadSize: options.maxUploadSize,
         operations: ['upload', 'download'],
         downloadMode: inlineType ? 'proxy' : 'auto',
@@ -206,6 +240,11 @@ export const createFilesGateway = (options: FilesGatewayOptions) => {
       });
       const route = createRouteHandler(router);
       const response = await route[req.method](req);
+      if (rejection) {
+        const rejected = new Response(rejection.body, rejection);
+        rejected.headers.set('cache-control', 'private, no-store');
+        return rejected;
+      }
       if (inlineType && response.ok) {
         response.headers.set('content-type', inlineType);
         response.headers.set('x-content-type-options', 'nosniff');

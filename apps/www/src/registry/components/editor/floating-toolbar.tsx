@@ -685,7 +685,7 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
+      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-[10px] border border-border/80 bg-popover p-1 whitespace-nowrap opacity-100 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] [scrollbar-width:none] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}
     </Toolbar>

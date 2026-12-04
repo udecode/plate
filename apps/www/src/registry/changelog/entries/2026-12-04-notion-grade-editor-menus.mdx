@@ -1,0 +1,38 @@
+---
+id: 2026-12-04-notion-grade-editor-menus
+date: 2026-12-04
+status: draft
+kind: behavior
+summary: 'Add text and background colors, page link suggestions, an action guard and searchable block menus'
+change: { 'type': 'source', 'date': '2026-12-04', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-04-editor-action-guard","kind":"new","migrationNotes":[]} -->
+
+- **`editor`**, **`comment-toolbar-button`**, **`suggestion-toolbar-button`**, **`ai-toolbar-button`**, **`floating-toolbar-buttons`**: Add an optional `EditorActionGuardProvider` whose `guard(action)` can block Comment, Suggestion and Ask AI, for example to open a sign-in dialog. With a guard, a signed-out viewer still sees the Comment button.
+
+<!-- entry: {"id":"2026-12-04-text-color-toolbar-button","kind":"new","migrationNotes":[]} -->
+
+- **`font-color-toolbar-button`**, **`floating-toolbar-buttons`**: Add `TextColorToolbarButton`, one menu of named text and background colors, to the floating toolbar. `FontColorToolbarButton` is unchanged.
+
+<!-- entry: {"id":"2026-12-04-link-suggestions","kind":"new","migrationNotes":[]} -->
+
+- **`link`**: Add an optional `LinkSuggestionsProvider`. When provided, the link input searches pages and lists recent ones; choosing one applies its URL and title.
+
+<!-- entry: {"id":"2026-12-04-block-menu-order-search","kind":"behavior","migrationNotes":[]} -->
+
+- **`block-menu`**, **`dnd`**: Add a search field and a Color submenu to the block handle and context menus, add Comment, and order actions as Turn into, Color, Duplicate, Delete, Comment, Ask AI, moves, Align, Indent, Outdent, Cut. `BlockHandleMenuContext` now takes `{ start, actions, end }` slots instead of one node.
+
+<!-- entry: {"id":"2026-12-04-slash-menu-hint-footer","kind":"behavior","migrationNotes":[]} -->
+
+- **`slash`**: Show a "Type to search" hint after `/` and a Close menu footer, with compact rows.
+
+<!-- entry: {"id":"2026-12-04-editor-surfaces-polish","kind":"behavior","migrationNotes":[]} -->
+
+- **`floating-toolbar`**, **`turn-into-toolbar-button`**, **`link`**, **`comment`**, **`table`**, **`editor`**: Refine menu and popover surfaces, size the Turn into button to its label, highlight commented text in amber, and show inactive and block selection in a clearer blue.
+
+<!-- entry: {"id":"2026-12-04-files-upload-hook","kind":"new","migrationNotes":[]} -->
+
+- **`files-api`**: Add optional `onUploadComplete` (return a `Response` to reject an upload) and `allowedOrigins` to `createFilesGateway`.

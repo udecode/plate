@@ -9,9 +9,12 @@ import {
   ElementApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
+import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   definePlugin,
+  FontBackgroundColorPlugin,
+  FontColorPlugin,
   type WrapContentProps,
   useEditor,
   useEditorReadOnly,
@@ -34,19 +37,29 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/registry/components/editor/context-menu';
-import { BlockHandleMenuContext } from '@/registry/components/editor/dnd';
+import {
+  type BlockHandleMenuExtension,
+  BlockHandleMenuContext,
+  BlockMenuSearch,
+  BlockMenuSeparator,
+  useBlockMenuMatch,
+} from '@/registry/components/editor/dnd';
 import {
   DropdownMenuCheckboxItem,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import {
+  BACKGROUND_COLORS,
+  TEXT_COLORS,
+} from '@/registry/components/editor/font-color-toolbar-button';
 import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import {
@@ -215,9 +228,11 @@ type MenuParts = {
   }>;
   Group: React.ComponentType<{ children: React.ReactNode }>;
   Item: React.ComponentType<{
+    'aria-keyshortcuts'?: string;
     children: React.ReactNode;
     disabled?: boolean;
-    onSelect: () => void;
+    finalFocus?: () => void;
+    onSelect?: () => void;
   }>;
   RadioGroup: React.ComponentType<{
     children: React.ReactNode;
@@ -359,6 +374,13 @@ function TurnIntoItems({
   state: BlockMenuState;
 }) {
   const { Sub, SubContent, SubTrigger } = parts;
+  const visible = useBlockMenuMatch(
+    'Turn into',
+    'Blockquote',
+    ...state.leafItems.map((item) => item.label)
+  );
+
+  if (!visible) return null;
 
   return (
     <Sub>
@@ -367,6 +389,189 @@ function TurnIntoItems({
         <TurnIntoSubContent parts={parts} state={state} />
       </SubContent>
     </Sub>
+  );
+}
+
+function MenuMatch({
+  children,
+  terms,
+}: {
+  children: React.ReactNode;
+  terms: readonly string[];
+}) {
+  return useBlockMenuMatch(...terms) ? children : null;
+}
+
+function ColorSwatch({
+  background,
+  color,
+}: {
+  background?: string;
+  color?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className="me-0.5 flex size-[22px] shrink-0 items-center justify-center rounded-md border border-border/80 text-[13px] leading-none font-medium"
+      style={{ backgroundColor: background, color }}
+    >
+      A
+    </span>
+  );
+}
+
+// Rendered only while its menu is open. Colors apply as marks across every
+// selected block.
+function ColorItems({
+  parts: { Item, Sub, SubContent, SubTrigger },
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const editor = useEditor();
+  const textInstalled = editor.plugin(FontColorPlugin).installed;
+  const backgroundInstalled = editor.plugin(
+    FontBackgroundColorPlugin
+  ).installed;
+  const visible = useBlockMenuMatch(
+    'Color',
+    'Background',
+    ...TEXT_COLORS.map((color) => color.name)
+  );
+
+  if ((!textInstalled && !backgroundInstalled) || !visible) return null;
+
+  const writable = () =>
+    readBlocks(editor).length > 0 && !editor.read.view.isReadOnly();
+  const setText = (value?: string) => {
+    const font = editor.plugin(FontColorPlugin);
+
+    if (!font.installed || !writable()) return;
+    if (value) font.update.set(value);
+    else font.update.clear();
+  };
+  const setBackground = (value?: string) => {
+    const background = editor.plugin(FontBackgroundColorPlugin);
+
+    if (!background.installed || !writable()) return;
+    if (value) background.update.set(value);
+    else background.update.clear();
+  };
+
+  return (
+    <Sub>
+      <SubTrigger disabled={!state.editable}>Color</SubTrigger>
+      <SubContent className="max-h-[340px] w-[228px] overflow-y-auto">
+        {textInstalled && (
+          <>
+            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
+              Text color
+            </div>
+            <Item onSelect={() => setText()}>
+              <ColorSwatch />
+              Default
+            </Item>
+            {TEXT_COLORS.map(({ name, value }) => (
+              <Item key={name} onSelect={() => setText(value)}>
+                <ColorSwatch color={value} />
+                {name}
+              </Item>
+            ))}
+          </>
+        )}
+        {backgroundInstalled && (
+          <>
+            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
+              Background color
+            </div>
+            <Item onSelect={() => setBackground()}>
+              <ColorSwatch />
+              Default background
+            </Item>
+            {BACKGROUND_COLORS.map(({ name, value }) => (
+              <Item key={name} onSelect={() => setBackground(value)}>
+                <ColorSwatch background={value} />
+                {name}
+              </Item>
+            ))}
+          </>
+        )}
+      </SubContent>
+    </Sub>
+  );
+}
+
+function ActionItems({
+  parts: { Item, Shortcut },
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const editor = useEditor();
+  const guard = useEditorActionGuard();
+  const formatShortcut = useFormatShortcut();
+  const comments = editor.plugin(CommentsPlugin);
+  const ai = editor.plugin(AIPlugin);
+  const commentShortcut = formatShortcut(
+    comments.installed ? comments.shortcuts.comment?.keys : undefined
+  );
+  const aiShortcut = formatShortcut(
+    ai.installed ? ai.shortcuts.show?.keys : undefined
+  );
+
+  return (
+    <>
+      {comments.installed && (
+        <MenuMatch terms={['Comment']}>
+          <Item
+            aria-keyshortcuts={commentShortcut?.ariaKeyShortcuts}
+            disabled={!state.hasSelection}
+            finalFocus={() => {
+              editor.api.dom.focus();
+
+              if (guard && !guard('comment')) return;
+
+              editor.plugin(CommentsPlugin).api.begin();
+            }}
+          >
+            Comment
+            {commentShortcut && (
+              <Shortcut aria-hidden="true">{commentShortcut.label}</Shortcut>
+            )}
+          </Item>
+        </MenuMatch>
+      )}
+      {ai.installed && (
+        <MenuMatch terms={['Ask AI']}>
+          <Item
+            aria-keyshortcuts={aiShortcut?.ariaKeyShortcuts}
+            disabled={!state.hasSelection || !state.editable}
+            finalFocus={() => {
+              editor.api.dom.focus();
+
+              const current = editor.plugin(AIPlugin);
+
+              if (
+                !current.installed ||
+                editor.read.view.isReadOnly() ||
+                (guard && !guard('ai'))
+              ) {
+                return;
+              }
+
+              current.api.show();
+            }}
+          >
+            Ask AI
+            {aiShortcut && (
+              <Shortcut aria-hidden="true">{aiShortcut.label}</Shortcut>
+            )}
+          </Item>
+        </MenuMatch>
+      )}
+    </>
   );
 }
 
@@ -389,112 +594,122 @@ function FormatItems({
 
   return (
     <Group>
+      {state.alignInstalled && (
+        <MenuMatch terms={['Align', ...alignItems.map((item) => item.label)]}>
+          <Sub>
+            <SubTrigger disabled={!state.editable}>Align</SubTrigger>
+            <SubContent className="w-48">
+              <RadioGroup
+                value={
+                  alignItems.find((item) => item.value === state.alignValue)
+                    ?.value ?? ''
+                }
+                onValueChange={(value) => {
+                  const textAlign = editor.plugin(BaseTextAlignPlugin);
+                  const item = alignItems.find(
+                    (candidate) => candidate.value === value
+                  );
+
+                  if (
+                    !item ||
+                    !textAlign.installed ||
+                    !readBlocks(editor).length ||
+                    editor.read.view.isReadOnly()
+                  ) {
+                    return;
+                  }
+
+                  if (item.value === 'default') textAlign.update.clear();
+                  else textAlign.update.set(item.value);
+                }}
+              >
+                {alignItems.map((item) => (
+                  <RadioItem key={item.value} value={item.value}>
+                    {item.label}
+                  </RadioItem>
+                ))}
+              </RadioGroup>
+            </SubContent>
+          </Sub>
+        </MenuMatch>
+      )}
+
       {state.indentInstalled && (
         <>
-          <Item
-            disabled={!state.can.indent}
-            onSelect={() => {
-              const indent = editor.plugin(BaseIndentPlugin);
-
-              if (
-                !indent.installed ||
-                !readBlocks(editor).length ||
-                editor.read.view.isReadOnly()
-              ) {
-                return;
-              }
-
-              indent.update.increase();
-            }}
-          >
-            Indent
-          </Item>
-          <Item
-            disabled={!state.can.outdent}
-            onSelect={() => {
-              const indent = editor.plugin(BaseIndentPlugin);
-
-              if (
-                !indent.installed ||
-                !readBlocks(editor).length ||
-                editor.read.view.isReadOnly()
-              ) {
-                return;
-              }
-
-              indent.update.decrease();
-            }}
-          >
-            Outdent
-          </Item>
-        </>
-      )}
-
-      {state.numberedActive && (
-        <>
-          <Item
-            disabled={!state.can.restartNumbering}
-            onSelect={() => {
-              const list = editor.plugin(BaseListPlugin);
-
-              if (!list.installed || editor.read.view.isReadOnly()) return;
-
-              list.update.restart();
-            }}
-          >
-            Restart numbering
-          </Item>
-          <Item
-            disabled={!state.can.continueNumbering}
-            onSelect={() => {
-              const list = editor.plugin(BaseListPlugin);
-
-              if (!list.installed || editor.read.view.isReadOnly()) return;
-
-              list.update.continue();
-            }}
-          >
-            Continue numbering
-          </Item>
-        </>
-      )}
-
-      {state.alignInstalled && (
-        <Sub>
-          <SubTrigger disabled={!state.editable}>Align</SubTrigger>
-          <SubContent className="w-48">
-            <RadioGroup
-              value={
-                alignItems.find((item) => item.value === state.alignValue)
-                  ?.value ?? ''
-              }
-              onValueChange={(value) => {
-                const textAlign = editor.plugin(BaseTextAlignPlugin);
-                const item = alignItems.find(
-                  (candidate) => candidate.value === value
-                );
+          <MenuMatch terms={['Indent']}>
+            <Item
+              disabled={!state.can.indent}
+              onSelect={() => {
+                const indent = editor.plugin(BaseIndentPlugin);
 
                 if (
-                  !item ||
-                  !textAlign.installed ||
+                  !indent.installed ||
                   !readBlocks(editor).length ||
                   editor.read.view.isReadOnly()
                 ) {
                   return;
                 }
 
-                if (item.value === 'default') textAlign.update.clear();
-                else textAlign.update.set(item.value);
+                indent.update.increase();
               }}
             >
-              {alignItems.map((item) => (
-                <RadioItem key={item.value} value={item.value}>
-                  {item.label}
-                </RadioItem>
-              ))}
-            </RadioGroup>
-          </SubContent>
-        </Sub>
+              Indent
+            </Item>
+          </MenuMatch>
+          <MenuMatch terms={['Outdent']}>
+            <Item
+              disabled={!state.can.outdent}
+              onSelect={() => {
+                const indent = editor.plugin(BaseIndentPlugin);
+
+                if (
+                  !indent.installed ||
+                  !readBlocks(editor).length ||
+                  editor.read.view.isReadOnly()
+                ) {
+                  return;
+                }
+
+                indent.update.decrease();
+              }}
+            >
+              Outdent
+            </Item>
+          </MenuMatch>
+        </>
+      )}
+
+      {state.numberedActive && (
+        <>
+          <MenuMatch terms={['Restart numbering']}>
+            <Item
+              disabled={!state.can.restartNumbering}
+              onSelect={() => {
+                const list = editor.plugin(BaseListPlugin);
+
+                if (!list.installed || editor.read.view.isReadOnly()) return;
+
+                list.update.restart();
+              }}
+            >
+              Restart numbering
+            </Item>
+          </MenuMatch>
+          <MenuMatch terms={['Continue numbering']}>
+            <Item
+              disabled={!state.can.continueNumbering}
+              onSelect={() => {
+                const list = editor.plugin(BaseListPlugin);
+
+                if (!list.installed || editor.read.view.isReadOnly()) return;
+
+                list.update.continue();
+              }}
+            >
+              Continue numbering
+            </Item>
+          </MenuMatch>
+        </>
       )}
     </Group>
   );
@@ -509,63 +724,69 @@ function MoveItems({ editable }: { editable: boolean }) {
 
   return (
     <>
-      <ContextMenuItem
-        disabled={!admits('previous')}
-        onSelect={() => {
-          editor.api.transfer.move({ announce: 'Moved up', to: 'previous' });
-        }}
-      >
-        Move up
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={!admits('next')}
-        onSelect={() => {
-          editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
-        }}
-      >
-        Move down
-      </ContextMenuItem>
+      <MenuMatch terms={['Move up']}>
+        <ContextMenuItem
+          disabled={!admits('previous')}
+          onSelect={() => {
+            editor.api.transfer.move({ announce: 'Moved up', to: 'previous' });
+          }}
+        >
+          Move up
+        </ContextMenuItem>
+      </MenuMatch>
+      <MenuMatch terms={['Move down']}>
+        <ContextMenuItem
+          disabled={!admits('next')}
+          onSelect={() => {
+            editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
+          }}
+        >
+          Move down
+        </ContextMenuItem>
+      </MenuMatch>
     </>
   );
 }
 
-/**
- * The block handle menu's extra items. The handle has already selected its
- * blocks, so they act on the selection like the context menu.
- */
-function BlockHandleMenuItems() {
-  const editor = useEditor();
+// The block handle menu's extra items. The handle has already selected its
+// blocks, so they act on the selection like the context menu. Each slot is
+// rendered only while the menu is open.
+function BlockHandleMenuStart() {
   const state = useBlockMenuState();
-  const ai = editor.plugin(AIPlugin);
+
+  return (
+    <DropdownMenuGroup>
+      <TurnIntoItems parts={dropdownMenuParts} state={state} />
+      <ColorItems parts={dropdownMenuParts} state={state} />
+    </DropdownMenuGroup>
+  );
+}
+
+function BlockHandleMenuActions() {
+  const state = useBlockMenuState();
+
+  return <ActionItems parts={dropdownMenuParts} state={state} />;
+}
+
+function BlockHandleMenuEnd() {
+  const state = useBlockMenuState();
 
   return (
     <>
-      <DropdownMenuSeparator />
-      <DropdownMenuGroup>
-        {ai.installed && (
-          <DropdownMenuItem
-            disabled={!state.hasSelection || !state.editable}
-            finalFocus={() => {
-              editor.api.dom.focus();
-
-              if (!editor.read.view.isReadOnly()) ai.api.show();
-            }}
-          >
-            Ask AI
-          </DropdownMenuItem>
-        )}
-        <TurnIntoItems parts={dropdownMenuParts} state={state} />
-      </DropdownMenuGroup>
       {(state.indentInstalled ||
         state.alignInstalled ||
-        state.numberedActive) && <DropdownMenuSeparator />}
+        state.numberedActive) && <BlockMenuSeparator />}
       <FormatItems parts={dropdownMenuParts} state={state} />
     </>
   );
 }
 
-// One element for every render, so providing it re-renders no block handle.
-const blockHandleMenuItems = <BlockHandleMenuItems />;
+// One value for every render, so providing it re-renders no block handle.
+const blockHandleMenuExtension: BlockHandleMenuExtension = {
+  actions: <BlockHandleMenuActions />,
+  end: <BlockHandleMenuEnd />,
+  start: <BlockHandleMenuStart />,
+};
 
 function resolveEventElement(target: EventTarget | null): Element | null {
   if (!target || typeof target !== 'object' || !('nodeType' in target)) {
@@ -688,14 +909,15 @@ export function BlockContextMenu({ children }: WrapContentProps) {
                 : false;
             }}
           >
-            <BlockHandleMenuContext value={blockHandleMenuItems}>
+            <BlockHandleMenuContext value={blockHandleMenuExtension}>
               {children}
             </BlockHandleMenuContext>
           </div>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
-        className="w-64"
+        className="w-[248px] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -749,91 +971,91 @@ function BlockContextMenuItems() {
   );
   const { canToggle, isSelectionAllLocked, isSelectionOwnLocked } =
     selectionLock;
-  const aiInstalled = editor.plugin(AIPlugin).installed;
-
   return (
-    <>
+    <BlockMenuSearch>
       <ContextMenuGroup>
-        {aiInstalled && (
-          <ContextMenuItem
-            disabled={!hasSelection || !editable}
-            finalFocus={() => {
-              editor.api.dom.focus();
-              const ai = editor.plugin(AIPlugin);
-
-              if (ai.installed && !editor.read.view.isReadOnly()) {
-                ai.api.show();
-              }
-            }}
-          >
-            Ask AI
-          </ContextMenuItem>
-        )}
-        <ContextMenuItem
-          disabled={!can.remove}
-          onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
-
-            editor.update.nodes.remove();
-          }}
-        >
-          Delete
-        </ContextMenuItem>
-        <ContextMenuItem
-          disabled={!can.duplicate}
-          onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
-
-            editor.update((tx) => {
-              tx.blocks.duplicate();
-            });
-          }}
-        >
-          Duplicate
-        </ContextMenuItem>
-        <MoveItems editable={editable} />
-        <ContextMenuItem
-          disabled={!can.remove}
-          onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
-
-            void editor.api.dom.clipboard.cut({
-              at: editor.read.transfer.nodes(),
-            });
-          }}
-        >
-          Cut
-        </ContextMenuItem>
         <TurnIntoItems parts={contextMenuParts} state={state} />
-        {lockInstalled && (
+        <ColorItems parts={contextMenuParts} state={state} />
+      </ContextMenuGroup>
+
+      <ContextMenuGroup>
+        <MenuMatch terms={['Duplicate']}>
           <ContextMenuItem
-            disabled={
-              !hasSelection ||
-              !canToggle ||
-              (isSelectionAllLocked && !isSelectionOwnLocked)
-            }
+            disabled={!can.duplicate}
             onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 
               editor.update((tx) => {
-                const lock = tx.plugin(BaseLockPlugin);
-
-                if (isSelectionOwnLocked) lock.unlock();
-                else lock.lock();
+                tx.blocks.duplicate();
               });
             }}
           >
-            {isSelectionOwnLocked
-              ? 'Unlock block'
-              : isSelectionAllLocked
-                ? 'Locked by parent'
-                : 'Lock block'}
+            Duplicate
           </ContextMenuItem>
-        )}
+        </MenuMatch>
+        <MenuMatch terms={['Delete']}>
+          <ContextMenuItem
+            disabled={!can.remove}
+            onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
+              editor.update.nodes.remove();
+            }}
+          >
+            Delete
+            <ContextMenuShortcut aria-hidden="true">Del</ContextMenuShortcut>
+          </ContextMenuItem>
+        </MenuMatch>
+        <ActionItems parts={contextMenuParts} state={state} />
+        <MoveItems editable={editable} />
       </ContextMenuGroup>
 
       <FormatItems parts={contextMenuParts} state={state} />
-    </>
+
+      <ContextMenuGroup>
+        <MenuMatch terms={['Cut']}>
+          <ContextMenuItem
+            disabled={!can.remove}
+            onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
+              void editor.api.dom.clipboard.cut({
+                at: editor.read.transfer.nodes(),
+              });
+            }}
+          >
+            Cut
+          </ContextMenuItem>
+        </MenuMatch>
+        {lockInstalled && (
+          <MenuMatch terms={['Lock block', 'Unlock block']}>
+            <ContextMenuItem
+              disabled={
+                !hasSelection ||
+                !canToggle ||
+                (isSelectionAllLocked && !isSelectionOwnLocked)
+              }
+              onSelect={() => {
+                if (editor.read.view.isReadOnly()) return;
+
+                editor.update((tx) => {
+                  const lock = tx.plugin(BaseLockPlugin);
+
+                  if (isSelectionOwnLocked) lock.unlock();
+                  else lock.lock();
+                });
+              }}
+            >
+              {isSelectionOwnLocked
+                ? 'Unlock block'
+                : isSelectionAllLocked
+                  ? 'Locked by parent'
+                  : 'Lock block'}
+            </ContextMenuItem>
+          </MenuMatch>
+        )}
+      </ContextMenuGroup>
+    </BlockMenuSearch>
   );
 }
 

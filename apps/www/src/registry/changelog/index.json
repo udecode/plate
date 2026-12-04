@@ -180,6 +180,40 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-notion-grade-editor-menus",
+      "href": "/registry/changelog/2026-12-04-notion-grade-editor-menus.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add text and background colors, page link suggestions, an action guard and searchable block menus",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "editor",
+        "comment-toolbar-button",
+        "suggestion-toolbar-button",
+        "ai-toolbar-button",
+        "floating-toolbar-buttons",
+        "font-color-toolbar-button",
+        "link",
+        "block-menu",
+        "dnd",
+        "slash",
+        "floating-toolbar",
+        "turn-into-toolbar-button",
+        "comment",
+        "table",
+        "files-api"
+      ],
+      "entries": 7,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-prompt-editor-ghost-completion",
       "href": "/registry/changelog/2026-12-04-prompt-editor-ghost-completion.json",
       "status": "draft",

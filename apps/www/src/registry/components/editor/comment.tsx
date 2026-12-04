@@ -57,7 +57,7 @@ import { useUser, useUserDirectory } from './user-directory';
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
-    'border-b-2 border-b-highlight/40 bg-highlight/15 transition-colors hover:border-b-highlight/70 hover:bg-highlight/25 data-comment-active:border-b-highlight! data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-highlight/80 [&_[data-comment-id]]:bg-highlight/25',
+    'border-b-2 border-b-amber-400/80 bg-amber-300/25 transition-colors hover:bg-amber-300/40 data-comment-active:border-b-amber-500! data-comment-active:bg-amber-300/50! dark:border-b-amber-400/70 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:data-comment-active:bg-amber-400/35! [&_[data-comment-id]]:border-b-amber-500/90 [&_[data-comment-id]]:bg-amber-300/40',
 };
 
 export const CommentKit = [
@@ -339,7 +339,7 @@ function CommentInput({
     <form
       ref={formRef}
       aria-busy={saving}
-      className="flex w-full"
+      className="flex w-full items-start gap-1 rounded-xl border border-border/80 bg-popover px-2 py-1.5 transition-colors focus-within:border-foreground/20"
       data-editor-keep-selection-visible
       onSubmit={(event) => {
         event.preventDefault();
@@ -453,20 +453,18 @@ function CommentInput({
                 )}
                 <Button
                   aria-label="Send comment"
-                  className="size-6 shrink-0"
+                  className="size-6 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                   data-ink-passthrough=""
                   disabled={!canSubmit || saving}
                   size="icon"
                   type="submit"
                   variant="ghost"
                 >
-                  <span className="flex size-6 items-center justify-center rounded-full">
-                    {saving ? (
-                      <Loader2Icon className="animate-spin" />
-                    ) : (
-                      <ArrowUpIcon />
-                    )}
-                  </span>
+                  {saving ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
+                  )}
                 </Button>
               </div>
             )}

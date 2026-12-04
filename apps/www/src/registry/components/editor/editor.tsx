@@ -26,8 +26,7 @@ const editorContainerVariants = cva(
       variant: {
         comment: cn(
           'flex flex-wrap justify-between gap-1 px-1 py-0.5 text-base md:text-sm',
-          'rounded-md border-[1.5px] border-transparent bg-transparent',
-          'has-[[data-editor]:focus]:border-editor-primary/50 has-[[data-editor]:focus]:ring-2 has-[[data-editor]:focus]:ring-editor-primary/30',
+          'rounded-md border-0 bg-transparent outline-none',
           'has-aria-disabled:border-input has-aria-disabled:bg-muted'
         ),
         default: 'min-h-0 flex-1',
@@ -79,9 +78,9 @@ const editorVariants = cva(
     'group/editor ignore-click-outside/toolbar',
     'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words',
     'rounded-md ring-offset-background caret-editor-primary selection:bg-editor-primary/25 focus-visible:outline-none',
-    '**:data-editor-placeholder:!top-1/2 **:data-editor-placeholder:-translate-y-1/2 placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary',
+    '**:data-editor-placeholder:!top-1/2 **:data-editor-placeholder:-translate-y-1/2 placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-sky-500/20 dark:**:data-editor-inactive-selection:bg-sky-400/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary',
     '[&_strong]:font-bold [print-color-adjust:exact]',
-    '[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,var(--primary))_13%,transparent)]'
+    '[--node-selection-tint:rgb(14_165_233/0.16)] dark:[--node-selection-tint:rgb(56_189_248/0.22)]'
   ),
   {
     defaultVariants: {
@@ -148,6 +147,35 @@ export function Editor({
       />
     </>
   );
+}
+
+export type EditorAction = 'ai' | 'comment' | 'suggestion';
+
+const EditorActionGuardContext = React.createContext<
+  ((action: EditorAction) => boolean) | null
+>(null);
+
+/**
+ * Lets the host intercept editor actions, such as opening a sign-in dialog
+ * before a signed-out viewer comments. `guard` returns `false` to block.
+ */
+export function EditorActionGuardProvider({
+  children,
+  guard,
+}: {
+  children: React.ReactNode;
+  guard: (action: EditorAction) => boolean;
+}) {
+  return (
+    <EditorActionGuardContext.Provider value={guard}>
+      {children}
+    </EditorActionGuardContext.Provider>
+  );
+}
+
+/** The host's action guard, or `null` when no provider is mounted. */
+export function useEditorActionGuard() {
+  return React.useContext(EditorActionGuardContext);
 }
 
 export function EditorView({

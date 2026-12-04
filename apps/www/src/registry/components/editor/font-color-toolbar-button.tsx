@@ -299,6 +299,177 @@ function MountedFontColorToolbarButton({
   );
 }
 
+/**
+ * One menu for text and background color, with named swatches instead of a
+ * custom picker. Renders nothing when neither color plugin is installed.
+ */
+export function TextColorToolbarButton({
+  children,
+  tooltip = 'Text color',
+}: {
+  children: React.ReactNode;
+  tooltip?: string;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const [open, setOpen] = React.useState(false);
+  const installed = useEditorSelector(
+    (innerEditor) => ({
+      background: innerEditor.plugin(FontBackgroundColorPlugin).installed,
+      text: innerEditor.plugin(FontColorPlugin).installed,
+    }),
+    {
+      dependsOn: 'configuration',
+      equalityFn: (left, right) =>
+        left.background === right.background && left.text === right.text,
+    }
+  );
+  const current = useEditorSelector(
+    (innerEditor) => ({
+      background: innerEditor.plugin(FontBackgroundColorPlugin).installed
+        ? getColor(innerEditor, FontBackgroundColorPlugin)
+        : undefined,
+      text: innerEditor.plugin(FontColorPlugin).installed
+        ? getColor(innerEditor, FontColorPlugin)
+        : undefined,
+    }),
+    {
+      dependsOn: ['document', 'selection', 'marks'],
+      equalityFn: (left, right) =>
+        left.background === right.background && left.text === right.text,
+    }
+  );
+
+  if (!installed.background && !installed.text) return null;
+
+  const apply = (plugin: ColorPlugin, value: string | null) => {
+    if (
+      editor.read.view.isReadOnly() ||
+      !editor.plugin(plugin).installed ||
+      !editor.read.selection()
+    ) {
+      return;
+    }
+
+    if (value === null) clearColor(editor, plugin);
+    else setColor(editor, plugin, value);
+  };
+
+  return (
+    <DropdownMenu modal={false} onOpenChange={setOpen} open={open}>
+      <DropdownMenuTrigger>
+        <ToolbarButton
+          className="gap-0.5 px-1.5"
+          disabled={readOnly}
+          pressed={open}
+          tooltip={tooltip}
+          isDropdown
+        >
+          <span className="relative inline-flex">
+            {children}
+            {(current.text || current.background) && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full"
+                data-slot="color-indicator"
+                style={{
+                  backgroundColor: current.text ?? current.background,
+                }}
+              />
+            )}
+          </span>
+        </ToolbarButton>
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent
+        align="start"
+        className="ignore-click-outside/toolbar max-h-[340px] w-[228px] overflow-y-auto rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+        data-editor-keep-selection-visible=""
+        data-slot="text-color-menu"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
+        {installed.text && (
+          <ToolbarMenuGroup className="my-0.5" label="Text color">
+            <ColorMenuItem
+              label="Default"
+              onSelect={() => apply(FontColorPlugin, null)}
+              selected={!current.text}
+            >
+              <span className="text-foreground">A</span>
+            </ColorMenuItem>
+            {TEXT_COLORS.map(({ name, value }) => (
+              <ColorMenuItem
+                key={name}
+                label={name}
+                onSelect={() => apply(FontColorPlugin, value)}
+                selected={!!current.text && sameColor(current.text, value)}
+              >
+                <span style={{ color: value }}>A</span>
+              </ColorMenuItem>
+            ))}
+          </ToolbarMenuGroup>
+        )}
+
+        {installed.background && (
+          <ToolbarMenuGroup className="my-0.5" label="Background color">
+            <ColorMenuItem
+              label="Default background"
+              onSelect={() => apply(FontBackgroundColorPlugin, null)}
+              selected={!current.background}
+            />
+            {BACKGROUND_COLORS.map(({ name, value }) => (
+              <ColorMenuItem
+                key={name}
+                label={name}
+                onSelect={() => apply(FontBackgroundColorPlugin, value)}
+                selected={
+                  !!current.background && sameColor(current.background, value)
+                }
+                swatch={value}
+              />
+            ))}
+          </ToolbarMenuGroup>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ColorMenuItem({
+  children,
+  label,
+  onSelect,
+  selected,
+  swatch,
+}: {
+  label: string;
+  onSelect: () => void;
+  selected: boolean;
+  children?: React.ReactNode;
+  swatch?: string;
+}) {
+  return (
+    <DropdownMenuItem
+      aria-current={selected ? 'true' : undefined}
+      className="h-[30px] gap-2 rounded-md px-1.5 py-0 text-sm"
+      onSelect={onSelect}
+    >
+      <span
+        aria-hidden="true"
+        className="flex size-[22px] shrink-0 items-center justify-center rounded-md border border-border/80 text-[13px] leading-none font-medium"
+        style={swatch ? { backgroundColor: swatch } : undefined}
+      >
+        {children}
+      </span>
+      <span className="flex-1 truncate">{label}</span>
+      {selected && <CheckIcon className="size-4 text-foreground/80" />}
+    </DropdownMenuItem>
+  );
+}
+
 function ColorPickerContent({
   className,
   clearColor: innerClearColor,
@@ -618,4 +789,30 @@ export const DEFAULT_BACKGROUND_COLORS: readonly ColorOption[] = [
   { isBrightColor: true, name: 'indigo', value: 'rgba(99, 102, 241, 0.3)' },
   { isBrightColor: true, name: 'purple', value: 'rgba(168, 85, 247, 0.3)' },
   { isBrightColor: true, name: 'pink', value: 'rgba(236, 72, 153, 0.3)' },
+];
+
+/** Named text colors for `TextColorToolbarButton`, readable on light and dark pages. */
+export const TEXT_COLORS: readonly ColorOption[] = [
+  { isBrightColor: false, name: 'Gray', value: '#787774' },
+  { isBrightColor: false, name: 'Brown', value: '#9f6b53' },
+  { isBrightColor: false, name: 'Orange', value: '#d9730d' },
+  { isBrightColor: false, name: 'Yellow', value: '#cb912f' },
+  { isBrightColor: false, name: 'Green', value: '#448361' },
+  { isBrightColor: false, name: 'Blue', value: '#337ea9' },
+  { isBrightColor: false, name: 'Purple', value: '#9065b0' },
+  { isBrightColor: false, name: 'Pink', value: '#c14c8a' },
+  { isBrightColor: false, name: 'Red', value: '#d44c47' },
+];
+
+/** Translucent background tints for `TextColorToolbarButton`. */
+export const BACKGROUND_COLORS: readonly ColorOption[] = [
+  { isBrightColor: true, name: 'Gray', value: 'rgba(140, 140, 140, 0.2)' },
+  { isBrightColor: true, name: 'Brown', value: 'rgba(159, 107, 83, 0.2)' },
+  { isBrightColor: true, name: 'Orange', value: 'rgba(217, 115, 13, 0.2)' },
+  { isBrightColor: true, name: 'Yellow', value: 'rgba(223, 171, 1, 0.2)' },
+  { isBrightColor: true, name: 'Green', value: 'rgba(68, 131, 97, 0.2)' },
+  { isBrightColor: true, name: 'Blue', value: 'rgba(51, 126, 169, 0.2)' },
+  { isBrightColor: true, name: 'Purple', value: 'rgba(144, 101, 176, 0.2)' },
+  { isBrightColor: true, name: 'Pink', value: 'rgba(193, 76, 138, 0.2)' },
+  { isBrightColor: true, name: 'Red', value: 'rgba(212, 76, 71, 0.2)' },
 ];

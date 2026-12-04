@@ -7,6 +7,7 @@ import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
+import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export function SuggestionToolbarButton() {
@@ -26,6 +27,7 @@ function SuggestionToolbarButtonContent() {
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const authored = editor.plugin(AuthoredPlugin);
+  const guard = useEditorActionGuard();
   const view = useEditorSelector(
     (current) => current.plugin(AuthoredPlugin).read.view(),
     { dependsOn: 'authored' }
@@ -49,7 +51,7 @@ function SuggestionToolbarButtonContent() {
       disabled={lockedSuggesting}
       pressed={isSuggesting}
       onClick={() => {
-        if (lockedSuggesting) return;
+        if (lockedSuggesting || (guard && !guard('suggestion'))) return;
         authored.api.setView({ intent: isSuggesting ? 'edit' : 'propose' });
       }}
       tooltip={isSuggesting ? 'Turn off suggesting' : 'Suggestion edits'}

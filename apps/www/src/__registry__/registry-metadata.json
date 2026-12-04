@@ -1,5 +1,5 @@
 {
-  "generation": "ecfb6890a2a9f8e4e6959598464ba15ca319e929b53e85117be829c5df929801",
+  "generation": "a8aea60ba36b69682ddc295af18fa5ddbe8b70c823a324210c8e67546dac4e76",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -218,6 +218,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -535,6 +536,7 @@
           ],
           "registryDependencies": [
             "@plate/comment",
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props",
             "@plate/user-directory",
@@ -2959,6 +2961,7 @@
           ],
           "registryDependencies": [
             "@plate/suggestion",
+            "@plate/editor",
             "@plate/toolbar"
           ]
         },
@@ -4471,8 +4474,10 @@
           ],
           "registryDependencies": [
             "@plate/dnd",
+            "@plate/editor",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
+            "@plate/font-color-toolbar-button",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -5755,11 +5760,14 @@
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/comment-toolbar-button",
+            "@plate/editor",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
+            "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -6231,6 +6239,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -13908,6 +13917,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -14225,6 +14235,7 @@
           ],
           "registryDependencies": [
             "@plate/comment",
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props",
             "@plate/user-directory",
@@ -16646,6 +16657,7 @@
           ],
           "registryDependencies": [
             "@plate/suggestion",
+            "@plate/editor",
             "@plate/toolbar"
           ]
         },
@@ -18158,8 +18170,10 @@
           ],
           "registryDependencies": [
             "@plate/dnd",
+            "@plate/editor",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
+            "@plate/font-color-toolbar-button",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -19442,11 +19456,14 @@
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/comment-toolbar-button",
+            "@plate/editor",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
+            "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -19918,6 +19935,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -27595,6 +27613,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -27912,6 +27931,7 @@
           ],
           "registryDependencies": [
             "@plate/comment",
+            "@plate/editor",
             "@plate/toolbar",
             "@plate/use-shortcut-props",
             "@plate/user-directory",
@@ -30331,6 +30351,7 @@
           ],
           "registryDependencies": [
             "@plate/suggestion",
+            "@plate/editor",
             "@plate/toolbar"
           ]
         },
@@ -31843,8 +31864,10 @@
           ],
           "registryDependencies": [
             "@plate/dnd",
+            "@plate/editor",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
+            "@plate/font-color-toolbar-button",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -33127,11 +33150,14 @@
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/comment-toolbar-button",
+            "@plate/editor",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
+            "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -33603,6 +33629,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",

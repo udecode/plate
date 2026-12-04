@@ -559,7 +559,7 @@ export function TurnIntoToolbarButton() {
       <DropdownMenuTrigger>
         <ToolbarButton
           aria-label={`Turn into: ${triggerLabel}`}
-          className="min-w-[125px]"
+          className="w-auto min-w-0 gap-1 px-2"
           disabled={readOnly || !hasSelection}
           pressed={open}
           tooltip="Turn into"
@@ -570,7 +570,8 @@ export function TurnIntoToolbarButton() {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        className="ignore-click-outside/toolbar min-w-0"
+        className="ignore-click-outside/toolbar w-[204px] min-w-0 rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4"
+        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
