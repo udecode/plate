@@ -19,6 +19,7 @@ import {
 } from '@/registry/components/editor/editor';
 import {
   SketchByokPopover,
+  SketchLiveSyncBadge,
   SketchToBlockKit,
   SketchToBlockProvider,
 } from '@/registry/components/editor/sketch-to-block';
@@ -61,8 +62,8 @@ function SketchHeader({
   const { canUndo } = useEditorHistory({ editor });
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 backdrop-blur-xs sm:px-4">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-2.5 backdrop-blur-xs sm:px-4">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
         <span className="truncate text-sm font-semibold tracking-tight">
           Sketch to Block
         </span>
@@ -83,6 +84,7 @@ function SketchHeader({
             </button>
           ))}
         </div>
+        <SketchLiveSyncBadge />
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
@@ -124,7 +126,7 @@ function SketchSession({
   onReset: () => void;
 }) {
   const editor = useCreateEditor({
-    initialValue: createSeededSketchBoardValue(preset),
+    initialValue: createSeededSketchBoardValue(preset, { compiled: true }),
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SketchToBlockKit],
   });
 

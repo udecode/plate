@@ -2,6 +2,7 @@ import {
   type Editor,
   type EditorDocumentValue,
   ElementApi,
+  HistoryPlugin,
   NodeApi,
   type NodeKey,
 } from 'platejs';
@@ -13,6 +14,7 @@ import {
   LIVE_BLOCK_TYPE,
   type LiveBlockSpec,
   liveBlockDocStateSet,
+  liveBlockSessionStateSet,
   migrateSketchBlockNode,
   type PricingTierSeed,
   sanitizeLiveBlockSpec,
@@ -55,6 +57,33 @@ export type SketchLassoSelection = Readonly<{
   shapes: readonly SketchBoardShape[];
   summary: string;
 }>;
+
+/**
+ * The board shape behind each control of a compiled live block, so a change on
+ * either side can point at its twin. Tier and item maps are keyed by the
+ * compiled tier or item id.
+ */
+export type SketchBoardLinks = Readonly<{
+  billingShapeId: string | null;
+  seatsShapeId: string | null;
+  tierShapeIds: Readonly<Record<string, string>>;
+  trackerHeaderShapeId: string | null;
+  trackerItemShapeIds: Readonly<Record<string, string>>;
+}>;
+
+/** A compiled live block spec with the board shapes behind its controls. */
+export type SketchCompileResult = Readonly<{
+  links: SketchBoardLinks;
+  spec: LiveBlockSpec;
+}>;
+
+const EMPTY_LINKS: SketchBoardLinks = {
+  billingShapeId: null,
+  seatsShapeId: null,
+  tierShapeIds: {},
+  trackerHeaderShapeId: null,
+  trackerItemShapeIds: {},
+};
 
 /** Block id of the embedded sketch board. */
 export const SKETCH_BOARD_ID = 'sketch-board';
@@ -136,7 +165,9 @@ const DEFAULT_ETAS = [
   'Feb 24',
 ];
 
+const SKETCH_SEATS_SHAPE_ID = 'sketch-seats';
 const TOGGLE_PATTERN = /\b(monthly|yearly|annual|annually)\b|%/i;
+const SEATS_PATTERN = /\bseats?\b/i;
 const PRICE_PATTERN = /\$\s*([\d,]+(?:\.\d+)?)/;
 const ETA_PATTERN =
   /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/i;
@@ -250,38 +281,48 @@ const PRICING_SHAPES = [
   sketchGeo(
     'sketch-toggle',
     'a0',
-    { height: 34, width: 224, x: 148, y: 18 },
+    { height: 38, width: 224, x: 18, y: 16 },
     ['Monthly / Yearly -20%'],
     { strokeColor: 'violet', textSize: 's' }
   ),
+  {
+    children: [paragraph('5 seats')],
+    fill: 'yellow',
+    place: { x: 386, y: 12 },
+    shapeId: 'sketch-seats',
+    size: { height: 44, width: 116 },
+    textSize: 's',
+    type: 'boardNote',
+    zIndex: 'a1',
+  },
   sketchGeo(
     'sketch-tier-starter',
-    'a1',
-    { height: 186, width: 152, x: 18, y: 68 },
+    'a2',
+    { height: 184, width: 152, x: 18, y: 72 },
     ['Starter', '$0 /mo', 'MIT core', 'Copied UI']
   ),
   sketchGeo(
     'sketch-tier-pro',
-    'a2',
-    { height: 186, width: 152, x: 184, y: 68 },
+    'a3',
+    { height: 184, width: 152, x: 184, y: 72 },
     ['Pro ★', '$149 /mo', 'Blueprints', 'Deploy skills'],
     { fill: 'violet', strokeColor: 'violet' }
   ),
   sketchGeo(
     'sketch-tier-business',
-    'a3',
-    { height: 186, width: 152, x: 350, y: 68 },
+    'a4',
+    { height: 184, width: 152, x: 350, y: 72 },
     ['Business', '$499 /mo', 'Security CI', 'Field ACLs']
   ),
   {
     children: [{ text: '' }],
-    place: { x: 194, y: 252 },
+    place: { x: 194, y: 256 },
     points: UNDERLINE_POINTS,
     shapeId: 'sketch-underline',
     size: { height: 22, width: 132 },
     strokeColor: 'violet',
     type: 'boardStroke',
-    zIndex: 'a4',
+    zIndex: 'a5',
   },
 ];
 
@@ -330,32 +371,6 @@ const TRACKER_SHAPES = [
     '@liam · Todo',
   ]),
 ];
-
-/**
- * Document the demo opens on: an embedded board holding the `preset` sketch,
- * then the placeholder paragraph the generated block replaces.
- */
-export const createSeededSketchBoardValue = (
-  preset: SketchBoardPresetId = 'pricing'
-): EditorDocumentValue => ({
-  children: [
-    {
-      childRoots: { shapes: SKETCH_BOARD_ROOT },
-      children: [{ text: '' }],
-      height: 332,
-      id: SKETCH_BOARD_ID,
-      type: 'board',
-    },
-    {
-      children: [{ text: SKETCH_OUTPUT_PLACEHOLDER }],
-      id: SKETCH_OUTPUT_PLACEHOLDER_ID,
-      type: 'paragraph',
-    },
-  ],
-  roots: {
-    [SKETCH_BOARD_ROOT]: preset === 'pricing' ? PRICING_SHAPES : TRACKER_SHAPES,
-  },
-});
 
 /** Key of the board block `boardId`, or of the document's first board. */
 export const findSketchBoardKey = (
@@ -531,13 +546,30 @@ const overlapRatio = (shape: SketchBoardShape, bounds: SketchBounds) => {
 
 const isStroke = (shape: SketchBoardShape) => shape.type === 'boardStroke';
 
-const isCardShape = (shape: SketchBoardShape) =>
+const isCardSized = (shape: SketchBoardShape) =>
   isStroke(shape)
     ? shape.width >= 48 && shape.height >= 48
     : shape.height >= 60 && shape.width >= 60;
 
+/**
+ * Whether a shape is the seat-count sticky: the seeded one, a small shape that
+ * reads like `12 seats`, or a small sticky holding only a number.
+ */
+export const isSeatsShape = (shape: SketchBoardShape) =>
+  shape.id === SKETCH_SEATS_SHAPE_ID ||
+  (!isStroke(shape) &&
+    !isCardSized(shape) &&
+    ((SEATS_PATTERN.test(shape.text) && /\d/.test(shape.text)) ||
+      (shape.type === 'boardNote' && /^\s*\d{1,3}\s*$/.test(shape.text))));
+
+const isCardShape = (shape: SketchBoardShape) =>
+  isCardSized(shape) && !isSeatsShape(shape);
+
 const isToggleShape = (shape: SketchBoardShape) =>
-  !isStroke(shape) && !isCardShape(shape) && TOGGLE_PATTERN.test(shape.text);
+  !isStroke(shape) &&
+  !isCardSized(shape) &&
+  !isSeatsShape(shape) &&
+  TOGGLE_PATTERN.test(shape.text);
 
 const plural = (count: number, noun: string) =>
   count === 1
@@ -671,12 +703,17 @@ const isHighlighted = (shape: SketchBoardShape) =>
   (shape.fill !== 'none' && shape.fill !== '' && shape.type === 'boardGeo') ||
   shape.strokeColor === 'violet';
 
-const compilePricing = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
+const compilePricing = (
+  shapes: readonly SketchBoardShape[]
+): SketchCompileResult => {
   const toggle = shapes.find(isToggleShape);
   const discountMatch = toggle?.text.match(/(\d{1,2})\s*%/);
   const annualDiscountPct = discountMatch
     ? clamp(Number(discountMatch[1]), 0, 90)
     : DEFAULT_DISCOUNT;
+  const seatsShape = shapes.find(isSeatsShape);
+  const seatsMatch = seatsShape?.text.match(/\d{1,6}/);
+  const seats = seatsMatch ? clamp(Number(seatsMatch[0]), 1, 999) : 1;
   const cards = shapes
     .filter(isCardShape)
     .sort((a, b) => a.x - b.x || a.y - b.y)
@@ -686,15 +723,24 @@ const compilePricing = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
   const anyHighlighted = cards.some(isHighlighted);
   const tiers = uniqueIds(
     sources.map((card, index): PricingTierSeed => {
-      const fallback = DEFAULT_TIERS[ladder[index]] ?? DEFAULT_TIERS[0];
       const lines = card?.lines ?? [];
       const priceLine = lines.find((line) => PRICE_PATTERN.test(line));
       const priceMatch = priceLine?.match(PRICE_PATTERN);
       const nameLine = lines.find(
         (line) => line !== priceLine && !TOGGLE_PATTERN.test(line)
       );
-      const name =
-        sanitizeSketchText(nameLine?.replace(/[★*]/g, ''), 32) || fallback.name;
+      const sketchedName = sanitizeSketchText(
+        nameLine?.replace(/[★*]/g, ''),
+        32
+      );
+      // A known tier keeps its own tagline wherever its card is dragged.
+      const fallback =
+        DEFAULT_TIERS.find(
+          (tier) => tier.name.toLowerCase() === sketchedName.toLowerCase()
+        ) ??
+        DEFAULT_TIERS[ladder[index]] ??
+        DEFAULT_TIERS[0];
+      const name = sketchedName || fallback.name;
       const sketchedFeatures = lines
         .filter((line) => line !== priceLine && line !== nameLine)
         .map((line) => sanitizeSketchText(line, 48))
@@ -723,18 +769,30 @@ const compilePricing = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
   );
   const selectedTier = (tiers.find((tier) => tier.highlighted) ?? tiers[0]).id;
 
-  return createPricingLiveBlockSpec({
-    annualDiscountPct,
-    billing: 'monthly',
-    seats: 1,
-    selectedTier,
-    subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched box')}`,
-    tiers,
-    title: 'Pricing',
-  });
+  return {
+    links: {
+      ...EMPTY_LINKS,
+      billingShapeId: toggle?.id ?? null,
+      seatsShapeId: seatsShape?.id ?? null,
+      tierShapeIds: Object.fromEntries(
+        cards.map((card, index) => [tiers[index].id, card.id])
+      ),
+    },
+    spec: createPricingLiveBlockSpec({
+      annualDiscountPct,
+      billing: 'monthly',
+      seats,
+      selectedTier,
+      subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched box')}`,
+      tiers,
+      title: 'Pricing',
+    }),
+  };
 };
 
-const compileTracker = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
+const compileTracker = (
+  shapes: readonly SketchBoardShape[]
+): SketchCompileResult => {
   const header =
     shapes.find((shape) => shape.type === 'boardText' && shape.text) ??
     shapes.find(
@@ -769,24 +827,32 @@ const compileTracker = (shapes: readonly SketchBoardShape[]): LiveBlockSpec => {
     })
   );
 
-  return createTrackerLiveBlockSpec({
-    filter: 'all',
-    items,
-    subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched card')}`,
-    title: sanitizeSketchText(header?.text, 48) || 'Launch Tracker',
-  });
+  return {
+    links: {
+      ...EMPTY_LINKS,
+      trackerHeaderShapeId: header?.id ?? null,
+      trackerItemShapeIds: Object.fromEntries(
+        cards.map((card, index) => [items[index].id, card.id])
+      ),
+    },
+    spec: createTrackerLiveBlockSpec({
+      filter: 'all',
+      items,
+      subtitle: `Compiled from ${plural(Math.max(cards.length, 1), 'sketched card')}`,
+      title: sanitizeSketchText(header?.text, 48) || 'Launch Tracker',
+    }),
+  };
 };
 
 /**
- * Compile enclosed board shapes into a sanitized `LiveBlockSpec`, reading
- * their live text: `$` prices, `★` or violet highlights, a billing toggle and
- * its discount, or owners and status words. Blank boxes compile to
- * `fallbackPreset`'s kind with one plan or task per box.
+ * Compile board shapes into a sanitized `LiveBlockSpec` and the board shape
+ * behind each control: the billing toggle, the seats sticky, each tier card,
+ * the tracker header and each tracker card.
  */
-export const compileSketchToSpec = (
+export const compileSketchWithLinks = (
   shapes: readonly SketchBoardShape[],
   fallbackPreset?: SketchBoardPresetId
-): LiveBlockSpec => {
+): SketchCompileResult => {
   const texts = shapes.filter((shape) => !isStroke(shape) && shape.text);
   const hasStatus = texts.some(
     (shape) => statusOf(shape.text) !== null || /tracker/i.test(shape.text)
@@ -801,6 +867,107 @@ export const compileSketchToSpec = (
       : (fallbackPreset ?? 'pricing');
 
   return kind === 'tracker' ? compileTracker(shapes) : compilePricing(shapes);
+};
+
+/**
+ * Compile enclosed board shapes into a sanitized `LiveBlockSpec`, reading
+ * their live text: `$` prices, `★` or violet highlights, a billing toggle and
+ * its discount, a seats sticky, or owners and status words. Blank boxes
+ * compile to `fallbackPreset`'s kind with one plan or task per box.
+ */
+export const compileSketchToSpec = (
+  shapes: readonly SketchBoardShape[],
+  fallbackPreset?: SketchBoardPresetId
+): LiveBlockSpec => compileSketchWithLinks(shapes, fallbackPreset).spec;
+
+/** Block id of the live block the seeded demo document opens with. */
+export const SKETCH_SYNCED_BLOCK_ID = 'live-sketch-synced';
+
+type SketchSeedNode = Readonly<{
+  children: ReadonlyArray<
+    Readonly<{
+      children?: ReadonlyArray<Readonly<{ text: string }>>;
+      text?: string;
+    }>
+  >;
+  fill?: string;
+  place: BoardPlace;
+  shapeId: string;
+  size: Readonly<{ height: number; width: number }>;
+  strokeColor?: string;
+  type: string;
+}>;
+
+const seedSketchShapes = (
+  nodes: readonly SketchSeedNode[]
+): SketchBoardShape[] =>
+  nodes.map((node) => {
+    const lines = node.children.flatMap((child) => {
+      const text = (child.children ?? [])
+        .map((leaf) => leaf.text)
+        .join('')
+        .trim();
+
+      return child.children && text ? [text] : [];
+    });
+
+    return {
+      fill: node.fill ?? 'none',
+      height: node.size.height,
+      id: node.shapeId,
+      lines,
+      strokeColor: node.strokeColor ?? '',
+      text: lines.join('\n'),
+      type: node.type,
+      width: node.size.width,
+      x: node.place.x,
+      y: node.place.y,
+    };
+  });
+
+/**
+ * Document the demo opens on: an embedded board holding the `preset` sketch,
+ * then the placeholder paragraph the generated block replaces. With
+ * `compiled`, the board's live block takes the placeholder's place.
+ */
+export const createSeededSketchBoardValue = (
+  preset: SketchBoardPresetId = 'pricing',
+  options?: Readonly<{ compiled?: boolean }>
+): EditorDocumentValue => {
+  const shapes = preset === 'pricing' ? PRICING_SHAPES : TRACKER_SHAPES;
+  const spec = options?.compiled
+    ? sanitizeLiveBlockSpec(
+        compileSketchToSpec(seedSketchShapes(shapes), preset)
+      )
+    : null;
+
+  return {
+    children: [
+      {
+        childRoots: { shapes: SKETCH_BOARD_ROOT },
+        children: [{ text: '' }],
+        height: 332,
+        id: SKETCH_BOARD_ID,
+        type: 'board',
+      },
+      spec
+        ? {
+            children: [{ text: '' }],
+            id: SKETCH_SYNCED_BLOCK_ID,
+            spec,
+            stateMode: 'document',
+            stateVersion: 1,
+            title: spec.title ?? 'Live block',
+            type: LIVE_BLOCK_TYPE,
+          }
+        : {
+            children: [{ text: SKETCH_OUTPUT_PLACEHOLDER }],
+            id: SKETCH_OUTPUT_PLACEHOLDER_ID,
+            type: 'paragraph',
+          },
+    ],
+    roots: { [SKETCH_BOARD_ROOT]: shapes },
+  };
 };
 
 const findGeneratedLiveBlock = (editor: Editor) => {
@@ -871,6 +1038,124 @@ export const insertSketchBlockIntoDocument = (
   });
 
   return id;
+};
+
+/** Id of the live block generated below the document's first board, if any. */
+export const findSketchLiveBlockId = (editor: Editor): string | null => {
+  const index = findGeneratedLiveBlock(editor);
+  const node = index >= 0 ? editor.read.value().children[index] : null;
+
+  return node && ElementApi.isElement(node) && typeof node.id === 'string'
+    ? node.id
+    : null;
+};
+
+const sameJson = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => sameJson(item, right[index]))
+    );
+  }
+  if (!isRecord(left) || !isRecord(right)) return false;
+
+  const keys = Object.keys(left);
+
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) => Object.hasOwn(right, key) && sameJson(left[key], right[key])
+    )
+  );
+};
+
+/**
+ * Re-point the live block `blockId` at a spec recompiled from its board, in
+ * place. Its state record keeps the reader's own choices: a seat count or
+ * tracker status the board changed is written through, a selected tier the
+ * board removed falls back to the spec's, and billing and filter stay as they
+ * are. The update joins the board edit's undo step unless `history` is `new`.
+ * Returns whether anything changed.
+ */
+export const syncSketchBlockSpec = (
+  editor: Editor,
+  blockId: string,
+  spec: LiveBlockSpec,
+  options?: Readonly<{ history?: 'merge' | 'new' }>
+): boolean => {
+  const next = sanitizeLiveBlockSpec(spec);
+  const node = editor.read.nodes.byId(blockId)?.node;
+
+  if (
+    !next ||
+    !node ||
+    !ElementApi.isElement(node) ||
+    node.type !== LIVE_BLOCK_TYPE
+  ) {
+    return false;
+  }
+
+  const previous = sanitizeLiveBlockSpec(node.spec);
+  const before = previous?.state ?? {};
+  const after = next.state ?? {};
+  const specChanged = !sameJson(previous, next);
+  const patches = [
+    liveBlockDocStateSet.name,
+    liveBlockSessionStateSet.name,
+  ].flatMap((recordSet) => {
+    const record = editor.read.records.get(recordSet, blockId);
+
+    if (!record) return [];
+
+    const set: Record<string, unknown> = {};
+    const unset: string[] = [];
+
+    for (const [key, value] of Object.entries(after)) {
+      if (
+        (key === 'seats' || key.startsWith('status_')) &&
+        !sameJson(before[key], value) &&
+        !sameJson(record[`/${key}`], value)
+      ) {
+        set[`/${key}`] = value;
+      }
+    }
+
+    const selected = record['/selectedTier'];
+
+    if (typeof selected === 'string' && !next.elements[`tier-${selected}`]) {
+      unset.push('/selectedTier');
+    }
+
+    return Object.keys(set).length > 0 || unset.length > 0
+      ? [{ recordSet, set, unset }]
+      : [];
+  });
+
+  if (!specChanged && patches.length === 0) return false;
+
+  editor.update((tx) => {
+    if (editor.plugin(HistoryPlugin).installed) {
+      if (options?.history === 'new') {
+        tx.history.newBatch();
+      } else {
+        tx.history.merge();
+      }
+    }
+    if (specChanged) {
+      tx.nodes.set(
+        { spec: next, title: next.title ?? 'Live block' },
+        { at: node }
+      );
+    }
+    for (const { recordSet, set, unset } of patches) {
+      tx.records.patch(recordSet, blockId, { set, unset });
+    }
+  });
+
+  return true;
 };
 
 /** Connection settings for an OpenAI-compatible chat completions endpoint. */

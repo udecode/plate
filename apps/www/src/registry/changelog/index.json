@@ -20,6 +20,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-04-sketch-to-block-live-sync",
+      "href": "/registry/changelog/2026-12-04-sketch-to-block-live-sync.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add two-way board-to-block live sync to Sketch to Block and extract Huge Document workbench helpers",
+      "change": {
+        "type": "source",
+        "date": "2026-12-04",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "sketch-to-block",
+        "sketch-to-block-demo",
+        "huge-document-demo"
+      ],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-add-agent-artifact-workspace",
       "href": "/registry/changelog/2026-12-03-add-agent-artifact-workspace.json",
       "status": "draft",

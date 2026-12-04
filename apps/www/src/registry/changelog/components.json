@@ -15,6 +15,23 @@
       "2026-12-04-fix-wave2-plugin-injection",
       "2026-12-02-polish-emailpress-demo"
     ],
+    "sketch-to-block": [
+      "2026-12-04-sketch-to-block-live-sync",
+      "2026-12-03-live-block",
+      "2026-12-03-sketch-to-block-demo"
+    ],
+    "sketch-to-block-demo": [
+      "2026-12-04-sketch-to-block-live-sync",
+      "2026-12-03-sketch-to-block-demo"
+    ],
+    "huge-document-demo": [
+      "2026-12-04-sketch-to-block-live-sync",
+      "2026-11-01-huge-document-demo-phone-width",
+      "2026-09-06-editor-subscriptions",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-06-02-improve-large-document-editing"
+    ],
     "agent-artifact-workspace": [
       "2026-12-03-add-agent-artifact-workspace",
       "2026-12-03-add-artifact-ux",
@@ -314,10 +331,6 @@
     "ink-steer-chat-demo": ["2026-12-03-ink-steer-chat-demo"],
     "live-block": ["2026-12-03-live-block", "2026-12-03-live-explainers"],
     "live-block-demo": ["2026-12-03-live-block"],
-    "sketch-to-block": [
-      "2026-12-03-live-block",
-      "2026-12-03-sketch-to-block-demo"
-    ],
     "code-block-diagram": [
       "2026-12-03-live-explainers",
       "2026-12-02-code-block-authored-copy-preview",
@@ -566,7 +579,6 @@
     "row-automations-demo": ["2026-12-03-row-automations"],
     "screenshot-to-table": ["2026-12-03-screenshot-to-table-demo"],
     "screenshot-to-table-demo": ["2026-12-03-screenshot-to-table-demo"],
-    "sketch-to-block-demo": ["2026-12-03-sketch-to-block-demo"],
     "slash": [
       "2026-12-03-slash-turn-into-actions-elevation",
       "2026-12-02-autocomplete-veto-and-combobox-ui",
@@ -2635,13 +2647,6 @@
       "2026-10-08-registry-install-dependencies",
       "2026-09-07-docx-bookmarks",
       "2026-08-17-flat-editor-registry"
-    ],
-    "huge-document-demo": [
-      "2026-11-01-huge-document-demo-phone-width",
-      "2026-09-06-editor-subscriptions",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-06-02-improve-large-document-editing"
     ],
     "date-node": [
       "2026-10-29-fix-date-calendar-close",

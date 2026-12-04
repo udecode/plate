@@ -1,5 +1,5 @@
 {
-  "generation": "387a90f593494993dbee9c46b5f48ee2ad611e24b8dcee0b65e7ff668d9a3761",
+  "generation": "2957ad7e83a4f1f86fd8f3b39313c2287fc4c2cbf6214e94109b44e57c300a81",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8854,6 +8854,10 @@
               "type": "registry:example"
             },
             {
+              "path": "examples/huge-document-workbench.tsx",
+              "type": "registry:example"
+            },
+            {
               "path": "examples/values/huge-document-value.tsx",
               "type": "registry:example"
             }
@@ -9886,7 +9890,7 @@
           ]
         },
         {
-          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.",
+          "description": "Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.",
           "files": [
             {
               "path": "examples/sketch-to-block-demo.tsx",
@@ -21561,6 +21565,10 @@
               "type": "registry:example"
             },
             {
+              "path": "examples/huge-document-workbench.tsx",
+              "type": "registry:example"
+            },
+            {
               "path": "examples/values/huge-document-value.tsx",
               "type": "registry:example"
             }
@@ -22593,7 +22601,7 @@
           ]
         },
         {
-          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.",
+          "description": "Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.",
           "files": [
             {
               "path": "examples/sketch-to-block-demo.tsx",
@@ -34266,6 +34274,10 @@
               "type": "registry:example"
             },
             {
+              "path": "examples/huge-document-workbench.tsx",
+              "type": "registry:example"
+            },
+            {
               "path": "examples/values/huge-document-value.tsx",
               "type": "registry:example"
             }
@@ -35298,7 +35310,7 @@
           ]
         },
         {
-          "description": "Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.",
+          "description": "Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.",
           "files": [
             {
               "path": "examples/sketch-to-block-demo.tsx",

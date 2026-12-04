@@ -455,6 +455,10 @@ export const examples: Registry['items'] = [
         type: 'registry:example',
       },
       {
+        path: 'examples/huge-document-workbench.tsx',
+        type: 'registry:example',
+      },
+      {
         path: 'examples/values/huge-document-value.tsx',
         type: 'registry:example',
       },
@@ -1042,7 +1046,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Circle a hand-drawn pricing sketch on a Plate board and it becomes a live, schema-validated Live Block right below it, with every toggle stored as undoable collaborative document state.',
+        'Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.',
       files: [
         {
           path: 'examples/sketch-to-block-demo.tsx',

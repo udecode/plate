@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-sketch-to-block-live-sync",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-sketch-to-block-live-sync.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add two-way board-to-block live sync to Sketch to Block and extract Huge Document workbench helpers",
+  "targets": [
+    {
+      "name": "sketch-to-block",
+      "files": [
+        "apps/www/src/registry/components/editor/sketch-to-block-engine.ts",
+        "apps/www/src/registry/components/editor/sketch-to-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sketch-to-block-demo",
+      "files": ["apps/www/src/registry/examples/sketch-to-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "huge-document-demo",
+      "files": [
+        "apps/www/src/registry/examples/huge-document-demo.tsx",
+        "apps/www/src/registry/examples/huge-document-workbench.tsx",
+        "apps/www/src/registry/examples/values/huge-document-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-sketch-to-block-two-way-board-live-2fa91263",
+      "kind": "behavior",
+      "summary": "Sync board card order, price edits, and a `5 seats` sticky note into the compiled `LiveBlock` calculator in one frame, and pulse the linked board shape when toggling controls inside the block",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["sketch-to-block", "sketch-to-block-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-sketch-to-block-live-sync",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-sketch-to-block-live-sync-2",
+      "kind": "behavior",
+      "summary": "Extract the benchmark pane and controls into `huge-document-workbench.tsx` and start the configuration drawer collapsed so both editors open above the fold",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["huge-document-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-sketch-to-block-live-sync",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -37,6 +37,7 @@ const LINE_RULES = [
     rule: 'demo-synthetic-copy',
   },
   {
+    ignore: /\b(?:localStorage|sessionStorage)\.setItem\s*\(/u,
     pattern: /\bJSON\.stringify\(/u,
     rule: 'demo-visible-json',
   },
@@ -57,8 +58,8 @@ export const scanDemoCraftText = (file, source) => {
     const lineText = lines[index];
     const trimmed = lineText.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-    for (const { pattern, rule } of LINE_RULES) {
-      if (pattern.test(lineText)) {
+    for (const { ignore, pattern, rule } of LINE_RULES) {
+      if (pattern.test(lineText) && !ignore?.test(lineText)) {
         findings.push({
           file,
           identity: lineIdentity(source, index + 1),

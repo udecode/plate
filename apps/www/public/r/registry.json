@@ -8736,6 +8736,10 @@
           "type": "registry:example"
         },
         {
+          "path": "src/registry/examples/huge-document-workbench.tsx",
+          "type": "registry:example"
+        },
+        {
           "path": "src/registry/examples/values/huge-document-value.tsx",
           "type": "registry:example"
         }

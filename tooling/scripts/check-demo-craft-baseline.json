@@ -1,12 +1,6 @@
 {
   "demo-harness-control": {},
-  "demo-size": {
-    "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"]
-  },
+  "demo-size": {},
   "demo-synthetic-copy": {},
-  "demo-visible-json": {
-    "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [
-      "localStorage.setItem(storageKey(), JSON.stringify(innerValue));"
-    ]
-  }
+  "demo-visible-json": {}
 }

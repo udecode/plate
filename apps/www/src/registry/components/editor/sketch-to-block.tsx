@@ -7,10 +7,11 @@ import {
   PenLineIcon,
   SparklesIcon,
   SquareIcon,
+  StickyNoteIcon,
   WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { type Editor, ElementApi } from 'platejs';
 import type { BoardPlace } from 'platejs/board';
 import {
   BoardArrowPlugin,
@@ -55,19 +56,27 @@ import { LiveBlockKit } from '@/registry/components/editor/live-block';
 import {
   LIVE_BLOCK_TYPE,
   type LiveBlockSpec,
+  liveBlockDocStateSet,
+  liveBlockSessionStateSet,
+  mergeLiveBlockState,
+  sanitizeLiveBlockSpec,
 } from '@/registry/components/editor/live-block-engine';
 import {
   classifyLassoSelection,
   compileSketchToSpec,
+  compileSketchWithLinks,
   createLassoAround,
   findShapesInLasso,
+  findSketchLiveBlockId,
   insertSketchBlockIntoDocument,
   readBoardSketchShapes,
   requestByokSketchSpec,
+  type SketchBoardLinks,
   type SketchBoardPresetId,
   type SketchBoardShape,
   type SketchBounds,
   type SketchByokConfig,
+  syncSketchBlockSpec,
 } from '@/registry/components/editor/sketch-to-block-engine';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 
@@ -75,8 +84,16 @@ type SketchByokState = SketchByokConfig & Readonly<{ enabled: boolean }>;
 
 type SketchToBlockContextValue = Readonly<{
   byok: SketchByokState;
+  notifySync: (source: SketchSyncSource) => void;
   preset: SketchBoardPresetId;
   setByok: React.Dispatch<React.SetStateAction<SketchByokState>>;
+}>;
+
+type SketchSyncSource = 'Block -> Board' | 'Board -> Block';
+
+type SketchSyncSignal = Readonly<{
+  count: number;
+  source: SketchSyncSource | null;
 }>;
 
 type SketchInk = Readonly<{
@@ -85,6 +102,13 @@ type SketchInk = Readonly<{
 }>;
 
 type SketchScan = Readonly<{ bounds: SketchBounds; label: string }>;
+
+type SketchPulse = Readonly<{ key: number; label: string; shapeId: string }>;
+
+type SketchLiveState = Readonly<{
+  blockId: string;
+  state: Readonly<Record<string, unknown>>;
+}>;
 
 const DEFAULT_BYOK: SketchByokState = {
   apiKey: '',
@@ -95,12 +119,138 @@ const DEFAULT_BYOK: SketchByokState = {
 
 const SketchToBlockContext = React.createContext<SketchToBlockContextValue>({
   byok: DEFAULT_BYOK,
+  notifySync: () => {},
   preset: 'pricing',
   setByok: () => {},
 });
 
+// Kept apart so a sync pulse re-renders the header badge, not the board.
+const SketchSyncSignalContext = React.createContext<SketchSyncSignal>({
+  count: 0,
+  source: null,
+});
+
 const SCAN_MS = 650;
 const SWEEP_MS = 520;
+const PULSE_MS = 1400;
+
+const NO_SHAPES: readonly SketchBoardShape[] = [];
+
+const STATUS_LABELS: Readonly<Record<string, string>> = {
+  blocked: 'Blocked',
+  done: 'Done',
+  in_progress: 'In progress',
+  todo: 'Todo',
+};
+
+const FILTER_LABELS: Readonly<Record<string, string>> = {
+  active: 'Active',
+  all: 'All',
+  done: 'Done',
+};
+
+const sameShapes = (
+  left: readonly SketchBoardShape[],
+  right: readonly SketchBoardShape[]
+) =>
+  left.length === right.length &&
+  left.every((shape, index) => {
+    const other = right[index];
+
+    return (
+      shape.id === other.id &&
+      shape.x === other.x &&
+      shape.y === other.y &&
+      shape.width === other.width &&
+      shape.height === other.height &&
+      shape.text === other.text &&
+      shape.fill === other.fill &&
+      shape.strokeColor === other.strokeColor &&
+      shape.type === other.type
+    );
+  });
+
+const recordSetOf = (stateMode: unknown) =>
+  stateMode === 'local'
+    ? liveBlockSessionStateSet.name
+    : liveBlockDocStateSet.name;
+
+/** The state a live block shows: its spec's defaults under its record. */
+const readLiveState = (
+  editor: Editor,
+  blockId: string | null
+): SketchLiveState | null => {
+  const node = blockId ? editor.read.nodes.byId(blockId)?.node : null;
+
+  if (!blockId || !node || !ElementApi.isElement(node)) return null;
+
+  const spec = sanitizeLiveBlockSpec(node.spec);
+
+  return spec
+    ? {
+        blockId,
+        state: mergeLiveBlockState(
+          spec.state,
+          editor.read.records.get(recordSetOf(node.stateMode), blockId),
+          1
+        ),
+      }
+    : null;
+};
+
+/**
+ * The board shape a live block state change points back to, with the badge
+ * it shows: billing on the toggle, a tier on its card, seats on the seats
+ * sticky, a status on its tracker card and a filter on the tracker header.
+ */
+const pulseFor = (
+  previous: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+  links: SketchBoardLinks,
+  discountLabel: string
+): Omit<SketchPulse, 'key'> | null => {
+  for (const [key, value] of Object.entries(next)) {
+    if (Object.is(previous[key], value)) continue;
+
+    const text = String(value);
+    const target =
+      key === 'billing'
+        ? {
+            label:
+              value === 'annual'
+                ? `Annual -${/\d+/.exec(discountLabel)?.[0] ?? '20'}%`
+                : 'Monthly',
+            shapeId: links.billingShapeId,
+          }
+        : key === 'selectedTier'
+          ? { label: 'Selected', shapeId: links.tierShapeIds[text] }
+          : key === 'seats'
+            ? {
+                label: value === 1 ? '1 seat' : `${text} seats`,
+                shapeId:
+                  links.seatsShapeId ??
+                  links.tierShapeIds[String(next.selectedTier)],
+              }
+            : key === 'filter'
+              ? {
+                  label: FILTER_LABELS[text] ?? text,
+                  shapeId: links.trackerHeaderShapeId,
+                }
+              : key.startsWith('status_')
+                ? {
+                    label: STATUS_LABELS[text] ?? text,
+                    shapeId:
+                      links.trackerItemShapeIds[key.slice('status_'.length)],
+                  }
+                : null;
+
+    if (target?.shapeId) {
+      return { label: target.label, shapeId: target.shapeId };
+    }
+  }
+
+  return null;
+};
 
 const SKETCH_BOARD_MESSAGES: BoardMessages = {
   aim: () => 'Aiming arrow',
@@ -163,15 +313,52 @@ export function SketchToBlockProvider({
   preset?: SketchBoardPresetId;
 }) {
   const [byok, setByok] = React.useState(DEFAULT_BYOK);
+  const [signal, setSignal] = React.useState<SketchSyncSignal>({
+    count: 0,
+    source: null,
+  });
+  const notifySync = React.useCallback((source: SketchSyncSource) => {
+    setSignal((current) => ({ count: current.count + 1, source }));
+  }, []);
   const value = React.useMemo(
-    () => ({ byok, preset, setByok }),
-    [byok, preset]
+    () => ({ byok, notifySync, preset, setByok }),
+    [byok, notifySync, preset]
   );
 
   return (
     <SketchToBlockContext.Provider value={value}>
-      {children}
+      <SketchSyncSignalContext.Provider value={signal}>
+        {children}
+      </SketchSyncSignalContext.Provider>
     </SketchToBlockContext.Provider>
+  );
+}
+
+/**
+ * Live sync badge whose dot pings each time the board updates the block or the
+ * block points back at the board.
+ */
+export function SketchLiveSyncBadge() {
+  const { count, source } = React.useContext(SketchSyncSignalContext);
+
+  return (
+    <span
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 text-xs font-medium text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300"
+      data-slot="sketch-live-sync"
+      data-state={source === null ? 'idle' : 'synced'}
+      title="The board and the block below stay in sync"
+    >
+      <span className="relative flex size-1.5">
+        {count > 0 && (
+          <span
+            key={count}
+            className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-75 [animation-iteration-count:2] dark:bg-emerald-400"
+          />
+        )}
+        <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+      </span>
+      <span className="hidden sm:inline">Live sync</span>
+    </span>
   );
 }
 
@@ -286,7 +473,7 @@ function SketchDock({
   const tool = useBoardView((view) => view.tool);
   const { setTool } = useBoardActions();
   const active = mode === 'lasso' ? 'lasso' : tool;
-  const pick = (next: 'geo' | 'pen' | 'select') => {
+  const pick = (next: 'geo' | 'note' | 'pen' | 'select') => {
     onBoardTool();
     setTool(next);
   };
@@ -300,6 +487,16 @@ function SketchDock({
       data-slot="sketch-dock"
     >
       <ToolbarButton
+        aria-label="Select"
+        className={toolClass}
+        pressed={active === 'select'}
+        tooltip="Drag shapes and double-click to edit text"
+        onClick={() => pick('select')}
+      >
+        <MousePointer2Icon className="size-3.5" />
+        <span className="hidden @lg:inline">Select</span>
+      </ToolbarButton>
+      <ToolbarButton
         aria-label="Lasso"
         className={toolClass}
         pressed={active === 'lasso'}
@@ -310,7 +507,7 @@ function SketchDock({
         }}
       >
         <LassoIcon className="size-3.5" />
-        <span className="hidden @sm:inline">Lasso</span>
+        <span className="hidden @lg:inline">Lasso</span>
       </ToolbarButton>
       <ToolbarButton
         aria-label="Box"
@@ -320,7 +517,17 @@ function SketchDock({
         onClick={() => pick('geo')}
       >
         <SquareIcon className="size-3.5" />
-        <span className="hidden @sm:inline">Box</span>
+        <span className="hidden @lg:inline">Box</span>
+      </ToolbarButton>
+      <ToolbarButton
+        aria-label="Sticky"
+        className={toolClass}
+        pressed={active === 'note'}
+        tooltip="Add a sticky note"
+        onClick={() => pick('note')}
+      >
+        <StickyNoteIcon className="size-3.5" />
+        <span className="hidden @lg:inline">Sticky</span>
       </ToolbarButton>
       <ToolbarButton
         aria-label="Pen"
@@ -330,17 +537,7 @@ function SketchDock({
         onClick={() => pick('pen')}
       >
         <PenLineIcon className="size-3.5" />
-        <span className="hidden @sm:inline">Pen</span>
-      </ToolbarButton>
-      <ToolbarButton
-        aria-label="Select"
-        className={toolClass}
-        pressed={active === 'select'}
-        tooltip="Select and double-click to edit text"
-        onClick={() => pick('select')}
-      >
-        <MousePointer2Icon className="size-3.5" />
-        <span className="hidden @sm:inline">Select</span>
+        <span className="hidden @lg:inline">Pen</span>
       </ToolbarButton>
       <span aria-hidden className="mx-1 h-4 w-px bg-border" />
       <Button
@@ -364,6 +561,7 @@ function SketchLassoOverlay({
   hint,
   ink,
   notice,
+  pulse,
   scan,
   shapesOf,
   onDismissHint,
@@ -376,6 +574,7 @@ function SketchLassoOverlay({
   hint: boolean;
   ink: SketchInk | null;
   notice: string | null;
+  pulse: (SketchPulse & Readonly<{ shape: SketchBoardShape }>) | null;
   scan: SketchScan | null;
   onDismissHint: () => void;
   onGlow: (shapes: readonly SketchBoardShape[]) => void;
@@ -512,6 +711,17 @@ function SketchLassoOverlay({
         ...toScreen(scan.bounds),
       }
     : null;
+  const pulseBox = pulse
+    ? {
+        height: pulse.shape.height * camera.zoom,
+        width: pulse.shape.width * camera.zoom,
+        ...toScreen(pulse.shape),
+      }
+    : null;
+  // Tall cards put the callout inside their top padding so it never covers the
+  // toggle or seats sticky above; short shapes put it below or above.
+  const pulseInside = pulseBox ? pulseBox.height >= 100 : false;
+  const pulseAbove = pulseBox ? !pulseInside && pulseBox.y > 34 : false;
 
   return (
     <div
@@ -574,6 +784,78 @@ function SketchLassoOverlay({
               />
             );
           })}
+
+          {pulse && pulseBox && (
+            <g
+              key={pulse.key}
+              className="text-emerald-500 dark:text-emerald-400"
+              data-slot="sketch-node-pulse-ring"
+            >
+              <rect
+                className="fill-emerald-500/8 drop-shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                height={pulseBox.height + 8}
+                rx="12"
+                stroke="currentColor"
+                strokeWidth="2"
+                width={pulseBox.width + 8}
+                x={pulseBox.x - 4}
+                y={pulseBox.y - 4}
+              >
+                <animate
+                  attributeName="opacity"
+                  dur={`${PULSE_MS}ms`}
+                  fill="freeze"
+                  keyTimes="0;0.12;0.7;1"
+                  values="0;1;1;0"
+                />
+              </rect>
+              <rect
+                fill="none"
+                height={pulseBox.height + 8}
+                rx="14"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                width={pulseBox.width + 8}
+                x={pulseBox.x - 4}
+                y={pulseBox.y - 4}
+              >
+                <animate
+                  attributeName="stroke-opacity"
+                  dur="900ms"
+                  fill="freeze"
+                  values="0.8;0"
+                />
+                <animate
+                  attributeName="x"
+                  dur="900ms"
+                  fill="freeze"
+                  from={pulseBox.x - 4}
+                  to={pulseBox.x - 16}
+                />
+                <animate
+                  attributeName="y"
+                  dur="900ms"
+                  fill="freeze"
+                  from={pulseBox.y - 4}
+                  to={pulseBox.y - 16}
+                />
+                <animate
+                  attributeName="width"
+                  dur="900ms"
+                  fill="freeze"
+                  from={pulseBox.width + 8}
+                  to={pulseBox.width + 32}
+                />
+                <animate
+                  attributeName="height"
+                  dur="900ms"
+                  fill="freeze"
+                  from={pulseBox.height + 8}
+                  to={pulseBox.height + 32}
+                />
+              </rect>
+            </g>
+          )}
 
           {scanBox && (
             <g>
@@ -706,6 +988,30 @@ function SketchLassoOverlay({
           </div>
         )}
 
+        {pulse && pulseBox && (
+          <div
+            key={pulse.key}
+            className={cn(
+              'pointer-events-none absolute z-20 flex -translate-x-1/2 animate-in items-center gap-1 rounded-full border border-emerald-500/40 bg-background/95 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-emerald-700 shadow-sm backdrop-blur-md duration-200 fade-in-0 zoom-in-95 dark:border-emerald-400/40 dark:text-emerald-300',
+              pulseAbove && '-translate-y-full'
+            )}
+            data-pulse-shape-id={pulse.shapeId}
+            data-slot="sketch-node-pulse"
+            role="status"
+            style={{
+              left: `clamp(56px, ${Math.round(pulseBox.x + pulseBox.width / 2)}px, calc(100% - 56px))`,
+              top: pulseInside
+                ? pulseBox.y + 8
+                : pulseAbove
+                  ? pulseBox.y - 8
+                  : pulseBox.y + pulseBox.height + 8,
+            }}
+          >
+            <span className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+            {pulse.label}
+          </div>
+        )}
+
         {hint && !ink && (
           <div
             className="pointer-events-auto absolute top-2 left-2.5 z-20 flex items-center gap-1 rounded-full border border-dashed border-violet-500/40 bg-background/90 py-0.5 ps-2 pe-0.5 text-[11px] font-medium text-violet-700 shadow-xs backdrop-blur-sm dark:text-violet-300"
@@ -731,24 +1037,18 @@ function SketchLassoOverlay({
 
 /**
  * Board element with a lasso over Plate's `BoardSurface`: circle sketched
- * shapes, or press Make Real, and the board compiles them into a live
- * `sketchBlock` right below it in the same document.
+ * shapes, or press Make Real, and the board compiles them into a live block
+ * right below it in the same document. From then on the two stay linked: a
+ * board edit recompiles the block in the same frame, and a control used in
+ * the block pulses the board shape it came from.
  */
 export function SketchBoardElement(
   props: EditorElementProps<typeof BoardPlugin>
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { byok, preset } = React.useContext(SketchToBlockContext);
+  const { byok, notifySync, preset } = React.useContext(SketchToBlockContext);
   const boardKey = editor.key(props.element);
-  const [mode, setMode] = React.useState<'board' | 'lasso'>('lasso');
-  const [ink, setInk] = React.useState<SketchInk | null>(null);
-  const [glow, setGlow] = React.useState<readonly SketchBoardShape[]>([]);
-  const [scan, setScan] = React.useState<SketchScan | null>(null);
-  const [notice, setNotice] = React.useState<string | null>(null);
-  const [hintDismissed, setHintDismissed] = React.useState(false);
-  const busyRef = React.useRef(false);
-  const mountedRef = React.useRef(true);
   const hasBlock = useEditorSelector((current) =>
     current.read
       .value()
@@ -756,6 +1056,78 @@ export function SketchBoardElement(
         (node) => ElementApi.isElement(node) && node.type === LIVE_BLOCK_TYPE
       )
   );
+  const [mode, setMode] = React.useState<'board' | 'lasso'>(() =>
+    hasBlock ? 'board' : 'lasso'
+  );
+  const [ink, setInk] = React.useState<SketchInk | null>(null);
+  const [glow, setGlow] = React.useState<readonly SketchBoardShape[]>([]);
+  const [scan, setScan] = React.useState<SketchScan | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [hintDismissed, setHintDismissed] = React.useState(false);
+  const [pulse, setPulse] = React.useState<SketchPulse | null>(null);
+  // null links the whole board; a lasso around some shapes links just those.
+  const [syncedShapeIds, setSyncedShapeIds] = React.useState<
+    readonly string[] | null
+  >(null);
+  const busyRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+
+  const boardShapes = useEditorSelector(
+    (current) =>
+      boardKey ? readBoardSketchShapes(current, boardKey) : NO_SHAPES,
+    { equalityFn: sameShapes }
+  );
+  const blockId = useEditorSelector((current) =>
+    findSketchLiveBlockId(current)
+  );
+  // Raw node spec and record, compared by reference: sanitizing on every
+  // editor change would cost more than the board itself.
+  const liveSource = useEditorSelector(
+    (current) => {
+      const node = blockId ? current.read.nodes.byId(blockId)?.node : null;
+
+      return blockId && node && ElementApi.isElement(node)
+        ? {
+            blockId,
+            record: current.read.records.get(
+              recordSetOf(node.stateMode),
+              blockId
+            ),
+            spec: node.spec,
+          }
+        : null;
+    },
+    {
+      equalityFn: (left, right) =>
+        left === right ||
+        (left?.blockId === right?.blockId &&
+          left?.spec === right?.spec &&
+          left?.record === right?.record),
+    }
+  );
+  const liveState = React.useMemo(() => {
+    const spec = liveSource ? sanitizeLiveBlockSpec(liveSource.spec) : null;
+
+    return liveSource && spec
+      ? {
+          blockId: liveSource.blockId,
+          state: mergeLiveBlockState(spec.state, liveSource.record, 1),
+        }
+      : null;
+  }, [liveSource]);
+  const compiled = React.useMemo(
+    () =>
+      compileSketchWithLinks(
+        syncedShapeIds
+          ? boardShapes.filter((shape) => syncedShapeIds.includes(shape.id))
+          : boardShapes,
+        preset
+      ),
+    [boardShapes, preset, syncedShapeIds]
+  );
+  const seenShapesRef = React.useRef(boardShapes);
+  const seenStateRef = React.useRef(liveState);
+  const linksRef = React.useRef(compiled.links);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -764,6 +1136,61 @@ export function SketchBoardElement(
       mountedRef.current = false;
     };
   }, []);
+
+  // Board -> block, before paint. Whatever state the block holds after a
+  // board edit, its own or undone with the edit, is the board's doing, so the
+  // pulse effect below takes it as already seen.
+  React.useLayoutEffect(() => {
+    linksRef.current = compiled.links;
+
+    if (seenShapesRef.current === boardShapes) return;
+    seenShapesRef.current = boardShapes;
+
+    if (
+      blockId &&
+      !readOnly &&
+      syncSketchBlockSpec(editor, blockId, compiled.spec)
+    ) {
+      notifySync('Board -> Block');
+    }
+    seenStateRef.current = readLiveState(editor, blockId);
+  }, [blockId, boardShapes, compiled, editor, notifySync, readOnly]);
+
+  // Block -> board: a control used in the live block pulses its shape.
+  React.useEffect(() => {
+    const previous = seenStateRef.current;
+
+    seenStateRef.current = liveState;
+
+    if (!previous || !liveState || previous.blockId !== liveState.blockId) {
+      return;
+    }
+
+    const node = editor.read.nodes.byId(liveState.blockId)?.node;
+    const spec =
+      node && ElementApi.isElement(node)
+        ? sanitizeLiveBlockSpec(node.spec)
+        : null;
+    const annualLabel = spec?.elements['billing-annual']?.props.label;
+    const next = pulseFor(
+      previous.state,
+      liveState.state,
+      linksRef.current,
+      typeof annualLabel === 'string' ? annualLabel : ''
+    );
+
+    if (!next) return;
+    setPulse({ ...next, key: performance.now() });
+    notifySync('Block -> Board');
+  }, [editor, liveState, notifySync]);
+
+  React.useEffect(() => {
+    if (!pulse) return undefined;
+
+    const timer = window.setTimeout(() => setPulse(null), PULSE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [pulse]);
 
   const shapesOf = () =>
     boardKey ? readBoardSketchShapes(editor, boardKey) : [];
@@ -778,8 +1205,9 @@ export function SketchBoardElement(
     }, 1100);
   };
 
-  const run = async (points: readonly BoardPlace[]) => {
-    const selection = classifyLassoSelection(points, shapesOf());
+  const run = async (points: readonly BoardPlace[], sweep = false) => {
+    const shapes = shapesOf();
+    const selection = classifyLassoSelection(points, shapes);
 
     if (!selection || selection.shapes.length === 0) {
       setInk({ phase: 'miss', points });
@@ -818,6 +1246,12 @@ export function SketchBoardElement(
 
     const id = insertSketchBlockIntoDocument(editor, spec);
 
+    setSyncedShapeIds(
+      sweep || selection.shapes.length === shapes.length
+        ? null
+        : selection.shapeIds
+    );
+    setMode('board');
     setScan(null);
     setInk(null);
     setGlow([]);
@@ -853,8 +1287,12 @@ export function SketchBoardElement(
     await wait(SWEEP_MS);
     busyRef.current = false;
 
-    if (mountedRef.current) await run(points);
+    if (mountedRef.current) await run(points, true);
   };
+
+  const pulseShape = pulse
+    ? boardShapes.find((shape) => shape.id === pulse.shapeId)
+    : undefined;
 
   const toolbar = (
     <SketchDock
@@ -870,7 +1308,7 @@ export function SketchBoardElement(
     <BoardSurface
       {...props}
       attributes={{ ...props.attributes, className: BOARD_SURFACE_CLASS }}
-      height="clamp(296px, 41dvh, 408px)"
+      height="clamp(256px, 35dvh, 336px)"
       messages={SKETCH_BOARD_MESSAGES}
       toolbar={toolbar}
     >
@@ -881,6 +1319,7 @@ export function SketchBoardElement(
           hint={!hasBlock && !hintDismissed}
           ink={ink}
           notice={notice}
+          pulse={pulse && pulseShape ? { ...pulse, shape: pulseShape } : null}
           scan={scan}
           shapesOf={shapesOf}
           onDismissHint={() => setHintDismissed(true)}
