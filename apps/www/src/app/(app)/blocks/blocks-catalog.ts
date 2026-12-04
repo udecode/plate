@@ -45,6 +45,7 @@ const BUSINESS_SLICE_NAMES = new Set([
   'gitsync',
   'guardrails',
   'ink-loop',
+  'meeting-docs',
   'playbooks',
   'procedures',
   'smart-chips',
@@ -140,6 +141,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Sandboxed SEP-1865 MCP Apps ui:// widget inside chat with host-namespaced chips and a live CSP shield.',
       title: 'MCP Apps sandbox',
+    },
+    'meeting-to-spec-demo': {
+      description:
+        'Enhance shorthand call notes into a tracked spec: bold anchors stay, wikilinks and backlinks appear.',
+      title: 'Meeting to spec',
     },
     'mobile-diff-demo': {
       description:
@@ -345,13 +351,6 @@ const VIRAL_BLOCKS = [
     docHref: '/docs/markdown',
     slug: 'markdown-vault-bridge-demo',
     title: 'Markdown Vault Bridge',
-  },
-  {
-    description:
-      'Enhance shorthand call notes into a tracked spec: bold anchors stay, wikilinks and backlinks appear.',
-    docHref: '/docs/suggestion',
-    slug: 'meeting-to-spec-demo',
-    title: 'Meeting to spec',
   },
   {
     description:

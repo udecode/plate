@@ -7511,6 +7511,99 @@
       "type": "registry:component"
     },
     {
+      "name": "meeting-notes-workspace",
+      "title": "Meeting Notes Workspace",
+      "description": "Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks-static.json",
+        "https://platejs.org/r/basic-marks-static.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/editor-static.json",
+        "https://platejs.org/r/list-static.json",
+        "https://platejs.org/r/lock-static.json",
+        "https://platejs.org/r/reference-static.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/suggestion-style.json",
+        "https://platejs.org/r/voice-suggestions.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/meeting-docs-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/meeting-notes-workspace-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/meeting-notes-workspace-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/meeting-notes-workspace.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/meeting-notes-workspace.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "meeting-to-spec-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "meeting-notes-workspace-static",
+      "title": "Meeting Notes Workspace Static",
+      "description": "Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks-static.json",
+        "https://platejs.org/r/basic-marks-static.json",
+        "https://platejs.org/r/editor-static.json",
+        "https://platejs.org/r/list-static.json",
+        "https://platejs.org/r/lock-static.json",
+        "https://platejs.org/r/reference-static.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/meeting-docs-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/meeting-notes-workspace-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/meeting-notes-workspace-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestion"
+          }
+        ],
+        "examples": [
+          "meeting-to-spec-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
@@ -7970,6 +8063,18 @@
       "files": [
         {
           "path": "src/registry/lib/branch-inbox-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "meeting-docs-engine",
+      "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/meeting-docs-engine.ts",
           "type": "registry:lib"
         }
       ],

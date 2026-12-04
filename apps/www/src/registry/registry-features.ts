@@ -2102,4 +2102,50 @@ export const registryFeatures: Registry['items'] = [
     title: 'Workspace Branch Inbox Static',
     type: 'registry:component',
   },
+  {
+    description:
+      'Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.',
+    files: [
+      {
+        path: 'lib/meeting-docs-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/meeting-notes-workspace-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/meeting-notes-workspace.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['meeting-to-spec-demo'],
+    },
+    name: 'meeting-notes-workspace',
+    title: 'Meeting Notes Workspace',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.',
+    files: [
+      {
+        path: 'lib/meeting-docs-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/meeting-notes-workspace-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
+      examples: ['meeting-to-spec-demo'],
+    },
+    name: 'meeting-notes-workspace-static',
+    title: 'Meeting Notes Workspace Static',
+    type: 'registry:component',
+  },
 ];

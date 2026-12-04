@@ -177,6 +177,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Worker（sandbox.<domain>）',
     title: 'MCP Apps 跨源沙箱代理',
   },
+  'meeting-docs': {
+    description:
+      '无机器人浏览器/Electron 音频与 VAD 采集适配器、D1/内存乐观并发会话存储、零留存 R2 音频销毁 Cloudflare Worker，以及可溯源 EmailPress 与 Deck 后续包。',
+    infra: 'Cloudflare Worker + D1 + 零留存 R2（或直连流式）+ BYOK ASR/LLM',
+    title: '会议纪要追踪文档与零留存音频 Worker',
+  },
   playbooks: {
     description:
       '带版本控制的法务条款手册评估、无标记 DOCX 重锚定、带 SHA-256 回执的红线导出与 Worker API。',
@@ -287,6 +293,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
   'template-firewall-signing': '锁定模板防火墙与顺序签署',
   'typst-pdf-real-compilation': '真实 Typst PDF/A 编译与 XMP/Info 元数据校验',
+  'voice-compliance-consent-pii-and-zero-audio':
+    '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
   'workspace-shape-and-e2ee-key-epoch':
     '工作区 Shape ACL、智能体分支写入集与本地 E2EE 密钥代际隔离',

@@ -4726,6 +4726,201 @@
         ]
       }
     ],
+    "meeting-notes-workspace": [
+      {
+        "name": "MeetingNotesWorkspace",
+        "props": [
+          {
+            "name": "consentMode",
+            "required": true,
+            "type": "MeetingConsentMode"
+          },
+          {
+            "name": "meetingId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "meetingTitle",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "segments",
+            "required": true,
+            "type": "readonly TranscriptSegment[]"
+          },
+          {
+            "name": "speakers",
+            "required": true,
+            "type": "readonly MeetingSpeaker[]"
+          },
+          {
+            "name": "actorName",
+            "required": false,
+            "type": "string",
+            "default": "'You'",
+            "description": "Name shown on voice-command provenance; authorship stays `editor.userId`."
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onAuthorizeCapture",
+            "required": false,
+            "type": "() => boolean | Promise<boolean>",
+            "description": "Gate run before any microphone capture starts. Return false to block it."
+          },
+          {
+            "name": "quickCommands",
+            "required": false,
+            "type": "readonly string[]",
+            "default": "EMPTY_COMMANDS"
+          },
+          {
+            "name": "subtitle",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "wikilinkTargets",
+            "required": false,
+            "type": "readonly MeetingWikilinkTarget[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/meeting-notes-workspace.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-segment-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "meeting-anchor-integrity",
+              "meeting-notes-workspace"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Granola-style meeting notes over a Plate editor. Enhance expands the gaps around bold shorthand into tracked proposals with transcript citations, and spoken or typed commands land as tracked edits by the signed-in editor. Render inside `EditorRoot` with `AuthoredPlugin` and `MeetingCitationKit`."
+      },
+      {
+        "name": "MeetingNotesWorkspaceStatic",
+        "props": [
+          {
+            "name": "consentMode",
+            "required": true,
+            "type": "MeetingConsentMode"
+          },
+          {
+            "name": "meetingId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "meetingTitle",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "segments",
+            "required": true,
+            "type": "readonly TranscriptSegment[]"
+          },
+          {
+            "name": "speakers",
+            "required": true,
+            "type": "readonly MeetingSpeaker[]"
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "Value"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "subtitle",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/meeting-notes-workspace-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "meeting-notes-workspace-static"
+            ]
+          }
+        ],
+        "description": "Server-rendered meeting notes: the accepted spec plus its diarized transcript. Citations are anchor links into the transcript, so jumping to a turn and highlighting it needs no client JavaScript."
+      }
+    ],
+    "meeting-notes-workspace-static": [
+      {
+        "name": "MeetingNotesWorkspaceStatic",
+        "props": [
+          {
+            "name": "consentMode",
+            "required": true,
+            "type": "MeetingConsentMode"
+          },
+          {
+            "name": "meetingId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "meetingTitle",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "segments",
+            "required": true,
+            "type": "readonly TranscriptSegment[]"
+          },
+          {
+            "name": "speakers",
+            "required": true,
+            "type": "readonly MeetingSpeaker[]"
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "Value"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "subtitle",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/meeting-notes-workspace-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "meeting-notes-workspace-static"
+            ]
+          }
+        ],
+        "description": "Server-rendered meeting notes: the accepted spec plus its diarized transcript. Citations are anchor links into the transcript, so jumping to a turn and highlighting it needs no client JavaScript."
+      }
+    ],
     "mention": [
       {
         "name": "MentionCombobox",

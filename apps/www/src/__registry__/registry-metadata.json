@@ -1,5 +1,5 @@
 {
-  "generation": "6e9528275f57a2fa37a417e3bdac7d81caf2ebec886e3f3462f89dc29e278260",
+  "generation": "4f6e3a6d5d296ae518a2588a6127e9a9d312e2c6a34f49fdbd0af41946b2ee84",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7634,6 +7634,100 @@
           ]
         },
         {
+          "description": "Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace",
+          "title": "Meeting Notes Workspace",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static",
+            "@plate/suggestion-review-bar",
+            "@plate/suggestion-style",
+            "@plate/voice-suggestions",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace-static",
+          "title": "Meeting Notes Workspace Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8098,6 +8192,18 @@
             }
           ],
           "name": "branch-inbox-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "meeting-docs-engine",
           "type": "registry:lib"
         },
         {
@@ -20861,6 +20967,100 @@
           ]
         },
         {
+          "description": "Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace",
+          "title": "Meeting Notes Workspace",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static",
+            "@plate/suggestion-review-bar",
+            "@plate/suggestion-style",
+            "@plate/voice-suggestions",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace-static",
+          "title": "Meeting Notes Workspace Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -21325,6 +21525,18 @@
             }
           ],
           "name": "branch-inbox-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "meeting-docs-engine",
           "type": "registry:lib"
         },
         {
@@ -34086,6 +34298,100 @@
           ]
         },
         {
+          "description": "Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace",
+          "title": "Meeting Notes Workspace",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static",
+            "@plate/suggestion-review-bar",
+            "@plate/suggestion-style",
+            "@plate/voice-suggestions",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/meeting-notes-workspace-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/meeting-notes-workspace-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestion"
+              }
+            ],
+            "examples": [
+              "meeting-to-spec-demo"
+            ]
+          },
+          "name": "meeting-notes-workspace-static",
+          "title": "Meeting Notes Workspace Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks-static",
+            "@plate/editor-static",
+            "@plate/list-static",
+            "@plate/lock-static",
+            "@plate/reference-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -34550,6 +34856,18 @@
             }
           ],
           "name": "branch-inbox-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
+          "files": [
+            {
+              "path": "lib/meeting-docs-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "meeting-docs-engine",
           "type": "registry:lib"
         },
         {

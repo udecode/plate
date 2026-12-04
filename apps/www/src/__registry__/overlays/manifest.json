@@ -745,8 +745,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "6e9528275f57a2fa37a417e3bdac7d81caf2ebec886e3f3462f89dc29e278260",
-  "itemCount": 307,
+  "generation": "4f6e3a6d5d296ae518a2588a6127e9a9d312e2c6a34f49fdbd0af41946b2ee84",
+  "itemCount": 310,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "0c58a5de0126b3cfde7bf9375bc0d2b9382b1c9682f14332cbd1ee224c940ccc",
@@ -1585,6 +1585,9 @@
     "r/media-video-static.json": "f56467fd33f98f4de9bcd1e8593638e8299df6bc5cde30e238c5c9b3104b210d",
     "r/media-video.json": "2871a8e74656858bc3c906bc24e232b444aa7a8ca661193c58aaeeaa44c41dc9",
     "r/media.json": "58f89ed966e0a62996771713f2bb1632e3c7ef1d4e8fcf786325453a0200b78b",
+    "r/meeting-docs-engine.json": "78747585d98d404252b49635d0246d919e80fdb29558c039c2181765f016d072",
+    "r/meeting-notes-workspace-static.json": "eca2417ccc7a3a97dd727d9b61912ce7044a75be14301fddfbe8352b8f838edb",
+    "r/meeting-notes-workspace.json": "44273e534e0633c9fee1ae3b770398d1a9f5b5b5c92b650629cc9a4452a11739",
     "r/meeting-to-spec-demo.json": "566d5ea4b3633af49938a0e7f739d0d77d911c46817ce2f122ec3a96b35ab994",
     "r/meeting-to-spec.json": "c1244cdb005b64259dd60bd9307000a1ad78129cbbd48598529e7e23f027a077",
     "r/mention-static.json": "3395ffefdf3d6e3172f08f743cd1d4fc380028a17301795ebc56b7a01d0c9c67",
@@ -1620,7 +1623,7 @@
     "r/records.json": "846866d7fe5b81c7c868a19a2bef02c3217f65706cd569f93b1566cb9e6e355f",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "8503befcd7c83316a3f089f230dd2f5bbea537f781aa347909558d1fcab324ea",
+    "r/registry.json": "8d4fdc1ecc3829706defe09b2af79a75e1b32655664743175d04d4149c364ca3",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

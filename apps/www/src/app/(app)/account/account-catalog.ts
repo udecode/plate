@@ -208,6 +208,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'row-automation-policy',
         title: 'Row automations & approval locks',
       },
+      {
+        id: 'voice-compliance-consent-pii-and-zero-audio',
+        title:
+          'Voice compliance consent gates, pre-egress PII/speaker redaction, zero-audio purge & WORM provenance',
+      },
     ],
     id: 'approvals',
   },
@@ -683,6 +688,31 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'governance',
+    demoHref: '/blocks/meeting-to-spec-demo',
+    description:
+      'Botless browser/Electron audio and energy-VAD capture adapters, D1/Memory optimistic-CAS session store, fail-closed zero-platejs Cloudflare Worker with crash-safe zero-retention R2 audio discard, and grounded EmailPress and Deck follow-up packs.',
+    docHref: '/docs/pro/slices/meeting-docs',
+    files: [
+      '@lib/meeting-docs/meeting-docs-engine.ts',
+      '@lib/meeting-docs/audio-capture-adapters.ts',
+      '@lib/meeting-docs/meeting-docs-store.ts',
+      '@lib/meeting-docs/meeting-docs-worker.ts',
+      '@lib/meeting-docs/README.md',
+    ],
+    infra:
+      'Cloudflare Worker + D1 + zero-retention R2 (or direct stream) + BYOK ASR/LLM',
+    name: 'meeting-docs',
+    registryDependencies: [
+      '@plate/meeting-docs-engine',
+      '@plate/meeting-notes-workspace',
+      '@plate/suggestion-review-bar',
+      '@plate/reference',
+    ],
+    relatedPluginHref: '/docs/suggestion',
+    title: 'Meeting-to-Tracked-Doc & Zero-Retention Audio Worker',
+  },
+  {
+    category: 'governance',
     demoHref: '/blocks/playbook-demo',
     description:
       'Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, and Worker API.',
@@ -911,7 +941,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

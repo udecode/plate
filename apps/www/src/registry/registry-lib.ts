@@ -63,4 +63,17 @@ export const registryLib: Registry['items'] = [
     name: 'branch-inbox-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.',
+    files: [
+      {
+        path: 'lib/meeting-docs-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'meeting-docs-engine',
+    type: 'registry:lib',
+  },
 ];

@@ -1,0 +1,55 @@
+---
+title: 会议纪要与零留存音频
+description: 在 Cloudflare Workers 与 D1 上运行无机器人浏览器/Electron 音频采集、速记锚定扩写、防崩溃零留存 R2 音频销毁以及可溯源 EmailPress 与 Deck 后续包。
+---
+
+<ComponentPreview
+  name="meeting-to-spec-demo"
+  height="720px"
+  caption="将速记会议笔记扩写为可追踪规格文档：人工加粗锚点保持不变，AI 扩写内容以可审阅建议和可点击时间戳引文呈现。"
+/>
+
+<ProSliceInfo name="meeting-docs" />
+
+## 解决的问题
+
+- 通过客户端能量语音活动检测（`EnergyVad`）采集浏览器麦克风/标签页音频与 Electron 桌面回环音频，无需向会议室注入录屏机器人。
+- 在 Cloudflare D1 中持久化会议会话、转写片段、录制同意记录与扩写检查点，提供乐观并发校验（`expectedVersion`）与限定作用域的 `Idempotency-Key` 幂等重放保护。
+- 提供防崩溃的零留存音频销毁流程：上传前先在 D1 登记临时 R2 音频对象，转写完成后的 `finally` 中立即删除，并配合定时 Cron 清理滞留孤儿对象；也支持完全不落盘 R2 的直连流式模式。
+- 生成可直接输入 `@plate-pro/emailpress` 与 `@plate-pro/deck` 的可溯源后续邮件与演示文稿，并可无缝接入 `@plate-business/security-kernel`，强制执行服务端双端同意门禁、HIPAA 目标 BAA 校验、出站前 PII/发言人脱敏、零音频 TTL 销毁校验与防篡改溯源回执。
+
+## 快速开始
+
+```ts
+import {
+  D1MeetingDocsStore,
+  createMeetingDocsWorkerHandler,
+} from '@/lib/meeting-docs/meeting-docs-worker';
+
+export default {
+  fetch(request: Request, env: { AUDIO_TEMP?: R2Bucket; DB: D1Database }) {
+    const store = new D1MeetingDocsStore(env.DB);
+    const handler = createMeetingDocsWorkerHandler({
+      asrAdapter: myByokAsrAdapter,
+      authenticate: async (req) => verifySession(req),
+      enhanceAdapter: myByokEnhanceAdapter,
+      r2: env.AUDIO_TEMP,
+      store,
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## 随附私有参考手册
+
+运行 `npx shadcn@latest add @plate-pro/meeting-docs` 或 `npx @platejs/cli sync @plate-pro/meeting-docs` 时，会同步将 `@lib/meeting-docs/README.md` 复制到你的代码库，包含完整路由规范、D1 迁移说明、零留存 R2 生命周期配置、Cloudflare 部署脚本用法以及 Business 安全守卫接入指南。
+
+## 相关文档
+
+- [安全内核](/cn/docs/business/security-kernel)
+- [EmailPress](/cn/docs/pro/slices/emailpress)
+- [幻灯片演示文稿](/cn/docs/pro/slices/deck)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、30 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Potion、Paper、Plate Agent、31 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、30 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、31 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
 
 - **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
 - **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
@@ -22,7 +22,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 ## 自有源码 `@plate-pro/*` 模块
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 30 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 31 个模块直接安装到你的代码库。
 
 | 模块 | 包含能力 | 文档与演示 | 安装命令 |
 | --- | --- | --- | --- |
@@ -47,6 +47,7 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 | `@plate-pro/guardrails` | 抗绕过规则包引擎、Vale 导入器、带 DLP 脱敏的 LanguageTool 与可溯源 LLM 适配器以及检查 Worker | [文档](/cn/docs/pro/slices/guardrails)、[演示](/blocks/guardrails-demo) | `npx shadcn@latest add @plate-pro/guardrails` |
 | `@plate-pro/ink-loop` | 结合 `BaseInkPlugin`、同步服务器智能体与 DO/MCP Worker 的手写批注与服务端 AI 审阅房间 | [文档](/cn/docs/pro/slices/ink-loop)、[演示](/blocks/ink-demo) | `npx shadcn@latest add @plate-pro/ink-loop` |
 | `@plate-pro/live-blocks` | 47 个 Plate 风格垂直组件、零 JS RSC 静态渲染器、无 `platejs` 依赖的 SpecStream 与视觉 Worker、`If-Match` CAS 操作及 `Records`/智能卡片绑定 | [文档](/cn/docs/pro/slices/live-blocks)、[演示](/blocks/live-block-demo) | `npx shadcn@latest add @plate-pro/live-blocks` |
+| `@plate-pro/meeting-docs` | 无机器人浏览器/Electron 音频与 VAD 适配器、D1/内存 CAS 会话存储、防崩溃零留存 R2 音频销毁 Worker 及可溯源 EmailPress/Deck 后续包 | [文档](/cn/docs/pro/slices/meeting-docs)、[演示](/blocks/meeting-to-spec-demo) | `npx shadcn@latest add @plate-pro/meeting-docs` |
 | `@plate-pro/playbooks` | 版本化法务条款手册评估、无标记 DOCX 重锚定、带 SHA-256 回执的红线导出与 Worker API | [文档](/cn/docs/pro/slices/playbooks)、[演示](/blocks/playbook-demo) | `npx shadcn@latest add @plate-pro/playbooks` |
 | `@plate-pro/playwright-suite` | 可直接运行的 Playwright 浏览器测试套件，覆盖输入、IME 组合输入、斜杠命令、表格、双标签同步、Ink 与移动端 | [文档](/cn/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
 | `@plate-pro/potion-mobile` | Expo + `react-native-webview` 伴侣应用，含 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏 | [文档](/cn/docs/pro/slices/potion-mobile) | `npx shadcn@latest add @plate-pro/potion-mobile` |

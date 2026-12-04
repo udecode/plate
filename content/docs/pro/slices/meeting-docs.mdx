@@ -1,0 +1,55 @@
+---
+title: Meeting Docs
+description: Run botless browser or Electron audio capture, shorthand-anchored enhancement, crash-safe zero-retention R2 audio discard, and grounded EmailPress and Deck follow-up packs on Cloudflare Workers and D1.
+---
+
+<ComponentPreview
+  name="meeting-to-spec-demo"
+  height="720px"
+  caption="Enhance shorthand call notes into a tracked spec: human bold anchors stay untouched while AI expansions arrive as reviewable suggestions with clickable timestamp citations."
+/>
+
+<ProSliceInfo name="meeting-docs" />
+
+## What it solves
+
+- Captures browser microphone or tab audio and Electron desktop loopback streams with client-side energy voice-activity detection (`EnergyVad`) without injecting a meeting bot into the call.
+- Stores meeting sessions, transcript segments, consent records, and enhancement checkpoints in Cloudflare D1 with optimistic concurrency checks (`expectedVersion`) and scoped `Idempotency-Key` replay safety.
+- Runs crash-safe zero-retention audio discard: temporary R2 audio objects are tracked in D1 before upload, deleted immediately in `finally` after transcription, and swept by a scheduled Cron pass so raw audio never lingers after a Worker crash, or bypasses R2 completely in direct-stream mode.
+- Compiles grounded follow-up summaries and slide decks directly compatible with `@plate-pro/emailpress` and `@plate-pro/deck`, while pairing with `@plate-business/security-kernel` for server-enforced consent gates, HIPAA destination BAA verification, pre-egress PII scrubbing, zero-audio TTL purge audits, and tamper-evident provenance receipts.
+
+## Quickstart
+
+```ts
+import {
+  D1MeetingDocsStore,
+  createMeetingDocsWorkerHandler,
+} from '@/lib/meeting-docs/meeting-docs-worker';
+
+export default {
+  fetch(request: Request, env: { AUDIO_TEMP?: R2Bucket; DB: D1Database }) {
+    const store = new D1MeetingDocsStore(env.DB);
+    const handler = createMeetingDocsWorkerHandler({
+      asrAdapter: myByokAsrAdapter,
+      authenticate: async (req) => verifySession(req),
+      enhanceAdapter: myByokEnhanceAdapter,
+      r2: env.AUDIO_TEMP,
+      store,
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/meeting-docs` or `npx @platejs/cli sync @plate-pro/meeting-docs` copies `@lib/meeting-docs/README.md` into your repository with full route specs, D1 migration notes, zero-retention R2 lifecycle configuration, Cloudflare deploy script usage, and Business guard wiring notes.
+
+## Related
+
+- [Security Kernel](/docs/business/security-kernel)
+- [EmailPress](/docs/pro/slices/emailpress)
+- [Slide Deck](/docs/pro/slices/deck)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)
