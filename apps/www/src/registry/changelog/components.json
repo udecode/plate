@@ -24,6 +24,14 @@
       "2026-12-02-add-deck-presenter",
       "2026-12-02-export-shell-and-popover-craft"
     ],
+    "e2ee-vault-engine": ["2026-12-04-e2ee-vault-and-recovery-kit"],
+    "e2ee-room-console": ["2026-12-04-e2ee-vault-and-recovery-kit"],
+    "recovery-kit-sheet": ["2026-12-04-e2ee-vault-and-recovery-kit"],
+    "recovery-kit-sheet-static": ["2026-12-04-e2ee-vault-and-recovery-kit"],
+    "local-sync-demo": [
+      "2026-12-04-e2ee-vault-and-recovery-kit",
+      "2026-12-04-local-sync-status-and-demo"
+    ],
     "live-block": [
       "2026-12-04-fix-ui-sdk-and-es2017-types",
       "2026-12-03-live-block",
@@ -102,7 +110,6 @@
       "2026-12-02-polish-emailpress-demo"
     ],
     "local-sync-status": ["2026-12-04-local-sync-status-and-demo"],
-    "local-sync-demo": ["2026-12-04-local-sync-status-and-demo"],
     "markdown-vault-bridge": ["2026-12-04-markdown-vault-bridge-demo"],
     "markdown-vault-bridge-demo": ["2026-12-04-markdown-vault-bridge-demo"],
     "meeting-to-spec": ["2026-12-04-meeting-to-spec-demo"],

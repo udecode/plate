@@ -1,0 +1,54 @@
+---
+title: Sovereign E2EE Vault
+description: Run zero-knowledge Cloudflare D1 and R2 backup snapshots, blinded SAS and QR pairing mailboxes, M-of-N trustee escrow, and offline .platevault.enc CLI recovery.
+---
+
+<ComponentPreview
+  name="local-sync-demo"
+  height="720px"
+  caption="Pair a new device with Matrix-style 7-emoji SAS or QR verification, revoke lost devices across workspaces, print a 12-word recovery kit, and export or restore signed .platevault.enc archives."
+/>
+
+<ProSliceInfo name="e2ee-vault" />
+
+## What it solves
+
+- Composes beside `@plate-pro/collab-do` `BlindRelayRoom` with a zero-`platejs` Cloudflare Worker (`createE2eeVaultWorkerHandler`) that stores only ciphertext `.platevault.enc` snapshots in R2 and monotonic `backupSeq` high-water counters in D1.
+- Enforces strict Origin allowlists, `?token=` query-string refusal, streaming byte limits (`64 KiB` control payloads and `16 MiB` archives), zero-plaintext opacity checks, and SHA-256 Bearer-hashed single-use pairing mailboxes.
+- Supports M-of-N GF(256) Shamir trustee-wrapped recovery escrow slots so organizations can recover encrypted rooms without storing plaintext keys on the server.
+- Ships a zero-dependency offline CLI (`e2ee-vault-cli.ts` with `inspect`, `verify`, `decrypt`, and `recover-escrow`) that restores linked Markdown and JSON documents without a live server (`recoveryMode: 'offline-fork-to-new-genesis'`, exclusive `wx` writes, and path-traversal protection).
+- Pairs with `@plate-business/security-kernel` for separation-of-duties non-self-approval on escrow release and revocation, tamper-evident WORM audit receipts, and archive opacity enforcement.
+
+## Quickstart
+
+```ts
+import {
+  D1E2eeVaultStore,
+  createE2eeVaultWorkerHandler,
+} from '@/lib/e2ee-vault/e2ee-vault-worker';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database; VAULT_R2: R2Bucket }) {
+    const store = new D1E2eeVaultStore(env.DB, env.VAULT_R2);
+    const handler = createE2eeVaultWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      store,
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/e2ee-vault` or `npx @platejs/cli sync @plate-pro/e2ee-vault` copies `@lib/e2ee-vault/README.md` into your repository with full route specs, D1 migration notes, R2 lifecycle configuration, `plate-deploy-cloudflare` (`v1.35.0+`) usage, and Business guard wiring notes.
+
+## Related
+
+- [Local Sync](/docs/local-sync)
+- [Cloudflare DO Collab](/docs/pro/slices/collab-do)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

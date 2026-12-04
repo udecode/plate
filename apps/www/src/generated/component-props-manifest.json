@@ -3231,6 +3231,118 @@
         ]
       }
     ],
+    "e2ee-room-console": [
+      {
+        "name": "E2eeRoomConsole",
+        "props": [
+          {
+            "name": "activeDocId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "adminOnline",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "newDevice",
+            "required": true,
+            "type": "Readonly<{ deviceId: string; name: string }>"
+          },
+          {
+            "name": "onActiveDocChange",
+            "required": true,
+            "type": "(docId: string) => void"
+          },
+          {
+            "name": "onSync",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "room",
+            "required": true,
+            "type": "E2eeRoom"
+          },
+          {
+            "name": "syncing",
+            "required": true,
+            "type": "boolean"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/e2ee-room-console.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-e2ee-action",
+            "values": [
+              "confirm-pair",
+              "export-archive",
+              "open-pair",
+              "verify-archive",
+              "verify-archive-escrow"
+            ]
+          },
+          {
+            "name": "data-e2ee-archive-opaque"
+          },
+          {
+            "name": "data-e2ee-archive-restored",
+            "values": [
+              "false",
+              "true"
+            ]
+          },
+          {
+            "name": "data-e2ee-doc-tab"
+          },
+          {
+            "name": "data-e2ee-paired-device"
+          },
+          {
+            "name": "data-e2ee-revocation-proof"
+          },
+          {
+            "name": "data-e2ee-revoked-device"
+          },
+          {
+            "name": "data-e2ee-rotation-journal"
+          },
+          {
+            "name": "data-e2ee-rotation-status"
+          },
+          {
+            "name": "data-e2ee-sas-digits"
+          },
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-local-sync-action",
+            "values": [
+              "rotate-epoch",
+              "sync-relay"
+            ]
+          },
+          {
+            "name": "data-local-sync-relay-trigger"
+          },
+          {
+            "name": "data-local-sync-zero-plaintext"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "e2ee-room-console"
+            ]
+          }
+        ],
+        "description": "Toolbar for a multi-doc E2EE room: linked-doc switcher, blind relay inspector, device pairing and revocation, encrypted archive export, and room-wide key rotation."
+      }
+    ],
     "editor": [
       {
         "name": "Editor",
@@ -6863,6 +6975,115 @@
           }
         ],
         "description": "Counts of each dry-run action, as compact pills."
+      }
+    ],
+    "recovery-kit-sheet": [
+      {
+        "name": "QrCode",
+        "props": [
+          {
+            "name": "label",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/recovery-kit-sheet.tsx",
+        "description": "QR code drawn as one SVG path, dark on white in both themes."
+      },
+      {
+        "name": "RecoveryKitSheet",
+        "props": [
+          {
+            "name": "phrase",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "spaceId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "archiveName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/recovery-kit-sheet.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-recovery-kit-print"
+          },
+          {
+            "name": "data-recovery-kit-verified"
+          },
+          {
+            "name": "data-recovery-kit-word"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "recovery-kit-sheet"
+            ]
+          }
+        ],
+        "description": "Printable recovery kit for an E2EE room: the 12-word recovery phrase, its QR code, the space ID, the offline restore command, and a check that the owner wrote the words down correctly. Client-only: the phrase never leaves the browser."
+      }
+    ],
+    "recovery-kit-sheet-static": [
+      {
+        "name": "RecoveryKitSheetStatic",
+        "props": [
+          {
+            "name": "spaceId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "archiveName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/recovery-kit-sheet-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-recovery-kit-blank"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "recovery-kit-sheet-static"
+            ]
+          }
+        ],
+        "description": "Printable blank recovery kit for an E2EE room: 12 numbered boxes to fill in by hand, the space ID, and the offline restore command. It never takes a recovery phrase, so it is safe to render on the server."
       }
     ],
     "reference": [

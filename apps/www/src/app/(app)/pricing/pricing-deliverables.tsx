@@ -141,6 +141,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Worker + D1',
     title: '嵌套文档标签页工作区',
   },
+  'e2ee-vault': {
+    description:
+      '自托管零知识 Cloudflare D1/R2 .platevault.enc 盲态快照备份 Worker、SAS/QR 配对盲投信箱、M-of-N 受托人托管槽位与零依赖离线恢复 CLI。',
+    infra: 'Cloudflare Worker + D1 + R2 + 离线 Node/Bun CLI',
+    title: '主权端到端加密知识库备份 Worker 与离线 CLI',
+  },
   emailpress: {
     description:
       'Web 与 Outlook/Gmail/深色模式双端邮件 HTML 编译器、Resend 批量/广播适配器、订阅权限控制与 RFC 8058 退订。',
@@ -279,6 +285,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'context-chips-command-bar': '上下文标签与命令栏权限范围',
   'deck-redaction': '幻灯片演示文稿脱敏',
   'document-tabs-acl': '文档标签页 ACL 隔离',
+  'e2ee-recovery-escrow-revocation-and-opacity':
+    '主权 E2EE M-of-N 受托人托管、职责分离设备吊销、WORM per1. 回执与 .platevault.enc 零明文不透明性',
   'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',
   'formal-approvals-governance': '正式审批与签名回执',
   'gitsync-premerge-security': 'Git/MDX 合并前安全门禁',

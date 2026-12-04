@@ -175,6 +175,22 @@ await editor.api.localSync.whenReady();
 - **零知识中继校验：** `createBlindRelay()` 在不持有明文解密密钥的情况下验证纪元链签名、写入者角色与 Ed25519 信封签名，并默认拒绝过期纪元写入（`rejectStaleEpochWrites: true`）。
 - **不可读信封保留：** 使用当前设备无权解封的纪元加密的信封会保留在 `editor.api.localSync.unreadable()` 中，不会中断文档水合。
 
+## 主权 E2EE 密钥库、配对与恢复
+
+安装 MIT 开源的加密引擎与可复制控制台/恢复组件，无需向服务端暴露明文密钥即可管理多文档 E2EE 房间：
+
+```bash
+npx shadcn@latest add @plate/e2ee-vault-engine @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/recovery-kit-sheet-static
+```
+
+- **纯 TypeScript 密钥库引擎（`@plate/e2ee-vault-engine`）：** 零外部依赖的 `e2ee-vault-engine.ts` 实现 BIP-39 12 词恢复助记词与确定性 X25519 密钥对、Matrix 风格 commit-then-reveal 临时 X25519 7 表情符号 SAS 校验、ISO/IEC 18004 二维码载荷（Versions 1-20）、GF(256) Shamir M-of-N 受托人密钥封装以及 Ed25519 签名 `.platevault.enc` v1 归档。
+- **房间控制台（`@plate/e2ee-room-console`）：** 提供 `<E2eeRoomConsole>`，支持多文档 SAS/QR 设备配对、在线设备列表查看、跨纪元即时吊销设备以及 `.platevault.enc` 归档导出与恢复。
+- **可打印恢复套件（`@plate/recovery-kit-sheet`、`@plate/recovery-kit-sheet-static`）：** 提供 `<RecoveryKitSheet>` 与零 JS RSC `<RecoveryKitSheetStatic>`，用于打印 12 词恢复单与受托人分片交接。
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/e2ee-vault`](/cn/docs/pro/slices/e2ee-vault)，交付零 `platejs` 依赖的 Cloudflare D1/R2 盲态快照备份 Worker、单次使用 SAS/QR 配对盲投信箱、M-of-N 受托人托管槽位与零依赖离线 `.platevault.enc` 恢复 CLI。Plate Business 在此基础上增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`policy.e2eeRecovery`），强制执行托管释放与设备吊销的职责分离（禁止自批）、WORM 优先的 `per1.` 审计回执以及 `plate verify --suite e2ee-recovery` CI。详见[定价](/cn/pricing)。
+
 ## API 参考
 
 ### `LocalSyncPlugin.create(options)`

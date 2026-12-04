@@ -603,7 +603,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.',
+      'An end-to-end encrypted room with two linked docs: Laptop and Field iPad edit offline, sync signed envelopes over a blind relay, resolve a cold-merge conflict, pair a new device by emoji code, revoke a lost one, rotate keys room-wide, and export an encrypted archive with a printable recovery kit.',
     files: [
       {
         path: 'examples/local-sync-demo.tsx',

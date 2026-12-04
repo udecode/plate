@@ -7689,6 +7689,106 @@
       "type": "registry:component"
     },
     {
+      "name": "e2ee-room-console",
+      "title": "E2EE Room Console",
+      "description": "Multi-doc E2EE room toolbar: linked-doc switcher, blind relay inspector, QR and emoji SAS device pairing, instant revocation with a rejected-write check, room-wide key rotation journal, and encrypted .platevault.enc archive export and restore.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/e2ee-vault-engine.json",
+        "https://platejs.org/r/local-sync-status.json",
+        "https://platejs.org/r/recovery-kit-sheet.json",
+        "badge",
+        "button",
+        "dialog",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/e2ee-room-console.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/e2ee-room-console.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/local-sync",
+            "title": "Local Sync"
+          }
+        ],
+        "examples": [
+          "local-sync-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "recovery-kit-sheet",
+      "title": "Recovery Kit Sheet",
+      "description": "Printable 12-word recovery kit with a numbered word grid, QR code, space ID, offline restore command, and a check that the words were written down correctly.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/e2ee-vault-engine.json",
+        "button",
+        "dialog",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/recovery-kit-sheet.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/recovery-kit-sheet.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/local-sync",
+            "title": "Local Sync"
+          }
+        ],
+        "examples": [
+          "local-sync-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "recovery-kit-sheet-static",
+      "title": "Recovery Kit Sheet Static",
+      "description": "Server-safe blank recovery kit with 12 numbered boxes to fill in by hand, the space ID, and the offline restore command. Never takes a recovery phrase.",
+      "dependencies": [
+        "cn"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/recovery-kit-sheet-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/recovery-kit-sheet-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/local-sync",
+            "title": "Local Sync"
+          }
+        ],
+        "examples": [
+          "local-sync-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
@@ -8172,6 +8272,18 @@
       "files": [
         {
           "path": "src/registry/lib/supertags-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "e2ee-vault-engine",
+      "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/e2ee-vault-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -9532,18 +9644,19 @@
     {
       "name": "local-sync-demo",
       "title": "Local Sync & E2EE",
-      "description": "Two local devices (Laptop and Field iPad) edit a field brief offline, transmit signed AES-256-GCM envelopes over a zero-knowledge blind relay, resolve a live cold-merge conflict, and rotate key epochs.",
+      "description": "An end-to-end encrypted room with two linked docs: Laptop and Field iPad edit offline, sync signed envelopes over a blind relay, resolve a cold-merge conflict, pair a new device by emoji code, revoke a lost one, rotate keys room-wide, and export an encrypted archive with a printable recovery kit.",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/e2ee-room-console.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/list.json",
         "https://platejs.org/r/local-sync-status.json",
-        "button",
-        "popover"
+        "https://platejs.org/r/recovery-kit-sheet.json",
+        "button"
       ],
       "files": [
         {

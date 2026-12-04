@@ -1,0 +1,54 @@
+---
+title: 主权端到端加密知识库备份
+description: 在 Cloudflare Workers、D1 与 R2 上运行零知识密文快照备份、SAS/QR 配对盲投信箱、M-of-N 受托人托管及离线 .platevault.enc 恢复 CLI。
+---
+
+<ComponentPreview
+  name="local-sync-demo"
+  height="720px"
+  caption="通过 Matrix 风格 7 表情符号 SAS 或二维码完成多文档设备配对，一键吊销丢失设备，打印 12 词恢复套件，并导出或恢复带签名的 .platevault.enc 归档。"
+/>
+
+<ProSliceInfo name="e2ee-vault" />
+
+## 解决的问题
+
+- 与 `@plate-pro/collab-do` 的 `BlindRelayRoom` 协同工作，通过零 `platejs` 依赖的 Cloudflare Worker（`createE2eeVaultWorkerHandler`）在 R2 中仅存储 `.platevault.enc` 密文快照，并在 D1 中维护单调递增的 `backupSeq` 高水位线。
+- 强制执行严格 Origin 白名单、拒绝 `?token=` 查询参数、流式字节上限（控制面 `64 KiB` / 归档 `16 MiB`）、零明文不透明性校验与基于 SHA-256 Bearer 哈希的单次使用配对信箱。
+- 支持 M-of-N GF(256) Shamir 受托人密钥托管槽位，使组织在不向服务端暴露明文密钥的前提下完成加密房间恢复。
+- 提供零依赖离线恢复 CLI（`e2ee-vault-cli.ts`，支持 `inspect`、`verify`、`decrypt`、`recover-escrow`），无需在线服务器即可恢复关联 Markdown 与 JSON 文档（`recoveryMode: 'offline-fork-to-new-genesis'`、独占 `wx` 写入与路径穿越防护）。
+- 可无缝接入 `@plate-business/security-kernel`，强制执行托管释放与设备吊销的职责分离（禁止自批）、防篡改 WORM 审计回执以及归档零明文不透明性校验。
+
+## 快速开始
+
+```ts
+import {
+  D1E2eeVaultStore,
+  createE2eeVaultWorkerHandler,
+} from '@/lib/e2ee-vault/e2ee-vault-worker';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database; VAULT_R2: R2Bucket }) {
+    const store = new D1E2eeVaultStore(env.DB, env.VAULT_R2);
+    const handler = createE2eeVaultWorkerHandler({
+      allowedOrigins: ['https://app.example.com'],
+      authenticate: async (req) => verifySession(req),
+      store,
+    });
+
+    return handler(request);
+  },
+};
+```
+
+## 随附私有参考手册
+
+运行 `npx shadcn@latest add @plate-pro/e2ee-vault` 或 `npx @platejs/cli sync @plate-pro/e2ee-vault` 时，会同步将 `@lib/e2ee-vault/README.md` 复制到你的代码库，包含完整路由规范、D1 迁移说明、R2 生命周期配置、`plate-deploy-cloudflare`（`v1.35.0+`）脚本用法以及 Business 安全守卫接入指南。
+
+## 相关文档
+
+- [本地同步](/cn/docs/local-sync)
+- [Cloudflare DO 协作](/cn/docs/pro/slices/collab-do)
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

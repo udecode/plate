@@ -175,6 +175,22 @@ Key E2EE and relay contracts:
 - **Zero-knowledge relay verification:** `createBlindRelay()` verifies the signed epoch chain, writer roles, and Ed25519 envelope signatures while rejecting stale-epoch writes (`rejectStaleEpochWrites: true` by default) without holding plaintext decryption keys.
 - **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
 
+## Sovereign E2EE Vault, Pairing & Recovery
+
+Install the MIT vault engine and copied console/recovery UI primitives to manage multi-document E2EE rooms without sending plaintext keys to the server:
+
+```bash
+npx shadcn@latest add @plate/e2ee-vault-engine @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/recovery-kit-sheet-static
+```
+
+- **Pure-TS vault engine (`@plate/e2ee-vault-engine`):** Zero-import `e2ee-vault-engine.ts` implements BIP-39 12-word recovery phrases with deterministic X25519 keypairs, Matrix-style commit-then-reveal ephemeral X25519 7-emoji SAS verification, ISO/IEC 18004 QR payloads (Versions 1 to 20), GF(256) Shamir M-of-N trustee wrapping, and Ed25519-signed `.platevault.enc` v1 archives.
+- **Room console (`@plate/e2ee-room-console`):** Renders `<E2eeRoomConsole>` for multi-document SAS and QR device pairing, active device roster inspection, instant device revocation across epochs, and `.platevault.enc` archive export and restore.
+- **Printable recovery kit (`@plate/recovery-kit-sheet`, `@plate/recovery-kit-sheet-static`):** Renders `<RecoveryKitSheet>` and zero-JS RSC `<RecoveryKitSheetStatic>` for printable 12-word recovery sheets and trustee share handoff.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/e2ee-vault`](/docs/pro/slices/e2ee-vault) for a zero-`platejs` Cloudflare D1/R2 blind-snapshot backup Worker, single-use SAS/QR pairing rendezvous mailboxes, M-of-N trustee escrow custody slots, and a zero-dependency offline `.platevault.enc` recovery CLI. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.e2eeRecovery`) for separation-of-duties non-self-approval on escrow release and revocation, WORM-first `per1.` audit receipts, and `plate verify --suite e2ee-recovery` CI. See [Pricing](/pricing).
+
 ## API Reference
 
 ### `LocalSyncPlugin.create(options)`

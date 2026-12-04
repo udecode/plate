@@ -2212,4 +2212,57 @@ export const registryFeatures: Registry['items'] = [
     title: 'Workspace Supertags Static',
     type: 'registry:component',
   },
+  {
+    description:
+      'Multi-doc E2EE room toolbar: linked-doc switcher, blind relay inspector, QR and emoji SAS device pairing, instant revocation with a rejected-write check, room-wide key rotation journal, and encrypted .platevault.enc archive export and restore.',
+    files: [
+      {
+        path: 'components/editor/e2ee-room-console.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
+      examples: ['local-sync-demo'],
+      label: 'New',
+    },
+    name: 'e2ee-room-console',
+    title: 'E2EE Room Console',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Printable 12-word recovery kit with a numbered word grid, QR code, space ID, offline restore command, and a check that the words were written down correctly.',
+    files: [
+      {
+        path: 'components/editor/recovery-kit-sheet.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
+      examples: ['local-sync-demo'],
+      label: 'New',
+    },
+    name: 'recovery-kit-sheet',
+    title: 'Recovery Kit Sheet',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server-safe blank recovery kit with 12 numbered boxes to fill in by hand, the space ID, and the offline restore command. Never takes a recovery phrase.',
+    files: [
+      {
+        path: 'components/editor/recovery-kit-sheet-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
+      examples: ['local-sync-demo'],
+    },
+    name: 'recovery-kit-sheet-static',
+    title: 'Recovery Kit Sheet Static',
+    type: 'registry:component',
+  },
 ];

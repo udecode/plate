@@ -110,6 +110,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Markdown vault CloudSafe frontmatter, FolderAuthorityLock, embed ACL & MCP capability firewall',
       },
+      {
+        id: 'e2ee-recovery-escrow-revocation-and-opacity',
+        title:
+          'Sovereign E2EE M-of-N trustee escrow, SoD revocation, WORM per1. receipts & .platevault.enc opacity',
+      },
     ],
     id: 'read-isolation',
   },
@@ -554,6 +559,30 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     title: 'Nested Document Tabs Workspace',
   },
   {
+    category: 'collaboration',
+    demoHref: '/blocks/local-sync-demo',
+    description:
+      'Self-hosted zero-knowledge Cloudflare D1/R2 blind-snapshot backup Worker for .platevault.enc archives, blinded SAS/QR pairing rendezvous mailboxes, M-of-N trustee-wrapped escrow custody, and zero-dependency offline recovery CLI.',
+    docHref: '/docs/pro/slices/e2ee-vault',
+    files: [
+      '@lib/e2ee-vault/e2ee-vault-engine.ts',
+      '@lib/e2ee-vault/e2ee-vault-store.ts',
+      '@lib/e2ee-vault/e2ee-vault-worker.ts',
+      '@lib/e2ee-vault/e2ee-vault-cli.ts',
+      '@lib/e2ee-vault/README.md',
+    ],
+    infra: 'Cloudflare Worker + D1 + R2 + offline Node/Bun CLI',
+    name: 'e2ee-vault',
+    registryDependencies: [
+      '@plate/e2ee-vault-engine',
+      '@plate/e2ee-room-console',
+      '@plate/recovery-kit-sheet',
+      '@plate/local-sync-status',
+    ],
+    relatedPluginHref: '/docs/local-sync',
+    title: 'Sovereign E2EE Vault Backup Worker & Offline CLI',
+  },
+  {
     category: 'publishing',
     demoHref: '/blocks/emailpress-demo',
     description:
@@ -965,7 +994,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,voice-compliance,workspace-schemas,e2ee-recovery.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

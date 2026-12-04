@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-04-e2ee-vault-and-recovery-kit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-04-e2ee-vault-and-recovery-kit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-04",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add E2EE vault engine, room console, recovery kit sheets, and updated local-sync-demo",
+  "targets": [
+    {
+      "name": "e2ee-vault-engine",
+      "files": ["apps/www/src/registry/lib/e2ee-vault-engine.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "e2ee-room-console",
+      "files": [
+        "apps/www/src/registry/components/editor/e2ee-room-console.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "recovery-kit-sheet",
+      "files": [
+        "apps/www/src/registry/components/editor/recovery-kit-sheet.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "recovery-kit-sheet-static",
+      "files": [
+        "apps/www/src/registry/components/editor/recovery-kit-sheet-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "local-sync-demo",
+      "files": [
+        "apps/www/src/registry/examples/local-sync-demo.tsx",
+        "apps/www/src/registry/examples/values/local-sync-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-e2ee-vault-and-recovery-kit-console-demo-e2ee7026",
+      "kind": "new",
+      "summary": "Add E2EE vault engine, room console, recovery kit sheets, and updated local-sync-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "e2ee-vault-engine",
+        "e2ee-room-console",
+        "recovery-kit-sheet",
+        "recovery-kit-sheet-static",
+        "local-sync-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-04",
+          "entry": "2026-12-04-e2ee-vault-and-recovery-kit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

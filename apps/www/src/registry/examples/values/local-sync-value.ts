@@ -32,15 +32,47 @@ export const LOCAL_SYNC_DEVICES = [
   },
 ] as const;
 
-export const LOCAL_SYNC_INITIAL_VALUE = DOC.map((line, index) => ({
-  children: line
-    .replace(/^(?:#+|-) /u, '')
-    .split('**')
-    .flatMap((text, i) =>
-      text ? [i % 2 ? { bold: true, text } : { text }] : []
-    ),
-  id: `ridge-${index}`,
-  type: line.startsWith('#') ? 'heading' : 'paragraph',
-  ...(line.startsWith('#') && { level: line.indexOf(' ') }),
-  ...(line.startsWith('- ') && { indent: 1, listType: 'bulleted' }),
-}));
+const toValue = (lines: readonly string[], prefix: string) =>
+  lines.map((line, index) => ({
+    children: line
+      .replace(/^(?:#+|-) /u, '')
+      .split('**')
+      .flatMap((text, i) =>
+        text ? [i % 2 ? { bold: true, text } : { text }] : []
+      ),
+    id: `${prefix}-${index}`,
+    type: line.startsWith('#') ? 'heading' : 'paragraph',
+    ...(line.startsWith('#') && { level: line.indexOf(' ') }),
+    ...(line.startsWith('- ') && { indent: 1, listType: 'bulleted' }),
+  }));
+
+export const LOCAL_SYNC_INITIAL_VALUE = toValue(DOC, 'ridge');
+
+export const LOCAL_SYNC_INCIDENT_TITLE = 'Ridge Station 4 Incident Log';
+
+export const LOCAL_SYNC_INCIDENT_VALUE = toValue(
+  [
+    `# ${LOCAL_SYNC_INCIDENT_TITLE}`,
+    '**Dec 3, 21:40.** Storm front tripped feeder 2; the north crew rolled from the yard.',
+    '## Timeline',
+    '- **22:05:** bus B breaker reclosed twice, then locked out on the third attempt.',
+    '- **23:10:** backup feed online; 412 customers restored.',
+    '**Open item:** replace the bus B trip coil before the transfer window.',
+  ],
+  'incident'
+);
+
+export const LOCAL_SYNC_DOCS = [
+  {
+    docId: 'ridge-station-4-field-brief',
+    label: 'Field Brief',
+    title: LOCAL_SYNC_TITLE,
+    value: LOCAL_SYNC_INITIAL_VALUE,
+  },
+  {
+    docId: 'ridge-station-4-incident-log',
+    label: 'Incident Log',
+    title: LOCAL_SYNC_INCIDENT_TITLE,
+    value: LOCAL_SYNC_INCIDENT_VALUE,
+  },
+] as const;
