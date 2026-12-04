@@ -1,23 +1,23 @@
 ---
 title: Security Proof
-description: Run 43 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
+description: Run 44 deterministic must-fail security canaries and validate your live security profile in CI before shipping changes.
 ---
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 43 must-fail security canaries against your real policy and PDF renderer.
+`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 44 must-fail security canaries against your real policy and PDF renderer.
 
 ## What it enforces
 
 - **Fail-fast profile readiness gate:** `assertSecurityProfileReady(kernel.profile)` rejects policies missing a non-empty `policyVersion`, redaction, propose-only agent confinement, audit hash chaining, approval gates, or media allowlists before CI runs deeper suites.
-- **43 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
-  - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
+- **44 deterministic must-fail security canaries (`runPlateSecurityCanaries`):** Grouped across four canary categories:
+  - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, Row Owner, field, and multi-doc Workspace Shape redaction plus aggregate oracle suppression and Local E2EE key-epoch/zero-plaintext checks.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Agent confinement, Managed Workspace Policy, composer DLP, Live Blocks and MCP Apps CSP guards, artifact locks, Share/Remix forks, and board isolation.
   - **Approvals & audit trails:** Revision-pinned approvals, separation of duties, voting quorums, signing packets, ink review gates, and tamper-evident WORM audit chains.
   - **Safe imports & exports:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, Git pre-merge gates, and zero-network Compliance PDF.
 - **Paired positive and negative controls:** Each canary verifies both that your configured guard blocks unauthorized behavior and that removing or omitting the guard trips the check, preventing silent false-green CI runs.
 - **Single-line profile summary for CI logs:** `describeSecurityProfile(kernel.profile)` prints a compact key-value summary of active security boundaries for build logs and compliance evidence.
-- **Direct handoff to `plate verify` CI:** Exports `kernel.profile` directly into `plate-verify.config.ts` so `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share` probes the exact same live policy on every pull request.
+- **Direct handoff to `plate verify` CI:** Exports `kernel.profile` directly into `plate-verify.config.ts` so `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync` probes the exact same live policy on every pull request.
 - **Honest scope limits:** Canaries verify the policy, redaction rules, stores, and renderer you wire into `SecurityProofTarget`; they cannot catch bypasses introduced in external application routes that skip the kernel.
 
 ## Quickstart

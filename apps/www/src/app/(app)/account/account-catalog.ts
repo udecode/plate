@@ -100,6 +100,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         id: 'citation-corpus-grounding',
         title: 'Citation corpus grounding & ethical walls',
       },
+      {
+        id: 'workspace-shape-and-e2ee-key-epoch',
+        title:
+          'Workspace Shape ACL, agent branch write-set & Local E2EE key-epoch isolation',
+      },
     ],
     id: 'read-isolation',
   },
@@ -847,7 +852,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
