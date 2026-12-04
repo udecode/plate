@@ -53,10 +53,6 @@ export {
   type SelectionChangeContext,
   type ValueChangeContext,
 } from './components/plite';
-export type {
-  ReactDecoration,
-  ReactDecorationSource,
-} from './decoration-source';
 export { EditorPlaceholder } from './components/plite-placeholder';
 export {
   useEditorContext,

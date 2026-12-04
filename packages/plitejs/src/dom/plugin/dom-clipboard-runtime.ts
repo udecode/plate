@@ -815,13 +815,12 @@ export const writeDOMRangeData = <V extends Value>(
     return undefined;
   }
 
-  const domRuntime = findEditorDOMRootRuntime(editor);
-  const coverage = options.coverage ?? domRuntime?.domCoverage;
+  const coverage =
+    options.coverage ?? findEditorDOMRootRuntime(editor)?.domCoverage;
   const coveredBoundaries = coverage?.getBoundariesForRange(range) ?? [];
   const hasPolicyBoundaries = coveredBoundaries.length > 0;
-  const hasReplacedRange = domRuntime?.hasReplacedRange(range) ?? false;
 
-  if (hasPolicyBoundaries || hasReplacedRange) {
+  if (hasPolicyBoundaries) {
     const slice = getModelSliceWithoutExcludedBoundaries(
       editor,
       range,
@@ -850,23 +849,6 @@ export const writeDOMRangeData = <V extends Value>(
     startVoid ? DOMEditor.resolveDOMNode(editor, startVoid[0]) : null,
     endVoid ? DOMEditor.resolveDOMNode(editor, endVoid[0]) : null
   );
-
-  if (contents.querySelector('[data-editor-decoration-replace]')) {
-    const slice = getModelSliceWithoutExcludedBoundaries(
-      editor,
-      range,
-      coveredBoundaries
-    );
-
-    writeModelBackedRangeData(editor, data, clipboardFormatKey, range, slice);
-    return undefined;
-  }
-
-  for (const widgetHost of contents.querySelectorAll(
-    '[data-editor-decoration-widget]'
-  )) {
-    widgetHost.remove();
-  }
 
   stripRenderOnlyTrailingNewlines(contents, domRange);
 
@@ -1454,18 +1436,10 @@ export const cutDOMClipboard = async <V extends Value>(
 
   if (!target) return false;
 
-  const { source: rawSource, view } = target;
-  const viewDomRuntime = findEditorDOMRootRuntime(view);
-  const source =
-    RangeApi.isRange(rawSource) &&
-    RangeApi.isExpanded(rawSource) &&
-    viewDomRuntime
-      ? viewDomRuntime.expandAtomicCutRange(rawSource)
-      : rawSource;
+  const { source, view } = target;
   const targetRoot = getEditorRuntimeRoot(view);
 
   if (
-    hasExcludedCopyBoundary(view, source) ||
     isCutTargetViewBlocked(editor, view, targetRoot) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
   ) {

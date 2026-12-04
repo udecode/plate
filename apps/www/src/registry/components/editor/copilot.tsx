@@ -2,12 +2,23 @@
 
 import { type Descendant, ElementApi, PLUGINS, TextApi } from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { usePluginStore } from 'platejs/react';
+import { useEditor, useElement, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import { aiVisibilityFilter, getAIConfig } from './ai-config';
 
 export function GhostText() {
+  const editor = useEditor();
+  const element = useElement();
+
+  const isSuggested = usePluginStore(
+    CopilotPlugin,
+    'isSuggested',
+    editor.key(element)
+  );
+
+  if (!isSuggested) return null;
+
   return <GhostTextContent />;
 }
 

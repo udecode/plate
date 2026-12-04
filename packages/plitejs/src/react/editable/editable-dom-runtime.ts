@@ -82,11 +82,6 @@ import type {
   EditableHandlerContext,
   EditableViewportRuntime,
 } from '../components/editable';
-import type { PliteDecorationStore } from '../decoration-context';
-import type {
-  ResolvedAtomicInterval,
-  ResolvedBlockFold,
-} from '../decoration-source';
 import { readHistoryStepUndoRange } from '../history-step-views';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import {
@@ -111,7 +106,6 @@ import {
   type AndroidCompositionEndReason,
   finishAndroidComposition,
 } from './android-composition';
-import { expandAtomicRangeForEdit } from './atomic-range-navigation';
 import { isElementDrawn } from './caret-engine';
 import { CompositionLease } from './composition-lease';
 import { getContentRootOwnerFromTarget } from './content-root-owner-target';
@@ -610,15 +604,11 @@ export class EditableDOMRuntime {
     () => void
   >();
 
-  private readonly compositionEndListeners = new Set<() => void>();
-
   readonly receivedUserInput: MutableCell<boolean> = { current: false };
 
   readonly rootRef: MutableCell<HTMLDivElement | null>;
 
   private viewportRuntimeValue: EditableViewportRuntime | null;
-
-  private decorationStoreValue: PliteDecorationStore | null = null;
 
   private nodeSelectionFocus: NodeSelectionFocus | undefined;
 
@@ -824,10 +814,8 @@ export class EditableDOMRuntime {
         );
       },
       nodeSelectionFocus: () => this.nodeSelectionFocus?.current ?? null,
-      expandAtomicCutRange: (range) => this.expandAtomicCutRange(range),
       exportSelection: (options) => this.selectionExportHandler?.(options),
       focusSelection: (root) => focusSelectionTarget(this.editorValue, root),
-      hasReplacedRange: (range) => this.hasReplacedRange(range),
       isComposing: () => this.state.isComposing,
       isSelectionHeld: () =>
         hasExpandedViewSelection(this.editorValue) ||
@@ -845,7 +833,6 @@ export class EditableDOMRuntime {
 
         this.browserHandleRangeAnchors.current.clear();
         this.pendingDeferredCompositionWrites.clear();
-        this.compositionEndListeners.clear();
         runAllRuntimeSteps([
           () => {
             this.disposeExternalTextScroll?.();
@@ -957,26 +944,6 @@ export class EditableDOMRuntime {
 
   get rootElement() {
     return this.rootRef.current;
-  }
-
-  setDecorationStore(store: PliteDecorationStore | null) {
-    this.decorationStoreValue = store;
-  }
-
-  getAtomicIntervals(): readonly ResolvedAtomicInterval[] {
-    return this.decorationStoreValue?.getAtomicIntervals() ?? [];
-  }
-
-  getBlockFolds(): readonly ResolvedBlockFold[] {
-    return this.decorationStoreValue?.getBlockFolds() ?? [];
-  }
-
-  hasReplacedRange(range: Range): boolean {
-    return this.decorationStoreValue?.hasReplacedRange(range) ?? false;
-  }
-
-  expandAtomicCutRange(range: Range): Range {
-    return expandAtomicRangeForEdit(range, this.getAtomicIntervals());
   }
 
   focusNodeSelectionElement() {
@@ -1211,14 +1178,6 @@ export class EditableDOMRuntime {
     );
   }
 
-  subscribeCompositionEnd(listener: () => void) {
-    this.compositionEndListeners.add(listener);
-
-    return () => {
-      this.compositionEndListeners.delete(listener);
-    };
-  }
-
   readonly setComposing = (nextValue: boolean) => {
     setEditableComposingState({
       editor: this.editorValue,
@@ -1227,11 +1186,6 @@ export class EditableDOMRuntime {
       preserveEditorComposing: !nextValue && this.hasSiblingCompositionOwner(),
       setIsComposing: this.onComposingChange,
     });
-    if (!nextValue && this.compositionEndListeners.size > 0) {
-      for (const listener of [...this.compositionEndListeners]) {
-        listener();
-      }
-    }
   };
 
   releaseDeferredCompositionLease() {

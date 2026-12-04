@@ -14,7 +14,6 @@ import {
   isDOMTextFlowShapeCurrent,
 } from './dom-text-flow-index';
 import {
-  appendPageTextValue,
   createTextRootWalker,
   createTextWalker,
   drawsTextBetween,
@@ -31,8 +30,6 @@ import {
   isDOMTextCurrent,
   isEditableTextIn,
   isFlowHost,
-  matchesPageTextValue,
-  type PageTextValue,
   readHostTexts,
   TEXT_HOST,
   textKeyId,
@@ -45,7 +42,7 @@ type HostProof = {
   readonly ids: readonly string[];
   readonly indexOf: ReadonlyMap<string, number>;
   previousHost: { epoch: number; host: HTMLElement | null } | null;
-  readonly texts: readonly PageTextValue[];
+  readonly texts: readonly string[];
 };
 
 type TextProof = {
@@ -377,7 +374,7 @@ class DOMTextProofs {
     if (
       pageText === undefined
         ? !isDOMTextCurrent(editor, host, nodeKey, node.text)
-        : !matchesPageTextValue(pageText, node.text)
+        : pageText !== node.text
     ) {
       return null;
     }
@@ -417,15 +414,12 @@ class DOMTextProofs {
 
     if (!texts) return null;
     const ids: string[] = [];
-    const pageTexts: PageTextValue[] = [];
+    const pageTexts: string[] = [];
 
     for (const { id, text } of texts) {
       if (text === null) return null;
       if (ids.at(-1) === id) {
-        pageTexts[pageTexts.length - 1] = appendPageTextValue(
-          pageTexts.at(-1) ?? '',
-          text
-        );
+        pageTexts[pageTexts.length - 1] += text;
       } else {
         ids.push(id);
         pageTexts.push(text);

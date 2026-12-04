@@ -72,7 +72,6 @@ export const EXAMPLE_NAMES_AND_PATHS = [
   ['Sync Collaboration', 'sync-collaboration'],
   ['Synced Blocks', 'synced-blocks'],
   ['Tables', 'tables'],
-  ['Widget Replace Decorations', 'widget-replace-decorations'],
 ] as const satisfies readonly ExampleDefinition[];
 
 export const HIDDEN_EXAMPLES = [
@@ -89,7 +88,6 @@ export const HIDDEN_EXAMPLES = [
   'persistent-annotation-anchors',
   'render-contract',
   'schema-reconfiguration',
-  'widget-replace-decorations',
 ] as const;
 
 export const EXPERIMENTAL_EXAMPLES = ['pagination'] as const;

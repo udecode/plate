@@ -1,9 +1,7 @@
 import { useContext } from 'react';
 
-import { RangeApi } from '../..';
 import { DecorationContext } from '../decoration-context';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import type { EditableRepairRequest } from './mutation-controller';
 
@@ -17,19 +15,12 @@ export const useDecorationDOMRepairBridge = ({
   const decorationStore = useContext(DecorationContext);
 
   useIsomorphicLayoutEffect(() => {
-    runtime.setDecorationStore(decorationStore);
-
     if (!decorationStore) return undefined;
 
-    const unsubscribe = decorationStore.subscribe((changedNodeKeys) => {
-      const hasStructuralChange = changedNodeKeys.some((key) =>
-        decorationStore.hasTextStructuralDecoration(key)
-      );
-
+    return decorationStore.subscribe((changedNodeKeys) => {
       if (
         runtime.state.isComposing ||
-        (!hasStructuralChange &&
-          runtime.retainsEveryTextFlowNodeKey(changedNodeKeys))
+        runtime.retainsEveryTextFlowNodeKey(changedNodeKeys)
       ) {
         return;
       }
@@ -45,34 +36,5 @@ export const useDecorationDOMRepairBridge = ({
       });
       runtime.requestSelectionExportAfterDOMCommit();
     });
-
-    const unsubscribeStructural = decorationStore.subscribeStructural(() => {
-      if (runtime.state.isComposing) return;
-
-      const intervals = decorationStore.getAtomicIntervals();
-
-      if (intervals.length > 0) {
-        const selection = runtime.editor.read((state) => state.selection());
-
-        if (selection && RangeApi.isRange(selection)) {
-          const snapped = snapSelectionOutOfAtomicRanges(selection, intervals);
-
-          if (snapped !== selection) {
-            runtime.editor.update((tx) => {
-              tx.tags.add('history-skip');
-              tx.selection.set(snapped);
-            });
-          }
-        }
-      }
-
-      runtime.requestSelectionExportAfterDOMCommit();
-    });
-
-    return () => {
-      unsubscribe();
-      unsubscribeStructural();
-      runtime.setDecorationStore(null);
-    };
   }, [decorationStore, requestEditableRepair, runtime]);
 };

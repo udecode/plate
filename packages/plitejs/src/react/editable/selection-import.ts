@@ -49,7 +49,6 @@ import {
   writePliteViewSelection,
 } from '../view-selection';
 import { hasAndroidComposition } from './android-composition';
-import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
 import {
   type PliteViewBoundaryOwner,
   createContentRootViewBoundaryGraph,
@@ -559,37 +558,17 @@ const importDOMSelection = ({
 
   if (!range) return;
 
-  const runtime = getMountedEditableDOMRuntime(editor, editorElement);
-  const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
-  const effectiveRange =
-    atomicIntervals.length > 0
-      ? snapSelectionOutOfAtomicRanges(range, atomicIntervals, {
-          previousSelection: selectionRange,
-        })
-      : range;
-  const snappedOutOfAtomic = effectiveRange !== range;
-
   const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
-  const acrossContentRootOwners = isRangeAcrossContentRootOwners(
-    editor,
-    effectiveRange
-  );
+  const acrossContentRootOwners = isRangeAcrossContentRootOwners(editor, range);
 
   if (
     selectionRange &&
-    samePliteRootPoint(
-      selectionRange.anchor,
-      effectiveRange.anchor,
-      viewRoot
-    ) &&
-    samePliteRootPoint(selectionRange.focus, effectiveRange.focus, viewRoot) &&
+    samePliteRootPoint(selectionRange.anchor, range.anchor, viewRoot) &&
+    samePliteRootPoint(selectionRange.focus, range.focus, viewRoot) &&
     (!acrossContentRootOwners || readPliteViewSelection(editor) !== null)
   ) {
     if (!isCopyChainContentCurrent(editor, editorElement)) {
       markCopyChainUsed(editor, editorElement);
-    }
-    if (snappedOutOfAtomic) {
-      runtime?.requestSelectionExportAfterDOMCommit();
     }
     return;
   }
@@ -604,7 +583,7 @@ const importDOMSelection = ({
       modelOwnedTextInputGuard: getModelOwnedTextInputGuard(
         inputController.state
       ),
-      range: effectiveRange,
+      range,
       recentTextInputRepairEcho: getActiveTextInputRepairEcho(
         inputController.state
       ),
@@ -620,13 +599,9 @@ const importDOMSelection = ({
     editorElement,
     inputController,
     place: () =>
-      showImportedRange(editor, editorElement, inputController, effectiveRange),
-    range: effectiveRange,
+      showImportedRange(editor, editorElement, inputController, range),
+    range,
   });
-
-  if (snappedOutOfAtomic) {
-    runtime?.requestSelectionExportAfterDOMCommit();
-  }
 };
 
 export const applyEditableDOMSelectionChange = ({

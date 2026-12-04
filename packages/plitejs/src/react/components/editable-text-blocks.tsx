@@ -44,15 +44,8 @@ import {
 } from '../context';
 import {
   DecorationSourcesContext,
-  usePliteContainerBlockDecorations,
-  usePliteHasAnyChildTextStructural,
   useRegisterPliteDecorationSource,
 } from '../decoration-context';
-import {
-  type ContainerBlockDecorations,
-  ROOT_CONTAINER_KEY,
-  type ResolvedBlockFold,
-} from '../decoration-source';
 import { canSkipRendererForRetainedTextFlow } from '../dom-text-sync';
 import {
   type EditableDropResult,
@@ -61,7 +54,6 @@ import {
   type EditablePointerSelectionEndHandler,
   findMountedEditableDOMRuntime,
   type NodeSelectionFocus,
-  getMountedEditableDOMRuntime,
 } from '../editable/editable-dom-runtime';
 import { assertExternalTextSchema } from '../editable/external-text-binding';
 import {
@@ -135,7 +127,6 @@ import {
   createEditableViewportPlan,
   type EditableViewportPlan,
 } from '../viewport-plan';
-import { BlockFoldHost, BlockWidgetHost } from './decoration-widget-host';
 import {
   type DOMCoverageBoundaryMaterializePayload,
   DOMCoverageBoundaryRange,
@@ -171,28 +162,6 @@ import { EditorSpacer } from './plite-spacer';
 import { InlineVoidShell, VoidShell } from './plite-void-shell';
 
 export { isPliteReactDevelopmentEnvironment } from './editable-rendered-element';
-
-const indexContainerBlockDecorations = (
-  decorations: ContainerBlockDecorations<ReactNode>
-) => {
-  const foldByStartKey = new Map<NodeKey, ResolvedBlockFold<ReactNode>>();
-  const foldedContinuationKeys = new Set<NodeKey>();
-
-  for (const fold of decorations.folds) {
-    foldByStartKey.set(fold.fromNodeKey, fold);
-    for (let index = 1; index < fold.coveredNodeKeys.length; index++) {
-      foldedContinuationKeys.add(fold.coveredNodeKeys[index]);
-    }
-  }
-
-  return {
-    foldByStartKey,
-    foldedContinuationKeys,
-    hasAny:
-      decorations.folds.length > 0 || decorations.widgetsByTargetKey.size > 0,
-    widgetsByTargetKey: decorations.widgetsByTargetKey,
-  };
-};
 
 const OwnerHandlersContext = React.createContext<Partial<EditorContentProps>>(
   {}
@@ -1112,50 +1081,6 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     path,
     renderRevision,
   } = binding;
-  const containerBlockDecorations = usePliteContainerBlockDecorations(nodeKey);
-  const containerBlockIndex = React.useMemo(
-    () => indexContainerBlockDecorations(containerBlockDecorations),
-    [containerBlockDecorations]
-  );
-  const rawHasChildTextStructural =
-    usePliteHasAnyChildTextStructural(childNodeKeys);
-  const [pinnedHasChildTextStructural, setPinnedHasChildTextStructural] =
-    React.useState(rawHasChildTextStructural);
-  const compositionPinsFlow = Boolean(
-    lease?.keepsDrawn(nodeKey) || editableRuntime?.state.isComposing
-  );
-  const hasChildTextStructural = compositionPinsFlow
-    ? pinnedHasChildTextStructural
-    : rawHasChildTextStructural;
-
-  useIsomorphicLayoutEffect(() => {
-    if (!compositionPinsFlow) {
-      if (pinnedHasChildTextStructural !== rawHasChildTextStructural) {
-        setPinnedHasChildTextStructural(rawHasChildTextStructural);
-      }
-
-      return undefined;
-    }
-    if (
-      rawHasChildTextStructural === pinnedHasChildTextStructural ||
-      !editableRuntime
-    ) {
-      return undefined;
-    }
-
-    return editableRuntime.subscribeCompositionEnd(() => {
-      if (!lease?.keepsDrawn(nodeKey)) {
-        setPinnedHasChildTextStructural(rawHasChildTextStructural);
-      }
-    });
-  }, [
-    compositionPinsFlow,
-    editableRuntime,
-    lease,
-    nodeKey,
-    pinnedHasChildTextStructural,
-    rawHasChildTextStructural,
-  ]);
   const hasClientDOM = useHydrated();
   const canRenderImperativeTextFlow =
     React.useContext(ImperativeTextFlowContext) &&
@@ -1327,62 +1252,13 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     if (
       !canRenderImperativeTextFlow ||
       !canRenderDirectTextFlow ||
-      hasChildTextStructural ||
-      containerBlockIndex.hasAny ||
       directTextChildNodes.length !== childNodeKeys.length
     ) {
-      if (!containerBlockIndex.hasAny) {
-        return childNodeKeys
-          .slice(from, to + 1)
-          .map((childNodeKey, offset) =>
-            renderChild(childNodeKey, from + offset)
-          );
-      }
-
-      const items: ReactNode[] = [];
-
-      for (let index = from; index <= to; index++) {
-        const childNodeKey = childNodeKeys[index];
-        const isComposingChild = Boolean(lease?.keepsDrawn(childNodeKey));
-
-        if (
-          !isComposingChild &&
-          containerBlockIndex.foldedContinuationKeys.has(childNodeKey)
-        ) {
-          continue;
-        }
-        const fold = containerBlockIndex.foldByStartKey.get(childNodeKey);
-
-        if (
-          fold &&
-          !fold.coveredNodeKeys.some((coveredKey) =>
-            lease?.keepsDrawn(coveredKey)
-          )
-        ) {
-          items.push(<BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />);
-          continue;
-        }
-        const widgets =
-          containerBlockIndex.widgetsByTargetKey.get(childNodeKey);
-
-        if (widgets && widgets.before.length > 0) {
-          for (const widget of widgets.before) {
-            items.push(
-              <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
-            );
-          }
-        }
-        items.push(renderChild(childNodeKey, index));
-        if (widgets && widgets.after.length > 0) {
-          for (const widget of widgets.after) {
-            items.push(
-              <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
-            );
-          }
-        }
-      }
-
-      return items;
+      return childNodeKeys
+        .slice(from, to + 1)
+        .map((childNodeKey, offset) =>
+          renderChild(childNodeKey, from + offset)
+        );
     }
 
     const children: ReactNode[] = [];
@@ -1947,12 +1823,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     },
     [inactiveSelectionStore, onFocusCapture]
   );
-  const rootBlockDecorations =
-    usePliteContainerBlockDecorations(ROOT_CONTAINER_KEY);
-  const rootBlockIndex = React.useMemo(
-    () => indexContainerBlockDecorations(rootBlockDecorations),
-    [rootBlockDecorations]
-  );
   const descendant = (nodeKey: NodeKey) => (
     <EditableDescendantNode
       key={nodeKey}
@@ -1966,51 +1836,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderVoid={renderVoid}
     />
   );
-  const renderRootNodeUnitItems = (nodeKey: NodeKey): ReactNode[] => {
-    const rootLease = getMountedEditableDOMRuntime(editor)?.compositionLease;
-    const isComposingBlock = Boolean(rootLease?.keepsDrawn(nodeKey));
-
-    if (
-      !isComposingBlock &&
-      rootBlockIndex.foldedContinuationKeys.has(nodeKey)
-    ) {
-      return [];
-    }
-    const fold = rootBlockIndex.foldByStartKey.get(nodeKey);
-
-    if (
-      fold &&
-      !fold.coveredNodeKeys.some((coveredKey) =>
-        rootLease?.keepsDrawn(coveredKey)
-      )
-    ) {
-      return [<BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />];
-    }
-    const widgets = rootBlockIndex.widgetsByTargetKey.get(nodeKey);
-
-    if (
-      !widgets ||
-      (widgets.before.length === 0 && widgets.after.length === 0)
-    ) {
-      return [descendant(nodeKey)];
-    }
-
-    const items: ReactNode[] = [];
-
-    for (const widget of widgets.before) {
-      items.push(
-        <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
-      );
-    }
-    items.push(descendant(nodeKey));
-    for (const widget of widgets.after) {
-      items.push(
-        <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
-      );
-    }
-
-    return items;
-  };
   const missingBoundaries = viewportPlan?.missingRanges.map((range) => (
     <EditableViewportBoundary
       anchorNodeKey={range.anchorNodeKey}
@@ -2021,20 +1846,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       startIndex={range.startIndex}
     />
   ));
-  const offscreenLeadingFolds =
-    viewportPlan && rootBlockDecorations.folds.length > 0
-      ? rootBlockDecorations.folds.filter((fold) => {
-          const firstItemIndex = viewportPlan.items[0]?.index;
-          const lastItemIndex = viewportPlan.items.at(-1)?.index;
-
-          return (
-            firstItemIndex !== undefined &&
-            lastItemIndex !== undefined &&
-            fold.fromIndex < firstItemIndex &&
-            fold.toIndex >= firstItemIndex
-          );
-        })
-      : [];
   const renderedNodes = viewportPlan ? (
     viewportPlan.coordinateSpace === 'flow' ? (
       <div
@@ -2046,47 +1857,31 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
         }}
       >
         {missingBoundaries}
-        {offscreenLeadingFolds.map((fold) => (
-          <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
+        {viewportPlan.items.map((item) => (
+          <div
+            data-index={item.index}
+            data-editor-virtualized-row="true"
+            key={item.nodeKey}
+            ref={viewportPlan.measureElement}
+            style={{
+              left: 0,
+              pointerEvents: 'auto',
+              position: 'absolute',
+              top: 0,
+              transform: `translateY(${item.start}px)`,
+              width: '100%',
+            }}
+          >
+            {descendant(item.nodeKey)}
+          </div>
         ))}
-        {viewportPlan.items.map((item) => {
-          if (rootBlockIndex.foldedContinuationKeys.has(item.nodeKey)) {
-            return null;
-          }
-
-          return (
-            <div
-              data-index={item.index}
-              data-editor-virtualized-row="true"
-              key={item.nodeKey}
-              ref={viewportPlan.measureElement}
-              style={{
-                left: 0,
-                pointerEvents: 'auto',
-                position: 'absolute',
-                top: 0,
-                transform: `translateY(${item.start}px)`,
-                width: '100%',
-              }}
-            >
-              {renderRootNodeUnitItems(item.nodeKey)}
-            </div>
-          );
-        })}
       </div>
     ) : (
       <>
         {missingBoundaries}
-        {offscreenLeadingFolds.map((fold) => (
-          <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
-        ))}
-        {viewportPlan.items.flatMap((item) =>
-          renderRootNodeUnitItems(item.nodeKey)
-        )}
+        {viewportPlan.items.map((item) => descendant(item.nodeKey))}
       </>
     )
-  ) : rootBlockIndex.hasAny ? (
-    topLevelNodeKeys.flatMap((nodeKey) => renderRootNodeUnitItems(nodeKey))
   ) : (
     topLevelNodeKeys.map(descendant)
   );

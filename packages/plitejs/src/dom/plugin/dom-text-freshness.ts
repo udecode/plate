@@ -8,51 +8,12 @@ import {
 import { NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
 import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../utils/weak-maps';
-import {
-  getPliteTextHostSegments,
-  getPliteTextHostStrings,
-} from './dom-geometry';
+import { getPliteTextHostStrings } from './dom-geometry';
 import { parsePliteDOMPath } from './dom-node-path';
 import { findDOMRootRuntime } from './dom-root-runtime';
 import { readDOMTextFlowHost, readDOMTextFlowKey } from './dom-text-flow-index';
 
-export type PageTextValue = string | ReadonlyArray<string | number>;
-type PageText = { id: string; text: PageTextValue | null };
-
-export const appendPageTextValue = (
-  left: PageTextValue,
-  right: PageTextValue
-): PageTextValue => {
-  if (typeof left === 'string' && typeof right === 'string') {
-    return left + right;
-  }
-  const leftParts = typeof left === 'string' ? [left] : left;
-  const rightParts = typeof right === 'string' ? [right] : right;
-
-  return [...leftParts, ...rightParts];
-};
-
-export const matchesPageTextValue = (
-  value: PageTextValue | null | undefined,
-  expected: string
-): boolean => {
-  if (value === null || value === undefined) return false;
-  if (typeof value === 'string') return value === expected;
-
-  let cursor = 0;
-
-  for (const part of value) {
-    if (typeof part === 'number') {
-      cursor += part;
-      if (cursor > expected.length) return false;
-    } else {
-      if (expected.slice(cursor, cursor + part.length) !== part) return false;
-      cursor += part.length;
-    }
-  }
-
-  return cursor === expected.length;
-};
+type PageText = { id: string; text: string | null };
 
 export const TEXT_HOST = '[data-editor-node="text"]';
 
@@ -115,80 +76,33 @@ const drawsUnownedText = (host: Element, strings: ReadonlySet<Element>) => {
 export const drawsUnownedHostText = (host: Element) =>
   drawsUnownedText(host, new Set(getPliteTextHostStrings(host)));
 
-const readPlainHostText = (host: Element): PageTextValue | null => {
-  const segments = getPliteTextHostSegments(host);
-  const strings: HTMLElement[] = [];
-  let hasReplace = false;
+const readPlainHostText = (host: Element) => {
+  const strings = getPliteTextHostStrings(host);
+  let text = '';
 
-  for (const segment of segments) {
-    if (segment.getAttribute('data-editor-decoration-replace') === 'true') {
-      hasReplace = true;
-    } else {
-      strings.push(segment);
-    }
-  }
   if (drawsUnownedText(host, new Set(strings))) return null;
-
-  if (!hasReplace) {
-    let text = '';
-
-    for (const string of strings) {
-      if (string.hasAttribute('data-editor-zero-width')) {
-        if ((string.textContent ?? '').replaceAll('\uFEFF', '') !== '') {
-          return null;
-        }
-        continue;
-      }
-      const [node, extra] = string.childNodes;
-
-      if (!node || extra || node.nodeType !== Node.TEXT_NODE) return null;
-      const value = node.nodeValue ?? '';
-      const length = string.getAttribute('data-editor-length');
-
-      text +=
-        length !== null &&
-        value.endsWith('\n') &&
-        value.length === Number(length) + 1
-          ? value.slice(0, -1)
-          : value;
-    }
-
-    return text;
-  }
-
-  const parts: Array<string | number> = [];
-
-  for (const segment of segments) {
-    if (segment.getAttribute('data-editor-decoration-replace') === 'true') {
-      const lengthAttr = segment.getAttribute('data-editor-length');
-      const length = lengthAttr === null ? Number.NaN : Number(lengthAttr);
-
-      if (!Number.isInteger(length) || length <= 0) return null;
-      parts.push(length);
-      continue;
-    }
-    if (segment.hasAttribute('data-editor-zero-width')) {
-      if ((segment.textContent ?? '').replaceAll('\uFEFF', '') !== '') {
+  for (const string of strings) {
+    if (string.hasAttribute('data-editor-zero-width')) {
+      if ((string.textContent ?? '').replaceAll('\uFEFF', '') !== '') {
         return null;
       }
       continue;
     }
-    const [node, extra] = segment.childNodes;
+    const [node, extra] = string.childNodes;
 
     if (!node || extra || node.nodeType !== Node.TEXT_NODE) return null;
     const value = node.nodeValue ?? '';
-    const length = segment.getAttribute('data-editor-length');
-    const slice =
+    const length = string.getAttribute('data-editor-length');
+
+    text +=
       length !== null &&
       value.endsWith('\n') &&
       value.length === Number(length) + 1
         ? value.slice(0, -1)
         : value;
-
-    if (slice.length > 0) parts.push(slice);
   }
 
-  return parts;
+  return text;
 };
 
 export const isEditableTextIn = (root: HTMLElement, node: globalThis.Node) => {
@@ -269,11 +183,6 @@ const drawsNestedHost = (host: HTMLElement) => {
   const root = getTextRoot(host);
 
   for (const element of nested) {
-    const decorationHost = element.closest(
-      '[data-editor-decoration-widget], [data-editor-decoration-replace]'
-    );
-
-    if (decorationHost && host.contains(decorationHost)) continue;
     if (getTextRoot(element) === root) return true;
   }
   return false;
@@ -305,7 +214,7 @@ export const isDOMTextCurrent = (
 
   if (!root) return false;
   const id = getTextHostId(host) ?? textKeyId(nodeKey);
-  let pageText: PageTextValue = '';
+  let pageText = '';
   let found = false;
 
   for (const keyHost of getKeyHosts(editor, root, nodeKey, host)) {
@@ -315,7 +224,7 @@ export const isDOMTextCurrent = (
       if (flowText === null) return false;
       if (flowText === undefined) continue;
       found = true;
-      pageText = appendPageTextValue(pageText, flowText);
+      pageText += flowText;
       continue;
     }
     const texts = readHostTexts(keyHost);
@@ -325,11 +234,11 @@ export const isDOMTextCurrent = (
       if (entry.id !== id && entry.id !== textKeyId(nodeKey)) continue;
       if (entry.text === null) return false;
       found = true;
-      pageText = appendPageTextValue(pageText, entry.text);
+      pageText += entry.text;
     }
   }
 
-  return found && matchesPageTextValue(pageText, text);
+  return found && pageText === text;
 };
 
 export const createTextRootWalker = (root: HTMLElement) =>
@@ -385,7 +294,7 @@ const readPageTexts = (
           previous.text =
             previous.text === null || entry.text === null
               ? null
-              : appendPageTextValue(previous.text, entry.text);
+              : previous.text + entry.text;
         } else {
           entries.push({ ...entry });
         }
@@ -430,7 +339,7 @@ export const isDOMRangeCurrent = (
       (pageText.id === `path:${path.join(',')}` ||
         (nodeKey !== null && pageText.id === textKeyId(nodeKey)))
     ) {
-      if (!matchesPageTextValue(pageText.text, node.text)) return false;
+      if (pageText.text !== node.text) return false;
       next += 1;
     } else if (!hidesOnPurpose(path)) {
       return false;

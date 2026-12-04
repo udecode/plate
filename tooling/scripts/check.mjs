@@ -1091,25 +1091,6 @@ export const steps = [
     key: [],
   },
   {
-    name: 'decoration-invariants',
-    cores: 1,
-    private: true,
-    run: 'pnpm check:decoration-invariants',
-    light: 'pnpm check:decoration-invariants --light',
-    affected: runsScript(
-      'packages/plitejs/scripts/decoration-invariants.ts',
-      'packages/plitejs/src/interfaces/decoration.ts',
-      'packages/plitejs/src/react/decoration-source.ts',
-      'packages/plitejs/src/react/decoration-structural.ts',
-      'packages/plitejs/src/react/decoration-context.tsx',
-      'packages/plitejs/src/react/editable/atomic-range-navigation.ts',
-      'packages/plitejs/src/react/components/decoration-widget-host.tsx',
-      'packages/plitejs/src/react/components/editable-text.tsx',
-      'packages/plitejs/src/react/components/editable-text-blocks.tsx'
-    ),
-    key: [],
-  },
-  {
     name: 'lens-invariants',
     cores: 1,
     private: true,

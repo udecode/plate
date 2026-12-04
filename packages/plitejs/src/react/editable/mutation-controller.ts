@@ -58,17 +58,9 @@ import {
   readPliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
-import {
-  expandAtomicRangeForEdit,
-  resolveCollapsedDeleteAtomicTarget,
-  snapSelectionOutOfAtomicRanges,
-} from './atomic-range-navigation';
 import { applyContentRootSelectionMoveCommand } from './content-root-navigation';
 import type { DOMRepairQueue } from './dom-repair-queue';
-import {
-  getMountedEditableDOMRuntime,
-  getMountedEditableDOMRuntimes,
-} from './editable-dom-runtime';
+import { getMountedEditableDOMRuntimes } from './editable-dom-runtime';
 import {
   type EditableCommand,
   type EditableRepairPolicy,
@@ -147,10 +139,7 @@ export const applyModelOwnedDeleteIntent = ({
   });
 };
 
-const applyRenderedLineDeleteBackward = (
-  editor: RuntimeEditor,
-  element?: HTMLElement | null
-) => {
+const applyRenderedLineDeleteBackward = (editor: RuntimeEditor) => {
   const selection = readRuntimeSelectionRange(editor);
 
   if (!selection || RangeApi.isExpanded(selection)) {
@@ -169,15 +158,8 @@ const applyRenderedLineDeleteBackward = (
     return;
   }
 
-  const rawRange: Range = { anchor: start, focus: selection.focus };
-  const targetRange = normalizeEditableRangeForAtomicDecorations(
-    editor,
-    rawRange,
-    element
-  );
-
   dispatchCommand(editor, editorCommands.deleteSlice, {
-    at: targetRange,
+    at: { anchor: start, focus: selection.focus },
     direction: 'backward',
   });
 };
@@ -655,24 +637,6 @@ const applyRootLocalSelectionMoveCommand = ({
   return true;
 };
 
-const normalizeEditableRangeForAtomicDecorations = (
-  editor: RuntimeEditor,
-  range: Range,
-  element?: HTMLElement | null
-): Range => {
-  const runtime = getMountedEditableDOMRuntime(
-    toReactRuntimeEditor(editor),
-    element ?? undefined
-  );
-  const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
-
-  if (atomicIntervals.length === 0) return range;
-
-  return RangeApi.isExpanded(range)
-    ? expandAtomicRangeForEdit(range, atomicIntervals)
-    : snapSelectionOutOfAtomicRanges(range, atomicIntervals);
-};
-
 export const applyEditableCommand = ({
   command,
   editor,
@@ -688,61 +652,8 @@ export const applyEditableCommand = ({
         return true;
       }
 
-      const runtime = getMountedEditableDOMRuntime(
-        toReactRuntimeEditor(editor),
-        element ?? undefined
-      );
-      const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
-      const blockFolds = runtime?.getBlockFolds() ?? [];
-      const selection = readRuntimeSelection(editor);
-
-      if (
-        selection &&
-        RangeApi.isRange(selection) &&
-        (atomicIntervals.length > 0 || blockFolds.length > 0)
-      ) {
-        if (RangeApi.isExpanded(selection)) {
-          const expanded = expandAtomicRangeForEdit(selection, atomicIntervals);
-
-          if (expanded !== selection) {
-            dispatchCommand(editor, editorCommands.deleteSlice, {
-              at: expanded,
-              direction: command.direction,
-            });
-            return true;
-          }
-        } else {
-          const target = resolveCollapsedDeleteAtomicTarget({
-            blockFolds,
-            direction: command.direction,
-            editor: toReactRuntimeEditor(editor),
-            intervals: atomicIntervals,
-            point: selection.focus,
-            unit: command.unit ?? 'character',
-          });
-
-          if (target?.kind === 'range') {
-            dispatchCommand(editor, editorCommands.deleteSlice, {
-              at: target.range,
-              direction: command.direction,
-            });
-            return true;
-          }
-
-          if (target?.kind === 'nodes') {
-            editor.update((tx) => {
-              tx.selection.set(target.selection);
-              tx.command(editorCommands.deleteSlice, {
-                direction: command.direction,
-              });
-            });
-            return true;
-          }
-        }
-      }
-
       if (command.direction === 'backward' && command.unit === 'line') {
-        applyRenderedLineDeleteBackward(editor, element);
+        applyRenderedLineDeleteBackward(editor);
         return true;
       }
 
@@ -756,105 +667,6 @@ export const applyEditableCommand = ({
 
     case 'delete-both': {
       if (applyProjectedViewSelectionTextCommand({ editor })) {
-        return true;
-      }
-
-      const runtime = getMountedEditableDOMRuntime(
-        toReactRuntimeEditor(editor),
-        element ?? undefined
-      );
-      const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
-      const blockFolds = runtime?.getBlockFolds() ?? [];
-      const selection = readRuntimeSelection(editor);
-
-      if (
-        selection &&
-        RangeApi.isRange(selection) &&
-        RangeApi.isExpanded(selection)
-      ) {
-        const expanded = normalizeEditableRangeForAtomicDecorations(
-          editor,
-          selection,
-          element
-        );
-
-        if (expanded !== selection) {
-          dispatchCommand(editor, editorCommands.deleteSlice, {
-            at: expanded,
-            direction: 'backward',
-          });
-          return true;
-        }
-      } else if (
-        selection &&
-        RangeApi.isRange(selection) &&
-        (atomicIntervals.length > 0 || blockFolds.length > 0)
-      ) {
-        const unit = command.unit ?? 'character';
-        const backwardTarget = resolveCollapsedDeleteAtomicTarget({
-          blockFolds,
-          direction: 'backward',
-          editor: toReactRuntimeEditor(editor),
-          intervals: atomicIntervals,
-          point: selection.focus,
-          unit,
-        });
-        const forwardTarget = resolveCollapsedDeleteAtomicTarget({
-          blockFolds,
-          direction: 'forward',
-          editor: toReactRuntimeEditor(editor),
-          intervals: atomicIntervals,
-          point: selection.focus,
-          unit,
-        });
-
-        if (backwardTarget?.kind === 'range') {
-          dispatchCommand(editor, editorCommands.deleteSlice, {
-            at: backwardTarget.range,
-            direction: 'backward',
-          });
-        } else {
-          applyModelOwnedDeleteIntent({
-            direction: 'backward',
-            editor,
-            unit: command.unit,
-          });
-        }
-
-        if (forwardTarget?.kind === 'range') {
-          const postSelection = readRuntimeSelection(editor);
-          const liveForwardTarget =
-            postSelection && RangeApi.isRange(postSelection)
-              ? resolveCollapsedDeleteAtomicTarget({
-                  blockFolds,
-                  direction: 'forward',
-                  editor: toReactRuntimeEditor(editor),
-                  intervals: runtime?.getAtomicIntervals() ?? [],
-                  point: postSelection.focus,
-                  unit,
-                })
-              : null;
-
-          if (liveForwardTarget?.kind === 'range') {
-            dispatchCommand(editor, editorCommands.deleteSlice, {
-              at: liveForwardTarget.range,
-              direction: 'forward',
-            });
-          } else {
-            applyModelOwnedDeleteIntent({
-              direction: 'forward',
-              editor,
-              unit: command.unit,
-            });
-          }
-        } else {
-          applyModelOwnedDeleteIntent({
-            direction: 'forward',
-            editor,
-            unit: command.unit,
-          });
-        }
-
         return true;
       }
 
@@ -897,19 +709,12 @@ export const applyEditableCommand = ({
           return true;
         }
 
-        const rawExpanded =
+        const expanded =
           selection &&
           RangeApi.isRange(selection) &&
           RangeApi.isExpanded(selection)
             ? selection
             : null;
-        const expanded = rawExpanded
-          ? normalizeEditableRangeForAtomicDecorations(
-              editor,
-              rawExpanded,
-              element
-            )
-          : null;
 
         dispatchCommand(editor, editorCommands.deleteSlice, {
           ...(expanded ? { at: expanded } : {}),
@@ -936,22 +741,6 @@ export const applyEditableCommand = ({
         return true;
       }
 
-      const currentRange = readRuntimeSelectionRange(editor);
-
-      if (currentRange) {
-        const normalized = normalizeEditableRangeForAtomicDecorations(
-          editor,
-          currentRange,
-          element
-        );
-
-        if (normalized !== currentRange) {
-          dispatchCommand(editor, editorCommands.select, {
-            target: normalized,
-          });
-        }
-      }
-
       applyModelOwnedLineBreak({
         editor,
         kind: command.variant,
@@ -972,20 +761,10 @@ export const applyEditableCommand = ({
           if (projected !== false) return projected;
 
           const selection = readRuntimeSelection(editor);
-          const normalizedRange =
-            selection && RangeApi.isRange(selection)
-              ? normalizeEditableRangeForAtomicDecorations(
-                  editor,
-                  selection,
-                  element
-                )
-              : null;
 
           return editor.update((tx) => {
             if (SelectionApi.isNode(selection)) {
               tx.selection.set(selection);
-            } else if (normalizedRange && normalizedRange !== selection) {
-              tx.selection.set(normalizedRange);
             }
 
             return toReactRuntimeEditor(editor).api.dom.clipboard.insertData(
@@ -1004,22 +783,6 @@ export const applyEditableCommand = ({
         })
       ) {
         return true;
-      }
-
-      const currentRange = readRuntimeSelectionRange(editor);
-
-      if (currentRange) {
-        const normalized = normalizeEditableRangeForAtomicDecorations(
-          editor,
-          currentRange,
-          element
-        );
-
-        if (normalized !== currentRange) {
-          dispatchCommand(editor, editorCommands.select, {
-            target: normalized,
-          });
-        }
       }
 
       editorInsertText(editor, command.text);
@@ -1365,15 +1128,9 @@ export const applyModelOwnedTextInput = ({
                 }
               );
             };
-            const normalizedSelection =
-              selection && RangeApi.isRange(selection)
-                ? normalizeEditableRangeForAtomicDecorations(editor, selection)
-                : selection;
             const hasExplicitTargetSelection =
-              !!normalizedSelection &&
-              RangeApi.isRange(normalizedSelection) &&
-              (RangeApi.isExpanded(normalizedSelection) ||
-                inputType !== 'insertText');
+              !!selection &&
+              (RangeApi.isExpanded(selection) || inputType !== 'insertText');
 
             if (
               !hasExplicitTargetSelection &&
@@ -1402,33 +1159,22 @@ export const applyModelOwnedTextInput = ({
 
             if (hasExplicitTargetSelection) {
               writePliteViewSelection(editor, null);
-              const landing = landingOf(normalizedSelection);
+              const landing = landingOf(selection);
 
               profilePliteReactDuration(
                 'model-text-input-insert-at-target-selection',
-                () => dispatch(normalizedSelection, landing)
+                () => dispatch(selection, landing)
               );
-            } else if (
-              normalizedSelection &&
-              RangeApi.isRange(normalizedSelection)
-            ) {
-              const landing = landingOf(normalizedSelection);
+            } else if (selection) {
+              const landing = landingOf(selection);
 
               profilePliteReactDuration(
                 landing === 'selection'
                   ? 'model-text-input-apply-command'
                   : 'model-text-input-insert-at-selection',
-                () => dispatch(normalizedSelection, landing)
+                () => dispatch(selection, landing)
               );
             } else {
-              const fallbackRange = readRuntimeSelectionRange(editor);
-              const normalizedFallback = fallbackRange
-                ? normalizeEditableRangeForAtomicDecorations(
-                    editor,
-                    fallbackRange
-                  )
-                : null;
-
               profilePliteReactDuration(
                 'model-text-input-apply-command',
                 () => {
@@ -1444,12 +1190,6 @@ export const applyModelOwnedTextInput = ({
                     mergeHistory ? { tags: ['composition'] } : {},
                     (tx) => {
                       tx.annotations.set(nativeGroupingInput, nativeInput);
-                      if (
-                        normalizedFallback &&
-                        normalizedFallback !== fallbackRange
-                      ) {
-                        tx.selection.set(normalizedFallback);
-                      }
                       tx.command(editorCommands.insertText, { text: data });
                     }
                   );

@@ -2,7 +2,6 @@ import {
   type NodeEntry,
   type Decoration,
   type DecorationRefresh,
-  type MarkDecoration,
   withDocumentViewRead,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
@@ -11,7 +10,7 @@ import { failInvariant } from '../failInvariant';
 import { mergePlateRenderedAttributes } from '../mergePlateRenderedAttributes';
 import { getCompiledPlatePlugin, getPlateRuntime } from './compilePlateModel';
 
-type PlateDecorationSource<TWidget = unknown> = Readonly<{
+type PlateDecorationSource = Readonly<{
   id: string;
   observe?: (context: {
     editor?: object;
@@ -20,18 +19,13 @@ type PlateDecorationSource<TWidget = unknown> = Readonly<{
   read: (context: {
     editor?: object;
     entry: NodeEntry;
-  }) => ReadonlyArray<Decoration<TWidget>>;
+  }) => readonly Decoration[];
   static: boolean;
 }>;
 
-export const isMarkDecoration = <TWidget>(
-  decoration: Decoration<TWidget>
-): decoration is MarkDecoration =>
-  !decoration.kind || decoration.kind === 'mark';
-
-export const getPlateDecorationSources = <TWidget = unknown>(
+export const getPlateDecorationSources = (
   editor: Editor
-): ReadonlyArray<PlateDecorationSource<TWidget>> =>
+): readonly PlateDecorationSource[] =>
   getPlateRuntime(editor).pluginCache.decorate.map((name) => {
     const plugin =
       getCompiledPlatePlugin(editor, name) ??
@@ -94,7 +88,7 @@ export const getPlateDecorationSources = <TWidget = unknown>(
         // Attribute callbacks read the same document as `read`, so they run
         // under the same guard.
         return withDocumentViewRead(view as Editor, () => {
-          const decorations: ReadonlyArray<Decoration<TWidget>> = Reflect.apply(
+          const decorations: readonly Decoration[] = Reflect.apply(
             decorate.read,
             undefined,
             [context]
@@ -102,25 +96,19 @@ export const getPlateDecorationSources = <TWidget = unknown>(
 
           if (!attributes || decorations.length === 0) return decorations;
 
-          return decorations.map((decoration) => {
-            if (decoration.kind && decoration.kind !== 'mark') {
-              return decoration;
-            }
-
-            return {
-              ...decoration,
-              attributes: mergePlateRenderedAttributes(
-                decoration.attributes,
-                typeof attributes === 'function'
-                  ? attributes({
-                      __proto__: readContextFor(view),
-                      decoration,
-                      entry,
-                    } as never)
-                  : attributes
-              ),
-            };
-          });
+          return decorations.map((decoration) => ({
+            ...decoration,
+            attributes: mergePlateRenderedAttributes(
+              decoration.attributes,
+              typeof attributes === 'function'
+                ? attributes({
+                    __proto__: readContextFor(view),
+                    decoration,
+                    entry,
+                  } as never)
+                : attributes
+            ),
+          }));
         });
       },
     };

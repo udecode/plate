@@ -8,17 +8,8 @@ import React, {
 } from 'react';
 
 import type { Path, NodeKey, Text as TextNode } from '../..';
-import {
-  usePliteDecorationEntries,
-  usePliteTextStructuralDecorations,
-} from '../decoration-context';
-import {
-  type CompiledInlineWidget,
-  type DecorationSlice,
-  EMPTY_TEXT_STRUCTURAL_DECORATIONS,
-  type InlineReplaceSlice,
-  type TextStructuralDecorations,
-} from '../decoration-source';
+import { usePliteDecorationEntries } from '../decoration-context';
+import type { DecorationSlice } from '../decoration-source';
 import {
   type DOMTextSyncOptOutReason,
   getDOMTextSyncCapability,
@@ -42,7 +33,6 @@ import {
   usePliteNodeKeyDOMValue,
   usePliteNodeRef,
 } from '../hooks/use-plite-node-ref';
-import { InlineReplaceHost, InlineWidgetHost } from './decoration-widget-host';
 import { compileTextFlowSegments } from './editable-text-flow';
 import {
   type EditableTextPart,
@@ -55,311 +45,9 @@ import {
   toTextLeaves,
   type ZeroWidthOptions,
 } from './editable-text-leaves';
-import { EditorLeaf } from './plite-leaf';
 import type { PlaceholderIntrinsicTag } from './plite-placeholder';
 import { EditorText } from './plite-text';
-import { ZeroWidthString } from './zero-width-string';
 
-const clipDecorationsToSpan = (
-  decorations: readonly DecorationSlice[],
-  spanStart: number,
-  spanEnd: number
-): readonly DecorationSlice[] => {
-  if (decorations.length === 0) return decorations;
-  const clipped: DecorationSlice[] = [];
-
-  for (const slice of decorations) {
-    const start = Math.max(slice.start, spanStart);
-    const end = Math.min(slice.end, spanEnd);
-
-    if (end <= start) continue;
-    clipped.push({
-      attributes: slice.attributes,
-      end: end - spanStart,
-      key: slice.key,
-      start: start - spanStart,
-    });
-  }
-
-  return clipped;
-};
-
-const renderZeroWidthAnchor = (
-  offset: number,
-  key: string,
-  isDecorationAnchor = false
-) => (
-  <EditorLeaf
-    attributes={{
-      ...(isDecorationAnchor
-        ? { 'data-editor-decoration-anchor': offset }
-        : {}),
-      'data-editor-leaf': true,
-      'data-editor-leaf-end': offset,
-      'data-editor-leaf-start': offset,
-    }}
-    key={key}
-  >
-    <ZeroWidthString isMarkPlaceholder />
-  </EditorLeaf>
-);
-
-const renderInlineStructuralContent = ({
-  decorations,
-  isLast,
-  nodeKey,
-  path,
-  readRef,
-  renderLeaf,
-  renderRevision,
-  replaces,
-  resolvedMarks,
-  resolvedText,
-  widgets,
-}: {
-  decorations: readonly DecorationSlice[];
-  isLast: boolean;
-  nodeKey?: NodeKey | null;
-  path?: Path;
-  readRef?: Ref<HTMLSpanElement>;
-  renderLeaf?: (props: RenderLeafProps) => ReactNode;
-  renderRevision: number | string;
-  replaces: ReadonlyArray<InlineReplaceSlice<ReactNode>>;
-  resolvedMarks: Omit<TextNode, 'text'>;
-  resolvedText: string;
-  widgets: ReadonlyArray<CompiledInlineWidget<ReactNode>>;
-}): ReactNode[] => {
-  const { length } = resolvedText;
-  const widgetsByOffset = new Map<
-    number,
-    Array<CompiledInlineWidget<ReactNode>>
-  >();
-
-  for (const widget of widgets) {
-    const list = widgetsByOffset.get(widget.offset) ?? [];
-
-    list.push(widget);
-    widgetsByOffset.set(widget.offset, list);
-  }
-
-  const out: ReactNode[] = [];
-  const pushWidgets = (
-    offset: number,
-    predicate: (widget: CompiledInlineWidget<ReactNode>) => boolean
-  ) => {
-    const list = widgetsByOffset.get(offset);
-
-    if (!list) return;
-    for (const widget of list) {
-      if (predicate(widget)) {
-        out.push(
-          <InlineWidgetHost key={`w:${widget.identity}`} widget={widget} />
-        );
-      }
-    }
-  };
-
-  // Build ordered visible and replaced spans across [0, length].
-  type Span =
-    | {
-        end: number;
-        kind: 'replace';
-        replace: InlineReplaceSlice<ReactNode>;
-        start: number;
-      }
-    | { end: number; kind: 'visible'; start: number };
-
-  const spans: Span[] = [];
-  let cursor = 0;
-
-  for (const replace of replaces) {
-    if (replace.start > cursor) {
-      spans.push({ end: replace.start, kind: 'visible', start: cursor });
-    }
-    spans.push({
-      end: replace.end,
-      kind: 'replace',
-      replace,
-      start: replace.start,
-    });
-    cursor = replace.end;
-  }
-  if (cursor < length) {
-    spans.push({ end: length, kind: 'visible', start: cursor });
-  }
-
-  // Split visible spans at interior widget offsets so side affinity can target
-  // the leaf edge before or after the widget.
-  const splitSpans: Span[] = [];
-
-  for (const span of spans) {
-    if (span.kind === 'replace') {
-      splitSpans.push(span);
-      continue;
-    }
-    const splitPoints: number[] = [];
-
-    for (const offset of widgetsByOffset.keys()) {
-      if (offset > span.start && offset < span.end) splitPoints.push(offset);
-    }
-    if (splitPoints.length === 0) {
-      splitSpans.push(span);
-      continue;
-    }
-    splitPoints.sort((a, b) => a - b);
-    let subStart = span.start;
-
-    for (const pt of splitPoints) {
-      if (pt > subStart) {
-        splitSpans.push({ end: pt, kind: 'visible', start: subStart });
-      }
-      subStart = pt;
-    }
-    if (subStart < span.end) {
-      splitSpans.push({ end: span.end, kind: 'visible', start: subStart });
-    }
-  }
-
-  const startWidgets = widgetsByOffset.get(0) ?? [];
-  const hasStartBeforeWidget = startWidgets.some((w) => w.side < 0);
-  const hasStartAfterWidget = startWidgets.some((w) => w.side >= 0);
-  const firstIsReplace = splitSpans[0]?.kind === 'replace';
-
-  // Widgets with side < 0 at offset 0 sit before any leading caret anchor.
-  pushWidgets(0, (w) => w.side < 0);
-  if (firstIsReplace || hasStartAfterWidget) {
-    out.push(
-      renderZeroWidthAnchor(
-        0,
-        `zw:${nodeKey}:${renderRevision}:start`,
-        hasStartBeforeWidget && hasStartAfterWidget
-      )
-    );
-  }
-  pushWidgets(0, (w) => w.side >= 0);
-
-  for (let index = 0; index < splitSpans.length; index++) {
-    const span = splitSpans[index];
-    const isLastSpan = index === splitSpans.length - 1;
-    const nextSpan = !isLastSpan ? splitSpans[index + 1] : null;
-
-    if (span.kind === 'replace') {
-      out.push(
-        <InlineReplaceHost
-          key={
-            span.replace.isContinuation
-              ? `r:${span.replace.identity}:cont:${span.start}`
-              : `r:${span.replace.identity}`
-          }
-          replace={span.replace}
-        />
-      );
-    } else {
-      const subText = resolvedText.slice(span.start, span.end);
-      const clippedMarks = clipDecorationsToSpan(
-        decorations,
-        span.start,
-        span.end
-      );
-      const parts = splitTextByDecorations(
-        subText,
-        clippedMarks,
-        resolvedMarks
-      ).map((part) => ({
-        ...part,
-        end: part.end + span.start,
-        start: part.start + span.start,
-      }));
-      const leaves = parts.map((segment, partIndex) => ({
-        isTrailing:
-          isLast &&
-          isLastSpan &&
-          partIndex === parts.length - 1 &&
-          segment.text.endsWith('\n'),
-        leafPosition: {
-          end: segment.end,
-          isFirst: index === 0 && partIndex === 0 ? (true as const) : undefined,
-          isLast:
-            isLastSpan && partIndex === parts.length - 1
-              ? (true as const)
-              : undefined,
-          start: segment.start,
-        },
-        segment,
-      }));
-
-      for (const leaf of leaves) {
-        out.push(
-          <React.Fragment
-            key={JSON.stringify([
-              nodeKey,
-              renderRevision,
-              span.start,
-              leaf.segment.identity,
-            ])}
-          >
-            {renderTextLeaf({
-              leaf,
-              path,
-              readRef,
-              renderLeaf,
-              text: resolvedMarks,
-            })}
-          </React.Fragment>
-        );
-      }
-    }
-
-    if (span.end > 0 && span.end < length) {
-      const midWidgets = widgetsByOffset.get(span.end) ?? [];
-      const hasMidBefore = midWidgets.some((w) => w.side < 0);
-      const hasMidAfter = midWidgets.some((w) => w.side >= 0);
-      const betweenReplaces =
-        span.kind === 'replace' &&
-        nextSpan?.kind === 'replace' &&
-        span.end === nextSpan.start;
-      const needsSharedStop =
-        (hasMidBefore && hasMidAfter) ||
-        betweenReplaces ||
-        (span.kind === 'replace' && hasMidAfter) ||
-        (nextSpan?.kind === 'replace' && hasMidBefore);
-
-      pushWidgets(span.end, (w) => w.side < 0);
-      if (needsSharedStop) {
-        out.push(
-          renderZeroWidthAnchor(
-            span.end,
-            `zw:${nodeKey}:${renderRevision}:mid:${span.end}`,
-            hasMidBefore && hasMidAfter
-          )
-        );
-      }
-      pushWidgets(span.end, (w) => w.side >= 0);
-    }
-  }
-
-  const endWidgets = widgetsByOffset.get(length) ?? [];
-  const hasEndBeforeWidget = endWidgets.some((w) => w.side < 0);
-  const hasEndAfterWidget = endWidgets.some((w) => w.side >= 0);
-  const lastIsReplace = splitSpans.at(-1)?.kind === 'replace';
-
-  pushWidgets(length, (w) => w.side < 0);
-  if (lastIsReplace || hasEndBeforeWidget) {
-    out.push(
-      renderZeroWidthAnchor(
-        length,
-        `zw:${nodeKey}:${renderRevision}:end`,
-        hasEndBeforeWidget && hasEndAfterWidget
-      )
-    );
-  }
-  pushWidgets(length, (w) => w.side >= 0);
-
-  return out;
-};
-
-const EMPTY_STRUCTURAL =
-  EMPTY_TEXT_STRUCTURAL_DECORATIONS as TextStructuralDecorations<ReactNode>;
 const EMPTY_MARKS: Omit<TextNode, 'text'> = {};
 const EMPTY_BOUND_TEXT = Object.freeze({
   marks: EMPTY_MARKS,
@@ -548,11 +236,6 @@ class EditableTextContent extends React.Component<{
     );
   }
 
-  componentDidMount() {
-    this.props.runtime?.claimReactCommit();
-    this.props.runtime?.requestSelectionExportAfterDOMCommit();
-  }
-
   componentDidUpdate() {
     this.bindElement(this.element);
     this.props.runtime?.claimReactCommit();
@@ -580,7 +263,6 @@ const RenderEditableText = ({
   renderText,
   resolvedMarks,
   resolvedText,
-  structural = EMPTY_STRUCTURAL,
   nodeKey,
   zeroWidth,
 }: {
@@ -600,7 +282,6 @@ const RenderEditableText = ({
   renderText?: (props: RenderTextProps) => ReactNode;
   resolvedMarks: Omit<TextNode, 'text'>;
   resolvedText: string;
-  structural?: TextStructuralDecorations<ReactNode>;
   zeroWidth?: ZeroWidthOptions;
 }) => {
   useClaimEditableDOMCommit();
@@ -635,22 +316,15 @@ const RenderEditableText = ({
     contentRef.current?.defer();
   });
   const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey ?? null);
-  const hasStructural =
-    structural.hasAtomic ||
-    structural.widgets.length > 0 ||
-    structural.replaces.length > 0;
   const domTextSync = getDOMTextSyncCapability({
-    hasStructural,
     hasText: resolvedText.length > 0,
     marks: resolvedMarks,
     decorations,
     renderLeaf,
     renderText,
   });
-  const hasInlineRenderStructural =
-    structural.widgets.length > 0 || structural.replaces.length > 0;
   const segments =
-    resolvedText.length > 0 && !hasInlineRenderStructural
+    resolvedText.length > 0
       ? splitTextByDecorations(resolvedText, decorations, resolvedMarks)
       : [];
   const readRef = runtime?.importUnreadPressBeforeUnmount;
@@ -663,64 +337,32 @@ const RenderEditableText = ({
     zeroWidth,
   };
 
-  let content: ReactNode;
-
-  if (resolvedText.length === 0) {
-    const emptyLeaf = renderEmptyTextLeaf({
-      empty,
-      path,
-      renderLeaf,
-      renderPlaceholder,
-      text: resolvedMarks,
-    });
-
-    if (structural.widgets.length > 0) {
-      const before = structural.widgets.filter((w) => w.side < 0);
-      const after = structural.widgets.filter((w) => w.side >= 0);
-
-      content = (
-        <>
-          {before.map((widget) => (
-            <InlineWidgetHost key={`w:${widget.identity}`} widget={widget} />
-          ))}
-          {emptyLeaf}
-          {after.map((widget) => (
-            <InlineWidgetHost key={`w:${widget.identity}`} widget={widget} />
-          ))}
-        </>
-      );
-    } else {
-      content = emptyLeaf;
-    }
-  } else if (hasInlineRenderStructural) {
-    content = renderInlineStructuralContent({
-      decorations,
-      isLast,
-      nodeKey,
-      path,
-      readRef,
-      renderLeaf,
-      renderRevision,
-      replaces: structural.replaces,
-      resolvedMarks,
-      resolvedText,
-      widgets: structural.widgets,
-    });
-  } else {
-    content = toTextLeaves(segments, isLast).map((leaf) => (
-      <React.Fragment
-        key={JSON.stringify([nodeKey, renderRevision, leaf.segment.identity])}
-      >
-        {renderTextLeaf({
-          leaf,
+  const content =
+    segments.length > 0
+      ? toTextLeaves(segments, isLast).map((leaf) => (
+          <React.Fragment
+            key={JSON.stringify([
+              nodeKey,
+              renderRevision,
+              leaf.segment.identity,
+            ])}
+          >
+            {renderTextLeaf({
+              leaf,
+              path,
+              readRef,
+              renderLeaf,
+              text: resolvedMarks,
+            })}
+          </React.Fragment>
+        ))
+      : renderEmptyTextLeaf({
+          empty,
           path,
-          readRef,
           renderLeaf,
+          renderPlaceholder,
           text: resolvedMarks,
-        })}
-      </React.Fragment>
-    ));
-  }
+        });
 
   return (
     <EditableTextContent ref={contentRef} runtime={runtime} textRef={textRef}>
@@ -870,7 +512,6 @@ const BoundEditableText = ({
     skipNativeClaim: !props.renderText,
   });
   const decorations = usePliteDecorationEntries(resolvedNodeKey);
-  const structural = usePliteTextStructuralDecorations(resolvedNodeKey);
 
   const combinedRef = useCallback(
     (node: HTMLSpanElement | null) => {
@@ -889,7 +530,6 @@ const BoundEditableText = ({
       resolvedMarks={boundText.marks}
       resolvedText={boundText.text}
       renderRevision={boundText.renderRevision}
-      structural={structural}
       nodeKey={resolvedNodeKey}
     />
   );
@@ -927,7 +567,6 @@ const DecoratedEditableText = ({
     skipNativeClaim: !props.renderText,
   });
   const decorations = usePliteDecorationEntries(nodeKey);
-  const structural = usePliteTextStructuralDecorations(nodeKey);
   const { text: currentText } = readTextByKey(editor, nodeKey);
   const resolvedMarks = currentText ? getTextMarks(currentText) : marks;
   const resolvedText = currentText?.text ?? text;
@@ -947,7 +586,6 @@ const DecoratedEditableText = ({
     ref: combinedRef,
     resolvedMarks,
     resolvedText,
-    structural,
     nodeKey,
   } satisfies Parameters<typeof RenderEditableText>[0];
   return <RevisionedEditableText {...renderProps} editor={editor} />;

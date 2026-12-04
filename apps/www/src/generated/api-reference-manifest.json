@@ -169,17 +169,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:AtomicDecoration": {
-          "aliases": [],
-          "documentation": "Standalone atomic range treated as indivisible by caret navigation and editing.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "AtomicDecoration",
-          "runtime": false,
-          "signature": "type AtomicDecoration = Readonly<{\n  key: string;\n  kind: 'atomic';\n  range: Range;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:AuthoredDocumentProjection": {
           "aliases": [],
           "documentation": "",
@@ -792,19 +781,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:BlockReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Block replace decoration folding one block or a contiguous sibling block range `[from..to]`.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "BlockReplaceDecoration",
-          "runtime": false,
-          "signature": "type BlockReplaceDecoration<TWidget = never> = Readonly<{\n  /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */\n  as?: DecorationBlockTag;\n  attributes?: DecorationAttributes;\n  block: true;\n  from: Path;\n  key: string;\n  kind: 'replace';\n  /** Optional replacement widget; omit to hide the block range cleanly. */\n  render?: () => TWidget;\n  root?: RootKey;\n  /** Inclusive ending sibling block path. Defaults to `from` (single-block fold). */\n  to?: Path;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled replace is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs:BlockStartInputRuleMatch": {
           "aliases": [],
           "documentation": "",
@@ -826,19 +802,6 @@
           "signature": "type BlockUpsertOptions = Exclude<BlockInsertOptions, {\n  at: Path;\n}> & {\n  replaceEmpty?: never;\n};",
           "source": null,
           "typeParameters": []
-        },
-        "platejs:BlockWidgetDecoration": {
-          "aliases": [],
-          "documentation": "Block-level transient widget anchored before or after a block `Path`.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "BlockWidgetDecoration",
-          "runtime": false,
-          "signature": "type BlockWidgetDecoration<TWidget = never> = Readonly<{\n  /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */\n  as?: DecorationBlockTag;\n  at: Path;\n  attributes?: DecorationAttributes;\n  block: true;\n  key: string;\n  kind: 'widget';\n  render: () => TWidget;\n  root?: RootKey;\n  /**\n   * Placement relative to the target block and sort order. Negative renders\n   * before the block; `>= 0` (default `1`) renders after. Sorts ascending.\n   */\n  side?: number;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled widget is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
         },
         "platejs:BoldRules": {
           "aliases": [],
@@ -1272,7 +1235,7 @@
           "kind": "type",
           "name": "Decorate",
           "runtime": false,
-          "signature": "type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> = Readonly<{\n  /** Pure presentation applied to mark decorations after read. Observation remains owned by observe. */\n  attributes?: DecorationAttributes | ((ctx: BasePluginContext<C> & {\n    decoration: MarkDecoration;\n    entry: NodeEntry;\n  }) => DecorationAttributes) | null;\n  observe?: (ctx: BasePluginContext<C> & {\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (ctx: BasePluginContext<C> & {\n    entry: NodeEntry;\n  }) => readonly Decoration[];\n  /**\n   * Whether static and export renders run this decoration source.\n   * Defaults to `true`. Set `false` for transient editing highlights.\n   */\n  static?: boolean;\n}>;",
+          "signature": "type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> = Readonly<{\n  /** Pure presentation applied after read. Observation remains owned by observe. */\n  attributes?: DecorationAttributes | ((ctx: BasePluginContext<C> & {\n    decoration: Decoration;\n    entry: NodeEntry;\n  }) => DecorationAttributes) | null;\n  observe?: (ctx: BasePluginContext<C> & {\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (ctx: BasePluginContext<C> & {\n    entry: NodeEntry;\n  }) => readonly Decoration[];\n  /**\n   * Whether static and export renders run this decoration source.\n   * Defaults to `true`. Set `false` for transient editing highlights.\n   */\n  static?: boolean;\n}>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -1280,20 +1243,18 @@
         },
         "platejs:Decoration": {
           "aliases": [],
-          "documentation": "Covariant decoration union. Defaults to headless-safe `TWidget = never` in\ncore entrypoints and specializes to `ReactNode` in React entrypoints.",
+          "documentation": "",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "Decoration",
           "runtime": false,
-          "signature": "type Decoration<TWidget = never> = AtomicDecoration | MarkDecoration | ReplaceDecoration<TWidget> | WidgetDecoration<TWidget>;",
+          "signature": "type Decoration = Readonly<{\n  attributes: DecorationAttributes;\n  key: string;\n  range: Range;\n}>;",
           "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
+          "typeParameters": []
         },
         "platejs:DecorationAttributes": {
           "aliases": [],
-          "documentation": "Allowed HTML/ARIA/data attributes painted on a decoration span or host.",
+          "documentation": "",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "DecorationAttributes",
@@ -1302,20 +1263,9 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:DecorationBlockTag": {
-          "aliases": [],
-          "documentation": "Valid HTML host element tags for block-level widget and replace decorations.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "DecorationBlockTag",
-          "runtime": false,
-          "signature": "type DecorationBlockTag = 'div' | 'li' | 'span' | 'tr';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:DecorationRefresh": {
           "aliases": [],
-          "documentation": "Refresh payload passed by a `DecorationSource` observer to invalidate entries.",
+          "documentation": "",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "DecorationRefresh",
@@ -1326,16 +1276,15 @@
         },
         "platejs:DecorationSource": {
           "aliases": [],
-          "documentation": "Transient decoration source mounted on an `<EditorRoot>` or compiled from a\nPlate plugin. Covariant in `TWidget` so headless sources assign directly to\nReact decoration lists.",
+          "documentation": "",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "DecorationSource",
           "runtime": false,
-          "signature": "type DecorationSource<E = Editor, TWidget = never> = Readonly<{\n  id: string;\n  /** Attach external ownership before the source's first mounted read. */\n  observe?: (context: {\n    editor: E;\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: {\n    editor: E;\n    entry: NodeEntry;\n  }) => ReadonlyArray<Decoration<TWidget>>;\n}>;",
+          "signature": "type DecorationSource<E = Editor> = Readonly<{\n  id: string;\n  /** Attach external ownership before the source's first mounted read. */\n  observe?: (context: {\n    editor: E;\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: {\n    editor: E;\n    entry: NodeEntry;\n  }) => readonly Decoration[];\n}>;",
           "source": null,
           "typeParameters": [
-            "E = Editor",
-            "TWidget = never"
+            "E = Editor"
           ]
         },
         "platejs:defineCommand": {
@@ -5547,32 +5496,6 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
-        "platejs:InlineReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Inline replace decoration hiding a single-block text-only `Range` with an optional widget.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InlineReplaceDecoration",
-          "runtime": false,
-          "signature": "type InlineReplaceDecoration<TWidget = never> = Readonly<{\n  attributes?: DecorationAttributes;\n  block?: false;\n  key: string;\n  kind: 'replace';\n  range: Range;\n  /** Optional replacement widget; omit to hide the range cleanly. */\n  render?: () => TWidget;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled replace is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
-        "platejs:InlineWidgetDecoration": {
-          "aliases": [],
-          "documentation": "Inline transient widget anchored at a collapsed `Point`.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InlineWidgetDecoration",
-          "runtime": false,
-          "signature": "type InlineWidgetDecoration<TWidget = never> = Readonly<{\n  at: Point;\n  attributes?: DecorationAttributes;\n  block?: false;\n  key: string;\n  kind: 'widget';\n  render: () => TWidget;\n  /**\n   * Caret affinity and sort order at `at`. Negative renders before the caret;\n   * `>= 0` (default `1`) renders after the caret. Multiple widgets sort ascending.\n   */\n  side?: number;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled widget is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs:InputRule": {
           "aliases": [],
           "documentation": "",
@@ -6224,17 +6147,6 @@
           "name": "MarkComboRules",
           "runtime": true,
           "signature": "MarkComboRules: {\n  markdown: ({ variant, priority, ...options }: MarkdownMarkRuleOptions & {\n    variant: keyof typeof MARK_COMBOS;\n  }) => InsertTextInputRule<MarkInputRuleMatch>;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:MarkDecoration": {
-          "aliases": [],
-          "documentation": "Inline text-slice highlight decoration (default when `kind` is omitted).",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "MarkDecoration",
-          "runtime": false,
-          "signature": "type MarkDecoration = Readonly<{\n  attributes: DecorationAttributes;\n  key: string;\n  kind?: 'mark';\n  range: Range;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -8707,19 +8619,6 @@
             "TSpec extends SchemaRecordSet"
           ]
         },
-        "platejs:ReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Inline or block replace decoration.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ReplaceDecoration",
-          "runtime": false,
-          "signature": "type ReplaceDecoration<TWidget = never> = BlockReplaceDecoration<TWidget> | InlineReplaceDecoration<TWidget>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs:RootKey": {
           "aliases": [],
           "documentation": "",
@@ -10826,19 +10725,6 @@
             "E"
           ]
         },
-        "platejs:WidgetDecoration": {
-          "aliases": [],
-          "documentation": "Inline or block widget decoration.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "WidgetDecoration",
-          "runtime": false,
-          "signature": "type WidgetDecoration<TWidget = never> = BlockWidgetDecoration<TWidget> | InlineWidgetDecoration<TWidget>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs:WithAnyName": {
           "aliases": [],
           "documentation": "",
@@ -11667,7 +11553,7 @@
           "kind": "const",
           "name": "CopilotPlugin",
           "runtime": true,
-          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: typeof fetch;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly stateFields: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "CopilotPlugin: Plugin<Readonly<{\n  readonly name: \"copilot\";\n  readonly initialState: {\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  };\n  readonly dependencies: readonly [PluginReference<\"markdown\"> & PluginDependency<Readonly<{\n    name: \"markdown\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", Readonly<{\n    parse: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownDocumentParseResult<Value>;\n    parseInline: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    parsePlaceholders: (source: string, options: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      tag: string;\n    }>) => MarkdownPlaceholderParseResult<Value>;\n    parseSlice: (source: string, options?: Readonly<{\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n    }> | undefined) => MarkdownSliceParseResult<Value>;\n    serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n    stream: (options?: Readonly<{\n      incompleteLinks?: 'placeholder' | 'text';\n      limits?: Partial<MarkdownParseLimits>;\n      lossPolicy?: 'allow' | 'reject';\n      mode?: 'blocks' | 'inline';\n    }> | undefined) => Readonly<{\n      append: (chunk: string) => MarkdownStreamSnapshot;\n      finish: () => MarkdownSliceParseResult<Value>;\n      reset: () => void;\n      set: (source: string) => MarkdownStreamSnapshot;\n      readonly source: string;\n    }>;\n  }>>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly initialState: {\n      readonly plainMarks: readonly string[] | null;\n      readonly remarkPlugins: readonly (MarkdownSyncPlugin<readonly never[]> | readonly [MarkdownSyncPlugin<readonly never[]>, ...unknown[]])[];\n      readonly remarkStringifyOptions: {\n        readonly bulletOther?: '*' | '+' | '-' | null | undefined;\n        readonly bulletOrdered?: '.' | ')' | null | undefined;\n        readonly bullet?: '*' | '+' | '-' | null | undefined;\n        readonly closeAtx?: boolean | null | undefined;\n        readonly emphasis?: '*' | '_' | null | undefined;\n        readonly fences?: boolean | null | undefined;\n        readonly fence?: '`' | '~' | null | undefined;\n        readonly handlers?: {\n          readonly blockquote?: Handle | undefined;\n          readonly break?: Handle | undefined;\n          readonly code?: Handle | undefined;\n          readonly definition?: Handle | undefined;\n          readonly delete?: Handle | undefined;\n          readonly emphasis?: Handle | undefined;\n          readonly footnoteDefinition?: Handle | undefined;\n          readonly footnoteReference?: Handle | undefined;\n          readonly heading?: Handle | undefined;\n          readonly html?: Handle | undefined;\n          readonly image?: Handle | undefined;\n          readonly imageReference?: Handle | undefined;\n          readonly inlineCode?: Handle | undefined;\n          readonly inlineMath?: Handle | undefined;\n          readonly link?: Handle | undefined;\n          readonly linkReference?: Handle | undefined;\n          readonly list?: Handle | undefined;\n          readonly listItem?: Handle | undefined;\n          readonly math?: Handle | undefined;\n          readonly mdxFlowExpression?: Handle | undefined;\n          readonly mdxJsxFlowElement?: Handle | undefined;\n          readonly mdxJsxTextElement?: Handle | undefined;\n          readonly mdxTextExpression?: Handle | undefined;\n          readonly mdxjsEsm?: Handle | undefined;\n          readonly paragraph?: Handle | undefined;\n          readonly root?: Handle | undefined;\n          readonly strong?: Handle | undefined;\n          readonly table?: Handle | undefined;\n          readonly tableCell?: Handle | undefined;\n          readonly tableRow?: Handle | undefined;\n          readonly text?: Handle | undefined;\n          readonly thematicBreak?: Handle | undefined;\n          readonly yaml?: Handle | undefined;\n        } | null | undefined;\n        readonly incrementListMarker?: boolean | null | undefined;\n        readonly join?: readonly Join[] | null | undefined;\n        readonly listItemIndent?: 'mixed' | 'one' | 'tab' | null | undefined;\n        readonly quote?: '\"' | \"'\" | null | undefined;\n        readonly resourceLink?: boolean | null | undefined;\n        readonly ruleRepetition?: number | null | undefined;\n        readonly ruleSpaces?: boolean | null | undefined;\n        readonly rule?: '*' | '-' | '_' | null | undefined;\n        readonly setext?: boolean | null | undefined;\n        readonly strong?: '*' | '_' | null | undefined;\n        readonly tightDefinitions?: boolean | null | undefined;\n        readonly unsafe?: readonly Unsafe[] | null | undefined;\n      } | null;\n    };\n    readonly name: \"markdown\";\n    readonly api: Readonly<{\n      parse: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownDocumentParseResult<Value>;\n      parseInline: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      parsePlaceholders: (source: string, options: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        tag: string;\n      }>) => MarkdownPlaceholderParseResult<Value>;\n      parseSlice: (source: string, options?: Readonly<{\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n      }> | undefined) => MarkdownSliceParseResult<Value>;\n      serialize: (options?: MarkdownEditorSerializeOptions<Value> | undefined) => MarkdownSerializeResult;\n      stream: (options?: Readonly<{\n        incompleteLinks?: 'placeholder' | 'text';\n        limits?: Partial<MarkdownParseLimits>;\n        lossPolicy?: 'allow' | 'reject';\n        mode?: 'blocks' | 'inline';\n      }> | undefined) => Readonly<{\n        append: (chunk: string) => MarkdownStreamSnapshot;\n        finish: () => MarkdownSliceParseResult<Value>;\n        reset: () => void;\n        set: (source: string) => MarkdownStreamSnapshot;\n        readonly source: string;\n      }>;\n    }>;\n    readonly dataTransferFormats: true;\n    readonly validate: true;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly shortcuts: true;\n  readonly api: {\n    readonly stop: () => void;\n    readonly triggerSuggestion: () => Promise<false | undefined> | undefined;\n  };\n  readonly commands: true;\n  readonly editOnly: true;\n  readonly on: true;\n  readonly selectors: NormalizePluginSelectors<{\n    readonly abortController: AbortController | null;\n    readonly autoTriggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n    readonly completeOptions: {\n      readonly api: string;\n      readonly body?: {\n        readonly [x: string]: unknown;\n      } | (() => Record<string, unknown>) | undefined;\n      readonly credentials?: RequestCredentials;\n      readonly fetch?: typeof fetch;\n      readonly headers?: Headers | readonly (readonly [string, string])[] | {\n        readonly [x: string]: string;\n      } | undefined;\n      readonly onError?: (error: Error) => void;\n      readonly onFinish?: (prompt: string, completion: string) => void;\n      readonly onResponse?: (response: Response) => Promise<void> | void;\n    } | null;\n    readonly completion: string | null;\n    readonly debounceDelay: number;\n    readonly error: Error | null;\n    readonly filter: EditorVisibilityFilter;\n    readonly getNextWord: (options: {\n      text: string;\n    }) => {\n      firstWord: string;\n      remainingText: string;\n    };\n    readonly getPrompt: (options: {\n      editor: Editor;\n    }) => string;\n    readonly isLoading: boolean;\n    readonly renderGhostText: (() => React$1.ReactNode) | null;\n    readonly shouldAbort: boolean;\n    readonly suggestionNodeKey: NodeKey | null;\n    readonly suggestionNodes: readonly ({\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    } | {\n      readonly [x: string]: unknown;\n      readonly text: string;\n    })[];\n    readonly suggestionText: string | null;\n    readonly triggerQuery: (options: {\n      editor: Editor;\n    }) => boolean;\n  }, PluginSelectorMethods<{\n    readonly isSuggested: (state: Readonly<{\n      readonly abortController: AbortController | null;\n      readonly autoTriggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n      readonly completeOptions: {\n        readonly api: string;\n        readonly body?: {\n          readonly [x: string]: unknown;\n        } | (() => Record<string, unknown>) | undefined;\n        readonly credentials?: RequestCredentials;\n        readonly fetch?: typeof fetch;\n        readonly headers?: Headers | readonly (readonly [string, string])[] | {\n          readonly [x: string]: string;\n        } | undefined;\n        readonly onError?: (error: Error) => void;\n        readonly onFinish?: (prompt: string, completion: string) => void;\n        readonly onResponse?: (response: Response) => Promise<void> | void;\n      } | null;\n      readonly completion: string | null;\n      readonly debounceDelay: number;\n      readonly error: Error | null;\n      readonly filter: EditorVisibilityFilter;\n      readonly getNextWord: (options: {\n        text: string;\n      }) => {\n        firstWord: string;\n        remainingText: string;\n      };\n      readonly getPrompt: (options: {\n        editor: Editor;\n      }) => string;\n      readonly isLoading: boolean;\n      readonly renderGhostText: (() => React$1.ReactNode) | null;\n      readonly shouldAbort: boolean;\n      readonly suggestionNodeKey: NodeKey | null;\n      readonly suggestionNodes: readonly ({\n        readonly [x: string]: unknown;\n        readonly children: readonly ( /*elided*/ any | {\n          readonly [x: string]: unknown;\n          readonly text: string;\n        })[];\n        readonly id?: string;\n        readonly type: string;\n      } | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly suggestionText: string | null;\n      readonly triggerQuery: (options: {\n        editor: Editor;\n      }) => boolean;\n    }>, key: NodeKey) => boolean;\n  }>>;\n  readonly slots: true;\n  readonly stateFields: true;\n  readonly update: {\n    readonly accept: () => false | undefined;\n    readonly acceptNextWord: () => false | undefined;\n    readonly reject: () => false | undefined;\n    readonly setBlockSuggestion: TxDeclaredMethod<({ key, text }: {\n      text: string;\n      key?: NodeKey | null;\n    }) => void>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -18123,17 +18009,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:AtomicDecoration": {
-          "aliases": [],
-          "documentation": "Standalone atomic range treated as indivisible by caret navigation and editing.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "AtomicDecoration",
-          "runtime": false,
-          "signature": "type AtomicDecoration = Readonly<{\n  key: string;\n  kind: 'atomic';\n  range: Range;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:AuthoredDocumentProjection": {
           "aliases": [],
           "documentation": "",
@@ -18812,19 +18687,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:BlockReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Block replace decoration folding one block or a contiguous sibling block range `[from..to]`.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "BlockReplaceDecoration",
-          "runtime": false,
-          "signature": "type BlockReplaceDecoration<TWidget = never> = Readonly<{\n  /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */\n  as?: DecorationBlockTag;\n  attributes?: DecorationAttributes;\n  block: true;\n  from: Path;\n  key: string;\n  kind: 'replace';\n  /** Optional replacement widget; omit to hide the block range cleanly. */\n  render?: () => TWidget;\n  root?: RootKey;\n  /** Inclusive ending sibling block path. Defaults to `from` (single-block fold). */\n  to?: Path;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled replace is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs/react:BlockStartInputRuleMatch": {
           "aliases": [],
           "documentation": "",
@@ -18846,19 +18708,6 @@
           "signature": "type BlockUpsertOptions = Exclude<BlockInsertOptions, {\n  at: Path;\n}> & {\n  replaceEmpty?: never;\n};",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/react:BlockWidgetDecoration": {
-          "aliases": [],
-          "documentation": "Block-level transient widget anchored before or after a block `Path`.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "BlockWidgetDecoration",
-          "runtime": false,
-          "signature": "type BlockWidgetDecoration<TWidget = never> = Readonly<{\n  /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */\n  as?: DecorationBlockTag;\n  at: Path;\n  attributes?: DecorationAttributes;\n  block: true;\n  key: string;\n  kind: 'widget';\n  render: () => TWidget;\n  root?: RootKey;\n  /**\n   * Placement relative to the target block and sort order. Negative renders\n   * before the block; `>= 0` (default `1`) renders after. Sorts ascending.\n   */\n  side?: number;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled widget is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
         },
         "platejs/react:BoldPlugin": {
           "aliases": [],
@@ -19373,7 +19222,7 @@
           "kind": "type",
           "name": "Decorate",
           "runtime": false,
-          "signature": "type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> = Readonly<{\n  /** Pure presentation applied to mark decorations after read. Observation remains owned by observe. */\n  attributes?: DecorationAttributes | ((context: PluginContext<C> & {\n    decoration: MarkDecoration;\n    entry: NodeEntry;\n  }) => DecorationAttributes) | null;\n  observe?: (context: PluginContext<C> & {\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: PluginContext<C> & {\n    entry: NodeEntry;\n  }) => readonly ReactDecoration[];\n  /**\n   * Whether static and export renders run this decoration source.\n   * Defaults to `true`. Set `false` for transient editing highlights.\n   */\n  static?: boolean;\n}>;",
+          "signature": "type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> = Readonly<{\n  /** Pure presentation applied after read. Observation remains owned by observe. */\n  attributes?: DecorationAttributes | ((context: PluginContext<C> & {\n    decoration: Decoration;\n    entry: NodeEntry;\n  }) => DecorationAttributes) | null;\n  observe?: (context: PluginContext<C> & {\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: PluginContext<C> & {\n    entry: NodeEntry;\n  }) => readonly Decoration[];\n  /**\n   * Whether static and export renders run this decoration source.\n   * Defaults to `true`. Set `false` for transient editing highlights.\n   */\n  static?: boolean;\n}>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -19381,20 +19230,18 @@
         },
         "platejs/react:Decoration": {
           "aliases": [],
-          "documentation": "Covariant decoration union. Defaults to headless-safe `TWidget = never` in\ncore entrypoints and specializes to `ReactNode` in React entrypoints.",
+          "documentation": "",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "Decoration",
           "runtime": false,
-          "signature": "type Decoration<TWidget = never> = AtomicDecoration | MarkDecoration | ReplaceDecoration<TWidget> | WidgetDecoration<TWidget>;",
+          "signature": "type Decoration = Readonly<{\n  attributes: DecorationAttributes;\n  key: string;\n  range: Range;\n}>;",
           "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
+          "typeParameters": []
         },
         "platejs/react:DecorationAttributes": {
           "aliases": [],
-          "documentation": "Allowed HTML/ARIA/data attributes painted on a decoration span or host.",
+          "documentation": "",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "DecorationAttributes",
@@ -19403,20 +19250,9 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:DecorationBlockTag": {
-          "aliases": [],
-          "documentation": "Valid HTML host element tags for block-level widget and replace decorations.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "DecorationBlockTag",
-          "runtime": false,
-          "signature": "type DecorationBlockTag = 'div' | 'li' | 'span' | 'tr';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:DecorationRefresh": {
           "aliases": [],
-          "documentation": "Refresh payload passed by a `DecorationSource` observer to invalidate entries.",
+          "documentation": "",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "DecorationRefresh",
@@ -19427,16 +19263,15 @@
         },
         "platejs/react:DecorationSource": {
           "aliases": [],
-          "documentation": "Transient decoration source mounted on an `<EditorRoot>` or compiled from a\nPlate plugin. Covariant in `TWidget` so headless sources assign directly to\nReact decoration lists.",
+          "documentation": "",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "DecorationSource",
           "runtime": false,
-          "signature": "type DecorationSource<E = Editor, TWidget = never> = Readonly<{\n  id: string;\n  /** Attach external ownership before the source's first mounted read. */\n  observe?: (context: {\n    editor: E;\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: {\n    editor: E;\n    entry: NodeEntry;\n  }) => ReadonlyArray<Decoration<TWidget>>;\n}>;",
+          "signature": "type DecorationSource<E = Editor> = Readonly<{\n  id: string;\n  /** Attach external ownership before the source's first mounted read. */\n  observe?: (context: {\n    editor: E;\n    refresh: (input: DecorationRefresh) => void;\n  }) => () => void;\n  read: (context: {\n    editor: E;\n    entry: NodeEntry;\n  }) => readonly Decoration[];\n}>;",
           "source": null,
           "typeParameters": [
-            "E = Editor",
-            "TWidget = never"
+            "E = Editor"
           ]
         },
         "platejs/react:defineCommand": {
@@ -24321,32 +24156,6 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
-        "platejs/react:InlineReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Inline replace decoration hiding a single-block text-only `Range` with an optional widget.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InlineReplaceDecoration",
-          "runtime": false,
-          "signature": "type InlineReplaceDecoration<TWidget = never> = Readonly<{\n  attributes?: DecorationAttributes;\n  block?: false;\n  key: string;\n  kind: 'replace';\n  range: Range;\n  /** Optional replacement widget; omit to hide the range cleanly. */\n  render?: () => TWidget;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled replace is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
-        "platejs/react:InlineWidgetDecoration": {
-          "aliases": [],
-          "documentation": "Inline transient widget anchored at a collapsed `Point`.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InlineWidgetDecoration",
-          "runtime": false,
-          "signature": "type InlineWidgetDecoration<TWidget = never> = Readonly<{\n  at: Point;\n  attributes?: DecorationAttributes;\n  block?: false;\n  key: string;\n  kind: 'widget';\n  render: () => TWidget;\n  /**\n   * Caret affinity and sort order at `at`. Negative renders before the caret;\n   * `>= 0` (default `1`) renders after the caret. Multiple widgets sort ascending.\n   */\n  side?: number;\n  /**\n   * Optional equality token capturing all inputs to `render`. When set and\n   * `Object.is(prev.value, next.value)` holds, the compiled widget is reused.\n   */\n  value?: unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs/react:InputRule": {
           "aliases": [],
           "documentation": "",
@@ -25064,17 +24873,6 @@
           "name": "MarkComboRules",
           "runtime": true,
           "signature": "MarkComboRules: {\n  markdown: ({ variant, priority, ...options }: MarkdownMarkRuleOptions & {\n    variant: keyof typeof MARK_COMBOS;\n  }) => InsertTextInputRule<MarkInputRuleMatch>;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:MarkDecoration": {
-          "aliases": [],
-          "documentation": "Inline text-slice highlight decoration (default when `kind` is omitted).",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "MarkDecoration",
-          "runtime": false,
-          "signature": "type MarkDecoration = Readonly<{\n  attributes: DecorationAttributes;\n  key: string;\n  kind?: 'mark';\n  range: Range;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -27557,30 +27355,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:ReactDecoration": {
-          "aliases": [],
-          "documentation": "React-specialized decoration type allowing `ReactNode` widgets and replacements.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ReactDecoration",
-          "runtime": false,
-          "signature": "type ReactDecoration = Decoration<ReactNode>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ReactDecorationSource": {
-          "aliases": [],
-          "documentation": "React-specialized decoration source mounted on `<EditorRoot decorations>`.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ReactDecorationSource",
-          "runtime": false,
-          "signature": "type ReactDecorationSource<E = Editor$2> = DecorationSource<E, ReactNode>;",
-          "source": null,
-          "typeParameters": [
-            "E = Editor$2"
-          ]
-        },
         "platejs/react:ReactPluginOptions": {
           "aliases": [],
           "documentation": "Options for installing React over one exact DOM plugin descriptor.",
@@ -27959,19 +27733,6 @@
           "source": null,
           "typeParameters": [
             "TElement extends Element$1 = Element$1"
-          ]
-        },
-        "platejs/react:ReplaceDecoration": {
-          "aliases": [],
-          "documentation": "Inline or block replace decoration.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ReplaceDecoration",
-          "runtime": false,
-          "signature": "type ReplaceDecoration<TWidget = never> = BlockReplaceDecoration<TWidget> | InlineReplaceDecoration<TWidget>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
           ]
         },
         "platejs/react:RootChromeController": {
@@ -30819,19 +30580,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:WidgetDecoration": {
-          "aliases": [],
-          "documentation": "Inline or block widget decoration.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "WidgetDecoration",
-          "runtime": false,
-          "signature": "type WidgetDecoration<TWidget = never> = BlockWidgetDecoration<TWidget> | InlineWidgetDecoration<TWidget>;",
-          "source": null,
-          "typeParameters": [
-            "TWidget = never"
-          ]
-        },
         "platejs/react:WithAnyName": {
           "aliases": [],
           "documentation": "",
@@ -31160,10 +30908,10 @@
           "kind": "function",
           "name": "EditorStatic",
           "runtime": true,
-          "signature": "declare function EditorStatic<E = Editor$3>(props: EditorStaticProps<E>): React$1.JSX.Element;",
+          "signature": "declare function EditorStatic<E = Editor$2>(props: EditorStaticProps<E>): React$1.JSX.Element;",
           "source": null,
           "typeParameters": [
-            "E = Editor$3"
+            "E = Editor$2"
           ]
         },
         "platejs/static:EditorStaticProps": {
@@ -31173,10 +30921,10 @@
           "kind": "type",
           "name": "EditorStaticProps",
           "runtime": false,
-          "signature": "type EditorStaticProps<E = Editor$3> = {\n  /**\n   * A document to render instead of the editor's own, such as a streamed\n   * preview. The editor supplies the plugins and is not edited. Pass the same\n   * object again to reuse its validated view. Reads, plugin reads and plugin\n   * APIs on the rendered editor see the document; an editor captured when a\n   * plugin was created still holds its own value. Mutually exclusive with\n   * `fragment`.\n   */\n  document?: EditorDocumentValue;\n  /** Editor instance. */\n  editor: E;\n  /**\n   * Block fragment to render instead of the editor's document (for example a\n   * streamed AI draft). Validated against the editor's element, property, and\n   * mark schema via `assertFragment` without enforcing root-prefix rules.\n   * Mutually exclusive with `document`.\n   */\n  fragment?: Value;\n  /**\n   * Marks rendered element attributes with `data-editor-inert-media` so static\n   * media renderers keep remote URLs inert during untrusted draft previews.\n   */\n  inertRemoteMedia?: boolean;\n  /**\n   * Static plugins that draw the render when `editor` is a live editor, such as\n   * the app's static kit. The editor keeps the document, schema, and plugin\n   * settings; matched plugin names supply element components, mark components,\n   * function wrapper slots, `render.readsDocument`, and static decoration peer\n   * filtering. Unmatched editing components render plainly. Pass a stable array.\n   */\n  presentation?: readonly BasePluginInput[];\n  style?: React$1.CSSProperties;\n} & React$1.HTMLAttributes<HTMLDivElement>;",
+          "signature": "type EditorStaticProps<E = Editor$2> = {\n  /**\n   * A document to render instead of the editor's own, such as a streamed\n   * preview. The editor supplies the plugins and is not edited. Pass the same\n   * object again to reuse its validated view. Reads, plugin reads and plugin\n   * APIs on the rendered editor see the document; an editor captured when a\n   * plugin was created still holds its own value. Mutually exclusive with\n   * `fragment`.\n   */\n  document?: EditorDocumentValue;\n  /** Editor instance. */\n  editor: E;\n  /**\n   * Block fragment to render instead of the editor's document (for example a\n   * streamed AI draft). Validated against the editor's element, property, and\n   * mark schema via `assertFragment` without enforcing root-prefix rules.\n   * Mutually exclusive with `document`.\n   */\n  fragment?: Value;\n  /**\n   * Marks rendered element attributes with `data-editor-inert-media` so static\n   * media renderers keep remote URLs inert during untrusted draft previews.\n   */\n  inertRemoteMedia?: boolean;\n  /**\n   * Static plugins that draw the render when `editor` is a live editor, such as\n   * the app's static kit. The editor keeps the document, schema, and plugin\n   * settings; matched plugin names supply element components, mark components,\n   * function wrapper slots, `render.readsDocument`, and static decoration peer\n   * filtering. Unmatched editing components render plainly. Pass a stable array.\n   */\n  presentation?: readonly BasePluginInput[];\n  style?: React$1.CSSProperties;\n} & React$1.HTMLAttributes<HTMLDivElement>;",
           "source": null,
           "typeParameters": [
-            "E = Editor$3"
+            "E = Editor$2"
           ]
         },
         "platejs/static:EditorText": {

@@ -326,7 +326,7 @@ function PlateInner({
   const decorations = React.useMemo(() => {
     void modelRevision;
 
-    return getPlateDecorationSources<React.ReactNode>(currentEditor);
+    return getPlateDecorationSources(currentEditor);
   }, [currentEditor, modelRevision]);
   const editorReadOnly = useEditorSelector(
     currentEditor,
