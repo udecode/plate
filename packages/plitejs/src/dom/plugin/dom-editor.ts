@@ -1407,13 +1407,16 @@ export const resolveDOMPointInRoot = (
     }
 
     const isZeroWidth = segment.hasAttribute('data-editor-zero-width');
+    const isMarkPlaceholder = segment.hasAttribute(
+      'data-editor-mark-placeholder'
+    );
     const { length } = domNode.textContent;
     const attr = segment.getAttribute('data-editor-length');
     const trueLength = attr == null ? length : Number.parseInt(attr, 10);
     const end = start + trueLength;
     const editableStartOffset =
-      isZeroWidth && segment.textContent?.startsWith('\uFEFF') ? 1 : 0;
-    const editableEndOffset = isZeroWidth ? editableStartOffset : length;
+      isMarkPlaceholder && segment.textContent?.startsWith('\uFEFF') ? 1 : 0;
+    const editableEndOffset = isMarkPlaceholder ? editableStartOffset : length;
 
     if (snapToNextEditable) {
       domPoint = [
@@ -1467,7 +1470,7 @@ export const resolveDOMPointInRoot = (
       resolvedPoint.offset < end ||
       (resolvedPoint.offset === end && !shouldMoveToNext)
     ) {
-      const offset = isZeroWidth
+      const offset = isMarkPlaceholder
         ? editableStartOffset
         : Math.min(length, Math.max(0, resolvedPoint.offset - start));
       domPoint = [domNode, offset];
