@@ -1,0 +1,62 @@
+---
+title: 分支审阅收件箱
+description: 在 Cloudflare Workers 与 D1 上审阅多文档智能体分支与原子工作区重构，支持跨文档评论分诊与 MCP 编程智能体钩子。
+---
+
+<ComponentPreview
+  name="branch-review-inbox-demo"
+  height="720px"
+  caption="按目录树审阅多文档 WorkspaceBranch 改动、执行写集合边界检查、预览跳过锁定与私有文档的原子工作区查找替换，并一键合并已批准文件。"
+/>
+
+<ProSliceInfo name="branch-review" />
+
+## 解决的问题
+
+- 在 Cloudflare D1 中持久化多文档分支审阅会话、文件处置状态与跨文档评论线程，结合单行乐观并发检查（`expectedVersion`）与作用域 `Idempotency-Key` 重放安全。
+- 在 REST Worker 与 Streamable HTTP MCP（`2025-11-25`）端点之间共享同一套授权服务，让编程智能体（Claude Code、Cursor、T3 Code）提交暂存分支、轮询结构化审阅反馈，同时禁止自批文件或解决他人评论。
+- 生成安全的环境变量型 MCP 钩子配置（`buildAgentHookSkillSnippet`），避免将原始令牌写入磁盘。
+- 在严格的 Web 标准 `ES2023+DOM`（`"types": []`）下零 `platejs` Worker 运行时开销编译，并直接对接 `@plate-business/security-kernel`（`kernel.createBusinessBranchReviewGuard()`），提供服务端权威写集合边界、重构锁、零存在性泄露的跨文档评论投影与防篡改审计回执。
+
+## 快速开始
+
+```ts
+import {
+  createBranchReviewService,
+  createBranchReviewWorkerHandler,
+} from '@/lib/branch-review/branch-review-worker';
+import { D1BranchReviewStore } from '@/lib/branch-review/branch-review-store';
+import { createBranchReviewMcpHandler } from '@/lib/branch-review/branch-review-mcp';
+
+export default {
+  fetch(request: Request, env: { DB: D1Database }) {
+    const store = new D1BranchReviewStore(env.DB);
+    const service = createBranchReviewService({ store });
+    const url = new URL(request.url);
+
+    if (url.pathname === '/mcp') {
+      return createBranchReviewMcpHandler({
+        authenticate: async (req) => verifySession(req),
+        service,
+        store,
+      })(request);
+    }
+
+    return createBranchReviewWorkerHandler({
+      authenticate: async (req) => verifySession(req),
+      service,
+      store,
+    })(request);
+  },
+};
+```
+
+## 内置私有参考文档
+
+运行 `npx shadcn@latest add @plate-pro/branch-review` 或 `npx @platejs/cli sync @plate-pro/branch-review` 时，会将 `@lib/branch-review/README.md` 复制到你的代码库，其中包含完整路由规范、D1 表结构 SQL 与 Business 守卫接入说明。
+
+## 相关文档
+
+- [安全内核](/cn/docs/business/security-kernel)
+- [Pro 安装指南](/cn/docs/pro/installation)
+- [定价](/cn/pricing)

@@ -24,6 +24,7 @@ docs:
 - **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
 - **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
 - **可重建 SQLite FTS5 查询缓存（`platejs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页、类型化记录聚合、`workspace.subscribeDeltas()` 增量订阅与零 COOP/COEP Web Worker RPC。
+- **自有源码 MIT 工作区 UI 组件：** 通过 `<WorkspaceBranchInbox>`（`@plate/workspace-branch-inbox`，含零 JS `<WorkspaceBranchInboxStatic>`）审阅多文档智能体分支并预览原子工作区重构，通过 `<WorkspaceQueryPalette>`（`@plate/workspace-query-bar`）实现即时 SQLite FTS5 BM25 检索与类型化记录汇总。
 
 ## 快速开始
 
@@ -441,6 +442,125 @@ function DocPane({ docId }: { docId: DocId }) {
 
 `useDocHandle` 在组件挂载时自动调用 `handle.retain()`，卸载时自动释放并中止尚未完成的异步打开请求。
 
+## 工作区 UI 组件
+
+从 Plate 注册表安装复制到代码库的 MIT 工作区 UI 组件，将 `WorkspaceBranch` 审阅工作流与 `platejs/workspace/query` 查询存储直接接入 React 界面。
+
+### 分支审阅收件箱（`<WorkspaceBranchInbox>`）
+
+使用 `<WorkspaceBranchInbox>` 按目录树审阅多文档智能体分支、执行写集合边界检查（`BranchWriteSetPolicy`）与锁定区块校验、分诊跨文档审阅评论、预览原子工作区查找替换重构（自动跳过锁定与 `CloudSafe` 私有文档），并在一次原子提交中合并或变基已批准文件。可在 [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo) 体验在线演示。
+
+```bash
+npx shadcn@latest add @plate/workspace-branch-inbox
+```
+
+```tsx title="branch-review-panel.tsx"
+import type { Workspace, WorkspaceBranch } from "platejs/workspace";
+import * as React from "react";
+import {
+  executeSelectiveBranchMerge,
+  readBranchInboxSnapshots,
+  rebaseApprovedBranchFiles,
+  WorkspaceBranchInbox,
+} from "@/components/editor/workspace-branch-inbox";
+
+export function BranchReviewPanel({
+  branch,
+  workspace,
+}: {
+  branch: WorkspaceBranch;
+  workspace: Workspace;
+}) {
+  const [snapshots, setSnapshots] = React.useState(() =>
+    readBranchInboxSnapshots({ branch, workspace })
+  );
+  const refresh = () =>
+    setSnapshots(readBranchInboxSnapshots({ branch, workspace }));
+
+  return (
+    <WorkspaceBranchInbox
+      branchId="agent/pricing-refresh"
+      branchTitle="Agent: pricing refresh"
+      currentUserId="reviewer"
+      onMerge={async (files) => {
+        const result = await executeSelectiveBranchMerge({
+          files,
+          snapshots,
+          sourceBranch: branch,
+          workspace,
+        });
+        refresh();
+        return result;
+      }}
+      onRebase={(files) => {
+        const result = rebaseApprovedBranchFiles({
+          files,
+          sourceBranch: branch,
+        });
+        refresh();
+        return result;
+      }}
+      snapshots={snapshots}
+    />
+  );
+}
+```
+
+- **包含的辅助函数：** `@plate/workspace-branch-inbox` 会复制 `@/components/editor/workspace-branch-inbox`（`WorkspaceBranchInbox`、`readBranchInboxSnapshots`、`executeSelectiveBranchMerge`、`rebaseApprovedBranchFiles`、`digestBranchDocument`）、`@/components/editor/workspace-branch-inbox-static`（`WorkspaceBranchInboxStatic`）以及 `@/lib/branch-inbox-engine`（`buildBranchFolderTree`、`evaluateBranchWriteSet`、`planWorkspaceRefactor`、`triageBranchComments`、`formatBranchReviewFeedback`、`inspectLockedBlockIntegrity`）。
+- **零 JS 服务端渲染：** 若仅需在 React Server Components 中无客户端 JavaScript 渲染分支目录树、写集合策略徽章与未解决的审阅评论，可单独安装 `@plate/workspace-branch-inbox-static` 使用 `<WorkspaceBranchInboxStatic>`。
+
+### 查询面板（`<WorkspaceQueryPalette>`）
+
+将 `<WorkspaceQueryPalette>` 与 `WorkspaceQueryStore`（`platejs/workspace/query`）配合使用，获得即时 SQLite FTS5 BM25 全文检索与防 XSS 高亮摘要片段（`snippetSegments`）、`ShapeFilter` 分面筛选、键集分页、实时类型化记录汇总（`recordAggregate`）、缓存完整性健康检查与一键重建索引（`onRebuild`）。可在 [/blocks/workspace-query-demo](/blocks/workspace-query-demo) 体验在线演示。
+
+```bash
+npx shadcn@latest add @plate/workspace-query-bar
+```
+
+```tsx title="workspace-search.tsx"
+import type { DocId } from "platejs/workspace";
+import type { WorkspaceQueryStore } from "platejs/workspace/query";
+import {
+  type WorkspaceQueryFacet,
+  WorkspaceQueryPalette,
+} from "@/components/editor/workspace-query-bar";
+
+const FACETS: readonly WorkspaceQueryFacet[] = [
+  {
+    id: "design",
+    label: "Design",
+    where: { field: "tags", op: "contains", value: "design" },
+  },
+];
+
+export function WorkspaceSearch({
+  activeDocId,
+  onRebuild,
+  onSelectDoc,
+  store,
+}: {
+  activeDocId: DocId | null;
+  onRebuild: () => Promise<void>;
+  onSelectDoc: (docId: DocId) => void;
+  store: WorkspaceQueryStore;
+}) {
+  return (
+    <WorkspaceQueryPalette
+      activeDocId={activeDocId}
+      facets={FACETS}
+      onRebuild={onRebuild}
+      onSelectDoc={onSelectDoc}
+      recordAggregate={{
+        aggregates: [{ as: "budget", field: "data.budget", fn: "sum" }],
+        groupBy: "data.status",
+        recordSet: "deliverables",
+      }}
+      store={store}
+    />
+  );
+}
+```
+
 ## API 参考
 
 ### 子路径入口
@@ -481,4 +601,4 @@ function DocPane({ docId }: { docId: DocId }) {
 
 ## Pro 与 Business
 
-Plate Pro 提供 [`@plate-pro/sources`](/cn/docs/pro/slices/sources)（基于 D1 的反向链接索引、环路受限跨文档嵌入解析与工作区引用漂移扫描）以及 [`@plate-pro/synced-block`](/cn/docs/pro/slices/synced-block)（跨文档双向同步组件）。Plate Business 在 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 与 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 中强制执行零存在性泄露的反向链接与嵌入脱敏。详见[定价](/cn/pricing)。
+Plate Pro 提供 [`@plate-pro/branch-review`](/cn/docs/pro/slices/branch-review)（基于 D1 的多文档分支审阅会话、跨文档评论分诊与 MCP `2025-11-25` 编程智能体钩子）、[`@plate-pro/sources`](/cn/docs/pro/slices/sources)（基于 D1 的反向链接索引、环路受限跨文档嵌入解析与工作区引用漂移扫描）以及 [`@plate-pro/synced-block`](/cn/docs/pro/slices/synced-block)（跨文档双向同步组件）。Plate Business 在 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 与 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 中强制执行服务端权威写集合边界、重构锁以及零存在性泄露的反向链接与嵌入脱敏。详见[定价](/cn/pricing)。
