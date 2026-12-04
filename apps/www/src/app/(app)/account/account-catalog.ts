@@ -259,6 +259,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'AI Autofill column-ACL prompt scoping, pre-egress PII/CloudSafe scrub, atomic spend caps, Linked-View two-world redaction & pef1. receipts',
       },
+      {
+        id: 'workspace-blobs-acl-quarantine-and-worm-gc',
+        title:
+          'Workspace blobs tenant-ACL, dedup-oracle isolation, upload quarantine, E2EE opacity & WORM-safe GC',
+      },
     ],
     id: 'publishing',
   },
