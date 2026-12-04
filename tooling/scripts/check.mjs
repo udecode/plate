@@ -2005,7 +2005,7 @@ export const steps = [
     name: 'skill-mirrors',
     land: true,
     private: true,
-    run: 'node .agents/rules/plate-next/scripts/sync-resources.mjs --check',
+    run: 'node tooling/scripts/sync-resources.mjs --check',
     fix: 'pnpm run prepare',
     invariant:
       'Mirrored .agents/skills/ and .claude/skills/ stay synced with .agents/rules/ and have valid relative links.',
@@ -2013,7 +2013,8 @@ export const steps = [
       '.agents/rules/',
       '.agents/skills/',
       '.claude/skills/',
-      'skills-lock.json'
+      'skills-lock.json',
+      'tooling/scripts/sync-resources.mjs'
     ),
     key: [],
   },

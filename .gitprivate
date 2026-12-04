@@ -157,6 +157,8 @@ vitest.config.*
 /tooling/scripts/serving-fingerprint.*
 /tooling/scripts/setup-doctor.*
 /tooling/scripts/sweep-pass.*
+/tooling/scripts/sync-resources.*
+/tooling/scripts/sync-shadcn/
 /tooling/scripts/teaching-sweep.*
 /tooling/scripts/template-deploy.*
 /tooling/scripts/template-release-sync.*

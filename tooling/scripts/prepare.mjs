@@ -4,14 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const syncScript = join(
-  root,
-  '.agents',
-  'rules',
-  'plate-next',
-  'scripts',
-  'sync-resources.mjs'
-);
+const syncScript = join(root, 'tooling', 'scripts', 'sync-resources.mjs');
 
 if (!existsSync(syncScript)) {
   process.exit(0);
