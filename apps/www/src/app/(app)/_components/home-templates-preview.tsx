@@ -26,7 +26,7 @@ const COPY = {
   cn: {
     agent: {
       actions: [
-        { href: '/cn/pricing', label: '加入 Pro 抢先体验' },
+        { href: '/cn/pricing', label: '申请 Pro 早期访问' },
         { href: '/blocks/agent-starter-demo', label: '在线演示' },
       ],
       features: [
@@ -35,7 +35,7 @@ const COPY = {
         'Live Blocks 实时区块',
         '沙箱化 MCP Apps',
       ],
-      status: '抢先体验',
+      status: '早期访问',
       subtitle:
         '基于 Next.js 16 与 AI SDK 的智能体工作区，含 PromptEditor、实时产物、Live Blocks 与沙箱化 MCP Apps',
       views: [
@@ -46,10 +46,10 @@ const COPY = {
     },
     paper: {
       actions: [
-        { href: '/cn/pricing', label: '加入 Pro 抢先体验' },
+        { href: '/cn/pricing', label: '申请 Pro 早期访问' },
         { href: '/cn/docs/examples/export', label: '导出与 DOCX 文档' },
       ],
-      status: '抢先体验',
+      status: '早期访问',
       features: [
         '原生 DOM 分页（PaginationPlugin）',
         '标尺与页边距',

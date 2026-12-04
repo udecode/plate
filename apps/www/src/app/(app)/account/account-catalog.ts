@@ -255,7 +255,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/agent-starter-demo',
     description:
-      'Turnkey Next.js 16 + AI SDK v7 + @shadcn/react Agent Workspace blueprint: atomic D1/Postgres persistence, Upstash EVAL rate limits, fail-closed auth, collab-do sync tokens, multi-question HITL, and starter/upgrade generator.',
+      'Turnkey Next.js 16 + AI SDK v7 + @shadcn/react Agent Workspace starter: atomic D1/Postgres persistence, Upstash EVAL rate limits, fail-closed auth, collab-do sync tokens, multi-question HITL, and starter/upgrade generator.',
     docHref: '/docs/pro/slices/agent-starter',
     files: [
       '@lib/agent-starter/agent-starter-engine.ts',
@@ -270,13 +270,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     name: 'agent-starter',
     registryDependencies: ['@plate/agent-starter'],
     relatedPluginHref: '/docs/pro/templates',
-    title: 'Plate Agent Starter Blueprint',
+    title: 'Plate Agent Starter',
   },
   {
     category: 'workspace',
     demoHref: '/blocks/chat-doc-artifact-demo',
     description:
-      'Zero-platejs Cloudflare Worker and D1 single-row CAS persistence for live Plate agent artifacts, per-turn immutable checkpoints, CAS rewind, and SHA-256-hashed versioned share links.',
+      'Zero-platejs Cloudflare Worker and atomic D1 persistence for live Plate agent artifacts, per-turn immutable checkpoints, CAS rewind, and SHA-256-hashed versioned share links.',
     docHref: '/docs/pro/slices/agent-workspace',
     files: [
       '@lib/agent-workspace/agent-workspace-engine.ts',

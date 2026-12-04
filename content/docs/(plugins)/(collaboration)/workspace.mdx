@@ -1,0 +1,259 @@
+---
+title: Workspace
+description: Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, and Shape partial sync.
+toc: true
+docs:
+  - route: /docs/sync
+    title: Sync
+  - route: /docs/local-sync
+    title: Local Sync
+  - route: /docs/collaboration
+    title: Collaboration
+---
+
+Use `platejs/workspace` when your app coordinates multiple linked Plate documents instead of a single standalone room. It manages lazy document handles with LRU eviction, maintains a live link and backlink graph, computes incremental cross-document indexes, commits multi-document transactions atomically, and streams partial document cohorts over Shape filters.
+
+Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](/docs/local-sync) for offline storage and end-to-end encryption on individual documents.
+
+## Features
+
+- **Lazy document handles and LRU eviction:** Open documents on demand (`workspace.open(id)`) with bounded memory (`maxOpenDocs`, default `64`). Clean, unretained editors evict back to `'idle'` while keeping lightweight `DocSummary` metadata available.
+- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `BaseReferencePlugin` references, level-1 heading titles, and inline tags across primary `children` and named `roots`.
+- **Incremental cross-document indexes:** Define singleton, keyed DAG, or `O(delta)` bucket indexes with `defineWorkspaceIndex`.
+- **Atomic multi-document transactions:** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `workspace.transaction((branch) => ...)`, committing atomically or throwing `WorkspaceError('transaction-aborted')` with zero live mutations.
+- **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
+
+## Quickstart
+
+Install `platejs` and create a workspace with `createPlateDocProjection()`:
+
+```bash
+npm install platejs
+```
+
+```ts title="workspace.ts"
+import {
+  BaseHeadingPlugin,
+  BaseLinkPlugin,
+  createEditor,
+  type EditorDocumentValue,
+} from "platejs";
+import {
+  createPlateDocProjection,
+  createWorkspace,
+  defineWorkspaceIndex,
+  formatDocUrl,
+  parseDocId,
+} from "platejs/workspace";
+
+const docsByTag = defineWorkspaceIndex("docsByTag", {
+  from: "docs",
+  keys: (summary) => summary.tags,
+});
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({
+      id: docId,
+      initialValue: initialValue ?? {
+        children: [{ children: [{ text: "" }], type: "paragraph" }],
+      },
+      plugins: [BaseHeadingPlugin, BaseLinkPlugin],
+    }),
+  projection: createPlateDocProjection(),
+});
+
+const specId = parseDocId("arch-spec");
+const indexId = parseDocId("index");
+
+if (specId && indexId) {
+  workspace.create({
+    id: specId,
+    initialValue: {
+      children: [
+        { children: [{ text: "Architecture" }], level: 1, type: "heading" },
+      ],
+    } as unknown as EditorDocumentValue,
+    summary: { tags: ["design"] },
+  });
+
+  workspace.create({
+    id: indexId,
+    initialValue: {
+      children: [
+        {
+          children: [
+            {
+              children: [{ text: "Architecture Spec" }],
+              type: "link",
+              url: formatDocUrl(specId),
+            },
+          ],
+          type: "paragraph",
+        },
+      ],
+    } as unknown as EditorDocumentValue,
+  });
+
+  const backlinks = workspace.graph.backlinks(specId);
+  const tagged = workspace.readIndex(docsByTag, "design");
+}
+```
+
+Call `workspace.destroy()` when tearing down the workspace. To persist and hydrate workspace cohorts across reloads, pass a `StorageAdapter` (such as `indexedDbStorageAdapter` or `opfsStorageAdapter` from `platejs/sync/local`) to `openWorkspace({ createEditor, storage })` (`namespace` defaults to `'workspace'`).
+
+## Document handles and retention
+
+Every document is addressed by a branded `DocId` (`parseDocId`) or canonical `doc://<id>[?root=<root>][#<blockId>]` URL (`parseDocUrl` / `formatDocUrl`).
+
+- Call `workspace.doc(idOrUrl)` to obtain a `DocHandle` synchronously without hydrating the editor.
+- Call `handle.retain()` to pin an open editor against LRU eviction (`maxOpenDocs` defaults to `64`). Invoke the returned release function when the view unmounts.
+- Call `await workspace.open(id, { resolve: { embeds: true, maxDocs: 32 }, signal })` to hydrate a document and optionally pre-open linked or embedded targets up to `maxDocs` (default `32`).
+- Unauthorized and nonexistent documents both report `status() === 'unavailable'` so clients cannot probe hidden document IDs.
+
+## Atomic multi-document transactions
+
+Use `workspace.transaction((branch) => ...)` to stage edits across several documents and commit them as one unit:
+
+```ts
+await workspace.transaction(async (branch) => {
+  const indexDoc = await branch.open(indexId);
+  const specDoc = await branch.open(specId);
+
+  indexDoc.editor.update((tx) => {
+    tx.text.insert(" (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+  });
+
+  specDoc.editor.update((tx) => {
+    tx.text.insert(" v2", { at: { offset: 12, path: [0, 0] } });
+  });
+});
+```
+
+If any document in the transaction conflicts or is blocked by server admission, `workspace.transaction` throws `WorkspaceError` with `code: 'transaction-aborted'` and leaves every live document untouched.
+
+## Shape partial sync
+
+`platejs/workspace/server` runs an authoritative multi-document sync server that streams only the documents matching each client's `ShapeFilter` and `WorkspaceGrant`.
+
+```ts title="workspace-server.ts"
+import { createEditor } from "platejs";
+import { createPlateDocProjection, createWorkspace } from "platejs/workspace";
+import {
+  createWorkspaceSyncServer,
+  loopbackWorkspaceTransport,
+  memoryWorkspaceStorage,
+} from "platejs/workspace/server";
+
+const server = createWorkspaceSyncServer({
+  authorize: ({ actor }) => ({
+    access: () => "edit",
+    actor,
+    projectionKey: `actor:${actor}`,
+  }),
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({ id: docId, initialValue }),
+  projection: createPlateDocProjection(),
+  storage: memoryWorkspaceStorage(),
+});
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({ id: docId, initialValue }),
+  projection: createPlateDocProjection(),
+  transport: loopbackWorkspaceTransport(server, { actor: "alice" }),
+});
+
+const shape = workspace.subscribeShape({
+  where: { field: "tags", op: "contains", value: "design" },
+});
+```
+
+Server security contracts:
+
+- **Filter after redaction:** `projectSummary` and any grant `lens` run before evaluating `ShapeFilter`, so probing redacted fields returns zero matches.
+- **Bounded filter expressions:** `ShapeFilter` supports `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `contains`, `exists`, `in`, `linksTo`, `and`, `or`, and `not` over `'aliases' | 'collection' | 'id' | 'tags' | 'title'` and `'properties.<key>'`, bounded to depth `8` and `64` nodes.
+- **Ref-counted overlap:** Overlapping Shape subscriptions share ref-counted `DocSummary` entries in `workspace.list()` and `workspace.graph`. Unsubscribing one shape removes a document only when no active shape still includes it.
+- **Closed options validation:** Unknown option keys passed to `createWorkspace`, `openWorkspace`, `create`, `open`, `subscribeShape`, `branch.merge`, `branch.rebase`, or `defineWorkspaceIndex` throw `TypeError`.
+
+## React hooks (`platejs/workspace/react`)
+
+Wrap your app in `<WorkspaceProvider workspace={workspace}>` and subscribe with hooks built on `useSyncExternalStore`:
+
+```tsx title="doc-pane.tsx"
+import { EditorRoot } from "platejs/react";
+import type { DocId } from "platejs/workspace";
+import {
+  useDocHandle,
+  useWorkspace,
+  useWorkspaceGraph,
+  useWorkspaceShape,
+  WorkspaceProvider,
+} from "platejs/workspace/react";
+import { Editor, EditorContainer } from "@/components/editor/editor";
+
+function DocPane({ docId }: { docId: DocId }) {
+  const workspace = useWorkspace();
+  const snapshot = useDocHandle(workspace, docId, { autoOpen: true });
+  const graph = useWorkspaceGraph(workspace);
+  const designDocs = useWorkspaceShape(workspace, {
+    where: { field: "tags", op: "contains", value: "design" },
+  });
+
+  if (snapshot?.status !== "ready" || !snapshot.editor) {
+    return null;
+  }
+
+  return (
+    <EditorRoot editor={snapshot.editor}>
+      <div>Backlinks: {graph.backlinks(docId).length}</div>
+      <div>Design docs: {designDocs.docs.length}</div>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+`useDocHandle` calls `handle.retain()` on mount and releases it automatically on unmount, aborting in-flight async opens when the component unmounts.
+
+## API Reference
+
+### Entrypoints
+
+| Entrypoint | Exports |
+| --- | --- |
+| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `WorkspaceError` |
+| `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
+| `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `memoryWorkspaceStorage` |
+
+### `defineWorkspaceIndex` forms
+
+| Form | Signature | Use case |
+| --- | --- | --- |
+| Singleton | `defineWorkspaceIndex(name, { compute, equals? })` | Workspace-wide aggregate derived from summaries or other indexes. |
+| Keyed DAG | `defineWorkspaceIndex(name, { compute, equals?, keyed: true, maxEntries?, onCycle? })` | Per-key memoized derivation (`maxEntries` default `10_000`). |
+| Bucket (`O(delta)`) | `defineWorkspaceIndex(name, { from: 'docs', keys: (summary) => readonly TKey[] })` | Inverted lookup tables such as tags, collections, or status buckets. |
+
+### `workspace.graph` (`WorkspaceGraphReader`)
+
+| Method | Description |
+| --- | --- |
+| `backlinks(id)` | Returns incoming `WorkspaceGraphEdge[]` pointing to `id`. |
+| `outgoing(id)` | Returns outgoing `WorkspaceGraphEdge[]` emitted from `id`. |
+| `unresolved(id?)` | Returns `WorkspaceUnresolvedLink[]` for one document or the whole workspace. |
+| `resolveAlias(alias)` | Resolves a workspace alias to matching document IDs. |
+| `reachable(from, options?)` | Walks reachable nodes in the document graph. |
+| `hasCycle(id)` / `wouldCreateCycle(from, to)` | Detects existing cycles or cycles a proposed link would introduce. |
+
+## Related
+
+- [Sync](/docs/sync)
+- [Local Sync](/docs/local-sync)
+- [Collaboration](/docs/collaboration)
+- [Reference](/docs/reference)
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/sources`](/docs/pro/slices/sources) for D1-persisted backlink indexes, cycle-bounded transclusion resolvers, and workspace citation drift scans, plus [`@plate-pro/synced-block`](/docs/pro/slices/synced-block) for two-way synced components across documents. Plate Business enforces zero-oracle backlink and transclusion redaction in [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`@plate-business/security-proof`](/docs/business/security-proof). See [Pricing](/pricing).

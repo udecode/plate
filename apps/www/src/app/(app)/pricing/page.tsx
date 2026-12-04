@@ -7,7 +7,7 @@ import { PricingPageClient } from './pricing-page';
 
 const title = 'Pricing';
 const description =
-  'MIT open-source Plate core, annual Pro living blueprints and deploy skills ($1,490/yr Beta), Business self-hosted server security and plate verify CI ($4,990/yr Beta), and async Enterprise OEM.';
+  'MIT open-source Plate core, annual Pro templates, modules, and deploy skills ($1,490/yr Beta), Business self-hosted server security and plate verify CI ($4,990/yr Beta), and async Enterprise OEM.';
 
 const pricingJsonLd = {
   '@context': 'https://schema.org',

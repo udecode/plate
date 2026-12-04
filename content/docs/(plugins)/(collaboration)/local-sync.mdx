@@ -1,0 +1,202 @@
+---
+title: Local Sync
+description: Persist documents offline with lock-free storage adapters, causal oplogs, cold three-way merge, and WebCrypto E2EE.
+toc: true
+docs:
+  - route: /docs/sync
+    title: Sync
+  - route: /docs/workspace
+    title: Workspace
+  - route: /docs/collaboration
+    title: Collaboration
+---
+
+Use `platejs/sync/local` to persist Plate documents locally across reloads and offline sessions, merge diverged offline copies deterministically, and optionally encrypt every oplog chunk end-to-end before it touches a zero-knowledge relay.
+
+Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Workspace](/docs/workspace) to manage a multi-document graph and Shape partial sync.
+
+## Features
+
+- **Lock-free storage adapters:** Persist chunks across IndexedDB (`indexedDbStorageAdapter`, zero WebLocks), Origin Private File System (`opfsStorageAdapter`, zero `COOP`/`COEP` headers), SQLite (`sqliteStorageAdapter` for `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, Durable Objects SQLite, or `wa-sqlite`), or memory (`memoryStorageAdapter`).
+- **Hydration safety:** `LocalSyncPlugin` keeps the editor read-only while `status().phase === 'hydrating'` so early writes never collide with persisted snapshots.
+- **Causal oplog and four-mode export:** Track Lamport peer coordinates (`OpId`, `Frontiers`, `VersionVector`), export `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads, and compact history on demand or after `compactAfterOps`.
+- **Cold three-way merge:** Import diverged offline batches (`importBatch`) with `'auto'` or `'keep-conflicts'` policies and resolve explicit branch conflicts via `resolveConflicts`.
+- **WebCrypto E2EE and zero-knowledge relay:** Encrypt oplog envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM, rotate member key epochs (`createGenesisKeyEpoch`, `rotateKeyEpoch`), and forward signed ciphertext through `createBlindRelay` without giving the server decryption keys.
+
+## Quickstart
+
+Install `platejs` and attach `LocalSyncPlugin.create(...)` with any `StorageAdapter`:
+
+```bash
+npm install platejs
+```
+
+```ts title="offline-editor.ts"
+import { createEditor } from "platejs";
+import {
+  indexedDbStorageAdapter,
+  LocalSyncPlugin,
+} from "platejs/sync/local";
+
+const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
+
+const editor = createEditor({
+  initialValue: [
+    { children: [{ text: "Offline draft" }], id: "p1", type: "paragraph" },
+  ],
+  plugins: [
+    LocalSyncPlugin.create({
+      docId: "note-1",
+      storage,
+    }),
+  ],
+});
+
+await editor.api.localSync.whenReady();
+
+editor.update((tx) => {
+  tx.text.insert(" (saved locally)", { at: { offset: 13, path: [0, 0] } });
+});
+
+await editor.api.localSync.flush();
+editor.destroy();
+```
+
+Always await `editor.api.localSync.whenReady()` before programmatic writes, and await `editor.api.localSync.flush()` before `editor.destroy()` so pending chunks finish writing to storage.
+
+## Storage adapters
+
+All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRange`, `save`, `remove`, `removeRange`) with hierarchical keys validated by `validateStorageKey` (max 32 segments, 1,024 UTF-8 bytes per segment, no NUL bytes or lone surrogates):
+
+| Adapter | Environment | Defaults and notes |
+| --- | --- | --- |
+| `indexedDbStorageAdapter(options?)` | Browser | Zero WebLocks; defaults `dbName: 'editor-local-storage'`, `storeName: 'chunks'`. |
+| `opfsStorageAdapter(options?)` | Browser | Zero `COOP`/`COEP` headers; hex-encodes key segments (`s_<hex>`) with `_v` leaf files. |
+| `sqliteStorageAdapter(driver, options?)` | Node, Bun, React Native, Workers | Runtime-neutral driver wrapper using `COLLATE BINARY` range queries; default `tableName: 'local_sync_chunks'`. |
+| `memoryStorageAdapter()` | Tests, ephemeral sessions | In-memory map with defensive byte cloning. |
+
+## Exporting, importing, and cold merge
+
+Exchange binary oplog payloads between peers, devices, or files using `editor.api.localSync` (or directly via `createLocalOplog`):
+
+```ts
+const delta = await editorA.api.localSync.export({
+  from: editorB.api.localSync.versionVector(),
+  mode: "update",
+});
+
+const result = await editorB.api.localSync.importBatch([delta], {
+  strategy: "keep-conflicts",
+});
+
+if (result.status === "conflict") {
+  const resolutions = Object.fromEntries(
+    result.conflicts.map((conflict) => [conflict.id, "local" as const])
+  );
+  await editorB.api.localSync.resolveConflicts(resolutions);
+}
+```
+
+Supported `export(mode)` selectors:
+
+- `{ mode: 'update', from? }`: Incremental ops missing from `from` (`VersionVector`).
+- `{ mode: 'updates-in-range', spans }`: Exact `OpSpan[]` ranges returned by `versionVectorDiff`.
+- `{ mode: 'snapshot' }`: Full document snapshot with full causal history.
+- `{ mode: 'shallow-snapshot', frontiers? }`: Truncated snapshot anchored at `frontiers` to bound cold-start payload size.
+
+Call `await editor.api.localSync.compact({ shallow: true })` to collapse older chunks in storage and reclaim space.
+
+## End-to-end encryption and blind relay
+
+Enable `e2ee` on `LocalSyncPlugin.create(...)` (or `createLocalOplog(...)`) to sign and encrypt every persisted and relayed envelope using WebCrypto (`Ed25519` device signatures, `X25519` epoch key wrapping, `HKDF-SHA256`, and `AES-256-GCM`).
+
+```ts title="e2ee-sync.ts"
+import { createEditor } from "platejs";
+import {
+  createBlindRelay,
+  createGenesisKeyEpoch,
+  generateDeviceIdentity,
+  LocalSyncPlugin,
+  loopbackBlindRelayTransport,
+  memoryStorageAdapter,
+} from "platejs/sync/local";
+
+const device = await generateDeviceIdentity();
+const genesis = await createGenesisKeyEpoch({
+  adminIdentity: device,
+  docId: "secret-doc",
+  members: [
+    {
+      deviceId: device.deviceId,
+      publicIdentity: device.publicIdentity,
+      role: "admin",
+    },
+  ],
+  spaceId: "space-1",
+});
+
+const relay = createBlindRelay();
+const transport = loopbackBlindRelayTransport(relay, "space-1", "secret-doc");
+
+const editor = createEditor({
+  plugins: [
+    LocalSyncPlugin.create({
+      docId: "secret-doc",
+      e2ee: {
+        identity: device,
+        initialEpochs: [genesis.record],
+        relay: transport,
+        spaceId: "space-1",
+        trustedGenesisEpochId: genesis.record.epochId,
+      },
+      storage: memoryStorageAdapter(),
+    }),
+  ],
+});
+
+await editor.api.localSync.whenReady();
+```
+
+Key E2EE and relay contracts:
+
+- **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
+- **Key rotation and revocation:** Admins rotate keys with `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.record)`. Revoked devices cannot unwrap the new epoch key.
+- **Zero-knowledge relay verification:** `createBlindRelay()` verifies the signed epoch chain, writer roles, and Ed25519 envelope signatures while rejecting stale-epoch writes (`rejectStaleEpochWrites: true` by default) without holding plaintext decryption keys.
+- **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
+
+## API Reference
+
+### `LocalSyncPlugin.create(options)`
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `docId` | `string` | Document identifier scoped under `namespace`. |
+| `storage` | `StorageAdapter` | Durable or in-memory chunk store. |
+| `namespace` | `string` | Optional storage key prefix (default `'oplog'`). |
+| `peerId` | `PeerId` | Optional stable peer coordinate (`generatePeerId()`). |
+| `mergeStrategy` | `'auto' \| 'keep-conflicts'` | Conflict policy for concurrent imports. |
+| `compactAfterOps` | `number` | Automatic compaction threshold. |
+| `e2ee` | `LocalE2eeConfig` | Optional WebCrypto identity, genesis/epoch chain, and `BlindRelayTransport`. |
+
+### `editor.api.localSync` (`LocalSyncApi`)
+
+| Method | Description |
+| --- | --- |
+| `status()` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `epochForked`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
+| `subscribe(listener)` | Subscribes to status changes. Returns an unsubscribe function. |
+| `whenReady()` | Resolves once initial storage hydration finishes and writes unlock. |
+| `flush()` | Flushes all queued local oplog writes to `storage` (and relay if configured). |
+| `frontiers()` / `versionVector()` | Returns current causal `Frontiers` or `VersionVector`. |
+| `export(mode)` | Serializes `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` bytes. |
+| `importBatch(payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
+| `conflicts()` / `resolveConflicts(resolutions)` | Inspects or resolves pending cold-merge conflicts. |
+| `compact(options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
+| `rotateEpoch(record)` | Installs a verified successor `KeyEpochRecord` for E2EE rotation. |
+| `unreadable()` | Lists `UnreadableEnvelope[]` that could not be decrypted with current keys. |
+
+## Related
+
+- [Sync](/docs/sync)
+- [Workspace](/docs/workspace)
+- [Collaboration](/docs/collaboration)
+- [Diff & Merge](/docs/diff)

@@ -278,7 +278,7 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'signed-comparison-receipts': '签名对比回执',
   'smart-chips-oauth-isolation': '实时智能卡片 OAuth 隔离',
   'smart-chips-writeback-acl-and-pinning':
-    '智能卡片写回 ACL、Salesforce 域名固定与 psc1. 审计回执',
+    '智能卡片写回 ACL、Salesforce 域名固定与签名 WORM 审计回执',
   'synced-component-acl-and-quorum': '多根同步组件 ACL 与法定人数',
   'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
@@ -409,7 +409,7 @@ const COPY = {
       heading: '交付方式',
       steps: [
         {
-          body: '在 /account 创建 Bearer `PLATE_API_KEY` 并邀请团队成员。1 个组织覆盖不限开发者与自有应用。',
+          body: '在 /cn/account 创建 Bearer `PLATE_API_KEY` 并邀请团队成员。1 个组织覆盖不限开发者与自有应用。',
           title: '创建组织密钥',
         },
         {
@@ -436,7 +436,7 @@ const COPY = {
           'Next.js 16 + AI SDK v7 智能体工作区，含 PromptEditor、实时文档与白板产物、Better Auth、D1 持久化与 DO 同步。',
         liveDemo: '在线演示',
         starterDemo: '入门演示',
-        status: '抢先体验',
+        status: '早期访问',
         templates: '模板文档',
       },
       blueprintsDescription: '可直接克隆并完全拥有的完整应用。',
@@ -447,7 +447,7 @@ const COPY = {
         description:
           'Potion 的 Expo + react-native-webview 移动端伴侣应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
         docs: '模块文档',
-        status: '抢先体验',
+        status: '早期访问',
         templates: '模板文档',
       },
       paperActions: ['模板文档', '浏览区块'],
@@ -672,7 +672,7 @@ function InlineCode({ text }: { text: string }) {
     index % 2 === 1 ? (
       <code
         key={part}
-        className="rounded bg-muted px-1 py-0.5 font-mono text-xs break-all text-foreground"
+        className="rounded bg-muted px-1 py-0.5 font-mono text-xs break-words text-foreground"
       >
         {part}
       </code>

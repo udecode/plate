@@ -1,0 +1,259 @@
+---
+title: 工作区
+description: 管理多文档工作区、反向链接图谱、跨文档索引、原子多文档事务与 Shape 局部同步。
+toc: true
+docs:
+  - route: /cn/docs/sync
+    title: 实时同步
+  - route: /cn/docs/local-sync
+    title: 本地同步
+  - route: /cn/docs/collaboration
+    title: 协作
+---
+
+当应用需要协同管理多篇互相关联的 Plate 文档而非单个独立房间时，使用 `platejs/workspace`。它提供带 LRU 淘汰的按需文档句柄、实时链接与反向链接图谱、增量跨文档索引、原子多文档事务，以及基于 Shape 过滤条件的局部同步流。
+
+单房间实时协作见[实时同步](/cn/docs/sync)，单文档离线持久化与端到端加密见[本地同步](/cn/docs/local-sync)。
+
+## 功能特性
+
+- **按需文档句柄与 LRU 淘汰：** 通过 `workspace.open(id)` 按需水合编辑器，并受 `maxOpenDocs`（默认 `64`）内存上限约束。未保留且无脏改动的编辑器可回收至 `'idle'` 状态，同时保留轻量级 `DocSummary` 元数据。
+- **Plate 感知的链接与反向链接图谱：** `createPlateDocProjection()` 遍历主 `children` 与命名 `roots`，提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`BaseReferencePlugin` 引用、一级标题与行内标签。
+- **增量跨文档索引：** 使用 `defineWorkspaceIndex` 定义单例索引、按键缓存的 DAG 索引或 `O(delta)` 分桶倒排索引。
+- **原子多文档事务：** 在写时复制的 `WorkspaceBranch` 上通过 `workspace.transaction((branch) => ...)` 暂存跨文档创建、编辑与删除，统一原子提交；冲突或受阻时抛出 `WorkspaceError('transaction-aborted')`，不污染任何线上文档。
+- **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
+
+## 快速开始
+
+安装 `platejs`，使用 `createPlateDocProjection()` 创建工作区：
+
+```bash
+npm install platejs
+```
+
+```ts title="workspace.ts"
+import {
+  BaseHeadingPlugin,
+  BaseLinkPlugin,
+  createEditor,
+  type EditorDocumentValue,
+} from "platejs";
+import {
+  createPlateDocProjection,
+  createWorkspace,
+  defineWorkspaceIndex,
+  formatDocUrl,
+  parseDocId,
+} from "platejs/workspace";
+
+const docsByTag = defineWorkspaceIndex("docsByTag", {
+  from: "docs",
+  keys: (summary) => summary.tags,
+});
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({
+      id: docId,
+      initialValue: initialValue ?? {
+        children: [{ children: [{ text: "" }], type: "paragraph" }],
+      },
+      plugins: [BaseHeadingPlugin, BaseLinkPlugin],
+    }),
+  projection: createPlateDocProjection(),
+});
+
+const specId = parseDocId("arch-spec");
+const indexId = parseDocId("index");
+
+if (specId && indexId) {
+  workspace.create({
+    id: specId,
+    initialValue: {
+      children: [
+        { children: [{ text: "Architecture" }], level: 1, type: "heading" },
+      ],
+    } as unknown as EditorDocumentValue,
+    summary: { tags: ["design"] },
+  });
+
+  workspace.create({
+    id: indexId,
+    initialValue: {
+      children: [
+        {
+          children: [
+            {
+              children: [{ text: "Architecture Spec" }],
+              type: "link",
+              url: formatDocUrl(specId),
+            },
+          ],
+          type: "paragraph",
+        },
+      ],
+    } as unknown as EditorDocumentValue,
+  });
+
+  const backlinks = workspace.graph.backlinks(specId);
+  const tagged = workspace.readIndex(docsByTag, "design");
+}
+```
+
+卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync/local` 中的 `indexedDbStorageAdapter` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
+
+## 文档句柄与保留机制
+
+每篇文档由带品牌类型的 `DocId`（`parseDocId`）或标准 `doc://<id>[?root=<root>][#<blockId>]` URL（`parseDocUrl` / `formatDocUrl`）唯一标识。
+
+- 调用 `workspace.doc(idOrUrl)` 同步获取 `DocHandle`，不会立即水合编辑器。
+- 调用 `handle.retain()` 锁定打开的编辑器以防止 LRU 淘汰（`maxOpenDocs` 默认为 `64`），视图卸载时调用返回的释放函数。
+- 调用 `await workspace.open(id, { resolve: { embeds: true, maxDocs: 32 }, signal })` 打开文档，并可选预加载关联链接或嵌入目标（`maxDocs` 默认 `32`）。
+- 无权访问与不存在的文档均返回 `status() === 'unavailable'`，避免客户端探测隐藏文档 ID。
+
+## 原子多文档事务
+
+使用 `workspace.transaction((branch) => ...)` 跨多篇文档暂存改动并原子提交：
+
+```ts
+await workspace.transaction(async (branch) => {
+  const indexDoc = await branch.open(indexId);
+  const specDoc = await branch.open(specId);
+
+  indexDoc.editor.update((tx) => {
+    tx.text.insert(" (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+  });
+
+  specDoc.editor.update((tx) => {
+    tx.text.insert(" v2", { at: { offset: 12, path: [0, 0] } });
+  });
+});
+```
+
+只要事务中任意一篇文档发生冲突或被服务端准入拒绝，`workspace.transaction` 就会抛出 `code: 'transaction-aborted'` 的 `WorkspaceError`，且所有线上文档保持不变。
+
+## Shape 局部同步
+
+`platejs/workspace/server` 提供权威多文档同步服务端，仅向客户端流式推送同时满足 `ShapeFilter` 与 `WorkspaceGrant` 的文档集合。
+
+```ts title="workspace-server.ts"
+import { createEditor } from "platejs";
+import { createPlateDocProjection, createWorkspace } from "platejs/workspace";
+import {
+  createWorkspaceSyncServer,
+  loopbackWorkspaceTransport,
+  memoryWorkspaceStorage,
+} from "platejs/workspace/server";
+
+const server = createWorkspaceSyncServer({
+  authorize: ({ actor }) => ({
+    access: () => "edit",
+    actor,
+    projectionKey: `actor:${actor}`,
+  }),
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({ id: docId, initialValue }),
+  projection: createPlateDocProjection(),
+  storage: memoryWorkspaceStorage(),
+});
+
+const workspace = createWorkspace({
+  createEditor: ({ docId, initialValue }) =>
+    createEditor({ id: docId, initialValue }),
+  projection: createPlateDocProjection(),
+  transport: loopbackWorkspaceTransport(server, { actor: "alice" }),
+});
+
+const shape = workspace.subscribeShape({
+  where: { field: "tags", op: "contains", value: "design" },
+});
+```
+
+服务端安全契约：
+
+- **先脱敏后过滤：** `projectSummary` 与授权 `lens` 总在 `ShapeFilter` 求值前执行，探测已脱敏字段只会返回零匹配。
+- **有界过滤表达式：** `ShapeFilter` 支持针对 `'aliases' | 'collection' | 'id' | 'tags' | 'title'` 与 `'properties.<key>'` 的 `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`contains`、`exists`、`in`、`linksTo`、`and`、`or`、`not` 运算符，深度上限 `8`、节点上限 `64`。
+- **重叠订阅引用计数：** 多个重叠 Shape 订阅在 `workspace.list()` 与 `workspace.graph` 中共享带引用计数的 `DocSummary`，仅当所有包含该文档的订阅都取消后才将其移出。
+- **封闭选项校验：** 向 `createWorkspace`、`openWorkspace`、`create`、`open`、`subscribeShape`、`branch.merge`、`branch.rebase` 或 `defineWorkspaceIndex` 传入未知键时会抛出 `TypeError`。
+
+## React Hooks（`platejs/workspace/react`）
+
+用 `<WorkspaceProvider workspace={workspace}>` 包裹应用，并使用基于 `useSyncExternalStore` 的 Hook 订阅状态：
+
+```tsx title="doc-pane.tsx"
+import { EditorRoot } from "platejs/react";
+import type { DocId } from "platejs/workspace";
+import {
+  useDocHandle,
+  useWorkspace,
+  useWorkspaceGraph,
+  useWorkspaceShape,
+  WorkspaceProvider,
+} from "platejs/workspace/react";
+import { Editor, EditorContainer } from "@/components/editor/editor";
+
+function DocPane({ docId }: { docId: DocId }) {
+  const workspace = useWorkspace();
+  const snapshot = useDocHandle(workspace, docId, { autoOpen: true });
+  const graph = useWorkspaceGraph(workspace);
+  const designDocs = useWorkspaceShape(workspace, {
+    where: { field: "tags", op: "contains", value: "design" },
+  });
+
+  if (snapshot?.status !== "ready" || !snapshot.editor) {
+    return null;
+  }
+
+  return (
+    <EditorRoot editor={snapshot.editor}>
+      <div>Backlinks: {graph.backlinks(docId).length}</div>
+      <div>Design docs: {designDocs.docs.length}</div>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+`useDocHandle` 在组件挂载时自动调用 `handle.retain()`，卸载时自动释放并中止尚未完成的异步打开请求。
+
+## API 参考
+
+### 子路径入口
+
+| 入口 | 导出符号 |
+| --- | --- |
+| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`WorkspaceError` |
+| `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
+| `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
+
+### `defineWorkspaceIndex` 形态
+
+| 形态 | 签名 | 适用场景 |
+| --- | --- | --- |
+| 单例索引 | `defineWorkspaceIndex(name, { compute, equals? })` | 基于文档摘要或其他索引计算的工作区全局聚合。 |
+| 按键 DAG 索引 | `defineWorkspaceIndex(name, { compute, equals?, keyed: true, maxEntries?, onCycle? })` | 按键记忆化派生计算（`maxEntries` 默认 `10_000`）。 |
+| 分桶索引（`O(delta)`） | `defineWorkspaceIndex(name, { from: 'docs', keys: (summary) => readonly TKey[] })` | 标签、集合或状态等倒排查找表。 |
+
+### `workspace.graph`（`WorkspaceGraphReader`）
+
+| 方法 | 说明 |
+| --- | --- |
+| `backlinks(id)` | 返回指向 `id` 的入向 `WorkspaceGraphEdge[]`。 |
+| `outgoing(id)` | 返回从 `id` 发出的出向 `WorkspaceGraphEdge[]`。 |
+| `unresolved(id?)` | 返回单篇文档或整个工作区的 `WorkspaceUnresolvedLink[]`。 |
+| `resolveAlias(alias)` | 将工作区别名解析为匹配的文档 ID 列表。 |
+| `reachable(from, options?)` | 遍历文档图谱中的可达节点。 |
+| `hasCycle(id)` / `wouldCreateCycle(from, to)` | 检测已有环路，或预判新增链接是否会形成环路。 |
+
+## 相关文档
+
+- [实时同步](/cn/docs/sync)
+- [本地同步](/cn/docs/local-sync)
+- [协作](/cn/docs/collaboration)
+- [引用](/cn/docs/reference)
+
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/sources`](/cn/docs/pro/slices/sources)（基于 D1 的反向链接索引、环路受限跨文档嵌入解析与工作区引用漂移扫描）以及 [`@plate-pro/synced-block`](/cn/docs/pro/slices/synced-block)（跨文档双向同步组件）。Plate Business 在 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 与 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 中强制执行零存在性泄露的反向链接与嵌入脱敏。详见[定价](/cn/pricing)。

@@ -465,7 +465,7 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       en: '1 org, unlimited devs and own apps; no OEM/client redistribution',
     }),
     paidEntry: cell('yes', 'Pro $1,490/yr', {
-      cn: '可选按年授权（无月付）。Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，抢先体验',
+      cn: '可选按年授权（无月付）。Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，早期访问',
       en: 'Optional annual license (no monthly plan). Beta rates: Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code, early access',
     }),
   },

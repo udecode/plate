@@ -104,7 +104,7 @@ const COPY = {
       '先在下方生成组织 API 密钥并写入 .env.local 的 PLATE_API_KEY，然后点击任意模块或技能一键复制安装命令。',
     syncCommandLabel: '3-way 增量同步命令',
     templateAvailable: '已可用',
-    templateEarlyAccess: '抢先体验',
+    templateEarlyAccess: '早期访问',
     unlockedCountSuffix: '项已解锁',
     upgradeCta: '查看方案与升级',
   },

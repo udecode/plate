@@ -21,13 +21,14 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 1. **Set up Plate in a new or existing app (or upgrade from v53):** read [references/setup.md](references/setup.md) and `migration-v54.md` in `node_modules/platejs/dist/docs/`.
 2. **Author or customize plugins, schemas, transforms, or codecs:** read [references/plugins.md](references/plugins.md).
 3. **Install, customize, or sync copied Plate UI kits:** read [references/ui-and-sync.md](references/ui-and-sync.md).
-4. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
-5. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
-6. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://platejs.org/docs/comparison.md`, or `https://platejs.org/pricing.md` (`https://beta.platejs.org/pricing.md` for beta).
+4. **Wire real-time rooms, offline oplog/E2EE, or multi-document workspaces:** read [references/sync-and-workspace.md](references/sync-and-workspace.md).
+5. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
+6. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
+7. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://platejs.org/docs/comparison.md`, or `https://platejs.org/pricing.md` (`https://beta.platejs.org/pricing.md` for beta).
 
 ## Rules for every path
 
-- **Install and import `platejs`, never `plitejs`.** Plate apps import `platejs` and its subpaths (`platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx/export`, `platejs/docx/import`, `platejs/docx/paste`, `platejs/table`, `platejs/reference`, `platejs/sync`, `platejs/field`, `platejs/lock`, `platejs/ai`, `platejs/authored`).
+- **Install and import `platejs`, never `plitejs`.** Plate apps import `platejs` and its subpaths (`platejs/react`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx/export`, `platejs/docx/import`, `platejs/docx/paste`, `platejs/table`, `platejs/reference`, `platejs/sync`, `platejs/sync/local`, `platejs/workspace`, `platejs/workspace/react`, `platejs/workspace/server`, `platejs/field`, `platejs/lock`, `platejs/ai`, `platejs/authored`).
 - **Ignore legacy v53 patterns.** Do not install `@udecode/plate-*` packages, call removed `.withComponent()`, or use raw Slate 0.x transforms.
 - **Keep UI in copied registry components.** Packages provide headless behavior and neutral defaults; toolbars, slash menus, floating bars, and styles live in copied code installed via `npx shadcn@latest add @plate/<name>` and updated via `npx @platejs/cli@beta sync @plate/<name>`.
 - **Sync Pro and Business skill bundles through the CLI.** Run `npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY` (or `/skills/business`) to install or update Bearer-authenticated skill packs instead of copying prompts manually.

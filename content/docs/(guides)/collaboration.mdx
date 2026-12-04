@@ -4,6 +4,10 @@ description: Combine real-time sync, comments, suggestions, authored changes, an
 docs:
   - route: /docs/sync
     title: Sync
+  - route: /docs/local-sync
+    title: Local Sync
+  - route: /docs/workspace
+    title: Workspace
   - route: /docs/comment
     title: Comments
   - route: /docs/suggestion
@@ -24,6 +28,8 @@ Build collaborative editing by composing independent layers instead of coupling 
 | --- | --- | --- |
 | Real-time rooms, reconnect buffer, remote cursors | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | [Sync](/docs/sync) |
 | PostgreSQL or Cloudflare Durable Objects room storage | `platejs/sync/postgres`, `platejs/sync/cloudflare` | [Sync](/docs/sync) |
+| Offline persistence, causal oplog, cold merge, and WebCrypto E2EE | `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`, `createBlindRelay`) | [Local Sync](/docs/local-sync) |
+| Multi-document graph, backlinks, indexes, atomic transactions, and Shape partial sync | `platejs/workspace`, `platejs/workspace/react`, `platejs/workspace/server` | [Workspace](/docs/workspace) |
 | Proposed edits and review decisions in the document | `platejs/authored`, `SuggestionKit` | [Suggestions](/docs/suggestion), [Authored Changes](/docs/authored-changes) |
 | Anchored comment threads and replies | `platejs/comments`, `platejs/comments/react` | [Comments](/docs/comment) |
 | Combined per-block comment and suggestion cards | `DiscussionKit`, `UserDirectoryProvider`, `SuggestionReviewBar` | [Discussion](/docs/discussion), [Suggestion Review Bar](/docs/components/suggestion-review-bar) |
@@ -132,6 +138,8 @@ Do not rely on UI mode or client-side plugins for access control:
 ## Next steps
 
 - Set up real-time rooms, storage adapters, and offline recovery in [Sync](/docs/sync).
+- Persist offline oplogs, cold merges, and WebCrypto E2EE in [Local Sync](/docs/local-sync).
+- Coordinate linked documents, cross-document indexes, and Shape partial sync in [Workspace](/docs/workspace).
 - Configure proposing, accepting, and rejecting edits in [Suggestions](/docs/suggestion) and [Authored Changes](/docs/authored-changes).
 - Attach threaded conversations to text ranges or proposals in [Comments](/docs/comment) and [Discussion](/docs/discussion).
 - Protect template regions against accidental edits in [Block Lock](/docs/lock).

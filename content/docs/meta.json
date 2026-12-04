@@ -76,6 +76,8 @@
     "[Prompt Editor](/docs/prompt-editor)",
     "---Collaboration & Review---",
     "[Sync](/docs/sync)",
+    "[Local Sync](/docs/local-sync)",
+    "[Workspace](/docs/workspace)",
     "[Comments](/docs/comment)",
     "[Discussion](/docs/discussion)",
     "[Suggestions](/docs/suggestion)",
@@ -1288,6 +1290,16 @@
         "description": "Search and replace editable text across every content root with transient highlights and keyboard navigation.",
         "title": "Find",
         "titleCn": "查找与替换"
+      },
+      "/docs/local-sync": {
+        "description": "Persist documents offline with lock-free storage adapters, causal oplogs, cold three-way merge, and WebCrypto E2EE.",
+        "title": "Local Sync",
+        "titleCn": "本地同步"
+      },
+      "/docs/workspace": {
+        "description": "Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, and Shape partial sync.",
+        "title": "Workspace",
+        "titleCn": "工作区"
       }
     },
     "sections": {
