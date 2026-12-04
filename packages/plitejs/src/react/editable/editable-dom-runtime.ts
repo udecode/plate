@@ -74,10 +74,6 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { isDOMNode } from '../../dom/utils/dom';
-import {
-  type DOMSelectionPoints,
-  sameDOMSelectionPoints,
-} from '../../dom/utils/selection-writes';
 import type {
   EditableHandlerContext,
   EditableViewportRuntime,
@@ -141,6 +137,7 @@ import {
   getDeferredSelectionWriteStatus,
   isSelectionHeldForPendingImport,
   markPendingDOMSelectionImport,
+  readChangedNonMouseLongPressSelection,
   recordEditableUserGesture,
   restoreEditableCompositionRuntimeMarks,
   setEditableCompositionSelectionSource,
@@ -660,9 +657,6 @@ export class EditableDOMRuntime {
   private ownedPressMouseDown = false;
   private cancelPressTask: (() => void) | null = null;
   private inEditableMouseUp = false;
-  private nonMousePressHeld = false;
-  private nonMouseLongPressClaimed = false;
-  private nonMousePressStartSelection: DOMSelectionPoints | null = null;
 
   private readonly nativeInputHandlers: {
     beforeInput: ((event: InputEvent) => void) | null;
@@ -1479,7 +1473,7 @@ export class EditableDOMRuntime {
   get longPressSelected() {
     const root = this.rootElement;
 
-    if (!this.nonMousePressHeld || !root) return false;
+    if (!this.inputController.state.nonMousePress || !root) return false;
     const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
     const { anchorNode, focusNode, isCollapsed } =
       readEditableDOMSelectionEndpoints(root, selection);
@@ -1493,34 +1487,16 @@ export class EditableDOMRuntime {
   }
 
   private claimNonMouseLongPressSelection() {
-    const root = this.rootElement;
+    const press = this.inputController.state.nonMousePress;
+    const points = readChangedNonMouseLongPressSelection(
+      this.inputController,
+      this.rootElement
+    );
 
-    if (!this.nonMousePressHeld || !root) return false;
+    if (!press || !points) return false;
 
-    const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
-    const { anchorNode, focusNode, isCollapsed } =
-      readEditableDOMSelectionEndpoints(root, selection);
-
-    if (
-      !selection ||
-      isCollapsed ||
-      !containsShadowAware(root, anchorNode) ||
-      !containsShadowAware(root, focusNode)
-    ) {
-      return false;
-    }
-
-    const points = readEditableDOMSelectionPoints(root, selection);
-
-    if (
-      !points ||
-      (this.nonMousePressStartSelection &&
-        sameDOMSelectionPoints(points, this.nonMousePressStartSelection))
-    ) {
-      return false;
-    }
-
-    this.nonMousePressStartSelection = points;
+    press.claimed = true;
+    press.startSelection = points;
     setEditableModelSelectionPreference({
       inputController: this.inputController,
       preferModelSelection: false,
@@ -2351,28 +2327,31 @@ export class EditableDOMRuntime {
       } else {
         this.pressFence.cancel();
       }
-      this.nonMousePressHeld =
+      const nonMousePressHeld =
         event.pointerType !== 'mouse' &&
         isPrimaryPointer(event) &&
         inRoot &&
         !isInteractiveTarget;
-      this.nonMouseLongPressClaimed = false;
-      this.nonMousePressStartSelection = this.nonMousePressHeld
-        ? readEditableDOMSelectionPoints(
-            node,
-            getSelection(node.getRootNode() as Document | ShadowRoot)
-          )
+
+      this.inputController.state.nonMousePress = nonMousePressHeld
+        ? {
+            claimed: false,
+            startSelection: readEditableDOMSelectionPoints(
+              node,
+              getSelection(node.getRootNode() as Document | ShadowRoot)
+            ),
+          }
         : null;
     };
     const endPress = (event: PointerEvent) => {
       if (!isPrimaryPointer(event)) return;
 
       const claimedNow = this.claimNonMouseLongPressSelection();
-      const wasLongPress = claimedNow || this.nonMouseLongPressClaimed;
+      const wasLongPress =
+        claimedNow ||
+        Boolean(this.inputController.state.nonMousePress?.claimed);
 
-      this.nonMousePressHeld = false;
-      this.nonMouseLongPressClaimed = false;
-      this.nonMousePressStartSelection = null;
+      this.inputController.state.nonMousePress = null;
       if (claimedNow) {
         this.scheduleOnDOMSelectionChange?.();
       }
@@ -2434,9 +2413,7 @@ export class EditableDOMRuntime {
         editor: this.editorValue,
         root: node,
         scheduleOnDOMSelectionChange: () => {
-          if (this.claimNonMouseLongPressSelection()) {
-            this.nonMouseLongPressClaimed = true;
-          }
+          this.claimNonMouseLongPressSelection();
           claims.observeSelection();
           this.scheduleOnDOMSelectionChange?.();
         },
@@ -2484,9 +2461,7 @@ export class EditableDOMRuntime {
       this.unreadPress.reset();
       endSelectionImport(this.inputController);
       this.pressFence.cancel();
-      this.nonMousePressHeld = false;
-      this.nonMouseLongPressClaimed = false;
-      this.nonMousePressStartSelection = null;
+      this.inputController.state.nonMousePress = null;
     };
   }
 

@@ -2,7 +2,7 @@ import { type Path, type Range, RangeApi } from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
 import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
-import { type DOMElement, getSelection } from '../../dom';
+import { containsShadowAware, type DOMElement, getSelection } from '../../dom';
 import {
   canWriteEditableDOMSelection,
   clearEditableDOMSelection,
@@ -205,6 +205,10 @@ export type EditableInputControllerState = {
   lastUserGesture: UserGestureStamp | null;
   latestElement: DOMElement | null;
   nativeMoveHold: NativeMoveHold | null;
+  nonMousePress: {
+    claimed: boolean;
+    startSelection: DOMSelectionPoints | null;
+  } | null;
   outsideFocusBoundarySettleUntil: number;
   parkedExport: ParkedExport | null;
   pendingDOMSelectionImport: PendingDOMSelectionImport | null;
@@ -387,6 +391,7 @@ export const createEditableInputControllerState = (
       lastUserGesture: null,
       latestElement: null,
       nativeMoveHold: null,
+      nonMousePress: null,
       outsideFocusBoundarySettleUntil: 0,
       parkedExport: null,
       pendingDOMSelectionImport: null,
@@ -943,6 +948,36 @@ export const hasFreshPendingDOMSelectionImport = (
   return true;
 };
 
+export const readChangedNonMouseLongPressSelection = (
+  inputController: EditableInputController,
+  editorElement: HTMLElement | null | undefined
+): DOMSelectionPoints | null => {
+  const press = inputController.state.nonMousePress;
+
+  if (!press || !editorElement) return null;
+
+  const tree = editorElement.getRootNode() as Document | ShadowRoot;
+  const points = readEditableDOMSelectionPoints(
+    editorElement,
+    getSelection(tree)
+  );
+
+  if (
+    !points ||
+    (points.anchor[0] === points.focus[0] &&
+      points.anchor[1] === points.focus[1]) ||
+    !containsShadowAware(editorElement, points.anchor[0]) ||
+    !containsShadowAware(editorElement, points.focus[0]) ||
+    isDOMSelectionWriteEcho(tree, points) ||
+    (press.startSelection &&
+      sameDOMSelectionPoints(points, press.startSelection))
+  ) {
+    return null;
+  }
+
+  return points;
+};
+
 /**
  * While a native move or a non-echo DOM selection change inside the editor
  * waits for its import, late settles and caret repairs leave the browser's
@@ -959,7 +994,11 @@ export const isSelectionHeldForPendingImport = (
     holdOn?: DeferredSelectionHoldMode;
   }>
 ) => {
-  if (isSelectionHeldForNativeMove(inputController, editor, editorElement)) {
+  if (
+    isSelectionHeldForNativeMove(inputController, editor, editorElement) ||
+    readChangedNonMouseLongPressSelection(inputController, editorElement) !==
+      null
+  ) {
     return true;
   }
 
