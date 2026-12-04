@@ -1,5 +1,17 @@
 # plite
 
+## 54.0.0-beta.24
+
+### Patch Changes
+
+- [`2854149`](https://github.com/udecode/plate/commit/2854149593d7880cb42624bb1502c970213f5411) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plitejs/sync/local` with lock-free `StorageAdapter` drivers (`memoryStorageAdapter`, `indexedDbStorageAdapter`, `opfsStorageAdapter`, `sqliteStorageAdapter`), causal `LocalOplog` with 4-mode export (`update`, `updates-in-range`, `snapshot`, `shallow-snapshot`), cold three-way merge, pure-TS WebCrypto E2EE (`generateDeviceIdentity`, `createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochChain`, `encryptEnvelope`, `decryptEnvelope`, `deriveEpochSubkey`), `createBlindRelay`, and the `localSync()` plugin.
+  - Add optional durable `storage` and `locks` (`createWebLocks`) options to `sync()` and three-way cold-merge recovery for expired offline edits on `plitejs/sync`.
+  - Add `openWorkspace({ storage })` and `workspace.flush()` to `plitejs/workspace` for durable multi-document cohort persistence.
+
+- [`cbb8cfe`](https://github.com/udecode/plate/commit/cbb8cfe83a1c9ab967c4fe4a07255c7d86b606c3) by [@zbeyens](https://github.com/zbeyens) – Preserve a touch or pen long-press word selection when a React render reconciles before `selectionchange` fires
+
 ## 54.0.0-beta.23
 
 ### Patch Changes

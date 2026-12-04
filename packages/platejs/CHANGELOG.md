@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.24
+
+### Patch Changes
+
+- [`2854149`](https://github.com/udecode/plate/commit/2854149593d7880cb42624bb1502c970213f5411) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `platejs/sync/local` exporting `LocalSyncPlugin` and re-exporting `plitejs/sync/local` storage, oplog, E2EE, and blind-relay APIs.
+  - Re-export `createWebLocks` and durable `storage`/`locks` options on `SyncPlugin` (`platejs/sync`), and `openWorkspace` on `platejs/workspace`.
+
 ## 54.0.0-beta.23
 
 ### Patch Changes
