@@ -32,6 +32,12 @@ import {
   type RecordCrdtOp,
   type RecordCrdtState,
 } from '../../core/record-crdt';
+import {
+  getValueRecords,
+  recordStoreFromJson,
+  recordStoreToJson,
+  showValueRecords,
+} from '../../core/record-store';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
 import { createEditor } from '../../create-editor';
 import type {
@@ -390,13 +396,12 @@ const applyMaterializedRecords = (
   if (mutableSets.size === 0) return doc;
 
   const materialized = materializeRecordCrdtState(crdtState);
+  const existingJson = recordStoreToJson(getValueRecords(doc));
   const nextRecords: Record<string, Record<string, unknown>> = {};
 
-  if (doc.records) {
-    for (const [setName, entries] of Object.entries(doc.records)) {
-      if (!mutableSets.has(setName)) {
-        nextRecords[setName] = cloneJson(entries);
-      }
+  for (const [setName, entries] of Object.entries(existingJson)) {
+    if (!mutableSets.has(setName)) {
+      nextRecords[setName] = cloneJson(entries);
     }
   }
 
@@ -406,15 +411,10 @@ const applyMaterializedRecords = (
     }
   }
 
-  const nextDoc: Record<string, unknown> = { ...doc };
+  const nextStore = recordStoreFromJson(nextRecords);
+  const { records: _prevRecords, ...rest } = doc;
 
-  if (Object.keys(nextRecords).length > 0) {
-    nextDoc.records = nextRecords;
-  } else {
-    delete nextDoc.records;
-  }
-
-  return nextDoc as JsonEditorValue;
+  return showValueRecords({ ...rest }, nextStore);
 };
 
 const applyChangeWithDeterministicSalvage = (

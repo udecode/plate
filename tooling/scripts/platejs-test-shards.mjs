@@ -108,6 +108,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'reference',
       'sync',
       'sync-cloudflare',
+      'sync-local',
       'sync-postgres',
       'sync-react',
       'sync-server',
