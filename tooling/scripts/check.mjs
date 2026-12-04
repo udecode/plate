@@ -753,7 +753,7 @@ export const steps = [
   })),
   ...PLITE_BROWSER_SHARDS.map((shard) => ({
     name: shard.name,
-    cores: 4,
+    cores: 8,
     holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
     private: true,
     run: `pnpm --filter plite test:plite-browser:shard ${shard.name}`,
