@@ -118,7 +118,9 @@ export async function BlockPreviewPage({
         item.meta?.containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
       )}
     >
-      {React.createElement(Component, { id: name.replace('-demo', '') })}
+      <React.Suspense fallback={null}>
+        {React.createElement(Component, { id: name.replace('-demo', '') })}
+      </React.Suspense>
     </div>
   );
 }
