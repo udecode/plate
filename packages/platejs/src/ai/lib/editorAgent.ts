@@ -9,6 +9,7 @@ import {
   type Descendant,
   type Editor,
   type EditorDocumentValue,
+  type EditorUpdateTransaction,
   type Element,
   ElementApi,
   isEditorBranch,
@@ -26,10 +27,12 @@ import {
 } from '../../core';
 import {
   createAuthoredEditorView,
+  EditorRefusalError,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
   isEditorDraftView,
   readShownPreview,
+  type SpeculativeLane,
 } from '../../facade';
 import {
   BaseCommentsPlugin,
@@ -75,6 +78,11 @@ import {
   resolveVisibilityFilter,
 } from './aiPolicy.internal';
 import {
+  type AIContextRecordProvider,
+  type AIContextRecordRef,
+  collectRecordRefsFromVisibleBlock,
+} from './aiRecords.internal';
+import {
   canonicalJson,
   createAgentDispatcher,
   createDefaultIdempotencyStore,
@@ -102,6 +110,23 @@ import {
   isAIPathNonWritable,
 } from './lockedContext.internal';
 import { bindConfinedSuggestAgent } from './webmcpConfinement.internal';
+import {
+  type AIEditPatch,
+  type AIEditPatchLaneMeta,
+  type AIEditPatchSession,
+  type AIWorkspaceContext,
+  type ApplyAIEditPatchesOptions,
+  applyAIEditPatchesInternal,
+  type CreateAIEditPatchSessionOptions,
+  createAIEditPatchSessionInternal,
+  getAIEditPatchSchemaInternal,
+  type ParseAIEditPatchesResult,
+  parseAIEditPatchesInternal,
+  type PreparedEditSummary,
+  type SerializeAIWorkspaceContextOptions,
+  serializeAIWorkspaceContextInternal,
+  type WorkspaceProtocolBridge,
+} from './workspaceProtocol.internal';
 
 /** Per-block visibility predicate evaluated by an AI agent or draft session. */
 export type EditorVisibilityPredicate = (
@@ -269,6 +294,7 @@ export type EditorReadResult =
       ok: true;
       postRevision: string;
       preRevision: string;
+      recordRefs?: readonly AIContextRecordRef[];
       selection?: EditorReadSelection | null;
       truncated: boolean;
     }>;
@@ -502,6 +528,7 @@ export type EditorAgentOptions = Readonly<{
   ink?: boolean;
   onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix?: string;
+  recordProviders?: readonly AIContextRecordProvider[];
 }>;
 
 /** Per-invocation execution controls for `EditorAgent.execute`. */
@@ -749,6 +776,24 @@ const buildBlockPayloadSchema = (
   });
 };
 
+const buildEditItemSchema = (
+  blocks?: Readonly<Record<string, EditorBlockToolSchema>>
+): Readonly<Record<string, unknown>> => {
+  const blockSchema = buildBlockPayloadSchema(blocks);
+
+  if (!blockSchema) return EDIT_ITEM_SCHEMA;
+
+  return Object.freeze({
+    additionalProperties: false,
+    properties: Object.freeze({
+      ...EDIT_ITEM_SCHEMA.properties,
+      block: blockSchema,
+    }),
+    required: EDIT_ITEM_SCHEMA.required,
+    type: 'object',
+  });
+};
+
 const buildEditTemplate = (
   access: EditorAgentAccess,
   blocks?: Readonly<Record<string, EditorBlockToolSchema>>
@@ -759,15 +804,7 @@ const buildEditTemplate = (
     return access === 'edit' ? DIRECT_EDIT_TEMPLATE : SUGGEST_EDIT_TEMPLATE;
   }
 
-  const itemSchema = Object.freeze({
-    additionalProperties: false,
-    properties: Object.freeze({
-      ...EDIT_ITEM_SCHEMA.properties,
-      block: blockSchema,
-    }),
-    required: EDIT_ITEM_SCHEMA.required,
-    type: 'object',
-  });
+  const itemSchema = buildEditItemSchema(blocks);
   const sharedProperties = {
     ...EDIT_SHARED_PROPERTIES,
     block: blockSchema,
@@ -2883,6 +2920,9 @@ const validateToolInput = (
   return null;
 };
 
+const AI_EDIT_TARGET_MISSING_REFUSAL = 'ai-edit-target-missing';
+const AI_EDIT_LANE_PROMOTE_REFUSAL = 'ai-edit-lane-promote';
+
 const createEditorAgentRuntime = (
   editor: Editor,
   options: EditorAgentOptions,
@@ -2893,11 +2933,33 @@ const createEditorAgentRuntime = (
     shortName: ShortToolName,
     input: Readonly<Record<string, unknown>>
   ) => EditorToolErrorResult | null;
+  commitEditsWithLanes: (
+    input: Readonly<Record<string, unknown>>,
+    effectiveDelivery: EditDelivery,
+    lanes: ReadonlyArray<
+      SpeculativeLane<readonly Descendant[], AIEditPatchLaneMeta>
+    >
+  ) => EditorWriteReceipt;
   executeSync: (
     shortName: Exclude<ShortToolName, 'comment'>,
     input: Readonly<Record<string, unknown>>,
     forcedAccess?: EditorAgentAccess
   ) => EditorToolResult;
+  prepareEditsSummary: (
+    input: Readonly<Record<string, unknown>>,
+    effectiveDelivery: EditDelivery
+  ) =>
+    | Readonly<{
+        items: readonly PreparedEditSummary[];
+        ok: true;
+        preRevision: string;
+      }>
+    | Readonly<{
+        code: EditorToolErrorCode;
+        ok: false;
+        preRevision: string;
+        reason: string;
+      }>;
 }> => {
   if (
     typeof options.authorId !== 'string' ||
@@ -2924,6 +2986,7 @@ const createEditorAgentRuntime = (
   const pinnedRoot = editor.read.view.root();
   const ephemeral = Boolean(runtimeConfig?.ephemeral);
   const blockAdapters = options.blocks;
+  const { recordProviders } = options;
   const readBlockRevision = (node: Element, blockId: string): string =>
     getBlockRevision(editor, node, blockId, blockAdapters);
   const tools = getEditorTools({
@@ -3519,6 +3582,25 @@ const createEditorAgentRuntime = (
       ? readVisibleSelection(proposedContext, maxChars)
       : null;
     const countOpenComments = createOpenCommentsCounter();
+    const collectedRecordRefs: AIContextRecordRef[] = [];
+    const seenRecordRefKeys = new Set<string>();
+    const collectBlockRecords = (
+      visibleNode: Element,
+      path: Path,
+      blockId: string
+    ) => {
+      if (!recordProviders || recordProviders.length === 0) return;
+      collectRecordRefsFromVisibleBlock(
+        editor,
+        visibleNode,
+        path,
+        blockId,
+        recordProviders,
+        resolveBlockId,
+        seenRecordRefKeys,
+        collectedRecordRefs
+      );
+    };
     const buildReadBlock = (
       params: Readonly<{
         data?: Readonly<Record<string, unknown>>;
@@ -3772,10 +3854,13 @@ const createEditorAgentRuntime = (
         }
 
         totalChars += sliced.length + (includedData ? dataChars : 0);
+        const resolvedBlockId = resolveBlockId(editor, node);
+
+        collectBlockRecords(proposed, path, resolvedBlockId);
         blocks.push(
           buildReadBlock({
             ...(includedData !== undefined ? { data: includedData } : {}),
-            id: resolveBlockId(editor, node),
+            id: resolvedBlockId,
             markdown: sliced,
             path,
             revision: readBlockRevision(node, blockId),
@@ -3793,6 +3878,9 @@ const createEditorAgentRuntime = (
         ok: true,
         postRevision: editor.read.revision(),
         preRevision,
+        ...(recordProviders && recordProviders.length > 0
+          ? { recordRefs: Object.freeze(collectedRecordRefs) }
+          : {}),
         ...(selectionInfo ? { selection: selectionInfo.selection } : {}),
         truncated: blocksTruncated || (selectionInfo?.truncated ?? false),
       });
@@ -3858,6 +3946,7 @@ const createEditorAgentRuntime = (
         }
 
         totalChars += markdown.length + (includedData ? dataChars : 0);
+        collectBlockRecords(child, path, blockId);
         blocks.push(
           buildReadBlock({
             ...(includedData !== undefined ? { data: includedData } : {}),
@@ -3886,6 +3975,9 @@ const createEditorAgentRuntime = (
         ok: true,
         postRevision: editor.read.revision(),
         preRevision,
+        ...(recordProviders && recordProviders.length > 0
+          ? { recordRefs: Object.freeze(collectedRecordRefs) }
+          : {}),
         ...(selectionInfo ? { selection: selectionInfo.selection } : {}),
         truncated: blocksTruncated || (selectionInfo?.truncated ?? false),
       });
@@ -4003,6 +4095,7 @@ const createEditorAgentRuntime = (
       }
 
       totalChars += markdown.length + (includedData ? dataChars : 0);
+      collectBlockRecords(proposed, path, blockId);
       blocks.push(
         buildReadBlock({
           ...(includedData !== undefined ? { data: includedData } : {}),
@@ -4032,6 +4125,9 @@ const createEditorAgentRuntime = (
       ok: true,
       postRevision: editor.read.revision(),
       preRevision,
+      ...(recordProviders && recordProviders.length > 0
+        ? { recordRefs: Object.freeze(collectedRecordRefs) }
+        : {}),
       ...(selectionInfo ? { selection: selectionInfo.selection } : {}),
       truncated: blocksTruncated || (selectionInfo?.truncated ?? false),
     });
@@ -4366,11 +4462,20 @@ const createEditorAgentRuntime = (
         roundTrip: readonly Element[] | null;
       }>;
 
-  const runEdit = (
+  const prepareEdits = (
     input: Readonly<Record<string, unknown>>,
     preRevision: string,
     effectiveDelivery: EditDelivery
-  ): EditorWriteReceipt => {
+  ):
+    | EditorToolErrorResult
+    | Readonly<{
+        ok: true;
+        preparedEdits: readonly PreparedEdit[];
+        proposeOptions:
+          | Readonly<{ data: Readonly<{ reason: string }> }>
+          | undefined;
+        targetView: Editor;
+      }> => {
     const targetView =
       effectiveDelivery === 'suggest' ? getProposeView() : getDirectEditView();
 
@@ -5076,10 +5181,311 @@ const createEditorAgentRuntime = (
       return makeError('unchanged', 'Edit produced no changes.', preRevision);
     }
 
-    const updateResult = targetView.update.result((tx) => {
+    return {
+      ok: true,
+      preparedEdits,
+      proposeOptions,
+      targetView,
+    };
+  };
+
+  const summarizePreparedEdit = (edit: PreparedEdit): PreparedEditSummary => {
+    const entry = editor.read.nodes.get(edit.key);
+    const currentText =
+      entry && ElementApi.isElement(entry[0]) ? NodeApi.string(entry[0]) : '';
+
+    switch (edit.kind) {
+      case 'delete': {
+        return Object.freeze({
+          afterText: '',
+          beforeText: currentText,
+          blockId: edit.blockId,
+          mode: 'delete' as const,
+          path: edit.path,
+          previewNodes: Object.freeze([]),
+        });
+      }
+      case 'insert_after':
+      case 'insert_before': {
+        return Object.freeze({
+          afterText: edit.blocks
+            .map((block) => NodeApi.string(block))
+            .join('\n'),
+          beforeText: '',
+          blockId: edit.blockId,
+          mode: edit.kind,
+          path: edit.path,
+          previewNodes: Object.freeze(cloneDeep([...edit.blocks])),
+        });
+      }
+      case 'range': {
+        const nextText = `${edit.fullText.slice(0, edit.matchedStart)}${edit.newText}${edit.fullText.slice(edit.matchedEnd)}`;
+
+        return Object.freeze({
+          afterText: edit.newText,
+          beforeText: edit.oldText,
+          blockId: edit.blockId,
+          mode: 'replace' as const,
+          path: edit.path,
+          previewNodes: Object.freeze([{ text: nextText }]),
+        });
+      }
+      case 'cell': {
+        return Object.freeze({
+          afterText: edit.children
+            .map((child) => NodeApi.string(child))
+            .join('\n'),
+          beforeText: currentText,
+          blockId: edit.blockId,
+          mode: 'replace' as const,
+          path: edit.path,
+          previewNodes: Object.freeze(cloneDeep(edit.children)),
+        });
+      }
+      case 'patch_block': {
+        return Object.freeze({
+          afterText: canonicalJson(edit.setProps),
+          beforeText: currentText,
+          blockId: edit.blockId,
+          mode: 'replace' as const,
+          path: edit.path,
+          previewNodes: Object.freeze([]),
+        });
+      }
+      case 'replace_block': {
+        return Object.freeze({
+          afterText: NodeApi.string(edit.block),
+          beforeText: currentText,
+          blockId: edit.blockId,
+          mode: 'replace' as const,
+          path: edit.path,
+          previewNodes: Object.freeze([cloneDeep(edit.block)]),
+        });
+      }
+      case 'replace': {
+        return Object.freeze({
+          afterText: edit.answerElements
+            .map((block) => NodeApi.string(block))
+            .join('\n'),
+          beforeText: NodeApi.string(edit.proposed),
+          blockId: edit.blockId,
+          mode: 'replace' as const,
+          path: edit.path,
+          previewNodes: Object.freeze(cloneDeep([...edit.answerElements])),
+        });
+      }
+      default: {
+        const exhaustive: never = edit;
+
+        throw new Error(`Unhandled prepared edit kind: ${String(exhaustive)}`);
+      }
+    }
+  };
+
+  const applyPreparedEditItem = (
+    tx: EditorUpdateTransaction<any, any>,
+    edit: PreparedEdit,
+    recordAffected: (id: string) => void
+  ): void => {
+    const liveEntry = tx.nodes.get(edit.key);
+
+    if (!liveEntry || !ElementApi.isElement(liveEntry[0])) {
+      throw new EditorRefusalError(
+        {
+          reason: AI_EDIT_TARGET_MISSING_REFUSAL,
+        },
+        'Edit target block is no longer present.'
+      );
+    }
+
+    const [currentNode, currentPath] = liveEntry;
+
+    if (edit.kind === 'delete') {
+      tx.nodes.remove({ at: edit.key });
+      recordAffected(edit.blockId);
+      return;
+    }
+
+    if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
+      const insertPath =
+        edit.kind === 'insert_before' ? currentPath : PathApi.next(currentPath);
+      const parentPath = PathApi.parent(insertPath);
+      const startIndex = insertPath.at(-1) ?? 0;
+      const nodesToInsert = cloneDeep([...edit.blocks]);
+
+      tx.nodes.insert(nodesToInsert, { at: insertPath });
+
+      for (let index = 0; index < nodesToInsert.length; index += 1) {
+        const insertedEntry = tx.nodes.get([...parentPath, startIndex + index]);
+
+        if (insertedEntry && ElementApi.isElement(insertedEntry[0])) {
+          recordAffected(resolveBlockId(editor, insertedEntry[0]));
+        }
+      }
+      return;
+    }
+
+    if (edit.kind === 'cell') {
+      tx.nodes.replaceChildren(cloneDeep(edit.children), {
+        at: edit.key,
+      });
+      recordAffected(edit.blockId);
+      return;
+    }
+
+    if (edit.kind === 'range') {
+      if (edit.codeBlock) {
+        const nextCodeText = `${edit.fullText.slice(0, edit.matchedStart)}${edit.newText}${edit.fullText.slice(edit.matchedEnd)}`;
+        const nextBlock: Element = {
+          ...extractCopiedBlockProps(currentNode, editor.read.schema, {
+            preserveIdentity: true,
+          }),
+          children: [{ text: nextCodeText }],
+          type: currentNode.type,
+        };
+
+        tx.nodes.replace([nextBlock], { at: currentPath });
+      } else {
+        const spanEdits = textEdits(edit.oldText, edit.newText);
+
+        for (const span of spanEdits.toReversed()) {
+          const absoluteFrom = edit.matchedStart + span.from;
+          const absoluteTo = edit.matchedStart + span.to;
+          const isPureInsert = span.from === span.to;
+          const startPoint = resolveOffsetToLeafPoint(
+            editor,
+            currentNode,
+            currentPath,
+            absoluteFrom,
+            isPureInsert && span.from > 0 ? 'end' : 'start'
+          );
+          const endPoint = resolveOffsetToLeafPoint(
+            editor,
+            currentNode,
+            currentPath,
+            absoluteTo,
+            'end'
+          );
+
+          if (!startPoint || !endPoint) continue;
+
+          if (span.to > span.from) {
+            tx.text.delete({
+              at: { anchor: startPoint, focus: endPoint },
+            });
+          }
+          if (span.text) {
+            tx.text.insert(span.text, { at: startPoint });
+          }
+        }
+      }
+
+      recordAffected(edit.blockId);
+      return;
+    }
+
+    if (edit.kind === 'patch_block') {
+      if (Object.keys(edit.setProps).length > 0) {
+        tx.nodes.set(cloneDeep(edit.setProps), { at: currentPath });
+      }
+      if (edit.unsetKeys.length > 0) {
+        tx.nodes.unset([...edit.unsetKeys], { at: currentPath });
+      }
+      recordAffected(edit.blockId);
+      return;
+    }
+
+    if (edit.kind === 'replace_block') {
+      tx.nodes.replace([cloneDeep(edit.block)], { at: currentPath });
+      const replacedEntry = tx.nodes.get(currentPath);
+      const replacedId =
+        replacedEntry && ElementApi.isElement(replacedEntry[0])
+          ? resolveBlockId(editor, replacedEntry[0])
+          : edit.blockId;
+
+      recordAffected(replacedId);
+      return;
+    }
+
+    if (edit.kind !== 'replace') return;
+
+    const [parsedCode] = edit.answerElements;
+
+    if (edit.codeBlock && edit.answerElements.length === 1 && parsedCode) {
+      const nextBlock: Element = {
+        ...extractCopiedBlockProps(currentNode, editor.read.schema, {
+          preserveIdentity: true,
+        }),
+        ...extractCopiedBlockProps(parsedCode, editor.read.schema),
+        children: [{ text: NodeApi.string(parsedCode) }],
+        type: currentNode.type,
+      };
+
+      if (
+        NodeApi.string(nextBlock) !== NodeApi.string(edit.proposed) ||
+        canonicalJson(nextBlock) !== canonicalJson(edit.proposed)
+      ) {
+        tx.nodes.replace([nextBlock], { at: currentPath });
+        recordAffected(edit.blockId);
+      }
+
+      return;
+    }
+
+    const fitted = suggestionBlocks(editor, tx, {
+      answer: [...edit.answerElements],
+      roundTrip: edit.roundTrip ? [...edit.roundTrip] : null,
+      source: [edit.proposed],
+    });
+
+    const minimal = applyMinimalTextBlockEdits(
+      tx,
+      [edit.proposed],
+      [currentPath],
+      fitted
+    );
+
+    if (minimal === null) {
+      const anchor = tx.points.start(currentPath);
+      const focus = tx.points.end(currentPath);
+
+      if (anchor && focus && !editor.read.schema.isVoid(currentNode)) {
+        tx.slice.replace(
+          ContentSlice.fromJSON({
+            content: cloneDeep(fitted),
+            openEnd: 0,
+            openStart: 0,
+          }),
+          { at: { anchor, focus } }
+        );
+      } else {
+        tx.nodes.replace(cloneDeep(fitted), { at: currentPath });
+      }
+
+      recordAffected(edit.blockId);
+    } else if (minimal) {
+      recordAffected(edit.blockId);
+    }
+  };
+
+  const commitPreparedEdits = (
+    prepared: Readonly<{
+      preparedEdits: readonly PreparedEdit[];
+      proposeOptions:
+        | Readonly<{ data: Readonly<{ reason: string }> }>
+        | undefined;
+      targetView: Editor;
+    }>,
+    preRevision: string,
+    effectiveDelivery: EditDelivery,
+    lanes?: ReadonlyArray<
+      SpeculativeLane<readonly Descendant[], AIEditPatchLaneMeta>
+    >
+  ): EditorWriteReceipt => {
+    const updateResult = prepared.targetView.update.result((tx) => {
       const changeId =
         effectiveDelivery === 'suggest'
-          ? tx.plugin(AuthoredPlugin).propose(proposeOptions)
+          ? tx.plugin(AuthoredPlugin).propose(prepared.proposeOptions)
           : undefined;
       const affectedBlockIds: string[] = [];
       const seenAffected = new Set<string>();
@@ -5090,183 +5496,31 @@ const createEditorAgentRuntime = (
         }
       };
 
-      for (const edit of preparedEdits) {
-        const liveEntry = tx.nodes.get(edit.key);
+      for (let index = 0; index < prepared.preparedEdits.length; index += 1) {
+        const edit = prepared.preparedEdits[index];
 
-        if (!liveEntry || !ElementApi.isElement(liveEntry[0])) continue;
+        if (!edit) continue;
 
-        const [currentNode, currentPath] = liveEntry;
+        const lane = lanes?.[index];
 
-        if (edit.kind === 'delete') {
-          tx.nodes.remove({ at: edit.key });
-          recordAffected(edit.blockId);
-          continue;
-        }
-
-        if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
-          const insertPath =
-            edit.kind === 'insert_before'
-              ? currentPath
-              : PathApi.next(currentPath);
-          const parentPath = PathApi.parent(insertPath);
-          const startIndex = insertPath.at(-1) ?? 0;
-          const nodesToInsert = cloneDeep([...edit.blocks]);
-
-          tx.nodes.insert(nodesToInsert, { at: insertPath });
-
-          for (let index = 0; index < nodesToInsert.length; index += 1) {
-            const insertedEntry = tx.nodes.get([
-              ...parentPath,
-              startIndex + index,
-            ]);
-
-            if (insertedEntry && ElementApi.isElement(insertedEntry[0])) {
-              recordAffected(resolveBlockId(editor, insertedEntry[0]));
-            }
-          }
-          continue;
-        }
-
-        if (edit.kind === 'cell') {
-          tx.nodes.replaceChildren(cloneDeep(edit.children), {
-            at: edit.key,
+        if (lane) {
+          const promoted = lane.promote({
+            apply: () => {
+              applyPreparedEditItem(tx, edit, recordAffected);
+            },
+            tx,
           });
-          recordAffected(edit.blockId);
-          continue;
-        }
 
-        if (edit.kind === 'range') {
-          if (edit.codeBlock) {
-            const nextCodeText = `${edit.fullText.slice(0, edit.matchedStart)}${edit.newText}${edit.fullText.slice(edit.matchedEnd)}`;
-            const nextBlock: Element = {
-              ...extractCopiedBlockProps(currentNode, editor.read.schema, {
-                preserveIdentity: true,
-              }),
-              children: [{ text: nextCodeText }],
-              type: currentNode.type,
-            };
-
-            tx.nodes.replace([nextBlock], { at: currentPath });
-          } else {
-            const spanEdits = textEdits(edit.oldText, edit.newText);
-
-            for (const span of spanEdits.toReversed()) {
-              const absoluteFrom = edit.matchedStart + span.from;
-              const absoluteTo = edit.matchedStart + span.to;
-              const isPureInsert = span.from === span.to;
-              const startPoint = resolveOffsetToLeafPoint(
-                editor,
-                currentNode,
-                currentPath,
-                absoluteFrom,
-                isPureInsert && span.from > 0 ? 'end' : 'start'
-              );
-              const endPoint = resolveOffsetToLeafPoint(
-                editor,
-                currentNode,
-                currentPath,
-                absoluteTo,
-                'end'
-              );
-
-              if (!startPoint || !endPoint) continue;
-
-              if (span.to > span.from) {
-                tx.text.delete({
-                  at: { anchor: startPoint, focus: endPoint },
-                });
-              }
-              if (span.text) {
-                tx.text.insert(span.text, { at: startPoint });
-              }
-            }
-          }
-
-          recordAffected(edit.blockId);
-          continue;
-        }
-
-        if (edit.kind === 'patch_block') {
-          if (Object.keys(edit.setProps).length > 0) {
-            tx.nodes.set(cloneDeep(edit.setProps), { at: currentPath });
-          }
-          if (edit.unsetKeys.length > 0) {
-            tx.nodes.unset([...edit.unsetKeys], { at: currentPath });
-          }
-          recordAffected(edit.blockId);
-          continue;
-        }
-
-        if (edit.kind === 'replace_block') {
-          tx.nodes.replace([cloneDeep(edit.block)], { at: currentPath });
-          const replacedEntry = tx.nodes.get(currentPath);
-          const replacedId =
-            replacedEntry && ElementApi.isElement(replacedEntry[0])
-              ? resolveBlockId(editor, replacedEntry[0])
-              : edit.blockId;
-
-          recordAffected(replacedId);
-          continue;
-        }
-
-        if (edit.kind !== 'replace') continue;
-
-        const [parsedCode] = edit.answerElements;
-
-        if (edit.codeBlock && edit.answerElements.length === 1 && parsedCode) {
-          const nextBlock: Element = {
-            ...extractCopiedBlockProps(currentNode, editor.read.schema, {
-              preserveIdentity: true,
-            }),
-            ...extractCopiedBlockProps(parsedCode, editor.read.schema),
-            children: [{ text: NodeApi.string(parsedCode) }],
-            type: currentNode.type,
-          };
-
-          if (
-            NodeApi.string(nextBlock) !== NodeApi.string(edit.proposed) ||
-            canonicalJson(nextBlock) !== canonicalJson(edit.proposed)
-          ) {
-            tx.nodes.replace([nextBlock], { at: currentPath });
-            recordAffected(edit.blockId);
-          }
-
-          continue;
-        }
-
-        const fitted = suggestionBlocks(editor, tx, {
-          answer: [...edit.answerElements],
-          roundTrip: edit.roundTrip ? [...edit.roundTrip] : null,
-          source: [edit.proposed],
-        });
-
-        const minimal = applyMinimalTextBlockEdits(
-          tx,
-          [edit.proposed],
-          [currentPath],
-          fitted
-        );
-
-        if (minimal === null) {
-          const anchor = tx.points.start(currentPath);
-          const focus = tx.points.end(currentPath);
-
-          if (anchor && focus && !editor.read.schema.isVoid(currentNode)) {
-            tx.slice.replace(
-              ContentSlice.fromJSON({
-                content: cloneDeep(fitted),
-                openEnd: 0,
-                openStart: 0,
-              }),
-              { at: { anchor, focus } }
+          if (promoted.status !== 'staged') {
+            throw new EditorRefusalError(
+              {
+                reason: AI_EDIT_LANE_PROMOTE_REFUSAL,
+              },
+              'Staged edit lane is no longer eligible for atomic promotion.'
             );
-          } else {
-            tx.nodes.replace(cloneDeep(fitted), { at: currentPath });
           }
-
-          recordAffected(edit.blockId);
-        } else if (minimal) {
-          recordAffected(edit.blockId);
+        } else {
+          applyPreparedEditItem(tx, edit, recordAffected);
         }
       }
 
@@ -5277,6 +5531,23 @@ const createEditorAgentRuntime = (
       return makeError('unchanged', 'Edit produced no changes.', preRevision);
     }
     if (updateResult.status === 'refused') {
+      const refusalReason =
+        updateResult.refusal &&
+        typeof updateResult.refusal === 'object' &&
+        'reason' in updateResult.refusal
+          ? (updateResult.refusal as { reason?: unknown }).reason
+          : undefined;
+
+      if (
+        refusalReason === AI_EDIT_TARGET_MISSING_REFUSAL ||
+        refusalReason === AI_EDIT_LANE_PROMOTE_REFUSAL
+      ) {
+        return makeError(
+          'stale',
+          'A target block changed or was removed during edit.',
+          preRevision
+        );
+      }
       if (isLockRefusalRecord(updateResult.refusal)) {
         return makeError('locked', 'A target block is locked.', preRevision);
       }
@@ -5316,6 +5587,58 @@ const createEditorAgentRuntime = (
       postRevision: editor.read.revision(),
       preRevision,
     });
+  };
+
+  const runEdit = (
+    input: Readonly<Record<string, unknown>>,
+    preRevision: string,
+    effectiveDelivery: EditDelivery
+  ): EditorWriteReceipt => {
+    const prepared = prepareEdits(input, preRevision, effectiveDelivery);
+
+    if (!prepared.ok) return prepared;
+
+    return commitPreparedEdits(prepared, preRevision, effectiveDelivery);
+  };
+
+  const prepareEditsSummary = (
+    input: Readonly<Record<string, unknown>>,
+    effectiveDelivery: EditDelivery
+  ) => {
+    const preRevision = editor.read.revision();
+    const prepared = prepareEdits(input, preRevision, effectiveDelivery);
+
+    if (!prepared.ok) {
+      return Object.freeze({
+        code: prepared.code,
+        ok: false as const,
+        preRevision,
+        reason: prepared.reason,
+      });
+    }
+
+    return Object.freeze({
+      items: Object.freeze(
+        prepared.preparedEdits.map((edit) => summarizePreparedEdit(edit))
+      ),
+      ok: true as const,
+      preRevision,
+    });
+  };
+
+  const commitEditsWithLanes = (
+    input: Readonly<Record<string, unknown>>,
+    effectiveDelivery: EditDelivery,
+    lanes: ReadonlyArray<
+      SpeculativeLane<readonly Descendant[], AIEditPatchLaneMeta>
+    >
+  ): EditorWriteReceipt => {
+    const preRevision = editor.read.revision();
+    const prepared = prepareEdits(input, preRevision, effectiveDelivery);
+
+    if (!prepared.ok) return prepared;
+
+    return commitPreparedEdits(prepared, preRevision, effectiveDelivery, lanes);
   };
 
   const runListSuggestions = (
@@ -7359,7 +7682,13 @@ const createEditorAgentRuntime = (
     tools: suggestTools,
   });
 
-  return { agent, checkReplayWrite, executeSync };
+  return {
+    agent,
+    checkReplayWrite,
+    commitEditsWithLanes,
+    executeSync,
+    prepareEditsSummary,
+  };
 };
 
 /**
@@ -7408,3 +7737,91 @@ export const createSyncServerAgent = (
     server,
     options
   );
+
+const workspaceProtocolBridge: WorkspaceProtocolBridge = Object.freeze({
+  buildEditItemSchema,
+  createRuntime: createEditorAgentRuntime,
+  validateEditPayload,
+});
+
+export type {
+  AIContextRecord,
+  AIContextRecordExtractContext,
+  AIContextRecordProvider,
+  AIContextRecordRef,
+  ResolveAIContextRecordsOptions,
+} from './aiRecords.internal';
+export { resolveAIContextRecords } from './aiRecords.internal';
+export type {
+  AIEditPatch,
+  AIEditPatchBlockInput,
+  AIEditPatchDelivery,
+  AIEditPatchLaneMeta,
+  AIEditPatchMode,
+  AIEditPatchPreview,
+  AIEditPatchSession,
+  AIEditPatchSessionSnapshot,
+  AIEditPatchSessionStatus,
+  AIWorkspaceContext,
+  ApplyAIEditPatchesOptions,
+  CommitAIEditPatchSessionOptions,
+  CreateAIEditPatchSessionOptions,
+  ParseAIEditPatchesResult,
+  SerializeAIWorkspaceContextOptions,
+} from './workspaceProtocol.internal';
+
+/**
+ * Serialize visible editor blocks (under `filter` and `AuthoredPlugin`'s
+ * proposed projection) together with AST-extracted structured record references
+ * from pluggable `recordProviders`.
+ */
+export const serializeAIWorkspaceContext = (
+  editor: Editor,
+  options: SerializeAIWorkspaceContextOptions
+): AIWorkspaceContext =>
+  serializeAIWorkspaceContextInternal(workspaceProtocolBridge, editor, options);
+
+/**
+ * Build the framework-agnostic JSON Schema for a batch of structured
+ * `AIEditPatch` operations, aligned 1:1 with `editor_edit`.
+ */
+export const getAIEditPatchSchema = (
+  options?: Readonly<{
+    blocks?: Readonly<Record<string, EditorBlockToolSchema>>;
+  }>
+): Readonly<Record<string, unknown>> =>
+  getAIEditPatchSchemaInternal(workspaceProtocolBridge, options);
+
+/**
+ * Parse and validate untrusted JSON or model output into canonical, frozen
+ * `AIEditPatch[]` with zero external schema dependencies.
+ */
+export const parseAIEditPatches = (
+  input: unknown,
+  blocks?: Readonly<Record<string, EditorBlockToolSchema>>
+): ParseAIEditPatchesResult =>
+  parseAIEditPatchesInternal(workspaceProtocolBridge, input, blocks);
+
+/**
+ * Atomically apply a batch of structured `AIEditPatch` edits through the
+ * canonical `editor_edit` engine, defaulting to tracked `AuthoredPlugin`
+ * suggestions (`delivery: 'suggest'`).
+ */
+export const applyAIEditPatches = (
+  editor: Editor,
+  patches: readonly AIEditPatch[],
+  options: ApplyAIEditPatchesOptions
+): EditorWriteReceipt =>
+  applyAIEditPatchesInternal(workspaceProtocolBridge, editor, patches, options);
+
+/**
+ * Create a patch staging session backed by ephemeral `SpeculativeLane` drafts
+ * and `AuthoredPlugin`. Staged patches emit zero canonical mutations or sync
+ * outbox writes, transition to `'stale'` when targeted blocks change, and
+ * promote atomically on `commit`.
+ */
+export const createAIEditPatchSession = (
+  editor: Editor,
+  options: CreateAIEditPatchSessionOptions
+): AIEditPatchSession =>
+  createAIEditPatchSessionInternal(workspaceProtocolBridge, editor, options);

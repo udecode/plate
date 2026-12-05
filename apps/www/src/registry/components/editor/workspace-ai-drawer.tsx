@@ -24,8 +24,17 @@ import {
   WandIcon,
   XIcon,
 } from 'lucide-react';
-import { createEditorView, ElementApi, TextApi } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type AIContextRecordProvider,
+  type AIContextRecordRef,
+  type AIEditPatch,
+  type AIEditPatchSession,
+  applyAIEditPatches,
+  createAIEditPatchSession,
+  type EditorReadBlock,
+  type EditorVisibilityFilter,
+  serializeAIWorkspaceContext,
+} from 'platejs/ai';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -83,14 +92,7 @@ import {
   type WorkspaceMemberRole,
 } from '@/registry/lib/workspace-ai-engine';
 
-export type WorkspaceAiEdit =
-  | Readonly<{ afterBlockId: string; reason: string; text: string }>
-  | Readonly<{
-      blockId: string;
-      find: string;
-      reason: string;
-      replace: string;
-    }>;
+export type WorkspaceAiEdit = AIEditPatch;
 
 /** A page an answer drew on, shown as a clickable source pill. */
 export type WorkspaceAiCitation = Readonly<{
@@ -108,7 +110,9 @@ export type WorkspaceAiTraceStep = Readonly<{
 
 export interface WorkspaceAiReply {
   readonly citations?: readonly WorkspaceAiCitation[];
+  readonly deliveryCeiling?: 'edit' | 'suggest';
   readonly edits?: readonly WorkspaceAiEdit[];
+  readonly reason?: string;
   readonly text: string;
   readonly trace?: readonly WorkspaceAiTraceStep[];
 }
@@ -118,9 +122,13 @@ export type WorkspaceAiCompiledContext = Awaited<
 >;
 
 export interface WorkspaceAiRequest {
+  readonly approvalMode?: WorkspaceAiApprovalMode;
+  readonly blocks?: readonly EditorReadBlock[];
   readonly context: WorkspaceAiCompiledContext;
   readonly page: WorkspaceContextPage | null;
   readonly query: string;
+  readonly recordRefs?: readonly AIContextRecordRef[];
+  readonly revision?: string;
   readonly source: 'chat' | 'task';
 }
 
@@ -139,7 +147,13 @@ type Outcome =
   | { kind: 'answer' }
   | { kind: 'applied'; count: number; mode: 'edit' | 'suggest' }
   | { kind: 'blocked'; reason: string }
-  | { edits: readonly WorkspaceAiEdit[]; kind: 'pending'; pageId: string };
+  | {
+      deliveryCeiling?: 'edit' | 'suggest';
+      edits: readonly WorkspaceAiEdit[];
+      kind: 'pending';
+      pageId: string;
+      reason?: string;
+    };
 
 type Message =
   | { id: string; role: 'user'; text: string }
@@ -218,65 +232,32 @@ const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /**
- * Writes AI edits into the editor as the agent. `suggest` records one tracked
- * `AuthoredPlugin` proposal; `edit` changes the document directly.
+ * Writes structured AI edit patches into the editor through `platejs/ai`.
+ * `suggest` records one tracked `AuthoredPlugin` proposal; `edit` changes the
+ * document directly when authorized.
  */
 export function applyWorkspaceAiEdits(
   editor: Editor,
   edits: readonly WorkspaceAiEdit[],
-  options: { authorId: string; mode: 'edit' | 'suggest' }
+  options: {
+    access?: 'edit' | 'suggest';
+    authorId: string;
+    filter?: EditorVisibilityFilter;
+    mode: 'edit' | 'suggest';
+    reason?: string;
+  }
 ): number {
-  let applied = 0;
+  if (edits.length === 0) return 0;
 
-  if (edits.length === 0) return applied;
-
-  createEditorView(editor, { authorId: options.authorId }).update((tx) => {
-    if (options.mode === 'suggest') {
-      tx.plugin(AuthoredPlugin).propose({
-        data: { reason: edits.map((edit) => edit.reason).join('; ') },
-      });
-    }
-
-    for (const edit of edits) {
-      if ('afterBlockId' in edit) {
-        const entry = tx.nodes.byId(edit.afterBlockId);
-
-        if (!entry) continue;
-
-        tx.nodes.insert(
-          { children: [{ text: edit.text }], type: 'paragraph' },
-          { at: [(entry.path[0] ?? 0) + 1] }
-        );
-        applied += 1;
-        continue;
-      }
-
-      const entry = tx.nodes.byId(edit.blockId);
-
-      if (!entry || !ElementApi.isElement(entry.node)) continue;
-
-      const index = entry.node.children.findIndex(
-        (child) => TextApi.isText(child) && child.text.includes(edit.find)
-      );
-      const leaf = entry.node.children[index];
-
-      if (!leaf || !TextApi.isText(leaf)) continue;
-
-      const path = [...entry.path, index];
-      const offset = leaf.text.indexOf(edit.find);
-
-      tx.text.delete({
-        at: {
-          anchor: { offset, path },
-          focus: { offset: offset + edit.find.length, path },
-        },
-      });
-      tx.text.insert(edit.replace, { at: { offset, path } });
-      applied += 1;
-    }
+  const receipt = applyAIEditPatches(editor, edits, {
+    access: options.access ?? options.mode,
+    authorId: options.authorId,
+    delivery: options.mode === 'edit' ? 'direct' : 'suggest',
+    filter: options.filter ?? 'allow-all',
+    ...(options.reason ? { reason: options.reason } : {}),
   });
 
-  return applied;
+  return receipt.ok ? receipt.affectedBlockIds.length : 0;
 }
 
 function matchesShortcut(event: KeyboardEvent, shortcut: string) {
@@ -1077,6 +1058,12 @@ export function AgentAccessSettingsPanel({
  * suggestions or direct edits only as far as the effective approval mode
  * allows.
  */
+const clampDelivery = (
+  requested: 'edit' | 'suggest',
+  ceiling?: 'edit' | 'suggest'
+): 'edit' | 'suggest' =>
+  requested === 'edit' && ceiling !== 'suggest' ? 'edit' : 'suggest';
+
 export function WorkspaceAiDrawer({
   access,
   activePageId,
@@ -1090,6 +1077,7 @@ export function WorkspaceAiDrawer({
   defaultSkillPageIds = EMPTY_IDS,
   defaultTasks = EMPTY_TASKS,
   demoBadge,
+  editFilter = 'allow-all',
   editor,
   embedded = false,
   members,
@@ -1101,6 +1089,7 @@ export function WorkspaceAiDrawer({
   open: openProp,
   pendingAsk,
   policy,
+  recordProviders,
   respond,
   searchOpen,
   searchShortcut,
@@ -1119,6 +1108,8 @@ export function WorkspaceAiDrawer({
   defaultTasks?: readonly ScheduledAiTask[];
   /** Small note under the composer, such as "Demo preview". */
   demoBadge?: string;
+  /** Visibility filter constraining which blocks Workspace AI can edit. */
+  editFilter?: EditorVisibilityFilter;
   /** Editor of the active page. */
   editor: Editor;
   /** Fills its container and drops the floating launcher. */
@@ -1140,6 +1131,8 @@ export function WorkspaceAiDrawer({
     query: string;
   }> | null;
   policy?: WorkspaceAiPolicy;
+  /** Pluggable structured-record / database extractors for workspace context. */
+  recordProviders?: readonly AIContextRecordProvider[];
   respond: WorkspaceAiRespond;
   searchOpen: boolean;
   searchShortcut?: string;
@@ -1179,6 +1172,20 @@ export function WorkspaceAiDrawer({
   const [runsToday, setRunsToday] = React.useState<Record<string, number>>({});
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
   const mentionListId = React.useId();
+  const stagedSessionsRef = React.useRef(
+    new Map<string, Readonly<{ editor: Editor; session: AIEditPatchSession }>>()
+  );
+
+  React.useEffect(() => {
+    const sessions = stagedSessionsRef.current;
+
+    return () => {
+      for (const entry of sessions.values()) {
+        entry.session.dispose();
+      }
+      sessions.clear();
+    };
+  }, [activePageId, editor]);
 
   const open = openProp ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -1291,9 +1298,14 @@ export function WorkspaceAiDrawer({
     });
 
   const applyOrBlock = (
+    messageId: string,
     pageId: string,
     edits: readonly WorkspaceAiEdit[],
-    target: Editor
+    target: Editor,
+    replyMeta?: Readonly<{
+      deliveryCeiling?: 'edit' | 'suggest';
+      reason?: string;
+    }>
   ): Outcome => {
     const resolution = resolveWorkspaceApproval(
       access,
@@ -1311,17 +1323,55 @@ export function WorkspaceAiDrawer({
         reason: `${agentName} can only read ${pageById(pageId)?.title ?? 'this page'}.`,
       };
     }
+
+    const effectiveMode = clampDelivery(
+      resolution.editorAccess,
+      replyMeta?.deliveryCeiling
+    );
+
     if (resolution.requiresPreToolApproval) {
-      return { edits, kind: 'pending', pageId };
+      if (target === editor && pageId === activePageId) {
+        const session = createAIEditPatchSession(target, {
+          access: effectiveMode,
+          authorId: access.agentId,
+          filter: editFilter,
+        });
+        const staged = session.stage(edits);
+
+        if (staged.status === 'staged') {
+          stagedSessionsRef.current.set(messageId, { editor: target, session });
+        } else {
+          session.dispose();
+        }
+      }
+
+      return {
+        ...(replyMeta?.deliveryCeiling
+          ? { deliveryCeiling: replyMeta.deliveryCeiling }
+          : {}),
+        edits,
+        kind: 'pending',
+        pageId,
+        ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
+      };
+    }
+
+    const receipt = applyAIEditPatches(target, edits, {
+      access: effectiveMode,
+      authorId: access.agentId,
+      delivery: effectiveMode === 'edit' ? 'direct' : 'suggest',
+      filter: editFilter,
+      ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
+    });
+
+    if (!receipt.ok) {
+      return { kind: 'blocked', reason: receipt.reason };
     }
 
     return {
-      count: applyWorkspaceAiEdits(target, edits, {
-        authorId: access.agentId,
-        mode: resolution.editorAccess,
-      }),
+      count: receipt.affectedBlockIds.length,
       kind: 'applied',
-      mode: resolution.editorAccess,
+      mode: effectiveMode,
     };
   };
 
@@ -1359,18 +1409,36 @@ export function WorkspaceAiDrawer({
 
     try {
       const context = await compile(pageId, attached, instructionIds, skillIds);
+      const workspaceSnapshot = pageId
+        ? serializeAIWorkspaceContext(target, {
+            filter: editFilter,
+            ...(recordProviders ? { recordProviders } : {}),
+          })
+        : null;
       const reply = await respond({
+        approvalMode,
+        ...(workspaceSnapshot
+          ? {
+              blocks: workspaceSnapshot.blocks,
+              recordRefs: workspaceSnapshot.recordRefs,
+              revision: workspaceSnapshot.revision,
+            }
+          : {}),
         context,
         page: pageId ? (pageById(pageId) ?? null) : null,
         query,
         source: 'chat',
       });
       const edits = reply.edits ?? [];
+      const messageId = newId();
       let outcome: Outcome = { kind: 'answer' };
 
       if (edits.length > 0) {
         outcome = pageId
-          ? applyOrBlock(pageId, edits, target)
+          ? applyOrBlock(messageId, pageId, edits, target, {
+              deliveryCeiling: reply.deliveryCeiling,
+              reason: reply.reason,
+            })
           : {
               kind: 'blocked',
               reason: 'Attach the active page to let me edit it.',
@@ -1395,7 +1463,7 @@ export function WorkspaceAiDrawer({
             ]
               .filter(Boolean)
               .join(' · '),
-            id: newId(),
+            id: messageId,
             outcome,
             role: 'ai',
             text: reply.text,
@@ -1440,16 +1508,70 @@ export function WorkspaceAiDrawer({
   ) => {
     if (approve && pending.pageId !== activePageId) return;
 
-    const outcome: Outcome = approve
-      ? {
-          count: applyWorkspaceAiEdits(editor, pending.edits, {
-            authorId: access.agentId,
-            mode: 'suggest',
-          }),
-          kind: 'applied',
-          mode: 'suggest',
+    const stagedEntry = stagedSessionsRef.current.get(messageId);
+    let outcome: Outcome;
+
+    if (!approve) {
+      if (stagedEntry) {
+        stagedEntry.session.discard();
+        stagedEntry.session.dispose();
+        stagedSessionsRef.current.delete(messageId);
+      }
+      outcome = { kind: 'blocked', reason: 'Skipped.' };
+    } else {
+      const resolution = resolveWorkspaceApproval(
+        access,
+        pending.pageId,
+        approvalMode,
+        policy
+      );
+
+      if (!resolution.allowed || resolution.capability === 'read-only') {
+        if (stagedEntry) {
+          stagedEntry.session.discard();
+          stagedEntry.session.dispose();
+          stagedSessionsRef.current.delete(messageId);
         }
-      : { kind: 'blocked', reason: 'Skipped.' };
+        outcome = {
+          kind: 'blocked',
+          reason: resolution.allowed
+            ? `${agentName} can only read ${pageById(pending.pageId)?.title ?? 'this page'}.`
+            : resolution.reason,
+        };
+      } else {
+        const effectiveMode = clampDelivery(
+          resolution.editorAccess,
+          pending.deliveryCeiling
+        );
+        const delivery = effectiveMode === 'edit' ? 'direct' : 'suggest';
+        const receipt =
+          stagedEntry && stagedEntry.editor === editor
+            ? stagedEntry.session.commit({
+                delivery,
+                ...(pending.reason ? { reason: pending.reason } : {}),
+              })
+            : applyAIEditPatches(editor, pending.edits, {
+                access: effectiveMode,
+                authorId: access.agentId,
+                delivery,
+                filter: editFilter,
+                ...(pending.reason ? { reason: pending.reason } : {}),
+              });
+
+        if (stagedEntry) {
+          stagedEntry.session.dispose();
+          stagedSessionsRef.current.delete(messageId);
+        }
+
+        outcome = receipt.ok
+          ? {
+              count: receipt.affectedBlockIds.length,
+              kind: 'applied',
+              mode: effectiveMode,
+            }
+          : { kind: 'blocked', reason: receipt.reason };
+      }
+    }
 
     updateThread(threadId, (thread) => ({
       ...thread,
@@ -1601,15 +1723,26 @@ export function WorkspaceAiDrawer({
       task.instructionPageIds,
       task.skillPageIds
     );
+    const workspaceSnapshot = serializeAIWorkspaceContext(target, {
+      filter: editFilter,
+      ...(recordProviders ? { recordProviders } : {}),
+    });
     const reply = await respond({
+      approvalMode: task.approvalMode,
+      blocks: workspaceSnapshot.blocks,
       context,
       page: pageById(task.targetPageId) ?? null,
       query: task.prompt,
+      recordRefs: workspaceSnapshot.recordRefs,
+      revision: workspaceSnapshot.revision,
       source: 'task',
     });
     const count = applyWorkspaceAiEdits(target, reply.edits ?? [], {
+      access: 'suggest',
       authorId: access.agentId,
+      filter: editFilter,
       mode: 'suggest',
+      ...(reply.reason ? { reason: reply.reason } : {}),
     });
 
     setRunsToday((current) => ({

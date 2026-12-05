@@ -11652,6 +11652,13 @@
             "description": "Small note under the composer, such as \"Demo preview\"."
           },
           {
+            "name": "editFilter",
+            "required": false,
+            "type": "EditorVisibilityFilter",
+            "default": "'allow-all'",
+            "description": "Visibility filter constraining which blocks Workspace AI can edit."
+          },
+          {
             "name": "embedded",
             "required": false,
             "type": "boolean",
@@ -11696,6 +11703,12 @@
             "name": "policy",
             "required": false,
             "type": "WorkspaceAiPolicy"
+          },
+          {
+            "name": "recordProviders",
+            "required": false,
+            "type": "readonly AIContextRecordProvider[]",
+            "description": "Pluggable structured-record / database extractors for workspace context."
           },
           {
             "name": "searchShortcut",
@@ -11816,8 +11829,7 @@
           {
             "name": "data-workspace-ai-thread-switcher"
           }
-        ],
-        "description": "Docked workspace AI companion. The active-page chip follows document switches while each chat thread stays open; edits land as tracked suggestions or direct edits only as far as the effective approval mode allows."
+        ]
       },
       {
         "name": "WorkspaceSearchOrAsk",

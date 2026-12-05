@@ -16,10 +16,12 @@ import {
   createEditorView,
 } from 'platejs';
 import {
+  type AIContextRecordProvider,
   type AILockedBlockRef,
   hasEditableAISelection,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
+  serializeAIWorkspaceContext,
 } from 'platejs/ai';
 import {
   type AIDraftActionResult,
@@ -236,6 +238,28 @@ const resolveIntent = (
   return 'generate';
 };
 
+const DATABASE_RECORD_PROVIDER: AIContextRecordProvider = {
+  extract: ({ blockId, node }) => {
+    if (node.type !== 'database') return null;
+
+    const { databaseId } = node as { databaseId?: unknown };
+
+    if (typeof databaseId !== 'string' || databaseId.length === 0) return null;
+
+    const { viewId } = node as { viewId?: unknown };
+
+    return {
+      blockId,
+      id: databaseId,
+      kind: 'database',
+      ...(typeof viewId === 'string' && viewId.length > 0
+        ? { metadata: { viewId } }
+        : {}),
+    };
+  },
+  kind: 'database',
+};
+
 /**
  * Builds the inline command context on the client from the visible document,
  * so the route never rebuilds an editor.
@@ -247,6 +271,12 @@ const buildInlineRequest = (
 ): InlineAIRequest => {
   const intent = resolveIntent(editor, requested);
   const filter = aiVisibilityFilter;
+  const { recordRefs } = serializeAIWorkspaceContext(editor, {
+    filter,
+    limit: 200,
+    recordProviders: [DATABASE_RECORD_PROVIDER],
+  });
+  const withRecordRefs = recordRefs.length > 0 ? { recordRefs } : {};
 
   try {
     if (intent === 'comment') {
@@ -260,7 +290,11 @@ const buildInlineRequest = (
         return { error: 'There is nothing visible to comment on.', ok: false };
       }
 
-      return { ctx: { blocks, intent, prompt }, mode: 'detached', ok: true };
+      return {
+        ctx: { blocks, intent, prompt, ...withRecordRefs },
+        mode: 'detached',
+        ok: true,
+      };
     }
 
     if (intent === 'table') {
@@ -296,7 +330,7 @@ const buildInlineRequest = (
       }
 
       return {
-        ctx: { intent, prompt, tableCells },
+        ctx: { intent, prompt, tableCells, ...withRecordRefs },
         mode: 'suggestion',
         ok: true,
         tableCells: lockedBlocks,
@@ -319,6 +353,7 @@ const buildInlineRequest = (
           ...(edit.lockedContext ? { lockedContext: edit.lockedContext } : {}),
           prompt,
           selectionMarkdown: edit.markdown,
+          ...withRecordRefs,
         },
         lockedBlocks: edit.refs,
         // The edit streams as a preview off the document; nothing reaches the
@@ -348,6 +383,7 @@ const buildInlineRequest = (
         ...(markdown ? { markdown } : {}),
         prompt,
         ...(selectionMarkdown ? { selectionMarkdown } : {}),
+        ...withRecordRefs,
       },
       mode: 'detached',
       ok: true,

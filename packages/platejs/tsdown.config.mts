@@ -113,6 +113,7 @@ export default createPlatePackageConfig({
         'fastest-levenshtein',
         'react',
         'react-dom',
+        'zod',
       ],
     },
     {
@@ -122,6 +123,7 @@ export default createPlatePackageConfig({
         '@ai-sdk',
         '@modelcontextprotocol',
         'fastest-levenshtein',
+        'zod',
       ],
     },
     { entry: 'dist/docx/export/index.js', forbiddenPackages: ['jszip'] },

@@ -258,27 +258,47 @@ export const INITIAL_TASKS: readonly ScheduledAiTask[] = [
   }),
 ];
 
-const EDITS: Readonly<Record<string, readonly WorkspaceAiEdit[]>> = {
+type DemoEditTemplate =
+  | Readonly<{
+      blockId: string;
+      markdown: string;
+      mode: 'insert_after';
+      reason: string;
+    }>
+  | Readonly<{
+      blockId: string;
+      mode: 'replace';
+      newText: string;
+      oldText: string;
+      reason: string;
+    }>;
+
+const EDITS: Readonly<Record<string, readonly DemoEditTemplate[]>> = {
   'pricing-faq': [
     {
-      afterBlockId: 'faq-seats',
+      blockId: 'faq-seats',
+      markdown:
+        'Trials convert to monthly billing unless you pick annual at checkout, and your trial pages carry over.',
+      mode: 'insert_after',
       reason: 'Answer the trial question',
-      text: 'Trials convert to monthly billing unless you pick annual at checkout, and your trial pages carry over.',
     },
   ],
   'q4-launch': [
     {
-      afterBlockId: 'risk-support',
+      blockId: 'risk-support',
+      markdown:
+        'Mitigation: ship the importer behind a flag for early teams, and staff a support rotation for launch week (owner: Dev).',
+      mode: 'insert_after',
       reason: 'Mitigations for open risks',
-      text: 'Mitigation: ship the importer behind a flag for early teams, and staff a support rotation for launch week (owner: Dev).',
     },
   ],
   'q4-launch:tighten': [
     {
       blockId: 'launch-summary',
-      find: 'with a staged rollout to Pro the week after',
+      mode: 'replace',
+      newText: 'then Pro one week later',
+      oldText: 'with a staged rollout to Pro the week after',
       reason: 'Tighten the summary',
-      replace: 'then Pro one week later',
     },
   ],
 };
@@ -292,6 +312,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
 
 /** Local stand-in for a model call: answers from the attached page and proposes edits on request. */
 export function respondToWorkspaceAi({
+  blocks = [],
   context,
   page,
   query,
@@ -310,10 +331,39 @@ export function respondToWorkspaceAi({
     };
   }
   if (wantsEdit) {
-    const edits = EDITS[wantsTighten ? `${pageId}:tighten` : pageId] ?? [];
+    const templates = EDITS[wantsTighten ? `${pageId}:tighten` : pageId] ?? [];
+    const revisions = new Map(blocks.map((item) => [item.id, item.revision]));
+    const edits: WorkspaceAiEdit[] = templates.flatMap<WorkspaceAiEdit>(
+      (template) => {
+        const expectedRevision = revisions.get(template.blockId);
+
+        if (!expectedRevision) return [];
+
+        return template.mode === 'insert_after'
+          ? [
+              {
+                blockId: template.blockId,
+                expectedRevision,
+                markdown: template.markdown,
+                mode: 'insert_after',
+              },
+            ]
+          : [
+              {
+                blockId: template.blockId,
+                expectedRevision,
+                mode: 'replace',
+                newText: template.newText,
+                oldText: template.oldText,
+              },
+            ];
+      }
+    );
+    const reason = templates.map((template) => template.reason).join('; ');
 
     return {
       edits,
+      ...(reason ? { reason } : {}),
       text: edits.length
         ? `Here is a change for ${page.title}.`
         : `I have no edit to suggest for ${page.title} yet.`,

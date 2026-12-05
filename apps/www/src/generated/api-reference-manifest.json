@@ -11651,6 +11651,149 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:AIContextRecord": {
+          "aliases": [],
+          "documentation": "Resolved structured-record context entry returned by an\n`AIContextRecordProvider` resolver on either client or server.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIContextRecord",
+          "runtime": false,
+          "signature": "type AIContextRecord = Readonly<{\n  blockId?: string;\n  data?: Readonly<Record<string, unknown>>;\n  id: string;\n  kind: string;\n  markdown: string;\n  title?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIContextRecordExtractContext": {
+          "aliases": [],
+          "documentation": "Read-only AST extraction context passed to `AIContextRecordProvider.extract`.\nReceives the visibility-pruned, proposed-projected element and `editor.read`\nrather than the full `Editor` instance.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIContextRecordExtractContext",
+          "runtime": false,
+          "signature": "type AIContextRecordExtractContext = Readonly<{\n  blockId: string;\n  node: Element$1;\n  path: Path;\n  read: Editor['read'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIContextRecordProvider": {
+          "aliases": [],
+          "documentation": "Pluggable structured-record / database context provider hook.\n`extract` discovers typed record refs from visible editor AST nodes;\n`resolve` hydrates refs into formatted context records on client or server.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIContextRecordProvider",
+          "runtime": false,
+          "signature": "type AIContextRecordProvider = Readonly<{\n  extract?: (ctx: AIContextRecordExtractContext) => AIContextRecordRef | readonly AIContextRecordRef[] | null | undefined;\n  kind: string;\n  resolve?: (refs: readonly AIContextRecordRef[], ctx: Readonly<{\n    maxRecords?: number;\n    signal?: AbortSignal;\n  }>) => Promise<readonly AIContextRecord[]> | readonly AIContextRecord[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIContextRecordRef": {
+          "aliases": [],
+          "documentation": "Structured reference to an external or embedded record (such as a database)\nextracted directly from a visible editor AST node without Markdown regexes.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIContextRecordRef",
+          "runtime": false,
+          "signature": "type AIContextRecordRef = Readonly<{\n  blockId: string;\n  id: string;\n  kind: string;\n  label?: string;\n  metadata?: Readonly<Record<string, unknown>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatch": {
+          "aliases": [],
+          "documentation": "Transport-agnostic block-addressed edit patch aligned 1:1 with `editor_edit`.\nEvery patch binds to the target block's `expectedRevision` from the snapshot\nthe model saw.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatch",
+          "runtime": false,
+          "signature": "type AIEditPatch = Readonly<{\n  blockId: string;\n  expectedRevision: string;\n  mode: 'delete';\n}> | Readonly<{\n  block: AIEditPatchBlockInput;\n  blockId: string;\n  expectedRevision: string;\n  mode: 'insert_after' | 'insert_before' | 'replace';\n}> | Readonly<{\n  blockId: string;\n  expectedRevision: string;\n  markdown: string;\n  mode: 'insert_after' | 'insert_before' | 'replace';\n}> | Readonly<{\n  blockId: string;\n  expectedRevision: string;\n  mode?: 'replace';\n  newText: string;\n  occurrence?: number;\n  oldText: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchBlockInput": {
+          "aliases": [],
+          "documentation": "Structured block payload accepted by `AIEditPatch` when block adapters are registered.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchBlockInput",
+          "runtime": false,
+          "signature": "type AIEditPatchBlockInput = Readonly<{\n  input: unknown;\n  type: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchDelivery": {
+          "aliases": [],
+          "documentation": "Write delivery mode for `applyAIEditPatches` and `AIEditPatchSession.commit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchDelivery",
+          "runtime": false,
+          "signature": "type AIEditPatchDelivery = 'direct' | 'suggest';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchLaneMeta": {
+          "aliases": [],
+          "documentation": "Metadata stored on each `SpeculativeLane` opened by `createAIEditPatchSession`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchLaneMeta",
+          "runtime": false,
+          "signature": "type AIEditPatchLaneMeta = Readonly<{\n  afterText: string;\n  beforeText: string;\n  blockId: string;\n  kind: 'ai-patch';\n  mode: AIEditPatchMode;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchMode": {
+          "aliases": [],
+          "documentation": "Allowed block-edit modes for a structured `AIEditPatch`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchMode",
+          "runtime": false,
+          "signature": "type AIEditPatchMode = 'delete' | 'insert_after' | 'insert_before' | 'replace';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchPreview": {
+          "aliases": [],
+          "documentation": "Preview entry for one staged patch inside `AIEditPatchSession`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchPreview",
+          "runtime": false,
+          "signature": "type AIEditPatchPreview = Readonly<{\n  afterText: string;\n  beforeText: string;\n  blockId: string;\n  errorReason?: string;\n  mode: AIEditPatchMode;\n  status: 'ready' | EditorToolErrorCode;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchSession": {
+          "aliases": [],
+          "documentation": "Stateful patch staging session backed by ephemeral `SpeculativeLane` drafts\nand `AuthoredPlugin`. Staged patches emit zero canonical mutations or sync\noutbox commits, detect concurrent edits inside targeted blocks via singleton\n`blocks` anchors, and promote atomically on `commit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchSession",
+          "runtime": false,
+          "signature": "type AIEditPatchSession = Readonly<{\n  commit: (options?: CommitAIEditPatchSessionOptions) => EditorWriteReceipt;\n  discard: () => void;\n  dispose: () => void;\n  getSnapshot: () => AIEditPatchSessionSnapshot;\n  stage: (patches: readonly AIEditPatch[]) => AIEditPatchSessionSnapshot;\n  subscribe: (listener: (snapshot: AIEditPatchSessionSnapshot) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchSessionSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot emitted by `AIEditPatchSession`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchSessionSnapshot",
+          "runtime": false,
+          "signature": "type AIEditPatchSessionSnapshot = Readonly<{\n  patches: readonly AIEditPatchPreview[];\n  preRevision: string | null;\n  receipt: EditorWriteReceipt | null;\n  status: AIEditPatchSessionStatus;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIEditPatchSessionStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle status of an `AIEditPatchSession`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIEditPatchSessionStatus",
+          "runtime": false,
+          "signature": "type AIEditPatchSessionStatus = 'committed' | 'discarded' | 'idle' | 'staged' | 'stale';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:AILockedBlockRef": {
           "aliases": [],
           "documentation": "Request-local reference to a block or table cell path in the active root.",
@@ -11659,6 +11802,72 @@
           "name": "AILockedBlockRef",
           "runtime": false,
           "signature": "type AILockedBlockRef = Readonly<{\n  path: Path;\n  ref: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIWorkspaceContext": {
+          "aliases": [],
+          "documentation": "Block-addressed workspace context snapshot returned by `serializeAIWorkspaceContext`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIWorkspaceContext",
+          "runtime": false,
+          "signature": "type AIWorkspaceContext = Readonly<{\n  blocks: readonly EditorReadBlock[];\n  more: number;\n  nextCursor: string | null;\n  recordRefs: readonly AIContextRecordRef[];\n  revision: string;\n  selection: EditorReadSelection | null;\n  truncated: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:applyAIEditPatches": {
+          "aliases": [],
+          "documentation": "Atomically apply a batch of structured `AIEditPatch` edits through the\ncanonical `editor_edit` engine, defaulting to tracked `AuthoredPlugin`\nsuggestions (`delivery: 'suggest'`).",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "applyAIEditPatches",
+          "runtime": true,
+          "signature": "applyAIEditPatches: (editor: Editor, patches: readonly AIEditPatch[], options: ApplyAIEditPatchesOptions) => EditorWriteReceipt",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:ApplyAIEditPatchesOptions": {
+          "aliases": [],
+          "documentation": "Options for `applyAIEditPatches`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "ApplyAIEditPatchesOptions",
+          "runtime": false,
+          "signature": "type ApplyAIEditPatchesOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  delivery?: AIEditPatchDelivery;\n  filter: EditorVisibilityFilter;\n  reason?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:CommitAIEditPatchSessionOptions": {
+          "aliases": [],
+          "documentation": "Commit options for `AIEditPatchSession.commit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "CommitAIEditPatchSessionOptions",
+          "runtime": false,
+          "signature": "type CommitAIEditPatchSessionOptions = Readonly<{\n  delivery?: AIEditPatchDelivery;\n  reason?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:createAIEditPatchSession": {
+          "aliases": [],
+          "documentation": "Create a patch staging session backed by ephemeral `SpeculativeLane` drafts\nand `AuthoredPlugin`. Staged patches emit zero canonical mutations or sync\noutbox writes, transition to `'stale'` when targeted blocks change, and\npromote atomically on `commit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "createAIEditPatchSession",
+          "runtime": true,
+          "signature": "createAIEditPatchSession: (editor: Editor, options: CreateAIEditPatchSessionOptions) => AIEditPatchSession",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:CreateAIEditPatchSessionOptions": {
+          "aliases": [],
+          "documentation": "Options for `createAIEditPatchSession`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "CreateAIEditPatchSessionOptions",
+          "runtime": false,
+          "signature": "type CreateAIEditPatchSessionOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  filter: EditorVisibilityFilter;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -11724,7 +11933,7 @@
           "kind": "type",
           "name": "EditorAgentOptions",
           "runtime": false,
-          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n}>;",
+          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n  recordProviders?: readonly AIContextRecordProvider[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -11944,7 +12153,7 @@
           "kind": "type",
           "name": "EditorReadResult",
           "runtime": false,
-          "signature": "type EditorReadResult = EditorToolErrorResult | Readonly<{\n  blocks: readonly EditorReadBlock[];\n  code: 'ok';\n  kind: 'read';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  selection?: EditorReadSelection | null;\n  truncated: boolean;\n}>;",
+          "signature": "type EditorReadResult = EditorToolErrorResult | Readonly<{\n  blocks: readonly EditorReadBlock[];\n  code: 'ok';\n  kind: 'read';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  recordRefs?: readonly AIContextRecordRef[];\n  selection?: EditorReadSelection | null;\n  truncated: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12069,6 +12278,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:getAIEditPatchSchema": {
+          "aliases": [],
+          "documentation": "Build the framework-agnostic JSON Schema for a batch of structured\n`AIEditPatch` operations, aligned 1:1 with `editor_edit`.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "getAIEditPatchSchema",
+          "runtime": true,
+          "signature": "getAIEditPatchSchema: (options?: Readonly<{\n  blocks?: Readonly<Record<string, EditorBlockToolSchema>>;\n}>) => Readonly<Record<string, unknown>>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:getEditorTools": {
           "aliases": [],
           "documentation": "Build the framework-agnostic JSON Schema catalog of document tools for an\neditor agent or browser tool host.",
@@ -12124,6 +12344,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:parseAIEditPatches": {
+          "aliases": [],
+          "documentation": "Parse and validate untrusted JSON or model output into canonical, frozen\n`AIEditPatch[]` with zero external schema dependencies.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "parseAIEditPatches",
+          "runtime": true,
+          "signature": "parseAIEditPatches: (input: unknown, blocks?: Readonly<Record<string, EditorBlockToolSchema>>) => ParseAIEditPatchesResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:ParseAIEditPatchesResult": {
+          "aliases": [],
+          "documentation": "Result of parsing untrusted JSON or model output into `AIEditPatch[]`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "ParseAIEditPatchesResult",
+          "runtime": false,
+          "signature": "type ParseAIEditPatchesResult = Readonly<{\n  ok: true;\n  patches: readonly AIEditPatch[];\n}> | Readonly<{\n  errors: readonly string[];\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:registerEditorTools": {
           "aliases": [],
           "documentation": "Register an `EditorAgent`'s tool catalog with one or more WebMCP producer\ncontexts, multiplexing multiple editors that share `(modelContext, prefix)`\nbehind a single dispatcher and returning an idempotent teardown function.",
@@ -12143,6 +12385,28 @@
           "name": "RegisterEditorToolsOptions",
           "runtime": false,
           "signature": "type RegisterEditorToolsOptions = Readonly<{\n  allow: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  exposedTo?: readonly string[];\n  modelContext?: WebMCPProducerContext | null | ReadonlyArray<WebMCPProducerContext | null | undefined>;\n  onError?: (error: unknown) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:resolveAIContextRecords": {
+          "aliases": [],
+          "documentation": "Resolve extracted `AIContextRecordRef` entries into structured context\nrecords through matching `providers` (matching by `provider.kind`). Runs on\neither client or zero-editor server routes under the caller's own ACL.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "resolveAIContextRecords",
+          "runtime": true,
+          "signature": "resolveAIContextRecords: (refs: readonly AIContextRecordRef[], providers: readonly AIContextRecordProvider[], options?: ResolveAIContextRecordsOptions) => Promise<readonly AIContextRecord[]>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:ResolveAIContextRecordsOptions": {
+          "aliases": [],
+          "documentation": "Options for `resolveAIContextRecords`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "ResolveAIContextRecordsOptions",
+          "runtime": false,
+          "signature": "type ResolveAIContextRecordsOptions = Readonly<{\n  maxRecords?: number;\n  signal?: AbortSignal;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12187,6 +12451,28 @@
           "name": "SerializeAISelectionMarkdownOptions",
           "runtime": false,
           "signature": "type SerializeAISelectionMarkdownOptions = Readonly<{\n  filter: EditorVisibilityFilter;\n  includeSelectionMarkers?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:serializeAIWorkspaceContext": {
+          "aliases": [],
+          "documentation": "Serialize visible editor blocks (under `filter` and `AuthoredPlugin`'s\nproposed projection) together with AST-extracted structured record references\nfrom pluggable `recordProviders`.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "serializeAIWorkspaceContext",
+          "runtime": true,
+          "signature": "serializeAIWorkspaceContext: (editor: Editor, options: SerializeAIWorkspaceContextOptions) => AIWorkspaceContext",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:SerializeAIWorkspaceContextOptions": {
+          "aliases": [],
+          "documentation": "Options for `serializeAIWorkspaceContext`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "SerializeAIWorkspaceContextOptions",
+          "runtime": false,
+          "signature": "type SerializeAIWorkspaceContextOptions = Readonly<{\n  blockIds?: readonly string[];\n  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;\n  cursor?: string;\n  filter: EditorVisibilityFilter;\n  includeSelection?: boolean;\n  limit?: number;\n  maxChars?: number;\n  offset?: number;\n  outline?: boolean;\n  recordProviders?: readonly AIContextRecordProvider[];\n}>;",
           "source": null,
           "typeParameters": []
         },

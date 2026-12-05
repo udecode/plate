@@ -1,5 +1,5 @@
 {
-  "generation": "5fc6ecb4a1159703ea36ba0d80347b970ee3f58c38cb15e787d823c1a64ced3e",
+  "generation": "20263cbd840efee94235bb21c4e2d464fea3218fea3ee65d49af0a0955083072",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7956,7 +7956,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
@@ -23265,7 +23268,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
@@ -38572,7 +38578,10 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
