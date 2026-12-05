@@ -291,35 +291,281 @@ const propertyOfType = (checker, type, name) =>
 
 const isAnyType = (type) => (type.flags & ts.TypeFlags.Any) !== 0;
 
-const isDOMSelectionType = (checker, type) =>
-  [...METHODS].some((name) => {
-    const symbol = propertyOfType(checker, type, name);
+const NON_OBJECT_NS_FLAGS =
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.ESSymbolLike |
+  ts.TypeFlags.VoidLike |
+  ts.TypeFlags.Null |
+  ts.TypeFlags.Never |
+  ts.TypeFlags.Unknown |
+  ts.TypeFlags.Any;
 
-    return symbol ? isDOMSelectionMember(symbol) : false;
-  });
+const isDestructuringTarget = (node) => {
+  let current = node;
 
-const isRawWriterNamespaceType = (checker, type, isWriterFile) => {
-  const apparent = checker.getApparentType(checker.getNonNullableType(type));
+  while (current.parent) {
+    const { parent } = current;
 
-  return checker
-    .getPropertiesOfType(apparent)
-    .some((symbol) => !!rawSelectionWriterName(checker, symbol, isWriterFile));
-};
+    if (
+      ts.isParenthesizedExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isSpreadAssignment(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      (ts.isPropertyAssignment(parent) && parent.initializer === current) ||
+      (ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        parent.left === current &&
+        parent.parent &&
+        (ts.isArrayLiteralExpression(parent.parent) ||
+          ts.isPropertyAssignment(parent.parent)))
+    ) {
+      current = parent;
+      continue;
+    }
 
-const readOfMethodType = (method, type, symbol) => {
-  if (symbol) {
-    return isDOMSelectionMember(symbol) ? { kind: 'selection', method } : null;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      parent.right !== current
+    ) {
+      return true;
+    }
+
+    if (ts.isForOfStatement(parent) && parent.initializer === current) {
+      return true;
+    }
+
+    return false;
   }
 
-  return isAnyType(type) ? { kind: 'untyped', method } : null;
+  return false;
 };
 
-const readOfRawWriterType = (checker, name, type, symbol, isWriterFile) => {
-  const writer = rawSelectionWriterName(checker, symbol, isWriterFile);
+const collectWriterReach = (program, checker, isWriterFile) => {
+  // Only propagate along modules that actually export a raw writer (or namespace containing one).
+  const exportingFiles = new Set();
+  for (const sf of program.getSourceFiles()) {
+    const file = safeRealpath(sf.fileName);
+    if (isWriterFile(sf.fileName) || isWriterFile(file)) {
+      exportingFiles.add(file);
+      continue;
+    }
+    const modSym = checker.getSymbolAtLocation(sf);
+    if (!modSym) continue;
+    const exports = checker.getExportsOfModule(modSym);
+    for (const exp of exports) {
+      if (rawSelectionWriterName(checker, exp, isWriterFile)) {
+        exportingFiles.add(file);
+        break;
+      }
+      const target = resolveTargetSymbol(checker, exp);
+      if (
+        target?.declarations?.some((decl) => {
+          const dFile = safeRealpath(decl.getSourceFile().fileName);
+          return (
+            isWriterFile(decl.getSourceFile().fileName) || isWriterFile(dFile)
+          );
+        })
+      ) {
+        exportingFiles.add(file);
+        break;
+      }
+    }
+  }
+
+  // Also include files that re-export a namespace or import from an exporting file.
+  const reachable = new Set(exportingFiles);
+  for (const sf of program.getSourceFiles()) {
+    const file = safeRealpath(sf.fileName);
+    if (reachable.has(file)) continue;
+    for (const stmt of sf.statements) {
+      if (
+        !(ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) ||
+        !stmt.moduleSpecifier
+      ) {
+        continue;
+      }
+      const modSym = checker.getSymbolAtLocation(stmt.moduleSpecifier);
+      if (!modSym) continue;
+      const targetsWriterExport = (modSym.declarations ?? []).some((decl) =>
+        exportingFiles.has(safeRealpath(decl.getSourceFile().fileName))
+      );
+      if (!targetsWriterExport) continue;
+      if (ts.isExportDeclaration(stmt)) {
+        reachable.add(file);
+        break;
+      }
+      const clause = stmt.importClause;
+      if (!clause) continue;
+      if (clause.name) {
+        reachable.add(file);
+        break;
+      }
+      const bindings = clause.namedBindings;
+      if (!bindings) continue;
+      if (ts.isNamespaceImport(bindings)) {
+        reachable.add(file);
+        break;
+      }
+      if (ts.isNamedImports(bindings)) {
+        const importsWriter = bindings.elements.some((el) => {
+          const sym = checker.getSymbolAtLocation(el.name);
+          return Boolean(rawSelectionWriterName(checker, sym, isWriterFile));
+        });
+        if (importsWriter) {
+          reachable.add(file);
+          break;
+        }
+      }
+    }
+  }
+
+  const rawWriterKeys = new Set(RAW_WRITERS);
+  rawWriterKeys.add('default');
+  for (const sf of program.getSourceFiles()) {
+    if (!reachable.has(safeRealpath(sf.fileName))) continue;
+    const collectKeys = (n) => {
+      if (ts.isExportSpecifier(n)) {
+        rawWriterKeys.add(n.name.text);
+      } else if (
+        ts.isPropertyAssignment(n) &&
+        (ts.isIdentifier(n.name) || ts.isStringLiteralLike(n.name))
+      ) {
+        rawWriterKeys.add(n.name.text);
+      } else if (ts.isShorthandPropertyAssignment(n)) {
+        rawWriterKeys.add(n.name.text);
+      }
+      ts.forEachChild(n, collectKeys);
+    };
+    collectKeys(sf);
+  }
+
+  return { rawWriterKeys, reachable };
+};
+
+const NON_NAMESPACE_SYMBOL_FLAGS =
+  ts.SymbolFlags.Function |
+  ts.SymbolFlags.Class |
+  ts.SymbolFlags.RegularEnum |
+  ts.SymbolFlags.ConstEnum |
+  ts.SymbolFlags.EnumMember |
+  ts.SymbolFlags.Method |
+  ts.SymbolFlags.Constructor |
+  ts.SymbolFlags.Interface |
+  ts.SymbolFlags.TypeAlias |
+  ts.SymbolFlags.TypeParameter;
+
+const createCheckContext = (program, checker, isWriterFile) => {
+  const { rawWriterKeys, reachable: writerReachableFiles } = collectWriterReach(
+    program,
+    checker,
+    isWriterFile
+  );
+  const rawWriterBySymbol = new Map();
+  const rawWriterNsBySymbol = new Map();
+  const domSelectionByType = new Map();
+  const rawWriterNsByType = new Map();
+  const assignmentTargetByLiteral = new Map();
+
+  const rawWriterName = (symbol) => {
+    if (!symbol) return null;
+    if (rawWriterBySymbol.has(symbol)) return rawWriterBySymbol.get(symbol);
+    const result = rawSelectionWriterName(checker, symbol, isWriterFile);
+    rawWriterBySymbol.set(symbol, result);
+    return result;
+  };
+
+  const isDOMSelection = (type) => {
+    if (!type || (type.flags & NON_OBJECT_NS_FLAGS) !== 0) return false;
+    if (domSelectionByType.has(type)) return domSelectionByType.get(type);
+    const apparent = checker.getApparentType(checker.getNonNullableType(type));
+    let hit = false;
+    for (const name of METHODS) {
+      const symbol = checker.getPropertyOfType(apparent, name);
+      if (symbol && isDOMSelectionMember(symbol)) {
+        hit = true;
+        break;
+      }
+    }
+    domSelectionByType.set(type, hit);
+    return hit;
+  };
+
+  const isRawWriterNamespace = (type) => {
+    if (!type || (type.flags & NON_OBJECT_NS_FLAGS) !== 0) return false;
+    if (rawWriterNsByType.has(type)) return rawWriterNsByType.get(type);
+    const apparent = checker.getApparentType(checker.getNonNullableType(type));
+    const hit = checker
+      .getPropertiesOfType(apparent)
+      .some((symbol) => !!rawWriterName(symbol));
+    rawWriterNsByType.set(type, hit);
+    return hit;
+  };
+
+  const assignmentTarget = (literal) => {
+    if (!isDestructuringTarget(literal)) return null;
+    if (assignmentTargetByLiteral.has(literal)) {
+      return assignmentTargetByLiteral.get(literal);
+    }
+    const result = getAssignmentTargetType(checker, literal);
+    assignmentTargetByLiteral.set(literal, result);
+    return result;
+  };
+
+  const isRawWriterNamespaceForIdentifier = (node, symbol) => {
+    if (symbol) {
+      if (rawWriterNsBySymbol.has(symbol)) {
+        return rawWriterNsBySymbol.get(symbol);
+      }
+      if (
+        (symbol.flags & NON_NAMESPACE_SYMBOL_FLAGS) !== 0 &&
+        (symbol.flags &
+          (ts.SymbolFlags.Alias |
+            ts.SymbolFlags.ValueModule |
+            ts.SymbolFlags.NamespaceModule |
+            ts.SymbolFlags.Variable)) ===
+          0
+      ) {
+        rawWriterNsBySymbol.set(symbol, false);
+        return false;
+      }
+      const type = checker.getTypeAtLocation(node);
+      const hit = isRawWriterNamespace(type);
+      // Only cache symbols whose declared type cannot narrow differently across locations.
+      const decl = symbol.valueDeclaration ?? symbol.declarations?.[0];
+      const isControlFlowNarrowable =
+        decl &&
+        (ts.isVariableDeclaration(decl) || ts.isParameter(decl)) &&
+        !ts.isNamespaceImport(decl);
+      if (!isControlFlowNarrowable || !hit) {
+        rawWriterNsBySymbol.set(symbol, hit);
+      }
+      return hit;
+    }
+    return isRawWriterNamespace(checker.getTypeAtLocation(node));
+  };
+
+  return {
+    assignmentTarget,
+    isDOMSelection,
+    isRawWriterNamespace,
+    isRawWriterNamespaceForIdentifier,
+    rawWriterKeys,
+    rawWriterName,
+    writerReachableFiles,
+  };
+};
+
+const readOfRawWriterType = (ctx, name, type, symbol) => {
+  const writer = ctx.rawWriterName(symbol);
 
   if (writer) return { kind: 'raw-writer', method: writer };
 
-  return RAW_WRITERS.has(name) && isAnyType(type)
+  return RAW_WRITERS.has(name) && type && isAnyType(type)
     ? { kind: 'untyped', method: name }
     : null;
 };
@@ -430,13 +676,15 @@ const getAssignmentTargetType = (checker, target) => {
   return null;
 };
 
-const readsFromKeysOnType = (
-  checker,
-  type,
-  keys,
-  hasUnknownKey,
-  isWriterFile
-) => {
+const readOfMethodType = (method, type, symbol) => {
+  if (symbol) {
+    return isDOMSelectionMember(symbol) ? { kind: 'selection', method } : null;
+  }
+
+  return isAnyType(type) ? { kind: 'untyped', method } : null;
+};
+
+const readsFromKeysOnType = (checker, ctx, type, keys, hasUnknownKey) => {
   const reads = keys
     .filter((key) => METHODS.has(key))
     .map((key) =>
@@ -445,41 +693,37 @@ const readsFromKeysOnType = (
     .filter(Boolean);
   const writerReads = keys
     .map((key) =>
-      readOfRawWriterType(
-        checker,
-        key,
-        type,
-        propertyOfType(checker, type, key),
-        isWriterFile
-      )
+      readOfRawWriterType(ctx, key, type, propertyOfType(checker, type, key))
     )
     .filter(Boolean);
   const results = [...reads, ...writerReads];
 
-  if (hasUnknownKey && isDOMSelectionType(checker, type)) {
+  if (hasUnknownKey && ctx.isDOMSelection(type)) {
     results.push({ kind: 'computed-key', method: null });
   }
-  if (hasUnknownKey && isRawWriterNamespaceType(checker, type, isWriterFile)) {
+  if (hasUnknownKey && ctx.isRawWriterNamespace(type)) {
     results.push({ kind: 'raw-writer-computed-key', method: null });
   }
 
   return results;
 };
 
-const readsOf = (checker, node, isWriterFile) => {
+const isCandidateKey = (ctx, keyName, fileHasWriterReach) =>
+  METHODS.has(keyName) ||
+  RAW_WRITERS.has(keyName) ||
+  (fileHasWriterReach && ctx.rawWriterKeys.has(keyName));
+
+const readsOf = (checker, ctx, node, fileHasWriterReach) => {
   if (ts.isIdentifier(node) && isValueIdentifierReference(node)) {
+    if (!fileHasWriterReach) return [];
     const symbol = checker.getSymbolAtLocation(node);
-    const writer = rawSelectionWriterName(checker, symbol, isWriterFile);
+    const writer = ctx.rawWriterName(symbol);
 
     if (writer) return [{ kind: 'raw-writer', method: writer }];
 
     if (
       !isDirectlyInspectedNamespacePosition(node) &&
-      isRawWriterNamespaceType(
-        checker,
-        checker.getTypeAtLocation(node),
-        isWriterFile
-      )
+      ctx.isRawWriterNamespaceForIdentifier(node, symbol)
     ) {
       return [{ kind: 'raw-writer-namespace', method: node.text }];
     }
@@ -490,20 +734,18 @@ const readsOf = (checker, node, isWriterFile) => {
     ts.isShorthandPropertyAssignment(node) &&
     ts.isObjectLiteralExpression(node.parent)
   ) {
-    const targetType = getAssignmentTargetType(checker, node.parent);
+    const targetType = ctx.assignmentTarget(node.parent);
 
     if (targetType) {
-      return readsFromKeysOnType(
-        checker,
-        targetType,
-        [node.name.text],
-        false,
-        isWriterFile
-      );
+      const keyName = node.name.text;
+      if (!isCandidateKey(ctx, keyName, fileHasWriterReach)) return [];
+      return readsFromKeysOnType(checker, ctx, targetType, [keyName], false);
     }
 
+    if (!fileHasWriterReach) return [];
+
     const valueSymbol = checker.getShorthandAssignmentValueSymbol(node);
-    const writer = rawSelectionWriterName(checker, valueSymbol, isWriterFile);
+    const writer = ctx.rawWriterName(valueSymbol);
 
     if (writer) return [{ kind: 'raw-writer', method: writer }];
 
@@ -511,8 +753,7 @@ const readsOf = (checker, node, isWriterFile) => {
       ? checker.getTypeOfSymbolAtLocation(valueSymbol, node)
       : null;
 
-    return valueType &&
-      isRawWriterNamespaceType(checker, valueType, isWriterFile)
+    return valueType && ctx.isRawWriterNamespace(valueType)
       ? [{ kind: 'raw-writer-namespace', method: node.name.text }]
       : [];
   }
@@ -520,47 +761,48 @@ const readsOf = (checker, node, isWriterFile) => {
     ts.isPropertyAssignment(node) &&
     ts.isObjectLiteralExpression(node.parent)
   ) {
-    const targetType = getAssignmentTargetType(checker, node.parent);
+    const targetType = ctx.assignmentTarget(node.parent);
 
     if (!targetType) return [];
 
-    const { hasUnknownKey, keys } = ts.isComputedPropertyName(node.name)
-      ? keysOf(checker, node.name.expression)
-      : {
-          hasUnknownKey: false,
-          keys:
-            ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)
-              ? [node.name.text]
-              : [],
-        };
+    const isComputed = ts.isComputedPropertyName(node.name);
+    if (!isComputed) {
+      const keyName =
+        ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)
+          ? node.name.text
+          : null;
+      if (!keyName || !isCandidateKey(ctx, keyName, fileHasWriterReach)) {
+        return [];
+      }
+      return readsFromKeysOnType(checker, ctx, targetType, [keyName], false);
+    }
 
-    return readsFromKeysOnType(
-      checker,
-      targetType,
-      keys,
-      hasUnknownKey,
-      isWriterFile
-    );
+    const { hasUnknownKey, keys } = keysOf(checker, node.name.expression);
+
+    return readsFromKeysOnType(checker, ctx, targetType, keys, hasUnknownKey);
   }
   if (ts.isPropertyAccessExpression(node)) {
     const name = node.name.text;
-    const symbol = checker.getSymbolAtLocation(node.name);
-    const receiverType = checker.getTypeAtLocation(node.expression);
+    const isMethod = METHODS.has(name);
+    const isPossibleWriter =
+      RAW_WRITERS.has(name) ||
+      (fileHasWriterReach && ctx.rawWriterKeys.has(name));
+    if (!isMethod && !isPossibleWriter) return [];
 
-    if (METHODS.has(name)) {
+    const symbol = checker.getSymbolAtLocation(node.name);
+    const needsReceiverType = isMethod || RAW_WRITERS.has(name);
+    const receiverType = needsReceiverType
+      ? checker.getTypeAtLocation(node.expression)
+      : null;
+
+    if (isMethod) {
       const read = readOfMethodType(name, receiverType, symbol);
 
       if (read) return [read];
     }
 
-    if (!isInsideTypePosition(node)) {
-      const writerRead = readOfRawWriterType(
-        checker,
-        name,
-        receiverType,
-        symbol,
-        isWriterFile
-      );
+    if (isPossibleWriter && !isInsideTypePosition(node)) {
+      const writerRead = readOfRawWriterType(ctx, name, receiverType, symbol);
 
       if (writerRead) return [writerRead];
     }
@@ -568,34 +810,61 @@ const readsOf = (checker, node, isWriterFile) => {
     return [];
   }
   if (ts.isElementAccessExpression(node)) {
+    if (ts.isNumericLiteral(node.argumentExpression)) return [];
+    if (ts.isStringLiteralLike(node.argumentExpression)) {
+      const keyName = node.argumentExpression.text;
+      if (!isCandidateKey(ctx, keyName, fileHasWriterReach)) return [];
+      return readsFromKeysOnType(
+        checker,
+        ctx,
+        checker.getTypeAtLocation(node.expression),
+        [keyName],
+        false
+      );
+    }
+    const argType = checker.getTypeAtLocation(node.argumentExpression);
+    const argConstraint = checker.getBaseConstraintOfType(argType) ?? argType;
+    if ((argConstraint.flags & ts.TypeFlags.NumberLike) !== 0) return [];
     const { hasUnknownKey, keys } = keysOf(checker, node.argumentExpression);
+    if (
+      !hasUnknownKey &&
+      !keys.some((k) => isCandidateKey(ctx, k, fileHasWriterReach))
+    ) {
+      return [];
+    }
 
     return readsFromKeysOnType(
       checker,
+      ctx,
       checker.getTypeAtLocation(node.expression),
       keys,
-      hasUnknownKey,
-      isWriterFile
+      hasUnknownKey
     );
   }
   if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
     const key = node.propertyName ?? node.name;
-    const { hasUnknownKey, keys } = ts.isComputedPropertyName(key)
-      ? keysOf(checker, key.expression)
-      : {
-          hasUnknownKey: false,
-          keys:
-            ts.isIdentifier(key) || ts.isStringLiteralLike(key)
-              ? [key.text]
-              : [],
-        };
+    if (!ts.isComputedPropertyName(key)) {
+      const keyName =
+        ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : null;
+      if (!keyName || !isCandidateKey(ctx, keyName, fileHasWriterReach)) {
+        return [];
+      }
+      return readsFromKeysOnType(
+        checker,
+        ctx,
+        checker.getTypeAtLocation(node.parent),
+        [keyName],
+        false
+      );
+    }
+    const { hasUnknownKey, keys } = keysOf(checker, key.expression);
 
     return readsFromKeysOnType(
       checker,
+      ctx,
       checker.getTypeAtLocation(node.parent),
       keys,
-      hasUnknownKey,
-      isWriterFile
+      hasUnknownKey
     );
   }
 
@@ -642,6 +911,7 @@ export const findSelectionWrites = ({ files, options, root }) => {
   const program = ts.createProgram(files, { ...options, noEmit: true });
   const checker = program.getTypeChecker();
   const isWriterFile = createRawSelectionWriterMatcher(root);
+  const ctx = createCheckContext(program, checker, isWriterFile);
   const found = [];
 
   if (
@@ -658,8 +928,11 @@ export const findSelectionWrites = ({ files, options, root }) => {
 
     if (!file) throw new Error(`${relative}: not in the program`);
 
+    const fileHasWriterReach = ctx.writerReachableFiles.has(
+      safeRealpath(file.fileName)
+    );
     const visit = (node) => {
-      for (const read of readsOf(checker, node, isWriterFile)) {
+      for (const read of readsOf(checker, ctx, node, fileHasWriterReach)) {
         const { line, character } = file.getLineAndCharacterOfPosition(
           node.getStart()
         );

@@ -1040,7 +1040,6 @@ export const steps = [
   },
   {
     name: 'lint-baseline',
-    land: true,
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
     fix: 'pnpm lint:baseline',
@@ -1255,10 +1254,28 @@ export const steps = [
     name: 'autoformat-rules',
     cores: 8,
     private: true,
-    run: 'pnpm check:autoformat-rules',
+    run: 'pnpm check:autoformat-rules --light',
     light: 'pnpm check:autoformat-rules --light',
     invariant:
       'Declared autoformat/basic-marks shorthands apply whole without corrupting neighbors, revert on one undo/Backspace, and match IME/Android receipt parity.',
+    fix: "Fix autoformat/input-rules or kits; debug with pnpm check:autoformat-rules --typed='<keys>' and shrink baseline with --lower",
+    affected: runsScript(
+      'apps/www/scripts/autoformat-input-rules.ts',
+      'apps/www/scripts/autoformat-input-rules',
+      'apps/www/src/registry/components/editor/autoformat.tsx',
+      'apps/www/src/registry/components/editor/basic-marks.tsx',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'autoformat-rules-full',
+    cores: 8,
+    private: true,
+    optIn: '--audit',
+    run: 'pnpm check:autoformat-rules',
+    invariant:
+      'Full autoformat/basic-marks matrix applies whole without corrupting neighbors, reverts on one undo/Backspace, and matches IME/Android receipt parity.',
     fix: "Fix autoformat/input-rules or kits; debug with pnpm check:autoformat-rules --typed='<keys>' and shrink baseline with --lower",
     affected: runsScript(
       'apps/www/scripts/autoformat-input-rules.ts',
@@ -2354,7 +2371,6 @@ export const steps = [
   },
   {
     name: 'plite-docs',
-    land: true,
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs',
     fix: 'Update Plite/Plate docs, plite-rebound-contracts.tsx, or PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs',
