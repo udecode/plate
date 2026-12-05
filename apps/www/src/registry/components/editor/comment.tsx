@@ -211,6 +211,16 @@ export function CommentComposer(props: {
   return <CommentInput {...props} showAvatar />;
 }
 
+const shouldRestoreComposerFocus = (
+  form: HTMLFormElement | null,
+  active: Element | null
+) =>
+  !active ||
+  active === document.body ||
+  active === document.documentElement ||
+  !active.isConnected ||
+  (form !== null && (form.contains(active) || active.contains(form)));
+
 function CommentFocusRestorer({
   formRef,
   restoreTick,
@@ -225,16 +235,8 @@ function CommentFocusRestorer({
   React.useEffect(() => {
     if (readOnly || restoreTick === handledTickRef.current) return;
     handledTickRef.current = restoreTick;
-    const active = document.activeElement;
-    const form = formRef.current;
 
-    if (
-      !active ||
-      active === document.body ||
-      active === document.documentElement ||
-      !active.isConnected ||
-      (form && form.contains(active))
-    ) {
+    if (shouldRestoreComposerFocus(formRef.current, document.activeElement)) {
       editor.api.dom.focus();
     }
   }, [editor, formRef, readOnly, restoreTick]);
@@ -327,9 +329,9 @@ function CommentInput({
     }
     const nextBody = normalizeBody(commentEditor.read.value().children);
     if (!nextBody) return;
-    const form = formRef.current;
-    const shouldRestoreFocus = Boolean(
-      form && document.activeElement && form.contains(document.activeElement)
+    const shouldRestoreFocus = shouldRestoreComposerFocus(
+      formRef.current,
+      document.activeElement
     );
     submitting.current = true;
     setSaving(true);
@@ -648,10 +650,12 @@ function CommentBody({ body }: { body: Value }) {
 }
 
 export function CommentThreadCard({
+  autoFocusReply = false,
   id,
   onInteractionChange,
   showReply = true,
 }: {
+  autoFocusReply?: boolean;
   id: string;
   onInteractionChange?: (blocked: boolean) => void;
   showReply?: boolean;
@@ -660,6 +664,7 @@ export function CommentThreadCard({
   const commentsPortal = editor.plugin(CommentsPlugin);
   const comments = commentsPortal.installed ? commentsPortal.api : null;
   const thread = useCommentThread(id);
+  const articleRef = React.useRef<HTMLElement>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
   const interactionsRef = React.useRef<ReadonlySet<string>>(new Set());
@@ -671,6 +676,30 @@ export function CommentThreadCard({
   React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
   }, [onInteractionChange]);
+  React.useEffect(() => {
+    if (!autoFocusReply || !comments || !thread) return;
+
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected
+    ) {
+      const article = articleRef.current;
+      const fallback =
+        article?.querySelector<HTMLElement>('[contenteditable="true"]') ??
+        article?.querySelector<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+
+      if (fallback) {
+        fallback.focus({ preventScroll: true });
+      } else {
+        editor.api.dom.focus();
+      }
+    }
+  }, [autoFocusReply, comments, editor, thread]);
   React.useEffect(() => {
     unmountedRef.current = false;
     return () => {
@@ -708,7 +737,7 @@ export function CommentThreadCard({
       : null;
 
   return (
-    <article className="relative" data-comment-thread={id}>
+    <article className="relative" data-comment-thread={id} ref={articleRef}>
       {thread.messages.map((message, index) => (
         <CommentMessageRow
           canResolve={index === 0}
@@ -755,7 +784,7 @@ export function CommentThreadCard({
         <div className="mt-2 border-t border-border/60 pt-2">
           <CommentComposer
             ariaLabel="Reply to thread"
-            autoFocus={replyVersion > 0}
+            autoFocus={autoFocusReply || replyVersion > 0}
             key={replyVersion}
             onCancel={() => {
               setReplyInteraction(false);

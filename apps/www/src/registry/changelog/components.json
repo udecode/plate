@@ -88,6 +88,7 @@
     ],
     "comment": [
       "2026-12-05-comment-composer-card",
+      "2026-12-05-fix-comment-submit-focus-handoff",
       "2026-12-05-fix-light-surface-primary-contrast",
       "2026-12-05-margin-comments-and-toc-rail",
       "2026-12-04-notion-grade-editor-menus",
@@ -131,6 +132,7 @@
     ],
     "discussion": [
       "2026-12-05-comment-composer-card",
+      "2026-12-05-fix-comment-submit-focus-handoff",
       "2026-12-05-margin-comments-and-toc-rail",
       "2026-12-03-suggestions-review-craft",
       "2026-12-02-comments-reactions-search-and-draft-guards",

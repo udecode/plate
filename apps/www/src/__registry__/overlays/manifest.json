@@ -948,7 +948,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "45e58f20b54f8c47ccda43c82829e99617fd61db957c7f3fe29700b71743e16f",
+  "generation": "1425f2873b35e767fbac8fc72f40034f71697659aded53b71d15377d4f459ee0",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1874,7 +1874,7 @@
     "r/comment-review-demo.json": "efb67e2a4337780c9ffb81ddd74fd13338485eac4e644fe07dac4573bd9935f7",
     "r/comment-static.json": "c40ac8e66b15743fc5391eee73c2572c09d21df40e47f2f75ce8206cf11a608b",
     "r/comment-toolbar-button.json": "f0947a6dc86a1456c7116d6d42589c0d1df9ffd21161e0836aa3aee0fc9c975b",
-    "r/comment.json": "f9a5bfce6db979b87bfb370c84c7d7e1312cb993e132addcc3d683055ba05feb",
+    "r/comment.json": "739901e0cdae3a5b9e47b505fe77bbba9c49c17dc1b676a1881f4ba61f9df230",
     "r/context-chips-demo.json": "657b0707cf32872650f2980c2ff97726b87973ffc28a1c232242bf12ac91b8af",
     "r/controlled-demo.json": "92a024565ceaa5ab852a36ce44713c2e3fa5a91a358fff158f78b55ce523dbc9",
     "r/copilot-api.json": "8a4c93b5ca87d5edc4e6787f95b26573688158102f2b9a4e51e840dce10651d4",
@@ -1893,7 +1893,7 @@
     "r/details.json": "8b6bff7fdc480379bc3aeb06e53397b3d54a2ec0f2768f2293bcc4e66dbcf67d",
     "r/diff-colors.json": "8055ffa3c3f7e78bb32f31d5c642fd1759832349dfaa273fdfbb7e351ac71229",
     "r/diff.json": "d5e003869eb700fbd36ddec2e7bc5e937a800f2c31d27bb9722189cda2be9436",
-    "r/discussion.json": "c6e25eff019717a8acb49f7e2eb3774380227e678bc9a27d31fe8720f90ed21e",
+    "r/discussion.json": "b334e8ba84257661ee876fde5da23e0c4713f378233d7c328a37925689f55881",
     "r/dnd.json": "74f7af6ea6d4fa184243a740839b310c37ef87ac85dfe9ab19c945f7a6a726a6",
     "r/doc-audio-demo.json": "21cad459cf6d458a9497e845519db828a635325eebaaeb2d9ee26734b9177ad0",
     "r/doc-audio-engine.json": "91618a6b8a763743b1f6b6de26930bd716a6a81df61c2b1619838c3845d4e62f",

@@ -3351,6 +3351,12 @@
             "type": "string"
           },
           {
+            "name": "autoFocusReply",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
             "name": "onInteractionChange",
             "required": false,
             "type": "(blocked: boolean) => void"

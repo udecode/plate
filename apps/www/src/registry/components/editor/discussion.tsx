@@ -671,16 +671,22 @@ function DiscussionRoot({ children }: WrapRootProps) {
 }
 
 function DiscussionCard({
+  autoFocusReply = false,
   item,
   onDecisionApplied,
   onInteractionChange,
 }: {
+  autoFocusReply?: boolean;
   item: DiscussionItem;
   onDecisionApplied: () => void;
   onInteractionChange?: (blocked: boolean) => void;
 }) {
   return item.kind === 'comment' ? (
-    <CommentThreadCard id={item.id} onInteractionChange={onInteractionChange} />
+    <CommentThreadCard
+      autoFocusReply={autoFocusReply}
+      id={item.id}
+      onInteractionChange={onInteractionChange}
+    />
   ) : (
     <SuggestionDiscussionCard
       createdAt={item.createdAt}
@@ -1281,11 +1287,13 @@ export function SuggestionDiscussionCard({
 function NewComment({
   autoFocus,
   focusEditor,
+  onCreated,
   onInteractionChange,
   pendingRoot,
 }: {
   autoFocus: boolean;
   focusEditor: () => void;
+  onCreated?: (threadId: string) => void;
   onInteractionChange?: (blocked: boolean) => void;
   pendingRoot: NamedRootKey | undefined;
 }) {
@@ -1317,6 +1325,7 @@ function NewComment({
 
         if (result.status === 'applied') {
           editor.plugin(CommentsPlugin).api.setActive([result.value]);
+          onCreated?.(result.value);
         }
         return result;
       }}
@@ -1697,8 +1706,30 @@ function DiscussionPopover({
     return [
       ...activeCommentIds.flatMap((id) => {
         const item = store.getComment(id);
+        if (item) return [item];
 
-        return item ? [item] : [];
+        // Resolve newly created active threads before the layout effect syncs
+        // the index so the popover hands off without an unmount frame.
+        const thread = comments.getThread(id);
+        const attachment = thread ? comments.attachment(id) : null;
+
+        if (
+          !thread ||
+          attachment?.type !== 'range' ||
+          attachment.status !== 'attached' ||
+          store.areaBlockIndexOf(RangeApi.start(attachment.range)) === undefined
+        ) {
+          return [];
+        }
+
+        return [
+          {
+            blockKeys: [],
+            createdAt: new Date(thread.createdAt),
+            id,
+            kind: 'comment' as const,
+          },
+        ];
       }),
       ...activeGroups.map((group) => suggestionItemOf(threads, group)),
     ].toSorted(
@@ -1706,7 +1737,14 @@ function DiscussionPopover({
         (activeOrder.get(left.id) ?? activeCommentIds.length) -
         (activeOrder.get(right.id) ?? activeCommentIds.length)
     );
-  }, [activeCommentIds, activeGroups, snapshot.revision, store, threads]);
+  }, [
+    activeCommentIds,
+    activeGroups,
+    comments,
+    snapshot.revision,
+    store,
+    threads,
+  ]);
   const targetItems = React.useMemo(() => {
     void snapshot.revision;
     if (!targetKey) return [];
@@ -1812,7 +1850,7 @@ function DiscussionPopover({
   const anchorRange = previewHidesRange
     ? null
     : (pendingRange ?? commentAnchor?.range ?? activeSuggestionRange ?? null);
-  const focusEditor = () => {
+  const focusEditor = React.useCallback(() => {
     const selection = model.read.selection();
     const root = selection ? RangeApi.start(selection).root : undefined;
 
@@ -1823,7 +1861,7 @@ function DiscussionPopover({
         (root ? nestedView(root) : null) ?? createEditorView(editor, { root })
       ).api.dom.focus();
     }
-  };
+  }, [editableRef, editor, model, nestedView]);
   const anchorRangeKey = useEditorSelector(
     (current) => {
       if (!anchorRange) return null;
@@ -1953,9 +1991,38 @@ function DiscussionPopover({
   const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
   const [placedPending, setPlacedPending] =
     React.useState<typeof pending>(null);
+  const [focusThreadId, setFocusThreadId] = React.useState<string | null>(null);
+  const handledFocusThreadRef = React.useRef<string | null>(null);
+  const autoFocusThreadId =
+    !pending && focusThreadId && activeCommentIds.includes(focusThreadId)
+      ? focusThreadId
+      : null;
   const popoverContentKey = pending
     ? `pending-${getPendingMountId(pending)}`
     : 'discussion';
+
+  React.useEffect(() => {
+    if (
+      !focusThreadId ||
+      pending ||
+      activeCommentIds.includes(focusThreadId) ||
+      handledFocusThreadRef.current === focusThreadId
+    ) {
+      return;
+    }
+
+    handledFocusThreadRef.current = focusThreadId;
+    const doc = editableRef.current?.ownerDocument;
+    const active = doc?.activeElement;
+    if (
+      !active ||
+      active === doc?.body ||
+      active === doc?.documentElement ||
+      !active.isConnected
+    ) {
+      focusEditor();
+    }
+  }, [activeCommentIds, editableRef, focusEditor, focusThreadId, pending]);
 
   React.useEffect(() => {
     blockedInteractionsRef.current.delete('pending');
@@ -1992,6 +2059,7 @@ function DiscussionPopover({
   React.useEffect(() => {
     store.setPrepareSelection(() => {
       if (blockedInteractionsRef.current.size > 0) return false;
+      setFocusThreadId(null);
       if (pending) comments.cancel();
       if (activeItems.length > 0) comments.setActive([]);
       setActiveSuggestionId?.(null);
@@ -2026,6 +2094,7 @@ function DiscussionPopover({
           if (nextOpen) return;
           if (blockedInteractionsRef.current.size > 0) return;
 
+          setFocusThreadId(null);
           store.clearTarget();
           if (pending) comments.cancel();
           if (activeItems.length > 0) {
@@ -2068,6 +2137,7 @@ function DiscussionPopover({
 
             focusedControlRef.current = onControl ? event.target : null;
             if (onControl && pending) releasedPendingRef.current = pending;
+            if (onControl && !pending && focusThreadId) setFocusThreadId(null);
           }}
           onInitialFocus={(event) => event.preventDefault()}
           onPointerDown={(event) => {
@@ -2095,6 +2165,7 @@ function DiscussionPopover({
             <NewComment
               autoFocus={placedPending === pending}
               focusEditor={focusEditor}
+              onCreated={setFocusThreadId}
               onInteractionChange={handlePendingInteraction}
               pendingRoot={
                 pendingRange ? RangeApi.start(pendingRange).root : undefined
@@ -2106,6 +2177,9 @@ function DiscussionPopover({
                 <React.Fragment key={`${item.kind}-${item.id}`}>
                   <div className="p-4">
                     <DiscussionCard
+                      autoFocusReply={
+                        item.kind === 'comment' && item.id === autoFocusThreadId
+                      }
                       item={item}
                       onInteractionChange={(blocked) =>
                         setInteractionBlocked(
