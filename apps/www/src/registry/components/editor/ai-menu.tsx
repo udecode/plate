@@ -6,7 +6,6 @@ import {
   ArrowLeftIcon,
   ArrowUpIcon,
   BadgeHelp,
-  BookOpenCheck,
   Check,
   ChevronRightIcon,
   CornerUpLeft,
@@ -27,12 +26,15 @@ import {
 } from 'lucide-react';
 import {
   type BasePluginInput,
+  type Element,
   ElementApi,
   NodeApi,
+  type NodeKey,
   RangeApi,
   TextApi,
 } from 'platejs';
 import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
+import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isHotkey } from 'platejs/dom';
 import {
@@ -40,10 +42,13 @@ import {
   useEditor,
   useEditorSelector,
   useFocusedLast,
+  useIsomorphicLayoutEffect,
   usePluginStore,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -273,6 +278,103 @@ const toAnchorElement = (dom: HTMLElement | null | undefined) =>
 const isChatBusy = (chat: InlineAIChat | null) =>
   chat?.status === 'submitted' || chat?.status === 'streaming';
 
+type AIMenuHostEntry = Readonly<{ element: HTMLElement; key: NodeKey | null }>;
+
+type AIMenuHostStore = {
+  entry: AIMenuHostEntry | null;
+  listeners: Set<() => void>;
+};
+
+const menuHostStores = new WeakMap<Editor, AIMenuHostStore>();
+
+const getMenuHostStore = (editor: Editor) => {
+  let store = menuHostStores.get(editor);
+
+  if (!store) {
+    store = { entry: null, listeners: new Set() };
+    menuHostStores.set(editor, store);
+  }
+
+  return store;
+};
+
+const setMenuHost = (store: AIMenuHostStore, entry: AIMenuHostEntry | null) => {
+  store.entry = entry;
+  for (const listener of store.listeners) listener();
+};
+
+const useAIMenuHost = (editor: Editor) => {
+  const store = getMenuHostStore(editor);
+
+  return React.useSyncExternalStore(
+    (listener) => {
+      store.listeners.add(listener);
+
+      return () => {
+        store.listeners.delete(listener);
+      };
+    },
+    () => store.entry,
+    () => null
+  );
+};
+
+// The host sits inside the contenteditable, so these events must not bubble
+// on to the editor's native handlers. React already dispatched them at the
+// portal container, which is the host itself.
+const ISOLATED_MENU_EVENTS = [
+  'beforeinput',
+  'click',
+  'compositionend',
+  'compositionstart',
+  'compositionupdate',
+  'copy',
+  'cut',
+  'input',
+  'keydown',
+  'keypress',
+  'keyup',
+  'mousedown',
+  'mouseup',
+  'paste',
+  'pointerdown',
+  'pointerup',
+] as const;
+
+const stopEditorPropagation = (event: Event) => event.stopPropagation();
+
+/**
+ * The in-flow slot below an anchored block where `AIMenu` renders, so the menu
+ * pushes the blocks below down instead of covering them.
+ */
+export function AIMenuHost({ element }: Readonly<{ element: Element }>) {
+  const editor = useEditor();
+  const key = editor.key(element) ?? null;
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  // Registers before paint, so the menu moves in without a floating frame.
+  useIsomorphicLayoutEffect(() => {
+    const node = ref.current;
+    const store = getMenuHostStore(editor);
+    const entry: AIMenuHostEntry | null = node ? { element: node, key } : null;
+    const listeners = new AbortController();
+
+    for (const type of ISOLATED_MENU_EVENTS) {
+      node?.addEventListener(type, stopEditorPropagation, {
+        signal: listeners.signal,
+      });
+    }
+    if (entry) setMenuHost(store, entry);
+
+    return () => {
+      listeners.abort();
+      if (entry && store.entry === entry) setMenuHost(store, null);
+    };
+  }, [editor, key]);
+
+  return <div ref={ref} contentEditable={false} data-editor-ai-menu-host="" />;
+}
+
 type AISubMenu = 'tone' | 'translate';
 
 export function AIMenu() {
@@ -388,6 +490,16 @@ export function AIMenu() {
 
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
+  const menuHost = useAIMenuHost(editor);
+  const inlineHost =
+    storeOpen &&
+    anchorNode &&
+    menuHost?.key === (editor.key(anchorNode) ?? null) &&
+    menuHost.element.isConnected &&
+    !menuHost.element.closest('td, th')
+      ? menuHost.element
+      : null;
+  const inlineOpen = !!inlineHost && isFocusedLast;
 
   const close = () => {
     allowPresetHighlightRef.current = true;
@@ -396,6 +508,38 @@ export function AIMenu() {
     setSubMenu(null);
     editor.plugin(AIPlugin).api.hide();
   };
+  const dismiss = () => {
+    if (busy) chat?.stop();
+    else {
+      close();
+      editor.api.dom.focus();
+    }
+  };
+  const closeRef = React.useRef(close);
+
+  useIsomorphicLayoutEffect(() => {
+    closeRef.current = close;
+  });
+
+  // The floating popover closes on outside presses by itself; the in-flow
+  // card does it here. Presses inside the card never reach the document.
+  React.useEffect(() => {
+    if (!inlineHost || !inlineOpen) return undefined;
+
+    const { ownerDocument } = inlineHost;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && inlineHost.contains(event.target)) {
+        return;
+      }
+
+      closeRef.current();
+    };
+
+    ownerDocument.addEventListener('pointerdown', onPointerDown);
+
+    return () =>
+      ownerDocument.removeEventListener('pointerdown', onPointerDown);
+  }, [inlineHost, inlineOpen]);
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     if (chat?.submit(prompt, { editor, ...(intent ? { intent } : {}) })) {
@@ -408,11 +552,217 @@ export function AIMenu() {
 
   // A detached draft streams in place with the loading bar, and comments
   // stream into threads, so the menu waits for them.
-  if (!chat || !anchorElement) return null;
+  if (!chat || (!anchorElement && !inlineHost)) return null;
   if (busy && (mode === 'detached' || chat.intent === 'comment')) return null;
 
   const reviewing = hasDraft || hasSuggestion;
   const canSubmit = input.trim().length > 0;
+
+  const card = (
+    <Command
+      className={cn(
+        'w-full rounded-xl border border-border/80 bg-popover',
+        inlineHost ? 'shadow-md' : 'shadow-lg',
+        !value &&
+          canSubmit &&
+          '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
+      )}
+      data-state={busy ? 'busy' : reviewing ? 'reviewing' : 'idle'}
+      onKeyDown={
+        inlineHost
+          ? (event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+                return;
+              }
+
+              event.preventDefault();
+              dismiss();
+            }
+          : undefined
+      }
+      query={input}
+      value={value}
+      onQueryChange={(next) => {
+        setInput(next);
+        if (next.trim().length > 0) {
+          allowPresetHighlightRef.current = false;
+          lastMatchedValueRef.current = null;
+          setValue(null);
+          setSubMenu(null);
+        } else {
+          allowPresetHighlightRef.current = true;
+        }
+      }}
+      onValueChange={(next) => {
+        lastMatchedValueRef.current = next;
+        if (allowPresetHighlightRef.current) setValue(next);
+      }}
+    >
+      {error && (
+        <div
+          className="flex items-start gap-2 border-b px-3 py-2 text-sm"
+          data-slot="ai-error"
+        >
+          <p className="min-w-0 grow text-destructive" role="alert">
+            {error}
+          </p>
+          {chat.intent && (
+            <Button onClick={() => chat.reload()} size="sm" variant="outline">
+              Try again
+            </Button>
+          )}
+          <Button
+            aria-label="Dismiss error"
+            onClick={() => editor.plugin(AIPlugin).api.setError(null)}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+
+      {busy ? (
+        <div
+          className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
+          data-slot="ai-menu-status"
+        >
+          <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
+          <span className="grow">
+            {chat.status === 'submitted'
+              ? 'Thinking...'
+              : chat.intent === 'generate'
+                ? 'Writing...'
+                : 'Editing...'}
+          </span>
+          <Button
+            className="gap-1.5 text-xs"
+            onClick={() => chat.stop()}
+            size="sm"
+            variant="ghost"
+          >
+            <SquareIcon className="size-3 fill-current" />
+            Stop
+            <kbd className="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+              Esc
+            </kbd>
+          </Button>
+        </div>
+      ) : (
+        <div
+          className="flex items-center gap-2 border-b px-3 py-1"
+          data-slot="ai-menu-prompt"
+        >
+          <SparklesIcon className="size-4 shrink-0 text-purple-600 dark:text-purple-400" />
+          <CommandPlainInput
+            className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.key === 'Process') {
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                dismiss();
+
+                return;
+              }
+              if (
+                event.key === 'ArrowDown' ||
+                event.key === 'ArrowUp' ||
+                event.key === 'Home' ||
+                event.key === 'End' ||
+                (event.ctrlKey &&
+                  (event.key === 'n' ||
+                    event.key === 'p' ||
+                    event.key === 'j' ||
+                    event.key === 'k'))
+              ) {
+                allowPresetHighlightRef.current = true;
+                if (!value && lastMatchedValueRef.current) {
+                  event.preventDefault();
+                  setValue(lastMatchedValueRef.current);
+                }
+
+                return;
+              }
+              if (isHotkey('backspace', event) && input.length === 0) {
+                event.preventDefault();
+
+                if (subMenu) {
+                  setSubMenu(null);
+                } else {
+                  close();
+                  editor.api.dom.focus();
+                }
+              }
+              if (isHotkey('enter', event) && !event.shiftKey && !value) {
+                event.preventDefault();
+                event.stopPropagation();
+                submit(input);
+              }
+            }}
+            placeholder={
+              reviewing
+                ? 'Ask AI to refine this draft...'
+                : isSelecting
+                  ? 'Edit with AI...'
+                  : 'Ask AI anything...'
+            }
+            data-editor-keep-selection-visible
+            autoFocus
+          />
+          {chat.demoMode && (
+            <span
+              className="shrink-0 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300"
+              data-slot="ai-menu-demo-badge"
+            >
+              Demo
+            </span>
+          )}
+          <Button
+            aria-label="Submit"
+            className="size-7 shrink-0 rounded-full"
+            data-slot="ai-menu-submit"
+            disabled={!canSubmit}
+            onClick={() => submit(input)}
+            onMouseDown={(event) => event.preventDefault()}
+            size="icon-sm"
+          >
+            <ArrowUpIcon />
+          </Button>
+        </div>
+      )}
+
+      {!busy && (
+        <CommandList className="max-h-[min(360px,50vh)]">
+          <AIMenuItems
+            chat={chat}
+            hasDraft={hasDraft}
+            hasSuggestion={hasSuggestion}
+            inputEmpty={!canSubmit}
+            isSelecting={isSelecting}
+            onSubmit={submit}
+            setSubMenu={setSubMenu}
+            setValue={setValue}
+            subMenu={subMenu}
+          />
+        </CommandList>
+      )}
+    </Command>
+  );
+
+  if (inlineHost) {
+    if (!inlineOpen) return null;
+
+    return createPortal(
+      <div className="mt-2 w-full print:hidden" data-editor-ai-menu="">
+        {card}
+      </div>,
+      inlineHost
+    );
+  }
+  if (!anchorElement) return null;
 
   return (
     <FloatingPopover
@@ -428,206 +778,12 @@ export function AIMenu() {
         className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
         onEscapeKeyDown={(event) => {
           event.preventDefault();
-
-          if (busy) chat.stop();
-          else {
-            close();
-            editor.api.dom.focus();
-          }
+          dismiss();
         }}
         align="center"
         side="bottom"
       >
-        <Command
-          className={cn(
-            'w-full rounded-xl border border-border/80 bg-popover shadow-lg',
-            !value &&
-              canSubmit &&
-              '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
-          )}
-          data-state={busy ? 'busy' : reviewing ? 'reviewing' : 'idle'}
-          query={input}
-          value={value}
-          onQueryChange={(next) => {
-            setInput(next);
-            if (next.trim().length > 0) {
-              allowPresetHighlightRef.current = false;
-              lastMatchedValueRef.current = null;
-              setValue(null);
-              setSubMenu(null);
-            } else {
-              allowPresetHighlightRef.current = true;
-            }
-          }}
-          onValueChange={(next) => {
-            lastMatchedValueRef.current = next;
-            if (allowPresetHighlightRef.current) setValue(next);
-          }}
-        >
-          {error && (
-            <div
-              className="flex items-start gap-2 border-b px-3 py-2 text-sm"
-              data-slot="ai-error"
-            >
-              <p className="min-w-0 grow text-destructive" role="alert">
-                {error}
-              </p>
-              {chat.intent && (
-                <Button
-                  onClick={() => chat.reload()}
-                  size="sm"
-                  variant="outline"
-                >
-                  Try again
-                </Button>
-              )}
-              <Button
-                aria-label="Dismiss error"
-                onClick={() => editor.plugin(AIPlugin).api.setError(null)}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <X />
-              </Button>
-            </div>
-          )}
-
-          {busy ? (
-            <div
-              className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
-              data-slot="ai-menu-status"
-            >
-              <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
-              <span className="grow">
-                {chat.status === 'submitted'
-                  ? 'Thinking...'
-                  : chat.intent === 'generate'
-                    ? 'Writing...'
-                    : 'Editing...'}
-              </span>
-              <Button
-                className="gap-1.5 text-xs"
-                onClick={() => chat.stop()}
-                size="sm"
-                variant="ghost"
-              >
-                <SquareIcon className="size-3 fill-current" />
-                Stop
-                <kbd className="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
-                  Esc
-                </kbd>
-              </Button>
-            </div>
-          ) : (
-            <div
-              className="flex items-center gap-2 border-b px-3"
-              data-slot="ai-menu-prompt"
-            >
-              <SparklesIcon className="size-4 shrink-0 text-purple-600 dark:text-purple-400" />
-              <CommandPlainInput
-                className="h-11 min-w-0 flex-1 rounded-none bg-transparent px-0 py-2 text-base outline-none placeholder:text-muted-foreground md:text-sm"
-                onKeyDown={(event) => {
-                  if (
-                    event.nativeEvent.isComposing ||
-                    event.key === 'Process'
-                  ) {
-                    return;
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault();
-                    event.stopPropagation();
-
-                    if (busy) chat.stop();
-                    else {
-                      close();
-                      editor.api.dom.focus();
-                    }
-
-                    return;
-                  }
-                  if (
-                    event.key === 'ArrowDown' ||
-                    event.key === 'ArrowUp' ||
-                    event.key === 'Home' ||
-                    event.key === 'End' ||
-                    (event.ctrlKey &&
-                      (event.key === 'n' ||
-                        event.key === 'p' ||
-                        event.key === 'j' ||
-                        event.key === 'k'))
-                  ) {
-                    allowPresetHighlightRef.current = true;
-                    if (!value && lastMatchedValueRef.current) {
-                      event.preventDefault();
-                      setValue(lastMatchedValueRef.current);
-                    }
-
-                    return;
-                  }
-                  if (isHotkey('backspace', event) && input.length === 0) {
-                    event.preventDefault();
-
-                    if (subMenu) {
-                      setSubMenu(null);
-                    } else {
-                      close();
-                      editor.api.dom.focus();
-                    }
-                  }
-                  if (isHotkey('enter', event) && !event.shiftKey && !value) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    submit(input);
-                  }
-                }}
-                placeholder={
-                  reviewing
-                    ? 'Ask AI to refine this draft...'
-                    : isSelecting
-                      ? 'Edit with AI...'
-                      : 'Ask AI anything...'
-                }
-                data-editor-keep-selection-visible
-                autoFocus
-              />
-              {chat.demoMode && (
-                <span
-                  className="shrink-0 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300"
-                  data-slot="ai-menu-demo-badge"
-                >
-                  Demo
-                </span>
-              )}
-              <Button
-                aria-label="Submit"
-                className="size-7 shrink-0 rounded-full"
-                data-slot="ai-menu-submit"
-                disabled={!canSubmit}
-                onClick={() => submit(input)}
-                onMouseDown={(event) => event.preventDefault()}
-                size="icon-sm"
-              >
-                <ArrowUpIcon />
-              </Button>
-            </div>
-          )}
-
-          {!busy && (
-            <CommandList className="max-h-[min(360px,50vh)]">
-              <AIMenuItems
-                chat={chat}
-                hasDraft={hasDraft}
-                hasSuggestion={hasSuggestion}
-                inputEmpty={!canSubmit}
-                isSelecting={isSelecting}
-                onSubmit={submit}
-                setSubMenu={setSubMenu}
-                setValue={setValue}
-                subMenu={subMenu}
-              />
-            </CommandList>
-          )}
-        </Command>
+        {card}
       </FloatingPopoverContent>
     </FloatingPopover>
   );
@@ -729,14 +885,6 @@ const CURSOR_GROUPS: readonly AIMenuGroup[] = [
         value: 'summarize',
       },
       explainItem,
-      {
-        icon: <BookOpenCheck />,
-        intent: 'generate',
-        label: 'Generate Markdown sample',
-        prompt:
-          'Generate a short Markdown sample with a heading, a list, emphasis and a table.',
-        value: 'generateMarkdownSample',
-      },
     ],
   },
   { heading: 'Review', items: [commentItem] },
@@ -900,30 +1048,48 @@ const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
   tryAgainItem,
 ];
 
-const DRAFT_REVIEW: readonly AIMenuItem[] = [
-  {
+/**
+ * Review actions for a draft that has not touched the document yet. An edit
+ * replaces its selection; a generated draft lands below it. Suggest proposes
+ * it as a tracked change instead, and is the only way in when the room grants
+ * suggest access only.
+ */
+const draftReviewItems = ({
+  canSuggest,
+  replaces,
+  suggestOnly,
+}: Readonly<{
+  canSuggest: boolean;
+  replaces: boolean;
+  suggestOnly: boolean;
+}>): readonly AIMenuItem[] => {
+  const mode = replaces ? 'replace' : 'insert-below';
+  const accept: AIMenuItem = {
     icon: <Check />,
     label: 'Accept',
-    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.apply()),
-    value: 'accept',
-  },
-  tryAgainItem,
-  discardDraftItem,
-];
-
-// An edit drafts instead of suggesting when the editor reviews no changes.
-const EDIT_DRAFT_REVIEW: readonly AIMenuItem[] = [
-  {
-    icon: <PencilLine />,
-    label: 'Replace selection',
     run: ({ editor }) =>
-      landed(editor, editor.plugin(AIPlugin).api.apply({ mode: 'replace' })),
-    value: 'replace',
-  },
-  insertBelowItem,
-  tryAgainItem,
-  discardDraftItem,
-];
+      landed(
+        editor,
+        editor.plugin(AIPlugin).api.apply(replaces ? { mode } : undefined)
+      ),
+    value: 'accept',
+  };
+  const suggest: AIMenuItem = {
+    icon: <PencilLine />,
+    label: 'Suggest',
+    run: ({ editor }) =>
+      landed(editor, editor.plugin(AIPlugin).api.suggest({ mode })),
+    value: 'suggest',
+  };
+
+  return [
+    ...(suggestOnly ? [] : [accept]),
+    ...(canSuggest ? [suggest] : []),
+    ...(replaces && !suggestOnly ? [insertBelowItem] : []),
+    tryAgainItem,
+    discardDraftItem,
+  ];
+};
 
 function AIMenuItems({
   chat,
@@ -948,6 +1114,10 @@ function AIMenuItems({
 }) {
   const editor = useEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
+  const canSuggest = editor.plugin(AuthoredPlugin).installed;
+  const syncApi = useSyncApi(editor);
+  const suggestOnly =
+    useSyncStatus(syncApi ? editor : null).access === 'suggest';
   const reviewing = hasSuggestion || hasDraft;
   const activeSubMenu = reviewing ? null : subMenu;
 
@@ -957,7 +1127,11 @@ function AIMenuItems({
       ? [
           {
             heading: 'Review',
-            items: chat.intent === 'edit' ? EDIT_DRAFT_REVIEW : DRAFT_REVIEW,
+            items: draftReviewItems({
+              canSuggest,
+              replaces: chat.intent === 'edit',
+              suggestOnly,
+            }),
           },
         ]
       : activeSubMenu

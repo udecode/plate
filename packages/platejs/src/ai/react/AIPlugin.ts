@@ -362,6 +362,31 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
 
         return result;
       },
+      /** Commit the active detached AI draft as an `AuthoredPlugin` suggestion and close the menu. */
+      suggest: (
+        options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
+      ): AIDraftActionResult => {
+        if (!session) return EMPTY_ACTION_RESULT;
+
+        const result = session.suggest(options);
+
+        if (result.status === 'applied') {
+          disposeSession();
+          store.set({
+            anchorKey: null,
+            changeId: null,
+            draftNodes: [],
+            error: null,
+            mode: null,
+            open: false,
+            status: 'idle',
+          });
+        } else {
+          syncFromSnapshot(session.getSnapshot());
+        }
+
+        return result;
+      },
     }),
   };
 });

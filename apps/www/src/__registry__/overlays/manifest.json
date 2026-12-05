@@ -969,7 +969,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "27519ad2bc281bc17c8bc76505bf22613100ff163d46f97c7db38b2967ea423f",
+  "generation": "8fdd13b0497cbd23ff821a31a10f3b007653275a69c7197ab4b8dd7694359075",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1851,9 +1851,9 @@
     "r/ai-block.json": "3d7d9ede1a34c07c043860e0435c9e5373044f870ef400bc62fcd8e067d2bebc",
     "r/ai-caret.json": "da83757574517bb3ba1ddeb1c611e1c223f6d2693a2f097526efeb5f3e946922",
     "r/ai-config.json": "6eaa9a8ca48cacb25d85938b66cf891af184ad3e03c63451a222c6f7454e8065",
-    "r/ai-menu.json": "0916c8ebcc98d93cf81635a763990944d249abb9d1af91dd9febc79bcd20003e",
+    "r/ai-menu.json": "c218863028495e8384e3e46ef81be93ea421626afb0907a69433c62b2b07db57",
     "r/ai-toolbar-button.json": "c7f6baf9b7ff1e69a39a1325dedb6d03439bae8927afabceba1439ab7b6b69e2",
-    "r/ai.json": "7222f0ebac518604ee24f0a2790e7b065e68a517cd778e9da6b7794c61db32b6",
+    "r/ai.json": "f6dbe12b89df268930121361251743a1542393f50870096c5e234986014ada99",
     "r/align-toolbar-button.json": "7acb75fd2380f3849ea138d04583a43508a07689c7709117a75390c9cf810269",
     "r/align.json": "7b2f354711722237a1a5031b9df04a481cdd40b5d3f4410b22e20c605b0895cc",
     "r/approvals.json": "8cbd3f4e373f0fdfd26abb03ffe5dc229f2692a162558282bf1af1be14df13b8",
@@ -2143,7 +2143,7 @@
     "r/supertags-engine.json": "a4ab2bfd070b6108eecd42156be8375121a060321c7b2b6193019dcc606d71fa",
     "r/supertags-static.json": "e8ed32a904904c9d3041283e678c2997cc17f091699df239da2ddf1478ac6a12",
     "r/supertags.json": "ff90f0844f010e8f09d43e96926cc78094d4565d828ee5944b66fd27dc15e631",
-    "r/sync-review.json": "eea33bb8aa97e645f288c40866715aab413abcd2a2813119f3022be27c575aaf",
+    "r/sync-review.json": "77c7f7d8dee04efc73c95c8a37b2e817336a1a81c6337074989fbbc9853b4cd7",
     "r/sync-status-indicator.json": "3af5f17f1174898e21dd101964a86d1422267a7db0b56e4676915ce8a3e3c3b6",
     "r/synced-block.json": "27bf315eca3cc78433be839dc47f397f15736e852134c8f4528b42c2751b8e6e",
     "r/tabbable-demo.json": "e4493426ea81d6c82711ea1d905cda08bdf1955be86a45df790ea6ee66ef6f62",
@@ -2165,7 +2165,7 @@
     "r/upload-r2.json": "8132af310fae3a87f2cf228511697766d5065eaf58b22bb175f302c4d32c821b",
     "r/upload-s3.json": "642c9439cdce1e1620a7675d64aaa54ecd6f378e687c44342a3d84387c5cb665",
     "r/upload.json": "f15c24fbb66610adf4d4b97c9b765d7781360aad10f62beb80e4c25a5946b42b",
-    "r/use-chat.json": "129f8c1d684cf6cbba19d0bc126930247551eea34f63cc1d839c81caee86b0c1",
+    "r/use-chat.json": "99c89c3c59826f27eeb647a98ae8058d43d16d9995c899c970a10b9736b5c8ef",
     "r/use-debounce.json": "c68743d21f04dbfcf206398dc954eea754ef13915f18578e0d672d6ab53be427",
     "r/use-floating-rect.json": "83f43af44adfd005c45711b00402a4240d13b0daaa9803f3d48da2ba724d026b",
     "r/use-mobile.json": "745cc5a06fd09895fe461d2bc20c5def7339d5491f2f03ab627221723cbda629",

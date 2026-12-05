@@ -96,6 +96,245 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
   }
 };
 
+type ReadableSegment = Readonly<{
+  /** Position-derived key, stable for one kept item. */
+  id: string;
+  kind: 'delete' | 'equal' | 'insert' | 'skip';
+  text: string;
+}>;
+
+const BLOCK_BREAK = '\n';
+const CONTEXT_WORDS = 6;
+// Word diff is quadratic; past this the plain preview is the better read.
+const MAX_DIFF_CELLS = 40_000;
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null;
+
+const childrenOf = (value: unknown): readonly unknown[] => {
+  if (Array.isArray(value)) return value;
+  if (isRecord(value) && Array.isArray(value.children)) return value.children;
+
+  return [];
+};
+
+// Sibling blocks read as separate words; inline children (text, links) join
+// as written.
+const plainText = (node: unknown): string => {
+  if (!isRecord(node)) return '';
+  if (typeof node.text === 'string') return node.text;
+
+  const children = childrenOf(node);
+  const inline = children.some(
+    (child) => isRecord(child) && typeof child.text === 'string'
+  );
+
+  return children.map(plainText).join(inline ? '' : ' ');
+};
+
+const blockTexts = (document: unknown) => childrenOf(document).map(plainText);
+
+const wordsOf = (blocks: readonly string[]) =>
+  blocks.flatMap((block, index) => [
+    ...(index > 0 ? [BLOCK_BREAK] : []),
+    ...(block.match(/\S+/g) ?? []),
+  ]);
+
+const diffWords = (
+  before: readonly string[],
+  after: readonly string[]
+): Array<Readonly<{ kind: 'delete' | 'equal' | 'insert'; word: string }>> => {
+  const rows = before.length + 1;
+  const cols = after.length + 1;
+  const lengths = new Uint32Array(rows * cols);
+
+  for (let i = before.length - 1; i >= 0; i--) {
+    for (let j = after.length - 1; j >= 0; j--) {
+      lengths[i * cols + j] =
+        before[i] === after[j]
+          ? lengths[(i + 1) * cols + j + 1] + 1
+          : Math.max(lengths[(i + 1) * cols + j], lengths[i * cols + j + 1]);
+    }
+  }
+
+  const steps: Array<
+    Readonly<{ kind: 'delete' | 'equal' | 'insert'; word: string }>
+  > = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < before.length || j < after.length) {
+    if (i < before.length && j < after.length && before[i] === after[j]) {
+      steps.push({ kind: 'equal', word: before[i] });
+      i += 1;
+      j += 1;
+    } else if (
+      i < before.length &&
+      (j === after.length ||
+        lengths[(i + 1) * cols + j] >= lengths[i * cols + j + 1])
+    ) {
+      steps.push({ kind: 'delete', word: before[i] });
+      i += 1;
+    } else {
+      steps.push({ kind: 'insert', word: after[j] });
+      j += 1;
+    }
+  }
+
+  return steps;
+};
+
+const joinWords = (words: readonly string[]) =>
+  words.join(' ').replaceAll(` ${BLOCK_BREAK} `, BLOCK_BREAK);
+
+/**
+ * Word-level changes between the room and the kept edit, with unchanged text
+ * trimmed to a few words around each change. Returns null when the documents
+ * are unavailable, unchanged in plain text, or too large to diff.
+ */
+const readableSegments = (
+  item: SyncKeptItem
+): readonly ReadableSegment[] | null => {
+  let pair: ReturnType<NonNullable<SyncKeptItem['previewDocuments']>>;
+
+  try {
+    pair = item.previewDocuments?.() ?? null;
+  } catch {
+    return null;
+  }
+  if (!pair) return null;
+
+  const before = blockTexts(pair.before);
+  const after = blockTexts(pair.after);
+  let start = 0;
+  let beforeEnd = before.length;
+  let afterEnd = after.length;
+
+  while (
+    start < beforeEnd &&
+    start < afterEnd &&
+    before[start] === after[start]
+  ) {
+    start += 1;
+  }
+  while (
+    beforeEnd > start &&
+    afterEnd > start &&
+    before[beforeEnd - 1] === after[afterEnd - 1]
+  ) {
+    beforeEnd -= 1;
+    afterEnd -= 1;
+  }
+
+  const beforeWords = wordsOf(before.slice(start, beforeEnd));
+  const afterWords = wordsOf(after.slice(start, afterEnd));
+
+  if (beforeWords.length === 0 && afterWords.length === 0) return null;
+  if ((beforeWords.length + 1) * (afterWords.length + 1) > MAX_DIFF_CELLS) {
+    return null;
+  }
+
+  const steps = diffWords(beforeWords, afterWords);
+  const runs: Array<{ kind: 'delete' | 'equal' | 'insert'; words: string[] }> =
+    [];
+
+  for (const step of steps) {
+    const last = runs.at(-1);
+
+    if (last?.kind === step.kind) last.words.push(step.word);
+    else runs.push({ kind: step.kind, words: [step.word] });
+  }
+
+  return runs.flatMap((run, runIndex): ReadableSegment[] => {
+    const id = `${runIndex}:${run.kind}`;
+    const words = run.words.filter(
+      (word, wordIndex, all) =>
+        word !== BLOCK_BREAK || (wordIndex > 0 && wordIndex < all.length - 1)
+    );
+
+    if (words.length === 0) return [];
+    if (run.kind !== 'equal') {
+      return [{ id, kind: run.kind, text: joinWords(words) }];
+    }
+
+    const head = runIndex === 0 ? [] : words.slice(0, CONTEXT_WORDS);
+    const tail =
+      runIndex === runs.length - 1 ? [] : words.slice(-CONTEXT_WORDS);
+
+    if (head.length + tail.length >= words.length) {
+      return [{ id, kind: 'equal', text: joinWords(words) }];
+    }
+
+    return [
+      ...(head.length > 0
+        ? [{ id: `${id}:head`, kind: 'equal' as const, text: joinWords(head) }]
+        : []),
+      { id: `${id}:skip`, kind: 'skip', text: '…' },
+      ...(tail.length > 0
+        ? [{ id: `${id}:tail`, kind: 'equal' as const, text: joinWords(tail) }]
+        : []),
+    ];
+  });
+};
+
+const SEGMENT_CLASS: Record<ReadableSegment['kind'], string> = {
+  delete:
+    'rounded-sm bg-red-500/10 px-0.5 text-red-700 line-through decoration-red-700/50 dark:bg-red-400/10 dark:text-red-300 dark:decoration-red-300/50',
+  equal: 'text-muted-foreground',
+  insert:
+    'rounded-sm bg-emerald-500/15 px-0.5 text-emerald-800 no-underline dark:bg-emerald-400/15 dark:text-emerald-200',
+  skip: 'text-muted-foreground/70',
+};
+
+/** The kept edit as readable word changes, or its plain summary. */
+function KeptReadablePreview({ item }: Readonly<{ item: SyncKeptItem }>) {
+  const segments = React.useMemo(() => readableSegments(item), [item]);
+
+  if (!segments || segments.length === 0) {
+    return item.preview ? (
+      <p
+        className="rounded-sm bg-muted px-2.5 py-1.5 text-xs whitespace-pre-wrap text-foreground"
+        data-sync-kept-preview=""
+      >
+        {item.preview}
+      </p>
+    ) : (
+      <p className="text-xs text-muted-foreground">
+        Structural or formatting change without plain text preview.
+      </p>
+    );
+  }
+
+  return (
+    <p
+      className="rounded-sm bg-muted px-2.5 py-1.5 text-xs leading-relaxed break-words whitespace-pre-wrap"
+      data-sync-kept-preview=""
+      data-sync-kept-preview-diff=""
+    >
+      {segments.map((segment, index) => {
+        const Tag =
+          segment.kind === 'delete'
+            ? 'del'
+            : segment.kind === 'insert'
+              ? 'ins'
+              : 'span';
+
+        return (
+          <React.Fragment key={segment.id}>
+            {index > 0 && ' '}
+            <Tag
+              className={SEGMENT_CLASS[segment.kind]}
+              data-sync-kept-segment={segment.kind}
+            >
+              {segment.text}
+            </Tag>
+          </React.Fragment>
+        );
+      })}
+    </p>
+  );
+}
+
 function KeptDiffPreview({
   editor,
   item,
@@ -445,19 +684,7 @@ export function SyncReview({
                     </div>
                   </div>
 
-                  {item.preview ? (
-                    <p
-                      className="rounded-sm bg-muted px-2.5 py-1.5 text-xs whitespace-pre-wrap text-foreground"
-                      data-sync-kept-preview=""
-                    >
-                      {item.preview}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Structural or formatting change without plain text
-                      preview.
-                    </p>
-                  )}
+                  <KeptReadablePreview item={item} />
 
                   {isDiffOpen && runtimeEditor && (
                     <KeptDiffPreview

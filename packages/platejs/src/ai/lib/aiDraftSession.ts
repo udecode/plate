@@ -25,6 +25,10 @@ import {
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
   hasNonWritableAt,
+  openSpeculativeLane,
+  type SpeculativeAnchorInput,
+  type SpeculativeLane,
+  type SpeculativeTransaction,
 } from '../../facade';
 import { isListItem } from '../../features/list/lib/listIndex.internal';
 import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
@@ -120,6 +124,9 @@ export type AIDraftSession = Readonly<{
   set: (accumulatedMarkdown: string) => AIDraftSnapshot;
   stop: () => AIDraftActionResult;
   subscribe: (listener: (snapshot: AIDraftSnapshot) => void) => () => void;
+  suggest: (
+    options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
+  ) => AIDraftActionResult;
 }>;
 
 const EMPTY_DRAFT_NODES: Value = Object.freeze([]);
@@ -375,6 +382,10 @@ export const createAIDraftSession = (
   let lastCommittedRevision: string | null = null;
   let baselineSourceNodes: Element[] | null = null;
   let baselineLockedSourceRuns: Element[][] | null = null;
+  let speculativeLane: SpeculativeLane<
+    readonly Descendant[],
+    Readonly<{ authorId: string; kind: 'ai-draft'; mode: AIDraftMode }>
+  > | null = null;
 
   const readNodeAnchor = (
     view: Editor,
@@ -542,11 +553,118 @@ export const createAIDraftSession = (
     };
   };
 
+  const openDetachedSpeculativeLane = () => {
+    if (mode !== 'detached') return null;
+
+    const rootView = getRootView();
+    const targetEntries: Array<readonly [Element, Path]> = [];
+
+    for (const key of targetNodeKeys) {
+      const entry = rootView.read.nodes.get(key, {
+        match: ElementApi.isElement,
+      });
+
+      if (entry) targetEntries.push([entry[0], entry[1]]);
+    }
+    targetEntries.sort(([, left], [, right]) => PathApi.compare(left, right));
+
+    const first = targetEntries[0];
+    const last = targetEntries.at(-1);
+    let anchor: SpeculativeAnchorInput | null = null;
+
+    if (first && last && targetEntries.length > 1) {
+      anchor = {
+        from: first[1],
+        kind: 'blocks',
+        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
+        to: last[1],
+      };
+    } else if (first) {
+      anchor = {
+        at: first[1],
+        kind: 'block',
+        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
+      };
+    }
+
+    if (!anchor) return null;
+
+    try {
+      return openSpeculativeLane<
+        readonly Descendant[],
+        Readonly<{ authorId: string; kind: 'ai-draft'; mode: AIDraftMode }>
+      >(rootView, {
+        anchor,
+        hypothesisTail: [],
+        meta: Object.freeze({ authorId, kind: 'ai-draft', mode }),
+        onConflict: 'remap',
+        stablePrefix: [],
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  const reviseSpeculativeLane = (
+    nodes: Value,
+    phase: 'final' | 'streaming'
+  ) => {
+    if (!speculativeLane) return;
+
+    const laneSnap = speculativeLane.snapshot(getRootView());
+
+    if (laneSnap.status !== 'active') return;
+
+    if (phase === 'final') {
+      speculativeLane.revise({
+        hypothesisTail: [],
+        stablePrefix: nodes,
+      });
+    } else {
+      speculativeLane.revise({
+        hypothesisTail: nodes,
+        stablePrefix: [],
+      });
+    }
+  };
+
+  const abortSpeculativeLane = () => {
+    if (!speculativeLane) return;
+    speculativeLane.abort();
+    speculativeLane = null;
+  };
+
+  const stageSpeculativeLanePromote = (
+    tx: SpeculativeTransaction,
+    targetView: Editor
+  ) => {
+    if (!speculativeLane) return;
+
+    const laneSnap = speculativeLane.snapshot(targetView);
+
+    if (laneSnap.status !== 'active') return;
+
+    const promoted = speculativeLane.promote({
+      apply: () => true,
+      target: targetView,
+      tx,
+    });
+
+    if (promoted.status !== 'staged') {
+      speculativeLane.abort({ tx });
+    }
+  };
+
+  speculativeLane = openDetachedSpeculativeLane();
+
   const updateStreamPreview = (nextNodes: readonly Descendant[]) => {
     const sanitized = sanitizeDraftOutput(nextNodes);
+    const frozenNodes = Object.freeze([...sanitized.nodes]);
+
+    reviseSpeculativeLane(frozenNodes, 'streaming');
 
     return emit({
-      draftNodes: Object.freeze([...sanitized.nodes]),
+      draftNodes: frozenNodes,
       error: null,
       status: 'streaming',
     });
@@ -748,7 +866,8 @@ export const createAIDraftSession = (
 
   const landLockedSuggestion = (
     proposeView: Editor,
-    rawDisallowedUrls: readonly string[]
+    rawDisallowedUrls: readonly string[],
+    landOptions?: Readonly<{ promoteDetachedLane?: boolean }>
   ): AIDraftActionResult => {
     const markdownPlugin = editor.plugin(MarkdownPlugin);
 
@@ -1096,6 +1215,10 @@ export const createAIDraftSession = (
         }
       }
 
+      if (landOptions?.promoteDetachedLane) {
+        stageSpeculativeLanePromote(tx, proposeView);
+      }
+
       return changeId;
     });
 
@@ -1105,6 +1228,9 @@ export const createAIDraftSession = (
 
     if (updateResult.status === 'unchanged') {
       baselineLockedSourceRuns = null;
+      if (landOptions?.promoteDetachedLane) {
+        abortSpeculativeLane();
+      }
       emit({
         changeId: null,
         draftNodes: EMPTY_DRAFT_NODES,
@@ -1117,11 +1243,16 @@ export const createAIDraftSession = (
     if (firstProjectedLockedRuns) {
       baselineLockedSourceRuns = cloneDeep(firstProjectedLockedRuns);
     }
+    if (landOptions?.promoteDetachedLane) {
+      speculativeLane = null;
+      stream?.reset();
+      rawMarkdown = '';
+    }
     refreshAnchors();
     emit({
       changeId: updateResult.value,
       draftNodes: EMPTY_DRAFT_NODES,
-      status: 'reviewing',
+      status: landOptions?.promoteDetachedLane ? 'idle' : 'reviewing',
     });
 
     return Object.freeze({ changeId: updateResult.value, status: 'applied' });
@@ -1150,6 +1281,7 @@ export const createAIDraftSession = (
       ];
 
       if (sanitized.nodes.length === 0) {
+        abortSpeculativeLane();
         emit({
           draftNodes: EMPTY_DRAFT_NODES,
           ...(finalResult && !finalResult.ok
@@ -1168,8 +1300,11 @@ export const createAIDraftSession = (
         return Object.freeze({ status: 'empty' });
       }
 
+      const frozenNodes = Object.freeze([...sanitized.nodes]);
+
+      reviseSpeculativeLane(frozenNodes, 'final');
       emit({
-        draftNodes: Object.freeze([...sanitized.nodes]),
+        draftNodes: frozenNodes,
         status: 'reviewing',
       });
 
@@ -1546,6 +1681,7 @@ export const createAIDraftSession = (
               { at: { anchor, focus } }
             );
             selectEndOfInserted(first[1], landed.length);
+            stageSpeculativeLanePromote(tx, rootView);
 
             return true;
           }
@@ -1579,6 +1715,7 @@ export const createAIDraftSession = (
 
           tx.nodes.replace(landed, { at: path });
           selectEndOfInserted(path, landed.length);
+          stageSpeculativeLanePromote(tx, rootView);
 
           return true;
         }
@@ -1593,6 +1730,7 @@ export const createAIDraftSession = (
 
         tx.nodes.insert(landed, { at: insertAt });
         selectEndOfInserted(insertAt, landed.length);
+        stageSpeculativeLanePromote(tx, rootView);
 
         return true;
       }
@@ -1601,6 +1739,7 @@ export const createAIDraftSession = (
 
       tx.nodes.insert(cloneDeep(sanitized.nodes), { at: insertAt });
       selectEndOfInserted(insertAt, sanitized.nodes.length);
+      stageSpeculativeLanePromote(tx, rootView);
 
       return true;
     });
@@ -1616,6 +1755,7 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
+    speculativeLane = null;
     stream?.reset();
     rawMarkdown = '';
     emit({
@@ -1624,6 +1764,285 @@ export const createAIDraftSession = (
     });
 
     return Object.freeze({ status: 'applied' });
+  };
+
+  const suggest = (
+    suggestOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
+  ): AIDraftActionResult => {
+    if (disposed) return Object.freeze({ status: 'aborted' });
+
+    const proposeView = getProposeView();
+
+    if (!proposeView) {
+      return Object.freeze({
+        refusal: { reason: 'authored-not-installed' },
+        status: 'refused',
+      });
+    }
+
+    if (editor.read.view.isReadOnly()) {
+      return Object.freeze({
+        refusal: { reason: 'read-only' },
+        status: 'refused',
+      });
+    }
+
+    const suggestMode = suggestOptions?.mode ?? 'insert-below';
+
+    if (suggestMode === 'replace') {
+      if (expectedLockedRefs.length > 0) {
+        return landLockedSuggestion(proposeView, [], {
+          promoteDetachedLane: true,
+        });
+      }
+
+      if (!isRevisionCurrent()) {
+        return Object.freeze({ status: 'stale' });
+      }
+
+      const sanitized = sanitizeDraftOutput(snapshot.draftNodes);
+
+      if (sanitized.nodes.length === 0) {
+        return Object.freeze({ status: 'empty' });
+      }
+
+      const ordered = resolveOrderedTargets(proposeView);
+
+      if (!ordered || ordered.length === 0) {
+        return Object.freeze({ status: 'stale' });
+      }
+
+      if (hasHiddenEditableTarget(ordered)) {
+        return Object.freeze({
+          refusal: { reason: 'hidden-content' },
+          status: 'refused',
+        });
+      }
+
+      if (!areAIBlockTargetsContiguous(proposeView, ordered)) {
+        return Object.freeze({ status: 'stale' });
+      }
+
+      for (const [, path] of ordered) {
+        if (isAIPathNonWritable(proposeView, path)) {
+          return Object.freeze({
+            refusal: { reason: 'block-locked' },
+            status: 'refused',
+          });
+        }
+      }
+
+      const sourceNodes = projectBlocksForRoot(editor, pinnedRoot, ordered);
+      const markdownPlugin = editor.plugin(MarkdownPlugin);
+      const serializedSource = markdownPlugin.installed
+        ? markdownPlugin.api.serialize({
+            document: { children: sourceNodes },
+            lossPolicy: 'allow',
+          })
+        : null;
+      const reparsed =
+        serializedSource?.ok && markdownPlugin.installed
+          ? markdownPlugin.api.parseSlice(serializedSource.data, {
+              lossPolicy: 'allow',
+            })
+          : undefined;
+      const roundTrip =
+        reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
+          ? reparsed.slice.content
+          : null;
+
+      const fitted = suggestionBlocks(editor, proposeView.read, {
+        answer: sanitized.nodes,
+        roundTrip,
+        source: sourceNodes,
+      });
+
+      if (isEqual(sourceNodes, fitted)) {
+        abortSpeculativeLane();
+        stream?.reset();
+        rawMarkdown = '';
+        emit({
+          changeId: null,
+          draftNodes: EMPTY_DRAFT_NODES,
+          status: 'idle',
+        });
+
+        return Object.freeze({ status: 'empty' });
+      }
+
+      const updateResult = proposeView.update.result((tx) => {
+        const targetEntries = resolveOrderedTargetsFromNodes(
+          tx.nodes,
+          proposeView
+        );
+
+        if (!targetEntries || targetEntries.length === 0) {
+          throw new EditorRefusalError(
+            { reason: AI_INTERNAL_REFUSAL_STALE },
+            'AI target blocks missing during suggestion promotion.'
+          );
+        }
+
+        const first = targetEntries[0];
+        const last = targetEntries.at(-1);
+
+        if (!first || !last) {
+          throw new EditorRefusalError(
+            { reason: AI_INTERNAL_REFUSAL_STALE },
+            'AI target range missing during suggestion promotion.'
+          );
+        }
+
+        const startPoint = tx.points.start(first[1]);
+        const endPoint = tx.points.end(last[1]);
+        const changeId = tx.plugin(AuthoredPlugin).propose();
+
+        const minimal = applyMinimalTextBlockEdits(
+          tx,
+          targetEntries.map(([node]) => node),
+          targetEntries.map(([, path]) => path),
+          fitted
+        );
+
+        if (minimal === null && startPoint && endPoint) {
+          tx.slice.replace(
+            ContentSlice.fromJSON({
+              content: cloneDeep(fitted),
+              openEnd: 0,
+              openStart: 0,
+            }),
+            { at: { anchor: startPoint, focus: endPoint } }
+          );
+        }
+
+        stageSpeculativeLanePromote(tx, proposeView);
+
+        return changeId;
+      });
+
+      if (updateResult.status === 'refused') {
+        return mapUpdateRefusal(updateResult.refusal);
+      }
+
+      if (updateResult.status === 'unchanged') {
+        abortSpeculativeLane();
+        stream?.reset();
+        rawMarkdown = '';
+        emit({
+          changeId: null,
+          draftNodes: EMPTY_DRAFT_NODES,
+          status: 'idle',
+        });
+
+        return Object.freeze({ status: 'empty' });
+      }
+
+      speculativeLane = null;
+      stream?.reset();
+      rawMarkdown = '';
+      refreshAnchors();
+      emit({
+        changeId: updateResult.value,
+        draftNodes: EMPTY_DRAFT_NODES,
+        status: 'idle',
+      });
+
+      return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+    }
+
+    const sanitized = sanitizeDraftOutput(snapshot.draftNodes);
+
+    if (sanitized.nodes.length === 0) {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    const anchorEntry = anchorKey
+      ? proposeView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
+      : undefined;
+
+    if (anchorKey && !anchorEntry) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const paragraphPlugin = editor.plugin(BaseParagraphPlugin);
+    const paragraphType = paragraphPlugin.installed
+      ? paragraphPlugin.schema.type
+      : 'p';
+
+    const updateResult = proposeView.update.result((tx) => {
+      const changeId = tx.plugin(AuthoredPlugin).propose();
+
+      if (anchorEntry) {
+        const [node, path] = anchorEntry;
+        const replaceEmpty =
+          node.type === paragraphType &&
+          tx.nodes.isEmpty(node) &&
+          !hasNonWritableAt(proposeView, path);
+
+        if (replaceEmpty) {
+          const landed = cloneDeep(
+            isListItem(node)
+              ? landAIOutput(
+                  editor,
+                  tx,
+                  fillEmptyListItem(sanitized.nodes, node),
+                  {
+                    block: node,
+                    kind: 'replaced',
+                  }
+                )
+              : landAIOutput(editor, tx, sanitized.nodes, {
+                  kind: 'line',
+                  line: anchorEntry,
+                })
+          );
+
+          tx.nodes.replace(landed, { at: path });
+          stageSpeculativeLanePromote(tx, proposeView);
+
+          return changeId;
+        }
+
+        const landed = cloneDeep(
+          landAIOutput(editor, tx, sanitized.nodes, {
+            block: node,
+            kind: 'kept',
+          })
+        );
+
+        tx.nodes.insert(landed, { at: PathApi.next(path) });
+        stageSpeculativeLanePromote(tx, proposeView);
+
+        return changeId;
+      }
+
+      const insertAt: Path = [proposeView.read.children().length];
+
+      tx.nodes.insert(cloneDeep(sanitized.nodes), { at: insertAt });
+      stageSpeculativeLanePromote(tx, proposeView);
+
+      return changeId;
+    });
+
+    if (updateResult.status === 'refused') {
+      return mapUpdateRefusal(updateResult.refusal);
+    }
+
+    if (updateResult.status === 'unchanged') {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    speculativeLane = null;
+    stream?.reset();
+    rawMarkdown = '';
+    refreshAnchors();
+    emit({
+      changeId: updateResult.value,
+      draftNodes: EMPTY_DRAFT_NODES,
+      status: 'idle',
+    });
+
+    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
   };
 
   const pushTableCell = (
@@ -2072,6 +2491,7 @@ export const createAIDraftSession = (
   };
 
   const discard = () => {
+    abortSpeculativeLane();
     stream?.reset();
     rawMarkdown = '';
     emit({
@@ -2087,6 +2507,7 @@ export const createAIDraftSession = (
     discard,
     dispose: () => {
       disposed = true;
+      abortSpeculativeLane();
       selectionAnchor?.release();
       stream?.reset();
       stream = null;
@@ -2109,5 +2530,6 @@ export const createAIDraftSession = (
         listeners.delete(listener);
       };
     },
+    suggest,
   });
 };

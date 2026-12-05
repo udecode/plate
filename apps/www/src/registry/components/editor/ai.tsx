@@ -6,24 +6,60 @@ import {
   type Element,
   RangeApi,
 } from 'platejs';
-import { AIPlugin } from 'platejs/ai/react';
+import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
 import {
-  useEditorSelector,
-  usePluginStore,
+  type Editor,
   type RenderNodeWrapperProps,
   type WrapRootProps,
+  useEditorSelector,
+  usePluginStore,
 } from 'platejs/react';
-import type * as React from 'react';
+import {
+  BaseTableCellPlugin,
+  BaseTablePlugin,
+  BaseTableRowPlugin,
+} from 'platejs/table';
+import * as React from 'react';
 
 import {
   AIChatEditor,
   AILoadingBar,
   AIMenu,
+  AIMenuHost,
 } from '@/registry/components/editor/ai-menu';
 import {
   InlineAIChatContext,
   useInlineAIChat,
 } from '@/registry/components/editor/use-chat';
+
+const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
+  state.mode === 'detached' && state.draftNodes.length > 0;
+
+const isTableStructure = (editor: Editor, element: Element) =>
+  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some((plugin) => {
+    const table = editor.plugin(plugin);
+
+    return table.installed && element.type === table.schema.type;
+  });
+
+/**
+ * The anchored block hosts the draft preview and the menu while inline AI is
+ * open, so both sit in document flow and push the blocks below down instead
+ * of covering them. Table rows and cells cannot take a wrapper element.
+ */
+const hostsInlineAI = ({
+  editor,
+  element,
+}: Readonly<{ editor: Editor; element: Element }>) => {
+  const state = editor.plugin(AIPlugin).store.get();
+
+  if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
+    return false;
+  }
+  if (hasDetachedDraft(state)) return true;
+
+  return state.open && !isTableStructure(editor, element);
+};
 
 function AIInlinePreview({
   children,
@@ -34,6 +70,8 @@ function AIInlinePreview({
   element: Element;
   presentation?: readonly BasePluginInput[];
 }) {
+  const hasDraft = usePluginStore(AIPlugin, hasDetachedDraft);
+  const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
   const replacesEmptyParagraph = useEditorSelector((editor) => {
     const paragraph = editor.read.nodes.get(element, {
       type: editor.plugin(BaseParagraphPlugin).schema.type,
@@ -41,13 +79,37 @@ function AIInlinePreview({
 
     return !!paragraph && editor.read.nodes.isEmpty(paragraph[0]);
   });
+  // Narrow table columns would stretch around an in-flow menu, so the menu
+  // floats over table cells instead.
+  const insideTableCell = useEditorSelector((editor) => {
+    const cell = editor.plugin(BaseTableCellPlugin);
+    const entry = editor.read.nodes.get(element);
+
+    return (
+      cell.installed &&
+      !!entry &&
+      !!editor.read.nodes.above({ at: entry[1], type: BaseTableCellPlugin })
+    );
+  });
 
   return (
     <div data-editor-ai-preview-wrapper="">
-      <div hidden={replacesEmptyParagraph}>{children}</div>
-      <div contentEditable={false} data-editor-ai-preview="">
-        <AIChatEditor presentation={presentation} />
-      </div>
+      <div hidden={hasDraft && replacesEmptyParagraph}>{children}</div>
+      {hasDraft && rewrites && (
+        <div
+          className="mt-1 text-xs text-muted-foreground select-none"
+          contentEditable={false}
+          data-editor-ai-preview-label=""
+        >
+          Replaces the highlighted text
+        </div>
+      )}
+      {hasDraft && (
+        <div contentEditable={false} data-editor-ai-preview="">
+          <AIChatEditor presentation={presentation} />
+        </div>
+      )}
+      {!insideTableCell && <AIMenuHost element={element} />}
     </div>
   );
 }
@@ -60,30 +122,30 @@ function AIIntegration({ children }: WrapRootProps) {
 
 const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
   render: {
+    // Publishing an attribute on the anchor re-renders it, so `wrapNode`
+    // matches again when the menu opens, a draft lands, or both close.
     useViewElementAttributes() {
+      const draft = usePluginStore(AIPlugin, hasDetachedDraft);
       const key = usePluginStore(AIPlugin, (state) =>
-        state.mode === 'detached' && state.draftNodes.length > 0
-          ? state.anchorKey
-          : null
+        state.open || hasDetachedDraft(state) ? state.anchorKey : null
       );
 
-      return key
-        ? [{ key, attributes: { 'data-editor-ai-preview-anchor': '' } }]
-        : [];
+      if (!key) return [];
+
+      return [
+        {
+          key,
+          attributes: draft
+            ? { 'data-editor-ai-preview-anchor': '' }
+            : { 'data-editor-ai-menu-anchor': '' },
+        },
+      ];
     },
   },
   slots: {
     wrapNode: {
       component: AIInlinePreview,
-      match: ({ editor, element }) => {
-        const state = store.get();
-
-        return (
-          state.mode === 'detached' &&
-          state.draftNodes.length > 0 &&
-          editor.key(element) === state.anchorKey
-        );
-      },
+      match: hostsInlineAI,
     },
     afterContainer: AILoadingBar,
     caret: AIMenu,
@@ -164,15 +226,7 @@ export const createAIKit = (options?: {
       slots: {
         wrapNode: {
           component: Preview,
-          match: ({ editor, element }) => {
-            const state = editor.plugin(AIPlugin).store.get();
-
-            return (
-              state.mode === 'detached' &&
-              state.draftNodes.length > 0 &&
-              editor.key(element) === state.anchorKey
-            );
-          },
+          match: hostsInlineAI,
         },
       },
     }),

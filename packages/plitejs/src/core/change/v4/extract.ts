@@ -808,112 +808,198 @@ const extractTextElementDiff = (
   }
 
   if (!handledInlineWrap) {
-    // When a single replace would both delete and insert while exact-matching
-    // units survive inside the changed window (e.g. a concurrent insert at one
-    // offset plus an authored deletion acceptance at another offset in the same
-    // commit), emit separate LCS edits within the changed window so prefix and
-    // suffix format_text runs remain intact.
+    // When a single replace would both delete and insert while matching
+    // characters survive inside the changed window (e.g. an AuthoredPlugin
+    // proposal editing multiple spans in one paragraph, or a concurrent insert
+    // plus deletion acceptance), align by character identity (breaking ties in
+    // favor of exact mark matches) so surviving text emits `format_text`
+    // instead of destructive `delete_text` + `insert_text`.
     const bMid = beforeStream.units.slice(prefix, prefix + deleteLen);
     const aMid = insertSlice;
     const mLen = bMid.length;
     const nLen = aMid.length;
-    let handledExactLcs = false;
+    let handledCharAlign = false;
 
-    if (
-      mLen > 0 &&
-      nLen > 0 &&
-      mLen <= 256 &&
-      nLen <= 256 &&
-      bMid.every((u) => u.kind === 'char') &&
-      aMid.every((u) => u.kind === 'char')
-    ) {
-      const dp = new Int32Array((mLen + 1) * (nLen + 1));
-      const stride = nLen + 1;
+    const emitAlignedRuns = (
+      runs: ReadonlyArray<
+        | Readonly<{
+            aStart: number;
+            bStart: number;
+            kind: 'equal';
+            len: number;
+          }>
+        | Readonly<{ kind: 'delete'; len: number }>
+        | Readonly<{ aStart: number; kind: 'insert'; len: number }>
+      >
+    ) => {
+      let curOffset = prefix;
 
-      for (let bi = mLen - 1; bi >= 0; bi -= 1) {
-        for (let ai = nLen - 1; ai >= 0; ai -= 1) {
-          if (sameExactUnit(bMid[bi], aMid[ai])) {
-            dp[bi * stride + ai] = dp[(bi + 1) * stride + (ai + 1)] + 1;
-          } else {
-            const down = dp[(bi + 1) * stride + ai];
-            const right = dp[bi * stride + (ai + 1)];
-
-            dp[bi * stride + ai] = down >= right ? down : right;
-          }
+      for (const run of runs) {
+        if (run.kind === 'equal') {
+          emitFormatRuns(
+            prefix + run.bStart,
+            prefix + run.aStart,
+            run.len,
+            curOffset
+          );
+          curOffset += run.len;
+          continue;
         }
-      }
 
-      const lcsLen = dp[0];
-      const lcsEditCost = mLen - lcsLen + (nLen - lcsLen);
-
-      if (lcsLen > 0 && lcsEditCost < mLen + nLen) {
-        let bi = 0;
-        let ai = 0;
-        let curOffset = prefix;
-
-        while (bi < mLen || ai < nLen) {
-          if (
-            bi < mLen &&
-            ai < nLen &&
-            sameExactUnit(bMid[bi], aMid[ai]) &&
-            dp[bi * stride + ai] === dp[(bi + 1) * stride + (ai + 1)] + 1
-          ) {
-            bi += 1;
-            ai += 1;
-            curOffset += 1;
-            continue;
-          }
-
-          let delCount = 0;
-
-          while (bi < mLen) {
-            if (
-              ai < nLen &&
-              dp[bi * stride + ai] !== dp[(bi + 1) * stride + ai]
-            ) {
-              break;
-            }
-            if (
-              ai < nLen &&
-              sameExactUnit(bMid[bi], aMid[ai]) &&
-              dp[bi * stride + ai] === dp[(bi + 1) * stride + (ai + 1)] + 1
-            ) {
-              break;
-            }
-            bi += 1;
-            delCount += 1;
-          }
-
-          if (delCount > 0) {
+        if (run.kind === 'delete') {
+          if (run.len > 0) {
             steps.push({
-              length: delCount,
+              length: run.len,
               offset: curOffset,
               op: 'delete_text',
               target: targetId,
             });
           }
+          continue;
+        }
 
-          while (ai < nLen) {
+        let ai = run.aStart;
+        const aEnd = run.aStart + run.len;
+
+        while (ai < aEnd) {
+          const firstUnit = getDefined(aMid[ai]);
+
+          if (firstUnit.kind !== 'char') break;
+          const { marks } = firstUnit;
+          let text = firstUnit.ch;
+
+          ai += 1;
+          while (ai < aEnd) {
+            const nextUnit = aMid[ai];
+
             if (
-              bi < mLen &&
-              dp[bi * stride + ai] !== dp[bi * stride + (ai + 1)]
+              nextUnit?.kind !== 'char' ||
+              !jsonEqual(nextUnit.marks, marks)
             ) {
               break;
             }
-            if (
-              bi < mLen &&
-              sameExactUnit(bMid[bi], aMid[ai]) &&
-              dp[bi * stride + ai] === dp[(bi + 1) * stride + (ai + 1)] + 1
-            ) {
-              break;
-            }
-            const firstUnit = getDefined(aMid[ai]);
-
-            if (firstUnit.kind !== 'char') break;
-            const { marks } = firstUnit;
-            let text = firstUnit.ch;
-
+            text += nextUnit.ch;
             ai += 1;
+          }
+          steps.push({
+            ...(Object.keys(marks).length > 0
+              ? { marks: cloneJson(marks) }
+              : {}),
+            offset: curOffset,
+            op: 'insert_text',
+            target: targetId,
+            text,
+          });
+          curOffset += text.length;
+        }
+      }
+    };
+
+    if (
+      mLen > 0 &&
+      nLen > 0 &&
+      bMid.every((u) => u.kind === 'char') &&
+      aMid.every((u) => u.kind === 'char')
+    ) {
+      if (mLen <= 256 && nLen <= 256) {
+        const charWeight = Math.max(mLen, nLen) + 2;
+        const dp = new Int32Array((mLen + 1) * (nLen + 1));
+        const stride = nLen + 1;
+
+        for (let bi = mLen - 1; bi >= 0; bi -= 1) {
+          for (let ai = nLen - 1; ai >= 0; ai -= 1) {
+            const down = dp[(bi + 1) * stride + ai];
+            const right = dp[bi * stride + (ai + 1)];
+            let best = down >= right ? down : right;
+
+            if (sameUnitChar(bMid[bi], aMid[ai])) {
+              const diag =
+                dp[(bi + 1) * stride + (ai + 1)] +
+                charWeight +
+                (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+
+              if (diag > best) best = diag;
+            }
+            dp[bi * stride + ai] = best;
+          }
+        }
+
+        const matchedChars = Math.floor(dp[0] / charWeight);
+
+        if (matchedChars > 0) {
+          const runs: Array<
+            | Readonly<{
+                aStart: number;
+                bStart: number;
+                kind: 'equal';
+                len: number;
+              }>
+            | Readonly<{ kind: 'delete'; len: number }>
+            | Readonly<{ aStart: number; kind: 'insert'; len: number }>
+          > = [];
+          let bi = 0;
+          let ai = 0;
+
+          while (bi < mLen || ai < nLen) {
+            if (bi < mLen && ai < nLen && sameUnitChar(bMid[bi], aMid[ai])) {
+              const matchWeight =
+                charWeight + (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+
+              if (
+                dp[bi * stride + ai] ===
+                dp[(bi + 1) * stride + (ai + 1)] + matchWeight
+              ) {
+                const bStart = bi;
+                const aStart = ai;
+
+                while (
+                  bi < mLen &&
+                  ai < nLen &&
+                  sameUnitChar(bMid[bi], aMid[ai]) &&
+                  dp[bi * stride + ai] ===
+                    dp[(bi + 1) * stride + (ai + 1)] +
+                      charWeight +
+                      (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
+                ) {
+                  bi += 1;
+                  ai += 1;
+                }
+                runs.push({
+                  aStart,
+                  bStart,
+                  kind: 'equal',
+                  len: bi - bStart,
+                });
+                continue;
+              }
+            }
+
+            let delCount = 0;
+
+            while (bi < mLen) {
+              if (
+                ai < nLen &&
+                dp[bi * stride + ai] !== dp[(bi + 1) * stride + ai]
+              ) {
+                break;
+              }
+              if (
+                ai < nLen &&
+                sameUnitChar(bMid[bi], aMid[ai]) &&
+                dp[bi * stride + ai] ===
+                  dp[(bi + 1) * stride + (ai + 1)] +
+                    charWeight +
+                    (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
+              ) {
+                break;
+              }
+              bi += 1;
+              delCount += 1;
+            }
+            if (delCount > 0) runs.push({ kind: 'delete', len: delCount });
+
+            const insStart = ai;
+
             while (ai < nLen) {
               if (
                 bi < mLen &&
@@ -923,40 +1009,156 @@ const extractTextElementDiff = (
               }
               if (
                 bi < mLen &&
-                sameExactUnit(bMid[bi], aMid[ai]) &&
-                dp[bi * stride + ai] === dp[(bi + 1) * stride + (ai + 1)] + 1
+                sameUnitChar(bMid[bi], aMid[ai]) &&
+                dp[bi * stride + ai] ===
+                  dp[(bi + 1) * stride + (ai + 1)] +
+                    charWeight +
+                    (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
               ) {
                 break;
               }
-              const nextUnit = aMid[ai];
-
-              if (
-                nextUnit?.kind !== 'char' ||
-                !jsonEqual(nextUnit.marks, marks)
-              ) {
-                break;
-              }
-              text += nextUnit.ch;
               ai += 1;
             }
-            steps.push({
-              ...(Object.keys(marks).length > 0
-                ? { marks: cloneJson(marks) }
-                : {}),
-              offset: curOffset,
-              op: 'insert_text',
-              target: targetId,
-              text,
-            });
-            curOffset += text.length;
+            if (ai > insStart) {
+              runs.push({
+                aStart: insStart,
+                kind: 'insert',
+                len: ai - insStart,
+              });
+            }
           }
+
+          emitAlignedRuns(runs);
+          handledCharAlign = true;
+        }
+      } else {
+        // Bounded Myers O((M+N)*D) diff for long paragraphs (>256 chars) so
+        // multi-span authored proposals keep surviving text as `format_text`.
+        const maxD = Math.min(mLen + nLen, 1024);
+        const offset = maxD;
+        const v = new Int32Array(2 * maxD + 1);
+        const trace: Int32Array[] = [];
+        let foundD = -1;
+
+        for (let d = 0; d <= maxD; d += 1) {
+          trace.push(v.slice(offset - d, offset + d + 1));
+          for (let k = -d; k <= d; k += 2) {
+            let x: number;
+
+            if (
+              k === -d ||
+              (k !== d && v[offset + k - 1] < v[offset + k + 1])
+            ) {
+              x = v[offset + k + 1];
+            } else {
+              x = v[offset + k - 1] + 1;
+            }
+            let y = x - k;
+
+            while (x < mLen && y < nLen && sameUnitChar(bMid[x], aMid[y])) {
+              x += 1;
+              y += 1;
+            }
+            v[offset + k] = x;
+            if (x >= mLen && y >= nLen) {
+              foundD = d;
+              break;
+            }
+          }
+          if (foundD !== -1) break;
         }
 
-        handledExactLcs = true;
+        if (foundD !== -1) {
+          const ops: Array<
+            | Readonly<{
+                aStart: number;
+                bStart: number;
+                kind: 'equal';
+                len: number;
+              }>
+            | Readonly<{ kind: 'delete'; len: number }>
+            | Readonly<{ aStart: number; kind: 'insert'; len: number }>
+          > = [];
+          let x = mLen;
+          let y = nLen;
+
+          for (let d = foundD; d > 0; d -= 1) {
+            const snap = getDefined(trace[d]);
+            const k = x - y;
+            let prevK: number;
+
+            if (k === -d || (k !== d && snap[d + k - 1] < snap[d + k + 1])) {
+              prevK = k + 1;
+            } else {
+              prevK = k - 1;
+            }
+            const prevX = snap[d + prevK];
+            const prevY = prevX - prevK;
+
+            if (x > prevX && y > prevY) {
+              const diagLen = Math.min(x - prevX, y - prevY);
+
+              ops.push({
+                aStart: y - diagLen,
+                bStart: x - diagLen,
+                kind: 'equal',
+                len: diagLen,
+              });
+              x -= diagLen;
+              y -= diagLen;
+            }
+            if (x > prevX) {
+              ops.push({ kind: 'delete', len: x - prevX });
+              x = prevX;
+            } else if (y > prevY) {
+              ops.push({ aStart: prevY, kind: 'insert', len: y - prevY });
+              y = prevY;
+            }
+          }
+          if (x > 0 && y > 0) {
+            ops.push({ aStart: 0, bStart: 0, kind: 'equal', len: x });
+          }
+          ops.reverse();
+
+          const merged: typeof ops = [];
+
+          for (const op of ops) {
+            const prev = merged.at(-1);
+
+            if (prev && prev.kind === op.kind) {
+              if (prev.kind === 'equal' && op.kind === 'equal') {
+                merged[merged.length - 1] = {
+                  aStart: prev.aStart,
+                  bStart: prev.bStart,
+                  kind: 'equal',
+                  len: prev.len + op.len,
+                };
+              } else if (prev.kind === 'delete' && op.kind === 'delete') {
+                merged[merged.length - 1] = {
+                  kind: 'delete',
+                  len: prev.len + op.len,
+                };
+              } else if (prev.kind === 'insert' && op.kind === 'insert') {
+                merged[merged.length - 1] = {
+                  aStart: prev.aStart,
+                  kind: 'insert',
+                  len: prev.len + op.len,
+                };
+              }
+            } else {
+              merged.push(op);
+            }
+          }
+
+          if (merged.some((op) => op.kind === 'equal')) {
+            emitAlignedRuns(merged);
+            handledCharAlign = true;
+          }
+        }
       }
     }
 
-    if (!handledExactLcs) {
+    if (!handledCharAlign) {
       const deletedInlineIds = new Set<string>();
 
       if (deleteLen > 0) {

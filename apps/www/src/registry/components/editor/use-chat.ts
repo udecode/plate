@@ -321,11 +321,9 @@ const buildInlineRequest = (
           selectionMarkdown: edit.markdown,
         },
         lockedBlocks: edit.refs,
-        // Without suggestions, the edit previews as a draft that replaces the
-        // selection on accept.
-        mode: editor.plugin(AuthoredPlugin).installed
-          ? 'suggestion'
-          : 'detached',
+        // The edit streams as a preview off the document; nothing reaches the
+        // document or the sync outbox until the reader accepts or suggests it.
+        mode: 'detached',
         ok: true,
       };
     }

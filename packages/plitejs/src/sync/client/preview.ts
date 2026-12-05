@@ -40,9 +40,27 @@ const collectNodeLines = (node: JsonNode, lines: string[]): void => {
   }
 };
 
+const isAuthoredDeleteOnly = (
+  marks: Readonly<Record<string, unknown>> | undefined
+): boolean => {
+  if (!marks) return false;
+  const { authored } = marks;
+
+  return (
+    Array.isArray(authored) &&
+    authored.length > 0 &&
+    authored.every(
+      (entry) =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        (entry as { kind?: unknown }).kind === 'delete'
+    )
+  );
+};
+
 /**
  * Extracts the full uncompressed inserted plain text from a v4 change,
- * separated by one newline per block (`''` if no text was inserted).
+ * separated by one newline per block or disjoint edit (`''` if no text was inserted).
  */
 export const textOfChange = (change: DocumentChangeJson): string => {
   const { steps } = change;
@@ -51,6 +69,7 @@ export const textOfChange = (change: DocumentChangeJson): string => {
 
   const lines: string[] = [];
   let activeTarget: string | null = null;
+  let activeEndOffset: number | null = null;
   let activeParts: string[] = [];
 
   const flushActive = () => {
@@ -59,20 +78,35 @@ export const textOfChange = (change: DocumentChangeJson): string => {
       activeParts = [];
     }
     activeTarget = null;
+    activeEndOffset = null;
   };
 
   for (const step of steps) {
     if (step.op === 'insert_text') {
       if (step.text.length === 0) continue;
-      if (activeTarget !== null && activeTarget !== step.target) {
+      if (isAuthoredDeleteOnly(step.marks)) {
+        flushActive();
+        continue;
+      }
+      if (
+        activeTarget !== null &&
+        (activeTarget !== step.target ||
+          (activeEndOffset !== null && step.offset !== activeEndOffset))
+      ) {
         flushActive();
       }
       activeTarget = step.target;
       activeParts.push(step.text);
+      activeEndOffset = step.offset + step.text.length;
     } else if (step.op === 'insert_node') {
       flushActive();
       collectNodeLines(step.node, lines);
-    } else if (step.op === 'split_node') {
+    } else if (
+      step.op === 'split_node' ||
+      step.op === 'delete_text' ||
+      step.op === 'format_text' ||
+      step.op === 'join_nodes'
+    ) {
       flushActive();
     }
   }

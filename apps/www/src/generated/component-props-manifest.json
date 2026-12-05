@@ -1604,6 +1604,20 @@
           }
         ],
         "description": "Renders the streaming draft below its anchor block through the host editor with static presentation and inert remote media, so custom schema elements never throw and model-written URLs never load while streaming."
+      },
+      {
+        "name": "AIMenuHost",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/ai-menu.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-ai-menu-host"
+          }
+        ],
+        "description": "The in-flow slot below an anchored block where `AIMenu` renders, so the menu pushes the blocks below down instead of covering them.",
+        "extends": [
+          "Readonly<{ element: Element }>"
+        ]
       }
     ],
     "ai-toolbar-button": [
@@ -10443,9 +10457,6 @@
           },
           {
             "name": "data-sync-kept-id"
-          },
-          {
-            "name": "data-sync-kept-preview"
           },
           {
             "name": "data-sync-kept-reason"
