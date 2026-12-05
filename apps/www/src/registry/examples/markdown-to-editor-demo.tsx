@@ -102,7 +102,10 @@ export default function MarkdownDemo() {
 
   const markdownEditor = useCreateEditor({
     plugins: [],
-    initialValue: [{ children: [{ text: markdownValue }], type: 'paragraph' }],
+    initialValue: initialMarkdown.split('\n').map((line) => ({
+      children: [{ text: line }],
+      type: 'paragraph',
+    })),
   });
 
   const editor = useCreateEditor(

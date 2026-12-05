@@ -147,34 +147,56 @@ const markdownShortcuts = () =>
       around(editorCommands.insertBreak, ({ state, next }) => {
         const selection = state.selection();
 
-        if (selection && RangeApi.isCollapsed(selection)) {
-          const blockEntry = state.nodes.block({
-            at: selection,
-          });
+        if (!selection) return next();
 
-          if (blockEntry) {
-            const [block, blockPath] = blockEntry;
+        const isCollapsed = RangeApi.isCollapsed(selection);
+        const startBlockEntry = state.nodes.block({
+          at: RangeApi.start(selection),
+        });
 
-            if (
-              NodeApi.isElement(block) &&
-              HEADING_TYPES.has(block.type as CustomElementType)
-            ) {
-              const start = state.points.start(blockPath);
+        if (!startBlockEntry) return next();
 
-              if (start && PointApi.equals(selection.anchor, start)) {
-                const result = next();
+        const [block, blockPath] = startBlockEntry;
 
-                if (result === false) return false;
-
-                return state.transaction.extend(result, (tx) => {
-                  tx.blocks.set({ type: 'paragraph' }, { at: blockPath });
-                });
-              }
-            }
-          }
+        if (
+          !NodeApi.isElement(block) ||
+          !HEADING_TYPES.has(block.type as CustomElementType)
+        ) {
+          return next();
         }
 
-        return next();
+        if (isCollapsed && state.nodes.isEmpty(block)) {
+          return state.transaction((tx) => {
+            tx.blocks.set({ type: 'paragraph' }, { at: blockPath });
+            selectCurrentBlockStart(tx);
+          });
+        }
+
+        const start = state.points.start(blockPath);
+        const atStart =
+          isCollapsed &&
+          Boolean(start && PointApi.equals(selection.anchor, start));
+        const result = next();
+
+        if (result === false) return false;
+
+        return state.transaction.extend(result, (tx) => {
+          if (atStart) {
+            tx.blocks.set({ type: 'paragraph' }, { at: blockPath });
+            return;
+          }
+
+          const afterBlock = tx.nodes.block();
+
+          if (
+            afterBlock &&
+            !PathApi.equals(afterBlock[1], blockPath) &&
+            NodeApi.isElement(afterBlock[0]) &&
+            HEADING_TYPES.has(afterBlock[0].type as CustomElementType)
+          ) {
+            tx.blocks.set({ type: 'paragraph' }, { at: afterBlock[1] });
+          }
+        });
       }),
       handle(editorCommands.insertText, ({ input, state }) => {
         const { text } = input;
