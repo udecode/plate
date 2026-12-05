@@ -1,4 +1,10 @@
-import { type FocusEvent, type MouseEvent, useCallback, useRef } from 'react';
+import {
+  type FocusEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+} from 'react';
 
 import { SelectionApi } from '../..';
 import {
@@ -69,6 +75,28 @@ const getEditableEventTarget = (
 ) =>
   getEventTargetInRoot(event.currentTarget, event.nativeEvent) ?? event.target;
 
+const CONTROL_FALLBACK_BLUR_EVENTS = [
+  'mouseup',
+  'dragend',
+  'keydown',
+  'blur',
+] as const;
+
+const watchControlFallbackBlur = (
+  ownerDocument: Document,
+  onFlush: () => void
+) => {
+  for (const type of CONTROL_FALLBACK_BLUR_EVENTS) {
+    ownerDocument.addEventListener(type, onFlush, true);
+  }
+
+  return () => {
+    for (const type of CONTROL_FALLBACK_BLUR_EVENTS) {
+      ownerDocument.removeEventListener(type, onFlush, true);
+    }
+  };
+};
+
 export const useRuntimeFocusMouseEvents = ({
   cancelNativeSelectionImport,
   clearVerticalGoal,
@@ -108,6 +136,42 @@ export const useRuntimeFocusMouseEvents = ({
 }) => {
   const nativePointerFocusRef = useRef(false);
   const externalMouseGestureRef = useRef(false);
+  const interactiveControlMouseDownRef = useRef<globalThis.MouseEvent | null>(
+    null
+  );
+  const suppressingControlFallbackBlurRef = useRef(false);
+  const cancelControlFallbackBlurRef = useRef<(() => void) | null>(null);
+
+  const clearControlFallbackBlur = useCallback(() => {
+    cancelControlFallbackBlurRef.current?.();
+    cancelControlFallbackBlurRef.current = null;
+  }, []);
+
+  useEffect(() => clearControlFallbackBlur, [clearControlFallbackBlur]);
+
+  const scheduleControlFallbackBlur = useCallback(
+    (editorElement: HTMLElement) => {
+      clearControlFallbackBlur();
+
+      const flush = () => {
+        clearControlFallbackBlur();
+        if (!ReactEditor.isFocused(editor) && isElementFocused(editorElement)) {
+          suppressingControlFallbackBlurRef.current = true;
+          try {
+            editorElement.blur();
+          } finally {
+            suppressingControlFallbackBlurRef.current = false;
+          }
+        }
+      };
+
+      cancelControlFallbackBlurRef.current = watchControlFallbackBlur(
+        editorElement.ownerDocument,
+        flush
+      );
+    },
+    [clearControlFallbackBlur, editor]
+  );
 
   const isPointerFocus = useCallback(
     (event: FocusEvent<HTMLDivElement>) =>
@@ -119,16 +183,22 @@ export const useRuntimeFocusMouseEvents = ({
 
   const markNativePointerFocus = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      nativePointerFocusRef.current = !isInteractiveEditableTarget(
+      const interactive = isInteractiveEditableTarget(
         editor,
         getEditableEventTarget(event),
         event.currentTarget
       );
+      nativePointerFocusRef.current = !interactive;
+      interactiveControlMouseDownRef.current =
+        interactive && !isElementFocused(event.currentTarget)
+          ? event.nativeEvent
+          : null;
       domPhaseScheduler.schedule(
         'model',
         'clear-native-pointer-focus',
         () => {
           nativePointerFocusRef.current = false;
+          interactiveControlMouseDownRef.current = null;
         },
         { timing: 'timeout' }
       );
@@ -138,7 +208,12 @@ export const useRuntimeFocusMouseEvents = ({
 
   const handleBlur = useCallback(
     (event: FocusEvent<HTMLDivElement>) => {
+      if (suppressingControlFallbackBlurRef.current) {
+        return;
+      }
+      clearControlFallbackBlur();
       nativePointerFocusRef.current = false;
+      interactiveControlMouseDownRef.current = null;
       flushPendingNativeTextInput?.();
       const decision = prepareEditableFocusMouseKernel({
         editor,
@@ -209,6 +284,7 @@ export const useRuntimeFocusMouseEvents = ({
       }
     },
     [
+      clearControlFallbackBlur,
       editor,
       flushPendingNativeTextInput,
       inputController,
@@ -263,6 +339,32 @@ export const useRuntimeFocusMouseEvents = ({
       }
 
       const editorElement = ReactEditor.editable(editor);
+      const pressedInteractiveMouseDown =
+        interactiveControlMouseDownRef.current;
+
+      // WebKit skips mouse-focusing buttons and falls through to the enclosing
+      // contenteditable host; deflect that fallback and defer blur until the
+      // press finishes so draggable controls still initiate native drags.
+      if (
+        editorElement &&
+        eventTarget === editorElement &&
+        pressedInteractiveMouseDown &&
+        pressedInteractiveMouseDown.eventPhase === 0 &&
+        !pressedInteractiveMouseDown.defaultPrevented
+      ) {
+        interactiveControlMouseDownRef.current = null;
+        setEditableModelSelectionPreference({
+          inputController,
+          preferModelSelection: true,
+          selectionSource: 'internal-control',
+        });
+        if (isElementFocused(editorElement)) {
+          scheduleControlFallbackBlur(editorElement);
+        }
+        publishFocusState();
+        return;
+      }
+
       if (
         editorElement &&
         eventTarget === editorElement &&
@@ -284,6 +386,10 @@ export const useRuntimeFocusMouseEvents = ({
         readOnly,
         state,
       });
+
+      if (handled) {
+        clearControlFallbackBlur();
+      }
 
       if (
         handled &&
@@ -363,12 +469,14 @@ export const useRuntimeFocusMouseEvents = ({
       publishFocusState();
     },
     [
+      clearControlFallbackBlur,
       editor,
       domPhaseScheduler,
       inputController,
       onFocus,
       publishFocusState,
       readOnly,
+      scheduleControlFallbackBlur,
       state,
       syncDOMSelectionToEditor,
       trace,
@@ -378,6 +486,7 @@ export const useRuntimeFocusMouseEvents = ({
 
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      interactiveControlMouseDownRef.current = null;
       const mountedRuntime = findMountedEditableDOMRuntime(event.currentTarget);
 
       if (
@@ -537,6 +646,7 @@ export const useRuntimeFocusMouseEvents = ({
 
   const handleMouseUp = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      interactiveControlMouseDownRef.current = null;
       if (externalMouseGestureRef.current) {
         onMouseUp?.(event);
         domPhaseScheduler.schedule(
