@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-slash-menu-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-slash-menu-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Polish the slash menu: Suggested group, query pill, pinned footer, and steadier pointer hover",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-slash-menu-craft",
+      "kind": "behavior",
+      "summary": "Add `footer` and `sideOffset` (default `4`) props to `InlineComboboxContent`. A footer renders below the scrolling list, so options never hide behind it. The hovered option takes over from the keyboard only after the pointer moves 4px, and highlights switch without a color transition.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-slash-menu-craft",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-slash-menu-craft-2",
+      "kind": "behavior",
+      "summary": "Open with a `Suggested` group (AI, Table, Callout) above `Basic blocks`, show Text with a `T` icon, wrap `/` and the query in a subtle pill, pin `Close menu` as a footer, and keep `/` as text while a formatting mark such as bold or italic is active (`canTriggerSlash`).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-slash-menu-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

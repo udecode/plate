@@ -22,7 +22,6 @@ import {
   ListOrdered,
   MinusIcon,
   PenToolIcon,
-  PilcrowIcon,
   Quote,
   RadicalIcon,
   SparklesIcon,
@@ -31,6 +30,7 @@ import {
   Table,
   TableOfContentsIcon,
   Trash2Icon,
+  TypeIcon,
 } from 'lucide-react';
 import {
   type Anchor,
@@ -418,8 +418,9 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item => ({
 });
 
 const groups: Group[] = [
+  // Each label lives in exactly one group, so search never lists it twice.
   {
-    group: 'AI',
+    group: 'Suggested',
     items: [
       {
         focusEditor: false,
@@ -435,13 +436,29 @@ const groups: Group[] = [
           ai.api.show();
         },
       },
+      {
+        icon: <Table />,
+        isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
+        keywords: ['grid'],
+        label: 'Table',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseTablePlugin).upsert({ header: true }, { select: true }),
+      },
+      {
+        icon: <LightbulbIcon />,
+        isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
+        keywords: ['note', 'info', 'alert', 'tip'],
+        label: 'Callout',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
+      },
     ],
   },
   {
     group: 'Basic blocks',
     items: [
       {
-        icon: <PilcrowIcon />,
+        icon: <TypeIcon />,
         isAvailable: (editor) => editor.plugin(BaseParagraphPlugin).installed,
         keywords: ['paragraph'],
         label: 'Text',
@@ -507,14 +524,6 @@ const groups: Group[] = [
           tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
       },
       {
-        icon: <Table />,
-        isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
-        keywords: ['grid'],
-        label: 'Table',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseTablePlugin).upsert({ header: true }, { select: true }),
-      },
-      {
         icon: <Quote />,
         isAvailable: (editor) => editor.plugin(BaseBlockquotePlugin).installed,
         keywords: ['citation', 'blockquote', 'quote', '>'],
@@ -532,14 +541,6 @@ const groups: Group[] = [
         shortcut: '---',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <LightbulbIcon />,
-        isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
-        keywords: ['note', 'info', 'alert', 'tip'],
-        label: 'Callout',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
       },
     ],
   },
@@ -679,7 +680,7 @@ const groups: Group[] = [
     items: [
       turnIntoLeafItem({
         format: 'text',
-        icon: <PilcrowIcon />,
+        icon: <TypeIcon />,
         isInstalled: (editor) => editor.plugin(BaseParagraphPlugin).installed,
         keywords: ['turn text', 'turn paragraph', 'turn p'],
         target: 'Text',
@@ -843,6 +844,38 @@ export const isNotInCode = (editor: Editor) => {
       !editor.read.nodes.some({ type: BaseCodeBlockPlugin })) &&
     (!code.installed || !code.read.isActive())
   );
+};
+
+// Formatting marks only: collaboration marks such as `authored`, `comment` or
+// `suggestion` must keep `/` working in Suggesting mode.
+const FORMATTING_MARKS = [
+  'backgroundColor',
+  'bold',
+  'code',
+  'color',
+  'fontFamily',
+  'fontSize',
+  'highlight',
+  'italic',
+  'kbd',
+  'strikethrough',
+  'sub',
+  'subscript',
+  'sup',
+  'superscript',
+  'underline',
+] as const;
+
+/**
+ * Whether typing `/` should open the slash menu: not in code, and not while
+ * the caret carries a formatting mark, where `/` is usually prose (`and/or`).
+ */
+export const canTriggerSlash = (editor: Editor) => {
+  if (!isNotInCode(editor)) return false;
+
+  const marks = editor.read.marks();
+
+  return !marks || !FORMATTING_MARKS.some((key) => Boolean(marks[key]));
 };
 
 const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
@@ -1014,6 +1047,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         editableRef={editableRef}
         maxQueryLength={200}
         trigger="/"
+        triggerQuery={canTriggerSlash}
       >
         <SlashComboboxContent onOpenParameterized={openParameterized} />
         <SlashQueryHint editableRef={editableRef} />
@@ -1063,9 +1097,11 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const match = useInlineComboboxMatch();
   const query = useInlineComboboxQuery();
-  const range = query === '' ? match?.range : undefined;
+  const range = match?.range;
+  const empty = query === '';
   const [hint, setHint] = React.useState<{
     body: HTMLElement;
+    empty: boolean;
     style: React.CSSProperties;
   } | null>(null);
 
@@ -1090,18 +1126,26 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
 
       const { direction, fontFamily, fontSize } =
         view.getComputedStyle(editable);
+      const rtl = direction === 'rtl';
 
+      // One pill wraps `/` (4px each side) and, while the query is empty, the
+      // hint text after a 2px gap.
       setHint({
         body: editable.ownerDocument.body,
+        empty,
         style: {
+          direction: rtl ? 'rtl' : 'ltr',
           fontFamily,
           fontSize,
-          height: rect.height,
-          lineHeight: `${rect.height}px`,
-          top: rect.top,
-          ...(direction === 'rtl'
-            ? { right: view.innerWidth - rect.left + 2 }
-            : { left: rect.right + 2 }),
+          height: rect.height + 4,
+          lineHeight: `${rect.height + 4}px`,
+          top: rect.top - 2,
+          ...(rtl
+            ? { right: view.innerWidth - rect.right - 4 }
+            : { left: rect.left - 4 }),
+          ...(empty
+            ? { paddingInlineEnd: 6, paddingInlineStart: rect.width + 6 }
+            : { width: rect.width + 8 }),
         },
       });
     };
@@ -1114,18 +1158,18 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
       view.removeEventListener('scroll', measure, true);
       view.removeEventListener('resize', measure);
     };
-  }, [editableRef, editor, range]);
+  }, [editableRef, editor, empty, range]);
 
   if (!hint) return null;
 
   return createPortal(
     <span
       aria-hidden="true"
-      className="pointer-events-none fixed z-40 whitespace-nowrap text-muted-foreground/60 select-none print:hidden"
+      className="pointer-events-none fixed z-40 rounded-md bg-foreground/5 whitespace-nowrap text-muted-foreground/75 select-none dark:bg-foreground/7 print:hidden"
       data-slot="slash-query-hint"
       style={hint.style}
     >
-      Type to search
+      {hint.empty ? 'Type to search' : null}
     </span>,
     hint.body
   );
@@ -1225,7 +1269,27 @@ function SlashComboboxContentView({
     : availableGroups;
 
   return (
-    <InlineComboboxContent className="w-[324px] rounded-xl border border-border/80 pb-0 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]">
+    <InlineComboboxContent
+      className="w-[324px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+      sideOffset={6}
+      footer={
+        <div
+          className="flex h-8 shrink-0 items-center justify-between border-t border-border/80 bg-popover px-3 text-xs text-muted-foreground"
+          data-slot="slash-footer"
+          role="presentation"
+        >
+          <button
+            className="-ms-1 rounded-sm px-1 py-0.5 hover:bg-accent hover:text-accent-foreground"
+            tabIndex={-1}
+            type="button"
+            onClick={() => dismiss()}
+          >
+            Close menu
+          </button>
+          <kbd className="font-sans text-muted-foreground/80">esc</kbd>
+        </div>
+      }
+    >
       <InlineComboboxEmpty>No results</InlineComboboxEmpty>
 
       {sections.map(({ group, items }) => (
@@ -1339,22 +1403,6 @@ function SlashComboboxContentView({
           })}
         </InlineComboboxGroup>
       ))}
-
-      <div
-        className="sticky bottom-0 mt-1 flex h-8 items-center justify-between border-t bg-popover px-3 text-xs text-muted-foreground"
-        data-slot="slash-footer"
-        role="presentation"
-      >
-        <button
-          className="-ms-1 rounded-sm px-1 py-0.5 hover:bg-accent hover:text-accent-foreground"
-          tabIndex={-1}
-          type="button"
-          onClick={() => dismiss()}
-        >
-          Close menu
-        </button>
-        <kbd className="font-sans text-muted-foreground/80">esc</kbd>
-      </div>
     </InlineComboboxContent>
   );
 }

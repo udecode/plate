@@ -155,6 +155,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-slash-menu-craft",
+      "href": "/registry/changelog/2026-12-05-slash-menu-craft.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Polish the slash menu: Suggested group, query pill, pinned footer, and steadier pointer hover",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox", "slash"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-workspace-ai-drawer-controls",
       "href": "/registry/changelog/2026-12-05-workspace-ai-drawer-controls.json",
       "status": "draft",

@@ -1,0 +1,15 @@
+---
+id: 2026-12-05-slash-menu-craft
+date: 2026-12-05
+status: draft
+kind: behavior
+summary: 'Polish the slash menu: Suggested group, query pill, pinned footer, and steadier pointer hover'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-slash-menu-craft","kind":"behavior","migrationNotes":[]} -->
+
+- **`inline-combobox`**: Add `footer` and `sideOffset` (default `4`) props to `InlineComboboxContent`. A footer renders below the scrolling list, so options never hide behind it. The hovered option takes over from the keyboard only after the pointer moves 4px, and highlights switch without a color transition.
+- **`slash`**: Open with a `Suggested` group (AI, Table, Callout) above `Basic blocks`, show Text with a `T` icon, wrap `/` and the query in a subtle pill, pin `Close menu` as a footer, and keep `/` as text while a formatting mark such as bold or italic is active (`canTriggerSlash`).

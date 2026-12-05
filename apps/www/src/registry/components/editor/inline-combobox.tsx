@@ -366,6 +366,8 @@ const useInlineComboboxQuery = () =>
 
 // The popup's DOM holds the option order, because `rankOptions` can reorder
 // already-mounted keyed items on any query without remounting them.
+const POINTER_MOVE_DELTA_PX = 4;
+
 const getOptions = (contentElement: HTMLElement | null) =>
   Array.from(
     contentElement?.querySelectorAll<HTMLElement>(
@@ -409,6 +411,9 @@ const InlineCombobox = ({
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const followFirstOption = React.useRef(true);
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  // Locked while the keyboard drives the active option, so a resting or
+  // jittering mouse cannot steal it back until it really moves.
+  const pointerLocked = React.useRef(true);
   const prevQuery = React.useRef('');
 
   const registerItem = React.useCallback(() => {
@@ -455,13 +460,31 @@ const InlineCombobox = ({
     (id: string, event: React.PointerEvent<HTMLDivElement>) => {
       if (!id || event.pointerType === 'touch') return;
 
+      const { clientX: x, clientY: y } = event;
       const prev = lastPointer.current;
 
-      if (prev && prev.x === event.clientX && prev.y === event.clientY) {
+      // The first move only records where a resting cursor sits.
+      if (!prev) {
+        lastPointer.current = { x, y };
+
         return;
       }
 
-      lastPointer.current = { x: event.clientX, y: event.clientY };
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+
+      if (pointerLocked.current) {
+        if (dx * dx + dy * dy < POINTER_MOVE_DELTA_PX * POINTER_MOVE_DELTA_PX) {
+          return;
+        }
+
+        pointerLocked.current = false;
+      } else if (dx === 0 && dy === 0) {
+        // Content scrolling under a still cursor fires moves in place.
+        return;
+      }
+
+      lastPointer.current = { x, y };
       followFirstOption.current = false;
       activateOption(event.currentTarget, false);
     },
@@ -488,6 +511,7 @@ const InlineCombobox = ({
             : (options[index - 1] ?? options.at(-1));
 
         followFirstOption.current = false;
+        pointerLocked.current = true;
         if (next) activateOption(next, true);
 
         return true;
@@ -546,6 +570,7 @@ const InlineCombobox = ({
       setActiveOptionId(null);
       followFirstOption.current = true;
       lastPointer.current = null;
+      pointerLocked.current = true;
       contentRef.current?.scrollTo({ top: 0 });
 
       return;
@@ -638,9 +663,16 @@ const noAnchorRect = () => false;
 
 const InlineComboboxContent = ({
   className,
+  footer,
+  sideOffset = 4,
   onMouseDown,
   ...props
-}: React.HTMLAttributes<HTMLDivElement>) => {
+}: React.HTMLAttributes<HTMLDivElement> & {
+  /** Pinned below the scrolling list, so it never covers an option. */
+  footer?: React.ReactNode;
+  /** Gap in px between the trigger text and the popover. */
+  sideOffset?: number;
+}) => {
   const editor = useEditor();
   const {
     anchor: anchorCache,
@@ -656,6 +688,7 @@ const InlineComboboxContent = ({
   } = useInlineComboboxContext();
   const contentBusyProp =
     props['aria-busy'] === true || props['aria-busy'] === 'true';
+  const hasFooter = footer != null;
 
   useIsomorphicLayoutEffect(() => {
     setContentBusy(contentBusyProp);
@@ -665,6 +698,9 @@ const InlineComboboxContent = ({
     };
   }, [contentBusyProp, setContentBusy]);
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
+  // The element whose presses and focus count as inside the menu: the card
+  // when a footer sits beside the list, the list otherwise.
+  const surfaceRef = React.useRef<HTMLDivElement | null>(null);
   const matchRef = React.useRef(match);
   const openRef = React.useRef(open);
   const updateRef = React.useRef<() => void>(() => {});
@@ -731,7 +767,7 @@ const InlineComboboxContent = ({
   const { context, floatingStyles, isPositioned, refs, update } =
     useFloating<VirtualElement>({
       middleware: [
-        offset(0),
+        offset(sideOffset),
         flip(),
         shift({ padding: 8 }),
         size({
@@ -825,7 +861,7 @@ const InlineComboboxContent = ({
   React.useEffect(() => {
     if (!open) return undefined;
 
-    return subscribeOutsideFocusDismiss(editableRef, listboxRef, box.dismiss);
+    return subscribeOutsideFocusDismiss(editableRef, surfaceRef, box.dismiss);
   }, [box, editableRef, open]);
 
   const [listboxElement, setListboxElement] =
@@ -854,20 +890,25 @@ const InlineComboboxContent = ({
   const dismissInteraction = useDismiss(context, {
     escapeKey: false,
     outsidePress: (event) =>
-      !isEventInside(event, editableRef.current, listboxRef.current),
+      !isEventInside(event, editableRef.current, surfaceRef.current),
   });
   const { getFloatingProps } = useInteractions([dismissInteraction]);
   const floatingRef = useComposedRef(refs.setFloating);
   const setListboxRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       listboxRef.current = node;
+      if (!hasFooter) surfaceRef.current = node;
       setListboxElement(node);
       registerContent(node);
     },
-    [registerContent]
+    [hasFooter, registerContent]
   );
+  const setCardRef = React.useCallback((node: HTMLDivElement | null) => {
+    surfaceRef.current = node;
+  }, []);
 
   const isAnchored = open && isPositioned && hasAnchorRect;
+  const dataLoading = loading || contentBusyProp ? 'true' : undefined;
 
   const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
   const [portalRoot, setPortalRoot] = React.useState<HTMLElement | undefined>(
@@ -901,37 +942,59 @@ const InlineComboboxContent = ({
         }}
         {...getFloatingProps()}
       >
-        <div
-          {...props}
-          id={box.listboxId}
-          ref={setListboxRef}
-          aria-busy={loading || props['aria-busy'] || undefined}
-          className={cn(
-            'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md ring-1 ring-foreground/10',
-            className
-          )}
-          data-loading={
-            loading ||
-            props['aria-busy'] === true ||
-            props['aria-busy'] === 'true'
-              ? 'true'
-              : undefined
-          }
-          role="listbox"
-          tabIndex={-1}
-          // Keep the editor focused unless an IME is composing: the blur ends it.
-          onMouseDown={(event) => {
-            if (!match?.composing) event.preventDefault();
-            onMouseDown?.(event);
-          }}
-        />
+        {hasFooter ? (
+          <div
+            ref={setCardRef}
+            className={cn(
+              'cn-command cn-menu-target cn-menu-translucent flex max-h-[min(25rem,var(--popover-available-height,25rem))] w-[300px] flex-col overflow-hidden p-0! shadow-md ring-1 ring-foreground/10',
+              className
+            )}
+            role="presentation"
+            // Keep the editor focused unless an IME is composing: the blur ends it.
+            onMouseDown={(event) => {
+              if (!match?.composing) event.preventDefault();
+              onMouseDown?.(event);
+            }}
+          >
+            <div
+              {...props}
+              id={box.listboxId}
+              ref={setListboxRef}
+              aria-busy={loading || props['aria-busy'] || undefined}
+              className="cn-command-list max-h-none min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4"
+              data-loading={dataLoading}
+              role="listbox"
+              tabIndex={-1}
+            />
+            {footer}
+          </div>
+        ) : (
+          <div
+            {...props}
+            id={box.listboxId}
+            ref={setListboxRef}
+            aria-busy={loading || props['aria-busy'] || undefined}
+            className={cn(
+              'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md ring-1 ring-foreground/10',
+              className
+            )}
+            data-loading={dataLoading}
+            role="listbox"
+            tabIndex={-1}
+            // Keep the editor focused unless an IME is composing: the blur ends it.
+            onMouseDown={(event) => {
+              if (!match?.composing) event.preventDefault();
+              onMouseDown?.(event);
+            }}
+          />
+        )}
       </div>
     </FloatingPortal>
   );
 };
 
 const comboboxItemVariants = cva(
-  'cn-command-item mx-1 h-auto min-h-7 cursor-pointer py-1 text-foreground transition-colors data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground'
+  'cn-command-item mx-1 h-auto min-h-7 cursor-pointer py-1 text-foreground data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground'
 );
 
 const InlineComboboxItem = ({
