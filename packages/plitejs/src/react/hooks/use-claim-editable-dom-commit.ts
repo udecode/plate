@@ -44,10 +44,10 @@ export const useClaimEditableDOMCommit = () => {
   });
 };
 
-export const useClaimEditableDOMInsertionCommit = () => {
+export const useClaimEditableDOMInsertionCommit = (enabled = true) => {
   const runtime = useContext(EditableDOMRuntimeContext);
 
   useInsertionEffect(() => {
-    runtime?.claimReactCommit();
+    if (enabled) runtime?.claimReactCommit();
   });
 };

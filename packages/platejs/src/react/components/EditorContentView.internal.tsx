@@ -35,7 +35,10 @@ import {
   useOptionalEditorContext,
 } from '../internal/plite-components';
 import { useComposedRef } from '../internal/react-helpers';
-import { PlateRenderedAttributeProvider } from '../internal/rendered-attributes';
+import {
+  createPlateRenderedAttributeStore,
+  PlateRenderedAttributeContext,
+} from '../internal/rendered-attributes';
 import { useDeepCompareMemo } from '../internal/useDeepCompareMemo';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { EditorReadOnlyProvider } from '../plite-react';
@@ -136,7 +139,7 @@ const getPlateContentReadOnly = ({
   readOnly?: boolean;
 }) => (disabled ? true : (readOnly ?? plateReadOnly ?? false));
 
-export function EditorContentView<TExtra extends object>({
+export function useEditorContentView<TExtra extends object>({
   autoFocusOnEditable,
   editable,
   editableExtra,
@@ -408,6 +411,9 @@ function EditorContentBranch<TExtra extends object>({
     };
   }, [contentAttributes, disabled, editableInput, pipedProps, plateReadOnly]);
 
+  const [renderedAttributeStore] = React.useState(
+    createPlateRenderedAttributeStore
+  );
   const children = editor.read.children();
 
   // Don't render if editor is not ready (e.g., async value still loading)
@@ -472,14 +478,14 @@ function EditorContentBranch<TExtra extends object>({
   );
 
   let content: React.ReactNode = (
-    <PlateRenderedAttributeProvider>
+    <PlateRenderedAttributeContext value={renderedAttributeStore}>
       <Editable {...editableExtra} {...editableProps} ref={ref} />
 
       <PlateEditorPlaceholderContext value={Boolean(editableProps.placeholder)}>
         <EditorRefEffect />
       </PlateEditorPlaceholderContext>
       <TapOrderEffect editableRef={editableRef} />
-    </PlateRenderedAttributeProvider>
+    </PlateRenderedAttributeContext>
   );
 
   getPlateRuntime(editor).pluginCache.slots.wrapContent.forEach((name) => {

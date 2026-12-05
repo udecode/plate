@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 
 import type { Path, NodeKey, Text as TextNode } from '../..';
+import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   usePliteDecorationEntries,
   usePliteTextStructuralDecorations,
@@ -564,26 +565,7 @@ class EditableTextContent extends React.Component<{
   }
 }
 
-const RenderEditableText = ({
-  decorations,
-  isLast = false,
-  placeholder,
-  placeholderAs,
-  placeholderDir,
-  placeholderRef,
-  placeholderStyle,
-  path,
-  ref: textRef,
-  renderRevision = 0,
-  renderLeaf,
-  renderPlaceholder,
-  renderText,
-  resolvedMarks,
-  resolvedText,
-  structural = EMPTY_STRUCTURAL,
-  nodeKey,
-  zeroWidth,
-}: {
+type RenderedEditableTextProps = {
   decorations: readonly DecorationSlice[];
   isLast?: boolean;
   nodeKey?: NodeKey | null;
@@ -602,7 +584,28 @@ const RenderEditableText = ({
   resolvedText: string;
   structural?: TextStructuralDecorations<ReactNode>;
   zeroWidth?: ZeroWidthOptions;
-}) => {
+};
+
+const useRenderedEditableText = ({
+  decorations,
+  isLast = false,
+  placeholder,
+  placeholderAs,
+  placeholderDir,
+  placeholderRef,
+  placeholderStyle,
+  path,
+  ref: textRef,
+  renderRevision = 0,
+  renderLeaf,
+  renderPlaceholder,
+  renderText,
+  resolvedMarks,
+  resolvedText,
+  structural = EMPTY_STRUCTURAL,
+  nodeKey,
+  zeroWidth,
+}: RenderedEditableTextProps) => {
   useClaimEditableDOMCommit();
   const runtime = useEditableDOMRuntime();
   const contentRef = useRef<EditableTextContent>(null);
@@ -724,26 +727,31 @@ const RenderEditableText = ({
 
   return (
     <EditableTextContent ref={contentRef} runtime={runtime} textRef={textRef}>
-      {(bindTextRef) =>
-        renderText ? (
-          <RenderCallback
-            props={{
-              attributes: {
-                'data-editor-dom-sync': domTextSync.enabled
-                  ? (true as const)
-                  : undefined,
-                'data-editor-dom-sync-reason': domTextSync.reason ?? undefined,
-                'data-editor-node': 'text' as const,
-                'data-editor-path': path ? path.join(',') : undefined,
-                'data-editor-node-key': nodeKeyDOMValue,
-                ref: bindTextRef,
-              },
-              children: content,
-              text: { text: resolvedText, ...resolvedMarks },
-            }}
-            render={renderText}
-          />
-        ) : (
+      {(bindTextRef) => {
+        if (renderText) {
+          const textProps: RenderTextProps = {
+            attributes: {
+              'data-editor-dom-sync': domTextSync.enabled
+                ? (true as const)
+                : undefined,
+              'data-editor-dom-sync-reason': domTextSync.reason ?? undefined,
+              'data-editor-node': 'text' as const,
+              'data-editor-path': path ? path.join(',') : undefined,
+              'data-editor-node-key': nodeKeyDOMValue,
+              ref: bindTextRef,
+            },
+            children: content,
+            text: { text: resolvedText, ...resolvedMarks },
+          };
+
+          return isElementFactoryRenderer(renderText) ? (
+            renderText(textProps)
+          ) : (
+            <RenderCallback props={textProps} render={renderText} />
+          );
+        }
+
+        return (
           <EditorText
             domSync={domTextSync.enabled}
             domSyncReason={domTextSync.reason}
@@ -753,57 +761,14 @@ const RenderEditableText = ({
           >
             {content}
           </EditorText>
-        )
-      }
+        );
+      }}
     </EditableTextContent>
   );
 };
 
-const RevisionedEditableText = ({
-  editor,
-  nodeKey,
-  ...props
-}: Parameters<typeof RenderEditableText>[0] & {
-  editor: ReturnType<typeof useEditorContext>;
-}) => {
-  const selectDecoratedText = useCallback(
-    ({ text }: EditorTextSelectorContext) => {
-      const renderRevision = nodeKey
-        ? getDOMTextRenderRevision(editor, [nodeKey])
-        : 0;
-
-      return {
-        renderRevision,
-        resolvedMarks: text ? getTextMarks(text) : props.resolvedMarks,
-        resolvedText: text?.text ?? props.resolvedText,
-      };
-    },
-    [editor, nodeKey, props.resolvedMarks, props.resolvedText]
-  );
-  const decoratedText = useTextSelector(
-    selectDecoratedText,
-    (left, right) =>
-      left != null &&
-      left.renderRevision === right.renderRevision &&
-      left.resolvedText === right.resolvedText &&
-      sameMarks(left.resolvedMarks, right.resolvedMarks),
-    { nodeKey }
-  );
-  const { text: currentText } = readTextByKey(editor, nodeKey ?? null);
-  const resolvedMarks = currentText
-    ? getTextMarks(currentText)
-    : decoratedText.resolvedMarks;
-  const resolvedText = currentText?.text ?? decoratedText.resolvedText;
-  return (
-    <RenderEditableText
-      {...props}
-      nodeKey={nodeKey}
-      renderRevision={decoratedText.renderRevision}
-      resolvedMarks={resolvedMarks}
-      resolvedText={resolvedText}
-    />
-  );
-};
+const StaticEditableText = (props: RenderedEditableTextProps) =>
+  useRenderedEditableText(props);
 
 const BoundEditableText = ({
   marks,
@@ -880,22 +845,20 @@ const BoundEditableText = ({
     [boundRef, ref]
   );
 
-  return (
-    <RenderEditableText
-      {...props}
-      path={boundText.path ?? undefined}
-      decorations={decorations}
-      ref={combinedRef}
-      resolvedMarks={boundText.marks}
-      resolvedText={boundText.text}
-      renderRevision={boundText.renderRevision}
-      structural={structural}
-      nodeKey={resolvedNodeKey}
-    />
-  );
+  return useRenderedEditableText({
+    ...props,
+    decorations,
+    nodeKey: resolvedNodeKey,
+    path: boundText.path ?? undefined,
+    ref: combinedRef,
+    renderRevision: boundText.renderRevision,
+    resolvedMarks: boundText.marks,
+    resolvedText: boundText.text,
+    structural,
+  });
 };
 
-const DecoratedEditableText = ({
+export const DecoratedEditableText = ({
   marks = EMPTY_MARKS,
   path,
   ref,
@@ -928,9 +891,9 @@ const DecoratedEditableText = ({
   });
   const decorations = usePliteDecorationEntries(nodeKey);
   const structural = usePliteTextStructuralDecorations(nodeKey);
-  const { text: currentText } = readTextByKey(editor, nodeKey);
-  const resolvedMarks = currentText ? getTextMarks(currentText) : marks;
-  const resolvedText = currentText?.text ?? text;
+  const { text: initialText } = readTextByKey(editor, nodeKey);
+  const fallbackMarks = initialText ? getTextMarks(initialText) : marks;
+  const fallbackText = initialText?.text ?? text;
 
   const combinedRef = useCallback(
     (node: HTMLSpanElement | null) => {
@@ -940,17 +903,48 @@ const DecoratedEditableText = ({
     [boundRef, ref]
   );
 
-  const renderProps = {
+  const selectDecoratedText = useCallback(
+    ({ text: selectedText }: EditorTextSelectorContext) => {
+      const renderRevision = nodeKey
+        ? getDOMTextRenderRevision(editor, [nodeKey])
+        : 0;
+
+      return {
+        renderRevision,
+        resolvedMarks: selectedText
+          ? getTextMarks(selectedText)
+          : fallbackMarks,
+        resolvedText: selectedText?.text ?? fallbackText,
+      };
+    },
+    [editor, fallbackMarks, fallbackText, nodeKey]
+  );
+  const decoratedText = useTextSelector(
+    selectDecoratedText,
+    (left, right) =>
+      left != null &&
+      left.renderRevision === right.renderRevision &&
+      left.resolvedText === right.resolvedText &&
+      sameMarks(left.resolvedMarks, right.resolvedMarks),
+    { nodeKey }
+  );
+  const { text: currentText } = readTextByKey(editor, nodeKey);
+  const resolvedMarks = currentText
+    ? getTextMarks(currentText)
+    : decoratedText.resolvedMarks;
+  const resolvedText = currentText?.text ?? decoratedText.resolvedText;
+
+  return useRenderedEditableText({
     ...props,
-    path,
     decorations,
+    nodeKey,
+    path,
     ref: combinedRef,
+    renderRevision: decoratedText.renderRevision,
     resolvedMarks,
     resolvedText,
     structural,
-    nodeKey,
-  } satisfies Parameters<typeof RenderEditableText>[0];
-  return <RevisionedEditableText {...renderProps} editor={editor} />;
+  });
 };
 
 const EditableTextInner = ({
@@ -1001,7 +995,7 @@ const EditableTextInner = ({
   }
 
   return (
-    <RenderEditableText
+    <StaticEditableText
       {...props}
       decorations={[]}
       ref={ref}

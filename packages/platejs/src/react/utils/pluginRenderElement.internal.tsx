@@ -10,7 +10,12 @@ import type { RenderElementProps } from '../../lib';
 import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
 import { type EditorNodeProps, EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
-import { useRedrawWithBlock } from '../internal/block-redraws';
+import {
+  BlockRedrawContext,
+  useBlockRedraw,
+  useRedrawWithBlock,
+} from '../internal/block-redraws';
+import { usePlateRenderContext } from '../internal/plate-context';
 import { useEditorContext } from '../internal/plite-components';
 import {
   getElementNodeKey,
@@ -20,23 +25,54 @@ import { useEditorReadOnly, useClaimEditableDOMCommit } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
-import { ElementProvider } from '../stores/element/useElementStore';
+import {
+  renderElementProvider,
+  useElementProvider,
+} from '../stores/element/useElementStore';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 
 export type RenderElement = (
   props: EditorNodeProps & RenderElementProps & { path: Path }
 ) => React.ReactElement<any> | undefined;
 
-function ElementContent({
-  editor,
+export function PluginElementContent({
+  editor: initialEditor,
+  hasInjected = false,
   plugin,
   pluginContext,
+  resolvePath,
   ...initialProps
-}: (EditorNodeProps & RenderElementProps & { path: Path }) & {
+}: Omit<EditorNodeProps & RenderElementProps, 'path'> & {
+  hasInjected?: boolean;
+  path?: Path;
   pluginContext?: Record<string, unknown>;
+  resolvePath?: (
+    editor: Editor,
+    element: RenderElementProps['element'],
+    attributes: RenderElementProps['attributes']
+  ) => Path;
 }) {
+  const { editor, wrap: wrapRenderContext } =
+    usePlateRenderContext(initialEditor);
+  const path =
+    initialProps.path ??
+    resolvePath?.(editor, initialProps.element, initialProps.attributes) ??
+    failInvariant('Expected element path');
+  const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
+  const resolvedPluginContext =
+    pluginContext ?? createPluginContext(editor, plugin.name);
+  const elementProvider = useElementProvider({
+    element: initialProps.element,
+    entry: [initialProps.element, path],
+    path,
+    scope: plugin.name,
+  });
   useRedrawWithBlock();
-  let props = initialProps;
+  let props = {
+    ...resolvedPluginContext,
+    ...initialProps,
+    path,
+  } as EditorNodeProps & RenderElementProps & { path: Path };
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
   const renderedAttributes = usePlateRenderedAttributes(
@@ -56,7 +92,7 @@ function ElementContent({
   props = getRenderNodeProps({
     editor,
     plugin,
-    pluginContext,
+    pluginContext: resolvedPluginContext,
     props: props as any,
     readOnly,
   });
@@ -141,7 +177,17 @@ function ElementContent({
     }
   });
 
-  return component;
+  const rendered = wrapRenderContext(
+    renderElementProvider(elementProvider, component)
+  );
+
+  return blockRedrawVersion === null ? (
+    rendered
+  ) : (
+    <BlockRedrawContext value={blockRedrawVersion}>
+      {rendered}
+    </BlockRedrawContext>
+  );
 }
 
 export function AfterNodeChildren({ ...props }: any) {
@@ -178,22 +224,13 @@ export const pluginRenderElement = (
   const pluginContext = createPluginContext(editor, plugin);
 
   return function render(props) {
-    const { element, path } = props;
-
     return (
-      <ElementProvider
-        element={element}
-        entry={[element, path]}
-        path={path}
-        scope={plugin.name}
-      >
-        <ElementContent
-          {...props}
-          editor={editor}
-          plugin={plugin}
-          pluginContext={pluginContext}
-        />
-      </ElementProvider>
+      <PluginElementContent
+        {...props}
+        editor={editor}
+        plugin={plugin}
+        pluginContext={pluginContext}
+      />
     );
   };
 };

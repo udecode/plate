@@ -10,7 +10,7 @@ type Redraws = Readonly<{
 
 const REDRAWS = new WeakMap<Editor, Redraws>();
 
-const BlockRedrawContext = React.createContext(0);
+export const BlockRedrawContext = React.createContext(0);
 
 const subscribeNothing = () => () => {};
 const noVersion = () => 0;
@@ -50,8 +50,8 @@ const subscribe = (view: Editor, key: NodeKey, listener: () => void) => {
   };
 };
 
-export const useBlockRedraw = (view: Editor, path: Path) => {
-  const key = path.length === 1 ? view.key(path) : null;
+export const useBlockRedraw = (view: Editor, path: Path, enabled = true) => {
+  const key = enabled && path.length === 1 ? view.key(path) : null;
   const subscribeBlock = React.useCallback(
     (listener: () => void) =>
       key === null ? subscribeNothing() : subscribe(view, key, listener),

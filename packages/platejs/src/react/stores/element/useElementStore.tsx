@@ -126,16 +126,13 @@ export const useElementValue = (scope?: string): Element | null => {
 export const useElementStoreContext = (scope?: string) =>
   findMatchingStoreContext(React.useContext(ElementStoreContext), scope);
 
-export function ElementProvider({
-  children,
+export const useElementProvider = ({
   path,
   scope,
   ...props
-}: React.PropsWithChildren<
-  Partial<ElementStoreState> & {
-    scope?: string;
-  }
->) {
+}: Partial<ElementStoreState> & {
+  scope?: string;
+}) => {
   const element = props.element ?? null;
   const entry = props.entry ?? null;
   const elementPath = path ?? null;
@@ -169,10 +166,45 @@ export function ElementProvider({
     runtime.commitState(renderState);
   }, [renderState, runtime]);
 
-  return (
-    <ElementStoreContext value={storeContextValue}>
-      <StageElementRenderState runtime={runtime} state={renderState} />
-      <runtime.ValueContext value={element}>{children}</runtime.ValueContext>
-    </ElementStoreContext>
-  );
+  return {
+    element,
+    renderState,
+    runtime,
+    storeContextValue,
+  };
+};
+
+export const renderElementProvider = (
+  {
+    element,
+    renderState,
+    runtime,
+    storeContextValue,
+  }: ReturnType<typeof useElementProvider>,
+  children: React.ReactNode
+) => (
+  <ElementStoreContext value={storeContextValue}>
+    <StageElementRenderState runtime={runtime} state={renderState} />
+    <runtime.ValueContext value={element}>{children}</runtime.ValueContext>
+  </ElementStoreContext>
+);
+
+export function ElementProvider({
+  children,
+  path,
+  scope,
+  ...props
+}: React.PropsWithChildren<
+  Partial<ElementStoreState> & {
+    scope?: string;
+  }
+>) {
+  const provider = useElementProvider({
+    element: props.element,
+    entry: props.entry,
+    path,
+    scope,
+  });
+
+  return renderElementProvider(provider, children);
 }

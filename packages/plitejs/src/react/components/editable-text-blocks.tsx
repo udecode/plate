@@ -35,6 +35,7 @@ import {
   NODE_TO_PARENT,
   setEditableRootReveal,
 } from '../../dom/internal';
+import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   ElementContext,
   PliteContentRootInstanceContext,
@@ -153,9 +154,12 @@ import {
 } from './editable-descendant-binding';
 import { EditableExternalText } from './editable-external-text';
 import { sameDescendantBinding, sameNodeKeys } from './editable-node-equality';
-import { getEditableElementRenderer } from './editable-rendered-element';
 import {
-  EditableText,
+  getEditableElementRenderer,
+  useEditableElementBoundaryGuards,
+} from './editable-rendered-element';
+import {
+  DecoratedEditableText,
   type RenderLeafProps,
   type RenderPlaceholderProps,
   type RenderTextProps,
@@ -1075,7 +1079,25 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
   renderChildrenOverride?: (from?: number, to?: number) => ReactNode;
 }) => {
   const editor = useEditorContext();
+  const inheritedElementContext = React.useContext(ElementContext);
+  const [hasInheritedElementContext] = React.useState(
+    () => inheritedElementContext !== null
+  );
   const editableRuntime = useEditableDOMRuntime();
+  useIsomorphicLayoutEffect(() => {
+    editableRuntime?.claimReactCommit();
+  }, [
+    editableRuntime,
+    nodeKey,
+    placeholder,
+    placeholderRef,
+    renderChildrenOverride,
+    renderElement,
+    renderLeaf,
+    renderPlaceholder,
+    renderText,
+    renderVoid,
+  ]);
   const coverage = editableRuntime?.domCoverage;
   const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
   const lease = editableRuntime?.compositionLease;
@@ -1112,6 +1134,12 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     path,
     renderRevision,
   } = binding;
+  const usesElementFactory = isElementFactoryRenderer(renderElement);
+  useEditableElementBoundaryGuards(
+    usesElementFactory && node && !isEditableTextNode(node) ? node : null,
+    usesElementFactory && path ? path : null,
+    ownRenderRevision
+  );
   const containerBlockDecorations = usePliteContainerBlockDecorations(nodeKey);
   const containerBlockIndex = React.useMemo(
     () => indexContainerBlockDecorations(containerBlockDecorations),
@@ -1190,7 +1218,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
       parentChildren != null && path.at(-1) === parentChildren.length - 1;
 
     const content = (
-      <EditableText
+      <DecoratedEditableText
         isLast={isLast}
         key={`${nodeKey}:${renderRevision}`}
         marks={marks}
@@ -1206,6 +1234,10 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
         zeroWidth={resolveTextZeroWidth({ editor, node, path })}
       />
     );
+    if (hasInheritedElementContext) {
+      return content;
+    }
+
     return (
       <ElementContext
         value={
@@ -1259,7 +1291,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     }
 
     return (
-      <EditableText
+      <DecoratedEditableText
         isLast={index === drawnChildren.length - 1}
         key={`${childNodeKey}:${getDOMTextRenderRevision(editor, [
           childNodeKey,
@@ -1289,12 +1321,9 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
       index
     );
     return directText ? (
-      <EditableDescendantNodeWithChildren
-        nodeKey={childNodeKey}
-        key={childNodeKey}
-      >
+      <EditableDirectTextNode key={childNodeKey}>
         {directText}
-      </EditableDescendantNodeWithChildren>
+      </EditableDirectTextNode>
     ) : (
       <EditableDescendantNode
         key={childNodeKey}
@@ -1476,8 +1505,6 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
   const nodeRenderElement = renderElement;
 
   if (nodeRenderElement && slots) {
-    const RenderedElement = getEditableElementRenderer(nodeRenderElement);
-
     const renderElementProps = {
       attributes,
       element: node as TElement,
@@ -1499,10 +1526,12 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
         key={`${nodeKey}:${ownRenderRevision}`}
         value={{ element: node, nodeKey, path }}
       >
-        {React.createElement(RenderedElement, {
-          path,
-          props: renderElementProps,
-        })}
+        {usesElementFactory
+          ? nodeRenderElement(renderElementProps)
+          : React.createElement(getEditableElementRenderer(nodeRenderElement), {
+              path,
+              props: renderElementProps,
+            })}
       </ElementContext>
     );
   }
@@ -1543,25 +1572,15 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
   );
 };
 
-const EditableDescendantContent = React.memo(
-  EditableDescendantNodeInner
-) as typeof EditableDescendantNodeInner;
-
-const EditableDescendantNodeWithChildren = <TElement extends ElementNode>({
-  children,
-  nodeKey,
-  ...props
-}: Parameters<typeof EditableDescendantNodeInner<TElement>>[0] & {
-  children?: ReactNode;
-}) => {
+const EditableDirectTextNode = ({ children }: { children: ReactNode }) => {
   useClaimEditableDOMCommit();
 
-  return children ?? <EditableDescendantContent {...props} nodeKey={nodeKey} />;
+  return children;
 };
 
 export const EditableDescendantNode = React.memo(
-  EditableDescendantNodeWithChildren
-) as typeof EditableDescendantNodeWithChildren;
+  EditableDescendantNodeInner
+) as typeof EditableDescendantNodeInner;
 
 const EditableCoverageMaterializer = ({
   materialize,

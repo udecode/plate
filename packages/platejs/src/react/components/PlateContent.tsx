@@ -6,7 +6,7 @@ import type { Element, RootKey } from '../../facade';
 import { PliteEditorContent } from '../internal/plite-components';
 import {
   type EditorContentProps,
-  EditorContentView,
+  useEditorContentView,
 } from './EditorContentView.internal';
 
 export type {
@@ -32,13 +32,11 @@ function EditorContent<
   TElement extends Element = Element,
   TRoot extends RootKey = RootKey,
 >(props: EditorContentProps<TElement, TRoot>) {
-  return (
-    <EditorContentView
-      {...props}
-      editable={PliteEditorContent}
-      editableExtra={{}}
-    />
-  );
+  return useEditorContentView({
+    ...(props as unknown as EditorContentProps),
+    editable: PliteEditorContent,
+    editableExtra: {},
+  });
 }
 
 export { EditorContent };

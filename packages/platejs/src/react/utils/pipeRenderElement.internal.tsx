@@ -1,6 +1,10 @@
 import React from 'react';
 
-import type { Element, Path } from '../../facade';
+import {
+  type Element,
+  type Path,
+  setElementFactoryRendererCapability,
+} from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
@@ -24,7 +28,7 @@ import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRo
 import { EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
 import {
-  BlockRedraw,
+  BlockRedrawContext,
   useBlockRedraw,
   useRedrawWithBlock,
 } from '../internal/block-redraws';
@@ -37,11 +41,14 @@ import {
 import { useEditorReadOnly } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
-import { ElementProvider } from '../stores';
+import {
+  renderElementProvider,
+  useElementProvider,
+} from '../stores/element/useElementStore';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import {
   AfterNodeChildren,
-  pluginRenderElement,
+  PluginElementContent,
 } from './pluginRenderElement.internal';
 
 type InternalRenderElement = (props: RenderElementProps) => React.ReactNode;
@@ -96,8 +103,9 @@ const withOptionalPluginClass = (
 function FastElementWithPath({
   attributes,
   children,
-  editor,
+  editor: modelEditor,
   element,
+  hasInjected,
   plugin,
   slots,
 }: {
@@ -105,29 +113,72 @@ function FastElementWithPath({
   children: React.ReactNode;
   editor: Editor;
   element: Element;
+  hasInjected: boolean;
   plugin: AnyResolvedPlugin;
   slots: RenderElementProps['slots'];
 }) {
+  const { editor, wrap } = usePlateRenderContext(modelEditor);
   const path = getRenderedElementPath(editor, element, attributes);
+  const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
+  const elementProvider = useElementProvider({
+    element,
+    entry: [element, path],
+    path,
+    scope: plugin.name,
+  });
+  useRedrawWithBlock();
+  const readOnly = useEditorReadOnly();
+  const viewEditor = useEditorContext();
+  const pluginContext = createPluginContext(editor, plugin.name);
+  const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
+  const baseAttributes = withOptionalPluginClass(
+    attributes,
+    plugin.name,
+    isRenderEditOnly
+  );
+  const injectedAttributes = getFastInjectedAttributes({
+    attributes: baseAttributes,
+    editor,
+    element,
+    path,
+    readOnly,
+  });
+  const renderedAttributes = usePlateRenderedAttributes(
+    getElementNodeKey(viewEditor, element)
+  );
+  const mergedAttributes = mergePlateRenderedAttributes(
+    injectedAttributes,
+    renderedAttributes
+  );
+  const tag =
+    !isRenderEditOnly && typeof plugin.component === 'string'
+      ? plugin.component
+      : getDefaultElementTag(mergedAttributes);
 
-  return (
-    <ElementProvider
-      element={element}
-      entry={[element, path]}
-      path={path}
-      scope={plugin.name}
-    >
-      <FastElementBody
-        attributes={attributes}
-        editor={editor}
+  const rendered = wrap(
+    renderElementProvider(
+      elementProvider,
+      <EditorElement
+        {...pluginContext}
+        as={tag}
+        attributes={mergedAttributes}
         element={element}
-        path={path}
-        plugin={plugin}
         slots={slots}
       >
         {children}
-      </FastElementBody>
-    </ElementProvider>
+        {isRenderEditOnly
+          ? renderFallbackContentRoots(editor, element, slots)
+          : null}
+      </EditorElement>
+    )
+  );
+
+  return blockRedrawVersion === null ? (
+    rendered
+  ) : (
+    <BlockRedrawContext value={blockRedrawVersion}>
+      {rendered}
+    </BlockRedrawContext>
   );
 }
 
@@ -163,122 +214,13 @@ function getFastInjectedAttributes({
   );
 }
 
-function FastElementBody({
-  attributes,
-  children,
-  editor,
-  element,
-  path,
-  plugin,
-  slots,
-}: {
-  attributes: RenderElementProps['attributes'];
-  children: React.ReactNode;
-  editor: Editor;
-  element: Element;
-  path: Path;
-  plugin: AnyResolvedPlugin;
-  slots: RenderElementProps['slots'];
-}) {
-  useRedrawWithBlock();
-  const readOnly = useEditorReadOnly();
-  const viewEditor = useEditorContext();
-  const pluginContext = createPluginContext(editor, plugin.name);
-  const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
-  const baseAttributes = withOptionalPluginClass(
-    attributes,
-    plugin.name,
-    isRenderEditOnly
-  );
-  const injectedAttributes = getFastInjectedAttributes({
-    attributes: baseAttributes,
-    editor,
-    element,
-    path,
-    readOnly,
-  });
-  const renderedAttributes = usePlateRenderedAttributes(
-    getElementNodeKey(viewEditor, element)
-  );
-  const mergedAttributes = mergePlateRenderedAttributes(
-    injectedAttributes,
-    renderedAttributes
-  );
-  const tag =
-    !isRenderEditOnly && typeof plugin.component === 'string'
-      ? plugin.component
-      : getDefaultElementTag(mergedAttributes);
-
-  return (
-    <EditorElement
-      {...pluginContext}
-      as={tag}
-      attributes={mergedAttributes}
-      element={element}
-      slots={slots}
-    >
-      {children}
-      {isRenderEditOnly
-        ? renderFallbackContentRoots(editor, element, slots)
-        : null}
-    </EditorElement>
-  );
-}
-
 function FastIntrinsicElement({
   attributes,
   children,
-  editor,
+  editor: modelEditor,
   element,
+  hasInjected,
   isVoidTag,
-  plugin,
-  renderBelowNodes,
-  slots,
-  tag,
-}: {
-  attributes: RenderElementProps['attributes'];
-  children: React.ReactNode;
-  editor: Editor;
-  element: Element;
-  isVoidTag: boolean;
-  plugin: AnyResolvedPlugin;
-  renderBelowNodes: boolean;
-  slots: RenderElementProps['slots'];
-  tag: keyof HTMLElementTagNameMap;
-}) {
-  const path = getRenderedElementPath(editor, element, attributes);
-
-  return (
-    <ElementProvider
-      element={element}
-      entry={[element, path]}
-      path={path}
-      scope={plugin.name}
-    >
-      <FastIntrinsicElementBody
-        attributes={attributes}
-        editor={editor}
-        element={element}
-        isVoidTag={isVoidTag}
-        path={path}
-        plugin={plugin}
-        renderBelowNodes={renderBelowNodes}
-        slots={slots}
-        tag={tag}
-      >
-        {children}
-      </FastIntrinsicElementBody>
-    </ElementProvider>
-  );
-}
-
-function FastIntrinsicElementBody({
-  attributes,
-  children,
-  editor,
-  element,
-  isVoidTag,
-  path,
   plugin,
   renderBelowNodes,
   slots,
@@ -288,13 +230,23 @@ function FastIntrinsicElementBody({
   children: React.ReactNode;
   editor: Editor;
   element: Element;
+  hasInjected: boolean;
   isVoidTag: boolean;
-  path: Path;
   plugin: AnyResolvedPlugin;
   renderBelowNodes: boolean;
   slots: RenderElementProps['slots'];
   tag: keyof HTMLElementTagNameMap;
 }) {
+  const { editor, wrap: wrapRenderContext } =
+    usePlateRenderContext(modelEditor);
+  const path = getRenderedElementPath(editor, element, attributes);
+  const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
+  const elementProvider = useElementProvider({
+    element,
+    entry: [element, path],
+    path,
+    scope: plugin.name,
+  });
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
@@ -380,59 +332,50 @@ function FastIntrinsicElementBody({
         },
   };
 
-  if (effectiveIsVoidTag) {
-    return React.createElement(
-      'div',
-      fastElementProps,
-      React.createElement(effectiveTag, { contentEditable: false }),
-      elementChildren
-    );
-  }
-
-  return fallbackRoots
+  const rendered = effectiveIsVoidTag
     ? React.createElement(
-        effectiveTag,
+        'div',
         fastElementProps,
-        elementChildren,
-        fallbackRoots
+        React.createElement(effectiveTag, { contentEditable: false }),
+        elementChildren
       )
-    : React.createElement(effectiveTag, fastElementProps, elementChildren);
-}
+    : fallbackRoots
+      ? React.createElement(
+          effectiveTag,
+          fastElementProps,
+          elementChildren,
+          fallbackRoots
+        )
+      : React.createElement(effectiveTag, fastElementProps, elementChildren);
 
-function PluginElementWithPath({
-  editor,
-  plugin,
-  props,
-}: {
-  editor: Editor;
-  plugin: AnyResolvedPlugin;
-  props: RenderElementProps;
-}) {
-  const path = getRenderedElementPath(editor, props.element, props.attributes);
+  const wrapped = wrapRenderContext(
+    renderElementProvider(elementProvider, rendered)
+  );
 
-  const pluginContext = createPluginContext(editor, plugin.name);
-
-  return pluginRenderElement(
-    editor,
-    pluginContext.plugin
-  )({
-    ...pluginContext,
-    ...props,
-    path,
-  });
+  return blockRedrawVersion === null ? (
+    wrapped
+  ) : (
+    <BlockRedrawContext value={blockRedrawVersion}>
+      {wrapped}
+    </BlockRedrawContext>
+  );
 }
 
 function DefaultElementWithPath({
-  editor,
+  editor: modelEditor,
+  hasInjected,
   props,
 }: {
   editor: Editor;
+  hasInjected: boolean;
   props: RenderElementProps;
 }) {
+  const { editor, wrap } = usePlateRenderContext(modelEditor);
+  const path = getRenderedElementPath(editor, props.element, props.attributes);
+  const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
-  const path = getRenderedElementPath(editor, props.element, props.attributes);
   const renderedAttributes = usePlateRenderedAttributes(
     getElementNodeKey(viewEditor, props.element)
   );
@@ -452,14 +395,16 @@ function DefaultElementWithPath({
     }
   >;
   const { path: _path, ...nodeProps } = ctxProps;
+  const elementProvider = useElementProvider({
+    element: ctxProps.element,
+    entry: [ctxProps.element, path],
+    path,
+    scope: ctxProps.element.type ?? 'default',
+  });
 
-  return (
-    <ElementProvider
-      element={ctxProps.element}
-      entry={[ctxProps.element, path]}
-      path={path}
-      scope={ctxProps.element.type ?? 'default'}
-    >
+  const wrapped = wrap(
+    renderElementProvider(
+      elementProvider,
       <DefaultPlateElement
         {...nodeProps}
         as={getDefaultElementTag(attributes)}
@@ -469,7 +414,15 @@ function DefaultElementWithPath({
 
         <AfterNodeChildren {...nodeProps} />
       </DefaultPlateElement>
-    </ElementProvider>
+    )
+  );
+
+  return blockRedrawVersion === null ? (
+    wrapped
+  ) : (
+    <BlockRedrawContext value={blockRedrawVersion}>
+      {wrapped}
+    </BlockRedrawContext>
   );
 }
 
@@ -478,29 +431,22 @@ export const pipeRenderElement = (
   modelEditor: Editor,
   renderElementProp?: InternalRenderElement
 ): InternalRenderElement => {
-  const hasNodeWrappers =
-    getPlateRuntime(modelEditor).pluginCache.slots.wrapNode.length > 0;
+  const plateRuntime = getPlateRuntime(modelEditor);
+  const hasNodeWrappers = plateRuntime.pluginCache.slots.wrapNode.length > 0;
   const hasAfterNodeChildren =
-    getPlateRuntime(modelEditor).pluginCache.slots.afterNodeChildren.length > 0;
+    plateRuntime.pluginCache.slots.afterNodeChildren.length > 0;
+  const hasBelowNodeWrappers =
+    plateRuntime.pluginCache.slots.wrapNodeChildren.length > 0;
+  const injected = plateRuntime.pluginCache.inject.nodeProps;
+  const hasInjected = injected.element.length > 0 || injected.text.length > 0;
 
-  const render = (editor: Editor, props: RenderElementProps) => {
-    if (renderElementProp) {
-      const path = getRenderedElementPath(
-        editor,
-        props.element,
-        props.attributes
-      );
-      const rendered = renderElementProp({ ...props, path });
-
-      if (rendered != null) return rendered;
-    }
-
+  const renderDirect = (props: RenderElementProps) => {
     const plugin = getCompiledPlatePluginByType(
-      editor,
+      modelEditor,
       props.element.type
     ) as unknown as AnyResolvedPlugin | undefined;
     const binding = plugin
-      ? getCompiledPlateModelBinding(editor, plugin)
+      ? getCompiledPlateModelBinding(modelEditor, plugin)
       : undefined;
 
     if (plugin && binding?.kind === 'element') {
@@ -517,34 +463,17 @@ export const pipeRenderElement = (
             ? plugin.component
             : getDefaultElementTag(props.attributes);
         const isVoidTag = isHtmlVoidElementTag(Tag);
-        const hasBelowNodeWrappers =
-          getPlateRuntime(editor).pluginCache.slots.wrapNodeChildren.length > 0;
-        if (!inset && !hasBelowNodeWrappers) {
-          return (
-            <FastIntrinsicElement
-              attributes={props.attributes}
-              editor={editor}
-              element={props.element}
-              isVoidTag={isVoidTag}
-              plugin={plugin}
-              renderBelowNodes={false}
-              slots={props.slots}
-              tag={Tag}
-            >
-              {props.children}
-            </FastIntrinsicElement>
-          );
-        }
 
-        if (!inset && hasBelowNodeWrappers) {
+        if (!inset) {
           return (
             <FastIntrinsicElement
               attributes={props.attributes}
-              editor={editor}
+              editor={modelEditor}
               element={props.element}
+              hasInjected={hasInjected}
               isVoidTag={isVoidTag}
               plugin={plugin}
-              renderBelowNodes
+              renderBelowNodes={hasBelowNodeWrappers}
               slots={props.slots}
               tag={Tag}
             >
@@ -557,8 +486,9 @@ export const pipeRenderElement = (
           return (
             <FastElementWithPath
               attributes={props.attributes}
-              editor={editor}
+              editor={modelEditor}
               element={props.element}
+              hasInjected={hasInjected}
               plugin={plugin}
               slots={props.slots}
             >
@@ -566,51 +496,54 @@ export const pipeRenderElement = (
             </FastElementWithPath>
           );
         }
-
-        return (
-          <PluginElementWithPath
-            editor={editor}
-            plugin={plugin}
-            props={props}
-          />
-        );
       }
 
       return (
-        <PluginElementWithPath editor={editor} plugin={plugin} props={props} />
+        <PluginElementContent
+          {...(props as any)}
+          editor={modelEditor}
+          hasInjected={hasInjected}
+          plugin={plugin}
+          resolvePath={getRenderedElementPath}
+        />
       );
     }
 
-    return <DefaultElementWithPath editor={editor} props={props} />;
-  };
-
-  const RenderElement = ({ props }: { props: RenderElementProps }) => {
-    const { editor: viewEditor, wrap } = usePlateRenderContext(modelEditor);
-
-    return wrap(render(viewEditor, props));
-  };
-
-  const RenderInjectedElement = ({ props }: { props: RenderElementProps }) => {
-    const { editor: viewEditor, wrap } = usePlateRenderContext(modelEditor);
-    const version = useBlockRedraw(
-      viewEditor,
-      getRenderedElementPath(viewEditor, props.element, props.attributes)
+    return (
+      <DefaultElementWithPath
+        editor={modelEditor}
+        hasInjected={hasInjected}
+        props={props}
+      />
     );
-    const rendered = wrap(render(viewEditor, props));
+  };
+
+  if (!renderElementProp) {
+    return setElementFactoryRendererCapability(renderDirect);
+  }
+
+  const RenderCustomElement = ({ props }: { props: RenderElementProps }) => {
+    const { editor: viewEditor, wrap } = usePlateRenderContext(modelEditor);
+    const path = getRenderedElementPath(
+      viewEditor,
+      props.element,
+      props.attributes
+    );
+    const version = useBlockRedraw(viewEditor, path, hasInjected);
+    const rendered = renderElementProp({ ...props, path });
+    if (rendered == null) {
+      return renderDirect(props);
+    }
+    const wrapped = wrap(rendered);
 
     return version === null ? (
-      rendered
+      wrapped
     ) : (
-      <BlockRedraw version={version}>{rendered}</BlockRedraw>
+      <BlockRedrawContext value={version}>{wrapped}</BlockRedrawContext>
     );
   };
-  const injected = getPlateRuntime(modelEditor).pluginCache.inject.nodeProps;
-  const Render =
-    injected.element.length > 0 || injected.text.length > 0
-      ? RenderInjectedElement
-      : RenderElement;
 
-  return function renderElement(props) {
-    return <Render props={props} />;
-  };
+  return setElementFactoryRendererCapability((props) => (
+    <RenderCustomElement props={props} />
+  ));
 };

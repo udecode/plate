@@ -283,6 +283,7 @@ export {
   sameResult,
   setDOMTextSyncRendererCapability,
   setEditorTargetRuntime,
+  setElementFactoryRendererCapability,
   setRetainedTextFlowRendererCapability,
 } from 'plitejs/internal';
 export {

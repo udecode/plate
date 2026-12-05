@@ -340,7 +340,9 @@ export {
 export { createEditorSelectorStore } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
 export {
+  isElementFactoryRenderer,
   setDOMTextSyncRendererCapability,
+  setElementFactoryRendererCapability,
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';

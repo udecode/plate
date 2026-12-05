@@ -2,6 +2,7 @@ import * as React from 'react';
 
 import {
   setDOMTextSyncRendererCapability,
+  setElementFactoryRendererCapability,
   setRetainedTextFlowRendererCapability,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
@@ -18,7 +19,6 @@ import {
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { AnyBasePlugin, RenderTextProps } from '../../lib';
-import { EditorText } from '../components/plate-nodes';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
@@ -122,14 +122,16 @@ export const pipeRenderText = (
       return renderTextProp;
     }
 
-    return setRetainedTextFlowRendererCapability(
-      setDOMTextSyncRendererCapability(
-        ({ attributes, ...props }) => (
-          <span {...attributes}>{props.children}</span>
+    return setElementFactoryRendererCapability(
+      setRetainedTextFlowRendererCapability(
+        setDOMTextSyncRendererCapability(
+          ({ attributes, ...props }) => (
+            <span {...attributes}>{props.children}</span>
+          ),
+          () => true
         ),
         () => true
-      ),
-      () => true
+      )
     );
   }
 
@@ -241,8 +243,16 @@ export const pipeRenderText = (
       props: renderProps as any,
       readOnly,
     });
+    const mergedAttributes = mergeNodeAttributes(
+      ctxProps.attributes as unknown as Record<string, unknown>,
+      {
+        className: ctxProps.className,
+        style: ctxProps.style as Record<string, unknown> | undefined,
+      }
+    ) as unknown as React.HTMLAttributes<HTMLSpanElement> &
+      React.RefAttributes<HTMLSpanElement>;
 
-    return wrap(<EditorText {...ctxProps}>{children}</EditorText>);
+    return wrap(<span {...mergedAttributes}>{children}</span>);
   };
   const resolveDOMTextSync: Parameters<
     typeof setDOMTextSyncRendererCapability
@@ -255,12 +265,14 @@ export const pipeRenderText = (
     ) &&
     !textAttributeEntries.some(({ textKey }) => isMarkActive(marks, textKey));
 
-  return setRetainedTextFlowRendererCapability(
-    setDOMTextSyncRendererCapability(
-      (props) => <Renderer nodeProps={props} />,
-      resolveDOMTextSync
-    ),
-    ({ marks }) =>
-      Object.keys(marks).length === 0 && resolveDOMTextSync({ marks })
+  return setElementFactoryRendererCapability(
+    setRetainedTextFlowRendererCapability(
+      setDOMTextSyncRendererCapability(
+        (props) => <Renderer nodeProps={props} />,
+        resolveDOMTextSync
+      ),
+      ({ marks }) =>
+        Object.keys(marks).length === 0 && resolveDOMTextSync({ marks })
+    )
   );
 };

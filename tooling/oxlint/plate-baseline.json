@@ -432,12 +432,7 @@
       "((...args: Parameters<typeof base>) => {",
       "insert: customPolicy((base) => (...args: Parameters<typeof base>) => {"
     ],
-    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
-      "}: Parameters<typeof EditableDescendantNodeInner<TElement>>[0] & {"
-    ],
     "packages/plitejs/src/react/components/editable-text.tsx": [
-      "} satisfies Parameters<typeof RenderEditableText>[0];",
-      "}: Parameters<typeof RenderEditableText>[0] & {",
       "left: Parameters<typeof EditableTextInner>[0],",
       "right: Parameters<typeof EditableTextInner>[0]"
     ],

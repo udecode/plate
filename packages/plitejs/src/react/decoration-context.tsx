@@ -35,6 +35,7 @@ export type PliteDecorationStore = Readonly<{
   hasSources: () => boolean;
   hasStructuralDecorations: () => boolean;
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
+  registerSource: (source: DecorationSource<unknown, ReactNode>) => () => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
@@ -179,10 +180,16 @@ export const usePliteHasAnyChildTextStructural = (
 export const useRegisterPliteDecorationSource = (
   source: DecorationSource<unknown, ReactNode> | null
 ) => {
-  const register = useContext(DecorationRegistrationContext);
+  const manager = useContext(DecorationContext);
+  const explicitRegister = useContext(DecorationRegistrationContext);
 
   useIsomorphicLayoutEffect(
-    () => (source && register ? register(source) : undefined),
-    [register, source]
+    () =>
+      source
+        ? explicitRegister
+          ? explicitRegister(source)
+          : manager?.registerSource(source)
+        : undefined,
+    [explicitRegister, manager, source]
   );
 };

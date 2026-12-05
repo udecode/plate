@@ -54,17 +54,18 @@ export const getEditableElementRenderer = <TElement extends ElementNode>(
   let Boundary = RENDERER_BOUNDARIES.get(renderer);
   if (!Boundary) {
     // React copies top-level props eagerly. Nest them to preserve the lazy children getter.
-    Boundary = ({ path, props }) => {
-      useClaimEditableDOMInsertionCommit();
-      const rendered = (renderer as RenderElementRenderer)(props);
-      return isDevelopment ? (
-        <RenderedChildrenGuard element={props.element} path={path}>
-          {rendered}
-        </RenderedChildrenGuard>
-      ) : (
-        rendered
-      );
-    };
+    Boundary = isDevelopment
+      ? ({ path, props }) => {
+          useClaimEditableDOMInsertionCommit();
+          useRenderedChildrenGuard(props.element, path);
+
+          return (renderer as RenderElementRenderer)(props);
+        }
+      : ({ props }) => {
+          useClaimEditableDOMInsertionCommit();
+
+          return (renderer as RenderElementRenderer)(props);
+        };
     RENDERER_BOUNDARIES.set(renderer, Boundary);
   }
   return Boundary as ComponentType<
@@ -74,20 +75,29 @@ export const getEditableElementRenderer = <TElement extends ElementNode>(
   >;
 };
 
-const RenderedChildrenGuard = ({
-  children,
-  element,
-  path,
-}: {
-  children: React.ReactNode;
-  element: ElementNode;
-  path: Path;
-}) => {
+export const useEditableElementBoundaryGuards: (
+  element: ElementNode | null,
+  path: Path | null,
+  renderRevision?: number
+) => void = isDevelopment
+  ? (element, path, renderRevision) => {
+      useClaimEditableDOMInsertionCommit(element !== null);
+      useRenderedChildrenGuard(element, path, renderRevision);
+    }
+  : (element) => {
+      useClaimEditableDOMInsertionCommit(element !== null);
+    };
+
+const useRenderedChildrenGuard = (
+  element: ElementNode | null,
+  path: Path | null,
+  renderRevision?: number
+) => {
   const editor = useEditorContext();
   const runtime = useEditableDOMRuntime();
 
   useIsomorphicLayoutEffect(() => {
-    if (!runtime) return;
+    if (!runtime || !element || !path) return;
 
     const elementPath = editor.read.nodes.path(element) ?? path;
 
@@ -101,9 +111,7 @@ const RenderedChildrenGuard = ({
         runtime.renderContract.nominate(probe, 'commit');
       }
     });
-  }, [editor, element, path, runtime]);
-
-  return children;
+  }, [editor, element, path, renderRevision, runtime]);
 };
 
 const findUncoveredFirstText = (

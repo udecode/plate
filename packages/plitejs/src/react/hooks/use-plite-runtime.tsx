@@ -180,7 +180,7 @@ type MountedViewEditor = ReactRuntimeEditor<Value, PluginsOf<ReactEditorType>>;
 
 type MountedRootTarget = Readonly<{ shown: boolean; view: MountedViewEditor }>;
 
-type PliteRuntimeContextValue = {
+export type PliteRuntimeContextValue = {
   completeHistoryReplay: (replay: EditableHistoryReplay) => void;
   getActiveContentRootOwner: (root: RootKey) => PliteViewBoundaryOwner | null;
   getContentRootOwnerViewEditor: (
@@ -255,7 +255,7 @@ type PresentationLookups = {
 
 type RuntimeScopeLookups = Omit<PliteRuntimeContextValue, 'rootEditor'>;
 
-type PliteRuntimeProviderValue = Omit<
+export type PliteRuntimeProviderValue = Omit<
   RuntimeScopeLookups,
   keyof PresentationLookups | 'historyScope' | 'mountedEditor' | 'presentation'
 > &
@@ -420,7 +420,9 @@ const presentationMap = <K, T>(
   return map;
 };
 
-const ProviderContext = createContext<PliteRuntimeProviderValue | null>(null);
+export const ProviderContext = createContext<PliteRuntimeProviderValue | null>(
+  null
+);
 
 // In StrictMode, React calls a memo's function a second time and keeps the
 // first result. Without this cache, that second call would carry a context
@@ -455,6 +457,26 @@ const scopeOfView = (
   return context;
 };
 
+export const useSurfaceRuntimeScopeValue = (
+  mountedEditor: MountedViewEditor | null,
+  presentation: ViewPresentation | null,
+  providerOverride?: PliteRuntimeProviderValue
+) => {
+  const inheritedProvider = useContext(ProviderContext);
+  const provider =
+    providerOverride ??
+    inheritedProvider ??
+    failInvariant('A mounted surface requires an editor runtime provider.');
+
+  return useMemo(
+    () =>
+      mountedEditor
+        ? scopeOfView(provider, presentation, mountedEditor)
+        : withRootEditors(scopeRuntimeContext(provider, presentation, null)),
+    [mountedEditor, presentation, provider]
+  );
+};
+
 export const SurfaceRuntimeScope = ({
   children,
   mountedEditor,
@@ -464,18 +486,15 @@ export const SurfaceRuntimeScope = ({
   mountedEditor: MountedViewEditor | null;
   presentation: ViewPresentation | null;
 }) => {
-  const provider =
-    useContext(ProviderContext) ??
-    failInvariant('A mounted surface requires an editor runtime provider.');
-  const value = useMemo(
-    () =>
-      mountedEditor
-        ? scopeOfView(provider, presentation, mountedEditor)
-        : withRootEditors(scopeRuntimeContext(provider, presentation, null)),
-    [mountedEditor, presentation, provider]
-  );
+  const value = useSurfaceRuntimeScopeValue(mountedEditor, presentation);
 
   return <PliteRuntimeContext value={value}>{children}</PliteRuntimeContext>;
+};
+
+export const useEditingAreaRuntimeContextValue = () => {
+  const around = useRequiredPliteRuntimeContext();
+
+  return useMemo(() => withRootEditors(around), [around]);
 };
 
 export const EditingAreaRootEditors = ({
@@ -483,8 +502,7 @@ export const EditingAreaRootEditors = ({
 }: {
   children: ReactNode;
 }) => {
-  const around = useRequiredPliteRuntimeContext();
-  const value = useMemo(() => withRootEditors(around), [around]);
+  const value = useEditingAreaRuntimeContextValue();
 
   return <PliteRuntimeContext value={value}>{children}</PliteRuntimeContext>;
 };
@@ -639,7 +657,7 @@ export function useRequiredPliteRuntimeContext(): PliteRuntimeContextValue {
   return context;
 }
 
-function RuntimeModelCommitSubscriber({
+export function RuntimeModelCommitSubscriber({
   editor: runtime,
   onChange: handleSelectorChange,
 }: {
@@ -691,13 +709,7 @@ function RuntimeModelCommitSubscriber({
   return null;
 }
 
-export function EditorRuntimeProvider({
-  children,
-  editor: runtime,
-}: {
-  children: ReactNode;
-  editor: ReactEditorType;
-}) {
+export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
   const { selectorContext, onChange: handleSelectorChange } =
     useEditorSelectorContext();
   const reactEditor = toReactRuntimeEditor(runtime);
@@ -951,17 +963,32 @@ export function EditorRuntimeProvider({
     ]
   );
 
+  const defaultScope = useSurfaceRuntimeScopeValue(null, null, provider);
+
+  return { defaultScope, handleSelectorChange, provider };
+}
+
+export function EditorRuntimeProvider({
+  children,
+  editor: runtime,
+}: {
+  children: ReactNode;
+  editor: ReactEditorType;
+}) {
+  const { defaultScope, handleSelectorChange, provider } =
+    useEditorRuntimeProviderState(runtime);
+
   return (
     <PliteContentRootInstanceContext value={null}>
       <ProviderContext value={provider}>
-        <SurfaceRuntimeScope mountedEditor={null} presentation={null}>
+        <PliteRuntimeContext value={defaultScope}>
           <RuntimeModelCommitSubscriber
             editor={runtime}
             onChange={handleSelectorChange}
           />
           <EditorAnnouncementLiveRegion editor={runtime} />
           {children}
-        </SurfaceRuntimeScope>
+        </PliteRuntimeContext>
       </ProviderContext>
     </PliteContentRootInstanceContext>
   );

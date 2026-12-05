@@ -69,7 +69,8 @@ import { ReadOnlyContext } from '../hooks/use-editor-read-only';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
-  EditingAreaRootEditors,
+  PliteRuntimeContext,
+  useEditingAreaRuntimeContextValue,
   useOptionalPliteRuntimeContext,
   useRequiredPliteRuntimeContext,
 } from '../hooks/use-plite-runtime';
@@ -745,6 +746,8 @@ export const EditableDOMRoot = (
         ? true
         : undefined;
 
+  const editingAreaRuntime = useEditingAreaRuntimeContextValue();
+
   return (
     <ReadOnlyContext value={readOnly}>
       <ComposingContext value={isComposing}>
@@ -800,7 +803,9 @@ export const EditableDOMRoot = (
               }}
               suppressContentEditableWarning
             >
-              <EditingAreaRootEditors>{customChildren}</EditingAreaRootEditors>
+              <PliteRuntimeContext value={editingAreaRuntime}>
+                {customChildren}
+              </PliteRuntimeContext>
             </Component>
           </EditableDOMCommitFence>
         </EditableDOMRuntimeContext>

@@ -8,7 +8,7 @@ import React from 'react';
 
 import {
   type EditorContentProps,
-  EditorContentView,
+  useEditorContentView,
 } from './components/EditorContentView.internal';
 import type { Element, RootKey } from './core';
 
@@ -29,10 +29,9 @@ export const VirtualizedEditorContent = <
   estimatedBlockSize,
   overscan,
   ...props
-}: VirtualizedEditorContentProps<TElement, TRoot>) => (
-  <EditorContentView
-    {...props}
-    editable={PliteVirtualizedEditorContent}
-    editableExtra={{ estimatedBlockSize, overscan }}
-  />
-);
+}: VirtualizedEditorContentProps<TElement, TRoot>) =>
+  useEditorContentView({
+    ...(props as unknown as EditorContentProps),
+    editable: PliteVirtualizedEditorContent,
+    editableExtra: { estimatedBlockSize, overscan },
+  });

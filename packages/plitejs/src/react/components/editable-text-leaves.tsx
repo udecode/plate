@@ -1,6 +1,8 @@
 import React, { type CSSProperties, type ReactNode, type Ref } from 'react';
 
 import type { Path, Text as TextNode } from '../..';
+import { formatDOMStringText } from '../../dom/internal';
+import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   getDecorationSliceIdentity,
   type DecorationSlice,
@@ -13,7 +15,6 @@ import {
   type PlaceholderIntrinsicTag,
   EditorPlaceholder,
 } from './plite-placeholder';
-import { DecoratedTextString, TextString } from './text-string';
 import { ZeroWidthString } from './zero-width-string';
 
 const PLACEHOLDER_CONTAINER_STYLE: CSSProperties = {
@@ -197,14 +198,22 @@ export const renderTextLeaf = ({
     segment.text.length === 0 ? (
       <ZeroWidthString isMarkPlaceholder />
     ) : innermostDecoration ? (
-      <DecoratedTextString
-        attributes={innermostDecoration.attributes}
-        isTrailing={isTrailing}
+      <span
+        {...innermostDecoration.attributes}
+        data-editor-length={isTrailing ? segment.text.length : undefined}
+        data-editor-string
         ref={readRef}
-        text={segment.text}
-      />
+      >
+        {formatDOMStringText(segment.text, isTrailing)}
+      </span>
     ) : (
-      <TextString isTrailing={isTrailing} ref={readRef} text={segment.text} />
+      <span
+        data-editor-length={isTrailing ? segment.text.length : undefined}
+        data-editor-string
+        ref={readRef}
+      >
+        {formatDOMStringText(segment.text, isTrailing)}
+      </span>
     );
   const wrapperCount =
     segment.decorations.length - (innermostDecoration ? 1 : 0);
@@ -223,21 +232,24 @@ export const renderTextLeaf = ({
   }
   const attributes = getLeafAttributes(leafPosition);
 
-  return renderLeaf ? (
-    <RenderCallback
-      props={{
-        attributes,
-        children: content,
-        leaf: segment.marks,
-        leafPosition,
-        path,
-        text,
-      }}
-      render={renderLeaf}
-    />
-  ) : (
-    <EditorLeaf attributes={attributes}>{content}</EditorLeaf>
-  );
+  if (renderLeaf) {
+    const leafProps: RenderLeafProps = {
+      attributes,
+      children: content,
+      leaf: segment.marks,
+      leafPosition,
+      path,
+      text,
+    };
+
+    return isElementFactoryRenderer(renderLeaf) ? (
+      renderLeaf(leafProps)
+    ) : (
+      <RenderCallback props={leafProps} render={renderLeaf} />
+    );
+  }
+
+  return <EditorLeaf attributes={attributes}>{content}</EditorLeaf>;
 };
 
 export const renderEmptyTextLeaf = ({
@@ -290,19 +302,21 @@ export const renderEmptyTextLeaf = ({
     zeroWidthString
   );
 
-  return renderLeaf ? (
-    <RenderCallback
-      key="empty"
-      props={{
-        attributes: getLeafAttributes(),
-        children: content,
-        leaf: text,
-        path,
-        text,
-      }}
-      render={renderLeaf}
-    />
-  ) : (
-    <EditorLeaf key="empty">{content}</EditorLeaf>
-  );
+  if (renderLeaf) {
+    const leafProps: RenderLeafProps = {
+      attributes: getLeafAttributes(),
+      children: content,
+      leaf: text,
+      path,
+      text,
+    };
+
+    return isElementFactoryRenderer(renderLeaf) ? (
+      <React.Fragment key="empty">{renderLeaf(leafProps)}</React.Fragment>
+    ) : (
+      <RenderCallback key="empty" props={leafProps} render={renderLeaf} />
+    );
+  }
+
+  return <EditorLeaf key="empty">{content}</EditorLeaf>;
 };

@@ -11,6 +11,9 @@ const DOM_TEXT_SYNC_RENDERER_CAPABILITY = Symbol.for(
 const RETAINED_TEXT_FLOW_RENDERER_CAPABILITY = Symbol.for(
   'editor-runtime.retained-text-flow-renderer-capability'
 );
+const ELEMENT_FACTORY_RENDERER_CAPABILITY = Symbol.for(
+  'editor-runtime.element-factory-renderer-capability'
+);
 
 const defineRendererCapability =
   (key: symbol) =>
@@ -68,3 +71,22 @@ export const canSkipRendererForRetainedTextFlow = (
         | undefined
     )?.(context) ??
       false));
+
+/**
+ * Mark a renderer callback as a hookless React element factory so Plite can
+ * invoke it directly without inserting an intermediate `RenderCallback` or
+ * element renderer wrapper component.
+ */
+export const setElementFactoryRendererCapability = <TRenderer extends object>(
+  renderer: TRenderer
+): TRenderer =>
+  Object.defineProperty(renderer, ELEMENT_FACTORY_RENDERER_CAPABILITY, {
+    configurable: false,
+    enumerable: false,
+    value: true,
+    writable: false,
+  });
+
+export const isElementFactoryRenderer = (renderer: unknown): boolean =>
+  typeof renderer === 'function' &&
+  Reflect.get(renderer, ELEMENT_FACTORY_RENDERER_CAPABILITY) === true;

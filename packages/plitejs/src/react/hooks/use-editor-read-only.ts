@@ -2,6 +2,7 @@ import {
   createContext,
   createElement,
   useContext,
+  useMemo,
   type ReactNode,
 } from 'react';
 
@@ -13,13 +14,25 @@ import { useOptionalEditor } from './use-plite-runtime';
 
 export const ReadOnlyContext = createContext<boolean | undefined>(undefined);
 
-export const ExplicitReadOnlyOverrideContext = createContext<
-  boolean | undefined
->(undefined);
+export type ReadOnlyScope = Readonly<{
+  explicitOverride: boolean | undefined;
+  viewLockScope: ViewLockScope | undefined;
+}>;
 
-export const ViewLockScopeContext = createContext<ViewLockScope | undefined>(
-  undefined
+const DEFAULT_READ_ONLY_SCOPE: ReadOnlyScope = {
+  explicitOverride: undefined,
+  viewLockScope: undefined,
+};
+
+export const ReadOnlyScopeContext = createContext<ReadOnlyScope>(
+  DEFAULT_READ_ONLY_SCOPE
 );
+
+export const useViewLockScope = () =>
+  useContext(ReadOnlyScopeContext).viewLockScope;
+
+export const useExplicitReadOnlyOverride = () =>
+  useContext(ReadOnlyScopeContext).explicitOverride;
 
 const readViewReadOnly = (view: EditorStateView['view']) => view.isReadOnly();
 
@@ -42,20 +55,20 @@ export const EditorReadOnlyProvider = ({
   children,
   readOnly,
 }: EditorReadOnlyProviderProps) => {
-  const enclosingLock = useContext(ViewLockScopeContext);
+  const inheritedScope = useContext(ReadOnlyScopeContext);
+  const nextScope = useMemo<ReadOnlyScope>(
+    () => ({
+      explicitOverride: readOnly,
+      viewLockScope:
+        readOnly === undefined ? inheritedScope.viewLockScope : undefined,
+    }),
+    [inheritedScope.viewLockScope, readOnly]
+  );
 
   return createElement(
-    ExplicitReadOnlyOverrideContext.Provider,
-    { value: readOnly },
-    createElement(
-      ReadOnlyContext.Provider,
-      { value: readOnly },
-      createElement(
-        ViewLockScopeContext.Provider,
-        { value: readOnly === undefined ? enclosingLock : undefined },
-        children
-      )
-    )
+    ReadOnlyScopeContext.Provider,
+    { value: nextScope },
+    createElement(ReadOnlyContext.Provider, { value: readOnly }, children)
   );
 };
 
@@ -63,7 +76,7 @@ export const EditorReadOnlyProvider = ({
  * Get the current `readOnly` state of the active editor.
  */
 export const useEditorReadOnly = (): boolean => {
-  const explicitOverride = useContext(ExplicitReadOnlyOverrideContext);
+  const { explicitOverride } = useContext(ReadOnlyScopeContext);
   const insideEditingArea = useContext(PliteEditingAreaContext);
   const inheritedReadOnly = useContext(ReadOnlyContext);
   const target = useOptionalEditor();
