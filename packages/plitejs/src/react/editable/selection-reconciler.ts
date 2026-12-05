@@ -1170,6 +1170,7 @@ export const syncSelectionForBeforeInput = ({
     canImportDOMSelection &&
     type !== 'insertText' &&
     !type.startsWith('delete') &&
+    !didUseBeforeInputTargetRange &&
     domSelection &&
     domSelectionBelongsToEditor &&
     !IS_NODE_MAP_DIRTY.get(editor)

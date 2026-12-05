@@ -419,11 +419,15 @@ export const applyModelOwnedBeforeInputMutation = ({
       // programmatic access of paste events coming from external windows
       // like cypress where cy.window does not work realibly
       if (command?.kind === 'insert-data') {
-        applyModelOwnedDataTransferInput({ data: command.data, editor });
+        applyModelOwnedDataTransferInput({
+          data: command.data,
+          editor,
+          selection,
+        });
         return { kind: 'repair-caret' };
       }
       if (isDataTransferInput(data)) {
-        applyModelOwnedDataTransferInput({ data, editor });
+        applyModelOwnedDataTransferInput({ data, editor, selection });
         return { kind: 'repair-caret' };
       }
       const textCommand =

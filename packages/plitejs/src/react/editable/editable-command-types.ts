@@ -14,7 +14,7 @@ export type EditableCommand =
     }
   | { kind: 'history'; direction: 'redo' | 'undo' }
   | { kind: 'insert-break'; variant: 'open-line' | 'paragraph' | 'soft' }
-  | { kind: 'insert-data'; data: DataTransfer }
+  | { kind: 'insert-data'; data: DataTransfer; selection?: Range | Selection }
   | { kind: 'insert-text'; inputType?: string; text: string }
   | { kind: 'transpose-character' }
   | {

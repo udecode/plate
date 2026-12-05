@@ -971,7 +971,7 @@ export const applyEditableCommand = ({
 
           if (projected !== false) return projected;
 
-          const selection = readRuntimeSelection(editor);
+          const selection = command.selection ?? readRuntimeSelection(editor);
           const normalizedRange =
             selection && RangeApi.isRange(selection)
               ? normalizeEditableRangeForAtomicDecorations(
@@ -984,8 +984,21 @@ export const applyEditableCommand = ({
           return editor.update((tx) => {
             if (SelectionApi.isNode(selection)) {
               tx.selection.set(selection);
-            } else if (normalizedRange && normalizedRange !== selection) {
-              tx.selection.set(normalizedRange);
+            } else if (normalizedRange) {
+              if (
+                normalizedRange !== selection ||
+                (command.selection &&
+                  !RangeApi.equals(
+                    readRuntimeSelectionRange(editor),
+                    normalizedRange
+                  ))
+              ) {
+                tx.selection.set(normalizedRange);
+              } else if (command.selection) {
+                syncImplicitTargetToCurrentSelection(
+                  getEditorRuntimeOwner(editor)
+                );
+              }
             }
 
             return toReactRuntimeEditor(editor).api.dom.clipboard.insertData(
@@ -1098,12 +1111,18 @@ export const applyEditableCommand = ({
 export const applyModelOwnedDataTransferInput = ({
   data,
   editor,
+  selection,
 }: {
   data: DataTransfer;
   editor: ReactRuntimeEditor;
+  selection?: Range | Selection;
 }) =>
   applyEditableCommand({
-    command: { data, kind: 'insert-data' },
+    command: {
+      data,
+      kind: 'insert-data',
+      ...(selection !== undefined ? { selection } : {}),
+    },
     editor,
   });
 
