@@ -23,6 +23,7 @@ description: Enforce server-side redaction, propose-only AI agent sandboxes, mut
 - **Revision-pinned approvals & signed receipts:** Mints and verifies single-use domain-separated receipts for formal approvals, comparisons, voting quorums, signing packets, ink review gates, workspace checkpoints, and Git/MDX sync gates.
 - **Tamper-evident WORM audit chains:** Seals admitted commits, refusals, governance sign-offs, and exports into SHA-256 hash chains backed by PostgreSQL or Cloudflare D1, with crash recovery and compaction vetoes before archival.
 - **Scoped-writer single-room lens redaction:** Wires grant-bound `SyncServerOptions.lens` for live `read`, `suggest`, and `edit` peers in one room, enforcing partial-tree and sub-block text masking, silent hidden commits, grant-transition token fencing, presence coordinate masking, server write confinement, and signed append-only receipts (`kernel.createSubRoomConfig(...)` remains supported for separate rooms).
+- **Format & Style Transfer and locked presets:** Enforces structural-only style blueprint isolation, permission-scoped `CloudSafe` exemplar gating, raw and encoded exemplar canary-bleed diff blocking, separation of duties on org Building Blocks and Dropdown Presets, preset-bound dropdown option-set admission checks, job-bound suggest-only transfer fencing, and signed append-only audit receipts.
 
 ## Quickstart
 
@@ -49,7 +50,7 @@ export const syncServer = createSyncServer({ ...kernel.syncServerHooks(), storag
 
 ## Private reference included
 
-Running `npx @platejs/cli sync @plate-business/security-kernel` also copies `src/server/plate-security/security-kernel/README.md` into your repository. That private manual documents every `PlateSecurityPolicy` option (including refreshable AI Block CloudSafe egress, prompt-drift, audience-isolation, and proposal-only gates), PostgreSQL and Cloudflare D1 WORM storage adapters, sub-room and frame-limiter wiring, and `plate-security-hardening` skill notes.
+Running `npx @platejs/cli sync @plate-business/security-kernel` also copies `src/server/plate-security/security-kernel/README.md` into your repository. That private manual documents every `PlateSecurityPolicy` option (including Format & Style Transfer, refreshable AI Block CloudSafe egress, prompt-drift, audience-isolation, and proposal-only gates), PostgreSQL and Cloudflare D1 WORM storage adapters, sub-room and frame-limiter wiring, and `plate-security-hardening` skill notes.
 
 ## Related
 
