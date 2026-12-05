@@ -2394,6 +2394,40 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Skill & Plugin Studio (<SkillPluginStudio> compiling skills to PromptSkill with drift badges and 3 canonical OAuth/MCP connectors), recurring <ScheduledTasksPanel> writing tracked AuthoredPlugin diffs into artifacts, and <ToolApprovalCard> with Manual/Auto/Always Ask governance and secret-scrubbed argument diffs.',
+    files: [
+      {
+        path: 'components/editor/agent-automations.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/agent-automations', title: 'Agent Automations' }],
+      examples: ['agent-skills-tasks-demo'],
+    },
+    name: 'agent-automations',
+    title: 'Agent Skills, Tasks & Tool Approvals',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS React Server Component summary (<AgentAutomationsSummaryStatic>) and shared neutral badges/formatters for skills, connectors, scheduled tasks, and Org Managed Policy locks.',
+    files: [
+      {
+        path: 'components/editor/agent-automations-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/agent-automations', title: 'Agent Automations' }],
+      examples: ['agent-skills-tasks-demo'],
+    },
+    name: 'agent-automations-static',
+    title: 'Agent Automations Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
     files: [
       {

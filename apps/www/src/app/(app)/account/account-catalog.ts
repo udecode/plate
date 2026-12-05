@@ -299,6 +299,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Document Audio pre-TTS redaction & room-aware tab ACLs, live-reprojected cache anti-poisoning, CloudSafe egress block, onAdmit audio-button locks & append-only pda1. receipts',
       },
+      {
+        id: 'agent-automations-firewall',
+        title:
+          'Unattended Agent Automations firewall: mandatory Always Ask pause with single-use pat1. resume tokens, non-loosening Org Managed Policy, fire-time ACL & connector scope recheck, skill instruction-drift lock, secret-in-arguments refusal, compact suggest-only onAdmit gate & chained WORM audit',
+      },
     ],
     id: 'publishing',
   },
@@ -346,6 +351,28 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
 ];
 
 export const PRO_SLICES: readonly ProSliceItem[] = [
+  {
+    category: 'workspace',
+    demoHref: '/blocks/agent-skills-tasks-demo',
+    description:
+      'Self-hosted Cloudflare Worker + D1 + Cron Triggers runtime for user-authored agent skills, scheduled tasks, durable Always Ask pause/resume continuation tokens, AES-256-GCM AAD-bound connector vault (GitHub, Slack, MCP HTTP), and fail-closed Business policy.agentAutomations guard hooks.',
+    docHref: '/docs/pro/slices/agent-automations',
+    files: [
+      '@lib/agent-automations/agent-automation-engine.ts',
+      '@lib/agent-automations/agent-automations-store.ts',
+      '@lib/agent-automations/agent-automations-worker.ts',
+      '@lib/agent-automations/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 + Cron Triggers (zero platejs runtime)',
+    name: 'agent-automations',
+    registryDependencies: [
+      '@plate/agent-automation-engine',
+      '@plate/agent-automations',
+      '@plate/agent-automations-static',
+    ],
+    relatedPluginHref: '/docs/agent-automations',
+    title: 'Agent Automations & Scheduled Tasks',
+  },
   {
     category: 'workspace',
     demoHref: '/blocks/agent-projects-memory-demo',
@@ -922,13 +949,14 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      '14 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, agent project memory & branching, and mobile viewports.',
+      '15 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, agent project memory & branching, agent automations, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
       '~/tests/e2e/page-chrome-proof-suite.ts',
       '~/tests/e2e/doc-audio-proof-suite.ts',
       '~/tests/e2e/agent-memory-proof-suite.ts',
+      '~/tests/e2e/agent-automations-proof-suite.ts',
       '~/tests/e2e/plate-proof-suite.md',
     ],
     infra: 'Playwright test runner (local or CI)',
@@ -1136,7 +1164,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.42.0) with live agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Run deploy (v1.43.0) with live agent-automations, agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1194,7 +1222,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

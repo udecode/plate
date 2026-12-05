@@ -1,5 +1,5 @@
 {
-  "generation": "ef14fa9b0755dd2d07611a34df2f2f2ef1aacbe9334d39397b03782f32eb0079",
+  "generation": "063bf669d35c79dc133a5a2807c1e88ecf722e7dbe4ebf5bf2482f97d000633f",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8193,6 +8193,76 @@
           ]
         },
         {
+          "description": "Skill & Plugin Studio (<SkillPluginStudio> compiling skills to PromptSkill with drift badges and 3 canonical OAuth/MCP connectors), recurring <ScheduledTasksPanel> writing tracked AuthoredPlugin diffs into artifacts, and <ToolApprovalCard> with Manual/Auto/Always Ask governance and secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations",
+          "title": "Agent Skills, Tasks & Tool Approvals",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations-static",
+            "button",
+            "input",
+            "native-select",
+            "switch",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary (<AgentAutomationsSummaryStatic>) and shared neutral badges/formatters for skills, connectors, scheduled tasks, and Org Managed Policy locks.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations-static",
+          "title": "Agent Automations Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -9405,6 +9475,18 @@
             }
           ],
           "name": "agent-memory-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency agent automations engine: reusable skill specs compiled to PromptSkill with canonical SHA-256 instruction-drift digests, 3 canonical OAuth/MCP connector manifests (GitHub, Slack, MCP HTTP) with host pinning and SSRF blocking, monotonic non-loosening Org Managed Policy lattice, embedded-secret scanner and argument diffing, Vixie 5-field UTC Cron scheduler, and pause/resume run state machine.",
+          "files": [
+            {
+              "path": "lib/agent-automation-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-automation-engine",
           "type": "registry:lib"
         },
         {
@@ -11176,6 +11258,46 @@
             "@plate/agent-memory-engine",
             "@plate/basic-nodes",
             "@plate/editor"
+          ]
+        },
+        {
+          "description": "Author reusable $ skills and OAuth/MCP connectors in SkillPluginStudio, run recurring Scheduled Agent Tasks that propose tracked AuthoredPlugin diffs into a Plate Release Brief artifact, and approve or deny paused Always Ask tool calls with secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "examples/agent-skills-tasks-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ]
+          },
+          "name": "agent-skills-tasks-demo",
+          "title": "Agent skills, tasks & approvals",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "sheet",
+            "tabs"
           ]
         },
         {
@@ -23138,6 +23260,76 @@
           ]
         },
         {
+          "description": "Skill & Plugin Studio (<SkillPluginStudio> compiling skills to PromptSkill with drift badges and 3 canonical OAuth/MCP connectors), recurring <ScheduledTasksPanel> writing tracked AuthoredPlugin diffs into artifacts, and <ToolApprovalCard> with Manual/Auto/Always Ask governance and secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations",
+          "title": "Agent Skills, Tasks & Tool Approvals",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations-static",
+            "button",
+            "input",
+            "native-select",
+            "switch",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary (<AgentAutomationsSummaryStatic>) and shared neutral badges/formatters for skills, connectors, scheduled tasks, and Org Managed Policy locks.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations-static",
+          "title": "Agent Automations Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -24350,6 +24542,18 @@
             }
           ],
           "name": "agent-memory-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency agent automations engine: reusable skill specs compiled to PromptSkill with canonical SHA-256 instruction-drift digests, 3 canonical OAuth/MCP connector manifests (GitHub, Slack, MCP HTTP) with host pinning and SSRF blocking, monotonic non-loosening Org Managed Policy lattice, embedded-secret scanner and argument diffing, Vixie 5-field UTC Cron scheduler, and pause/resume run state machine.",
+          "files": [
+            {
+              "path": "lib/agent-automation-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-automation-engine",
           "type": "registry:lib"
         },
         {
@@ -26121,6 +26325,46 @@
             "@plate/agent-memory-engine",
             "@plate/basic-nodes",
             "@plate/editor"
+          ]
+        },
+        {
+          "description": "Author reusable $ skills and OAuth/MCP connectors in SkillPluginStudio, run recurring Scheduled Agent Tasks that propose tracked AuthoredPlugin diffs into a Plate Release Brief artifact, and approve or deny paused Always Ask tool calls with secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "examples/agent-skills-tasks-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ]
+          },
+          "name": "agent-skills-tasks-demo",
+          "title": "Agent skills, tasks & approvals",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "sheet",
+            "tabs"
           ]
         },
         {
@@ -38081,6 +38325,76 @@
           ]
         },
         {
+          "description": "Skill & Plugin Studio (<SkillPluginStudio> compiling skills to PromptSkill with drift badges and 3 canonical OAuth/MCP connectors), recurring <ScheduledTasksPanel> writing tracked AuthoredPlugin diffs into artifacts, and <ToolApprovalCard> with Manual/Auto/Always Ask governance and secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations",
+          "title": "Agent Skills, Tasks & Tool Approvals",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations-static",
+            "button",
+            "input",
+            "native-select",
+            "switch",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary (<AgentAutomationsSummaryStatic>) and shared neutral badges/formatters for skills, connectors, scheduled tasks, and Org Managed Policy locks.",
+          "files": [
+            {
+              "path": "components/editor/agent-automations-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-automations-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ],
+            "examples": [
+              "agent-skills-tasks-demo"
+            ]
+          },
+          "name": "agent-automations-static",
+          "title": "Agent Automations Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -39293,6 +39607,18 @@
             }
           ],
           "name": "agent-memory-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-dependency agent automations engine: reusable skill specs compiled to PromptSkill with canonical SHA-256 instruction-drift digests, 3 canonical OAuth/MCP connector manifests (GitHub, Slack, MCP HTTP) with host pinning and SSRF blocking, monotonic non-loosening Org Managed Policy lattice, embedded-secret scanner and argument diffing, Vixie 5-field UTC Cron scheduler, and pause/resume run state machine.",
+          "files": [
+            {
+              "path": "lib/agent-automation-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-automation-engine",
           "type": "registry:lib"
         },
         {
@@ -41064,6 +41390,46 @@
             "@plate/agent-memory-engine",
             "@plate/basic-nodes",
             "@plate/editor"
+          ]
+        },
+        {
+          "description": "Author reusable $ skills and OAuth/MCP connectors in SkillPluginStudio, run recurring Scheduled Agent Tasks that propose tracked AuthoredPlugin diffs into a Plate Release Brief artifact, and approve or deny paused Always Ask tool calls with secret-scrubbed argument diffs.",
+          "files": [
+            {
+              "path": "examples/agent-skills-tasks-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-automations",
+                "title": "Agent Automations"
+              }
+            ]
+          },
+          "name": "agent-skills-tasks-demo",
+          "title": "Agent skills, tasks & approvals",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "sheet",
+            "tabs"
           ]
         },
         {

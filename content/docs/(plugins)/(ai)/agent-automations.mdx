@@ -1,0 +1,177 @@
+---
+title: Agent Automations
+description: Author agent skills, schedule recurring agent tasks that write tracked suggestions, and approve risky tool calls with copied Plate UI.
+docs:
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/prompt-editor
+    title: Prompt Editor
+---
+
+<ComponentPreview
+  name="agent-skills-tasks-demo"
+  height="720px"
+  caption="Click Run Scheduled Brief. The run drafts a tracked section into the Release Brief and pauses on the Slack post until you approve it. Open Studio & Tasks to edit the skill, set connector rules, and schedule tasks."
+/>
+
+Agent Automations has four parts:
+
+- `<SkillPluginStudio>` edits a skill, shows its instruction digest, and compiles it to a `$` skill for [Prompt Editor](/docs/prompt-editor). It also renders one card per connector (GitHub, Slack, MCP over HTTP) with granted scopes, pinned hosts, and an `Auto`, `Always ask`, or `Deny` rule for each tool.
+- `<ScheduledTasksPanel>` lists recurring tasks, creates new ones from cron presets or a custom 5-field UTC cron, switches each task between `Manual` and `Auto`, and runs a task on demand. Paused tool calls collect in its approval inbox.
+- `<ToolApprovalCard>` shows one paused tool call: the tool, its connector, the risk class, any Org Managed Policy lock, and a diff of the arguments with secrets redacted. Reviewers pick `Approve once`, `Always ask`, or `Deny`.
+- `<AgentAutomationsSummaryStatic>` renders skills, connectors, tasks, and policy locks in a Server Component.
+
+All four use `agent-automation-engine.ts`, a pure module with no imports.
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+Start with an [Editor](/docs/editor) and [Suggestions](/docs/suggestion). Then add the components:
+
+```bash
+npx shadcn@latest add @plate/agent-automations
+```
+
+<ComponentSource name="agent-automations" />
+
+### Connect a run producer
+
+A run producer is your model call. It receives the pinned skill and the task, and returns the blocks to propose and the connector tool calls to make. It can be async.
+
+```tsx title="lib/release-brief-producer.ts"
+import type { AgentTaskRunProducer } from '@/components/editor/agent-automations';
+
+export const produceReleaseBrief: AgentTaskRunProducer = async ({
+  skill,
+  task,
+}) => {
+  const res = await fetch('/api/automations/draft', {
+    body: JSON.stringify({ skill: skill.name, task: task.id }),
+    method: 'POST',
+  });
+  return res.json();
+};
+```
+
+### Add the panels
+
+`useAgentAutomations` holds skills, tasks, per-tool rules, and the approval inbox for one editor. `run(task)` fires a task: it rechecks the skill digest, connector pins, scopes, and policy, writes the blocks as one tracked suggestion, and returns the tool calls that paused.
+
+```tsx title="components/editor/release-brief-editor.tsx" showLineNumbers
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import {
+  ScheduledTasksPanel,
+  SkillPluginStudio,
+  ToolApprovalCard,
+  useAgentAutomations,
+} from '@/components/editor/agent-automations';
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+import { createDemoAutomationFixtures } from '@/lib/agent-automation-engine';
+import { produceReleaseBrief } from '@/lib/release-brief-producer';
+
+const FIXTURES = createDemoAutomationFixtures();
+const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
+
+export function ReleaseBriefEditor() {
+  const editor = useCreateEditor({ plugins: PLUGINS });
+  const automations = useAgentAutomations({
+    ...FIXTURES,
+    editor,
+    produce: produceReleaseBrief,
+  });
+  const [skill] = automations.skills;
+  const [request] = automations.pending;
+
+  return (
+    <EditorRoot editor={editor}>
+      <SuggestionReviewBar />
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+      {request && (
+        <ToolApprovalCard onDecide={automations.decide} request={request} />
+      )}
+      {skill && (
+        <SkillPluginStudio
+          connectors={FIXTURES.connectors}
+          executionMode="auto"
+          onSkillChange={automations.updateSkill}
+          onToolOverrideChange={automations.setToolOverride}
+          orgPolicy={FIXTURES.orgPolicy}
+          skill={skill}
+          toolOverrides={automations.toolOverrides}
+        />
+      )}
+      <ScheduledTasksPanel
+        approvals={automations.approvals}
+        governance={automations.governance}
+        onApprovalDecide={automations.decide}
+        onRunComplete={automations.recordRun}
+        onTasksChange={automations.setTasks}
+        produce={produceReleaseBrief}
+        skills={automations.skills}
+        tasks={automations.tasks}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+`createDemoAutomationFixtures` returns example skills, connectors, tasks, and an org policy. Replace them with your own records. Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
+
+### Offer a skill in Prompt Editor
+
+`compileSkillToPromptSkill` turns a skill into the `PromptSkill` shape that `PromptEditor` lists under `$`:
+
+```tsx
+<PromptEditor skills={automations.skills.map((skill) => compileSkillToPromptSkill(skill))} />
+```
+
+### Server-rendered summary
+
+`<AgentAutomationsSummaryStatic>` uses no hooks and no client JavaScript:
+
+```tsx title="app/workspace/automations-summary.tsx"
+import { AgentAutomationsSummaryStatic } from '@/components/editor/agent-automations-static';
+import { createDemoAutomationFixtures } from '@/lib/agent-automation-engine';
+
+export function AutomationsSummary() {
+  const { connectors, orgPolicy, skills, tasks } =
+    createDemoAutomationFixtures();
+
+  return (
+    <AgentAutomationsSummaryStatic
+      connectors={connectors}
+      orgPolicy={orgPolicy}
+      skills={skills}
+      tasks={tasks}
+    />
+  );
+}
+```
+
+</Steps>
+
+## Runtime contracts
+
+- **Tracked writes:** A run writes its blocks as one `AuthoredPlugin` suggestion by `automation:scheduled-task`. Reviewers accept or reject it in `<SuggestionReviewBar>`. Only a `Deny` rule on `artifact.propose_diff` stops the write.
+- **Skill drift:** Each task pins the skill's `instructionDigestSha256`, a SHA-256 over its name, instructions, template, allowed tools, required connectors, and overrides. Editing any of these changes the digest, and the task refuses to run until someone re-pins it.
+- **Rule layers:** `evaluateToolGovernance` combines the Org Managed Policy, risk floors, the skill's `allowedTools`, the connector manifest, and the workspace, skill, and task overrides. The strictest rule wins. A lower layer can tighten a rule but never loosen it. When it tries, `nonLooseningClamped` is `true` and the UI shows the Org policy lock.
+- **Risk classes:** Risk comes from the tool catalog, not from the connector manifest. MCP over HTTP tools and unknown tools count as `external-send` and default to `Always ask`.
+- **Arguments:** The diff replaces secret-like values with `[REDACTED len=N sha256=...]`. When `detectSecretsInToolArguments` finds a secret that the model wrote into the arguments, the card refuses approval, because connectors attach credentials on the server.
+- **Cron:** Schedules use 5 UTC fields. The minimum interval comes from `minCronIntervalMinutes` (5 minutes by default), and schedules that never match a date, such as `0 0 31 2 *`, are rejected.
+- **Client checks are not authorization:** In this copied UI, policy, ACL, and credential checks run in the browser, and no tool call leaves it. Use the Pro and Business layers below to fire tasks on a schedule and enforce the rules on the server.
+
+## Pro and Business
+
+- **Plate Pro (`@plate-pro/agent-automations`):** A self-hosted Cloudflare Worker with a D1 store and Cron Triggers that fires scheduled tasks, plus one OAuth and MCP connector registry with pinned hosts and server-held credentials.
+- **Plate Business (`policy.agentAutomations`):** An unattended task firewall. A paused run resumes only with a signed `pat1.` human resume token. Each fire rechecks ACLs, scopes, and connector manifests, applies the non-loosening Org Managed Policy and the skill drift lock, and writes a WORM audit record. `plate verify --suite agent-automations` runs these checks in CI. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).

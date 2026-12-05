@@ -1,0 +1,76 @@
+---
+title: Agent Automations
+description: Run a self-hosted Cloudflare Worker with D1 and Cron Triggers for user-authored agent skills, scheduled tasks, Always Ask approval continuation tokens, and AES-256-GCM connector vaults.
+---
+
+<ComponentPreview
+  name="agent-skills-tasks-demo"
+  caption="Run a scheduled release brief that proposes a tracked Plate suggestion, pauses on an Org Managed Policy Always Ask gate with an argument diff card, and inspect skills, connectors, and schedules."
+/>
+
+<ProSliceInfo name="agent-automations" />
+
+## What it solves
+
+- Runs a zero-editor-runtime Cloudflare Worker (`createAgentAutomationsWorker`) over tenant-scoped D1 state (`D1AgentAutomationsStore`) with Cron Triggers (`scheduled`) and lease-fenced slot claims so scheduled tasks never double-fire.
+- Stores OAuth 2.1 and bearer MCP connector credentials for three canonical adapters (`github`, `slack`, and `mcp-http`) inside an AES-256-GCM vault with JSON-array AAD bound to tenant, space, connector, host allowlist, credential revision, and key version.
+- Enforces server-side Always Ask pauses with redacted argument diffs and signed single-use continuation tokens plus atomic resume claims and per-step idempotent effect journals.
+- Pairs directly with the MIT `<SkillPluginStudio>`, `<ScheduledTasksPanel>`, `<ToolApprovalCard>`, and `<AgentAutomationsSummaryStatic>` components plus `deploy-agent-automations-worker.mjs` in `plate-deploy-cloudflare` (`v1.42.0+`) and `agent-automations-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Wires into `@plate-business/security-kernel` and `plate verify --suite agent-automations` CI for non-loosening org policy clamping, fire-time creator ACL and connector scope rechecks, skill instruction-drift locks, secret-in-arguments refusal, suggest-only server admission, and append-only audit logs.
+
+## Quickstart
+
+```ts
+import { D1AgentAutomationsStore } from '@/lib/agent-automations/agent-automations-store';
+import { createAgentAutomationsWorker } from '@/lib/agent-automations/agent-automations-worker';
+
+function buildWorker(env: {
+  AUTOMATIONS_ENCRYPTION_KEY: string;
+  WORKSPACE_DB: D1Database;
+}) {
+  return createAgentAutomationsWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessAgentAutomationsGuard(),
+    requireBusinessGuard: true,
+    resolveWorkspaceContext: async (input) =>
+      resolveOrgAutomationContext(input),
+    store: new D1AgentAutomationsStore(env.WORKSPACE_DB),
+    vaultKeyRing: {
+      activeKey: env.AUTOMATIONS_ENCRYPTION_KEY,
+      activeKeyVersion: 'v1',
+    },
+  });
+}
+
+export default {
+  fetch(
+    request: Request,
+    env: { AUTOMATIONS_ENCRYPTION_KEY: string; WORKSPACE_DB: D1Database }
+  ) {
+    return buildWorker(env).fetch(request);
+  },
+  scheduled(
+    controller: ScheduledController,
+    env: { AUTOMATIONS_ENCRYPTION_KEY: string; WORKSPACE_DB: D1Database },
+    ctx: ExecutionContext
+  ) {
+    ctx.waitUntil(
+      buildWorker(env).scheduled({ scheduledTime: controller.scheduledTime })
+    );
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/agent-automations` or `npx @platejs/cli sync @plate-pro/agent-automations` copies `@/lib/agent-automations/README.md` into your repository with the 8-table D1 schema SQL, Cron Trigger config, key-rotation instructions, `plate-deploy-cloudflare` (`v1.42.0+`) deploy and smoke commands, and Business guard wiring.
+
+## Related
+
+- [Agent Automations](/docs/agent-automations)
+- [Plate Agent Starter](/docs/pro/slices/agent-starter)
+- [Agent Workspace](/docs/pro/slices/agent-workspace)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pricing](/pricing)

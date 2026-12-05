@@ -810,6 +810,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Author reusable $ skills and OAuth/MCP connectors in SkillPluginStudio, run recurring Scheduled Agent Tasks that propose tracked AuthoredPlugin diffs into a Plate Release Brief artifact, and approve or deny paused Always Ask tool calls with secret-scrubbed argument diffs.',
+    files: [
+      {
+        path: 'examples/agent-skills-tasks-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/agent-automations', title: 'Agent Automations' }],
+    },
+    name: 'agent-skills-tasks-demo',
+    title: 'Agent skills, tasks & approvals',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

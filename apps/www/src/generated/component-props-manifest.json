@@ -263,6 +263,153 @@
         "description": "Server-safe snapshot of one workspace artifact: title, kind, permission tier, its blocks as plain HTML, and the open review comment count. Pending tracked suggestions render as their accepted state unless `projection` is `'proposed'`."
       }
     ],
+    "agent-automations": [
+      {
+        "name": "AutomationModeSwitch",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "automation-mode-switch"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ label: string; onChange: (mode: AutomationExecutionMode) => void; value: AutomationExecutionMode; }>"
+        ]
+      },
+      {
+        "name": "ScheduledTasksPanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "approval-inbox-count",
+              "scheduled-task",
+              "scheduled-tasks-panel"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Lists and creates recurring scheduled agent tasks. `Run now` fires a task against the editor in context and collects paused tool calls in the inbox.",
+        "extends": [
+          "Readonly<{ approvals: readonly ToolApprovalRequest[]; className?: string; governance: AgentAutomationGovernance; onApprovalDecide?: ( request: ToolApprovalRequest, choice: ToolApprovalChoice ) => void; onRunComplete?: (result: AgentAutomationRunResult) => void; onTasksChange: (tasks: readonly ScheduledAgentTaskSpec[]) => void; produce: AgentTaskRunProducer; skills: readonly AgentSkillSpec[]; tasks: readonly ScheduledAgentTaskSpec[]; }>"
+        ]
+      },
+      {
+        "name": "SkillPluginStudio",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-skill-preview",
+              "skill-drift-badge",
+              "skill-plugin-studio"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Visual skill editor. Every edit revalidates the skill, recomputes its instruction digest, and compiles a `$` skill for `PromptEditor`. Tasks pinned to an older digest refuse to fire until you re-pin.",
+        "extends": [
+          "Readonly<{ className?: string; connectors: readonly AgentConnectorManifest[]; executionMode: AutomationExecutionMode; onPinDigest?: (digestSha256: string) => void; onSkillChange: (skill: AgentSkillSpec) => void; onToolOverrideChange: ( toolName: string, decision: ToolGovernanceDecision ) => void; orgPolicy: OrgAutomationManagedPolicy; pinnedDigestSha256?: string; skill: AgentSkillSpec; toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>; }>"
+        ]
+      },
+      {
+        "name": "ToolApprovalCard",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-risk"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "tool-approval-card",
+              "tool-approval-refusal",
+              "tool-argument-diff"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Inline or inbox approval card for one paused tool call. Shows the server-classified risk, Org Managed Policy locks, and a secret-scrubbed argument diff. Refuses approval when the model wrote secrets into the arguments, because connectors attach credentials on the server.",
+        "extends": [
+          "Readonly<{ className?: string; onDecide?: (request: ToolApprovalRequest, choice: ToolApprovalChoice) => void; request: ToolApprovalRequest; }>"
+        ]
+      }
+    ],
+    "agent-automations-static": [
+      {
+        "name": "AgentAutomationsSummaryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-automations-summary"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Server-safe summary of configured skills, connectors, scheduled tasks and Org Managed Policy locks. Renders with no client JavaScript.",
+        "extends": [
+          "Readonly<{ className?: string; connectors: readonly AgentConnectorManifest[]; orgPolicy: OrgAutomationManagedPolicy; skills: readonly AgentSkillSpec[]; tasks: readonly ScheduledAgentTaskSpec[]; }>"
+        ]
+      },
+      {
+        "name": "AutomationRiskPill",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-risk"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "automation-risk-pill"
+            ]
+          }
+        ],
+        "extends": [
+          "Readonly<{ className?: string; risk: ToolRiskLevel }>"
+        ]
+      },
+      {
+        "name": "OrgPolicyLockBadge",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-automations-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "org-policy-lock"
+            ]
+          }
+        ],
+        "extends": [
+          "Readonly<{ children?: React.ReactNode; className?: string; title?: string; }>"
+        ]
+      }
+    ],
     "agent-canvas": [
       {
         "name": "AgentCanvasStatic",

@@ -40,6 +40,7 @@ export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
 };
 
 const BUSINESS_SLICE_NAMES = new Set([
+  'agent-automations',
   'agent-memory',
   'approvals',
   'branch-review',
@@ -99,6 +100,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Listen to any document tab aloud with paragraph-synced highlighting, click inline Audio Summary and 2-Speaker Overview buttons, dictate via SpeculativeLane voice commands, and enforce redaction and CloudSafe local-only speech.',
       title: 'Document audio & voice',
+    },
+    'agent-skills-tasks-demo': {
+      description:
+        'Author reusable $ skills and OAuth/MCP connectors, run recurring scheduled agent tasks into tracked Plate artifact diffs, and govern Always Ask tool calls with secret-scrubbed argument diffs.',
+      title: 'Agent skills, tasks & approvals',
     },
     'doc-share-demo': {
       description:

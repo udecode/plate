@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: Ship production workspaces with Potion, Paper, Plate Agent, 39 copy-owned @plate-pro/* modules, and deploy skills.
+description: Ship production workspaces with Potion, Paper, Plate Agent, 40 copy-owned @plate-pro/* modules, and deploy skills.
 ---
 
-Plate Pro (`$1,490/yr` annual, `$124/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) delivers copy-owned full-stack templates, 39 `@plate-pro/*` modules, and 4 coding-agent skills for self-hosted deployment and upgrades.
+Plate Pro (`$1,490/yr` annual, `$124/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) delivers copy-owned full-stack templates, 40 `@plate-pro/*` modules, and 4 coding-agent skills for self-hosted deployment and upgrades.
 
 - **Zero vendor hosting:** Every template and Worker module runs inside your own Cloudflare, Vercel, Expo, or VPC infrastructure.
 - **Zero private `.npmrc` lock-in:** Modules install directly as owned TypeScript files via the shadcn and Plate CLIs using a Bearer `PLATE_API_KEY`.
@@ -22,10 +22,11 @@ Plate Pro includes four full-stack templates documented in [Pro Templates](/docs
 
 ## Copy-owned `@plate-pro/*` modules
 
-Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 39 modules into your codebase.
+Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 40 modules into your codebase.
 
 | Module | What it ships | Docs & Demo | Install command |
 | --- | --- | --- | --- |
+| `@plate-pro/agent-automations` | Self-hosted Cloudflare Worker, D1 store, and Cron Triggers for user-authored skills, scheduled tasks, Always Ask continuation tokens, and AES-256-GCM connector vaults | [Docs](/docs/pro/slices/agent-automations), [Demo](/blocks/agent-skills-tasks-demo) | `npx shadcn@latest add @plate-pro/agent-automations` |
 | `@plate-pro/agent-memory` | Zero-`platejs` Cloudflare Worker + D1/Postgres store for Project instructions & files, standalone FTS5 persistent memory with provenance citations, Incognito zero-persistence turns, and thread branch checkpoints | [Docs](/docs/pro/slices/agent-memory), [Demo](/blocks/agent-projects-memory-demo) | `npx shadcn@latest add @plate-pro/agent-memory` |
 | `@plate-pro/agent-starter` | Full-stack Next.js 16 + AI SDK v7 agent workspace starter with D1/Postgres persistence, Better Auth, `collab-do` sync, deploy and upgrade kits | [Docs](/docs/pro/slices/agent-starter), [Demo](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/agent-starter` |
 | `@plate-pro/agent-workspace` | Zero-`platejs` Cloudflare Worker & D1 atomic persistence for live agent artifacts, turn checkpoints, history rewind, and versioned share links | [Docs](/docs/pro/slices/agent-workspace), [Demo](/blocks/chat-doc-artifact-demo) | `npx shadcn@latest add @plate-pro/agent-workspace` |
@@ -54,7 +55,7 @@ Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/ins
 | `@plate-pro/live-blocks` | 47 Plate-styled vertical catalog components, zero-JS RSC static renderer, zero-`platejs` SpecStream & vision Worker, `If-Match` CAS actions, and `Records`/smart-chip bindings | [Docs](/docs/pro/slices/live-blocks), [Demo](/blocks/live-block-demo) | `npx shadcn@latest add @plate-pro/live-blocks` |
 | `@plate-pro/meeting-docs` | Botless browser/Electron audio & energy-VAD adapters, D1/Memory CAS session store, crash-safe zero-retention R2 audio discard Worker, and grounded EmailPress/Deck follow-up packs | [Docs](/docs/pro/slices/meeting-docs), [Demo](/blocks/meeting-to-spec-demo) | `npx shadcn@latest add @plate-pro/meeting-docs` |
 | `@plate-pro/playbooks` | Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, Worker API | [Docs](/docs/pro/slices/playbooks), [Demo](/blocks/playbook-demo) | `npx shadcn@latest add @plate-pro/playbooks` |
-| `@plate-pro/playwright-suite` | 14 runnable Playwright browser suites covering typing, IME composition, slash commands, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent project memory, and mobile | [Docs](/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
+| `@plate-pro/playwright-suite` | 15 runnable Playwright browser suites covering typing, IME composition, slash commands, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent project memory, agent automations, and mobile | [Docs](/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
 | `@plate-pro/potion-mobile` | Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, native tabs | [Docs](/docs/pro/slices/potion-mobile) | `npx shadcn@latest add @plate-pro/potion-mobile` |
 | `@plate-pro/procedures` | Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, human+agent run tools | [Docs](/docs/pro/slices/procedures), [Demo](/blocks/procedure-demo) | `npx shadcn@latest add @plate-pro/procedures` |
 | `@plate-pro/smart-chips` | Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot/Salesforce OAuth connectors, guarded write-back, webhook HMAC verification, Worker handlers | [Docs](/docs/pro/slices/smart-chips), [Demo](/blocks/smart-chip-demo) | `npx shadcn@latest add @plate-pro/smart-chips` |

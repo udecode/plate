@@ -206,4 +206,17 @@ export const registryLib: Registry['items'] = [
     name: 'agent-memory-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency agent automations engine: reusable skill specs compiled to PromptSkill with canonical SHA-256 instruction-drift digests, 3 canonical OAuth/MCP connector manifests (GitHub, Slack, MCP HTTP) with host pinning and SSRF blocking, monotonic non-loosening Org Managed Policy lattice, embedded-secret scanner and argument diffing, Vixie 5-field UTC Cron scheduler, and pause/resume run state machine.',
+    files: [
+      {
+        path: 'lib/agent-automation-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'agent-automation-engine',
+    type: 'registry:lib',
+  },
 ];

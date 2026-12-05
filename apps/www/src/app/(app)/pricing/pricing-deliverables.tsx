@@ -273,6 +273,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
     title: '工作区超级标签与 .base D1/JSON1 Worker',
   },
+  'agent-automations': {
+    description:
+      '独立 Cloudflare Worker、D1 状态存储与 Cron 定时触发器，支持用户自定义智能体技能、定时任务、Always Ask 持久化审批恢复令牌、AES-256-GCM 连接器密钥库（GitHub / Slack / MCP HTTP）以及 Business 安全门禁。',
+    infra: 'Cloudflare Workers + D1 + Cron 触发器（无需 platejs 运行时）',
+    title: '智能体自动化技能、连接器与定时任务 Worker',
+  },
   'doc-audio': {
     description:
       '独立 Cloudflare Worker、D1 状态存储与私有 R2 对象存储，实现按受众隔离的文档朗读、音频摘要、双人播客概览、转义 WebVTT 段落同步、Bearer Range 流式播放与 Business 安全门禁。',
@@ -297,7 +303,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
-    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.42.0），并执行 agent-memory、doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering（v1.43.0），并执行 agent-automations、agent-memory、doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
   'plate-deploy-expo':
     '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
   'plate-deploy-vercel':
@@ -309,6 +315,8 @@ const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
 const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'agent-artifact-workspace-security':
     '智能体产物章节锁、托管策略上限、零存在性泄露分享与签名回执',
+  'agent-automations-firewall':
+    '无人值守智能体自动化防火墙：强制 Always Ask 暂停与一次性 pat1. 恢复令牌、不可降级组织托管策略、触发时 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议 onAdmit 门禁与链式 WORM 审计',
   'agent-composer-security': '智能体输入器技能、DLP 与操控回执',
   'agent-confinement': '仅建议模式智能体写入隔离',
   'agent-memory-firewall-taint-isolation-incognito-gdpr':
