@@ -1,5 +1,5 @@
 {
-  "generation": "f82e02273c6f17b77a546a4cc8218524605971d6c61c76819f2600ba7385f227",
+  "generation": "c9b4e56898eda219a3bd98610aafa17eef80476416b99c7493d91e5c45364cf1",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -112,7 +112,7 @@
           "registryDependencies": [
             "@plate/diff-colors",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -418,7 +418,7 @@
             "@plate/user-directory",
             "button",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -819,7 +819,8 @@
           "registryDependencies": [
             "@plate/floating-popover",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -2002,7 +2003,8 @@
             "@plate/discussion",
             "@plate/suggestion",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -4764,7 +4766,8 @@
             "@plate/details",
             "@plate/editor",
             "@plate/indent",
-            "checkbox"
+            "checkbox",
+            "select"
           ]
         },
         {
@@ -5402,7 +5405,8 @@
           "registryDependencies": [
             "@plate/suggestion-style",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {
@@ -5446,7 +5450,7 @@
             "checkbox",
             "input",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -6513,6 +6517,7 @@
             "@plate/table-static",
             "button",
             "input",
+            "select",
             "textarea"
           ]
         },
@@ -15191,7 +15196,7 @@
           "registryDependencies": [
             "@plate/diff-colors",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -15497,7 +15502,7 @@
             "@plate/user-directory",
             "button",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -15898,7 +15903,8 @@
           "registryDependencies": [
             "@plate/floating-popover",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -17081,7 +17087,8 @@
             "@plate/discussion",
             "@plate/suggestion",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -19840,7 +19847,8 @@
             "@plate/details",
             "@plate/editor",
             "@plate/indent",
-            "checkbox"
+            "checkbox",
+            "select"
           ]
         },
         {
@@ -20478,7 +20486,8 @@
           "registryDependencies": [
             "@plate/suggestion-style",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {
@@ -20522,7 +20531,7 @@
             "checkbox",
             "input",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -21589,6 +21598,7 @@
             "@plate/table-static",
             "button",
             "input",
+            "select",
             "textarea"
           ]
         },
@@ -30267,7 +30277,7 @@
           "registryDependencies": [
             "@plate/diff-colors",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -30573,7 +30583,7 @@
             "@plate/user-directory",
             "button",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -30974,7 +30984,8 @@
           "registryDependencies": [
             "@plate/floating-popover",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -32157,7 +32168,8 @@
             "@plate/discussion",
             "@plate/suggestion",
             "button",
-            "input"
+            "input",
+            "select"
           ]
         },
         {
@@ -34914,7 +34926,8 @@
             "@plate/details",
             "@plate/editor",
             "@plate/indent",
-            "checkbox"
+            "checkbox",
+            "select"
           ]
         },
         {
@@ -35552,7 +35565,8 @@
           "registryDependencies": [
             "@plate/suggestion-style",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {
@@ -35596,7 +35610,7 @@
             "checkbox",
             "input",
             "label",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -36663,6 +36677,7 @@
             "@plate/table-static",
             "button",
             "input",
+            "select",
             "textarea"
           ]
         },

@@ -30,6 +30,13 @@ import {
 import * as React from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -44,6 +51,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { IndentKit } from '@/registry/components/editor/indent';
+
+const EMPTY_OPTION = '__empty__';
 
 /** Gate rules controlling when a workflow callout action can execute in a run. */
 export type ProcedureActionGate = Readonly<{
@@ -938,23 +947,38 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       </span>
       <span contentEditable={false}>
         {element.kind === 'choice' ? (
-          <select
-            aria-label={element.label}
-            className="h-5 rounded border bg-background px-1 text-xs"
+          <Select
             disabled={disabled}
-            value={typeof value === 'string' ? value : ''}
-            onChange={(event) => {
-              const next = event.target.value;
-              ctx?.onFieldChange(element.fieldId, next || undefined);
+            value={typeof value === 'string' ? value : EMPTY_OPTION}
+            onValueChange={(next) => {
+              if (next == null) return;
+
+              ctx?.onFieldChange(
+                element.fieldId,
+                next === EMPTY_OPTION ? undefined : next
+              );
             }}
           >
-            <option value="">Select…</option>
-            {(element.options ?? []).map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={element.label}
+              className="h-6 gap-1 bg-background px-2 text-xs data-[size=sm]:h-6 [&_svg]:size-3.5"
+              size="sm"
+            >
+              <SelectValue>
+                {(element.options ?? []).find(
+                  (option) => option.value === value
+                )?.label ?? 'Select…'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={EMPTY_OPTION}>Select…</SelectItem>
+              {(element.options ?? []).map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         ) : element.kind === 'multiple' ? (
           <span
             aria-label={element.label}

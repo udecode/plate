@@ -31,9 +31,12 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 const urlChangeClassName = [
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
@@ -723,29 +726,31 @@ export function Diff({
           {visibleEffects} of {totalEffects} effects
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect
-            aria-label="Filter comparison effects"
-            onChange={(event) => {
-              const next = event.target.value;
-
+          <Select
+            onValueChange={(next) => {
               setFilterDraft({
                 comparisonId: comparison.id,
-                kind:
-                  next === 'all'
-                    ? 'all'
-                    : (effectKinds.find((kind) => kind === next) ?? 'all'),
+                kind: effectKinds.find((kind) => kind === next) ?? 'all',
               });
             }}
-            size="sm"
             value={activeFilter}
           >
-            <NativeSelectOption value="all">All effects</NativeSelectOption>
-            {effectKinds.map((kind) => (
-              <NativeSelectOption key={kind} value={kind}>
-                {effectLabels[kind]}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            <SelectTrigger aria-label="Filter comparison effects" size="sm">
+              <SelectValue>
+                {activeFilter === 'all'
+                  ? 'All effects'
+                  : effectLabels[activeFilter]}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="all">All effects</SelectItem>
+              {effectKinds.map((kind) => (
+                <SelectItem key={kind} value={kind}>
+                  {effectLabels[kind]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             aria-label="Previous comparison group"
             disabled={visibleChanges.length === 0}

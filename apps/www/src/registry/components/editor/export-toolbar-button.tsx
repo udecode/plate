@@ -15,9 +15,12 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { DOCX_EXPORT_STYLES } from '@/registry/components/editor/docx-export';
 import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
@@ -240,20 +243,52 @@ const toastWarnings = (
   if (messages.length > 0) toast.warning(messages.join(' '));
 };
 
-const isExportFormat = (value: string): value is ExportFormat =>
-  value === 'docx' ||
-  value === 'html' ||
-  value === 'markdown' ||
-  value === 'pdf';
+type ExportSelectOption<T extends string> = { label: string; value: T };
 
-const isHtmlTheme = (value: string): value is HtmlTheme =>
-  value === 'auto' || value === 'dark' || value === 'light';
+function ExportSelect<T extends string>({
+  disabled,
+  id,
+  options,
+  value,
+  onValueChange,
+}: Readonly<{
+  disabled?: boolean;
+  id: string;
+  options: ReadonlyArray<ExportSelectOption<T>>;
+  value: T;
+  onValueChange: (value: T) => void;
+}>) {
+  return (
+    <Select
+      disabled={disabled}
+      value={value}
+      onValueChange={(nextValue) => {
+        const option = options.find((item) => item.value === nextValue);
 
-const isPageSizePreset = (value: string): value is PageSizePreset =>
-  value === 'a4' || value === 'default' || value === 'letter';
+        if (option) onValueChange(option.value);
+      }}
+    >
+      <SelectTrigger id={id} className="w-40" size="sm">
+        <SelectValue>
+          {options.find((option) => option.value === value)?.label}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
-const isWordProjection = (value: string): value is WordProjection =>
-  value === 'accepted' || value === 'proposed' || value === 'review';
+const HTML_THEME_OPTIONS: ReadonlyArray<ExportSelectOption<HtmlTheme>> = [
+  { label: 'Match app', value: 'auto' },
+  { label: 'Light', value: 'light' },
+  { label: 'Dark', value: 'dark' },
+];
 
 function ExportSwitch({
   checked,
@@ -482,6 +517,33 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       : hasStoredPageSettings;
   const effectivePageSizeChoice: PageSizePreset =
     pageSize === 'letter' && !hasDocumentDefaultPageSize ? 'default' : pageSize;
+  const formatOptions: Array<ExportSelectOption<ExportFormat>> = [
+    { label: 'Word (.docx)', value: 'docx' },
+    { label: 'PDF / Print', value: 'pdf' },
+    ...(markdownInstalled
+      ? [{ label: 'Markdown (.md)', value: 'markdown' } as const]
+      : []),
+    { label: 'HTML (.html)', value: 'html' },
+  ];
+  const suggestionOptions: Array<ExportSelectOption<WordProjection>> = [
+    ...(activeFormat === 'docx'
+      ? [{ label: 'Track changes', value: 'review' } as const]
+      : []),
+    { label: 'Include changes', value: 'proposed' },
+    { label: 'Exclude changes', value: 'accepted' },
+  ];
+  const pageSizeOptions: Array<ExportSelectOption<PageSizePreset>> = [
+    ...(hasDocumentDefaultPageSize
+      ? [
+          {
+            label: activeFormat === 'docx' ? 'Original' : 'Document',
+            value: 'default',
+          } as const,
+          { label: 'Letter', value: 'letter' } as const,
+        ]
+      : [{ label: 'Letter', value: 'default' } as const]),
+    { label: 'A4', value: 'a4' },
+  ];
 
   const naming = (exportedProjection: WordProjection) => {
     const name = filename?.trim() || exportedHeading(model, exportedProjection);
@@ -865,27 +927,13 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
             >
               Export format
             </Label>
-            <NativeSelect
+            <ExportSelect<ExportFormat>
               id={`${fieldId}-format`}
-              className="w-40"
               disabled={isExporting}
-              size="sm"
+              options={formatOptions}
               value={activeFormat}
-              onChange={(event) => {
-                if (isExportFormat(event.target.value)) {
-                  setFormat(event.target.value);
-                }
-              }}
-            >
-              <NativeSelectOption value="docx">Word (.docx)</NativeSelectOption>
-              <NativeSelectOption value="pdf">PDF / Print</NativeSelectOption>
-              {markdownInstalled && (
-                <NativeSelectOption value="markdown">
-                  Markdown (.md)
-                </NativeSelectOption>
-              )}
-              <NativeSelectOption value="html">HTML (.html)</NativeSelectOption>
-            </NativeSelect>
+              onValueChange={setFormat}
+            />
           </div>
 
           {activeFormat === 'docx' && (
@@ -915,16 +963,12 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
               >
                 Suggestions
               </Label>
-              <NativeSelect
+              <ExportSelect<WordProjection>
                 id={`${fieldId}-suggestions`}
-                className="w-40"
                 disabled={isExporting}
-                size="sm"
+                options={suggestionOptions}
                 value={activeFormat === 'docx' ? wordProjection : projection}
-                onChange={(event) => {
-                  const next = event.target.value;
-
-                  if (!isWordProjection(next)) return;
+                onValueChange={(next) => {
                   if (activeFormat === 'docx') {
                     setWordProjectionChoice(next);
                     if (next !== 'review') setProjectionChoice(next);
@@ -933,19 +977,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
                     setWordProjectionChoice(next);
                   }
                 }}
-              >
-                {activeFormat === 'docx' && (
-                  <NativeSelectOption value="review">
-                    Track changes
-                  </NativeSelectOption>
-                )}
-                <NativeSelectOption value="proposed">
-                  Include changes
-                </NativeSelectOption>
-                <NativeSelectOption value="accepted">
-                  Exclude changes
-                </NativeSelectOption>
-              </NativeSelect>
+              />
             </div>
           )}
 
@@ -958,34 +990,13 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
                 >
                   Page size
                 </Label>
-                <NativeSelect
+                <ExportSelect<PageSizePreset>
                   id={`${fieldId}-page-size`}
-                  className="w-40"
                   disabled={isExporting}
-                  size="sm"
+                  options={pageSizeOptions}
                   value={effectivePageSizeChoice}
-                  onChange={(event) => {
-                    if (isPageSizePreset(event.target.value)) {
-                      setPageSize(event.target.value);
-                    }
-                  }}
-                >
-                  {hasDocumentDefaultPageSize ? (
-                    <>
-                      <NativeSelectOption value="default">
-                        {activeFormat === 'docx' ? 'Original' : 'Document'}
-                      </NativeSelectOption>
-                      <NativeSelectOption value="letter">
-                        Letter
-                      </NativeSelectOption>
-                    </>
-                  ) : (
-                    <NativeSelectOption value="default">
-                      Letter
-                    </NativeSelectOption>
-                  )}
-                  <NativeSelectOption value="a4">A4</NativeSelectOption>
-                </NativeSelect>
+                  onValueChange={setPageSize}
+                />
               </div>
 
               <div className="flex items-center justify-between gap-3">
@@ -1015,22 +1026,13 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
               >
                 Theme
               </Label>
-              <NativeSelect
+              <ExportSelect<HtmlTheme>
                 id={`${fieldId}-html-theme`}
-                className="w-40"
                 disabled={isExporting}
-                size="sm"
+                options={HTML_THEME_OPTIONS}
                 value={htmlTheme}
-                onChange={(event) => {
-                  if (isHtmlTheme(event.target.value)) {
-                    setHtmlTheme(event.target.value);
-                  }
-                }}
-              >
-                <NativeSelectOption value="auto">Match app</NativeSelectOption>
-                <NativeSelectOption value="light">Light</NativeSelectOption>
-                <NativeSelectOption value="dark">Dark</NativeSelectOption>
-              </NativeSelect>
+                onValueChange={setHtmlTheme}
+              />
             </div>
           )}
 

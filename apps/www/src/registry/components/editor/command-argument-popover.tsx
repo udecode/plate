@@ -6,6 +6,13 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 import {
   type CommandArgument,
@@ -47,7 +54,7 @@ export function CommandArgumentForm({
   );
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const firstFieldRef = React.useRef<
-    HTMLInputElement | HTMLSelectElement | null
+    HTMLButtonElement | HTMLInputElement | null
   >(null);
   const idPrefix = React.useId();
 
@@ -77,6 +84,17 @@ export function CommandArgumentForm({
       role="group"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.key === 'Process') return;
+
+        const NodeCtor = event.currentTarget.ownerDocument.defaultView?.Node;
+
+        // A select's list is portaled outside the form; its keys stay with it.
+        if (
+          NodeCtor &&
+          event.target instanceof NodeCtor &&
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
@@ -129,25 +147,11 @@ export function CommandArgumentForm({
               </label>
 
               {arg.type === 'select' ? (
-                <select
-                  id={fieldId}
-                  ref={
-                    index === 0
-                      ? (node) => {
-                          firstFieldRef.current = node;
-                        }
-                      : undefined
-                  }
-                  aria-invalid={Boolean(error) || undefined}
-                  className={cn(
-                    'flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none',
-                    'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40',
-                    error && 'border-destructive'
-                  )}
-                  data-arg-name={arg.name}
+                <Select
                   value={values[arg.name] ?? ''}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
+                  onValueChange={(nextValue) => {
+                    if (nextValue == null) return;
+
                     setValues((prev) => ({ ...prev, [arg.name]: nextValue }));
                     if (error) {
                       setErrors((prev) => {
@@ -159,17 +163,36 @@ export function CommandArgumentForm({
                     }
                   }}
                 >
-                  {values[arg.name] === '' ? (
-                    <option disabled value="">
-                      Select {arg.label.toLowerCase()}…
-                    </option>
-                  ) : null}
-                  {arg.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    id={fieldId}
+                    ref={
+                      index === 0
+                        ? (node) => {
+                            firstFieldRef.current = node;
+                          }
+                        : undefined
+                    }
+                    aria-invalid={Boolean(error) || undefined}
+                    className="w-full"
+                    data-arg-name={arg.name}
+                    size="sm"
+                  >
+                    <SelectValue
+                      placeholder={`Select ${arg.label.toLowerCase()}…`}
+                    >
+                      {arg.options.find(
+                        (option) => option.value === values[arg.name]
+                      )?.label ?? `Select ${arg.label.toLowerCase()}…`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {arg.options.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : (
                 <Input
                   id={fieldId}

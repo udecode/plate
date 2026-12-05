@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import {
   AudioLinesIcon,
   CheckIcon,
-  ChevronDownIcon,
   FileTextIcon,
   FrameIcon,
   GitBranchIcon,
@@ -30,6 +29,13 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   activeWordIndexAt,
   applyVoiceFeedbackToEditor,
@@ -1152,25 +1158,34 @@ export function VoiceSuggestionsWorkspace({
             </Button>
 
             {selectableTargets.length > 0 && (
-              <span className="relative hidden items-center sm:inline-flex">
-                <select
-                  aria-label="Voice note target"
-                  className="h-8 max-w-36 appearance-none truncate rounded-full border border-border bg-background ps-2.5 pe-6 text-xs font-medium text-foreground disabled:opacity-50 sm:h-7"
-                  data-slot="voice-target-select"
+              <span className="hidden items-center sm:inline-flex">
+                <Select
                   disabled={branchOpen || phase.kind !== 'idle'}
-                  onChange={(event) => setSelectedTargetKey(event.target.value)}
+                  onValueChange={(next) => {
+                    if (next != null) setSelectedTargetKey(next);
+                  }}
                   value={activeTarget ? targetKeyOf(activeTarget) : ''}
                 >
-                  {selectableTargets.map((target) => (
-                    <option
-                      key={targetKeyOf(target)}
-                      value={targetKeyOf(target)}
-                    >
-                      {target.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDownIcon className="pointer-events-none absolute end-2 size-3 text-muted-foreground" />
+                  <SelectTrigger
+                    aria-label="Voice note target"
+                    className="h-8 max-w-36 gap-1 rounded-full bg-background ps-2.5 pe-2 text-xs font-medium text-foreground data-[size=sm]:h-8 sm:h-7 sm:data-[size=sm]:h-7 [&_svg]:size-3"
+                    data-slot="voice-target-select"
+                    size="sm"
+                  >
+                    <SelectValue>{activeTarget?.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {selectableTargets.map((target) => (
+                      <SelectItem
+                        key={targetKeyOf(target)}
+                        className="text-xs"
+                        value={targetKeyOf(target)}
+                      >
+                        {target.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </span>
             )}
 

@@ -2,11 +2,7 @@
 
 import * as CalendarPrimitive from '@ui-sdk/react/calendar';
 import { cn } from 'cn';
-import {
-  ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-} from 'lucide-react';
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
 import { DatePlugin } from 'platejs/date/react';
 import {
@@ -22,6 +18,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 const DAY_MS = 86_400_000;
@@ -44,28 +47,59 @@ const getDateLabel = (value: string) => {
   return RELATIVE_DAYS[(day - today) / DAY_MS] ?? dateFormat.format(day);
 };
 
-function DateCalendarDropdown({ kind }: { kind: 'month' | 'year' }) {
-  const Select =
+function DateCalendarDropdown({
+  controller,
+  kind,
+}: {
+  controller: CalendarPrimitive.CalendarController;
+  kind: 'month' | 'year';
+}) {
+  const CalendarSelect =
     kind === 'month'
       ? CalendarPrimitive.CalendarMonthSelect
       : CalendarPrimitive.CalendarYearSelect;
 
   return (
-    <Select
-      aria-label={kind === 'month' ? 'Month' : 'Year'}
-      className="absolute inset-0 cursor-pointer bg-popover opacity-0"
-      render={(props, state) => (
-        <span className="relative inline-flex h-7 items-center rounded-md border border-input px-2 text-sm font-medium shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
-          <select {...props} />
-          <span
-            aria-hidden="true"
-            className="flex items-center gap-1 select-none"
+    <CalendarSelect
+      render={(_props, state) => (
+        <Select
+          disabled={state.disabled}
+          value={String(state.value)}
+          onValueChange={(nextValue) => {
+            if (nextValue == null) return;
+
+            const [year, month] = controller.getMonth().split('-');
+
+            controller.setMonth(
+              kind === 'month'
+                ? `${year}-${nextValue.padStart(2, '0')}`
+                : `${nextValue}-${month}`,
+              { reason: 'select-change' }
+            );
+          }}
+        >
+          <SelectTrigger
+            aria-label={kind === 'month' ? 'Month' : 'Year'}
+            className="h-7 gap-1 px-2 font-medium data-[size=sm]:h-7 [&_svg]:size-3.5"
+            size="sm"
           >
-            {state.options.find((option) => option.value === state.value)
-              ?.label ?? state.value}
-            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-          </span>
-        </span>
+            <SelectValue>
+              {state.options.find((option) => option.value === state.value)
+                ?.label ?? state.value}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent className="max-h-60">
+            {state.options.map((option) => (
+              <SelectItem
+                key={option.value}
+                disabled={option.disabled}
+                value={String(option.value)}
+              >
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     />
   );
@@ -169,7 +203,10 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
           >
             {label}
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0">
+          <PopoverContent
+            className="w-auto p-0"
+            onClick={(event) => event.stopPropagation()}
+          >
             <CalendarPrimitive.Calendar
               className="group/calendar w-fit bg-transparent p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
               controller={calendarController}
@@ -186,11 +223,11 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
               }}
             >
               <div className="relative flex flex-col gap-4">
-                <div className="absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1">
+                <div className="pointer-events-none absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1">
                   <CalendarPrimitive.CalendarPrevious
                     className={cn(
                       buttonVariants({ variant: 'ghost' }),
-                      'z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
+                      'pointer-events-auto z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
                     )}
                   >
                     <ChevronLeftIcon className="size-4 rtl:rotate-180" />
@@ -198,7 +235,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                   <CalendarPrimitive.CalendarNext
                     className={cn(
                       buttonVariants({ variant: 'ghost' }),
-                      'z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
+                      'pointer-events-auto z-10 size-(--cell-size) p-0 select-none data-disabled:opacity-50'
                     )}
                   >
                     <ChevronRightIcon className="size-4 rtl:rotate-180" />
@@ -208,8 +245,14 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                 <CalendarPrimitive.CalendarGrid className="w-full border-collapse">
                   <caption className="mb-3">
                     <div className="flex h-(--cell-size) w-full items-center justify-center gap-1.5 px-(--cell-size)">
-                      <DateCalendarDropdown kind="month" />
-                      <DateCalendarDropdown kind="year" />
+                      <DateCalendarDropdown
+                        controller={calendarController}
+                        kind="month"
+                      />
+                      <DateCalendarDropdown
+                        controller={calendarController}
+                        kind="year"
+                      />
                     </div>
                   </caption>
                   <CalendarPrimitive.CalendarWeekdays className="[&>tr]:flex">

@@ -33,9 +33,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -91,6 +94,7 @@ const isKind = (value: string): value is FieldKind =>
 const isTest = (value: string): value is FieldTest =>
   Object.hasOwn(TEST_LABELS, value);
 const needsValue = (test: FieldTest) => test !== 'filled' && test !== 'blank';
+const ALWAYS_OPTION = '__always__';
 type ScalarFieldValue = boolean | number | string;
 
 const firstValue = ({
@@ -679,52 +683,66 @@ function FieldSettingsForm({
   const canAddRule = addable.length > 0;
   const rows: ReadonlyArray<FieldConditionTest | undefined> =
     rules.length > 0 ? rules : [undefined];
-  const targetSelect = (index: number, rule?: FieldConditionTest) => (
-    <NativeSelect
-      {...(listed
-        ? { 'aria-label': `Rule ${index + 1} field` }
-        : { id: `${fieldId}-condition` })}
-      size="sm"
-      value={rule ? `#${rule.ref}` : ''}
-      onChange={(event) => {
-        const entry = choices.find(
-          (choice) => `#${choice.fieldId}` === event.target.value
-        );
-        const next = entry && conditionOn(entry.fieldId, entry.node);
+  const targetLabel = (entry: (typeof choices)[number]) => {
+    const named =
+      entry.node.name === undefined
+        ? entry.node.label
+        : `${entry.node.label} (${entry.node.name})`;
 
-        if (!listed) {
-          update({ condition: next ? keepExtra(rule, next) : undefined });
-        } else if (next) {
-          writeRules(
-            rules.map((kept, at) =>
-              at === index ? keepExtra(kept, next) : kept
-            )
+    return entry.node.role === element.role
+      ? named
+      : `${named} · ${entry.node.role}`;
+  };
+  const targetSelect = (index: number, rule?: FieldConditionTest) => {
+    const picked = rule && choices.find((entry) => entry.fieldId === rule.ref);
+
+    return (
+      <Select
+        value={rule ? `#${rule.ref}` : ALWAYS_OPTION}
+        onValueChange={(nextValue) => {
+          if (nextValue == null) return;
+
+          const entry = choices.find(
+            (choice) => `#${choice.fieldId}` === nextValue
           );
-        }
-      }}
-    >
-      {!listed && <NativeSelectOption value="">Always</NativeSelectOption>}
-      {rule && !byId.has(rule.ref) && (
-        <NativeSelectOption value={`#${rule.ref}`}>
-          Missing field
-        </NativeSelectOption>
-      )}
-      {choices.map((entry) => {
-        const named =
-          entry.node.name === undefined
-            ? entry.node.label
-            : `${entry.node.label} (${entry.node.name})`;
+          const next = entry && conditionOn(entry.fieldId, entry.node);
 
-        return (
-          <NativeSelectOption key={entry.fieldId} value={`#${entry.fieldId}`}>
-            {entry.node.role === element.role
-              ? named
-              : `${named} · ${entry.node.role}`}
-          </NativeSelectOption>
-        );
-      })}
-    </NativeSelect>
-  );
+          if (!listed) {
+            update({ condition: next ? keepExtra(rule, next) : undefined });
+          } else if (next) {
+            writeRules(
+              rules.map((kept, at) =>
+                at === index ? keepExtra(kept, next) : kept
+              )
+            );
+          }
+        }}
+      >
+        <SelectTrigger
+          {...(listed
+            ? { 'aria-label': `Rule ${index + 1} field` }
+            : { id: `${fieldId}-condition` })}
+          className="min-w-0 flex-1"
+          size="sm"
+        >
+          <SelectValue>
+            {picked ? targetLabel(picked) : rule ? 'Missing field' : 'Always'}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {!listed && <SelectItem value={ALWAYS_OPTION}>Always</SelectItem>}
+          {rule && !byId.has(rule.ref) && (
+            <SelectItem value={`#${rule.ref}`}>Missing field</SelectItem>
+          )}
+          {choices.map((entry) => (
+            <SelectItem key={entry.fieldId} value={`#${entry.fieldId}`}>
+              {targetLabel(entry)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  };
 
   return (
     <div className="grid grid-cols-[5rem_1fr] items-center gap-2 text-sm">
@@ -737,20 +755,25 @@ function FieldSettingsForm({
       />
       <FieldNameInput element={element} writeName={writeName} />
       <Label htmlFor={`${fieldId}-kind`}>Kind</Label>
-      <NativeSelect
-        id={`${fieldId}-kind`}
-        size="sm"
+      <Select
         value={kind}
-        onChange={(event) => {
-          if (isKind(event.target.value)) update({ kind: event.target.value });
+        onValueChange={(nextValue) => {
+          if (nextValue != null && isKind(nextValue)) {
+            update({ kind: nextValue });
+          }
         }}
       >
-        {Object.entries(KINDS).map(([value, label]) => (
-          <NativeSelectOption key={value} value={value}>
-            {label}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        <SelectTrigger id={`${fieldId}-kind`} size="sm">
+          <SelectValue>{KINDS[kind]}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {Object.entries(KINDS).map(([value, label]) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       <Label htmlFor={`${fieldId}-role`}>Role</Label>
       <Input
         id={`${fieldId}-role`}
@@ -838,19 +861,22 @@ function FieldSettingsForm({
         Show when
       </Label>
       {listed && (
-        <NativeSelect
-          aria-label="Match"
-          size="sm"
+        <Select
           value={match}
-          onChange={(event) => {
-            const form = event.target.value;
-
+          onValueChange={(form) => {
             if (form === 'all' || form === 'any') writeRules(rules, form);
           }}
         >
-          <NativeSelectOption value="all">Match all</NativeSelectOption>
-          <NativeSelectOption value="any">Match any</NativeSelectOption>
-        </NativeSelect>
+          <SelectTrigger aria-label="Match" size="sm">
+            <SelectValue>
+              {match === 'all' ? 'Match all' : 'Match any'}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Match all</SelectItem>
+            <SelectItem value="any">Match any</SelectItem>
+          </SelectContent>
+        </Select>
       )}
       {rows.map((rule, index) => {
         const target = rule ? byId.get(rule.ref)?.node : undefined;
@@ -881,7 +907,7 @@ function FieldSettingsForm({
             key={index}
             className="col-start-2 flex min-w-0 flex-col gap-1"
           >
-            <div className="flex gap-1 *:data-[slot=native-select-wrapper]:min-w-0 *:data-[slot=native-select-wrapper]:flex-1">
+            <div className="flex gap-1">
               {targetSelect(index, rule)}
               {listed && (
                 <Button
@@ -898,31 +924,37 @@ function FieldSettingsForm({
             </div>
             {rule && target && (
               <div className="flex items-center gap-1">
-                <NativeSelect
-                  aria-label={listed ? `Rule ${index + 1} test` : 'Test'}
-                  size="sm"
+                <Select
                   value={rule.test}
-                  onChange={(event) => {
-                    if (!isTest(event.target.value)) return;
+                  onValueChange={(nextTest) => {
+                    if (nextTest == null || !isTest(nextTest)) return;
 
                     setRule(
                       conditionOn(
                         rule.ref,
                         target,
-                        event.target.value,
-                        fitsRuleValue(target, event.target.value, rule.value)
+                        nextTest,
+                        fitsRuleValue(target, nextTest, rule.value)
                           ? rule.value
                           : undefined
                       )
                     );
                   }}
                 >
-                  {[...new Set([...tests, rule.test])].map((test) => (
-                    <NativeSelectOption key={test} value={test}>
-                      {TEST_LABELS[test]}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger
+                    aria-label={listed ? `Rule ${index + 1} test` : 'Test'}
+                    size="sm"
+                  >
+                    <SelectValue>{TEST_LABELS[rule.test]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[...new Set([...tests, rule.test])].map((test) => (
+                      <SelectItem key={test} value={test}>
+                        {TEST_LABELS[test]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 {needsValue(rule.test) && tests.includes(rule.test) && (
                   <FieldValueInput
                     key={rule.ref}
@@ -1384,7 +1416,7 @@ function FieldCountsInput({
   );
 }
 
-const NO_OPTION = '';
+const NO_OPTION = '__none__';
 const optionToken = (option: FieldOption) => `option:${option.value}`;
 
 const entryOf = (
@@ -1444,30 +1476,37 @@ function FieldValueInput({
     const picked = options?.find((option) => option.value === value);
 
     return (
-      <NativeSelect
-        aria-label={label}
-        size="sm"
+      <Select
         value={picked ? optionToken(picked) : NO_OPTION}
-        onChange={(event) => {
+        onValueChange={(nextValue) => {
           const option = options?.find(
-            (entry) => optionToken(entry) === event.target.value
+            (entry) => optionToken(entry) === nextValue
           );
 
           if (option) onChange(option.value);
-          else if (event.target.value === NO_OPTION && clearable) {
+          else if (nextValue === NO_OPTION && clearable) {
             onChange(undefined);
           }
         }}
       >
-        {(clearable || !picked) && (
-          <NativeSelectOption value={NO_OPTION}>None</NativeSelectOption>
-        )}
-        {options?.map((option, index) => (
-          <NativeSelectOption key={option.value} value={optionToken(option)}>
-            {optionLabel(option, index)}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        <SelectTrigger aria-label={label} size="sm">
+          <SelectValue>
+            {picked
+              ? optionLabel(picked, options?.indexOf(picked) ?? 0)
+              : 'None'}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {(clearable || !picked) && (
+            <SelectItem value={NO_OPTION}>None</SelectItem>
+          )}
+          {options?.map((option, index) => (
+            <SelectItem key={option.value} value={optionToken(option)}>
+              {optionLabel(option, index)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
 

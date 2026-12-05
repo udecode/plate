@@ -97,7 +97,7 @@
       "registryDependencies": [
         "https://platejs.org/r/diff-colors.json",
         "button",
-        "native-select"
+        "select"
       ],
       "files": [
         {
@@ -383,7 +383,7 @@
         "https://platejs.org/r/user-directory.json",
         "button",
         "label",
-        "native-select"
+        "select"
       ],
       "files": [
         {
@@ -778,7 +778,8 @@
       "registryDependencies": [
         "https://platejs.org/r/floating-popover.json",
         "button",
-        "input"
+        "input",
+        "select"
       ],
       "files": [
         {
@@ -1926,7 +1927,8 @@
         "https://platejs.org/r/discussion.json",
         "https://platejs.org/r/suggestion.json",
         "button",
-        "input"
+        "input",
+        "select"
       ],
       "files": [
         {
@@ -4667,7 +4669,8 @@
         "https://platejs.org/r/details.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/indent.json",
-        "checkbox"
+        "checkbox",
+        "select"
       ],
       "files": [
         {
@@ -5298,7 +5301,8 @@
       "registryDependencies": [
         "https://platejs.org/r/suggestion-style.json",
         "button",
-        "popover"
+        "popover",
+        "select"
       ],
       "files": [
         {
@@ -5336,7 +5340,7 @@
         "checkbox",
         "input",
         "label",
-        "native-select"
+        "select"
       ],
       "files": [
         {
@@ -6371,6 +6375,7 @@
         "https://platejs.org/r/table-static.json",
         "button",
         "input",
+        "select",
         "textarea"
       ],
       "files": [

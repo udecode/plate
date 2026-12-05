@@ -17,6 +17,13 @@ import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 import { isInertRemoteMedia } from './inert-remote-media';
 import {
@@ -191,20 +198,32 @@ function FieldSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-      {label}
-      <select
-        className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span aria-hidden>{label}</span>
+      <Select
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onValueChange={(next) => {
+          if (next != null) onChange(next);
+        }}
       >
-        {options.map(([option, text]) => (
-          <option key={option} value={option}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger
+          aria-label={label}
+          className="h-7 gap-1 bg-background px-2 text-xs text-foreground data-[size=sm]:h-7 [&_svg]:size-3.5"
+          size="sm"
+        >
+          <SelectValue>
+            {options.find(([option]) => option === value)?.[1]}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([option, text]) => (
+            <SelectItem key={option} className="text-xs" value={option}>
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
