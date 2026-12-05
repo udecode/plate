@@ -23,6 +23,7 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
+  type SyncSchemaBoundary,
   type SyncSettleResult,
   type SyncStorage,
   type SyncStorageExpected,
@@ -44,7 +45,7 @@ import type { RoomStorage, SqlValue } from './platform';
 // An entry's `bytes` comes before its `change`, so reading `bytes` reads no
 // change's overflow pages.
 const TABLES = `
-CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, schema_boundaries TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER);
 CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS checkpoint_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS room_counters (id INTEGER PRIMARY KEY CHECK (id = 0),
 CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, origin TEXT NOT NULL, hop_depth INTEGER NOT NULL, actor TEXT NOT NULL, principal TEXT NOT NULL, trigger_id TEXT, tx_id TEXT, payload TEXT NOT NULL, bytes INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, consumer TEXT, claim_token TEXT, claim_expires_at INTEGER, acked_at INTEGER);
 CREATE INDEX IF NOT EXISTS outbox_claim_idx ON outbox (acked_at, claim_expires_at, seq);
 CREATE TABLE IF NOT EXISTS outbox_keys (epoch TEXT NOT NULL, idempotency_key TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (epoch, idempotency_key)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, schema TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS actor_leases_expires ON actor_leases (expires_at);
 CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NULL, idempotency_key TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, revision INTEGER NOT NULL, outbox_seqs TEXT NOT NULL, PRIMARY KEY (epoch, actor, idempotency_key)) WITHOUT ROWID;
@@ -165,6 +166,9 @@ const cursorOf = (room: string, row: Row): SyncProjectionCursor => ({
         >,
       }),
   room,
+  ...(row.schema === null || row.schema === undefined
+    ? {}
+    : { schema: row.schema as string }),
   updatedAt: row.updated_at as number,
   version: row.version as number,
 });
@@ -431,6 +435,16 @@ export const sqliteStorage = (
     if (floor === current) return;
 
     sql.exec('UPDATE room SET floor = ?', floor);
+    const [bRow] = rows('SELECT schema_boundaries FROM room');
+    if (bRow && typeof bRow.schema_boundaries === 'string') {
+      const parsed = JSON.parse(bRow.schema_boundaries) as SyncSchemaBoundary[];
+      const retained = parsed.filter((b) => b.version >= floor);
+
+      sql.exec(
+        'UPDATE room SET schema_boundaries = ?',
+        retained.length > 0 ? JSON.stringify(retained) : null
+      );
+    }
     sql.exec('DELETE FROM entries WHERE version <= ?', floor);
     sql.exec('DELETE FROM checkpoints WHERE version < ?', floor);
     sql.exec('DELETE FROM checkpoint_parts WHERE version < ?', floor);
@@ -462,12 +476,16 @@ export const sqliteStorage = (
   };
   const stored = (): StoredRoom | null => {
     const [row] = rows(
-      'SELECT epoch, schema, floor, schema_identity, rules, upgrade_version, revision FROM room'
+      'SELECT epoch, schema, floor, schema_identity, schema_boundaries, rules, upgrade_version, revision FROM room'
     );
 
     if (!row) return null;
 
     const [{ head }] = rows('SELECT MAX(version) AS head FROM entries');
+    const parsedBoundaries =
+      row.schema_boundaries === null || row.schema_boundaries === undefined
+        ? undefined
+        : (JSON.parse(row.schema_boundaries as string) as SyncSchemaBoundary[]);
 
     return {
       epoch: row.epoch as string,
@@ -476,6 +494,9 @@ export const sqliteStorage = (
       revision: (row.revision as number | null) ?? 0,
       rules: (row.rules as number | null) ?? 0,
       schema: row.schema as string,
+      ...(parsedBoundaries && parsedBoundaries.length > 0
+        ? { schemaBoundaries: parsedBoundaries }
+        : {}),
       schemaIdentity:
         row.schema_identity === null || row.schema_identity === undefined
           ? null
@@ -486,9 +507,11 @@ export const sqliteStorage = (
 
   sql.exec(TABLES);
   ensureColumn('room', 'schema_identity', 'TEXT');
+  ensureColumn('room', 'schema_boundaries', 'TEXT');
   ensureColumn('room', 'rules', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('projection_cursors', 'schema', 'TEXT');
   ensureColumn('entries', 'principal', 'TEXT');
   ensureColumn('entries', 'entry_meta', 'TEXT');
   ensureColumn('entries', 'origin', 'TEXT');
@@ -625,7 +648,7 @@ export const sqliteStorage = (
         return storage.transactionSync((): SyncProjectionCursorCommitResult => {
           const current = stored();
           const [existingRow] = rows(
-            'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+            'SELECT consumer, epoch, version, meta, schema, updated_at FROM projection_cursors WHERE consumer = ?',
             validConsumer
           );
           const existing = existingRow ? cursorOf(room, existingRow) : null;
@@ -653,8 +676,18 @@ export const sqliteStorage = (
             return { actual: existing, ok: false, reason: 'stale' };
           }
           if (
+            update.expectedSchema !== undefined &&
+            current.schema !== update.expectedSchema
+          ) {
+            return { actual: existing, ok: false, reason: 'stale' };
+          }
+          const nextSchema = update.schema ?? update.expectedSchema;
+
+          if (
             existing &&
             existing.epoch === update.epoch &&
+            (existing.schema === undefined ||
+              existing.schema === (nextSchema ?? current.schema)) &&
             update.version < existing.version
           ) {
             return { actual: existing, ok: false, reason: 'regressed' };
@@ -663,11 +696,12 @@ export const sqliteStorage = (
           const updatedAt = Date.now();
 
           sql.exec(
-            'INSERT OR REPLACE INTO projection_cursors (consumer, epoch, version, meta, updated_at) VALUES (?, ?, ?, ?, ?)',
+            'INSERT OR REPLACE INTO projection_cursors (consumer, epoch, version, meta, schema, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
             validConsumer,
             update.epoch,
             update.version,
             clonedMeta === undefined ? null : JSON.stringify(clonedMeta),
+            nextSchema ?? null,
             updatedAt
           );
 
@@ -677,6 +711,7 @@ export const sqliteStorage = (
               epoch: update.epoch,
               ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
               room,
+              ...(nextSchema === undefined ? {} : { schema: nextSchema }),
               updatedAt,
               version: update.version,
             },
@@ -719,7 +754,7 @@ export const sqliteStorage = (
         own(name);
         const validConsumer = assertValidConsumer(consumer);
         const [row] = rows(
-          'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+          'SELECT consumer, epoch, version, meta, schema, updated_at FROM projection_cursors WHERE consumer = ?',
           validConsumer
         );
 
@@ -986,15 +1021,27 @@ export const sqliteStorage = (
           if (!current) return null;
 
           const [cursorRow] = rows(
-            'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+            'SELECT consumer, epoch, version, meta, schema, updated_at FROM projection_cursors WHERE consumer = ?',
             validConsumer
           );
           const cursor = cursorRow ? cursorOf(room, cursorRow) : null;
+          const crossedSchemaBoundary =
+            cursor !== null &&
+            (cursor.schema === undefined
+              ? (current.schemaBoundaries?.some(
+                  (boundary) => boundary.version >= cursor.version
+                ) ?? false)
+              : cursor.schema !== current.schema ||
+                (current.schemaBoundaries?.some(
+                  (boundary) => boundary.version > cursor.version
+                ) ??
+                  false));
 
           if (
             !cursor ||
             cursor.epoch !== current.epoch ||
-            cursor.version < current.floor
+            cursor.version < current.floor ||
+            crossedSchemaBoundary
           ) {
             const [cpRow] = rows(
               'SELECT version, at FROM checkpoints WHERE version <= ? ORDER BY version DESC LIMIT 1',
@@ -1018,6 +1065,7 @@ export const sqliteStorage = (
               floor: current.floor,
               kind: 'snapshot',
               room,
+              schema: current.schema,
               version: current.head,
             };
           }
@@ -1028,6 +1076,7 @@ export const sqliteStorage = (
               epoch: current.epoch,
               kind: 'up-to-date',
               room,
+              schema: current.schema,
               version: current.head,
             };
           }
@@ -1052,6 +1101,7 @@ export const sqliteStorage = (
             hasMore,
             kind: 'delta',
             room,
+            schema: current.schema,
             toVersion,
           };
         });
@@ -1453,6 +1503,7 @@ export const sqliteStorage = (
     updateSchema: (
       name,
       {
+        boundary,
         expected,
         expectedSchema,
         rules,
@@ -1474,13 +1525,39 @@ export const sqliteStorage = (
             return { actual: current, ok: false };
           }
 
+          const nextBoundaries = current.schemaBoundaries
+            ? [...current.schemaBoundaries]
+            : [];
+
+          if (boundary) {
+            if (
+              boundary.version !== current.head ||
+              boundary.checkpoint.version !== current.head ||
+              (rules === current.rules &&
+                boundary.fromSchema !== expectedSchema)
+            ) {
+              return { actual: current, ok: false };
+            }
+            writeCheckpoint(boundary.checkpoint);
+            if (boundary.owners) bindOwners(boundary.owners);
+            if (boundary.scopes) bindScopes(boundary.scopes);
+            if (boundary.version >= current.floor) {
+              nextBoundaries.push({
+                fromSchema: boundary.fromSchema,
+                toSchema: schema,
+                version: boundary.version,
+              });
+            }
+          }
+
           const nextUpgrade = Math.max(current.upgradeVersion, upgradeVersion);
           const nextRevision = current.revision + 1;
 
           sql.exec(
-            'UPDATE room SET schema = ?, schema_identity = ?, rules = ?, upgrade_version = ?, revision = ?',
+            'UPDATE room SET schema = ?, schema_identity = ?, schema_boundaries = ?, rules = ?, upgrade_version = ?, revision = ?',
             schema,
             JSON.stringify(schemaIdentity),
+            nextBoundaries.length > 0 ? JSON.stringify(nextBoundaries) : null,
             rules,
             nextUpgrade,
             nextRevision

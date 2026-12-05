@@ -160,6 +160,7 @@ export type SyncProjectionCursor = Readonly<{
   epoch: string;
   meta?: Readonly<Record<string, unknown>>;
   room: string;
+  schema?: string;
   updatedAt: number;
   version: number;
 }>;
@@ -171,6 +172,7 @@ export type StoredProjectionRead =
       epoch: string;
       kind: 'up-to-date';
       room: string;
+      schema?: string;
       version: number;
     }>
   | Readonly<{
@@ -181,6 +183,7 @@ export type StoredProjectionRead =
       hasMore: boolean;
       kind: 'delta';
       room: string;
+      schema?: string;
       toVersion: number;
     }>
   | Readonly<{
@@ -191,6 +194,7 @@ export type StoredProjectionRead =
       floor: number;
       kind: 'snapshot';
       room: string;
+      schema?: string;
       version: number;
     }>;
 
@@ -201,6 +205,7 @@ export type SyncProjectionDelta =
       epoch: string;
       kind: 'up-to-date';
       room: string;
+      schema?: string;
       version: number;
     }>
   | Readonly<{
@@ -211,6 +216,7 @@ export type SyncProjectionDelta =
       hasMore: boolean;
       kind: 'delta';
       room: string;
+      schema?: string;
       toVersion: number;
     }>
   | Readonly<{
@@ -220,6 +226,7 @@ export type SyncProjectionDelta =
       floor: number;
       kind: 'snapshot';
       room: string;
+      schema?: string;
       version: number;
     }>;
 
@@ -227,8 +234,10 @@ export type SyncProjectionDelta =
 export type SyncProjectionCursorCommit = Readonly<{
   epoch: string;
   expectedEpoch?: string;
+  expectedSchema?: string;
   expectedVersion?: number;
   meta?: Readonly<Record<string, unknown>>;
+  schema?: string;
   version: number;
 }>;
 
@@ -398,8 +407,25 @@ export type SyncRoomUpdateResult =
   | Readonly<{ ok: true; room: StoredRoom }>
   | SyncStorageConflict;
 
+/** Recorded in-place schema transition boundary kept while `version >= floor`. */
+export type SyncSchemaBoundary = Readonly<{
+  fromSchema: string;
+  toSchema: string;
+  version: number;
+}>;
+
+/** Atomic O(1) schema boundary written with `SyncStorage.updateSchema` (preserving history). */
+export type SyncSchemaBoundaryInput = Readonly<{
+  checkpoint: Checkpoint;
+  fromSchema: string;
+  owners?: readonly ChangeOwner[];
+  scopes?: readonly ScopeRecord[];
+  version: number;
+}>;
+
 /** In-place schema promotion payload committed under CAS. */
 export type SyncSchemaUpdate = Readonly<{
+  boundary?: SyncSchemaBoundaryInput;
   expected: SyncStorageExpected;
   expectedSchema: string;
   rules: number;
@@ -468,6 +494,8 @@ export type StoredRoom = Readonly<{
   revision: number;
   rules: number;
   schema: string;
+  /** Ordered in-place schema evolution boundaries retained at or above `floor`. */
+  schemaBoundaries?: readonly SyncSchemaBoundary[];
   schemaIdentity: EditorSchemaIdentity | null;
   /** Version fence below which pre-upgrade bases are rejected as expired. */
   upgradeVersion: number;

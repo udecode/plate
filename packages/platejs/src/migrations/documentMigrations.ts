@@ -16,19 +16,24 @@ import {
   fingerprintEditorDocumentValue,
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
+  isSchemaLens,
   MAIN_ROOT_KEY,
   type NativeAuthoredDocumentCapability,
+  type Path,
   type PersistedDocument,
   type PersistedSelection,
+  type Point,
   type Range,
   readDocumentRecord,
   readPersistedEnvelope,
   readStoredEditorDocument,
   rejectEditorRecord,
   type RuntimePluginReference,
+  type SchemaLens,
   type Selection,
   SelectionApi,
   snapshotEditorJsonValue,
+  translateDocumentWithSchemaLens,
   withMintingFitDocument,
 } from '../facade';
 import {
@@ -49,6 +54,7 @@ import {
 import {
   assertHistoricalSelection,
   isConcreteSelection,
+  landSelectionMarks,
   mapDetachedStepSelection,
   mapLiveRanges,
   mapRangesThroughChange,
@@ -56,6 +62,7 @@ import {
   readCoveringRange,
   resolveSelection,
   savedRangeOrNull,
+  textAt,
   uncrossedRange,
 } from './documentMigrationSelection.internal';
 import { registerMigrationBindings } from './documentMigrationTarget.internal';
@@ -170,7 +177,10 @@ export type DocumentMigration<
   ): DocumentMigrationStepResult<ToDocument>;
 }['bivarianceHack'];
 
-type DocumentMigrationSteps = Readonly<Record<number, DocumentMigration>>;
+/** One versioned migration step: either an imperative `DocumentMigration` function or a declarative `SchemaLens`. */
+export type DocumentMigrationStep = DocumentMigration | SchemaLens;
+
+type DocumentMigrationSteps = Readonly<Record<number, DocumentMigrationStep>>;
 
 declare const documentMigrationsBrand: unique symbol;
 
@@ -200,11 +210,15 @@ export type DocumentMigrationResult<
     ? unknown
     : Readonly<{ anchors: MigratedDocumentAnchors }>);
 
-type MigrationInput<TMigration> =
-  TMigration extends DocumentMigration<infer TInput> ? TInput : never;
+type MigrationInput<TMigration> = TMigration extends SchemaLens
+  ? EditorDocumentValue
+  : TMigration extends DocumentMigration<infer TInput>
+    ? TInput
+    : never;
 
-type MigrationOutput<TMigration> =
-  TMigration extends DocumentMigration<EditorDocumentValue, infer TOutput>
+type MigrationOutput<TMigration> = TMigration extends SchemaLens
+  ? EditorDocumentValue
+  : TMigration extends DocumentMigration<EditorDocumentValue, infer TOutput>
     ? TOutput
     : never;
 
@@ -546,9 +560,9 @@ export const defineDocumentMigrations = <
           `Document migration step ${version} exceeds target version ${current.version}.`
         );
       }
-      if (typeof migration !== 'function') {
+      if (typeof migration !== 'function' && !isSchemaLens(migration)) {
         throw new TypeError(
-          `Document migration step ${version} must be a function.`
+          `Document migration step ${version} must be a function or SchemaLens.`
         );
       }
 
@@ -655,6 +669,219 @@ const readEnvelopeSource = (
   return source;
 };
 
+const tagDocumentElementsForLensTracking = (
+  doc: EditorDocumentValue
+): EditorDocumentValue => {
+  let seq = 0;
+  const tagNodes = (nodes: readonly Descendant[]): Descendant[] =>
+    nodes.map((node) => {
+      if (!ElementApi.isElement(node)) return node;
+      const trackId = `__plm_track_${seq}`;
+
+      seq += 1;
+
+      return {
+        ...node,
+        children: tagNodes(node.children),
+        id: trackId,
+      };
+    });
+
+  return {
+    ...doc,
+    children: tagNodes(doc.children) as EditorDocumentValue['children'],
+    ...(doc.roots
+      ? {
+          roots: Object.fromEntries(
+            Object.entries(doc.roots).map(([root, children]) => [
+              root,
+              tagNodes(children) as EditorDocumentValue['children'],
+            ])
+          ),
+        }
+      : {}),
+  };
+};
+
+const buildElementIdPathsByRoot = (
+  doc: EditorDocumentValue
+): ReadonlyMap<string, ReadonlyMap<string, Path>> => {
+  const byRoot = new Map<string, Map<string, Path>>();
+  const visit = (
+    nodes: readonly Descendant[],
+    prefix: readonly number[],
+    out: Map<string, Path>
+  ) => {
+    nodes.forEach((node, index) => {
+      if (!ElementApi.isElement(node)) return;
+      const path = [...prefix, index];
+
+      if (typeof node.id === 'string' && node.id.length > 0) {
+        out.set(node.id, path);
+      }
+      visit(node.children, path, out);
+    });
+  };
+
+  const mainMap = new Map<string, Path>();
+
+  visit(doc.children, [], mainMap);
+  byRoot.set(MAIN_ROOT_KEY, mainMap);
+
+  if (doc.roots) {
+    for (const [root, children] of Object.entries(doc.roots)) {
+      const rootMap = new Map<string, Path>();
+
+      visit(children, [], rootMap);
+      byRoot.set(root, rootMap);
+    }
+  }
+
+  return byRoot;
+};
+
+const remapLensPointByElementId = (
+  before: EditorDocumentValue,
+  after: EditorDocumentValue,
+  point: Point,
+  root: string | undefined,
+  afterIdPaths: ReadonlyMap<string, ReadonlyMap<string, Path>>
+): Point | null => {
+  const beforeChildren = rootChildrenOf(before, root);
+  const afterChildren = rootChildrenOf(after, root);
+  const rootMap = afterIdPaths.get(root ?? MAIN_ROOT_KEY);
+
+  if (!beforeChildren || !afterChildren || !rootMap) return null;
+
+  let nodes: readonly Descendant[] = beforeChildren;
+  let anchorId: string | null = null;
+  let anchorDepth = -1;
+
+  for (let depth = 0; depth < point.path.length; depth += 1) {
+    const node = nodes[point.path[depth]];
+
+    if (!node) return null;
+    if (ElementApi.isElement(node)) {
+      if (typeof node.id === 'string' && node.id.length > 0) {
+        anchorId = node.id;
+        anchorDepth = depth;
+      }
+      nodes = node.children;
+    } else {
+      break;
+    }
+  }
+
+  if (anchorId === null) return null;
+  const targetElementPath = rootMap.get(anchorId);
+
+  if (!targetElementPath) return null;
+  const nextPath: Path = [
+    ...targetElementPath,
+    ...point.path.slice(anchorDepth + 1),
+  ];
+  const leaf = textAt(afterChildren, nextPath);
+
+  if (!leaf || point.offset < 0 || point.offset > leaf.text.length) {
+    return null;
+  }
+
+  return {
+    offset: point.offset,
+    path: nextPath,
+    ...(point.root !== undefined ? { root: point.root } : {}),
+  };
+};
+
+const remapLensSelectionByElementId = (
+  schema: MigrationAuthority['schema'],
+  selection: Exclude<Selection, null>,
+  before: EditorDocumentValue,
+  after: EditorDocumentValue,
+  afterIdPaths: ReadonlyMap<string, ReadonlyMap<string, Path>>
+): Selection | undefined => {
+  const root = SelectionApi.root(selection);
+
+  if (SelectionApi.isText(selection)) {
+    const anchor = remapLensPointByElementId(
+      before,
+      after,
+      selection.anchor,
+      root,
+      afterIdPaths
+    );
+    const focus = remapLensPointByElementId(
+      before,
+      after,
+      selection.focus,
+      root,
+      afterIdPaths
+    );
+
+    if (!anchor || !focus) return undefined;
+
+    return landSelectionMarks(
+      schema,
+      SelectionApi.text(
+        { anchor, focus },
+        selection.affinity !== undefined
+          ? { affinity: selection.affinity }
+          : undefined
+      ),
+      selection.marks,
+      after
+    );
+  }
+
+  return undefined;
+};
+
+const remapLensRangesByElementId = (
+  schema: MigrationAuthority['schema'],
+  ranges: ReadonlyArray<Range | null>,
+  trackBefore: EditorDocumentValue,
+  rawBefore: EditorDocumentValue,
+  after: EditorDocumentValue,
+  afterIdPaths: ReadonlyMap<string, ReadonlyMap<string, Path>>,
+  changeOf: () => DocumentChange
+): ReadonlyArray<Range | null> => {
+  let fallbackRanges: ReadonlyArray<Range | null> | null = null;
+  const getFallback = (): ReadonlyArray<Range | null> => {
+    fallbackRanges ??= mapRangesThroughChange(
+      schema,
+      ranges,
+      changeOf(),
+      rawBefore,
+      after
+    );
+
+    return fallbackRanges;
+  };
+
+  return ranges.map((range, index) => {
+    if (!range) return null;
+    const root = SelectionApi.root(range);
+    const anchor = remapLensPointByElementId(
+      trackBefore,
+      after,
+      range.anchor,
+      root,
+      afterIdPaths
+    );
+    const focus = remapLensPointByElementId(
+      trackBefore,
+      after,
+      range.focus,
+      root,
+      afterIdPaths
+    );
+
+    if (!anchor || !focus) return getFallback()[index] ?? null;
+
+    return savedRangeOrNull({ anchor, focus }, after, schema);
+  });
+};
+
 const rootChildrenOf = (
   document: EditorDocumentValue,
   root: string | undefined
@@ -754,12 +981,12 @@ export const migrateDocument = <
     envelope ? 'Persisted document' : 'Raw document'
   );
 
-  const chain: Array<readonly [number, DocumentMigration]> = [];
+  const chain: Array<readonly [number, DocumentMigrationStep]> = [];
 
   for (let to = source + 1; to <= current.version; to++) {
     const migration = migrations.steps[to];
 
-    if (typeof migration !== 'function') {
+    if (typeof migration !== 'function' && !isSchemaLens(migration)) {
       throw new Error(
         `Missing document migration step ${to} for ${migrations.id}@${source}->${current.version}.`
       );
@@ -817,49 +1044,81 @@ export const migrateDocument = <
 
   for (const [to, migration] of chain) {
     const before = document;
-    const result = readDocumentRecord(
-      migration({
-        document: before,
-        from: to - 1,
-        legacy,
-        target: authority.target,
-        to,
-      }),
-      STEP_RESULT_FIELDS,
-      rejectEditorRecord(`Document migration step ${to} result`)
-    );
-    const mapper = result.mapSelection;
-
-    if (mapper !== undefined && typeof mapper !== 'function') {
-      throw new Error(
-        `Document migration step ${to} mapSelection must be a function.`
-      );
-    }
-    if (
-      result.mapRanges !== undefined &&
-      typeof result.mapRanges !== 'function'
-    ) {
-      throw new Error(
-        `Document migration step ${to} mapRanges must be a function.`
-      );
-    }
+    const isLensStep = isSchemaLens(migration);
     const label = `Document migration step ${to} document`;
-    document = readStoredEditorDocument(
-      snapshotEditorJsonValue(result.document, label),
-      rejectDocument(label)
-    );
-    if (result.legacy !== undefined) {
-      const nextLegacy = snapshotEditorJsonValue(
-        result.legacy,
-        `Document migration step ${to} legacy`
-      );
+    let mapper: unknown;
+    let mapRangesFn: unknown;
 
-      if (!isJsonRecord(nextLegacy)) {
-        throw new Error(
-          `Document migration step ${to} legacy must be an object.`
+    let lensTrackBefore: EditorDocumentValue | null = null;
+    let lensAfterIdPaths: ReadonlyMap<
+      string,
+      ReadonlyMap<string, Path>
+    > | null = null;
+
+    if (isLensStep) {
+      const translated = translateDocumentWithSchemaLens(before, migration);
+      const merged =
+        before.meta !== undefined
+          ? { ...translated, meta: before.meta }
+          : translated;
+
+      document = readStoredEditorDocument(
+        snapshotEditorJsonValue(merged, label),
+        rejectDocument(label)
+      );
+      if (isConcreteSelection(selection) || Boolean(ranges)) {
+        lensTrackBefore = tagDocumentElementsForLensTracking(before);
+        const taggedAfter = translateDocumentWithSchemaLens(
+          lensTrackBefore,
+          migration
+        );
+
+        lensAfterIdPaths = buildElementIdPathsByRoot(
+          taggedAfter as EditorDocumentValue
         );
       }
-      legacy = nextLegacy as DocumentMigrationLegacy;
+    } else {
+      const result = readDocumentRecord(
+        migration({
+          document: before,
+          from: to - 1,
+          legacy,
+          target: authority.target,
+          to,
+        }),
+        STEP_RESULT_FIELDS,
+        rejectEditorRecord(`Document migration step ${to} result`)
+      );
+
+      mapper = result.mapSelection;
+      mapRangesFn = result.mapRanges;
+      if (mapper !== undefined && typeof mapper !== 'function') {
+        throw new Error(
+          `Document migration step ${to} mapSelection must be a function.`
+        );
+      }
+      if (mapRangesFn !== undefined && typeof mapRangesFn !== 'function') {
+        throw new Error(
+          `Document migration step ${to} mapRanges must be a function.`
+        );
+      }
+      document = readStoredEditorDocument(
+        snapshotEditorJsonValue(result.document, label),
+        rejectDocument(label)
+      );
+      if (result.legacy !== undefined) {
+        const nextLegacy = snapshotEditorJsonValue(
+          result.legacy,
+          `Document migration step ${to} legacy`
+        );
+
+        if (!isJsonRecord(nextLegacy)) {
+          throw new Error(
+            `Document migration step ${to} legacy must be an object.`
+          );
+        }
+        legacy = nextLegacy as DocumentMigrationLegacy;
+      }
     }
 
     let change: DocumentChange | undefined;
@@ -872,13 +1131,27 @@ export const migrateDocument = <
       let cachedMapped: Selection = null;
       const getMappedSelection = () => {
         if (!hasMapped) {
-          cachedMapped = mapDetachedStepSelection(
-            authority.schema,
-            original,
-            changeOf(),
-            before,
-            document
-          );
+          const lensMapped =
+            lensTrackBefore && lensAfterIdPaths
+              ? remapLensSelectionByElementId(
+                  authority.schema,
+                  original,
+                  lensTrackBefore,
+                  document,
+                  lensAfterIdPaths
+                )
+              : undefined;
+
+          cachedMapped =
+            lensMapped !== undefined
+              ? lensMapped
+              : mapDetachedStepSelection(
+                  authority.schema,
+                  original,
+                  changeOf(),
+                  before,
+                  document
+                );
           hasMapped = true;
         }
 
@@ -907,14 +1180,25 @@ export const migrateDocument = <
       assertHistoricalSelection(authority.schema, selection, document);
     }
     if (ranges) {
-      ranges = mapStepRanges(
-        to,
-        ranges,
-        result.mapRanges as DocumentMigrationStepResult['mapRanges'],
-        changeOf,
-        document,
-        authority.schema
-      );
+      ranges =
+        isLensStep && lensTrackBefore && lensAfterIdPaths
+          ? remapLensRangesByElementId(
+              authority.schema,
+              ranges,
+              lensTrackBefore,
+              before,
+              document,
+              lensAfterIdPaths,
+              changeOf
+            )
+          : mapStepRanges(
+              to,
+              ranges,
+              mapRangesFn as DocumentMigrationStepResult['mapRanges'],
+              changeOf,
+              document,
+              authority.schema
+            );
     }
   }
 

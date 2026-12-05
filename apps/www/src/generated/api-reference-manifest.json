@@ -1130,6 +1130,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:composeSchemaLenses": {
+          "aliases": [],
+          "documentation": "Composes zero or more `SchemaLens` handles left-to-right (empty returns identity).",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "composeSchemaLenses",
+          "runtime": true,
+          "signature": "composeSchemaLenses: (...lenses: readonly SchemaLens[]) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -1157,6 +1168,28 @@
           "typeParameters": [
             "V extends Value = Value"
           ]
+        },
+        "platejs:convertValue": {
+          "aliases": [],
+          "documentation": "Reversible combinator converting values of an element property, text mark, or `#1` record field.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "convertValue",
+          "runtime": true,
+          "signature": "convertValue: (spec: ConvertValueSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:ConvertValueSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `convertValue`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ConvertValueSpec",
+          "runtime": false,
+          "signature": "type ConvertValueSpec = SchemaFieldTarget & Readonly<{\n  backward: (value: EditorJsonValue) => EditorJsonValue;\n  field: string;\n  forward: (value: EditorJsonValue) => EditorJsonValue;\n  /**\n   * When targeting a `#1` `recordSet`, set `true` to map `forward`/`backward`\n   * over each item of a set-valued (`property.set`) field rather than the whole\n   * scalar field value (default `false`).\n   */\n  set?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:createBlockFenceInputRule": {
           "aliases": [],
@@ -1419,6 +1452,39 @@
             "TWidget = never"
           ]
         },
+        "platejs:defaultField": {
+          "aliases": [],
+          "documentation": "Reversible combinator introducing a default value for an element property or `#1` record field.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "defaultField",
+          "runtime": true,
+          "signature": "defaultField: (spec: DefaultFieldSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DefaultFieldBackwardMode": {
+          "aliases": [],
+          "documentation": "Backward handling mode for `defaultField` when projecting from newer to older schemas.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DefaultFieldBackwardMode",
+          "runtime": false,
+          "signature": "type DefaultFieldBackwardMode = 'elide-default' | 'preserve' | 'strip';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DefaultFieldSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `defaultField`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DefaultFieldSpec",
+          "runtime": false,
+          "signature": "type DefaultFieldSpec = SchemaDefaultFieldTarget & Readonly<{\n  /**\n   * How backward translation (`new -> old`) handles `field`.\n   * - `'strip'` (default, Cambria `addProperty`): removes `field` for older schemas that do not declare it.\n   * - `'elide-default'`: removes `field` only when equal to `value`, preserving non-default values.\n   * - `'preserve'`: keeps `field` unchanged on backward translation.\n   */\n  backward?: DefaultFieldBackwardMode;\n  field: string;\n  value: EditorJsonValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:defineCommand": {
           "aliases": [
             "defineCommand$1"
@@ -1580,6 +1646,17 @@
           "name": "defineRecordSet",
           "runtime": true,
           "signature": "defineRecordSet: <const TName extends string, const TSpec extends SchemaRecordSet>(name: TName, spec: TSpec) => RecordSetHandle<TName, TSpec>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:defineSchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Defines an immutable, cycle-free graph of schema versions and reversible\n`SchemaLens` edges. Rejects cycles, duplicate versions/fingerprints, and\nambiguous paths eagerly at definition time.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "defineSchemaLensGraph",
+          "runtime": true,
+          "signature": "defineSchemaLensGraph: (options: Readonly<{\n  edges: readonly SchemaLensEdge[];\n  versions: readonly SchemaVersionInput[];\n}>) => SchemaLensGraph",
           "source": null,
           "typeParameters": []
         },
@@ -6041,6 +6118,17 @@
             "TEditor = Editor"
           ]
         },
+        "platejs:invertSchemaLens": {
+          "aliases": [],
+          "documentation": "Returns the exact algebraic inverse of a `SchemaLens`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "invertSchemaLens",
+          "runtime": true,
+          "signature": "invertSchemaLens: (lens: SchemaLens) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:IS_APPLE": {
           "aliases": [],
           "documentation": "",
@@ -6086,6 +6174,28 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier"
           ]
+        },
+        "platejs:isSchemaLens": {
+          "aliases": [],
+          "documentation": "Returns `true` if `value` is a `SchemaLens` created by schema-lens combinators.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "isSchemaLens",
+          "runtime": true,
+          "signature": "isSchemaLens: (value: unknown) => value is SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:isSchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Returns `true` if `value` is a `SchemaLensGraph` created by `defineSchemaLensGraph`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "isSchemaLensGraph",
+          "runtime": true,
+          "signature": "isSchemaLensGraph: (value: unknown) => value is SchemaLensGraph",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:isUrl": {
           "aliases": [],
@@ -9073,6 +9183,72 @@
             "TSpec extends SchemaRecordSet"
           ]
         },
+        "platejs:renameElement": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming an element `type` across all document roots.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "renameElement",
+          "runtime": true,
+          "signature": "renameElement: (spec: RenameElementSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:RenameElementSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameElement`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "RenameElementSpec",
+          "runtime": false,
+          "signature": "type RenameElementSpec = Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:renameField": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming an element property, text mark, or `#1` record field.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "renameField",
+          "runtime": true,
+          "signature": "renameField: (spec: RenameFieldSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:RenameFieldSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameField`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "RenameFieldSpec",
+          "runtime": false,
+          "signature": "type RenameFieldSpec = SchemaFieldTarget & Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:renameRecordSet": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming a `#1` document record set.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "renameRecordSet",
+          "runtime": true,
+          "signature": "renameRecordSet: (spec: RenameRecordSetSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:RenameRecordSetSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameRecordSet`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "RenameRecordSetSpec",
+          "runtime": false,
+          "signature": "type RenameRecordSetSpec = Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:ReplaceDecoration": {
           "aliases": [],
           "documentation": "Inline or block replace decoration.",
@@ -9085,6 +9261,17 @@
           "typeParameters": [
             "TWidget = never"
           ]
+        },
+        "platejs:ResolvedSchemaVersion": {
+          "aliases": [],
+          "documentation": "Resolved metadata for one schema version registered in a `SchemaLensGraph`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ResolvedSchemaVersion",
+          "runtime": false,
+          "signature": "type ResolvedSchemaVersion = Readonly<{\n  id: string;\n  identity: EditorSchemaIdentity | null;\n  schema: string;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:ResolvedSpeculativeAnchor": {
           "aliases": [],
@@ -9299,6 +9486,17 @@
           "name": "SchemaContentRule",
           "runtime": false,
           "signature": "type SchemaContentRule = Readonly<{\n  kind: 'all';\n  rules: readonly SchemaContentRule[];\n}> | Readonly<{\n  kind: 'any';\n  rules: readonly SchemaContentRule[];\n}> | Readonly<{\n  group: string;\n  kind: 'group';\n}> | Readonly<{\n  kind: 'not';\n  rule: SchemaContentRule;\n}> | Readonly<{\n  kind: 'open-blocks';\n}> | Readonly<{\n  kind: 'text';\n}> | Readonly<{\n  kind: 'type';\n  type: string;\n}> | Readonly<{\n  kind: 'types';\n  types: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaDefaultFieldTarget": {
+          "aliases": [],
+          "documentation": "Target selector for `defaultField` (element properties and `#1` record fields).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaDefaultFieldTarget",
+          "runtime": false,
+          "signature": "type SchemaDefaultFieldTarget = Readonly<{\n  element: string | readonly string[];\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  recordSet: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -9525,6 +9723,17 @@
             "TSchema extends EditorSchemaSource"
           ]
         },
+        "platejs:SchemaFieldTarget": {
+          "aliases": [],
+          "documentation": "Target selector for field-level schema-lens combinators (`renameField`, `convertValue`).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaFieldTarget",
+          "runtime": false,
+          "signature": "type SchemaFieldTarget = Readonly<{\n  element: string | readonly string[];\n  mark?: never;\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  mark: true;\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  mark?: never;\n  recordSet: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:SchemaGroup": {
           "aliases": [],
           "documentation": "",
@@ -9574,6 +9783,61 @@
           "typeParameters": [
             "TPrefix extends string = string"
           ]
+        },
+        "platejs:SchemaLens": {
+          "aliases": [],
+          "documentation": "Opaque handle representing a composable, reversible Cambria-style schema lens.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaLens",
+          "runtime": false,
+          "signature": "type SchemaLens = Readonly<{\n  readonly name?: string;\n  readonly '~schemaLens.handle': true;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaLensEdge": {
+          "aliases": [],
+          "documentation": "Directed reversible edge connecting two schema versions in `defineSchemaLensGraph`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaLensEdge",
+          "runtime": false,
+          "signature": "type SchemaLensEdge = Readonly<{\n  from: string;\n  lens: SchemaLens;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaLensError": {
+          "aliases": [],
+          "documentation": "Error thrown when a schema lens or graph specification, lookup, or translation fails closed.",
+          "entrypoint": "platejs",
+          "kind": "class",
+          "name": "SchemaLensError",
+          "runtime": true,
+          "signature": "declare class SchemaLensError extends Error {\n  readonly code: SchemaLensErrorCode;\n  constructor(code: SchemaLensErrorCode, message: string);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaLensErrorCode": {
+          "aliases": [],
+          "documentation": "Machine-readable error codes thrown by schema-lens construction, graph routing, and translation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaLensErrorCode",
+          "runtime": false,
+          "signature": "type SchemaLensErrorCode = 'ambiguous-path' | 'ambiguous-version' | 'duplicate-version' | 'field-collision' | 'id-collision' | 'invalid-conversion' | 'invalid-lens' | 'invalid-target' | 'missing-version' | 'no-path' | 'unwrap-mismatch';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Immutable cycle-free graph of schema versions and reversible `SchemaLens` edges.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaLensGraph",
+          "runtime": false,
+          "signature": "type SchemaLensGraph = Readonly<{\n  has: (ref: string | EditorSchemaIdentity) => boolean;\n  resolve: (from: string | EditorSchemaIdentity, to: string | EditorSchemaIdentity) => SchemaLens | null;\n  version: (ref: string | EditorSchemaIdentity) => ResolvedSchemaVersion | null;\n  versions: () => readonly ResolvedSchemaVersion[];\n  readonly '~schemaLensGraph.handle': true;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:SchemaPlugin": {
           "aliases": [],
@@ -9976,6 +10240,17 @@
           "typeParameters": [
             "TInput"
           ]
+        },
+        "platejs:SchemaVersionInput": {
+          "aliases": [],
+          "documentation": "Version node descriptor registered in `defineSchemaLensGraph`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaVersionInput",
+          "runtime": false,
+          "signature": "type SchemaVersionInput = Readonly<{\n  createEditor: () => AnyEditor;\n  id: string;\n  identity?: never;\n  schema?: never;\n}> | Readonly<{\n  createEditor?: never;\n  id: string;\n  identity?: EditorSchemaIdentity;\n  schema: string;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:screenReaderAnnouncementEffect": {
           "aliases": [],
@@ -11400,6 +11675,39 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs:translateDocumentChangeWithSchemaLens": {
+          "aliases": [],
+          "documentation": "Translates a V4 `DocumentChange` and `#1` record deltas through a `SchemaLens`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "translateDocumentChangeWithSchemaLens",
+          "runtime": true,
+          "signature": "translateDocumentChangeWithSchemaLens: (options: TranslateDocumentChangeWithSchemaLensOptions) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TranslateDocumentChangeWithSchemaLensOptions": {
+          "aliases": [],
+          "documentation": "Options for `translateDocumentChangeWithSchemaLens`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TranslateDocumentChangeWithSchemaLensOptions",
+          "runtime": false,
+          "signature": "type TranslateDocumentChangeWithSchemaLensOptions = Readonly<{\n  /** Document before `change` in the source schema. */\n  base: JsonEditorValue;\n  /** Canonical V4 `DocumentChange` in the source schema. */\n  change: DocumentChange;\n  /** Schema lens mapping source schema to target schema. */\n  lens: SchemaLens;\n  /**\n   * Optional authoritative document before `change` in the target schema.\n   * Preserves target-only fields, wrapper IDs, and sibling nodes outside the lens domain.\n   */\n  targetBase?: JsonEditorValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:translateDocumentWithSchemaLens": {
+          "aliases": [],
+          "documentation": "Translates a full editor document through a `SchemaLens`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "translateDocumentWithSchemaLens",
+          "runtime": true,
+          "signature": "translateDocumentWithSchemaLens: (document: JsonEditorValue, lens: SchemaLens) => JsonEditorValue",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:TRIGGER_DEFAULT_MAX_HOP_DEPTH": {
           "aliases": [],
           "documentation": "Default maximum cascade hop depth before a pure trigger suppresses itself.",
@@ -11648,6 +11956,28 @@
           "name": "WorkspaceDocumentCodec",
           "runtime": false,
           "signature": "type WorkspaceDocumentCodec = Readonly<{\n  parseWithSpans: (source: string) => WorkspaceCodecParseResult;\n  serializeFresh: (document: EditorDocumentValue) => WorkspaceCodecSerializeResult;\n  serializePreservingSpans: (input: WorkspaceCodecSerializeSpansInput) => WorkspaceCodecSerializeResult;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:wrapNode": {
+          "aliases": [],
+          "documentation": "Reversible combinator wrapping elements of type `element` inside a container `wrapper`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "wrapNode",
+          "runtime": true,
+          "signature": "wrapNode: (spec: WrapNodeSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:WrapNodeSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `wrapNode`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "WrapNodeSpec",
+          "runtime": false,
+          "signature": "type WrapNodeSpec = Readonly<{\n  element: string;\n  wrapper: string;\n  wrapperProps?: Readonly<Record<string, EditorJsonValue>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -21291,6 +21621,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/migrations:DocumentMigrationStep": {
+          "aliases": [],
+          "documentation": "One versioned migration step: either an imperative `DocumentMigration` function or a declarative `SchemaLens`.",
+          "entrypoint": "platejs/migrations",
+          "kind": "type",
+          "name": "DocumentMigrationStep",
+          "runtime": false,
+          "signature": "type DocumentMigrationStep = DocumentMigration | SchemaLens;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/migrations:DocumentMigrationStepResult": {
           "aliases": [],
           "documentation": "",
@@ -23164,6 +23505,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:composeSchemaLenses": {
+          "aliases": [],
+          "documentation": "Composes zero or more `SchemaLens` handles left-to-right (empty returns identity).",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "composeSchemaLenses",
+          "runtime": true,
+          "signature": "composeSchemaLenses: (...lenses: readonly SchemaLens[]) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -23215,6 +23567,28 @@
           "typeParameters": [
             "V extends Value = Value"
           ]
+        },
+        "platejs/react:convertValue": {
+          "aliases": [],
+          "documentation": "Reversible combinator converting values of an element property, text mark, or `#1` record field.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "convertValue",
+          "runtime": true,
+          "signature": "convertValue: (spec: ConvertValueSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ConvertValueSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `convertValue`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ConvertValueSpec",
+          "runtime": false,
+          "signature": "type ConvertValueSpec = SchemaFieldTarget & Readonly<{\n  backward: (value: EditorJsonValue) => EditorJsonValue;\n  field: string;\n  forward: (value: EditorJsonValue) => EditorJsonValue;\n  /**\n   * When targeting a `#1` `recordSet`, set `true` to map `forward`/`backward`\n   * over each item of a set-valued (`property.set`) field rather than the whole\n   * scalar field value (default `false`).\n   */\n  set?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:createAnchorGeometryOwner": {
           "aliases": [],
@@ -23488,6 +23862,39 @@
             "TWidget = never"
           ]
         },
+        "platejs/react:defaultField": {
+          "aliases": [],
+          "documentation": "Reversible combinator introducing a default value for an element property or `#1` record field.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "defaultField",
+          "runtime": true,
+          "signature": "defaultField: (spec: DefaultFieldSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DefaultFieldBackwardMode": {
+          "aliases": [],
+          "documentation": "Backward handling mode for `defaultField` when projecting from newer to older schemas.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DefaultFieldBackwardMode",
+          "runtime": false,
+          "signature": "type DefaultFieldBackwardMode = 'elide-default' | 'preserve' | 'strip';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DefaultFieldSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `defaultField`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DefaultFieldSpec",
+          "runtime": false,
+          "signature": "type DefaultFieldSpec = SchemaDefaultFieldTarget & Readonly<{\n  /**\n   * How backward translation (`new -> old`) handles `field`.\n   * - `'strip'` (default, Cambria `addProperty`): removes `field` for older schemas that do not declare it.\n   * - `'elide-default'`: removes `field` only when equal to `value`, preserving non-default values.\n   * - `'preserve'`: keeps `field` unchanged on backward translation.\n   */\n  backward?: DefaultFieldBackwardMode;\n  field: string;\n  value: EditorJsonValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:defineCommand": {
           "aliases": [
             "defineCommand$1"
@@ -23648,6 +24055,17 @@
           "name": "defineRecordSet",
           "runtime": true,
           "signature": "defineRecordSet: <const TName extends string, const TSpec extends SchemaRecordSet>(name: TName, spec: TSpec) => RecordSetHandle<TName, TSpec>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:defineSchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Defines an immutable, cycle-free graph of schema versions and reversible\n`SchemaLens` edges. Rejects cycles, duplicate versions/fingerprints, and\nambiguous paths eagerly at definition time.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "defineSchemaLensGraph",
+          "runtime": true,
+          "signature": "defineSchemaLensGraph: (options: Readonly<{\n  edges: readonly SchemaLensEdge[];\n  versions: readonly SchemaVersionInput[];\n}>) => SchemaLensGraph",
           "source": null,
           "typeParameters": []
         },
@@ -28805,6 +29223,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:invertSchemaLens": {
+          "aliases": [],
+          "documentation": "Returns the exact algebraic inverse of a `SchemaLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "invertSchemaLens",
+          "runtime": true,
+          "signature": "invertSchemaLens: (lens: SchemaLens) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:IS_APPLE": {
           "aliases": [],
           "documentation": "",
@@ -28850,6 +29279,28 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier"
           ]
+        },
+        "platejs/react:isSchemaLens": {
+          "aliases": [],
+          "documentation": "Returns `true` if `value` is a `SchemaLens` created by schema-lens combinators.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isSchemaLens",
+          "runtime": true,
+          "signature": "isSchemaLens: (value: unknown) => value is SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:isSchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Returns `true` if `value` is a `SchemaLensGraph` created by `defineSchemaLensGraph`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isSchemaLensGraph",
+          "runtime": true,
+          "signature": "isSchemaLensGraph: (value: unknown) => value is SchemaLensGraph",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:isUrl": {
           "aliases": [],
@@ -32242,6 +32693,72 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:renameElement": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming an element `type` across all document roots.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "renameElement",
+          "runtime": true,
+          "signature": "renameElement: (spec: RenameElementSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RenameElementSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameElement`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RenameElementSpec",
+          "runtime": false,
+          "signature": "type RenameElementSpec = Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:renameField": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming an element property, text mark, or `#1` record field.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "renameField",
+          "runtime": true,
+          "signature": "renameField: (spec: RenameFieldSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RenameFieldSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameField`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RenameFieldSpec",
+          "runtime": false,
+          "signature": "type RenameFieldSpec = SchemaFieldTarget & Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:renameRecordSet": {
+          "aliases": [],
+          "documentation": "Reversible combinator renaming a `#1` document record set.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "renameRecordSet",
+          "runtime": true,
+          "signature": "renameRecordSet: (spec: RenameRecordSetSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RenameRecordSetSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `renameRecordSet`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RenameRecordSetSpec",
+          "runtime": false,
+          "signature": "type RenameRecordSetSpec = Readonly<{\n  from: string;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:RenderElementProps": {
           "aliases": [],
           "documentation": "",
@@ -32412,6 +32929,17 @@
           "name": "resolveAnchorPoint",
           "runtime": true,
           "signature": "resolveAnchorPoint: (rect: Pick<ViewportRect, 'height' | 'left' | 'top' | 'width'>, ax?: number, ay?: number) => AnchorPoint",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ResolvedSchemaVersion": {
+          "aliases": [],
+          "documentation": "Resolved metadata for one schema version registered in a `SchemaLensGraph`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ResolvedSchemaVersion",
+          "runtime": false,
+          "signature": "type ResolvedSchemaVersion = Readonly<{\n  id: string;\n  identity: EditorSchemaIdentity | null;\n  schema: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -32657,6 +33185,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SchemaDefaultFieldTarget": {
+          "aliases": [],
+          "documentation": "Target selector for `defaultField` (element properties and `#1` record fields).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaDefaultFieldTarget",
+          "runtime": false,
+          "signature": "type SchemaDefaultFieldTarget = Readonly<{\n  element: string | readonly string[];\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  recordSet: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:SchemaDescendant": {
           "aliases": [],
           "documentation": "Any descendant accepted by a closed schema definition.",
@@ -32880,6 +33419,17 @@
             "TSchema extends EditorSchemaSource"
           ]
         },
+        "platejs/react:SchemaFieldTarget": {
+          "aliases": [],
+          "documentation": "Target selector for field-level schema-lens combinators (`renameField`, `convertValue`).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaFieldTarget",
+          "runtime": false,
+          "signature": "type SchemaFieldTarget = Readonly<{\n  element: string | readonly string[];\n  mark?: never;\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  mark: true;\n  recordSet?: never;\n}> | Readonly<{\n  element?: never;\n  mark?: never;\n  recordSet: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:SchemaGroup": {
           "aliases": [],
           "documentation": "",
@@ -32929,6 +33479,61 @@
           "typeParameters": [
             "TPrefix extends string = string"
           ]
+        },
+        "platejs/react:SchemaLens": {
+          "aliases": [],
+          "documentation": "Opaque handle representing a composable, reversible Cambria-style schema lens.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaLens",
+          "runtime": false,
+          "signature": "type SchemaLens = Readonly<{\n  readonly name?: string;\n  readonly '~schemaLens.handle': true;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SchemaLensEdge": {
+          "aliases": [],
+          "documentation": "Directed reversible edge connecting two schema versions in `defineSchemaLensGraph`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaLensEdge",
+          "runtime": false,
+          "signature": "type SchemaLensEdge = Readonly<{\n  from: string;\n  lens: SchemaLens;\n  to: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SchemaLensError": {
+          "aliases": [],
+          "documentation": "Error thrown when a schema lens or graph specification, lookup, or translation fails closed.",
+          "entrypoint": "platejs/react",
+          "kind": "class",
+          "name": "SchemaLensError",
+          "runtime": true,
+          "signature": "declare class SchemaLensError extends Error {\n  readonly code: SchemaLensErrorCode;\n  constructor(code: SchemaLensErrorCode, message: string);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SchemaLensErrorCode": {
+          "aliases": [],
+          "documentation": "Machine-readable error codes thrown by schema-lens construction, graph routing, and translation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaLensErrorCode",
+          "runtime": false,
+          "signature": "type SchemaLensErrorCode = 'ambiguous-path' | 'ambiguous-version' | 'duplicate-version' | 'field-collision' | 'id-collision' | 'invalid-conversion' | 'invalid-lens' | 'invalid-target' | 'missing-version' | 'no-path' | 'unwrap-mismatch';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SchemaLensGraph": {
+          "aliases": [],
+          "documentation": "Immutable cycle-free graph of schema versions and reversible `SchemaLens` edges.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaLensGraph",
+          "runtime": false,
+          "signature": "type SchemaLensGraph = Readonly<{\n  has: (ref: string | EditorSchemaIdentity) => boolean;\n  resolve: (from: string | EditorSchemaIdentity, to: string | EditorSchemaIdentity) => SchemaLens | null;\n  version: (ref: string | EditorSchemaIdentity) => ResolvedSchemaVersion | null;\n  versions: () => readonly ResolvedSchemaVersion[];\n  readonly '~schemaLensGraph.handle': true;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:SchemaPlugin": {
           "aliases": [],
@@ -33331,6 +33936,17 @@
           "typeParameters": [
             "TInput"
           ]
+        },
+        "platejs/react:SchemaVersionInput": {
+          "aliases": [],
+          "documentation": "Version node descriptor registered in `defineSchemaLensGraph`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaVersionInput",
+          "runtime": false,
+          "signature": "type SchemaVersionInput = Readonly<{\n  createEditor: () => AnyEditor;\n  id: string;\n  identity?: never;\n  schema?: never;\n}> | Readonly<{\n  createEditor?: never;\n  id: string;\n  identity?: EditorSchemaIdentity;\n  schema: string;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:screenReaderAnnouncementEffect": {
           "aliases": [],
@@ -34873,6 +35489,39 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs/react:translateDocumentChangeWithSchemaLens": {
+          "aliases": [],
+          "documentation": "Translates a V4 `DocumentChange` and `#1` record deltas through a `SchemaLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "translateDocumentChangeWithSchemaLens",
+          "runtime": true,
+          "signature": "translateDocumentChangeWithSchemaLens: (options: TranslateDocumentChangeWithSchemaLensOptions) => DocumentChange",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TranslateDocumentChangeWithSchemaLensOptions": {
+          "aliases": [],
+          "documentation": "Options for `translateDocumentChangeWithSchemaLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TranslateDocumentChangeWithSchemaLensOptions",
+          "runtime": false,
+          "signature": "type TranslateDocumentChangeWithSchemaLensOptions = Readonly<{\n  /** Document before `change` in the source schema. */\n  base: JsonEditorValue;\n  /** Canonical V4 `DocumentChange` in the source schema. */\n  change: DocumentChange;\n  /** Schema lens mapping source schema to target schema. */\n  lens: SchemaLens;\n  /**\n   * Optional authoritative document before `change` in the target schema.\n   * Preserves target-only fields, wrapper IDs, and sibling nodes outside the lens domain.\n   */\n  targetBase?: JsonEditorValue;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:translateDocumentWithSchemaLens": {
+          "aliases": [],
+          "documentation": "Translates a full editor document through a `SchemaLens`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "translateDocumentWithSchemaLens",
+          "runtime": true,
+          "signature": "translateDocumentWithSchemaLens: (document: JsonEditorValue, lens: SchemaLens) => JsonEditorValue",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:TRIGGER_DEFAULT_MAX_HOP_DEPTH": {
           "aliases": [],
           "documentation": "Default maximum cascade hop depth before a pure trigger suppresses itself.",
@@ -35855,6 +36504,28 @@
           "name": "WrapContentProps",
           "runtime": false,
           "signature": "type WrapContentProps = {\n  children: React$1.ReactNode;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:wrapNode": {
+          "aliases": [],
+          "documentation": "Reversible combinator wrapping elements of type `element` inside a container `wrapper`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "wrapNode",
+          "runtime": true,
+          "signature": "wrapNode: (spec: WrapNodeSpec) => SchemaLens",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:WrapNodeSpec": {
+          "aliases": [],
+          "documentation": "Configuration for `wrapNode`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "WrapNodeSpec",
+          "runtime": false,
+          "signature": "type WrapNodeSpec = Readonly<{\n  element: string;\n  wrapper: string;\n  wrapperProps?: Readonly<Record<string, EditorJsonValue>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -36892,7 +37563,7 @@
           "kind": "type",
           "name": "CreateLocalOplogOptions",
           "runtime": false,
-          "signature": "type CreateLocalOplogOptions = Readonly<{\n  compactAfterOps?: number;\n  createEditor?: (initialValue?: EditorDocumentValue) => EditorRuntimeCarrier;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  editor?: EditorRuntimeCarrier;\n  initialValue?: EditorDocumentValue;\n  maxChunkBytes?: number;\n  namespace?: string;\n  peerId?: PeerId;\n  storage?: StorageAdapter;\n}>;",
+          "signature": "type CreateLocalOplogOptions = Readonly<{\n  compactAfterOps?: number;\n  createEditor?: (initialValue?: EditorDocumentValue) => EditorRuntimeCarrier;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  editor?: EditorRuntimeCarrier;\n  initialValue?: EditorDocumentValue;\n  maxChunkBytes?: number;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage?: StorageAdapter;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -37200,7 +37871,7 @@
           "kind": "type",
           "name": "LocalOplog",
           "runtime": false,
-          "signature": "type LocalOplog = Readonly<{\n  blame: (frontiers?: Frontiers) => OplogBlameResult;\n  checkout: (frontiers: Frontiers) => OplogCheckoutResult;\n  commit: (change: DocumentChange | DocumentChangeJson, options?: OplogCommitOptions) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    remote: EditorDocumentValue;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  revert: (target: OplogRevertTarget, options?: OplogRevertOptions) => OplogRevertResult;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
+          "signature": "type LocalOplog = Readonly<{\n  blame: (frontiers?: Frontiers) => OplogBlameResult;\n  checkout: (frontiers: Frontiers) => OplogCheckoutResult;\n  commit: (change: DocumentChange | DocumentChangeJson, options?: OplogCommitOptions) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    baseSchema?: EditorSchemaIdentity | string;\n    remote: EditorDocumentValue;\n    remoteSchema?: EditorSchemaIdentity | string;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  revert: (target: OplogRevertTarget, options?: OplogRevertOptions) => OplogRevertResult;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -37244,7 +37915,7 @@
           "kind": "const",
           "name": "LocalSyncPlugin",
           "runtime": true,
-          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  storage: StorageAdapter;\n}>>",
+          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -37255,7 +37926,7 @@
           "kind": "type",
           "name": "LocalSyncPluginOptions",
           "runtime": false,
-          "signature": "type LocalSyncPluginOptions = Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  storage: StorageAdapter;\n}>;",
+          "signature": "type LocalSyncPluginOptions = Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -37442,7 +38113,7 @@
           "kind": "type",
           "name": "OplogEntry",
           "runtime": false,
-          "signature": "type OplogEntry = Readonly<{\n  author?: string;\n  change: DocumentChangeJson;\n  contentHash: string;\n  deps: Frontiers;\n  id: OpId;\n  lamport: number;\n  origin?: string;\n  reverts?: readonly OpId[];\n  timestamp?: number;\n  txId?: string;\n  writerDeviceId?: string;\n}>;",
+          "signature": "type OplogEntry = Readonly<{\n  author?: string;\n  change: DocumentChangeJson;\n  contentHash: string;\n  deps: Frontiers;\n  id: OpId;\n  lamport: number;\n  origin?: string;\n  reverts?: readonly OpId[];\n  schema?: string;\n  timestamp?: number;\n  txId?: string;\n  writerDeviceId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38168,7 +38839,7 @@
           "kind": "type",
           "name": "StoredProjectionRead",
           "runtime": false,
-          "signature": "type StoredProjectionRead = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  toVersion: number;\n}> | Readonly<{\n  checkpoint: Checkpoint;\n  cursor: SyncProjectionCursor | null;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  version: number;\n}>;",
+          "signature": "type StoredProjectionRead = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  schema?: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  schema?: string;\n  toVersion: number;\n}> | Readonly<{\n  checkpoint: Checkpoint;\n  cursor: SyncProjectionCursor | null;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  schema?: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38190,7 +38861,7 @@
           "kind": "type",
           "name": "StoredRoom",
           "runtime": false,
-          "signature": "type StoredRoom = Readonly<{\n  epoch: string;\n  /** Entries after `floor` are kept; compaction dropped the rest. */\n  floor: number;\n  head: number;\n  /** Monotonic durable mutation counter incremented on every settle and schema update. */\n  revision: number;\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity | null;\n  /** Version fence below which pre-upgrade bases are rejected as expired. */\n  upgradeVersion: number;\n}>;",
+          "signature": "type StoredRoom = Readonly<{\n  epoch: string;\n  /** Entries after `floor` are kept; compaction dropped the rest. */\n  floor: number;\n  head: number;\n  /** Monotonic durable mutation counter incremented on every settle and schema update. */\n  revision: number;\n  rules: number;\n  schema: string;\n  /** Ordered in-place schema evolution boundaries retained at or above `floor`. */\n  schemaBoundaries?: readonly SyncSchemaBoundary[];\n  schemaIdentity: EditorSchemaIdentity | null;\n  /** Version fence below which pre-upgrade bases are rejected as expired. */\n  upgradeVersion: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38454,7 +39125,7 @@
           "kind": "type",
           "name": "SyncGetDocumentOptions",
           "runtime": false,
-          "signature": "type SyncGetDocumentOptions = Readonly<{\n  grant?: undefined;\n  raw?: false;\n  version?: number;\n}> | Readonly<{\n  grant: SyncGrant;\n  raw?: false;\n  version?: number;\n}> | Readonly<{\n  grant?: undefined;\n  raw: true;\n  version?: number;\n}>;",
+          "signature": "type SyncGetDocumentOptions = Readonly<{\n  grant?: undefined;\n  raw?: false;\n  schema?: string | EditorSchemaIdentity;\n  version?: number;\n}> | Readonly<{\n  grant: SyncGrant;\n  raw?: false;\n  schema?: string | EditorSchemaIdentity;\n  version?: number;\n}> | Readonly<{\n  grant?: undefined;\n  raw: true;\n  schema?: string | EditorSchemaIdentity;\n  version?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38586,7 +39257,7 @@
           "kind": "type",
           "name": "SyncProjectionCursor",
           "runtime": false,
-          "signature": "type SyncProjectionCursor = Readonly<{\n  consumer: string;\n  epoch: string;\n  meta?: Readonly<Record<string, unknown>>;\n  room: string;\n  updatedAt: number;\n  version: number;\n}>;",
+          "signature": "type SyncProjectionCursor = Readonly<{\n  consumer: string;\n  epoch: string;\n  meta?: Readonly<Record<string, unknown>>;\n  room: string;\n  schema?: string;\n  updatedAt: number;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38597,7 +39268,7 @@
           "kind": "type",
           "name": "SyncProjectionCursorCommit",
           "runtime": false,
-          "signature": "type SyncProjectionCursorCommit = Readonly<{\n  epoch: string;\n  expectedEpoch?: string;\n  expectedVersion?: number;\n  meta?: Readonly<Record<string, unknown>>;\n  version: number;\n}>;",
+          "signature": "type SyncProjectionCursorCommit = Readonly<{\n  epoch: string;\n  expectedEpoch?: string;\n  expectedSchema?: string;\n  expectedVersion?: number;\n  meta?: Readonly<Record<string, unknown>>;\n  schema?: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38619,7 +39290,7 @@
           "kind": "type",
           "name": "SyncProjectionDelta",
           "runtime": false,
-          "signature": "type SyncProjectionDelta = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  toVersion: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor | null;\n  document: JsonEditorValue;\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  version: number;\n}>;",
+          "signature": "type SyncProjectionDelta = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  schema?: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  schema?: string;\n  toVersion: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor | null;\n  document: JsonEditorValue;\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  schema?: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38678,6 +39349,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncSchemaBoundary": {
+          "aliases": [],
+          "documentation": "Recorded in-place schema transition boundary kept while `version >= floor`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSchemaBoundary",
+          "runtime": false,
+          "signature": "type SyncSchemaBoundary = Readonly<{\n  fromSchema: string;\n  toSchema: string;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncSchemaBoundaryInput": {
+          "aliases": [],
+          "documentation": "Atomic O(1) schema boundary written with `SyncStorage.updateSchema` (preserving history).",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSchemaBoundaryInput",
+          "runtime": false,
+          "signature": "type SyncSchemaBoundaryInput = Readonly<{\n  checkpoint: Checkpoint;\n  fromSchema: string;\n  owners?: readonly ChangeOwner[];\n  scopes?: readonly ScopeRecord[];\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncSchemaUpdate": {
           "aliases": [],
           "documentation": "In-place schema promotion payload committed under CAS.",
@@ -38685,7 +39378,7 @@
           "kind": "type",
           "name": "SyncSchemaUpdate",
           "runtime": false,
-          "signature": "type SyncSchemaUpdate = Readonly<{\n  expected: SyncStorageExpected;\n  expectedSchema: string;\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity;\n  upgradeVersion: number;\n}>;",
+          "signature": "type SyncSchemaUpdate = Readonly<{\n  boundary?: SyncSchemaBoundaryInput;\n  expected: SyncStorageExpected;\n  expectedSchema: string;\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity;\n  upgradeVersion: number;\n}>;",
           "source": null,
           "typeParameters": []
         },

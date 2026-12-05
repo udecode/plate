@@ -1682,6 +1682,38 @@ export const createWriter = ({
       sameDocument(asOpened(document), record.confirmed.document)
     ) {
       save({ confirmed: { document, version } });
+      if (wasAwaitingProjected && projected && activeProjectionToken) {
+        const sent = inFlight();
+
+        if (sent && sent.frame === savedFrame) {
+          try {
+            const parsed = JSON.parse(sent.frame) as Record<string, unknown>;
+
+            if (
+              parsed.projectionToken !== activeProjectionToken ||
+              parsed.base !== version
+            ) {
+              const nextFrame = JSON.stringify({
+                ...parsed,
+                base: version,
+                projectionToken: activeProjectionToken,
+              });
+              const updatedSent = {
+                ...sent,
+                frame: nextFrame,
+              };
+
+              save({ put: [updatedSent] });
+              savedFrame = nextFrame;
+              handedFrame = null;
+              heldOnLink = null;
+            }
+          } catch {
+            // Ignore malformed legacy frames; normal refusal path handles them.
+          }
+        }
+        if (access !== 'read') release();
+      }
       if (wasDeferred) drifted = true;
       showExactly();
       onSnapshot?.(document, version);

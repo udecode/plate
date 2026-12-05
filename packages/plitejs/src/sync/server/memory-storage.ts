@@ -25,6 +25,7 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
+  type SyncSchemaBoundary,
   type SyncSettleResult,
   type SyncStorage,
   type SyncStorageExpected,
@@ -95,6 +96,7 @@ type MemoryRoom = {
   revision: number;
   rules: number;
   schema: string;
+  schemaBoundaries: SyncSchemaBoundary[];
   schemaIdentity: EditorSchemaIdentity | null;
   scopes: Map<string, ScopeRecord>;
   turnReceipts: Map<string, StoredTurnRow>;
@@ -179,6 +181,9 @@ const compactThrough = (room: MemoryRoom, through: number) => {
   room.checkpoints = room.checkpoints.filter(
     (checkpoint) => checkpoint.version >= room.floor
   );
+  room.schemaBoundaries = room.schemaBoundaries.filter(
+    (boundary) => boundary.version >= room.floor
+  );
   for (const [id, item] of room.deletedIds) {
     if (item.record.version <= room.floor) {
       room.deletedIdBytes -= item.bytes;
@@ -219,6 +224,7 @@ const createRoom = ({
     revision: 0,
     rules,
     schema,
+    schemaBoundaries: [],
     schemaIdentity,
     scopes: new Map(),
     turnReceipts: new Map(),
@@ -383,6 +389,9 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
     revision: room.revision,
     rules: room.rules,
     schema: room.schema,
+    ...(room.schemaBoundaries.length > 0
+      ? { schemaBoundaries: room.schemaBoundaries.map((b) => ({ ...b })) }
+      : {}),
     schemaIdentity: room.schemaIdentity,
     upgradeVersion: room.upgradeVersion,
   });
@@ -565,8 +574,22 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           };
         }
         if (
+          update.expectedSchema !== undefined &&
+          room.schema !== update.expectedSchema
+        ) {
+          return {
+            actual: existing ? cloneCursor(existing) : null,
+            ok: false,
+            reason: 'stale',
+          };
+        }
+        const nextSchema = update.schema ?? update.expectedSchema;
+
+        if (
           existing &&
           existing.epoch === update.epoch &&
+          (existing.schema === undefined ||
+            existing.schema === (nextSchema ?? room.schema)) &&
           update.version < existing.version
         ) {
           return {
@@ -581,6 +604,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           epoch: update.epoch,
           ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
           room: name,
+          ...(nextSchema === undefined ? {} : { schema: nextSchema }),
           updatedAt: Date.now(),
           version: update.version,
         };
@@ -858,10 +882,22 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
         const header = stored(room);
         const cursor = cursorsByRoom.get(name)?.get(validConsumer) ?? null;
 
+        const crossedSchemaBoundary =
+          cursor !== null &&
+          (cursor.schema === undefined
+            ? room.schemaBoundaries.some(
+                (boundary) => boundary.version >= cursor.version
+              )
+            : cursor.schema !== header.schema ||
+              room.schemaBoundaries.some(
+                (boundary) => boundary.version > cursor.version
+              ));
+
         if (
           !cursor ||
           cursor.epoch !== header.epoch ||
-          cursor.version < header.floor
+          cursor.version < header.floor ||
+          crossedSchemaBoundary
         ) {
           const checkpoint = room.checkpoints.findLast(
             (candidate) => candidate.version <= header.head
@@ -885,6 +921,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
             floor: header.floor,
             kind: 'snapshot',
             room: name,
+            schema: header.schema,
             version: header.head,
           };
         }
@@ -895,6 +932,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
             epoch: header.epoch,
             kind: 'up-to-date',
             room: name,
+            schema: header.schema,
             version: header.head,
           };
         }
@@ -917,6 +955,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           hasMore,
           kind: 'delta',
           room: name,
+          schema: header.schema,
           toVersion,
         };
       }),
@@ -1255,6 +1294,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
     updateSchema: (
       name,
       {
+        boundary,
         expected,
         expectedSchema,
         rules,
@@ -1272,6 +1312,37 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           room.schema !== expectedSchema
         ) {
           return { actual: room ? stored(room) : null, ok: false };
+        }
+
+        if (boundary) {
+          const head = headOf(room);
+
+          if (
+            boundary.version !== head ||
+            boundary.checkpoint.version !== head ||
+            (rules === room.rules && boundary.fromSchema !== expectedSchema)
+          ) {
+            return { actual: stored(room), ok: false };
+          }
+          const existingIdx = room.checkpoints.findIndex(
+            (cp) => cp.version === boundary.checkpoint.version
+          );
+
+          if (existingIdx !== -1) {
+            room.checkpoints[existingIdx] = boundary.checkpoint;
+          } else {
+            room.checkpoints.push(boundary.checkpoint);
+            room.checkpoints.sort((a, b) => a.version - b.version);
+          }
+          if (boundary.owners) bindOwners(room, boundary.owners);
+          if (boundary.scopes) bindScopes(room, boundary.scopes);
+          if (boundary.version >= room.floor) {
+            room.schemaBoundaries.push({
+              fromSchema: boundary.fromSchema,
+              toSchema: schema,
+              version: boundary.version,
+            });
+          }
         }
 
         room.schema = schema;

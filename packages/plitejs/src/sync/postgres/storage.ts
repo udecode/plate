@@ -26,6 +26,7 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
+  type SyncSchemaBoundary,
   type SyncSchemaUpdate,
   type SyncSettleResult,
   type SyncStorage,
@@ -109,10 +110,12 @@ const schemaStatements = (schema: string): readonly string[] => {
   schema TEXT NOT NULL,
   floor INTEGER NOT NULL,
   schema_identity TEXT,
+  schema_boundaries TEXT,
   rules INTEGER NOT NULL DEFAULT 0,
   upgrade_version INTEGER NOT NULL DEFAULT 0,
   revision BIGINT NOT NULL DEFAULT 0
 )`,
+    `ALTER TABLE ${t('sync_rooms')} ADD COLUMN IF NOT EXISTS schema_boundaries TEXT`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_entries')} (
   room TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -222,9 +225,11 @@ const schemaStatements = (schema: string): readonly string[] => {
   epoch TEXT NOT NULL,
   version INTEGER NOT NULL,
   meta TEXT,
+  schema TEXT,
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (room, consumer)
 )`,
+    `ALTER TABLE ${t('sync_projection_cursors')} ADD COLUMN IF NOT EXISTS schema TEXT`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_actor_leases')} (
   room TEXT NOT NULL,
   peer TEXT NOT NULL,
@@ -398,6 +403,9 @@ const cursorOf = (room: string, row: PostgresRow): SyncProjectionCursor => ({
     ? {}
     : { meta: parseJson<Readonly<Record<string, unknown>>>(row.meta, 'meta') }),
   room,
+  ...(row.schema === null || row.schema === undefined
+    ? {}
+    : { schema: toStr(row.schema, 'schema') }),
   updatedAt: toInt(row.updated_at, 'updated_at'),
   version: toInt(row.version, 'version'),
 });
@@ -415,19 +423,35 @@ const leaseOf = (row: PostgresRow): SyncActorLease => ({
   ttlMs: toInt(row.ttl_ms, 'ttl_ms'),
 });
 
-const roomFromRow = (row: PostgresRow, head: number): StoredRoom => ({
-  epoch: toStr(row.epoch, 'epoch'),
-  floor: toInt(row.floor, 'floor'),
-  head,
-  revision: toInt(row.revision, 'revision'),
-  rules: toInt(row.rules, 'rules'),
-  schema: toStr(row.schema, 'schema'),
-  schemaIdentity:
-    row.schema_identity === null || row.schema_identity === undefined
-      ? null
-      : parseJson<EditorSchemaIdentity>(row.schema_identity, 'schema_identity'),
-  upgradeVersion: toInt(row.upgrade_version, 'upgrade_version'),
-});
+const roomFromRow = (row: PostgresRow, head: number): StoredRoom => {
+  const boundaries =
+    row.schema_boundaries === null || row.schema_boundaries === undefined
+      ? undefined
+      : parseJson<SyncSchemaBoundary[]>(
+          row.schema_boundaries,
+          'schema_boundaries'
+        );
+
+  return {
+    epoch: toStr(row.epoch, 'epoch'),
+    floor: toInt(row.floor, 'floor'),
+    head,
+    revision: toInt(row.revision, 'revision'),
+    rules: toInt(row.rules, 'rules'),
+    schema: toStr(row.schema, 'schema'),
+    ...(boundaries && boundaries.length > 0
+      ? { schemaBoundaries: boundaries }
+      : {}),
+    schemaIdentity:
+      row.schema_identity === null || row.schema_identity === undefined
+        ? null
+        : parseJson<EditorSchemaIdentity>(
+            row.schema_identity,
+            'schema_identity'
+          ),
+    upgradeVersion: toInt(row.upgrade_version, 'upgrade_version'),
+  };
+};
 
 const matchesExpected = (
   current: StoredRoom | null,
@@ -621,7 +645,7 @@ export const postgresStorage = ({
     lock: 'share' | 'update' = 'share'
   ): Promise<StoredRoom | null> => {
     const { rows } = await tx.query(
-      `SELECT epoch, floor, revision, rules, schema, schema_identity, upgrade_version
+      `SELECT epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version
        FROM ${t('sync_rooms')}
        WHERE room = $1${lock === 'update' ? ' FOR UPDATE' : ' FOR SHARE'}`,
       [name]
@@ -782,10 +806,10 @@ export const postgresStorage = ({
     const identityJson = JSON.stringify(create.schemaIdentity);
     const inserted = await tx.query(
       `INSERT INTO ${t('sync_rooms')}
-         (room, epoch, schema, floor, schema_identity, rules, upgrade_version, revision)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
+         (room, epoch, schema, floor, schema_identity, schema_boundaries, rules, upgrade_version, revision)
+       VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, 0)
        ON CONFLICT (room) DO NOTHING
-       RETURNING epoch, floor, revision, rules, schema, schema_identity, upgrade_version`,
+       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
       [
         name,
         epoch,
@@ -832,11 +856,12 @@ export const postgresStorage = ({
            schema = $3,
            floor = $4,
            schema_identity = $5,
+           schema_boundaries = NULL,
            rules = $6,
            upgrade_version = $7,
            revision = 0
        WHERE room = $1
-       RETURNING epoch, floor, revision, rules, schema, schema_identity, upgrade_version`,
+       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
       [
         name,
         epoch,
@@ -1002,7 +1027,7 @@ export const postgresStorage = ({
         await lockRoom(tx, name);
         const current = await readRoom(tx, name, 'share');
         const existingRes = await tx.query(
-          `SELECT consumer, epoch, version, meta, updated_at
+          `SELECT consumer, epoch, version, meta, schema, updated_at
            FROM ${t('sync_projection_cursors')}
            WHERE room = $1 AND consumer = $2`,
           [name, validConsumer]
@@ -1035,8 +1060,18 @@ export const postgresStorage = ({
           return { actual: existing, ok: false, reason: 'stale' };
         }
         if (
+          update.expectedSchema !== undefined &&
+          current.schema !== update.expectedSchema
+        ) {
+          return { actual: existing, ok: false, reason: 'stale' };
+        }
+        const nextSchema = update.schema ?? update.expectedSchema;
+
+        if (
           existing &&
           existing.epoch === update.epoch &&
+          (existing.schema === undefined ||
+            existing.schema === (nextSchema ?? current.schema)) &&
           update.version < existing.version
         ) {
           return { actual: existing, ok: false, reason: 'regressed' };
@@ -1045,13 +1080,14 @@ export const postgresStorage = ({
         const updatedAt = Date.now();
 
         await tx.query(
-          `INSERT INTO ${t('sync_projection_cursors')} (room, consumer, epoch, version, meta, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6)
+          `INSERT INTO ${t('sync_projection_cursors')} (room, consumer, epoch, version, meta, schema, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (room, consumer)
            DO UPDATE SET
              epoch = EXCLUDED.epoch,
              version = EXCLUDED.version,
              meta = EXCLUDED.meta,
+             schema = EXCLUDED.schema,
              updated_at = EXCLUDED.updated_at`,
           [
             name,
@@ -1059,6 +1095,7 @@ export const postgresStorage = ({
             update.epoch,
             update.version,
             clonedMeta === undefined ? null : JSON.stringify(clonedMeta),
+            nextSchema ?? null,
             updatedAt,
           ]
         );
@@ -1069,6 +1106,7 @@ export const postgresStorage = ({
             epoch: update.epoch,
             ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
             room: name,
+            ...(nextSchema === undefined ? {} : { schema: nextSchema }),
             updatedAt,
             version: update.version,
           },
@@ -1128,7 +1166,7 @@ export const postgresStorage = ({
 
       return inTx(async (tx): Promise<SyncProjectionCursor | null> => {
         const { rows } = await tx.query(
-          `SELECT consumer, epoch, version, meta, updated_at
+          `SELECT consumer, epoch, version, meta, schema, updated_at
            FROM ${t('sync_projection_cursors')}
            WHERE room = $1 AND consumer = $2`,
           [name, validConsumer]
@@ -1458,7 +1496,7 @@ export const postgresStorage = ({
         if (!current) return null;
 
         const cursorRes = await tx.query(
-          `SELECT consumer, epoch, version, meta, updated_at
+          `SELECT consumer, epoch, version, meta, schema, updated_at
            FROM ${t('sync_projection_cursors')}
            WHERE room = $1 AND consumer = $2`,
           [name, validConsumer]
@@ -1467,11 +1505,23 @@ export const postgresStorage = ({
           cursorRes.rows.length === 0
             ? null
             : cursorOf(name, cursorRes.rows[0]);
+        const crossedSchemaBoundary =
+          cursor !== null &&
+          (cursor.schema === undefined
+            ? (current.schemaBoundaries?.some(
+                (boundary) => boundary.version >= cursor.version
+              ) ?? false)
+            : cursor.schema !== current.schema ||
+              (current.schemaBoundaries?.some(
+                (boundary) => boundary.version > cursor.version
+              ) ??
+                false));
 
         if (
           !cursor ||
           cursor.epoch !== current.epoch ||
-          cursor.version < current.floor
+          cursor.version < current.floor ||
+          crossedSchemaBoundary
         ) {
           const cpRes = await tx.query(
             `SELECT version, at, document
@@ -1506,6 +1556,7 @@ export const postgresStorage = ({
             floor: current.floor,
             kind: 'snapshot',
             room: name,
+            schema: current.schema,
             version: current.head,
           };
         }
@@ -1516,6 +1567,7 @@ export const postgresStorage = ({
             epoch: current.epoch,
             kind: 'up-to-date',
             room: name,
+            schema: current.schema,
             version: current.head,
           };
         }
@@ -1542,6 +1594,7 @@ export const postgresStorage = ({
           hasMore,
           kind: 'delta',
           room: name,
+          schema: current.schema,
           toVersion,
         };
       });
@@ -1951,6 +2004,18 @@ export const postgresStorage = ({
                  WHERE room = $1 AND epoch = $2 AND version <= $3 AND published IS NOT NULL`,
                 [name, current.epoch, nextFloor]
               );
+              if (current.schemaBoundaries?.length) {
+                const retained = current.schemaBoundaries.filter(
+                  (b) => b.version >= nextFloor
+                );
+
+                await tx.query(
+                  `UPDATE ${t('sync_rooms')}
+                   SET schema_boundaries = $2
+                   WHERE room = $1`,
+                  [name, retained.length > 0 ? JSON.stringify(retained) : null]
+                );
+              }
             }
           }
         }
@@ -2070,19 +2135,62 @@ export const postgresStorage = ({
           return { actual: current, ok: false };
         }
 
+        const nextBoundaries = current.schemaBoundaries
+          ? [...current.schemaBoundaries]
+          : [];
+
+        if (update.boundary) {
+          if (
+            update.boundary.version !== current.head ||
+            update.boundary.checkpoint.version !== current.head ||
+            (update.rules === current.rules &&
+              update.boundary.fromSchema !== update.expectedSchema)
+          ) {
+            return { actual: current, ok: false };
+          }
+          await tx.query(
+            `INSERT INTO ${t('sync_checkpoints')} (room, version, at, document)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (room, version) DO UPDATE SET
+               at = EXCLUDED.at,
+               document = EXCLUDED.document`,
+            [
+              name,
+              update.boundary.checkpoint.version,
+              update.boundary.checkpoint.at,
+              JSON.stringify(update.boundary.checkpoint.document),
+            ]
+          );
+          if (update.boundary.owners) {
+            await bindOwners(tx, name, update.boundary.owners);
+          }
+          if (update.boundary.scopes) {
+            await bindScopes(tx, name, update.boundary.scopes);
+          }
+          if (update.boundary.version >= current.floor) {
+            nextBoundaries.push({
+              fromSchema: update.boundary.fromSchema,
+              toSchema: update.schema,
+              version: update.boundary.version,
+            });
+          }
+        }
+
         const res = await tx.query(
           `UPDATE ${t('sync_rooms')}
            SET schema = $2,
                schema_identity = $3,
-               rules = $4,
-               upgrade_version = GREATEST(upgrade_version, $5),
+               schema_boundaries = $4,
+               rules = $5,
+               upgrade_version = GREATEST(upgrade_version, $6),
                revision = revision + 1
            WHERE room = $1
-           RETURNING epoch, floor, revision, rules, schema, schema_identity, upgrade_version`,
+           RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
           [
             name,
             update.schema,
             JSON.stringify(update.schemaIdentity),
+            nextBoundaries.length > 0 ? JSON.stringify(nextBoundaries) : null,
             update.rules,
             update.upgradeVersion,
           ]

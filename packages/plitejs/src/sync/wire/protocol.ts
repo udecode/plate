@@ -18,17 +18,17 @@ import {
 } from '../../core/change/tokens';
 import { extractV4Between } from '../../core/change/v4/extract';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
-import {
-  V4_RECORD_META_SET,
-  V4_REGISTER_SET,
-  type V4Step,
-} from '../../core/change/v4/types';
+import type { V4Step } from '../../core/change/v4/types';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
-import { canonicalCompiledRecordSet } from '../../core/record-schema';
 import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
+import {
+  computeEditorWireSchemaFingerprint,
+  SYNC_RULES,
+} from '../../core/schema-wire-fingerprint';
 import type { AnyEditor } from '../../interfaces/editor';
 
+export { SYNC_RULES };
 export const SYNC_PROTOCOL = 2;
 
 /** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
@@ -50,9 +50,6 @@ export const SYNC_CLOSE = {
   timeout: 4408,
   unauthorized: 4401,
 } as const;
-
-/** Raised whenever either end changes how it rebases or judges a batch. */
-export const SYNC_RULES = 12;
 
 /** Both ends rebase with these settings, the accepted change first. */
 export const SYNC_REBASE = {
@@ -312,28 +309,10 @@ export const digestOf = ({
     })
   );
 
-export const schemaFingerprintOf = async (editor: AnyEditor) => {
-  const compiled = getCompiledEditorSchema(editor);
-  const documentRecordSets = [...compiled.recordSets.entries()]
-    .filter(([, spec]) => spec.scope !== 'session')
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([name, spec]) => [name, canonicalCompiledRecordSet(spec)] as const);
-
-  return sha256(
-    JSON.stringify({
-      identity: editor.read.schema.identity(),
-      recordContracts: Object.fromEntries(documentRecordSets),
-      records: [
-        ...new Set([
-          ...documentRecordSets.map(([name]) => name),
-          V4_RECORD_META_SET,
-          V4_REGISTER_SET,
-        ]),
-      ].sort(),
-      rules: SYNC_RULES,
-    })
+export const schemaFingerprintOf = (editor: AnyEditor): Promise<string> =>
+  Promise.resolve().then(() =>
+    computeEditorWireSchemaFingerprint(editor, SYNC_RULES)
   );
-};
 
 export const documentOf = (value: JsonEditorValue): JsonEditorValue => {
   const records = recordStoreToJson(getValueRecords(value));

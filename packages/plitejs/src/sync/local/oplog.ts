@@ -58,6 +58,15 @@ import {
   registerSetValuedResolver,
   schemaSetValuedResolver,
 } from '../../core/schema-compiler';
+import {
+  isSchemaLensGraph,
+  isSchemaLensWrapperId,
+  SchemaLensError,
+  translateDocumentChangeWithSchemaLens,
+  translateDocumentWithSchemaLens,
+  translateRecordCrdtStateWithSchemaLens,
+} from '../../core/schema-lens';
+import { computeEditorWireSchemaFingerprint } from '../../core/schema-wire-fingerprint';
 import { createEditor } from '../../create-editor';
 import type {
   EditorBranchConflict,
@@ -68,7 +77,9 @@ import type {
   HistoryMissingParentPolicy,
 } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
-import { rebaseOver, schemaFingerprintOf, SYNC_REBASE } from '../wire/protocol';
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import type { SchemaLensGraph } from '../../interfaces/schema-lens';
+import { rebaseOver, SYNC_REBASE } from '../wire/protocol';
 import type {
   StorageAdapter,
   StorageChunk,
@@ -271,6 +282,7 @@ export type CreateLocalOplogOptions = Readonly<{
   maxChunkBytes?: number;
   namespace?: string;
   peerId?: PeerId;
+  schemaLenses?: SchemaLensGraph;
   storage?: StorageAdapter;
 }>;
 
@@ -404,7 +416,9 @@ export type LocalOplog = Readonly<{
   mergeCold: (
     options: Readonly<{
       base: EditorDocumentValue;
+      baseSchema?: EditorSchemaIdentity | string;
       remote: EditorDocumentValue;
+      remoteSchema?: EditorSchemaIdentity | string;
       resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
       strategy?: ColdMergeStrategy;
     }>
@@ -824,8 +838,15 @@ export const createLocalOplog = (
   const { docId } = options;
   const peerId = options.peerId ?? generatePeerId('p');
   const namespace = options.namespace ?? DEFAULT_NAMESPACE;
-  const { storage } = options;
+  const { schemaLenses, storage } = options;
   const { compactAfterOps } = options;
+
+  if (schemaLenses !== undefined && !isSchemaLensGraph(schemaLenses)) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      'createLocalOplog schemaLenses must be created with defineSchemaLensGraph().'
+    );
+  }
 
   const authorityCarrier =
     options.editor ??
@@ -877,13 +898,67 @@ export const createLocalOplog = (
     }
   }
 
-  let cachedSchemaFingerprint: Promise<string> | null = null;
-  const getSchemaFingerprint = (): Promise<string> => {
-    if (!cachedSchemaFingerprint) {
-      cachedSchemaFingerprint = schemaFingerprintOf(authorityOwner);
+  let cachedSchemaFingerprint: string | null = null;
+  const getSchemaFingerprint = (): string => {
+    if (cachedSchemaFingerprint === null) {
+      cachedSchemaFingerprint =
+        computeEditorWireSchemaFingerprint(authorityOwner);
     }
 
     return cachedSchemaFingerprint;
+  };
+  const resolveSchemaIdInput = (
+    input: EditorSchemaIdentity | string
+  ): string => {
+    const resolved = schemaLenses?.version(input);
+
+    if (resolved) return resolved.schema;
+    if (typeof input === 'string') return input;
+
+    const localIdentity = authorityOwner.read.schema.identity();
+
+    if (input.fingerprint === localIdentity.fingerprint) {
+      return getSchemaFingerprint();
+    }
+
+    return input.fingerprint;
+  };
+  const translateForeignDoc = (
+    doc: EditorDocumentValue,
+    fromSchema: string,
+    toSchema: string
+  ): EditorDocumentValue => {
+    if (fromSchema === toSchema) return cloneJson(doc);
+    const lens = schemaLenses?.resolve(fromSchema, toSchema) ?? null;
+
+    if (!lens) {
+      throw new SchemaLensError(
+        'no-path',
+        `No schema lens path from "${fromSchema}" to "${toSchema}".`
+      );
+    }
+
+    return translateDocumentWithSchemaLens(
+      doc,
+      lens
+    ) as unknown as EditorDocumentValue;
+  };
+  const translateForeignRecordCrdt = (
+    state: RecordCrdtState,
+    fromSchema: string,
+    toSchema: string
+  ): RecordCrdtState => {
+    if (fromSchema === toSchema) return cloneJson(state);
+    const lens = schemaLenses?.resolve(fromSchema, toSchema) ?? null;
+
+    if (!lens) {
+      throw new SchemaLensError(
+        'no-path',
+        `No schema lens path from "${fromSchema}" to "${toSchema}".`
+      );
+    }
+
+    return translateRecordCrdtStateWithSchemaLens(state, lens);
   };
 
   let baseDocument: EditorDocumentValue;
@@ -918,6 +993,143 @@ export const createLocalOplog = (
   const pendingEntries = new Map<string, OplogEntry>();
   const flushedEntryKeys = new Set<string>();
   const flushedPendingKeys = new Set<string>();
+  const knownForeignBaseHashes = new Map<string, Set<string>>();
+  const knownForeignWrapperIdsBySchema = new Map<string, Map<string, string>>();
+  let foreignProvenanceDirty = false;
+  const serializeForeignProvenance = (): Readonly<{
+    foreignBaseHashes?: Readonly<Record<string, readonly string[]>>;
+    foreignWrapperIds?: Readonly<
+      Record<string, Readonly<Record<string, string>>>
+    >;
+  }> => {
+    const hashesOut: Record<string, readonly string[]> = {};
+
+    for (const [schemaKey, set] of knownForeignBaseHashes) {
+      if (set.size > 0) {
+        hashesOut[schemaKey] = [...set].sort();
+      }
+    }
+    const wrappersOut: Record<string, Readonly<Record<string, string>>> = {};
+
+    for (const [schemaKey, map] of knownForeignWrapperIdsBySchema) {
+      if (map.size > 0) {
+        wrappersOut[schemaKey] = Object.fromEntries(
+          [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
+        );
+      }
+    }
+
+    return {
+      ...(Object.keys(hashesOut).length > 0
+        ? { foreignBaseHashes: hashesOut }
+        : {}),
+      ...(Object.keys(wrappersOut).length > 0
+        ? { foreignWrapperIds: wrappersOut }
+        : {}),
+    };
+  };
+  const recordForeignWrapperPairs = (
+    nodes: readonly unknown[],
+    out: Map<string, string>
+  ): void => {
+    for (const item of nodes) {
+      if (!isRecord(item) || !Array.isArray(item.children)) continue;
+      const parentId = typeof item.id === 'string' ? item.id : '';
+
+      if (parentId.length > 0 && !isSchemaLensWrapperId(parentId)) {
+        for (const child of item.children) {
+          if (
+            isRecord(child) &&
+            typeof child.id === 'string' &&
+            child.id.length > 0
+          ) {
+            out.set(child.id, parentId);
+          }
+        }
+      }
+      recordForeignWrapperPairs(item.children, out);
+    }
+  };
+  const recordForeignWrapperPairsFromDoc = (
+    docVal: EditorDocumentValue,
+    schemaKey: string
+  ): void => {
+    let map = knownForeignWrapperIdsBySchema.get(schemaKey);
+
+    if (!map) {
+      map = new Map<string, string>();
+      knownForeignWrapperIdsBySchema.set(schemaKey, map);
+    }
+    recordForeignWrapperPairs(docVal.children, map);
+    if (docVal.roots) {
+      for (const rootName of Object.keys(docVal.roots)) {
+        if (!Object.hasOwn(docVal.roots, rootName)) continue;
+        const list = docVal.roots[rootName];
+
+        if (Array.isArray(list)) recordForeignWrapperPairs(list, map);
+      }
+    }
+  };
+  const rewriteWrapperIdsInNodes = (
+    nodes: readonly unknown[],
+    wrapperMap: ReadonlyMap<string, string>
+  ): unknown[] =>
+    nodes.map((item) => {
+      if (!isRecord(item) || !Array.isArray(item.children)) return item;
+      const nextChildren = rewriteWrapperIdsInNodes(item.children, wrapperMap);
+      let nextId = item.id;
+
+      if (typeof item.id === 'string' && isSchemaLensWrapperId(item.id)) {
+        for (const child of nextChildren) {
+          if (isRecord(child) && typeof child.id === 'string') {
+            const authoredWrapperId = wrapperMap.get(child.id);
+
+            if (authoredWrapperId !== undefined) {
+              nextId = authoredWrapperId;
+              break;
+            }
+          }
+        }
+      }
+
+      return {
+        ...item,
+        children: nextChildren,
+        ...(nextId !== undefined ? { id: nextId } : {}),
+      };
+    });
+  const rewriteForeignWrapperIdsInDoc = (
+    docVal: JsonEditorValue,
+    wrapperMap: ReadonlyMap<string, string> | undefined
+  ): JsonEditorValue => {
+    if (!wrapperMap || wrapperMap.size === 0) return docVal;
+    const nextRoots = docVal.roots
+      ? Object.fromEntries(
+          Object.entries(docVal.roots).map(([rootName, list]) => [
+            rootName,
+            Array.isArray(list)
+              ? rewriteWrapperIdsInNodes(list, wrapperMap)
+              : list,
+          ])
+        )
+      : undefined;
+
+    const recordStore = getValueRecords(docVal);
+
+    return showValueRecords(
+      {
+        ...docVal,
+        children: rewriteWrapperIdsInNodes(
+          docVal.children,
+          wrapperMap
+        ) as JsonEditorValue['children'],
+        ...(nextRoots !== undefined
+          ? { roots: nextRoots as JsonEditorValue['roots'] }
+          : {}),
+      },
+      recordStore
+    );
+  };
   let currentFrontiers: Frontiers = Object.freeze([]);
   let currentVv: VersionVector = Object.freeze({});
   let maxLamport = 0;
@@ -1269,6 +1481,17 @@ export const createLocalOplog = (
     const appliedOrder = new Map<string, number>();
     let nextAppliedSeq = 0;
     const appliedLog: AppliedEntryRecord[] = [];
+    const depRefCount = new Map<string, number>();
+
+    if (schemaLenses !== undefined) {
+      for (const e of ordered) {
+        for (const dep of e.deps) {
+          const dk = formatOpId(dep);
+
+          depRefCount.set(dk, (depRefCount.get(dk) ?? 0) + 1);
+        }
+      }
+    }
 
     if (!stateCache.has('')) {
       stateCache.set('', cloneJson(doc));
@@ -1297,6 +1520,11 @@ export const createLocalOplog = (
 
     // Track only the maximal frontier tips of already-applied entries (O(|frontiers|) memory).
     const appliedFrontiers = new Set<string>();
+    const replayWrapperIdsBySchema = new Map<string, Map<string, string>>();
+
+    for (const [schemaKey, map] of knownForeignWrapperIdsBySchema) {
+      replayWrapperIdsBySchema.set(schemaKey, new Map(map));
+    }
 
     for (const entry of ordered) {
       const entryKey = formatOpId(entry.id);
@@ -1366,6 +1594,72 @@ export const createLocalOplog = (
             }
           }
         }
+      }
+
+      const localSchema = getSchemaFingerprint();
+
+      if (entry.schema !== undefined && entry.schema !== localSchema) {
+        const forwardLens =
+          schemaLenses?.resolve(entry.schema, localSchema) ?? null;
+        const reverseLens =
+          schemaLenses?.resolve(localSchema, entry.schema) ?? null;
+
+        if (!forwardLens || !reverseLens) {
+          throw new SchemaLensError(
+            'no-path',
+            `No schema lens path between "${entry.schema}" and "${localSchema}".`
+          );
+        }
+
+        // Reuse the running doc on linear causal chains (O(N) instead of O(N^2)).
+        const matchesRunningHead =
+          entryDepKeys.size === appliedFrontiers.size &&
+          [...entryDepKeys].every((k) => appliedFrontiers.has(k));
+        const depDocLocal = matchesRunningHead
+          ? cloneJson(doc)
+          : getStateAtDeps(entry.deps);
+        let wrapperMap = replayWrapperIdsBySchema.get(entry.schema);
+
+        if (!wrapperMap) {
+          wrapperMap = new Map<string, string>();
+          replayWrapperIdsBySchema.set(entry.schema, wrapperMap);
+        }
+        const depDocForeign = rewriteForeignWrapperIdsInDoc(
+          translateDocumentWithSchemaLens(depDocLocal, reverseLens),
+          wrapperMap
+        );
+        const rawForeignSteps = getV4Steps(rawChange);
+
+        if (rawForeignSteps) {
+          const emptyCustomWrappers = new Set<string>();
+
+          for (const st of rawForeignSteps) {
+            if (st.op === 'insert_node') {
+              recordForeignWrapperPairs([st.node], wrapperMap);
+              if (
+                typeof st.node.id === 'string' &&
+                st.node.id.length > 0 &&
+                !isSchemaLensWrapperId(st.node.id) &&
+                st.node.children.length === 0
+              ) {
+                emptyCustomWrappers.add(st.node.id);
+              }
+            } else if (
+              st.op === 'move_node' &&
+              'id' in st.to &&
+              emptyCustomWrappers.has(st.to.id)
+            ) {
+              wrapperMap.set(st.id, st.to.id);
+            }
+          }
+        }
+
+        rawChange = translateDocumentChangeWithSchemaLens({
+          base: depDocForeign,
+          change: rawChange,
+          lens: forwardLens,
+          targetBase: depDocLocal,
+        });
       }
 
       // Causal revert check: resolve transitive revert-chain status, skip
@@ -1598,6 +1892,13 @@ export const createLocalOplog = (
       );
 
       doc = docWithRecords;
+      if (
+        schemaLenses !== undefined &&
+        appliedFrontiers.size === 1 &&
+        (depRefCount.get(entryKey) ?? 0) > 1
+      ) {
+        stateCache.set(entryKey, cloneJson(doc));
+      }
       if (trackAppliedRecords) {
         const appliedRec: AppliedEntryRecord = {
           afterDoc: cloneJson(doc),
@@ -1863,7 +2164,7 @@ export const createLocalOplog = (
 
   const exportPayload = async (mode: OplogExportMode): Promise<Uint8Array> => {
     assertAlive();
-    const schema = await getSchemaFingerprint();
+    const schema = getSchemaFingerprint();
 
     if (mode.mode === 'snapshot') {
       const ordered = topologicalOrder(readyEntries);
@@ -1872,6 +2173,7 @@ export const createLocalOplog = (
         baseDocument: cloneJson(baseDocument),
         docId,
         entries: ordered,
+        ...serializeForeignProvenance(),
         mode: shallowRootState ? 'shallow-snapshot' : 'snapshot',
         ...(pendingEntries.size > 0
           ? {
@@ -2054,12 +2356,19 @@ export const createLocalOplog = (
     });
   };
 
-  const ingestDecodedPayloads = async (
+  const ingestDecodedPayloads = (
     decodedPayloads: readonly OplogWirePayload[],
     importOptions: OplogImportOptions = {}
-  ): Promise<OplogImportResult> => {
-    const expectedSchema = await getSchemaFingerprint();
+  ): Promise<OplogImportResult> =>
+    Promise.resolve(ingestDecodedPayloadsSync(decodedPayloads, importOptions));
+
+  const ingestDecodedPayloadsSync = (
+    decodedPayloads: readonly OplogWirePayload[],
+    importOptions: OplogImportOptions = {}
+  ): OplogImportResult => {
+    const expectedSchema = getSchemaFingerprint();
     const strategy = importOptions.strategy ?? 'auto';
+    let lastForeignSchema: string | null = null;
 
     for (const payload of decodedPayloads) {
       if (payload.docId !== docId) {
@@ -2069,11 +2378,28 @@ export const createLocalOplog = (
         });
       }
       if (payload.schema !== expectedSchema) {
-        return Object.freeze({
-          actualSchema: payload.schema,
-          expectedSchema,
-          status: 'schema-mismatch',
-        });
+        if (!schemaLenses?.resolve(payload.schema, expectedSchema)) {
+          return Object.freeze({
+            actualSchema: payload.schema,
+            expectedSchema,
+            status: 'schema-mismatch',
+          });
+        }
+        lastForeignSchema = payload.schema;
+      }
+      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
+        const entrySchema = entry.schema ?? payload.schema;
+
+        if (entrySchema !== expectedSchema) {
+          if (!schemaLenses?.resolve(entrySchema, expectedSchema)) {
+            return Object.freeze({
+              actualSchema: entrySchema,
+              expectedSchema,
+              status: 'schema-mismatch',
+            });
+          }
+          lastForeignSchema = entrySchema;
+        }
       }
     }
 
@@ -2086,6 +2412,17 @@ export const createLocalOplog = (
     const savedShallowRecordCrdt = shallowRecordCrdtState;
     const savedReadyEntries = new Map(readyEntries);
     const savedPendingEntries = new Map(pendingEntries);
+    const savedFlushedPendingKeys = new Set(flushedPendingKeys);
+    const savedKnownForeignBaseHashes = new Map(
+      [...knownForeignBaseHashes.entries()].map(([k, set]) => [k, new Set(set)])
+    );
+    const savedKnownForeignWrapperIds = new Map(
+      [...knownForeignWrapperIdsBySchema.entries()].map(([k, map]) => [
+        k,
+        new Map(map),
+      ])
+    );
+    const savedForeignProvenanceDirty = foreignProvenanceDirty;
     const savedFrontiers = currentFrontiers;
     const savedVv = currentVv;
     const savedMaxLamport = maxLamport;
@@ -2106,6 +2443,17 @@ export const createLocalOplog = (
       for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
       pendingEntries.clear();
       for (const [k, v] of savedPendingEntries) pendingEntries.set(k, v);
+      flushedPendingKeys.clear();
+      for (const k of savedFlushedPendingKeys) flushedPendingKeys.add(k);
+      knownForeignBaseHashes.clear();
+      for (const [k, set] of savedKnownForeignBaseHashes) {
+        knownForeignBaseHashes.set(k, set);
+      }
+      knownForeignWrapperIdsBySchema.clear();
+      for (const [k, map] of savedKnownForeignWrapperIds) {
+        knownForeignWrapperIdsBySchema.set(k, map);
+      }
+      foreignProvenanceDirty = savedForeignProvenanceDirty;
       currentFrontiers = savedFrontiers;
       currentVv = savedVv;
       maxLamport = savedMaxLamport;
@@ -2121,9 +2469,102 @@ export const createLocalOplog = (
     let appliedCount = 0;
     let snapshotAdopted = false;
 
+    // 0. Restore any persisted foreign provenance metadata before base-hash validation and replay.
+    for (const payload of decodedPayloads) {
+      if (payload.foreignBaseHashes) {
+        for (const [schemaKey, hashes] of Object.entries(
+          payload.foreignBaseHashes
+        )) {
+          let set = knownForeignBaseHashes.get(schemaKey);
+
+          if (!set) {
+            set = new Set<string>();
+            knownForeignBaseHashes.set(schemaKey, set);
+          }
+          for (const h of hashes) set.add(h);
+        }
+      }
+      if (payload.foreignWrapperIds) {
+        for (const [schemaKey, mapping] of Object.entries(
+          payload.foreignWrapperIds
+        )) {
+          let map = knownForeignWrapperIdsBySchema.get(schemaKey);
+
+          if (!map) {
+            map = new Map<string, string>();
+            knownForeignWrapperIdsBySchema.set(schemaKey, map);
+          }
+          for (const [childId, wrapperId] of Object.entries(mapping)) {
+            map.set(childId, wrapperId);
+          }
+        }
+      }
+    }
+
     // 1. Adopt snapshots (or initial baseDocument) safely, comparing against merged effective VV.
     for (const payload of decodedPayloads) {
       if (payload.baseDocument === undefined) continue;
+
+      let incomingBaseDoc: EditorDocumentValue;
+      let incomingRecordCrdt: RecordCrdtState | null;
+
+      try {
+        incomingBaseDoc = translateForeignDoc(
+          payload.baseDocument,
+          payload.schema,
+          expectedSchema
+        );
+        incomingRecordCrdt = payload.shallowRecordCrdt
+          ? translateForeignRecordCrdt(
+              payload.shallowRecordCrdt,
+              payload.schema,
+              expectedSchema
+            )
+          : null;
+      } catch (error) {
+        rollbackIngest();
+        if (error instanceof SchemaLensError) {
+          return Object.freeze({
+            actualSchema: payload.schema,
+            expectedSchema,
+            status: 'schema-mismatch',
+          });
+        }
+
+        return Object.freeze({
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Failed to translate incoming payload base document.',
+          status: 'invalid',
+        });
+      }
+
+      const recordAdoptedForeignBase = (): void => {
+        if (payload.schema === expectedSchema || !payload.baseDocument) return;
+        let hashSet = knownForeignBaseHashes.get(payload.schema);
+
+        if (!hashSet) {
+          hashSet = new Set<string>();
+          knownForeignBaseHashes.set(payload.schema, hashSet);
+        }
+        const rawHash = computeBaseDocumentHash(payload.baseDocument);
+
+        if (!hashSet.has(rawHash)) {
+          hashSet.add(rawHash);
+          foreignProvenanceDirty = true;
+        }
+        const prevWrapperSize =
+          knownForeignWrapperIdsBySchema.get(payload.schema)?.size ?? 0;
+
+        recordForeignWrapperPairsFromDoc(payload.baseDocument, payload.schema);
+        if (
+          (knownForeignWrapperIdsBySchema.get(payload.schema)?.size ?? 0) >
+          prevWrapperSize
+        ) {
+          foreignProvenanceDirty = true;
+        }
+      };
 
       if (
         (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') &&
@@ -2132,14 +2573,13 @@ export const createLocalOplog = (
         !hasAuthoritativeBase &&
         !snapshotAdopted
       ) {
-        baseDocument = cloneJson(payload.baseDocument);
+        baseDocument = incomingBaseDoc;
+        recordAdoptedForeignBase();
         if (payload.mode === 'shallow-snapshot') {
           shallowRootState = payload.shallowRoot ?? Object.freeze([]);
           shallowBaseVvState = payload.shallowBaseVv ?? Object.freeze({});
           shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
-          shallowRecordCrdtState = payload.shallowRecordCrdt
-            ? cloneJson(payload.shallowRecordCrdt)
-            : null;
+          shallowRecordCrdtState = incomingRecordCrdt;
           if (shallowLamportFloorState > maxLamport) {
             maxLamport = shallowLamportFloorState;
           }
@@ -2175,13 +2615,12 @@ export const createLocalOplog = (
         });
 
         if (dominates && strictlyNewer && readyEntries.size === 0) {
-          baseDocument = cloneJson(payload.baseDocument);
+          baseDocument = incomingBaseDoc;
+          recordAdoptedForeignBase();
           shallowRootState = payload.shallowRoot;
           shallowBaseVvState = payload.shallowBaseVv;
           shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
-          shallowRecordCrdtState = payload.shallowRecordCrdt
-            ? cloneJson(payload.shallowRecordCrdt)
-            : null;
+          shallowRecordCrdtState = incomingRecordCrdt;
           if (shallowLamportFloorState > maxLamport) {
             maxLamport = shallowLamportFloorState;
           }
@@ -2195,14 +2634,21 @@ export const createLocalOplog = (
         !hasAuthoritativeBase &&
         !snapshotAdopted
       ) {
-        baseDocument = cloneJson(payload.baseDocument);
+        baseDocument = incomingBaseDoc;
+        recordAdoptedForeignBase();
         snapshotAdopted = true;
         hasAuthoritativeBase = true;
       } else if (
         (payload.mode === 'snapshot' || payload.mode === 'update') &&
         shallowRootState === null &&
-        computeBaseDocumentHash(payload.baseDocument) !==
-          computeBaseDocumentHash(baseDocument)
+        computeBaseDocumentHash(incomingBaseDoc) !==
+          computeBaseDocumentHash(baseDocument) &&
+        !(
+          payload.schema !== expectedSchema &&
+          knownForeignBaseHashes
+            .get(payload.schema)
+            ?.has(computeBaseDocumentHash(payload.baseDocument))
+        )
       ) {
         rollbackIngest();
 
@@ -2211,51 +2657,136 @@ export const createLocalOplog = (
             'Incoming payload base document does not match local base document.',
           status: 'invalid',
         });
+      } else if (
+        (payload.mode === 'snapshot' || payload.mode === 'update') &&
+        shallowRootState === null
+      ) {
+        recordAdoptedForeignBase();
       }
     }
 
     // 1b. Verify baseHash on update payloads against local baseDocument when full history is active.
     const activeBaseHash = computeBaseDocumentHash(baseDocument);
+    const foreignBaseHashCache = new Map<string, string>();
 
     for (const payload of decodedPayloads) {
       if (
         (payload.mode === 'update' || payload.mode === 'updates-in-range') &&
         payload.baseHash !== undefined &&
-        shallowRootState === null &&
-        payload.baseHash !== activeBaseHash
+        shallowRootState === null
       ) {
-        rollbackIngest();
+        let expectedBaseHash = activeBaseHash;
 
-        return Object.freeze({
-          message:
-            'Incoming update base document hash does not match local base document.',
-          status: 'invalid',
-        });
+        if (payload.schema !== expectedSchema) {
+          const cached = foreignBaseHashCache.get(payload.schema);
+
+          if (cached !== undefined) {
+            expectedBaseHash = cached;
+          } else {
+            try {
+              const projectedBase = translateForeignDoc(
+                baseDocument,
+                expectedSchema,
+                payload.schema
+              );
+
+              expectedBaseHash = computeBaseDocumentHash(projectedBase);
+              foreignBaseHashCache.set(payload.schema, expectedBaseHash);
+            } catch (error) {
+              rollbackIngest();
+              if (error instanceof SchemaLensError) {
+                return Object.freeze({
+                  actualSchema: payload.schema,
+                  expectedSchema,
+                  status: 'schema-mismatch',
+                });
+              }
+
+              return Object.freeze({
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : 'Failed to project local base document for schema hash check.',
+                status: 'invalid',
+              });
+            }
+          }
+        }
+        if (
+          payload.baseHash !== expectedBaseHash &&
+          !(
+            payload.schema !== expectedSchema &&
+            knownForeignBaseHashes.get(payload.schema)?.has(payload.baseHash)
+          )
+        ) {
+          rollbackIngest();
+
+          return Object.freeze({
+            message:
+              'Incoming update base document hash does not match local base document.',
+            status: 'invalid',
+          });
+        }
       }
     }
 
-    // 2. Stage all entries, rejecting OpId collisions (including intra-batch) and shallow-root mismatches.
+    // 2. Stage all entries, preserving authored change bytes and contentHash while recording
+    // foreign provenance schema for causal materialization-time translation.
+    const normalizeStagedEntry = (
+      entry: OplogEntry,
+      payloadSchema: string
+    ): OplogEntry => {
+      const effectiveSchema = entry.schema ?? payloadSchema;
+
+      if (
+        effectiveSchema === expectedSchema ||
+        entry.schema === effectiveSchema
+      ) {
+        return entry;
+      }
+
+      return Object.freeze({
+        ...entry,
+        schema: effectiveSchema,
+      });
+    };
     const newlyStaged: OplogEntry[] = [];
+    const readyIncomingKeys = new Set<string>();
+    const stagedFromPendingKeys = new Set<string>();
     const batchSeenHashes = new Map<string, string>();
     const missingPreRoot: OpId[] = [];
     const prospectivePool = new Map(readyEntries);
 
     for (const payload of decodedPayloads) {
-      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
+      for (const rawEntry of payload.entries) {
+        readyIncomingKeys.add(formatOpId(rawEntry.id));
+      }
+      for (const rawEntry of [...payload.entries, ...(payload.pending ?? [])]) {
         if (
           shallowRootState !== null &&
-          versionVectorContains(shallowBaseVvState, entry.id)
+          versionVectorContains(shallowBaseVvState, rawEntry.id)
         ) {
           continue;
         }
+        const entry = normalizeStagedEntry(rawEntry, payload.schema);
+
         prospectivePool.set(formatOpId(entry.id), entry);
       }
     }
 
     for (const payload of decodedPayloads) {
-      const allIncoming = [...payload.entries, ...(payload.pending ?? [])];
+      const allIncoming: Array<
+        Readonly<{ entry: OplogEntry; fromPending: boolean }>
+      > = [
+        ...payload.entries.map((entry) => ({ entry, fromPending: false })),
+        ...(payload.pending ?? []).map((entry) => ({
+          entry,
+          fromPending: true,
+        })),
+      ];
 
-      for (const entry of allIncoming) {
+      for (const { entry: rawEntry, fromPending } of allIncoming) {
+        const entry = normalizeStagedEntry(rawEntry, payload.schema);
         const key = formatOpId(entry.id);
         const batchHash = batchSeenHashes.get(key);
 
@@ -2317,6 +2848,9 @@ export const createLocalOplog = (
           if (entry.deps.length === 0 && shallowRootState) {
             for (const tip of shallowRootState) missingPreRoot.push(tip);
           }
+        }
+        if (fromPending && !readyIncomingKeys.has(key)) {
+          stagedFromPendingKeys.add(key);
         }
         newlyStaged.push(entry);
       }
@@ -2441,14 +2975,92 @@ export const createLocalOplog = (
         }
       }
 
+      const deferredPendingKeys = new Set<string>([
+        ...pendingEntries.keys(),
+        ...stagedFromPendingKeys,
+      ]);
+
       for (const entry of newlyStaged) {
         pendingEntries.set(formatOpId(entry.id), entry);
       }
 
-      appliedCount = drainPending();
+      if (deferredPendingKeys.size === 0 || schemaLenses === undefined) {
+        appliedCount = drainPending();
+        if (appliedCount > 0 || snapshotAdopted) {
+          rebuildMaterializedState();
+        }
+      } else {
+        // Drain newly incoming committed entries first so a previously parked or
+        // flushed untranslatable foreign pending entry cannot poison valid predecessors.
+        let progress = true;
+
+        while (progress) {
+          progress = false;
+          for (const [key, entry] of [...pendingEntries.entries()]) {
+            if (deferredPendingKeys.has(key)) continue;
+            if (entry.deps.every(isDepSatisfied)) {
+              pendingEntries.delete(key);
+              flushedPendingKeys.delete(key);
+              readyEntries.set(key, entry);
+              if (entry.lamport > maxLamport) maxLamport = entry.lamport;
+              if (entry.id.peer === peerId && entry.id.counter > localCounter) {
+                localCounter = entry.id.counter;
+              }
+              appliedCount += 1;
+              progress = true;
+            }
+          }
+        }
+        if (appliedCount > 0 || snapshotAdopted) {
+          rebuildMaterializedState();
+        }
+
+        // Now drain satisfiable deferred pending entries one by one; evict ONLY
+        // foreign-schema entries whose translation/validation fails without
+        // rolling back valid predecessors (native pending entries still throw).
+        let pendingProgress = true;
+
+        while (pendingProgress) {
+          pendingProgress = false;
+          const readyCandidates = [...pendingEntries.entries()]
+            .filter(([, entry]) => entry.deps.every(isDepSatisfied))
+            .sort(([, a], [, b]) => compareCanonicalEntries(a, b));
+
+          for (const [key, entry] of readyCandidates) {
+            if (!pendingEntries.has(key)) continue;
+            pendingEntries.delete(key);
+            flushedPendingKeys.delete(key);
+            readyEntries.set(key, entry);
+            const prevLamport = maxLamport;
+            const prevCounter = localCounter;
+
+            if (entry.lamport > maxLamport) maxLamport = entry.lamport;
+            if (entry.id.peer === peerId && entry.id.counter > localCounter) {
+              localCounter = entry.id.counter;
+            }
+            try {
+              rebuildMaterializedState();
+              appliedCount += 1;
+              pendingProgress = true;
+            } catch (pendingError) {
+              readyEntries.delete(key);
+              maxLamport = prevLamport;
+              localCounter = prevCounter;
+              const isForeignDeferred =
+                deferredPendingKeys.has(key) &&
+                entry.schema !== undefined &&
+                entry.schema !== expectedSchema;
+
+              if (!isForeignDeferred) {
+                throw pendingError;
+              }
+              rebuildMaterializedState();
+            }
+          }
+        }
+      }
 
       if (appliedCount > 0 || snapshotAdopted) {
-        rebuildMaterializedState();
         if (resolvedTargetDoc !== null) {
           const net = documentChangeBetween(
             currentDocument,
@@ -2505,6 +3117,13 @@ export const createLocalOplog = (
       });
     } catch (error) {
       rollbackIngest();
+      if (error instanceof SchemaLensError) {
+        return Object.freeze({
+          actualSchema: lastForeignSchema ?? expectedSchema,
+          expectedSchema,
+          status: 'schema-mismatch',
+        });
+      }
 
       return Object.freeze({
         message:
@@ -3671,9 +4290,15 @@ export const createLocalOplog = (
         (key) => !flushedPendingKeys.has(key)
       );
 
-      if (unflushed.length === 0 && !hasUnflushedPending) return null;
+      if (
+        unflushed.length === 0 &&
+        !hasUnflushedPending &&
+        !foreignProvenanceDirty
+      ) {
+        return null;
+      }
 
-      const schema = await getSchemaFingerprint();
+      const schema = getSchemaFingerprint();
       const includeBase = !flushedBaseDocument && shallowRootState === null;
       const payload = await encodeOplogPayload({
         ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
@@ -3682,6 +4307,7 @@ export const createLocalOplog = (
           : {}),
         docId,
         entries: unflushed,
+        ...serializeForeignProvenance(),
         mode: 'update',
         ...(pendingEntries.size > 0
           ? {
@@ -3695,6 +4321,7 @@ export const createLocalOplog = (
       const key = await writeChunkToStorage('inc', payload);
 
       if (includeBase) flushedBaseDocument = true;
+      foreignProvenanceDirty = false;
       for (const entry of unflushed) {
         flushedEntryKeys.add(formatOpId(entry.id));
       }
@@ -3920,7 +4547,14 @@ export const createLocalOplog = (
 
       throw new LocalSyncError('invalid-payload', imported.message);
     },
-    mergeCold: ({ base, remote, resolutions, strategy = 'auto' }) => {
+    mergeCold: ({
+      base,
+      baseSchema,
+      remote,
+      remoteSchema,
+      resolutions,
+      strategy = 'auto',
+    }) => {
       assertAlive();
       if (!isRecord(base) || !isRecord(remote)) {
         throw new LocalSyncError(
@@ -3928,20 +4562,75 @@ export const createLocalOplog = (
           'mergeCold requires both explicit base and remote documents.'
         );
       }
-      validateDocument(base);
-      validateDocument(remote);
+
+      const expectedSchema = getSchemaFingerprint();
+      let normalizedBase = base;
+      let normalizedRemote = remote;
+
+      if (baseSchema !== undefined) {
+        const baseSchemaId = resolveSchemaIdInput(baseSchema);
+
+        if (baseSchemaId !== expectedSchema) {
+          try {
+            normalizedBase = translateForeignDoc(
+              base,
+              baseSchemaId,
+              expectedSchema
+            );
+          } catch (error) {
+            if (error instanceof SchemaLensError) {
+              return Object.freeze({
+                actualSchema: baseSchemaId,
+                expectedSchema,
+                status: 'schema-mismatch',
+              });
+            }
+            throw error;
+          }
+        }
+      }
+
+      if (remoteSchema !== undefined) {
+        const remoteSchemaId = resolveSchemaIdInput(remoteSchema);
+
+        if (remoteSchemaId !== expectedSchema) {
+          try {
+            normalizedRemote = translateForeignDoc(
+              remote,
+              remoteSchemaId,
+              expectedSchema
+            );
+          } catch (error) {
+            if (error instanceof SchemaLensError) {
+              return Object.freeze({
+                actualSchema: remoteSchemaId,
+                expectedSchema,
+                status: 'schema-mismatch',
+              });
+            }
+            throw error;
+          }
+        }
+      }
+
+      validateDocument(normalizedBase);
+      validateDocument(normalizedRemote);
 
       const localHead = cloneJson(currentDocument);
-      const localChange = documentChangeBetween(base, localHead, {
+      const localChange = documentChangeBetween(normalizedBase, localHead, {
         isSetValued,
       });
-      const remoteChange = documentChangeBetween(base, remote, { isSetValued });
+      const remoteChange = documentChangeBetween(
+        normalizedBase,
+        normalizedRemote,
+        { isSetValued }
+      );
 
       if (strategy === 'keep-conflicts') {
         const merged = computeThreeWayBranchMerge({
-          base,
+          base: normalizedBase,
           branchChanges: [remoteChange],
-          branchHead: remote,
+          branchHead: normalizedRemote,
           gridSpec,
           isSetValued,
           parentChanges: [localChange],
@@ -3955,19 +4644,19 @@ export const createLocalOplog = (
         if (merged.kind === 'conflict') {
           activeConflicts = merged.conflicts;
           pendingConflictContext = {
-            base: cloneJson(base),
+            base: cloneJson(normalizedBase),
             conflictMaterializedDoc: cloneJson(currentDocument),
             localHead: cloneJson(localHead),
-            remoteHead: cloneJson(remote),
+            remoteHead: cloneJson(normalizedRemote),
           };
 
           return Object.freeze({
             conflicts: merged.conflicts,
             document: cloneJson(currentDocument),
             frontiers: currentFrontiers,
-            mergeBase: cloneJson(base),
+            mergeBase: cloneJson(normalizedBase),
             pendingCount: pendingEntries.size,
-            remoteDocument: cloneJson(remote),
+            remoteDocument: cloneJson(normalizedRemote),
             status: 'conflict',
             versionVector: currentVv,
           });
@@ -4008,7 +4697,7 @@ export const createLocalOplog = (
       }
 
       // 'auto': preserve both sides of concurrent same-offset inserts via v4 OT rebase
-      const rebased = rebaseOver([localChange], remoteChange, base, {
+      const rebased = rebaseOver([localChange], remoteChange, normalizedBase, {
         ...SYNC_REBASE,
         ...(gridSpec ? { gridSpec } : {}),
         isSetValued,
@@ -4028,9 +4717,9 @@ export const createLocalOplog = (
       }
 
       const fallback = computeThreeWayBranchMerge({
-        base,
+        base: normalizedBase,
         branchChanges: [remoteChange],
-        branchHead: remote,
+        branchHead: normalizedRemote,
         gridSpec,
         isSetValued,
         parentChanges: [localChange],
@@ -4207,7 +4896,7 @@ export const createLocalOplog = (
         }
       }
     },
-    schemaFingerprint: getSchemaFingerprint,
+    schemaFingerprint: () => Promise.resolve().then(getSchemaFingerprint),
     shallowRoot: () => shallowRootState,
     versionVector: () => currentVv,
   });

@@ -1767,6 +1767,33 @@ export const steps = [
     key: [],
   },
   {
+    name: 'schema-lenses-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:schema-lenses-invariants',
+    light: 'pnpm check:schema-lenses-invariants --light',
+    invariant:
+      'Composable reversible SchemaLens combinators, cycle-free SchemaLensGraph routing, V4 Cambria square, #1 RecordCrdtState parity, O(1) SyncServer schema boundaries with #13 grant lens security order and #15 cursor fencing, #7 LocalOplog causal replay, and O(touched) delta step scaling hold.',
+    fix: 'Fix packages/plitejs/src/core/schema-lens.ts, packages/plitejs/src/sync/{server,local,cloudflare,postgres}/, or packages/platejs/src/migrations/documentMigrations.ts and rerun pnpm check schema-lenses-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/schema-lenses-invariants.ts',
+      'packages/plitejs/src/core/schema-lens.ts',
+      'packages/plitejs/src/core/schema-wire-fingerprint.ts',
+      'packages/plitejs/src/interfaces/schema-lens.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/server/storage.ts',
+      'packages/plitejs/src/sync/server/memory-storage.ts',
+      'packages/plitejs/src/sync/server/v4-admission.ts',
+      'packages/plitejs/src/sync/cloudflare/storage.ts',
+      'packages/plitejs/src/sync/postgres/storage.ts',
+      'packages/plitejs/src/sync/local/oplog.ts',
+      'packages/plitejs/src/sync/local/oplog-format.ts',
+      'packages/plitejs/src/sync/local/plugin.ts',
+      'packages/platejs/src/migrations/documentMigrations.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'outbox-actor-leases-invariants',
     cores: 2,
     private: true,

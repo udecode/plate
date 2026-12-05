@@ -59,6 +59,7 @@ export type OplogEntry = Readonly<{
   lamport: number;
   origin?: string;
   reverts?: readonly OpId[];
+  schema?: string;
   timestamp?: number;
   txId?: string;
   writerDeviceId?: string;
@@ -70,6 +71,10 @@ export type OplogWirePayload = Readonly<{
   baseHash?: string;
   docId: string;
   entries: readonly OplogEntry[];
+  foreignBaseHashes?: Readonly<Record<string, readonly string[]>>;
+  foreignWrapperIds?: Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >;
   mode: OplogWireKind;
   pending?: readonly OplogEntry[];
   schema: string;
@@ -228,6 +233,12 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
   if (raw.txId !== undefined && typeof raw.txId !== 'string') {
     return null;
   }
+  if (
+    raw.schema !== undefined &&
+    (typeof raw.schema !== 'string' || raw.schema.length === 0)
+  ) {
+    return null;
+  }
   let reverts: readonly OpId[] | undefined;
 
   if (raw.reverts !== undefined) {
@@ -253,6 +264,7 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
       lamport: raw.lamport,
       ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
       ...(reverts !== undefined ? { reverts } : {}),
+      ...(raw.schema !== undefined ? { schema: raw.schema } : {}),
       ...(raw.timestamp !== undefined ? { timestamp: raw.timestamp } : {}),
       ...(raw.txId !== undefined ? { txId: raw.txId } : {}),
       ...(raw.writerDeviceId !== undefined
@@ -441,6 +453,81 @@ export const decodeOplogPayload = async (
     ({ baseHash } = parsed);
   }
 
+  let foreignBaseHashes:
+    | Readonly<Record<string, readonly string[]>>
+    | undefined;
+
+  if (parsed.foreignBaseHashes !== undefined) {
+    if (!isPlainObject(parsed.foreignBaseHashes)) {
+      return Object.freeze({
+        message: 'Malformed foreignBaseHashes in oplog payload.',
+        ok: false,
+      });
+    }
+    const normalized: Record<string, readonly string[]> = {};
+
+    for (const [schemaKey, hashes] of Object.entries(
+      parsed.foreignBaseHashes
+    )) {
+      if (
+        schemaKey.length === 0 ||
+        !Array.isArray(hashes) ||
+        !hashes.every(
+          (h): h is string => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
+        )
+      ) {
+        return Object.freeze({
+          message: 'Malformed foreignBaseHashes entry in oplog payload.',
+          ok: false,
+        });
+      }
+      normalized[schemaKey] = Object.freeze([...hashes]);
+    }
+    foreignBaseHashes = Object.freeze(normalized);
+  }
+
+  let foreignWrapperIds:
+    | Readonly<Record<string, Readonly<Record<string, string>>>>
+    | undefined;
+
+  if (parsed.foreignWrapperIds !== undefined) {
+    if (!isPlainObject(parsed.foreignWrapperIds)) {
+      return Object.freeze({
+        message: 'Malformed foreignWrapperIds in oplog payload.',
+        ok: false,
+      });
+    }
+    const normalized: Record<string, Readonly<Record<string, string>>> = {};
+
+    for (const [schemaKey, mapping] of Object.entries(
+      parsed.foreignWrapperIds
+    )) {
+      if (schemaKey.length === 0 || !isPlainObject(mapping)) {
+        return Object.freeze({
+          message: 'Malformed foreignWrapperIds entry in oplog payload.',
+          ok: false,
+        });
+      }
+      const nextMap: Record<string, string> = {};
+
+      for (const [childId, wrapperId] of Object.entries(mapping)) {
+        if (
+          childId.length === 0 ||
+          typeof wrapperId !== 'string' ||
+          wrapperId.length === 0
+        ) {
+          return Object.freeze({
+            message: 'Malformed foreignWrapperIds pair in oplog payload.',
+            ok: false,
+          });
+        }
+        nextMap[childId] = wrapperId;
+      }
+      normalized[schemaKey] = Object.freeze(nextMap);
+    }
+    foreignWrapperIds = Object.freeze(normalized);
+  }
+
   let shallowRoot: Frontiers | undefined;
 
   if (parsed.shallowRoot !== undefined) {
@@ -533,6 +620,8 @@ export const decodeOplogPayload = async (
       ...(baseHash !== undefined ? { baseHash } : {}),
       docId: parsed.docId,
       entries: Object.freeze(entries),
+      ...(foreignBaseHashes !== undefined ? { foreignBaseHashes } : {}),
+      ...(foreignWrapperIds !== undefined ? { foreignWrapperIds } : {}),
       mode: kind,
       ...(pending !== undefined ? { pending } : {}),
       schema: parsed.schema,

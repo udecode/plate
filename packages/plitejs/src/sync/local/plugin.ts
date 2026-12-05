@@ -22,6 +22,7 @@ import type {
   EditorBranchConflictChoice,
 } from '../../interfaces/branch';
 import type { EditorDocumentValue } from '../../interfaces/editor';
+import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { StorageAdapter } from '../wire/storage-adapter';
 import {
   type Frontiers,
@@ -114,6 +115,7 @@ export type LocalSyncPluginOptions = Readonly<{
   mergeStrategy?: ColdMergeStrategy;
   namespace?: string;
   peerId?: PeerId;
+  schemaLenses?: SchemaLensGraph;
   storage: StorageAdapter;
 }>;
 
@@ -648,6 +650,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             ? { namespace: options.namespace }
             : {}),
           ...(options.peerId !== undefined ? { peerId: options.peerId } : {}),
+          ...(options.schemaLenses !== undefined
+            ? { schemaLenses: options.schemaLenses }
+            : {}),
           storage: options.storage,
         });
 

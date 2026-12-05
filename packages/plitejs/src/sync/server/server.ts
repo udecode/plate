@@ -46,6 +46,17 @@ import {
 } from '../../core/reserved-element-id';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import {
+  getSchemaLensGraphValidator,
+  isForwardSchemaTransition,
+  isSchemaLensGraph,
+  isSchemaLensWrapperId,
+  SchemaLensError,
+  translateDocumentChangeWithSchemaLens,
+  translateDocumentChangeWithSchemaLensDetailed,
+  translateDocumentWithSchemaLens,
+  translateElementNodeWithSchemaLens,
+} from '../../core/schema-lens';
+import {
   bindSharedRoom,
   registerSyncActorElementMint,
   registerSyncWriterScope,
@@ -78,6 +89,7 @@ import type {
   EditorSchemaIdentity,
   NamedEditorSchemaIdentity,
 } from '../../interfaces/schema';
+import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
 import { randomUuid } from '../../internal/random-uuid';
 import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import {
@@ -162,9 +174,14 @@ import type {
   SyncProjectionCursorCommit,
   SyncProjectionCursorCommitResult,
   SyncProjectionDelta,
+  SyncSchemaBoundary,
   SyncStorage,
 } from './storage';
-import { checkV4Admission, EVENT_SCOPE_PREFIX } from './v4-admission';
+import {
+  canonicalElementHash,
+  checkV4Admission,
+  EVENT_SCOPE_PREFIX,
+} from './v4-admission';
 import {
   type LaterEntry,
   v4OwnTakeBack,
@@ -203,7 +220,7 @@ const seedScopesOf = (document: JsonEditorValue): readonly ScopeRecord[] => {
   const visit = (nodes: readonly JsonNode[]) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
-      if (typeof node.id === 'string') {
+      if (typeof node.id === 'string' && !isSchemaLensWrapperId(node.id)) {
         const parsed = parseScopedElementId(node.id);
 
         if (parsed) {
@@ -475,9 +492,24 @@ export type SyncConnect = (
 
 /** Options for `SyncServer.getDocument`. */
 export type SyncGetDocumentOptions =
-  | Readonly<{ grant?: undefined; raw?: false; version?: number }>
-  | Readonly<{ grant: SyncGrant; raw?: false; version?: number }>
-  | Readonly<{ grant?: undefined; raw: true; version?: number }>;
+  | Readonly<{
+      grant?: undefined;
+      raw?: false;
+      schema?: string | EditorSchemaIdentity;
+      version?: number;
+    }>
+  | Readonly<{
+      grant: SyncGrant;
+      raw?: false;
+      schema?: string | EditorSchemaIdentity;
+      version?: number;
+    }>
+  | Readonly<{
+      grant?: undefined;
+      raw: true;
+      schema?: string | EditorSchemaIdentity;
+      version?: number;
+    }>;
 
 /** Conditional head, revision, lease, idempotency, and provenance options for `server.run` and `server.update`. */
 export type SyncServerTurnOptions = Readonly<{
@@ -771,6 +803,11 @@ export type SyncServerOptions<
    * (default 30 days). Pass `null` to disable compaction completely.
    */
   retentionMs?: number | null;
+  /**
+   * Optional Cambria-style schema-lens graph enabling zero-reset room upgrades
+   * and live multi-version delta translation across peer `EditorSchemaIdentity` versions.
+   */
+  schemaLenses?: SchemaLensGraph;
   storage: SyncStorage;
   /**
    * `idle` unloads a room 60 s after its last message. `host` never unloads,
@@ -791,6 +828,7 @@ type Peer = {
   grant: SyncGrant | null;
   grantRevision: number;
   id: string;
+  lastCanonicalProjected: JsonEditorValue | null;
   lastDeliveredPresence: Map<string, string>;
   lastProjected: JsonEditorValue | null;
   lens: EditorLens | null;
@@ -801,6 +839,7 @@ type Peer = {
   projectedToCanonical: Map<number, number>;
   projectionToken: string | null;
   rejoining: boolean;
+  schema: string;
   sendRaw: (data: string) => void;
   sentThrough: number | null;
   teardown: (code?: number, reason?: string) => void;
@@ -829,6 +868,7 @@ type LoadedRoom = {
   revision: number;
   rules: number;
   schema: string;
+  schemaBoundaries: readonly SyncSchemaBoundary[];
   schemaIdentity: EditorSchemaIdentity | null;
   serving: boolean;
   upgradeVersion: number;
@@ -1002,8 +1042,53 @@ const entryOf = ({ change, seq, version, writer }: StoredEntry): SyncEntry => ({
 const valueOf = (editor: AnyEditor): JsonEditorValue =>
   documentOf(editor.read.value());
 
-const servesSchema = (room: LoadedRoom, schema: string) =>
-  room.serving && schema === room.schema;
+const entrySchemaAt = (
+  boundaries: readonly SyncSchemaBoundary[],
+  currentSchema: string,
+  entryVersion: number
+): string => {
+  for (const boundary of boundaries) {
+    if (entryVersion <= boundary.version) return boundary.fromSchema;
+  }
+
+  return currentSchema;
+};
+
+const checkpointSchemaAt = (
+  boundaries: readonly SyncSchemaBoundary[],
+  currentSchema: string,
+  checkpointVersion: number
+): string => {
+  for (const boundary of boundaries) {
+    if (checkpointVersion < boundary.version) return boundary.fromSchema;
+  }
+
+  return currentSchema;
+};
+
+const hasElementIdInDocument = (
+  doc: JsonEditorValue,
+  targetId: string
+): boolean => {
+  const walk = (nodes: readonly JsonNode[]): boolean => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.id === targetId) return true;
+      if (walk(node.children)) return true;
+    }
+
+    return false;
+  };
+
+  if (walk(doc.children)) return true;
+  if (doc.roots) {
+    for (const list of Object.values(doc.roots)) {
+      if (walk(list)) return true;
+    }
+  }
+
+  return false;
+};
 
 /**
  * The authority for sync rooms. It admits each batch once, in log order, and
@@ -1029,10 +1114,83 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   projectRead,
   projectionKey,
   retentionMs = RETENTION_MS,
+  schemaLenses,
   storage,
   triggers = [],
   unload: unloadAfter = 'idle',
 }: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
+  if (schemaLenses !== undefined && !isSchemaLensGraph(schemaLenses)) {
+    throw new TypeError(
+      'SyncServerOptions.schemaLenses must be a SchemaLensGraph created with defineSchemaLensGraph().'
+    );
+  }
+  const normalizePeerSchema = (peerSchema: string): string => {
+    if (!schemaLenses) return peerSchema;
+
+    return (
+      attempt(() => schemaLenses.version(peerSchema)?.schema) ?? peerSchema
+    );
+  };
+  const servesSchema = (room: LoadedRoom, peerSchema: string): boolean => {
+    if (!room.serving) return false;
+    const normalized = normalizePeerSchema(peerSchema);
+
+    if (normalized === room.schema) return true;
+
+    return Boolean(
+      schemaLenses &&
+      attempt(() => schemaLenses.resolve(room.schema, normalized))
+    );
+  };
+  let cachedServerSchema: string | null = null;
+  const getServerSchema = async (): Promise<string> => {
+    if (cachedServerSchema !== null) return cachedServerSchema;
+    const probe = createRoomEditor();
+
+    try {
+      cachedServerSchema = await schemaFingerprintOf(probe);
+
+      return cachedServerSchema;
+    } finally {
+      probe.destroy();
+    }
+  };
+  const resolveLensBetween = (
+    fromSchema: string,
+    toSchema: string
+  ): SchemaLens | null => {
+    if (fromSchema === toSchema) return null;
+
+    return schemaLenses?.resolve(fromSchema, toSchema) ?? null;
+  };
+  const translateDocForPeer = (
+    room: LoadedRoom,
+    canonicalDoc: JsonEditorValue,
+    peerSchema: string
+  ):
+    | Readonly<{ document: JsonEditorValue; ok: true }>
+    | Readonly<{ ok: false }> => {
+    if (peerSchema === room.schema) {
+      return { document: canonicalDoc, ok: true };
+    }
+    const lens = resolveLensBetween(room.schema, peerSchema);
+
+    if (!lens) return { ok: false };
+    const translated = attempt(() =>
+      documentOf(translateDocumentWithSchemaLens(canonicalDoc, lens))
+    );
+
+    if (!translated) return { ok: false };
+    const validator = schemaLenses
+      ? getSchemaLensGraphValidator(schemaLenses, peerSchema)
+      : null;
+
+    if (validator && !validator.validateDocument(translated)) {
+      return { ok: false };
+    }
+
+    return { document: translated, ok: true };
+  };
   if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
     throw new RangeError(
       'checkpointEvery must be a positive safe whole number.'
@@ -1147,13 +1305,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       revision: stored.revision,
       rules: stored.rules,
       schema,
+      schemaBoundaries: stored.schemaBoundaries ?? [],
       schemaIdentity: stored.schemaIdentity,
       serving: false,
       upgradeVersion: stored.upgradeVersion,
       value: document,
     });
 
-    for (let loadAttempt = 0; loadAttempt < 3; loadAttempt += 1) {
+    for (let loadAttempt = 0; loadAttempt < 8; loadAttempt += 1) {
       await storage.load(name, {
         checkpoint: { at: Date.now(), document, version: 0 },
         owners: () =>
@@ -1203,7 +1362,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           name,
           snapshot.checkpoint,
           snapshot.entries,
-          stored.head
+          stored.head,
+          stored.schemaBoundaries ?? [],
+          stored.schema
         );
 
         room.value = baseValue;
@@ -1212,6 +1373,110 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         serveFromHead(room);
 
         return room;
+      }
+
+      // Live schema-lens forward boundary promotion: preserves epoch, history, floor,
+      // outbox, receipts, and deleted IDs without calling storage.reset().
+      // Strictly forward-only (forbids warm older servers from downgrading a newer room).
+      const isDescendingNamedVersion =
+        stored.schemaIdentity?.kind === 'named' &&
+        schemaIdentity.kind === 'named' &&
+        stored.schemaIdentity.id === schemaIdentity.id &&
+        stored.schemaIdentity.version > schemaIdentity.version;
+
+      if (
+        schemaLenses &&
+        stored.rules <= SYNC_RULES &&
+        !isDescendingNamedVersion
+      ) {
+        let forwardLens: SchemaLens | null = null;
+        let resolvedFromSchema = stored.schema;
+
+        try {
+          if (isForwardSchemaTransition(schemaLenses, stored.schema, schema)) {
+            forwardLens = schemaLenses.resolve(stored.schema, schema);
+          } else if (
+            stored.rules < SYNC_RULES &&
+            stored.schemaIdentity !== null &&
+            isForwardSchemaTransition(
+              schemaLenses,
+              stored.schemaIdentity,
+              schema
+            )
+          ) {
+            forwardLens = schemaLenses.resolve(stored.schemaIdentity, schema);
+            resolvedFromSchema =
+              schemaLenses.version(stored.schemaIdentity)?.schema ??
+              stored.schema;
+          }
+        } catch {
+          forwardLens = null;
+        }
+
+        if (forwardLens !== null) {
+          const replayed = attempt(() =>
+            replayEntries(
+              name,
+              snapshot.checkpoint,
+              snapshot.entries,
+              stored.head,
+              stored.schemaBoundaries ?? [],
+              resolvedFromSchema
+            )
+          );
+
+          if (!replayed) return room;
+
+          const translated = attempt(() =>
+            documentOf(
+              translateDocumentWithSchemaLens(replayed.baseValue, forwardLens)
+            )
+          );
+
+          if (!translated || !validateZeroRewrite(translated, isSetValued)) {
+            return room;
+          }
+
+          const expected = {
+            epoch: stored.epoch,
+            head: stored.head,
+            revision: stored.revision,
+          };
+          const promoted = await storage.updateSchema(name, {
+            boundary: {
+              checkpoint: {
+                at: Date.now(),
+                document: translated,
+                version: stored.head,
+              },
+              fromSchema: resolvedFromSchema,
+              owners: seedOwnersOf(
+                roomAuthored.claimsIn(translated),
+                roomAuthored.decidedIn(translated)
+              ),
+              scopes: seedScopesOf(translated),
+              version: stored.head,
+            },
+            expected,
+            expectedSchema: stored.schema,
+            rules: SYNC_RULES,
+            schema,
+            schemaIdentity,
+            upgradeVersion:
+              stored.rules === SYNC_RULES ? stored.upgradeVersion : stored.head,
+          });
+
+          if (!promoted.ok) continue;
+
+          const promotedRoom = makeRoom(promoted.room);
+
+          promotedRoom.value = translated;
+          promotedRoom.checkpointed = stored.head;
+          promotedRoom.logged = 0;
+          serveFromHead(promotedRoom);
+
+          return promotedRoom;
+        }
       }
 
       // Lineage-ordered ascending schema evolution: requires named identity,
@@ -1460,11 +1725,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     name: string,
     checkpoint: Checkpoint,
     entries: readonly StoredEntry[],
-    base: number
+    base: number,
+    boundaries: readonly SyncSchemaBoundary[] = [],
+    currentSchema?: string
   ) => {
     let baseValue: JsonEditorValue = checkpoint.document;
     let expectedVersion = checkpoint.version + 1;
     const gap: Array<Readonly<{ change: DocumentChange; writer: string }>> = [];
+
+    if (boundaries.length === 0 || !currentSchema || !schemaLenses) {
+      for (const entry of entries) {
+        if (entry.version !== expectedVersion) {
+          throw new Error(
+            `Room ${name} entry log gap at version ${expectedVersion} (saw ${entry.version}).`
+          );
+        }
+        expectedVersion += 1;
+
+        const change = DocumentChange.fromJSON(entry.change);
+
+        if (entry.version <= base) baseValue = change.apply(baseValue);
+        else gap.push({ change, writer: entry.writer });
+      }
+      if (expectedVersion <= base) {
+        throw new Error(
+          `Room ${name} entry log ended at ${expectedVersion - 1} before base ${base}.`
+        );
+      }
+
+      return { baseValue, gap };
+    }
+
+    let docSchema = checkpointSchemaAt(
+      boundaries,
+      currentSchema,
+      checkpoint.version
+    );
+    let runningDoc = baseValue;
 
     for (const entry of entries) {
       if (entry.version !== expectedVersion) {
@@ -1474,10 +1771,46 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
       expectedVersion += 1;
 
-      const change = DocumentChange.fromJSON(entry.change);
+      const eSchema = entrySchemaAt(boundaries, currentSchema, entry.version);
+      const rawChange = DocumentChange.fromJSON(entry.change);
 
-      if (entry.version <= base) baseValue = change.apply(baseValue);
-      else gap.push({ change, writer: entry.writer });
+      if (eSchema !== docSchema) {
+        const stepLens = resolveLensBetween(docSchema, eSchema);
+
+        if (!stepLens) {
+          throw new Error(
+            `Room ${name} missing schema lens from ${docSchema} to ${eSchema} at version ${entry.version}.`
+          );
+        }
+        runningDoc = documentOf(
+          translateDocumentWithSchemaLens(runningDoc, stepLens)
+        );
+        docSchema = eSchema;
+      }
+
+      if (entry.version <= base) {
+        runningDoc = rawChange.apply(runningDoc);
+        baseValue = runningDoc;
+      } else {
+        let gapChange = rawChange;
+
+        if (eSchema !== currentSchema) {
+          const toCurrent = resolveLensBetween(eSchema, currentSchema);
+
+          if (!toCurrent) {
+            throw new Error(
+              `Room ${name} missing schema lens from ${eSchema} to ${currentSchema} at gap version ${entry.version}.`
+            );
+          }
+          gapChange = translateDocumentChangeWithSchemaLens({
+            base: runningDoc,
+            change: rawChange,
+            lens: toCurrent,
+          });
+        }
+        runningDoc = rawChange.apply(runningDoc);
+        gap.push({ change: gapChange, writer: entry.writer });
+      }
     }
     if (expectedVersion <= base) {
       throw new Error(
@@ -1485,15 +1818,47 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       );
     }
 
-    return { baseValue, gap };
+    const nativeBaseValue = baseValue;
+    const baseDocSchema =
+      base === checkpoint.version
+        ? checkpointSchemaAt(boundaries, currentSchema, checkpoint.version)
+        : entrySchemaAt(boundaries, currentSchema, base);
+
+    if (baseDocSchema !== currentSchema) {
+      const toCurrent = resolveLensBetween(baseDocSchema, currentSchema);
+
+      if (!toCurrent) {
+        throw new Error(
+          `Room ${name} missing schema lens from ${baseDocSchema} to ${currentSchema} at base ${base}.`
+        );
+      }
+      baseValue = documentOf(
+        translateDocumentWithSchemaLens(baseValue, toCurrent)
+      );
+    }
+
+    return {
+      baseValue,
+      gap,
+      nativeBaseSchema: baseDocSchema,
+      nativeBaseValue,
+    };
   };
 
-  const replay = async (name: string, checkpoint: Checkpoint, base: number) =>
+  const replay = async (
+    name: string,
+    checkpoint: Checkpoint,
+    base: number,
+    boundaries: readonly SyncSchemaBoundary[] = [],
+    currentSchema?: string
+  ) =>
     replayEntries(
       name,
       checkpoint,
       await storage.entries(name, checkpoint.version),
-      base
+      base,
+      boundaries,
+      currentSchema
     );
 
   const storedHistory = async (room: LoadedRoom, base: number) => {
@@ -1508,12 +1873,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (at === undefined) return null;
 
-    return replay(room.name, await checkpointAt(room.name, at.version), base);
+    return replay(
+      room.name,
+      await checkpointAt(room.name, at.version),
+      base,
+      room.schemaBoundaries,
+      room.schema
+    );
   };
 
   const historyOf = (room: LoadedRoom, base: number) =>
     base === room.head
-      ? { baseValue: room.value, gap: [] }
+      ? {
+          baseValue: room.value,
+          gap: [],
+          nativeBaseSchema: room.schema,
+          nativeBaseValue: room.value,
+        }
       : storedHistory(room, base);
 
   const unload = (name: string, slot: Slot) => {
@@ -1821,7 +2197,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       slot,
       async () => {
         try {
-          slot.room ??= await load(name);
+          if (slot.room) {
+            const peeked = await storage.peek(name);
+
+            if (
+              !peeked ||
+              peeked.epoch !== slot.room.epoch ||
+              peeked.schema !== slot.room.schema ||
+              peeked.revision !== slot.room.revision
+            ) {
+              slot.room = await load(name);
+            }
+          } else {
+            slot.room = await load(name);
+          }
           if (slot.hydratedLeases) {
             for (const lease of slot.serverPresence.values()) {
               lease.presence = normalizeHydratedPresence(slot, lease.presence);
@@ -2280,6 +2669,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return refuse('writer');
     }
 
+    const isSchemaPeer = member.schema !== room.schema;
+    const toPeerLens = isSchemaPeer
+      ? resolveLensBetween(room.schema, member.schema)
+      : null;
+    const toCanonicalLens = isSchemaPeer
+      ? resolveLensBetween(member.schema, room.schema)
+      : null;
+
+    if (isSchemaPeer && (!toPeerLens || !toCanonicalLens)) {
+      return refuse('schema');
+    }
+
     const key = { epoch: room.epoch, seq, writer };
     const prior = await storage.receipt(room.name, key);
 
@@ -2320,13 +2721,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             );
 
             if (pBefore && pAfter) {
-              const dupDelta = projectDocumentChangeFromSnapshots(
+              const dupDeltaV2 = projectDocumentChangeFromSnapshots(
                 room.editor,
                 pBefore.document,
                 pAfter.document
               );
+              const dupDelta =
+                toPeerLens !== null
+                  ? attempt(() =>
+                      translateDocumentChangeWithSchemaLens({
+                        base: pBefore.document,
+                        change: dupDeltaV2,
+                        lens: toPeerLens,
+                      })
+                    )
+                  : dupDeltaV2;
 
-              if (!dupDelta.empty) {
+              if (dupDelta && !dupDelta.empty) {
                 const dupJson = dupDelta.toJSON();
 
                 if (!jsonEqual(dupJson, submit.change)) {
@@ -2344,6 +2755,108 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ...(txId === undefined ? {} : { txId }),
           type: 'receipt',
           version: mappedVersion,
+          writer,
+        });
+      }
+
+      const priorEntrySchema =
+        prior.status === 'accepted' &&
+        prior.version > room.floor &&
+        prior.version <= room.head
+          ? entrySchemaAt(room.schemaBoundaries, room.schema, prior.version)
+          : member.schema;
+
+      if (
+        isSchemaPeer &&
+        toPeerLens !== null &&
+        prior.status === 'accepted' &&
+        prior.version > room.floor &&
+        prior.version <= room.head &&
+        priorEntrySchema !== member.schema
+      ) {
+        let translatedPublished: Readonly<{ published?: DocumentChangeJson }> =
+          {};
+        const histBefore = await historyOf(room, prior.version - 1);
+        const [storedEntry] = await storage.entries(
+          room.name,
+          prior.version - 1,
+          prior.version
+        );
+        const entryToPeerLens = resolveLensBetween(
+          priorEntrySchema,
+          member.schema
+        );
+
+        if (histBefore && storedEntry && entryToPeerLens) {
+          const entryChange = attempt(() =>
+            DocumentChange.fromJSON(storedEntry.change)
+          );
+          const roomToEntryLens =
+            priorEntrySchema === room.schema
+              ? null
+              : resolveLensBetween(room.schema, priorEntrySchema);
+          const entryBaseDoc =
+            histBefore.nativeBaseSchema === priorEntrySchema
+              ? histBefore.nativeBaseValue
+              : priorEntrySchema === room.schema
+                ? histBefore.baseValue
+                : roomToEntryLens
+                  ? attempt(() =>
+                      documentOf(
+                        translateDocumentWithSchemaLens(
+                          histBefore.baseValue,
+                          roomToEntryLens
+                        )
+                      )
+                    )
+                  : null;
+          const peerDelta =
+            entryChange &&
+            entryBaseDoc &&
+            attempt(() =>
+              translateDocumentChangeWithSchemaLens({
+                base: entryBaseDoc,
+                change: entryChange,
+                lens: entryToPeerLens,
+              })
+            );
+
+          if (!peerDelta) {
+            if (lensPeer) {
+              lensPeer.deliver({ reason: 'schema', type: 'refused' });
+              lensPeer.teardown(
+                SYNC_CLOSE.refused,
+                'Duplicate receipt could not be translated to peer schema.'
+              );
+            }
+
+            return done(null);
+          }
+
+          const peerJson = peerDelta.toJSON();
+
+          if (!jsonEqual(peerJson, submit.change)) {
+            translatedPublished = { published: peerJson };
+          }
+        } else if (storedEntry) {
+          if (lensPeer) {
+            lensPeer.deliver({ reason: 'schema', type: 'refused' });
+            lensPeer.teardown(
+              SYNC_CLOSE.refused,
+              'Duplicate receipt could not be translated to peer schema.'
+            );
+          }
+
+          return done(null);
+        }
+
+        return done({
+          ...translatedPublished,
+          seq,
+          status: 'duplicate',
+          ...(txId === undefined ? {} : { txId }),
+          type: 'receipt',
+          version: prior.version,
           writer,
         });
       }
@@ -2417,6 +2930,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const { baseValue, gap } = history;
     let change: DocumentChange = submittedChange;
+    let synthesizedWrapperIds: ReadonlySet<string> = new Set();
 
     if (isLensSubmit) {
       const projectedBase = attempt(() =>
@@ -2424,8 +2938,41 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       );
 
       if (!projectedBase) return refuse('grant', { countAbuse: false });
+      let changeInCanonicalLens = submittedChange;
+
+      if (isSchemaPeer && toPeerLens && toCanonicalLens) {
+        const peerBase = attempt(() =>
+          documentOf(
+            translateDocumentWithSchemaLens(projectedBase.document, toPeerLens)
+          )
+        );
+
+        if (!peerBase) return refuse('schema', { countAbuse: false });
+        const peerApplied = attempt(() => submittedChange.apply(peerBase));
+
+        if (!peerApplied) return refuse('invalid');
+        const peerValidator = schemaLenses
+          ? getSchemaLensGraphValidator(schemaLenses, member.schema)
+          : null;
+
+        if (peerValidator && !peerValidator.validateDocument(peerApplied)) {
+          return refuse('schema', { countAbuse: false });
+        }
+        const translated = attempt(() =>
+          translateDocumentChangeWithSchemaLensDetailed({
+            base: peerBase,
+            change: submittedChange,
+            lens: toCanonicalLens,
+            targetBase: projectedBase.document,
+          })
+        );
+
+        if (!translated) return refuse('schema', { countAbuse: false });
+        ({ change: changeInCanonicalLens, synthesizedWrapperIds } = translated);
+      }
+
       const projectedApplied = attempt(() =>
-        submittedChange.apply(projectedBase.document)
+        changeInCanonicalLens.apply(projectedBase.document)
       );
 
       if (!projectedApplied) return refuse('invalid');
@@ -2446,7 +2993,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 }
               : {}),
             base: baseValue,
-            change: submittedChange,
+            change: changeInCanonicalLens,
             editor: room.editor,
             lens: activeLens,
           },
@@ -2461,6 +3008,33 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
         return refuse('invalid');
       }
+    } else if (isSchemaPeer && toPeerLens && toCanonicalLens) {
+      const peerBase = attempt(() =>
+        documentOf(translateDocumentWithSchemaLens(baseValue, toPeerLens))
+      );
+
+      if (!peerBase) return refuse('schema', { countAbuse: false });
+      const peerApplied = attempt(() => submittedChange.apply(peerBase));
+
+      if (!peerApplied) return refuse('invalid');
+      const peerValidator = schemaLenses
+        ? getSchemaLensGraphValidator(schemaLenses, member.schema)
+        : null;
+
+      if (peerValidator && !peerValidator.validateDocument(peerApplied)) {
+        return refuse('schema', { countAbuse: false });
+      }
+      const translated = attempt(() =>
+        translateDocumentChangeWithSchemaLensDetailed({
+          base: peerBase,
+          change: submittedChange,
+          lens: toCanonicalLens,
+          targetBase: baseValue,
+        })
+      );
+
+      if (!translated) return refuse('schema', { countAbuse: false });
+      ({ change, synthesizedWrapperIds } = translated);
     }
 
     const own = attempt(() => ({
@@ -2669,6 +3243,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         return { actual: settled.actual, kind: 'conflict' };
       }
+      if (settled.floor > room.floor && room.schemaBoundaries.length > 0) {
+        room.schemaBoundaries = room.schemaBoundaries.filter(
+          (boundary) => boundary.version >= settled.floor
+        );
+      }
       room.floor = settled.floor;
       room.revision = settled.revision;
       emitSettled({
@@ -2765,11 +3344,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       after: headValue,
       allowedRepairIds:
         allowedRepairIds.size > 0 ? allowedRepairIds : undefined,
+      allowedWrapperIds:
+        synthesizedWrapperIds.size > 0 ? synthesizedWrapperIds : undefined,
       before: room.value,
       change: admittedCommit,
       grant: effectiveGrant,
       isRoomDecisionReplay: covered.judge !== undefined,
       isTakeBack,
+      ...(room.schemaBoundaries.length > 0 && schemaLenses
+        ? {
+            matchDeletedNodeHash: async (node, deleted) => {
+              if (deleted.nodeHash === null) return false;
+              const delSchema = entrySchemaAt(
+                room.schemaBoundaries,
+                room.schema,
+                deleted.version
+              );
+
+              if (delSchema === room.schema) return false;
+              const toDeletedSchema = resolveLensBetween(
+                room.schema,
+                delSchema
+              );
+
+              if (!toDeletedSchema) return false;
+              const translatedNode = attempt(() =>
+                translateElementNodeWithSchemaLens(node, toDeletedSchema)
+              );
+
+              if (!translatedNode) return false;
+
+              return (
+                (await canonicalElementHash(translatedNode)) ===
+                deleted.nodeHash
+              );
+            },
+          }
+        : {}),
       ...(covered.replayedIds ? { replayedIds: covered.replayedIds } : {}),
       roomName: room.name,
       source,
@@ -3202,6 +3813,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       settled = settleResult;
       beforeValue = room.value;
 
+      if (settled.floor > room.floor && room.schemaBoundaries.length > 0) {
+        room.schemaBoundaries = room.schemaBoundaries.filter(
+          (boundary) => boundary.version >= settled.floor
+        );
+      }
       room.floor = settled.floor;
       room.revision = settled.revision;
       room.head = version;
@@ -3280,17 +3896,60 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return done(null);
       }
 
-      const originBeforeDoc =
-        lensPeer.lastProjected ??
+      const originBeforeCanonical =
+        lensPeer.lastCanonicalProjected ??
         projectDocumentWithLens(room.editor, beforeValue, activeLens).document;
-      const originDelta = projectDocumentChangeFromSnapshots(
+      const originDeltaV2 = projectDocumentChangeFromSnapshots(
         room.editor,
-        originBeforeDoc,
+        originBeforeCanonical,
         originAfter.document
       );
+      let originDelta = originDeltaV2;
+      let nextPeerProjected = originAfter.document;
+
+      if (isSchemaPeer && toPeerLens) {
+        const peerDocRes = translateDocForPeer(
+          room,
+          originAfter.document,
+          member.schema
+        );
+
+        if (!peerDocRes.ok) {
+          lensPeer.deliver({ reason: 'schema', type: 'refused' });
+          lensPeer.teardown(
+            SYNC_CLOSE.refused,
+            'Translated lens view is incompatible with peer schema.'
+          );
+
+          return done(null);
+        }
+        nextPeerProjected = peerDocRes.document;
+        const translatedOrigin = attempt(() =>
+          translateDocumentChangeWithSchemaLens({
+            base: originBeforeCanonical,
+            change: originDeltaV2,
+            lens: toPeerLens,
+            ...(lensPeer.lastProjected
+              ? { targetBase: lensPeer.lastProjected }
+              : {}),
+          })
+        );
+
+        if (!translatedOrigin) {
+          lensPeer.deliver({ reason: 'schema', type: 'refused' });
+          lensPeer.teardown(
+            SYNC_CLOSE.refused,
+            'Translated lens delta is incompatible with peer schema.'
+          );
+
+          return done(null);
+        }
+        originDelta = translatedOrigin;
+      }
 
       lensPeer.sentThrough = version;
-      lensPeer.lastProjected = originAfter.document;
+      lensPeer.lastCanonicalProjected = originAfter.document;
+      lensPeer.lastProjected = nextPeerProjected;
 
       if (originDelta.empty) {
         recordPeerLensMapping(lensPeer, lensPeer.lensVersion, version);
@@ -3328,6 +3987,54 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
     }
 
+    if (isSchemaPeer && toPeerLens) {
+      const peerDocAfter = translateDocForPeer(
+        room,
+        documentOf(room.value),
+        member.schema
+      );
+      const peerEchoDelta = peerDocAfter.ok
+        ? attempt(() =>
+            translateDocumentChangeWithSchemaLens({
+              base: beforeValue,
+              change: admittedCommit,
+              lens: toPeerLens,
+            })
+          )
+        : null;
+
+      if (!peerDocAfter.ok || !peerEchoDelta) {
+        if (lensPeer) {
+          lensPeer.deliver({ reason: 'schema', type: 'refused' });
+          lensPeer.teardown(
+            SYNC_CLOSE.refused,
+            'Post-commit state is incompatible with peer schema.'
+          );
+        }
+
+        return done(null);
+      }
+
+      const peerEchoJson = peerEchoDelta.toJSON();
+      const schemaRewritten = jsonEqual(peerEchoJson, submit.change)
+        ? {}
+        : { published: peerEchoJson };
+
+      return {
+        kind: 'receipt',
+        ...(settled.outbox.length > 0 ? { outbox: settled.outbox } : {}),
+        receipt: {
+          ...schemaRewritten,
+          seq,
+          status: 'accepted',
+          ...(txId === undefined ? {} : { txId }),
+          type: 'receipt',
+          version,
+          writer,
+        },
+      };
+    }
+
     return {
       kind: 'receipt',
       ...(settled.outbox.length > 0 ? { outbox: settled.outbox } : {}),
@@ -3345,9 +4052,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const catchUpOf = async (
     room: LoadedRoom,
-    version: number | null
-  ): Promise<SyncServerMessage | null> => {
+    version: number | null,
+    peerSchema: string = room.schema
+  ): Promise<SyncServerMessage | 'schema-refused' | null> => {
     if (version === room.head) return null;
+    const isForeignPeer = peerSchema !== room.schema;
+    const hasBoundaries = room.schemaBoundaries.length > 0;
+
     if (
       version !== null &&
       version >= Math.max(room.floor, room.upgradeVersion) &&
@@ -3356,11 +4067,194 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     ) {
       const entries = await storage.entries(room.name, version);
 
-      return { entries: entries.map(entryOf), from: version, type: 'entries' };
+      if (!isForeignPeer && !hasBoundaries) {
+        return {
+          entries: entries.map(entryOf),
+          from: version,
+          type: 'entries',
+        };
+      }
+
+      const startHist = await historyOf(room, version);
+
+      if (startHist) {
+        let canonicalDoc = startHist.baseValue;
+        const initialPeer = translateDocForPeer(room, canonicalDoc, peerSchema);
+
+        if (!initialPeer.ok) return 'schema-refused';
+
+        let peerDoc = initialPeer.document;
+        const peerValidator =
+          isForeignPeer && schemaLenses
+            ? getSchemaLensGraphValidator(schemaLenses, peerSchema)
+            : null;
+        const translatedEntries: SyncEntry[] = [];
+        let ok = true;
+
+        for (const entry of entries) {
+          const eSchema = entrySchemaAt(
+            room.schemaBoundaries,
+            room.schema,
+            entry.version
+          );
+          const rawChange = attempt(() =>
+            DocumentChange.fromJSON(entry.change)
+          );
+
+          if (!rawChange) {
+            ok = false;
+            break;
+          }
+
+          if (eSchema === peerSchema) {
+            const nextPeer = attempt(() =>
+              documentOf(rawChange.apply(peerDoc))
+            );
+
+            if (!nextPeer) {
+              ok = false;
+              break;
+            }
+            if (eSchema !== room.schema) {
+              const toCanonical = resolveLensBetween(eSchema, room.schema);
+              const canonicalDelta =
+                toCanonical &&
+                attempt(() =>
+                  translateDocumentChangeWithSchemaLens({
+                    base: peerDoc,
+                    change: rawChange,
+                    lens: toCanonical,
+                    targetBase: canonicalDoc,
+                  })
+                );
+
+              if (!canonicalDelta) {
+                ok = false;
+                break;
+              }
+              const nextCanonical = attempt(() =>
+                documentOf(canonicalDelta.apply(canonicalDoc))
+              );
+
+              if (!nextCanonical) {
+                ok = false;
+                break;
+              }
+              canonicalDoc = nextCanonical;
+            } else {
+              canonicalDoc = nextPeer;
+            }
+            peerDoc = nextPeer;
+            translatedEntries.push(entryOf(entry));
+            continue;
+          }
+
+          const lensToPeer = resolveLensBetween(eSchema, peerSchema);
+
+          if (!lensToPeer) {
+            ok = false;
+            break;
+          }
+
+          let entryBaseDoc = canonicalDoc;
+
+          if (eSchema !== room.schema) {
+            const canonicalToEntry = resolveLensBetween(room.schema, eSchema);
+            const derived =
+              canonicalToEntry &&
+              attempt(() =>
+                documentOf(
+                  translateDocumentWithSchemaLens(
+                    canonicalDoc,
+                    canonicalToEntry
+                  )
+                )
+              );
+
+            if (!derived) {
+              ok = false;
+              break;
+            }
+            entryBaseDoc = derived;
+          }
+
+          const translatedChange = attempt(() =>
+            translateDocumentChangeWithSchemaLens({
+              base: entryBaseDoc,
+              change: rawChange,
+              lens: lensToPeer,
+              targetBase: peerDoc,
+            })
+          );
+
+          if (!translatedChange) {
+            ok = false;
+            break;
+          }
+          const nextPeer = attempt(() =>
+            documentOf(translatedChange.apply(peerDoc))
+          );
+
+          if (
+            !nextPeer ||
+            (peerValidator && !peerValidator.validateDocument(nextPeer))
+          ) {
+            ok = false;
+            break;
+          }
+
+          let canonicalStep: DocumentChange | null = rawChange;
+
+          if (eSchema !== room.schema) {
+            const entryToCanonical = resolveLensBetween(eSchema, room.schema);
+
+            canonicalStep =
+              entryToCanonical &&
+              attempt(() =>
+                translateDocumentChangeWithSchemaLens({
+                  base: entryBaseDoc,
+                  change: rawChange,
+                  lens: entryToCanonical,
+                  targetBase: canonicalDoc,
+                })
+              );
+          }
+
+          const nextCanonical =
+            canonicalStep &&
+            attempt(() => documentOf(canonicalStep.apply(canonicalDoc)));
+
+          if (!nextCanonical) {
+            ok = false;
+            break;
+          }
+          canonicalDoc = nextCanonical;
+          peerDoc = nextPeer;
+          translatedEntries.push({
+            change: translatedChange.toJSON(),
+            seq: entry.seq,
+            version: entry.version,
+            writer: entry.writer,
+          });
+        }
+
+        if (ok) {
+          return {
+            entries: translatedEntries,
+            from: version,
+            type: 'entries',
+          };
+        }
+        if (isForeignPeer) return 'schema-refused';
+      }
     }
 
+    const snap = translateDocForPeer(room, documentOf(room.value), peerSchema);
+
+    if (!snap.ok) return 'schema-refused';
+
     return {
-      document: documentOf(room.value),
+      document: snap.document,
       type: 'snapshot',
       version: room.head,
     };
@@ -3406,6 +4300,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const resetPeerLensState = (peer: Peer) => {
+    peer.lastCanonicalProjected = null;
     peer.lens = null;
     peer.lensVersion = 0;
     peer.needsRestoredPresenceSeed = false;
@@ -3650,6 +4545,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return maskProjectedPresence(state, targetVersion);
       }
 
+      const recipientSchema = recipient.schema || room.schema;
+
+      if (recipientSchema !== room.schema) {
+        const peerDocRes = translateDocForPeer(
+          room,
+          proj.document,
+          recipientSchema
+        );
+
+        if (
+          !peerDocRes.ok ||
+          !hasElementIdInDocument(peerDocRes.document, remapped.anchor.id) ||
+          !hasElementIdInDocument(peerDocRes.document, remapped.focus.id)
+        ) {
+          return maskProjectedPresence(state, targetVersion);
+        }
+      }
+
       const allowMeta =
         recipient.grant.access !== 'read' && state.meta !== undefined;
 
@@ -3662,9 +4575,35 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       };
     }
 
-    return isProjectedGrant(recipient.grant, room?.name)
-      ? maskProjectedPresence(state)
-      : state;
+    if (isProjectedGrant(recipient.grant, room?.name)) {
+      return maskProjectedPresence(state);
+    }
+
+    if (
+      room &&
+      state.selection !== null &&
+      recipient.schema &&
+      recipient.schema !== room.schema
+    ) {
+      const peerDocRes = translateDocForPeer(
+        room,
+        documentOf(room.value),
+        recipient.schema
+      );
+
+      if (
+        !peerDocRes.ok ||
+        !hasElementIdInDocument(
+          peerDocRes.document,
+          state.selection.anchor.id
+        ) ||
+        !hasElementIdInDocument(peerDocRes.document, state.selection.focus.id)
+      ) {
+        return maskProjectedPresence(state);
+      }
+    }
+
+    return state;
   };
 
   const presenceDedupKey = (state: SyncPresencePeerState): string =>
@@ -4177,9 +5116,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     if (!willBeProjected) {
-      // projected (lens or read) -> canonical: deliver full canonical snapshot BEFORE grant.
+      // projected (lens or read) -> canonical: deliver full snapshot (in peer's schema) BEFORE grant.
+      const peerSchema = peer.schema || activeRoom.schema;
+      const peerSnap = translateDocForPeer(
+        activeRoom,
+        documentOf(activeRoom.value),
+        peerSchema
+      );
+
+      if (!peerSnap.ok) {
+        peer.deliver({ reason: 'schema', type: 'refused' });
+        peer.teardown(
+          SYNC_CLOSE.refused,
+          'Room document is incompatible with peer schema.'
+        );
+
+        return;
+      }
       peer.deliver({
-        document: documentOf(activeRoom.value),
+        document: peerSnap.document,
         type: 'snapshot',
         version: activeRoom.head,
       });
@@ -4208,6 +5163,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return;
       }
 
+      const peerSchema = peer.schema || activeRoom.schema;
+      const peerProjected = translateDocForPeer(
+        activeRoom,
+        projected.document,
+        peerSchema
+      );
+
+      if (!peerProjected.ok) {
+        peer.deliver({ reason: 'schema', type: 'refused' });
+        peer.teardown(
+          SYNC_CLOSE.refused,
+          'Projected lens view is incompatible with peer schema.'
+        );
+
+        return;
+      }
+
       const nextToken = makeProjectionToken();
       const nextProjectedVersion = wasLens ? peer.lensVersion + 1 : 0;
 
@@ -4219,7 +5191,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.canonicalToProjected.clear();
       peer.lastDeliveredPresence.clear();
       recordPeerLensMapping(peer, nextProjectedVersion, activeRoom.head);
-      peer.lastProjected = projected.document;
+      peer.lastCanonicalProjected = projected.document;
+      peer.lastProjected = peerProjected.document;
       peer.sentThrough = activeRoom.head;
       if (peer.presence) {
         const sanitizedSel = mapCanonicalPresenceToLens(
@@ -4244,7 +5217,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
       if (!live(peer, Date.now())) return;
       peer.deliver({
-        document: projected.document,
+        document: peerProjected.document,
         type: 'snapshot',
         version: nextProjectedVersion,
       });
@@ -4265,9 +5238,27 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return;
     }
 
+    const peerSchema = peer.schema || activeRoom.schema;
+    const translated = translateDocForPeer(
+      activeRoom,
+      projected.document,
+      peerSchema
+    );
+
+    if (!translated.ok) {
+      peer.deliver({ reason: 'schema', type: 'refused' });
+      peer.teardown(
+        SYNC_CLOSE.refused,
+        'Read projection is incompatible with peer schema.'
+      );
+
+      return;
+    }
+
     peer.grant = nextGrant;
     resetPeerLensState(peer);
-    peer.lastProjected = projected.document;
+    peer.lastCanonicalProjected = projected.document;
+    peer.lastProjected = translated.document;
     peer.sentThrough = activeRoom.head;
     if (
       !wasProjected &&
@@ -4285,7 +5276,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
     if (!live(peer, Date.now())) return;
     peer.deliver({
-      document: projected.document,
+      document: translated.document,
       type: 'snapshot',
       version: activeRoom.head,
     });
@@ -4333,8 +5324,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           continue;
         }
 
-        // Reconstruct lastProjected on DO hibernation restore if missing.
-        if (peer.lastProjected === null) {
+        const peerSchema = peer.schema || room.schema;
+        const peerForeign = peerSchema !== room.schema;
+        const peerProjectedRes = translateDocForPeer(
+          room,
+          projected.document,
+          peerSchema
+        );
+
+        if (!peerProjectedRes.ok) {
+          peer.deliver({ reason: 'schema', type: 'refused' });
+          peer.teardown(
+            SYNC_CLOSE.refused,
+            'Projected lens view is incompatible with peer schema.'
+          );
+          continue;
+        }
+        const nextPeerDoc = peerProjectedRes.document;
+
+        // Reconstruct lastCanonicalProjected / lastProjected on DO hibernation restore if missing.
+        if (
+          peer.lastProjected === null ||
+          peer.lastCanonicalProjected === null
+        ) {
           const baseHist =
             sentThrough === room.head
               ? { baseValue: room.value }
@@ -4355,12 +5367,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             );
 
             if (restoredBase) {
-              peer.lastProjected = documentOf(restoredBase.document);
+              const restoredCanonical = documentOf(restoredBase.document);
+              const restoredPeer = translateDocForPeer(
+                room,
+                restoredCanonical,
+                peerSchema
+              );
+
+              if (restoredPeer.ok) {
+                peer.lastCanonicalProjected = restoredCanonical;
+                peer.lastProjected = restoredPeer.document;
+              }
             }
           }
 
           // If compacted past floor or unrecoverable, issue a fresh projected snapshot.
-          if (peer.lastProjected === null) {
+          if (
+            peer.lastProjected === null ||
+            peer.lastCanonicalProjected === null
+          ) {
             const nextVer = peer.lensVersion + 1;
             const nextToken = makeProjectionToken();
 
@@ -4369,7 +5394,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             peer.projectedToCanonical.clear();
             peer.canonicalToProjected.clear();
             recordPeerLensMapping(peer, nextVer, room.head);
-            peer.lastProjected = projected.document;
+            peer.lastCanonicalProjected = projected.document;
+            peer.lastProjected = nextPeerDoc;
             peer.sentThrough = room.head;
             peer.emitSnapshot();
             peer.deliver({
@@ -4380,7 +5406,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             });
             if (live(peer, Date.now())) {
               peer.deliver({
-                document: projected.document,
+                document: nextPeerDoc,
                 type: 'snapshot',
                 version: nextVer,
               });
@@ -4389,22 +5415,54 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           }
         }
 
-        if (sameDocument(peer.lastProjected, projected.document)) {
+        if (sameDocument(peer.lastProjected, nextPeerDoc)) {
           // Hidden-only canonical commit: zero wire traffic, zero projected version bump,
           // and refresh the current projected version's canonical mapping so compaction
           // never expires an otherwise up-to-date lens peer.
+          peer.lastCanonicalProjected = projected.document;
           peer.sentThrough = room.head;
           recordPeerLensMapping(peer, peer.lensVersion, room.head);
           continue;
         }
 
-        const projectedDelta = projectDocumentChangeFromSnapshots(
+        const projectedDeltaV2 = projectDocumentChangeFromSnapshots(
           room.editor,
-          peer.lastProjected,
+          peer.lastCanonicalProjected,
           projected.document
         );
+        const projectedDelta = peerForeign
+          ? attempt(() => {
+              const toPeer = resolveLensBetween(room.schema, peerSchema);
+
+              if (
+                !toPeer ||
+                !peer.lastCanonicalProjected ||
+                !peer.lastProjected
+              ) {
+                return null;
+              }
+
+              return translateDocumentChangeWithSchemaLens({
+                base: peer.lastCanonicalProjected,
+                change: projectedDeltaV2,
+                lens: toPeer,
+                targetBase: peer.lastProjected,
+              });
+            })
+          : projectedDeltaV2;
+
+        if (!projectedDelta) {
+          peer.deliver({ reason: 'schema', type: 'refused' });
+          peer.teardown(
+            SYNC_CLOSE.refused,
+            'Projected lens delta is incompatible with peer schema.'
+          );
+          continue;
+        }
 
         if (projectedDelta.empty) {
+          peer.lastCanonicalProjected = projected.document;
+          peer.lastProjected = nextPeerDoc;
           peer.sentThrough = room.head;
           recordPeerLensMapping(peer, peer.lensVersion, room.head);
           continue;
@@ -4414,7 +5472,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const nextProjectedVersion = prevProjectedVersion + 1;
 
         peer.lensVersion = nextProjectedVersion;
-        peer.lastProjected = projected.document;
+        peer.lastCanonicalProjected = projected.document;
+        peer.lastProjected = nextPeerDoc;
         peer.sentThrough = room.head;
         recordPeerLensMapping(peer, nextProjectedVersion, room.head);
         peer.emitSnapshot();
@@ -4453,18 +5512,34 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         ) {
           continue;
         }
+
+        const peerSchema = peer.schema || room.schema;
+        const peerProjected = translateDocForPeer(
+          room,
+          projected.document,
+          peerSchema
+        );
+
+        if (!peerProjected.ok) {
+          peer.deliver({ reason: 'schema', type: 'refused' });
+          peer.teardown(
+            SYNC_CLOSE.refused,
+            'Read projection is incompatible with peer schema.'
+          );
+          continue;
+        }
         if (
           peer.lastProjected !== null &&
-          sameDocument(peer.lastProjected, projected.document)
+          sameDocument(peer.lastProjected, peerProjected.document)
         ) {
           peer.sentThrough = room.head;
           continue;
         }
 
-        peer.lastProjected = projected.document;
+        peer.lastProjected = peerProjected.document;
         peer.sentThrough = room.head;
         peer.deliver({
-          document: projected.document,
+          document: peerProjected.document,
           type: 'snapshot',
           version: room.head,
         });
@@ -4473,9 +5548,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       if (sentThrough === room.head) continue;
 
-      let missed: SyncServerMessage | null;
+      const peerSchema = peer.schema || room.schema;
+      const isForeignPeer = peerSchema !== room.schema;
+      let missed: SyncServerMessage | 'schema-refused' | null;
 
-      if (sentThrough === room.head - 1) {
+      if (!isForeignPeer && sentThrough === room.head - 1) {
         if (room.headEntry) {
           missed = {
             entries: [room.headEntry],
@@ -4484,15 +5561,26 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           };
         } else {
           if (prevMissed === undefined) {
-            prevMissed = await catchUpOf(room, sentThrough);
+            const c = await catchUpOf(room, sentThrough, room.schema);
+
+            prevMissed = c === 'schema-refused' ? null : c;
           }
           missed = prevMissed;
         }
       } else {
-        missed = await catchUpOf(room, sentThrough);
+        missed = await catchUpOf(room, sentThrough, peerSchema);
       }
 
       if (!slot.peers.has(peer) || peer.rejoining || !live(peer, Date.now())) {
+        continue;
+      }
+
+      if (missed === 'schema-refused') {
+        peer.deliver({ reason: 'schema', type: 'refused' });
+        peer.teardown(
+          SYNC_CLOSE.refused,
+          'Room update is incompatible with peer schema.'
+        );
         continue;
       }
 
@@ -4528,7 +5616,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer: Peer,
     version: number | null,
     onJoined: (next: Readonly<{ epoch: string; schema: string }>) => void,
-    helloDigest?: string
+    helloDigest?: string,
+    peerSchema: string = room.schema
   ): Promise<boolean> => {
     if (!live(peer, Date.now()) || peer.grant === null) return false;
 
@@ -4552,10 +5641,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return false;
       }
 
+      const peerProjected = translateDocForPeer(
+        room,
+        projected.document,
+        peerSchema
+      );
+
+      if (!peerProjected.ok) {
+        emitRefused({
+          actor: peer.grant.actor,
+          kind: 'join',
+          peer: peer.id,
+          reason: 'schema',
+          room: room.name,
+        });
+        peer.deliver({ reason: 'schema', type: 'refused' });
+
+        return false;
+      }
+
       const digestMatches =
         version !== null &&
         helloDigest !== undefined &&
-        (await documentDigestOf(projected.document)) === helloDigest;
+        (await documentDigestOf(peerProjected.document)) === helloDigest;
 
       if (!live(peer, Date.now()) || peer.grant === null) return false;
 
@@ -4564,6 +5672,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const nextToken = makeProjectionToken();
 
       peer.rejoining = false;
+      peer.schema = peerSchema;
       slot.peers.add(peer);
       peer.welcomedEpoch = room.epoch;
       peer.lens = activeLens;
@@ -4574,22 +5683,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.lastDeliveredPresence.clear();
       recordPeerLensMapping(peer, nextProjectedVersion, room.head);
       peer.sentThrough = room.head;
-      peer.lastProjected = projected.document;
-      onJoined({ epoch: room.epoch, schema: room.schema });
+      peer.lastCanonicalProjected = projected.document;
+      peer.lastProjected = peerProjected.document;
+      onJoined({ epoch: room.epoch, schema: peerSchema });
       peer.deliver({
         ...grantWireFields(peer.grant),
         epoch: room.epoch,
         maxChangeBytes,
         projected: true,
         projectionToken: nextToken,
-        schema: room.schema,
+        schema: peerSchema,
         type: 'welcome',
         version: nextProjectedVersion,
       });
 
       if (!digestMatches && live(peer, Date.now())) {
         peer.deliver({
-          document: projected.document,
+          document: peerProjected.document,
           type: 'snapshot',
           version: nextProjectedVersion,
         });
@@ -4611,33 +5721,54 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         return false;
       }
+
+      const peerProjected = translateDocForPeer(
+        room,
+        projected.document,
+        peerSchema
+      );
+
+      if (!peerProjected.ok) {
+        emitRefused({
+          actor: peer.grant.actor,
+          kind: 'join',
+          peer: peer.id,
+          reason: 'schema',
+          room: room.name,
+        });
+        peer.deliver({ reason: 'schema', type: 'refused' });
+
+        return false;
+      }
+
       const skipSnapshot =
         version === room.head &&
         helloDigest !== undefined &&
-        (await documentDigestOf(projected.document)) === helloDigest;
+        (await documentDigestOf(peerProjected.document)) === helloDigest;
 
       if (!live(peer, Date.now()) || peer.grant === null) return false;
 
       peer.rejoining = false;
+      peer.schema = peerSchema;
       slot.peers.add(peer);
       peer.welcomedEpoch = room.epoch;
       peer.sentThrough = room.head;
-      peer.lastProjected = projected.document;
+      peer.lastProjected = peerProjected.document;
       // Record joined state before delivering welcome so synchronous presence frames are accepted.
-      onJoined({ epoch: room.epoch, schema: room.schema });
+      onJoined({ epoch: room.epoch, schema: peerSchema });
       peer.deliver({
         ...grantWireFields(peer.grant),
         epoch: room.epoch,
         maxChangeBytes,
         projected: true,
-        schema: room.schema,
+        schema: peerSchema,
         type: 'welcome',
         version: room.head,
       });
 
       if (!skipSnapshot && live(peer, Date.now())) {
         peer.deliver({
-          document: projected.document,
+          document: peerProjected.document,
           type: 'snapshot',
           version: room.head,
         });
@@ -4647,13 +5778,44 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return peer.open;
     }
 
-    let missed = await catchUpOf(room, version);
+    let missed = await catchUpOf(room, version, peerSchema);
+
+    if (missed === 'schema-refused') {
+      emitRefused({
+        actor: peer.grant.actor,
+        kind: 'join',
+        peer: peer.id,
+        reason: 'schema',
+        room: room.name,
+      });
+      peer.deliver({ reason: 'schema', type: 'refused' });
+
+      return false;
+    }
 
     if (helloDigest !== undefined && version !== null) {
       if (missed === null && version === room.head) {
-        if ((await documentDigestOf(room.value)) !== helloDigest) {
+        const peerHead = translateDocForPeer(
+          room,
+          documentOf(room.value),
+          peerSchema
+        );
+
+        if (!peerHead.ok) {
+          emitRefused({
+            actor: peer.grant.actor,
+            kind: 'join',
+            peer: peer.id,
+            reason: 'schema',
+            room: room.name,
+          });
+          peer.deliver({ reason: 'schema', type: 'refused' });
+
+          return false;
+        }
+        if ((await documentDigestOf(peerHead.document)) !== helloDigest) {
           missed = {
-            document: documentOf(room.value),
+            document: peerHead.document,
             type: 'snapshot',
             version: room.head,
           };
@@ -4669,18 +5831,44 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               room.name,
               baseSnap.checkpoint,
               baseSnap.entries,
-              version
+              version,
+              room.schemaBoundaries,
+              room.schema
+            );
+            const peerBase = translateDocForPeer(
+              room,
+              documentOf(baseValue),
+              peerSchema
             );
 
             baseMatches =
-              (await documentDigestOf(documentOf(baseValue))) === helloDigest;
+              peerBase.ok &&
+              (await documentDigestOf(peerBase.document)) === helloDigest;
           }
         } catch {
           baseMatches = false;
         }
         if (!baseMatches) {
+          const peerHead = translateDocForPeer(
+            room,
+            documentOf(room.value),
+            peerSchema
+          );
+
+          if (!peerHead.ok) {
+            emitRefused({
+              actor: peer.grant.actor,
+              kind: 'join',
+              peer: peer.id,
+              reason: 'schema',
+              room: room.name,
+            });
+            peer.deliver({ reason: 'schema', type: 'refused' });
+
+            return false;
+          }
           missed = {
-            document: documentOf(room.value),
+            document: peerHead.document,
             type: 'snapshot',
             version: room.head,
           };
@@ -4691,17 +5879,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (!live(peer, Date.now()) || peer.grant === null) return false;
 
     peer.rejoining = false;
+    peer.schema = peerSchema;
     slot.peers.add(peer);
     peer.welcomedEpoch = room.epoch;
     peer.sentThrough = room.head;
     peer.lastProjected = null;
     // Record joined state before delivering welcome so synchronous presence frames are accepted.
-    onJoined({ epoch: room.epoch, schema: room.schema });
+    onJoined({ epoch: room.epoch, schema: peerSchema });
     peer.deliver({
       ...grantWireFields(peer.grant),
       epoch: room.epoch,
       maxChangeBytes,
-      schema: room.schema,
+      schema: peerSchema,
       type: 'welcome',
       version: room.head,
     });
@@ -4841,6 +6030,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       grant: restoreLensFailed ? null : restoredGrant,
       grantRevision: 0,
       id: peerId,
+      lastCanonicalProjected: null,
       lastDeliveredPresence: new Map(),
       lastProjected: null,
       lens: restoredLens,
@@ -4864,6 +6054,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       projectedToCanonical: restoredProjectedToCanonical,
       projectionToken: restoredCursor?.projectionToken ?? null,
       rejoining: false,
+      schema: keptJoined?.schema ?? '',
       sendRaw: (data) => {
         if (!peer.open) return;
         try {
@@ -4987,7 +6178,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 (next) => {
                   joined = next;
                 },
-                message.digest
+                message.digest,
+                normalizePeerSchema(message.schema)
               );
 
               if (!welcomed) {
@@ -5104,7 +6296,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               (next) => {
                 joined = next;
               },
-              message.digest
+              message.digest,
+              normalizePeerSchema(message.schema)
             );
 
             if (!welcomed) {
@@ -5213,7 +6406,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             () => live(peer, Date.now()),
             () => !sameGrantAuthorization(startGrant, peer.grant),
             false,
-            peer.lens !== null ? peer : undefined
+            peer
           );
 
           if (outcome.kind === 'receipt') {
@@ -6334,6 +7527,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             revision: stored.revision,
             rules: stored.rules,
             schema,
+            schemaBoundaries: [],
             schemaIdentity: stored.schemaIdentity,
             serving: false,
             upgradeVersion: stored.upgradeVersion,
@@ -6598,8 +7792,36 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let schema: string;
     let version: number;
     let validationEditor: AnyEditor | null = null;
+    let useCachedRoom = false;
 
     if (requestedVersion === undefined && slot?.room && slot.room.serving) {
+      const peeked = await storage.peek(name);
+
+      if (
+        peeked &&
+        peeked.epoch === slot.room.epoch &&
+        peeked.schema === slot.room.schema &&
+        peeked.revision === slot.room.revision
+      ) {
+        useCachedRoom = true;
+      }
+    }
+
+    const docLensResolved = checkedGrant
+      ? resolveGrantLens(name, checkedGrant)
+      : { lens: null, ok: true as const };
+
+    if (!docLensResolved.ok) {
+      throw docLensResolved.error;
+    }
+
+    const activeDocLens = docLensResolved.lens;
+    const shouldProjectRead =
+      activeDocLens === null &&
+      Boolean(projectRead && checkedGrant && checkedGrant.access === 'read');
+    const shouldProject = activeDocLens !== null || shouldProjectRead;
+
+    if (useCachedRoom && slot?.room) {
       if (slot.room.pendingRollback) {
         flushPendingRollback(slot.room);
       }
@@ -6616,7 +7838,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         name,
         snapshot.checkpoint,
         snapshot.entries,
-        targetVersion
+        targetVersion,
+        snapshot.room.schemaBoundaries ?? [],
+        snapshot.room.schema
       );
 
       doc = documentOf(baseValue);
@@ -6625,21 +7849,34 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         headRevision = snapshot.room.revision;
       }
       version = targetVersion;
+
+      if (schemaLenses && (options?.schema === undefined || shouldProject)) {
+        const serverSchema = await getServerSchema();
+
+        if (schema !== serverSchema) {
+          const toServerLens = schemaLenses.resolve(schema, serverSchema);
+
+          if (!toServerLens) return null;
+          try {
+            doc = documentOf(
+              translateDocumentWithSchemaLens(doc, toServerLens)
+            );
+          } catch {
+            return null;
+          }
+          const validator = getSchemaLensGraphValidator(
+            schemaLenses,
+            serverSchema
+          );
+
+          if (validator && !validator.validateDocument(doc)) {
+            return null;
+          }
+          schema = serverSchema;
+        }
+      }
     }
 
-    const docLensResolved = checkedGrant
-      ? resolveGrantLens(name, checkedGrant)
-      : { lens: null, ok: true as const };
-
-    if (!docLensResolved.ok) {
-      throw docLensResolved.error;
-    }
-
-    const activeDocLens = docLensResolved.lens;
-    const shouldProjectRead =
-      activeDocLens === null &&
-      Boolean(projectRead && checkedGrant && checkedGrant.access === 'read');
-    const shouldProject = activeDocLens !== null || shouldProjectRead;
     let finalDoc = doc;
     let returnedVersion = version;
 
@@ -6661,6 +7898,48 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       finalDoc = structuredClone(finalDoc);
     }
 
+    let returnedSchema = schema;
+
+    if (options?.schema !== undefined) {
+      if (!schemaLenses) {
+        throw new SchemaLensError(
+          'no-path',
+          'SyncServer.getDocument({ schema }) requires SyncServerOptions.schemaLenses.'
+        );
+      }
+      const targetVersionInfo = schemaLenses.version(options.schema);
+
+      if (!targetVersionInfo) {
+        throw new SchemaLensError(
+          'missing-version',
+          'Requested schema version is not registered in SyncServerOptions.schemaLenses.'
+        );
+      }
+      if (targetVersionInfo.schema !== schema) {
+        const lens = schemaLenses.resolve(schema, targetVersionInfo.schema);
+
+        if (!lens) {
+          throw new SchemaLensError(
+            'no-path',
+            `No schema lens path from ${schema} to ${targetVersionInfo.schema}.`
+          );
+        }
+        finalDoc = documentOf(translateDocumentWithSchemaLens(finalDoc, lens));
+        const validator = getSchemaLensGraphValidator(
+          schemaLenses,
+          targetVersionInfo.schema
+        );
+
+        if (validator && !validator.validateDocument(finalDoc)) {
+          throw new SchemaLensError(
+            'invalid-target',
+            `Translated document does not conform to requested schema "${targetVersionInfo.id}".`
+          );
+        }
+        returnedSchema = targetVersionInfo.schema;
+      }
+    }
+
     const digest = await documentDigestOf(finalDoc);
 
     return Object.freeze({
@@ -6671,7 +7950,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ...(!shouldProject && headRevision !== undefined
         ? { revision: headRevision }
         : {}),
-      schema,
+      schema: returnedSchema,
       version: returnedVersion,
     });
   };
@@ -7174,6 +8453,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       floor: read.floor,
       kind: 'snapshot',
       room: read.room,
+      ...(read.schema === undefined ? {} : { schema: read.schema }),
       version: read.version,
     };
   };
