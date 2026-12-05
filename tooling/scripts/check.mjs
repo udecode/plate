@@ -572,26 +572,28 @@ const namingTests = (file) => {
     ? Buffer.from(basename(folder))
     : null;
   const names = (dir) => {
-    if (dir === '.') return [file, ...(folder.includes('/') ? [folder] : [])];
+    const folders = folder.includes('/') ? [folder] : [];
+    if (dir === '.') return { files: [file], folders };
     const near = folder === dir || folder.startsWith(`${dir}/`);
-    return [
-      file,
-      ...(folder.includes('/') ? [folder] : []),
-      relative(dir, file),
-      ...(near ? [basename(file)] : []),
-      ...(near && folder !== dir ? [folder.slice(dir.length + 1)] : []),
-    ];
+    return {
+      files: [file, relative(dir, file), ...(near ? [basename(file)] : [])],
+      folders: [
+        ...folders,
+        ...(near && folder !== dir ? [folder.slice(dir.length + 1)] : []),
+      ],
+    };
   };
   const patterns = new Map();
   const patternFor = (dir) => {
     if (!patterns.has(dir)) {
-      patterns.set(
-        dir,
-        new RegExp(
-          `(?<![\\w.-])(?:${names(dir).map(literal).join('|')})(?![\\w.-])`,
-          'u'
-        )
-      );
+      const { files, folders } = names(dir);
+      const parts = [
+        `(?:${files.map(literal).join('|')})(?![\\w.-])`,
+        ...(folders.length > 0
+          ? [`(?:${folders.map(literal).join('|')})(?![\\w.-]|\\/[\\w.-])`]
+          : []),
+      ];
+      patterns.set(dir, new RegExp(`(?<![\\w.-])(?:${parts.join('|')})`, 'u'));
     }
     return patterns.get(dir);
   };
