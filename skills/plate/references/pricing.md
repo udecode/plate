@@ -12,7 +12,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
   - **Data & publishing:** `database-block`, `deck`, `docs-press`, `emailpress`, `citations`, `smart-chips`, and `sources`.
   - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
-  - **36 `@plate-pro/*` modules & skills:** Includes `playwright-suite`, 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
+  - **36 `@plate-pro/*` modules & skills:** Includes `playwright-suite` (11 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
 - **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 58 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.

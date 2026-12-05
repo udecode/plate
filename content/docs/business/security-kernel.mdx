@@ -22,7 +22,7 @@ description: Enforce server-side redaction, propose-only AI agent sandboxes, mut
 - **Mutation budgets & frame limits:** Caps ops per commit, change bytes, delete ratios, touched blocks, per-actor rates, and raw WebSocket frame sizes before JSON parsing.
 - **Revision-pinned approvals & signed receipts:** Mints and verifies single-use domain-separated receipts for formal approvals, comparisons, voting quorums, signing packets, ink review gates, workspace checkpoints, and Git/MDX sync gates.
 - **Tamper-evident WORM audit chains:** Seals admitted commits, refusals, governance sign-offs, and exports into SHA-256 hash chains backed by PostgreSQL or Cloudflare D1, with crash recovery and compaction vetoes before archival.
-- **Scoped-writer single-room lens redaction:** Wires grant-bound `SyncServerOptions.lens` for live `read`, `suggest`, and `edit` peers in one room, enforcing partial-tree and sub-block text masking, zero-oracle hidden commits, grant-transition token fencing, presence coordinate masking, server write confinement, and signed WORM receipts (`kernel.createSubRoomConfig(...)` remains supported for separate rooms).
+- **Scoped-writer single-room lens redaction:** Wires grant-bound `SyncServerOptions.lens` for live `read`, `suggest`, and `edit` peers in one room, enforcing partial-tree and sub-block text masking, silent hidden commits, grant-transition token fencing, presence coordinate masking, server write confinement, and signed append-only receipts (`kernel.createSubRoomConfig(...)` remains supported for separate rooms).
 
 ## Quickstart
 

@@ -85,7 +85,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'branch-review-inbox-demo': {
       description:
-        'Review multi-doc agent WorkspaceBranch diffs across a folder tree, enforce write-set fences, run locked-clause-safe find/replace, and merge approved files atomically.',
+        'Review multi-doc agent branch diffs across a folder tree, enforce write-scope limits, run locked-clause-safe find and replace, and merge approved files atomically.',
       title: 'Branch review inbox',
     },
     'doc-share-demo': {
@@ -95,7 +95,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'supertags-demo': {
       description:
-        'Attach composable #supertags with inherited typed properties, edit live .base Table/Board/Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
+        'Attach reusable #supertags with inherited typed properties, edit live .base Table, Board, and Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
       title: 'Workspace supertags & .base',
     },
     'workspace-migrator-demo': {
@@ -164,7 +164,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'meeting-to-spec-demo': {
       description:
-        'Enhance shorthand call notes into a tracked spec: bold anchors stay, wikilinks and backlinks appear.',
+        'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
       title: 'Meeting to spec',
     },
     'mobile-diff-demo': {

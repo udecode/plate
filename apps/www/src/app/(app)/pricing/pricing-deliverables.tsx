@@ -639,7 +639,7 @@ const COPY = {
       visuals: {
         gate: {
           description:
-            'SecurityKernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
+            'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
           title: 'Agents propose. People approve.',
         },
         redaction: {
@@ -682,7 +682,7 @@ const COPY = {
     pro: {
       agent: {
         description:
-          'Next.js 16 + AI SDK v7 agent workspace with a rich prompt editor, live doc and board artifacts, Better Auth, D1 persistence, and DO sync.',
+          'Next.js 16 + AI SDK v7 agent workspace with a rich prompt editor, live doc and board artifacts, Better Auth, D1 persistence, and Durable Object sync.',
         liveDemo: 'Live demo',
         starterDemo: 'Starter demo',
         status: 'Early access',
@@ -694,7 +694,7 @@ const COPY = {
       heading: 'What ships with Plate Pro',
       mobile: {
         description:
-          'Expo + react-native-webview companion for Potion with Bearer sessions, an offline SQLite outbox, and DO sync.',
+          'Expo + react-native-webview companion for Potion with Bearer sessions, an offline SQLite outbox, and Durable Object sync.',
         docs: 'Module docs',
         status: 'Early access',
         templates: 'Template docs',

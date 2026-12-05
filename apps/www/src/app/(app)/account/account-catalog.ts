@@ -70,7 +70,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'scoped-writer-lens-sync-redaction',
         title:
-          'Single-room live suggest/edit EditorLens wire redaction, text.mask, presence masking & psl1. receipts',
+          'Single-room live suggest/edit wire redaction, sub-block text masking, presence masking & signed receipts',
       },
       { id: 'section-tab-redaction', title: 'Section and tab redaction' },
       { id: 'press-redaction', title: 'Published press redaction' },
@@ -113,12 +113,12 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'markdown-vault-cloudsafe-and-authority-lock',
         title:
-          'Markdown vault CloudSafe frontmatter, FolderAuthorityLock, embed ACL & MCP capability firewall',
+          'Markdown vault CloudSafe frontmatter, folder authority locks, embed ACL & MCP capability firewall',
       },
       {
         id: 'e2ee-recovery-escrow-revocation-and-opacity',
         title:
-          'Sovereign E2EE M-of-N trustee escrow, SoD revocation, WORM per1. receipts & .platevault.enc opacity',
+          'Sovereign E2EE M-of-N trustee escrow, separation-of-duties revocation, append-only receipts & .platevault.enc ciphertext opacity',
       },
     ],
     id: 'read-isolation',
@@ -148,17 +148,17 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'agent-artifact-workspace-security',
         title:
-          'Agent artifact section locks, Managed Policy caps, zero-oracle shares & signed receipts',
+          'Agent artifact section locks, Managed Policy caps, permission-scoped shares & signed receipts',
       },
       {
         id: 'mcp-apps-security',
         title:
-          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, Spotlighting & signed receipts',
+          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, prompt-delimiter isolation & signed receipts',
       },
       {
         id: 'artifact-ux-share-remix-security',
         title:
-          'Artifact design-token locks, zero-oracle Share/Remix forks & signed fork receipts',
+          'Artifact design-token locks, permission-scoped Share/Remix forks & signed fork receipts',
       },
       {
         id: 'smart-chips-oauth-isolation',
@@ -167,7 +167,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'smart-chips-writeback-acl-and-pinning',
         title:
-          'Smart chip write-back ACLs, Salesforce My Domain pinning & signed WORM receipts',
+          'Smart chip write-back ACLs, Salesforce My Domain pinning & signed append-only receipts',
       },
       { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
       {
@@ -181,27 +181,27 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'workspace-branch-inbox-and-refactor-locks',
         title:
-          'Workspace branch review inbox, refactor locks & zero-oracle cross-doc comments',
+          'Workspace branch review inbox, refactor locks & permission-scoped cross-doc comments',
       },
       {
         id: 'workspace-query-fts-acl-and-cursor-isolation',
         title:
-          'Workspace query FTS5/JSON1 ACL, signed cursor isolation & zero-oracle aggregates',
+          'Workspace query FTS5/JSON1 ACL, signed cursor isolation & permission-scoped aggregates',
       },
       {
         id: 'workspace-schemas-lock-redaction-and-formula-sandbox',
         title:
-          'Workspace supertag schema locks, role-isolated field redaction, formula sandbox & signed WORM receipts',
+          'Workspace supertag schema locks, role-isolated field redaction, formula sandbox & signed append-only receipts',
       },
       {
         id: 'workspace-ai-agent-access-grant-and-scheduled-non-escalation',
         title:
-          'Workspace AI Share-modal agent access grants, scheduled non-escalation, zero-oracle context/skills firewall & WORM pwa1. receipts',
+          'Workspace AI Share-modal agent access grants, scheduled non-escalation, permission-scoped context/skills firewall & append-only receipts',
       },
       {
         id: 'ai-block-prompt-injection-and-cloudsafe-egress',
         title:
-          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & WORM pab1. receipts',
+          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & append-only receipts',
       },
     ],
     id: 'agents',
@@ -236,7 +236,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'voice-compliance-consent-pii-and-zero-audio',
         title:
-          'Voice compliance consent gates, pre-egress PII/speaker redaction, zero-audio purge & WORM provenance',
+          'Voice compliance consent gates, pre-egress PII/speaker redaction, zero-audio purge & append-only provenance',
       },
     ],
     id: 'approvals',
@@ -262,27 +262,27 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'workspace-migration-quarantine-dlp-and-cloudsafe',
         title:
-          'Workspace migration ZIP/XXE/SSRF/XSS/CSV quarantine, DLP-to-CloudSafe auto-tagging & WORM pwm1. receipts',
+          'Workspace migration ZIP/XXE/SSRF/XSS/CSV quarantine, DLP-to-CloudSafe auto-tagging & append-only receipts',
       },
       {
         id: 'enrichment-firewall-and-linked-view-redaction',
         title:
-          'AI Autofill column-ACL prompt scoping, pre-egress PII/CloudSafe scrub, atomic spend caps, Linked-View two-world redaction & pef1. receipts',
+          'AI Autofill column-ACL prompt scoping, pre-egress PII/CloudSafe scrub, atomic spend caps, Linked-View redacted projection & signed receipts',
       },
       {
         id: 'workspace-blobs-acl-quarantine-and-worm-gc',
         title:
-          'Workspace blobs tenant-ACL, dedup-oracle isolation, upload quarantine, E2EE opacity & WORM-safe GC',
+          'Workspace blobs tenant-ACL, deduplication isolation, upload quarantine, E2EE ciphertext opacity & audit-safe GC',
       },
       {
         id: 'doc-share-commenter-fence-link-expiry-and-export-gate',
         title:
-          'Role-scoped share links, Commenter suggest-only fence, live link revocation eviction, server disableExport & zero-oracle version/compare ACLs',
+          'Role-scoped share links, Commenter suggest-only fence, live link revocation eviction, server export blocks & permission-scoped version/compare ACLs',
       },
       {
         id: 'print-chrome-classification-watermark-and-line-seal',
         title:
-          'Print Chrome classification anti-strip, first-page/odd-even/root-redirection locks, locked legal line numbers, server viewer watermarks, two-world caption/cross-ref non-interference & WORM ppc1. receipts',
+          'Print Chrome classification anti-strip, first-page/odd-even/root-redirection locks, locked legal line numbers, server viewer watermarks, redacted caption/cross-ref consistency & append-only receipts',
       },
     ],
     id: 'publishing',
@@ -300,7 +300,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/potion.git',
     demoHref: 'https://potion.platejs.org',
     description:
-      'Notion-style collaborative workspace template on Plate beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
+      'Notion-style collaborative workspace template on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'potion',
     repoUrl: 'https://github.com/plate-plus/potion',
@@ -311,7 +311,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
     demoHref: 'https://paper.platejs.org',
     description:
-      'Paginated document and review workspace template on Plate beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
+      'Paginated document and review workspace template on Plate with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
     name: 'paper',
     repoUrl: 'https://github.com/plate-plus/paper',
@@ -566,7 +566,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/doc-share-demo',
     description:
-      'Self-hosted Cloudflare D1 and Durable Object room-token Worker blueprint for Viewer/Commenter/Editor collaborator membership, 256-bit CSPRNG expiring guest share links with atomic redemption claims, server disableExport gating, authoritative comment-task mutations, auto-grouped Named Version History, zero-oracle Two-Doc Compare, and a generic Paper/Potion client.',
+      'Self-hosted Cloudflare D1 and Durable Object room-token Worker for Viewer/Commenter/Editor membership, expiring 256-bit guest share links with atomic redemptions, server-enforced export blocks, comment tasks, named version history, permission-scoped two-doc compare, and a generic Paper/Potion client.',
     docHref: '/docs/pro/slices/doc-share',
     files: [
       '@lib/doc-share/doc-share-engine.ts',
@@ -589,7 +589,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'publishing',
     description:
-      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, multi-section Page Chrome press routes (/press/page-chrome/{html,typst,pdf,index}) with captions/cross-refs/line-number seals, hardened self-hosted Gotenberg v9 Docker recipe/adapter, and Typst WASM font-asset packaging PDF Worker.',
+      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, multi-section Page Chrome HTML, Typst, and PDF export routes with captions, cross-references, and line-number seals, hardened self-hosted Gotenberg v9 Docker support, and Typst WASM font-pinned PDF Worker.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
       '@lib/press/page-chrome-engine.ts',
@@ -839,7 +839,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      '10 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, Page Chrome pagination/sections/press routes, and mobile viewports.',
+      '11 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
@@ -986,7 +986,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/workspace-ai-chat-demo',
     description:
-      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, scheduled AI Block refresh proposals and approval engine, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and generic Potion-ready helpers (Workspace AI client + createPotionPageAiActions).',
+      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, scheduled AI Block refresh proposals and approval engine, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and generic Potion client helpers.',
     docHref: '/docs/pro/slices/workspace-ai',
     files: [
       '@lib/workspace-ai/workspace-ai-engine.ts',
@@ -1051,7 +1051,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.38.0) with live /press/page-chrome/* and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.39.0) with live print-chrome and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
