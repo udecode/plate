@@ -1,9 +1,13 @@
 import type {
+  PageColumns,
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
   PagePreset,
+  PageSectionSettings,
   PageSettings,
+  PageSizePx,
+  PageStoryRoots,
 } from './index';
 
 export const DEFAULT_PAGE_GAP = 24;
@@ -41,7 +45,10 @@ export type ResolvedPageMetrics = Readonly<{
 export type SlicerBlockInput = Readonly<{
   collapsedMarginTop: number;
   height: number;
+  keepLinesTogether?: boolean;
+  keepWithNext?: boolean;
   key: string;
+  pageBreakBefore?: boolean;
   /** True for tables that split row-by-row from their starting page rather than pushing whole. */
   splittable?: boolean;
 }>;
@@ -65,10 +72,13 @@ export type PageSliceState = {
   blockTops: number[];
   breaksByKey: Map<string, PageBreakEntry>;
   collapsedMargins: number[];
+  flowFlags: number[];
   heights: number[];
   keys: string[];
   metrics: ResolvedPageMetrics;
   pageCount: number;
+  pages: PageLayoutPage[];
+  settings?: PageSettings;
   work: PageSliceWork;
 };
 
@@ -79,6 +89,30 @@ export type TableRowCellSpan = Readonly<{
 
 const EPSILON = 0.5;
 const EXACT_EPSILON = 1e-6;
+const FLOW_PAGE_BREAK_BEFORE = 1;
+const FLOW_KEEP_WITH_NEXT = 2;
+const FLOW_KEEP_LINES_TOGETHER = 4;
+
+export const blockFlowFlags = (
+  item: Pick<
+    SlicerBlockInput,
+    'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+  >
+): number =>
+  (item.pageBreakBefore ? FLOW_PAGE_BREAK_BEFORE : 0) |
+  (item.keepWithNext ? FLOW_KEEP_WITH_NEXT : 0) |
+  (item.keepLinesTogether ? FLOW_KEEP_LINES_TOGETHER : 0);
+
+export const flowHintsFromFlags = (
+  flags: number
+): Pick<
+  SlicerBlockInput,
+  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+> => ({
+  ...(flags & FLOW_KEEP_LINES_TOGETHER ? { keepLinesTogether: true } : {}),
+  ...(flags & FLOW_KEEP_WITH_NEXT ? { keepWithNext: true } : {}),
+  ...(flags & FLOW_PAGE_BREAK_BEFORE ? { pageBreakBefore: true } : {}),
+});
 
 export const normalizePageMargins = (
   margins: PageMargins
@@ -125,6 +159,46 @@ export const resolvePageMetrics = (
   };
 };
 
+export const resolveSectionPageMetrics = (
+  settings: PageSettings,
+  sectionIndex: number,
+  pageGap = DEFAULT_PAGE_GAP
+): ResolvedPageMetrics => {
+  const section = settings.sections?.[sectionIndex];
+
+  if (!section) {
+    return resolvePageMetrics(settings, pageGap);
+  }
+
+  const baseSize = section.size
+    ? { height: section.size.heightPx, width: section.size.widthPx }
+    : section.preset
+      ? PAGE_PRESET_SIZES[section.preset]
+      : settings.size
+        ? { height: settings.size.heightPx, width: settings.size.widthPx }
+        : PAGE_PRESET_SIZES[settings.preset];
+  const orientation = section.orientation ?? settings.orientation;
+  const size =
+    orientation === 'landscape' && baseSize.height > baseSize.width
+      ? { height: baseSize.width, width: baseSize.height }
+      : orientation === 'portrait' && baseSize.width > baseSize.height
+        ? { height: baseSize.width, width: baseSize.height }
+        : baseSize;
+  const margins = normalizePageMargins(section.margins ?? settings.margins);
+  const safeGap =
+    Number.isFinite(pageGap) && pageGap >= 0 ? pageGap : DEFAULT_PAGE_GAP;
+
+  return {
+    contentHeight: Math.max(1, size.height - margins.top - margins.bottom),
+    contentWidth: Math.max(1, size.width - margins.left - margins.right),
+    margins,
+    pageGap: safeGap,
+    pageHeight: size.height,
+    pageStride: size.height + safeGap,
+    pageWidth: size.width,
+  };
+};
+
 export const pageTopOffset = (
   pageIndex: number,
   metrics: ResolvedPageMetrics
@@ -149,6 +223,88 @@ export const totalPagedHeight = (
   return count * metrics.pageHeight + (count - 1) * metrics.pageGap;
 };
 
+export const totalPagesHeight = (
+  pages: readonly PageLayoutPage[],
+  fallbackMetrics: ResolvedPageMetrics
+): number => {
+  const last = pages.at(-1);
+
+  return last ? last.top + last.height : fallbackMetrics.pageHeight;
+};
+
+const createPageLayoutPage = (
+  index: number,
+  top: number,
+  metrics: ResolvedPageMetrics,
+  sectionIndex: number,
+  sectionPageIndex: number
+): PageLayoutPage =>
+  Object.freeze({
+    contentRect: Object.freeze({
+      height: metrics.contentHeight,
+      left: metrics.margins.left,
+      top: metrics.margins.top,
+      width: metrics.contentWidth,
+    }),
+    height: metrics.pageHeight,
+    index,
+    sectionIndex,
+    sectionPageIndex,
+    top,
+    width: metrics.pageWidth,
+  });
+
+const layoutPageContentStart = (page: PageLayoutPage) =>
+  page.top + page.contentRect.top;
+
+const layoutPageContentEnd = (page: PageLayoutPage) =>
+  page.top + page.contentRect.top + page.contentRect.height;
+
+const buildUniformPages = (
+  pageCount: number,
+  metrics: ResolvedPageMetrics
+): PageLayoutPage[] =>
+  Array.from({ length: Math.max(1, pageCount) }, (_, index) =>
+    createPageLayoutPage(
+      index,
+      pageTopOffset(index, metrics),
+      metrics,
+      0,
+      index
+    )
+  );
+
+const updateUniformPages = (
+  prevPages: readonly PageLayoutPage[],
+  pageCount: number,
+  metrics: ResolvedPageMetrics
+): PageLayoutPage[] => {
+  const safeCount = Math.max(1, pageCount);
+
+  if (prevPages.length === safeCount) {
+    return prevPages as PageLayoutPage[];
+  }
+  if (prevPages.length > safeCount) {
+    return prevPages.slice(0, safeCount);
+  }
+
+  const nextPages = prevPages.slice();
+
+  for (let index = prevPages.length; index < safeCount; index += 1) {
+    nextPages.push(
+      createPageLayoutPage(
+        index,
+        pageTopOffset(index, metrics),
+        metrics,
+        0,
+        index
+      )
+    );
+  }
+
+  return nextPages;
+};
+
 const sameBreakEntry = (
   left: PageBreakEntry | undefined,
   right: PageBreakEntry | undefined
@@ -167,46 +323,315 @@ const sameMetrics = (left: ResolvedPageMetrics, right: ResolvedPageMetrics) =>
   left.margins.bottom === right.margins.bottom &&
   left.margins.left === right.margins.left;
 
+const shouldPushForKeepWithNext = (
+  items: readonly SlicerBlockInput[],
+  index: number,
+  naturalTop: number,
+  height: number,
+  limit: number,
+  contentHeight: number,
+  sectionIndex: number,
+  nextSectionAfter: (blockIndex: number, fromSection: number) => number,
+  sectionTransitionForcesPageBreak: (
+    fromSection: number,
+    toSection: number
+  ) => boolean
+): boolean => {
+  const first = items[index];
+
+  if (!first?.keepWithNext) return false;
+
+  let groupHeight = height;
+  let currentIdx = index;
+  let currentSection = sectionIndex;
+
+  while (currentIdx + 1 < items.length) {
+    const curr = items[currentIdx];
+
+    if (!curr?.keepWithNext || (curr.splittable && !curr.keepLinesTogether)) {
+      break;
+    }
+
+    const nextIdx = currentIdx + 1;
+    const nextItem = items[nextIdx];
+
+    if (
+      !nextItem ||
+      nextItem.pageBreakBefore ||
+      (nextItem.splittable && !nextItem.keepLinesTogether)
+    ) {
+      break;
+    }
+
+    const nextSection = nextSectionAfter(nextIdx, currentSection);
+
+    if (sectionTransitionForcesPageBreak(currentSection, nextSection)) {
+      break;
+    }
+
+    const nextHeight = Math.max(0, nextItem.height);
+    const candidateHeight =
+      groupHeight + nextItem.collapsedMarginTop + nextHeight;
+
+    if (candidateHeight > contentHeight + EPSILON) {
+      break;
+    }
+
+    groupHeight = candidateHeight;
+    currentIdx = nextIdx;
+    currentSection = nextSection;
+
+    if (naturalTop + groupHeight > limit + EPSILON) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const NO_SECTION_TRANSITION = (_blockIndex: number, fromSection: number) =>
+  fromSection;
+const NO_SECTION_BREAK = () => false;
+
 /**
  * Compute full page assignments and inter-block breaks for a flat sequence of
- * top-level blocks. Oversized indivisible blocks remain at the start of their
- * page, advance `pageIndex` across every page they span, and force the next
- * block onto `pageContentStart` if it would otherwise land in a bottom margin,
- * inter-page gutter, or next-page header band.
+ * top-level blocks. Supports per-section page geometry (N+1 OOXML sections for
+ * N breaks), `pageBreakBefore`, and `keepWithNext` paragraph flow. Oversized
+ * indivisible blocks remain at the start of their page, advance `pageIndex`
+ * across every page they span, and force the next block onto content start if
+ * it would otherwise land in a bottom margin, inter-page gutter, or header band.
  */
 export const computePageBreaks = (
   items: readonly SlicerBlockInput[],
-  metrics: ResolvedPageMetrics
+  metrics: ResolvedPageMetrics,
+  settings?: PageSettings
 ): PageSliceState => {
   const count = items.length;
   const keys = new Array<string>(count);
   const heights = new Array<number>(count);
   const collapsedMargins = new Array<number>(count);
+  const flowFlags = new Array<number>(count);
   const blockPages = new Array<number>(count);
   const blockTops = new Array<number>(count);
   const breaksByKey = new Map<string, PageBreakEntry>();
 
+  const sections = settings?.sections;
+  const hasSections = Boolean(sections && sections.length > 0);
+  const { pageGap } = metrics;
+  const sectionMetricsList: ResolvedPageMetrics[] =
+    hasSections && settings && sections
+      ? sections.map((_, sIdx) =>
+          resolveSectionPageMetrics(settings, sIdx, pageGap)
+        )
+      : [metrics];
+  const getSectionMetrics = (sIdx: number): ResolvedPageMetrics =>
+    sectionMetricsList[sIdx] ?? sectionMetricsList[0] ?? metrics;
+
+  const nextSectionAfter = (
+    blockIndex: number,
+    fromSection: number
+  ): number => {
+    if (!sections || sections.length <= 1) return fromSection;
+    let s = fromSection;
+
+    while (s < sections.length - 1) {
+      const boundary = sections[s]?.afterBlockIndex;
+
+      if (boundary === undefined || blockIndex <= boundary) break;
+      s += 1;
+    }
+
+    return s;
+  };
+
+  const sectionTransitionForcesPageBreak = (
+    fromSection: number,
+    toSection: number
+  ): boolean => {
+    if (!sections || toSection <= fromSection) return false;
+    const prevM = getSectionMetrics(fromSection);
+
+    for (let s = fromSection + 1; s <= toSection; s += 1) {
+      const bt = sections[s]?.breakType;
+      const nextM = getSectionMetrics(s);
+
+      if (bt !== 'continuous' || !sameMetrics(prevM, nextM)) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const firstPage = createPageLayoutPage(0, 0, getSectionMetrics(0), 0, 0);
+  const pages: PageLayoutPage[] = [firstPage];
+
+  const getPageAt = (index: number): PageLayoutPage =>
+    pages[index] ?? firstPage;
+
+  const ensurePage = (
+    targetPageIdx: number,
+    sIdx: number,
+    sPageIdx: number,
+    pageMetrics: ResolvedPageMetrics
+  ): PageLayoutPage => {
+    while (pages.length <= targetPageIdx) {
+      const nextIdx = pages.length;
+      const prevPage = pages[nextIdx - 1];
+      const top = prevPage ? prevPage.top + prevPage.height + pageGap : 0;
+      const isTarget = nextIdx === targetPageIdx;
+      const m = isTarget
+        ? pageMetrics
+        : prevPage
+          ? getSectionMetrics(prevPage.sectionIndex)
+          : pageMetrics;
+      const sec = isTarget ? sIdx : prevPage ? prevPage.sectionIndex : sIdx;
+      const secPage = isTarget
+        ? sPageIdx
+        : prevPage
+          ? prevPage.sectionPageIndex + 1
+          : 0;
+
+      pages.push(createPageLayoutPage(nextIdx, top, m, sec, secPage));
+    }
+
+    return getPageAt(targetPageIdx);
+  };
+
+  let sectionIndex = 0;
+  let sectionPageIndex = 0;
   let pageIndex = 0;
-  let cursorY = pageContentStart(0, metrics);
+  let cursorY = layoutPageContentStart(firstPage);
+  let pageHasContent = false;
 
   for (let i = 0; i < count; i++) {
     const item = items[i];
 
     if (!item) continue;
+
+    const targetSection = nextSectionAfter(i, sectionIndex);
+    let sectionForcedNewPage = false;
+
+    if (targetSection > sectionIndex && sections) {
+      const prevSection = sectionIndex;
+      const prevMetrics = getSectionMetrics(prevSection);
+      const nextMetrics = getSectionMetrics(targetSection);
+      const targetBreakType = sections[targetSection]?.breakType;
+      const isContinuous =
+        targetBreakType === 'continuous' &&
+        !sectionTransitionForcesPageBreak(prevSection, targetSection);
+
+      if (isContinuous) {
+        sectionIndex = targetSection;
+        sectionPageIndex = 0;
+        const currentPage = getPageAt(pageIndex);
+
+        pages[pageIndex] = createPageLayoutPage(
+          currentPage.index,
+          currentPage.top,
+          nextMetrics,
+          sectionIndex,
+          sectionPageIndex
+        );
+      } else if (i === 0) {
+        sectionIndex = targetSection;
+        sectionPageIndex = 0;
+        if (targetBreakType === 'evenPage') {
+          pageIndex = 1;
+          ensurePage(pageIndex, sectionIndex, sectionPageIndex, nextMetrics);
+        } else {
+          pages[0] = createPageLayoutPage(
+            0,
+            0,
+            nextMetrics,
+            sectionIndex,
+            sectionPageIndex
+          );
+        }
+        cursorY = layoutPageContentStart(getPageAt(pageIndex));
+        pageHasContent = false;
+      } else {
+        let nextPageIndex = pageHasContent ? pageIndex + 1 : pageIndex;
+
+        if (targetBreakType === 'oddPage') {
+          while ((nextPageIndex + 1) % 2 !== 1) {
+            ensurePage(
+              nextPageIndex,
+              prevSection,
+              sectionPageIndex + (nextPageIndex - pageIndex),
+              prevMetrics
+            );
+            nextPageIndex += 1;
+          }
+        } else if (targetBreakType === 'evenPage') {
+          while ((nextPageIndex + 1) % 2 !== 0) {
+            ensurePage(
+              nextPageIndex,
+              prevSection,
+              sectionPageIndex + (nextPageIndex - pageIndex),
+              prevMetrics
+            );
+            nextPageIndex += 1;
+          }
+        }
+
+        sectionIndex = targetSection;
+        sectionPageIndex = 0;
+        pageIndex = nextPageIndex;
+
+        if (pageIndex < pages.length) {
+          const existing = getPageAt(pageIndex);
+
+          pages[pageIndex] = createPageLayoutPage(
+            existing.index,
+            existing.top,
+            nextMetrics,
+            sectionIndex,
+            sectionPageIndex
+          );
+        } else {
+          ensurePage(pageIndex, sectionIndex, sectionPageIndex, nextMetrics);
+        }
+        pageHasContent = false;
+        sectionForcedNewPage = true;
+      }
+    }
+
     const height = Math.max(0, item.height);
     const { collapsedMarginTop } = item;
 
     keys[i] = item.key;
     heights[i] = height;
     collapsedMargins[i] = collapsedMarginTop;
+    flowFlags[i] = blockFlowFlags(item);
 
+    const currentPage = getPageAt(pageIndex);
+    const currentMetrics = getSectionMetrics(sectionIndex);
     const naturalTop = cursorY + collapsedMarginTop;
-    const startOfPage = pageContentStart(pageIndex, metrics);
-    const limit = pageContentEnd(pageIndex, metrics);
+    const startOfPage = layoutPageContentStart(currentPage);
+    const limit = layoutPageContentEnd(currentPage);
+    const isIndivisible = !item.splittable || Boolean(item.keepLinesTogether);
+    const shouldAdvancePage =
+      i > 0 &&
+      naturalTop > startOfPage + EPSILON &&
+      (Boolean(item.pageBreakBefore) ||
+        (isIndivisible &&
+          (naturalTop + height > limit + EPSILON ||
+            shouldPushForKeepWithNext(
+              items,
+              i,
+              naturalTop,
+              height,
+              limit,
+              currentMetrics.contentHeight,
+              sectionIndex,
+              nextSectionAfter,
+              sectionTransitionForcesPageBreak
+            ))));
 
-    if (i > 0 && naturalTop < startOfPage - EPSILON) {
-      // Previous oversized block ended inside the bottom margin, inter-page
-      // gutter, or header band; push this block cleanly to content start.
+    if (i > 0 && (sectionForcedNewPage || naturalTop < startOfPage - EPSILON)) {
+      // Section break or previous oversized block ending inside bottom margin,
+      // inter-page gutter, or header band; push cleanly to content start.
       const extraPush = startOfPage - naturalTop;
 
       breaksByKey.set(item.key, {
@@ -219,14 +644,16 @@ export const computePageBreaks = (
       blockPages[i] = pageIndex;
       blockTops[i] = startOfPage;
       cursorY = startOfPage + height;
-    } else if (
-      i > 0 &&
-      !item.splittable &&
-      naturalTop + height > limit + EPSILON &&
-      naturalTop > startOfPage + EPSILON
-    ) {
+    } else if (shouldAdvancePage) {
       pageIndex += 1;
-      const targetTop = pageContentStart(pageIndex, metrics);
+      sectionPageIndex += 1;
+      const nextPage = ensurePage(
+        pageIndex,
+        sectionIndex,
+        sectionPageIndex,
+        currentMetrics
+      );
+      const targetTop = layoutPageContentStart(nextPage);
       const extraPush = targetTop - naturalTop;
 
       breaksByKey.set(item.key, {
@@ -245,30 +672,50 @@ export const computePageBreaks = (
       cursorY = naturalTop + height;
     }
 
-    while (cursorY > pageContentEnd(pageIndex, metrics) + EPSILON) {
+    pageHasContent = true;
+
+    while (cursorY > layoutPageContentEnd(getPageAt(pageIndex)) + EPSILON) {
       pageIndex += 1;
+      sectionPageIndex += 1;
+      const nextPage = ensurePage(
+        pageIndex,
+        sectionIndex,
+        sectionPageIndex,
+        currentMetrics
+      );
+
+      pageHasContent = cursorY > nextPage.top + EPSILON;
     }
   }
 
-  const lastBlockPage =
-    count === 0 ? 0 : Math.max(pageIndex, blockPages[count - 1] ?? 0);
   // If the final block was oversized and ended cleanly inside a bottom margin
   // without a following block, keep only pages that actually contain content.
-  let pageCount = Math.max(1, lastBlockPage + 1);
+  if (count > 0) {
+    const lastAssignedPage = blockPages[count - 1] ?? 0;
 
-  if (count > 0 && cursorY <= pageTopOffset(pageCount - 1, metrics) + EPSILON) {
-    pageCount = Math.max(1, pageCount - 1);
+    while (
+      pages.length > 1 &&
+      lastAssignedPage < pages.length - 1 &&
+      cursorY <= (pages.at(-1)?.top ?? 0) + EPSILON
+    ) {
+      pages.pop();
+    }
   }
+
+  const pageCount = Math.max(1, pages.length);
 
   return {
     blockPages,
     blockTops,
     breaksByKey,
     collapsedMargins,
+    flowFlags,
     heights,
     keys,
-    metrics,
+    metrics: getSectionMetrics(0),
     pageCount,
+    pages,
+    ...(settings !== undefined ? { settings } : {}),
     work: {
       blocksVisited: count,
       breaksWritten: breaksByKey.size,
@@ -287,14 +734,26 @@ export const computeIncrementalPageBreaks = (
   prev: PageSliceState | null,
   items: readonly SlicerBlockInput[],
   dirtyIndices: readonly number[],
-  metrics: ResolvedPageMetrics
+  metrics: ResolvedPageMetrics,
+  settings?: PageSettings
 ): PageSliceState => {
+  const effectiveMetrics =
+    settings?.sections && settings.sections.length > 0
+      ? resolveSectionPageMetrics(settings, 0, metrics.pageGap)
+      : metrics;
+  const settingsChanged =
+    (prev?.settings !== undefined || settings !== undefined) &&
+    (!prev?.settings ||
+      !settings ||
+      !samePageSettings(prev.settings, settings));
+
   if (
     !prev ||
-    !sameMetrics(prev.metrics, metrics) ||
+    !sameMetrics(prev.metrics, effectiveMetrics) ||
+    settingsChanged ||
     dirtyIndices.length === 0
   ) {
-    return computePageBreaks(items, metrics);
+    return computePageBreaks(items, metrics, settings);
   }
 
   const nextCount = items.length;
@@ -306,10 +765,13 @@ export const computeIncrementalPageBreaks = (
       blockTops: [],
       breaksByKey: new Map(),
       collapsedMargins: [],
+      flowFlags: [],
       heights: [],
       keys: [],
-      metrics,
+      metrics: effectiveMetrics,
       pageCount: 1,
+      pages: [createPageLayoutPage(0, 0, effectiveMetrics, 0, 0)],
+      ...(settings !== undefined ? { settings } : {}),
       work: {
         blocksVisited: 0,
         breaksWritten: prev.breaksByKey.size,
@@ -327,8 +789,8 @@ export const computeIncrementalPageBreaks = (
 
   const deltaLen = nextCount - prevCount;
 
-  // O(1) unchanged fast path: same length, same keys, and both height and
-  // collapsedMarginTop (at dirty index and its next sibling) match `prev`.
+  // O(1) unchanged fast path: same length, same keys, same flowFlags, and both
+  // height and collapsedMarginTop (at dirty index and its next sibling) match `prev`.
   if (deltaLen === 0) {
     let allUnchanged = true;
     let visited = 0;
@@ -341,9 +803,12 @@ export const computeIncrementalPageBreaks = (
       const nextMargin = item.collapsedMarginTop;
       const prevHeight = prev.heights[idx] ?? 0;
       const prevMargin = prev.collapsedMargins[idx] ?? 0;
+      const nextFlags = blockFlowFlags(item);
+      const prevFlags = prev.flowFlags[idx] ?? 0;
 
       if (
         prev.keys[idx] !== item.key ||
+        nextFlags !== prevFlags ||
         Math.abs(Math.max(0, item.height) - prevHeight) > EXACT_EPSILON ||
         Math.abs(nextMargin - prevMargin) > EXACT_EPSILON
       ) {
@@ -354,10 +819,12 @@ export const computeIncrementalPageBreaks = (
       if (idx + 1 < nextCount) {
         const sibling = items[idx + 1];
         const prevSiblingMargin = prev.collapsedMargins[idx + 1] ?? 0;
+        const prevSiblingFlags = prev.flowFlags[idx + 1] ?? 0;
 
         if (
           !sibling ||
           prev.keys[idx + 1] !== sibling.key ||
+          blockFlowFlags(sibling) !== prevSiblingFlags ||
           Math.abs(sibling.collapsedMarginTop - prevSiblingMargin) >
             EXACT_EPSILON
         ) {
@@ -377,18 +844,40 @@ export const computeIncrementalPageBreaks = (
     }
   }
 
-  const start = sortedDirty[0] ?? 0;
-  const maxDirty = sortedDirty.at(-1) ?? start;
-
-  if (start > prevCount) {
-    return computePageBreaks(items, metrics);
+  // Multi-section documents can change variable sheet tops and odd/even parity
+  // downstream of an edit; recompute exact per-section layout when blocks change.
+  if (settings?.sections && settings.sections.length > 1) {
+    return computePageBreaks(items, metrics, settings);
   }
 
-  // Verify prefix integrity up to `start` BEFORE mutating `prev`; if keys before
-  // `start` shifted, fall back to a clean full slice from 0.
+  let start = sortedDirty[0] ?? 0;
+  const maxDirty = sortedDirty.at(-1) ?? start;
+
+  // Step back across any preceding keepWithNext chain so resizing/editing a
+  // follower re-evaluates whether the kept-with block moves with it.
+  while (
+    start > 0 &&
+    (((prev.flowFlags[start - 1] ?? 0) & FLOW_KEEP_WITH_NEXT) !== 0 ||
+      Boolean(items[start - 1]?.keepWithNext))
+  ) {
+    start -= 1;
+  }
+
+  if (start > prevCount) {
+    return computePageBreaks(items, metrics, settings);
+  }
+
+  // Verify prefix integrity up to `start` BEFORE mutating `prev`; if keys or
+  // flow hints before `start` shifted, fall back to a clean full slice from 0.
   for (let i = 0; i < Math.min(start, prevCount); i++) {
-    if (prev.keys[i] !== items[i]?.key) {
-      return computePageBreaks(items, metrics);
+    const item = items[i];
+
+    if (
+      !item ||
+      prev.keys[i] !== item.key ||
+      (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
+    ) {
+      return computePageBreaks(items, metrics, settings);
     }
   }
 
@@ -396,11 +885,11 @@ export const computeIncrementalPageBreaks = (
   let pageIndex = start === 0 ? 0 : (prev.blockPages[start - 1] ?? 0);
   let cursorY =
     start === 0
-      ? pageContentStart(0, metrics)
+      ? pageContentStart(0, effectiveMetrics)
       : (prev.blockTops[start - 1] ?? 0) + (prev.heights[start - 1] ?? 0);
 
   if (start > 0) {
-    while (cursorY > pageContentEnd(pageIndex, metrics) + EPSILON) {
+    while (cursorY > pageContentEnd(pageIndex, effectiveMetrics) + EPSILON) {
       pageIndex += 1;
     }
   }
@@ -417,6 +906,7 @@ export const computeIncrementalPageBreaks = (
   const nextMargins = inPlace
     ? prev.collapsedMargins
     : new Array<number>(nextCount);
+  const nextFlowFlags = inPlace ? prev.flowFlags : new Array<number>(nextCount);
   const nextPages = inPlace ? prev.blockPages : new Array<number>(nextCount);
   const nextTops = inPlace ? prev.blockTops : new Array<number>(nextCount);
 
@@ -425,6 +915,7 @@ export const computeIncrementalPageBreaks = (
       nextKeys[i] = prev.keys[i] ?? '';
       nextHeights[i] = prev.heights[i] ?? 0;
       nextMargins[i] = prev.collapsedMargins[i] ?? 0;
+      nextFlowFlags[i] = prev.flowFlags[i] ?? 0;
       nextPages[i] = prev.blockPages[i] ?? 0;
       nextTops[i] = prev.blockTops[i] ?? 0;
     }
@@ -446,9 +937,11 @@ export const computeIncrementalPageBreaks = (
     seenNewKeys.add(item.key);
     const height = Math.max(0, item.height);
     const { collapsedMarginTop } = item;
+    const itemFlags = blockFlowFlags(item);
     const naturalTop = cursorY + collapsedMarginTop;
-    const startOfPage = pageContentStart(pageIndex, metrics);
-    const limit = pageContentEnd(pageIndex, metrics);
+    const startOfPage = pageContentStart(pageIndex, effectiveMetrics);
+    const limit = pageContentEnd(pageIndex, effectiveMetrics);
+    const isIndivisible = !item.splittable || Boolean(item.keepLinesTogether);
 
     let thisPage = pageIndex;
     let thisTop = naturalTop;
@@ -468,12 +961,42 @@ export const computeIncrementalPageBreaks = (
       cursorY = startOfPage + height;
     } else if (
       i > 0 &&
-      !item.splittable &&
-      naturalTop + height > limit + EPSILON &&
+      item.pageBreakBefore &&
       naturalTop > startOfPage + EPSILON
     ) {
       pageIndex += 1;
-      const targetTop = pageContentStart(pageIndex, metrics);
+      const targetTop = pageContentStart(pageIndex, effectiveMetrics);
+      const extraPush = targetTop - naturalTop;
+
+      newBreak = {
+        appliedMarginTop: collapsedMarginTop + extraPush,
+        extraPush,
+        index: i,
+        key: item.key,
+        pageIndex,
+      };
+      thisPage = pageIndex;
+      thisTop = targetTop;
+      cursorY = targetTop + height;
+    } else if (
+      i > 0 &&
+      isIndivisible &&
+      naturalTop > startOfPage + EPSILON &&
+      (naturalTop + height > limit + EPSILON ||
+        shouldPushForKeepWithNext(
+          items,
+          i,
+          naturalTop,
+          height,
+          limit,
+          effectiveMetrics.contentHeight,
+          0,
+          NO_SECTION_TRANSITION,
+          NO_SECTION_BREAK
+        ))
+    ) {
+      pageIndex += 1;
+      const targetTop = pageContentStart(pageIndex, effectiveMetrics);
       const extraPush = targetTop - naturalTop;
 
       newBreak = {
@@ -490,7 +1013,7 @@ export const computeIncrementalPageBreaks = (
       cursorY = naturalTop + height;
     }
 
-    while (cursorY > pageContentEnd(pageIndex, metrics) + EPSILON) {
+    while (cursorY > pageContentEnd(pageIndex, effectiveMetrics) + EPSILON) {
       pageIndex += 1;
     }
 
@@ -512,7 +1035,9 @@ export const computeIncrementalPageBreaks = (
       i > maxDirty &&
       prevIdx >= 0 &&
       prevIdx < prevCount &&
+      !item.keepWithNext &&
       prev.keys[prevIdx] === item.key &&
+      (prev.flowFlags[prevIdx] ?? 0) === itemFlags &&
       thisPage === prev.blockPages[prevIdx] &&
       Math.abs(thisTop - (prev.blockTops[prevIdx] ?? 0)) <= EXACT_EPSILON &&
       Math.abs(height - (prev.heights[prevIdx] ?? 0)) <= EXACT_EPSILON &&
@@ -522,6 +1047,7 @@ export const computeIncrementalPageBreaks = (
     nextKeys[i] = item.key;
     nextHeights[i] = height;
     nextMargins[i] = collapsedMarginTop;
+    nextFlowFlags[i] = itemFlags;
     nextPages[i] = thisPage;
     nextTops[i] = thisTop;
 
@@ -561,6 +1087,7 @@ export const computeIncrementalPageBreaks = (
         nextKeys[j] = carriedKey;
         nextHeights[j] = prev.heights[prevIdx] ?? 0;
         nextMargins[j] = prev.collapsedMargins[prevIdx] ?? 0;
+        nextFlowFlags[j] = prev.flowFlags[prevIdx] ?? 0;
         nextPages[j] = prev.blockPages[prevIdx] ?? 0;
         nextTops[j] = prev.blockTops[prevIdx] ?? 0;
         copiedSuffix += 1;
@@ -578,12 +1105,15 @@ export const computeIncrementalPageBreaks = (
     const lastBottom = (nextTops[lastIdx] ?? 0) + (nextHeights[lastIdx] ?? 0);
     let finalPage = nextPages[lastIdx] ?? 0;
 
-    while (lastBottom > pageContentEnd(finalPage, metrics) + EPSILON) {
+    while (lastBottom > pageContentEnd(finalPage, effectiveMetrics) + EPSILON) {
       finalPage += 1;
     }
     let pageCount = Math.max(1, finalPage + 1);
 
-    if (lastBottom <= pageTopOffset(pageCount - 1, metrics) + EPSILON) {
+    if (
+      lastBottom <= pageTopOffset(pageCount - 1, effectiveMetrics) + EPSILON &&
+      (nextPages[lastIdx] ?? 0) < pageCount - 1
+    ) {
       pageCount = Math.max(1, pageCount - 1);
     }
 
@@ -592,10 +1122,13 @@ export const computeIncrementalPageBreaks = (
       blockTops: nextTops,
       breaksByKey: prev.breaksByKey,
       collapsedMargins: nextMargins,
+      flowFlags: nextFlowFlags,
       heights: nextHeights,
       keys: nextKeys,
-      metrics,
+      metrics: effectiveMetrics,
       pageCount,
+      pages: updateUniformPages(prev.pages, pageCount, effectiveMetrics),
+      ...(settings !== undefined ? { settings } : {}),
       work: {
         blocksVisited,
         breaksWritten,
@@ -607,7 +1140,10 @@ export const computeIncrementalPageBreaks = (
   const lastBlockPage = Math.max(pageIndex, nextPages[nextCount - 1] ?? 0);
   let pageCount = Math.max(1, lastBlockPage + 1);
 
-  if (cursorY <= pageTopOffset(pageCount - 1, metrics) + EPSILON) {
+  if (
+    cursorY <= pageTopOffset(pageCount - 1, effectiveMetrics) + EPSILON &&
+    (nextPages[nextCount - 1] ?? 0) < pageCount - 1
+  ) {
     pageCount = Math.max(1, pageCount - 1);
   }
 
@@ -616,10 +1152,13 @@ export const computeIncrementalPageBreaks = (
     blockTops: nextTops,
     breaksByKey: prev.breaksByKey,
     collapsedMargins: nextMargins,
+    flowFlags: nextFlowFlags,
     heights: nextHeights,
     keys: nextKeys,
-    metrics,
+    metrics: effectiveMetrics,
     pageCount,
+    pages: updateUniformPages(prev.pages, pageCount, effectiveMetrics),
+    ...(settings !== undefined ? { settings } : {}),
     work: {
       blocksVisited,
       breaksWritten,
@@ -687,42 +1226,165 @@ export const computeTableRowSpanGroups = (
   return groupStartRow;
 };
 
+const cloneFrozenSettings = (settings: PageSettings): PageSettings =>
+  Object.freeze({
+    ...(settings.columns !== undefined
+      ? { columns: Object.freeze({ ...settings.columns }) }
+      : {}),
+    ...(settings.differentFirstPage !== undefined
+      ? { differentFirstPage: settings.differentFirstPage }
+      : {}),
+    ...(settings.differentOddEven !== undefined
+      ? { differentOddEven: settings.differentOddEven }
+      : {}),
+    ...(settings.footerRoots !== undefined
+      ? { footerRoots: Object.freeze({ ...settings.footerRoots }) }
+      : {}),
+    ...(settings.headerRoots !== undefined
+      ? { headerRoots: Object.freeze({ ...settings.headerRoots }) }
+      : {}),
+    margins:
+      typeof settings.margins === 'number'
+        ? settings.margins
+        : Object.freeze({ ...settings.margins }),
+    ...(settings.orientation !== undefined
+      ? { orientation: settings.orientation }
+      : {}),
+    preset: settings.preset,
+    ...(settings.sections !== undefined && settings.sections.length > 0
+      ? {
+          sections: Object.freeze(
+            settings.sections.map((section) =>
+              Object.freeze({
+                ...section,
+                ...(section.columns !== undefined
+                  ? { columns: Object.freeze({ ...section.columns }) }
+                  : {}),
+                ...(section.footerRoots !== undefined
+                  ? { footerRoots: Object.freeze({ ...section.footerRoots }) }
+                  : {}),
+                ...(section.headerRoots !== undefined
+                  ? { headerRoots: Object.freeze({ ...section.headerRoots }) }
+                  : {}),
+                ...(section.margins !== undefined &&
+                typeof section.margins !== 'number'
+                  ? { margins: Object.freeze({ ...section.margins }) }
+                  : {}),
+                ...(section.size !== undefined
+                  ? { size: Object.freeze({ ...section.size }) }
+                  : {}),
+              })
+            )
+          ),
+        }
+      : {}),
+    ...(settings.size !== undefined
+      ? { size: Object.freeze({ ...settings.size }) }
+      : {}),
+  });
+
 export const buildPageLayoutSnapshot = (
   pageCount: number,
   settings: PageSettings,
-  pageGap = DEFAULT_PAGE_GAP
+  pageGap = DEFAULT_PAGE_GAP,
+  computedPages?: readonly PageLayoutPage[]
 ): PageLayoutSnapshot => {
-  const metrics = resolvePageMetrics(settings, pageGap);
-  const safeCount = Math.max(1, pageCount);
-  const pages: PageLayoutPage[] = Array.from(
-    { length: safeCount },
-    (_, index) =>
-      Object.freeze({
-        contentRect: Object.freeze({
-          height: metrics.contentHeight,
-          left: metrics.margins.left,
-          top: metrics.margins.top,
-          width: metrics.contentWidth,
-        }),
-        height: metrics.pageHeight,
-        index,
-        top: pageTopOffset(index, metrics),
-        width: metrics.pageWidth,
-      })
-  );
+  const metrics = resolveSectionPageMetrics(settings, 0, pageGap);
+  const safeCount =
+    computedPages && computedPages.length > 0
+      ? computedPages.length
+      : Math.max(1, pageCount);
+  const pages =
+    computedPages && computedPages.length > 0
+      ? Object.freeze(computedPages.slice())
+      : Object.freeze(buildUniformPages(safeCount, metrics));
 
   return Object.freeze({
     pageCount: safeCount,
     pageGap: metrics.pageGap,
-    pages: Object.freeze(pages),
-    settings: Object.freeze({
-      margins:
-        typeof settings.margins === 'number'
-          ? settings.margins
-          : Object.freeze({ ...settings.margins }),
-      preset: settings.preset,
-    }),
+    pages,
+    settings: cloneFrozenSettings(settings),
   });
+};
+
+const sameNormalizedMargins = (
+  left: PageMargins | undefined,
+  right: PageMargins | undefined
+): boolean => {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  const l = normalizePageMargins(left);
+  const r = normalizePageMargins(right);
+
+  return (
+    l.top === r.top &&
+    l.right === r.right &&
+    l.bottom === r.bottom &&
+    l.left === r.left
+  );
+};
+
+const samePageSize = (
+  left: PageSizePx | undefined,
+  right: PageSizePx | undefined
+): boolean =>
+  left === right ||
+  (left?.widthPx === right?.widthPx && left?.heightPx === right?.heightPx);
+
+const samePageColumns = (
+  left: PageColumns | undefined,
+  right: PageColumns | undefined
+): boolean =>
+  left === right ||
+  (left?.count === right?.count &&
+    left?.spacePx === right?.spacePx &&
+    left?.separator === right?.separator);
+
+const samePageStoryRoots = (
+  left: PageStoryRoots | undefined,
+  right: PageStoryRoots | undefined
+): boolean =>
+  left === right ||
+  (left?.default === right?.default &&
+    left?.first === right?.first &&
+    left?.even === right?.even);
+
+const samePageSectionSettings = (
+  left: PageSectionSettings,
+  right: PageSectionSettings
+): boolean =>
+  left === right ||
+  (left.afterBlockIndex === right.afterBlockIndex &&
+    left.breakType === right.breakType &&
+    left.differentFirstPage === right.differentFirstPage &&
+    left.orientation === right.orientation &&
+    left.preset === right.preset &&
+    sameNormalizedMargins(left.margins, right.margins) &&
+    samePageSize(left.size, right.size) &&
+    samePageColumns(left.columns, right.columns) &&
+    samePageStoryRoots(left.headerRoots, right.headerRoots) &&
+    samePageStoryRoots(left.footerRoots, right.footerRoots));
+
+const samePageSections = (
+  left: readonly PageSectionSettings[] | undefined,
+  right: readonly PageSectionSettings[] | undefined
+): boolean => {
+  const leftLen = left?.length ?? 0;
+  const rightLen = right?.length ?? 0;
+
+  if (leftLen !== rightLen) return false;
+  if (leftLen === 0 || left === right) return true;
+
+  for (let i = 0; i < leftLen; i += 1) {
+    const ls = left?.[i];
+    const rs = right?.[i];
+
+    if (!ls || !rs || !samePageSectionSettings(ls, rs)) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 export const samePageSettings = (
@@ -730,48 +1392,19 @@ export const samePageSettings = (
   right: PageSettings
 ): boolean => {
   if (left === right) return true;
-  if (left.preset !== right.preset) return false;
-  if (left.orientation !== right.orientation) return false;
-  if (left.differentFirstPage !== right.differentFirstPage) return false;
-  if (left.differentOddEven !== right.differentOddEven) return false;
-  if (
-    left.size?.widthPx !== right.size?.widthPx ||
-    left.size?.heightPx !== right.size?.heightPx
-  ) {
-    return false;
-  }
-  if (
-    left.columns?.count !== right.columns?.count ||
-    left.columns?.spacePx !== right.columns?.spacePx ||
-    left.columns?.separator !== right.columns?.separator
-  ) {
-    return false;
-  }
 
-  const l = normalizePageMargins(left.margins);
-  const r = normalizePageMargins(right.margins);
-
-  if (
-    l.top !== r.top ||
-    l.right !== r.right ||
-    l.bottom !== r.bottom ||
-    l.left !== r.left
-  ) {
-    return false;
-  }
-
-  if (
-    JSON.stringify(left.headerRoots ?? null) !==
-      JSON.stringify(right.headerRoots ?? null) ||
-    JSON.stringify(left.footerRoots ?? null) !==
-      JSON.stringify(right.footerRoots ?? null) ||
-    JSON.stringify(left.sections ?? null) !==
-      JSON.stringify(right.sections ?? null)
-  ) {
-    return false;
-  }
-
-  return true;
+  return (
+    left.preset === right.preset &&
+    left.orientation === right.orientation &&
+    left.differentFirstPage === right.differentFirstPage &&
+    left.differentOddEven === right.differentOddEven &&
+    sameNormalizedMargins(left.margins, right.margins) &&
+    samePageSize(left.size, right.size) &&
+    samePageColumns(left.columns, right.columns) &&
+    samePageStoryRoots(left.headerRoots, right.headerRoots) &&
+    samePageStoryRoots(left.footerRoots, right.footerRoots) &&
+    samePageSections(left.sections, right.sections)
+  );
 };
 
 export const samePageLayoutSnapshot = (
@@ -780,10 +1413,36 @@ export const samePageLayoutSnapshot = (
 ): boolean => {
   if (left === right) return true;
   if (!left || !right) return false;
+  if (
+    left.pageCount !== right.pageCount ||
+    left.pageGap !== right.pageGap ||
+    left.pages.length !== right.pages.length ||
+    !samePageSettings(left.settings, right.settings)
+  ) {
+    return false;
+  }
 
-  return (
-    left.pageCount === right.pageCount &&
-    left.pageGap === right.pageGap &&
-    samePageSettings(left.settings, right.settings)
-  );
+  for (let i = 0; i < left.pages.length; i += 1) {
+    const lp = left.pages[i];
+    const rp = right.pages[i];
+
+    if (
+      !lp ||
+      !rp ||
+      lp.index !== rp.index ||
+      lp.sectionIndex !== rp.sectionIndex ||
+      lp.sectionPageIndex !== rp.sectionPageIndex ||
+      lp.top !== rp.top ||
+      lp.width !== rp.width ||
+      lp.height !== rp.height ||
+      lp.contentRect.top !== rp.contentRect.top ||
+      lp.contentRect.left !== rp.contentRect.left ||
+      lp.contentRect.width !== rp.contentRect.width ||
+      lp.contentRect.height !== rp.contentRect.height
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 };

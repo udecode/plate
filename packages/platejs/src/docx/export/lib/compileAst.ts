@@ -231,8 +231,12 @@ export type CompiledParagraph = CompiledBlockCommon &
     codeLanguage?: string;
     indentPx?: number;
     isCodeBlock?: boolean;
+    keepLines?: boolean;
+    keepNext?: boolean;
     kind: 'paragraph';
     lineHeight?: number;
+    namedBookmark?: string;
+    pageBreakBefore?: boolean;
     paragraphBreakRevision?: ParagraphBreakRevision;
     preserveWhitespace?: boolean;
     previousAlign?: DocxBlockProps['align'];
@@ -260,6 +264,7 @@ export type CompiledParagraph = CompiledBlockCommon &
       | 'Heading6'
       | 'Normal'
       | 'Quote';
+    widowControl?: boolean;
   }>;
 
 export type CompiledTable = CompiledBlockCommon &
@@ -320,6 +325,7 @@ export type CompiledBlockquote = CompiledBlockCommon &
 
 export type CompiledToc = CompiledBlockCommon &
   Readonly<{
+    captionCategory?: string;
     children: readonly CompiledBlock[];
     kind: 'toc';
     reviewRun?: ReviewRun;
@@ -513,8 +519,12 @@ type PendingBlock =
       codeLanguage?: string;
       indentPx?: number;
       isCodeBlock?: boolean;
+      keepLines?: boolean;
+      keepNext?: boolean;
       kind: 'paragraph';
       lineHeight?: number;
+      namedBookmark?: string;
+      pageBreakBefore?: boolean;
       paragraphBreakRevision?: ParagraphBreakRevision;
       preserveWhitespace?: boolean;
       previousAlign?: DocxBlockProps['align'];
@@ -525,6 +535,7 @@ type PendingBlock =
       reviewRun?: ReviewRun;
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
+      widowControl?: boolean;
     })
   | (PendingBlockBase & {
       borders?: 'default' | 'none';
@@ -575,6 +586,7 @@ type PendingBlock =
       ref: string;
     })
   | (PendingBlockBase & {
+      captionCategory?: string;
       children: PendingBlock[];
       kind: 'toc';
       reviewRun?: ReviewRun;
@@ -1095,8 +1107,17 @@ const mergeBlockProps = (
   return {
     ...target,
     ...(extra.align !== undefined ? { align: extra.align } : {}),
+    ...(extra.bookmark !== undefined ? { bookmark: extra.bookmark } : {}),
     ...(extra.indentPx !== undefined ? { indentPx: extra.indentPx } : {}),
+    ...(extra.keepLines !== undefined ? { keepLines: extra.keepLines } : {}),
+    ...(extra.keepNext !== undefined ? { keepNext: extra.keepNext } : {}),
     ...(extra.lineHeight !== undefined ? { lineHeight: extra.lineHeight } : {}),
+    ...(extra.pageBreakBefore !== undefined
+      ? { pageBreakBefore: extra.pageBreakBefore }
+      : {}),
+    ...(extra.widowControl !== undefined
+      ? { widowControl: extra.widowControl }
+      : {}),
   };
 };
 
@@ -1729,7 +1750,7 @@ const compileStorySync = (
     for (const [property, encoders] of formats.propertyEncoders) {
       const value = element[property];
 
-      if (value === undefined || value === false) continue;
+      if (value === undefined) continue;
       for (const entry of encoders) {
         const formatContext = readFormatContext(root, entry.owner);
         const encoded = entry.encode({
@@ -1944,13 +1965,28 @@ const compileStorySync = (
               ? { indentPx: block.indentPx }
               : {}),
             ...(block.isCodeBlock ? { isCodeBlock: true } : {}),
+            ...(block.keepLines !== undefined
+              ? { keepLines: block.keepLines }
+              : {}),
+            ...(block.keepNext !== undefined
+              ? { keepNext: block.keepNext }
+              : {}),
             kind: 'paragraph',
             ...(block.lineHeight !== undefined
               ? { lineHeight: block.lineHeight }
               : {}),
+            ...(block.namedBookmark !== undefined
+              ? { namedBookmark: block.namedBookmark }
+              : {}),
+            ...(block.pageBreakBefore !== undefined
+              ? { pageBreakBefore: block.pageBreakBefore }
+              : {}),
             ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
             roots: blockRoots,
             ...(block.style !== undefined ? { style: block.style } : {}),
+            ...(block.widowControl !== undefined
+              ? { widowControl: block.widowControl }
+              : {}),
           });
           break;
         }
@@ -2145,6 +2181,9 @@ const compileStorySync = (
 
           for (const r of blockRoots) rootsUsed.add(r);
           out.push({
+            ...(block.captionCategory !== undefined
+              ? { captionCategory: block.captionCategory }
+              : {}),
             children,
             kind: 'toc',
             roots: blockRoots,
@@ -2167,16 +2206,44 @@ const compileStorySync = (
     previousProps?: DocxBlockProps,
     paragraphBreakRevision?: ParagraphBreakRevision
   ) => {
+    let appliedBookmark = false;
+
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
         if (props.align !== undefined && block.align === undefined) {
           block.align = props.align;
         }
+        if (
+          !appliedBookmark &&
+          props.bookmark !== undefined &&
+          block.namedBookmark === undefined
+        ) {
+          block.namedBookmark = props.bookmark;
+          appliedBookmark = true;
+        }
         if (props.indentPx !== undefined && block.indentPx === undefined) {
           block.indentPx = props.indentPx;
         }
+        if (props.keepLines !== undefined && block.keepLines === undefined) {
+          block.keepLines = props.keepLines;
+        }
+        if (props.keepNext !== undefined && block.keepNext === undefined) {
+          block.keepNext = props.keepNext;
+        }
         if (props.lineHeight !== undefined && block.lineHeight === undefined) {
           block.lineHeight = props.lineHeight;
+        }
+        if (
+          props.pageBreakBefore !== undefined &&
+          block.pageBreakBefore === undefined
+        ) {
+          block.pageBreakBefore = props.pageBreakBefore;
+        }
+        if (
+          props.widowControl !== undefined &&
+          block.widowControl === undefined
+        ) {
+          block.widowControl = props.widowControl;
         }
         if (structureRevision && !block.structureRevision) {
           block.structureRevision = structureRevision;
@@ -2193,15 +2260,23 @@ const compileStorySync = (
           }
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
+        const childProps =
+          block.kind === 'toc' || appliedBookmark
+            ? { ...props, bookmark: undefined }
+            : props;
+
         applyElementBlockProps(
           block.children,
-          props,
+          childProps,
           undefined,
           structureRevision,
           undefined,
           previousStyle,
           previousProps
         );
+        if (block.kind === 'blockquote' && props.bookmark !== undefined) {
+          appliedBookmark = true;
+        }
       }
     }
     if (paragraphBreakRevision && blocks.length > 0) {
@@ -4209,9 +4284,19 @@ const resolveBlocksAsync = async (
             : {}),
           ...(block.indentPx !== undefined ? { indentPx: block.indentPx } : {}),
           ...(block.isCodeBlock ? { isCodeBlock: true } : {}),
+          ...(block.keepLines !== undefined
+            ? { keepLines: block.keepLines }
+            : {}),
+          ...(block.keepNext !== undefined ? { keepNext: block.keepNext } : {}),
           kind: 'paragraph',
           ...(block.lineHeight !== undefined
             ? { lineHeight: block.lineHeight }
+            : {}),
+          ...(block.namedBookmark !== undefined
+            ? { namedBookmark: block.namedBookmark }
+            : {}),
+          ...(block.pageBreakBefore !== undefined
+            ? { pageBreakBefore: block.pageBreakBefore }
             : {}),
           ...(block.paragraphBreakRevision
             ? { paragraphBreakRevision: block.paragraphBreakRevision }
@@ -4237,6 +4322,9 @@ const resolveBlocksAsync = async (
             ? { structureRevision: block.structureRevision }
             : {}),
           ...(block.style !== undefined ? { style: block.style } : {}),
+          ...(block.widowControl !== undefined
+            ? { widowControl: block.widowControl }
+            : {}),
         });
         break;
       }
@@ -4275,6 +4363,9 @@ const resolveBlocksAsync = async (
 
         out.push({
           ...common,
+          ...(block.captionCategory !== undefined
+            ? { captionCategory: block.captionCategory }
+            : {}),
           children,
           kind: 'toc',
           ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),

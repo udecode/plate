@@ -6,7 +6,7 @@ import {
   BaseTablePlugin,
   BaseTableRowPlugin,
 } from 'platejs/table';
-import type * as React from 'react';
+import * as React from 'react';
 
 function countLeadingHeaderRows(children: readonly unknown[]): number {
   const firstBodyRow = children.findIndex(
@@ -50,6 +50,12 @@ export function TableElementStatic({
           .reduce<number>((sum, width) => sum + (width ?? 0), 0)
       : null;
   const expanded = element.layout === 'wide' || element.layout === 'full';
+  // Print engines repeat `<thead>` rows on every page a table spans.
+  const headerRowCount = countLeadingHeaderRows(element.children);
+  const childRows = headerRowCount > 0 ? React.Children.toArray(children) : [];
+  const headerRows =
+    headerRowCount > 0 ? childRows.slice(0, headerRowCount) : [];
+  const bodyRows = headerRowCount > 0 ? childRows.slice(headerRowCount) : null;
 
   return (
     <EditorElement
@@ -95,7 +101,17 @@ export function TableElementStatic({
               })}
             </colgroup>
           )}
-          <tbody className="min-w-full">{children}</tbody>
+          {headerRows.length > 0 && (
+            <thead className="min-w-full">{headerRows}</thead>
+          )}
+          {headerRowCount === 0 ? (
+            <tbody className="min-w-full">{children}</tbody>
+          ) : (
+            bodyRows &&
+            bodyRows.length > 0 && (
+              <tbody className="min-w-full">{bodyRows}</tbody>
+            )
+          )}
         </table>
       </div>
     </EditorElement>

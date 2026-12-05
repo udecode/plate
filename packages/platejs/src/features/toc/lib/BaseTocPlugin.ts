@@ -244,10 +244,13 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
 }).extend(({ defineFormats, schema: { type } }) => ({
   formats: defineFormats({
     docx: {
-      decode: () => ({
-        children: [{ text: '' }],
-        type,
-      }),
+      decode: ({ node }) =>
+        node.captionCategory
+          ? undefined
+          : {
+              children: [{ text: '' }],
+              type,
+            },
       encode: ({ document, key, readPlugin, registry, root, schema }) => {
         const headings =
           readPlugin()?.headings() ??

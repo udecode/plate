@@ -20,26 +20,31 @@ import { findScrollableAncestor } from '../react/scroll-root';
 import type {
   PageLayoutPage,
   PageLayoutSnapshot,
+  PageMargins,
+  PageSectionSettings,
   PageSettings,
   PageSettingsSource,
 } from './index';
 import {
+  blockFlowFlags,
   buildPageLayoutSnapshot,
   computeIncrementalPageBreaks,
   computePageBreaks,
   computeTableRowSpanGroups,
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
-  pageContentEnd,
+  flowHintsFromFlags,
+  normalizePageMargins,
   pageContentStart,
   type PageSliceState,
+  pageTopOffset,
   type ResolvedPageMetrics,
-  resolvePageMetrics,
+  resolveSectionPageMetrics,
   samePageLayoutSnapshot,
   samePageSettings,
   type SlicerBlockInput,
   type TableRowCellSpan,
-  totalPagedHeight,
+  totalPagesHeight,
 } from './page-slicer.internal';
 
 export type {
@@ -68,6 +73,9 @@ export {
 export type PaginationRenderPageProps = Readonly<{
   page: PageLayoutPage;
   pageCount: number;
+  section?: PageSectionSettings;
+  sectionIndex: number;
+  sectionPageIndex: number;
   settings: PageSettings;
 }>;
 
@@ -349,7 +357,7 @@ type InstanceGapSheet = {
   setRootMetrics: (
     pagedId: string,
     metrics: ResolvedPageMetrics,
-    pageCount: number
+    totalHeight: number
   ) => void;
   syncBreaks: (
     pagedId: string,
@@ -363,12 +371,12 @@ type InstanceGapSheet = {
 const formatRootVars = (
   pagedId: string,
   metrics: ResolvedPageMetrics,
-  pageCount: number
+  totalHeight: number
 ): string =>
   `[data-editor-paged-id="${pagedId}"] {` +
   ` --editor-page-width: ${metrics.pageWidth}px;` +
   ` --editor-page-height: ${metrics.pageHeight}px;` +
-  ` --editor-paged-height: ${totalPagedHeight(pageCount, metrics)}px;` +
+  ` --editor-paged-height: ${totalHeight}px;` +
   ` --editor-page-margin-top: ${metrics.margins.top}px;` +
   ` --editor-page-margin-right: ${metrics.margins.right}px;` +
   ` --editor-page-margin-bottom: ${metrics.margins.bottom}px;` +
@@ -395,8 +403,8 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
   let rootMetricsRule: CSSStyleRule | null = null;
   let lastRootSpec: {
     metrics: ResolvedPageMetrics;
-    pageCount: number;
     pagedId: string;
+    totalHeight: number;
   } | null = null;
   let tokenSeq = 0;
 
@@ -406,7 +414,7 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
 
     if (lastRootSpec) {
       lines.push(
-        formatRootVars(pagedId, lastRootSpec.metrics, lastRootSpec.pageCount)
+        formatRootVars(pagedId, lastRootSpec.metrics, lastRootSpec.totalHeight)
       );
     }
 
@@ -452,16 +460,16 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
         );
       }
     },
-    setRootMetrics: (pagedId, metrics, pageCount) => {
+    setRootMetrics: (pagedId, metrics, totalHeight) => {
       const sameSpec =
         lastRootSpec !== null &&
         lastRootSpec.pagedId === pagedId &&
-        lastRootSpec.pageCount === pageCount &&
+        lastRootSpec.totalHeight === totalHeight &&
         lastRootSpec.metrics === metrics;
 
       if (sameSpec && rootMetricsRule) return;
 
-      lastRootSpec = { metrics, pageCount, pagedId };
+      lastRootSpec = { metrics, pagedId, totalHeight };
       if (rootMetricsRule) {
         rootMetricsRule.style.setProperty(
           '--editor-page-width',
@@ -473,7 +481,7 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
         );
         rootMetricsRule.style.setProperty(
           '--editor-paged-height',
-          `${totalPagedHeight(pageCount, metrics)}px`
+          `${totalHeight}px`
         );
         rootMetricsRule.style.setProperty(
           '--editor-page-margin-top',
@@ -587,6 +595,31 @@ const getDirectBlockKey = (el: HTMLElement, index: number): string => {
   );
 
   return nested?.getAttribute('data-editor-node-key') ?? `idx:${index}`;
+};
+
+const readBlockFlowHints = (
+  el: HTMLElement
+): Pick<
+  SlicerBlockInput,
+  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+> => {
+  const target =
+    el.getAttribute('data-editor-node') === 'element'
+      ? el
+      : (el.querySelector<HTMLElement>(':scope [data-editor-node="element"]') ??
+        el);
+  const hasAttr = (name: string) =>
+    el.getAttribute(name) === 'true' ||
+    (target !== el && target.getAttribute(name) === 'true');
+  const pageBreakBefore = hasAttr('data-editor-page-break-before');
+  const keepWithNext = hasAttr('data-editor-keep-with-next');
+  const keepLinesTogether = hasAttr('data-editor-keep-lines-together');
+
+  return {
+    ...(keepLinesTogether ? { keepLinesTogether: true } : {}),
+    ...(keepWithNext ? { keepWithNext: true } : {}),
+    ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+  };
 };
 
 const collectDirectBlocks = (editable: HTMLElement) => {
@@ -792,14 +825,23 @@ const measureTableMeta = (
 const computeTableBreaksFromMeta = (
   meta: MeasuredTableMeta,
   blockTop: number,
-  metrics: ResolvedPageMetrics
+  metrics: ResolvedPageMetrics,
+  basePageIndex = 0,
+  basePageTop = pageTopOffset(basePageIndex, metrics)
 ): { addedHeight: number; breaks: Map<string, number> } => {
   const breaks = new Map<string, number>();
   const firstRowTop = blockTop + meta.firstRowOffset;
-  let pageIndex = Math.max(
-    0,
-    Math.floor(Math.max(0, firstRowTop) / metrics.pageStride)
-  );
+  const tablePageStart = (p: number) =>
+    basePageTop +
+    (p - basePageIndex) * metrics.pageStride +
+    metrics.margins.top;
+  const tablePageEnd = (p: number) => tablePageStart(p) + metrics.contentHeight;
+  let pageIndex =
+    basePageIndex +
+    Math.max(
+      0,
+      Math.floor(Math.max(0, firstRowTop - basePageTop) / metrics.pageStride)
+    );
   let cursorY = firstRowTop;
   let addedHeight = 0;
 
@@ -808,8 +850,8 @@ const computeTableBreaksFromMeta = (
   for (let r = 0; r < meta.rowHeights.length; r += 1) {
     rowStartY[r] = cursorY;
     const rowH = meta.rowHeights[r] ?? 0;
-    const startOfPage = pageContentStart(pageIndex, metrics);
-    const limit = pageContentEnd(pageIndex, metrics);
+    const startOfPage = tablePageStart(pageIndex);
+    const limit = tablePageEnd(pageIndex);
 
     if (
       r > 0 &&
@@ -823,7 +865,7 @@ const computeTableBreaksFromMeta = (
         breaks.set(breakKey, gapHeight);
         addedHeight += gapHeight;
         cursorY = startOfPage + rowH;
-        while (cursorY > pageContentEnd(pageIndex, metrics) + 0.5) {
+        while (cursorY > tablePageEnd(pageIndex) + 0.5) {
           pageIndex += 1;
         }
         continue;
@@ -840,7 +882,7 @@ const computeTableBreaksFromMeta = (
 
         if (breakKey && !breaks.has(breakKey)) {
           pageIndex += 1;
-          const targetTop = pageContentStart(pageIndex, metrics);
+          const targetTop = tablePageStart(pageIndex);
           const gapHeight = Math.max(
             0,
             Math.round(targetTop - breakRowNaturalTop)
@@ -855,7 +897,7 @@ const computeTableBreaksFromMeta = (
               spanHeight += meta.rowHeights[k] ?? 0;
             }
             cursorY = targetTop + spanHeight;
-            while (cursorY > pageContentEnd(pageIndex, metrics) + 0.5) {
+            while (cursorY > tablePageEnd(pageIndex) + 0.5) {
               pageIndex += 1;
             }
             continue;
@@ -865,7 +907,7 @@ const computeTableBreaksFromMeta = (
     }
 
     cursorY += rowH;
-    while (cursorY > pageContentEnd(pageIndex, metrics) + 0.5) {
+    while (cursorY > tablePageEnd(pageIndex) + 0.5) {
       pageIndex += 1;
     }
   }
@@ -965,41 +1007,49 @@ export function PaginationSurface({
     readPageSettings,
     readPageSettings
   );
-  const marginTop =
-    typeof rawSettings.margins === 'number'
-      ? rawSettings.margins
-      : rawSettings.margins.top;
-  const marginRight =
-    typeof rawSettings.margins === 'number'
-      ? rawSettings.margins
-      : rawSettings.margins.right;
-  const marginBottom =
-    typeof rawSettings.margins === 'number'
-      ? rawSettings.margins
-      : rawSettings.margins.bottom;
-  const marginLeft =
-    typeof rawSettings.margins === 'number'
-      ? rawSettings.margins
-      : rawSettings.margins.left;
-  const settings = useMemo<PageSettings>(
-    () => ({
-      margins:
-        marginTop === marginRight &&
-        marginTop === marginBottom &&
-        marginTop === marginLeft
-          ? marginTop
-          : {
-              bottom: marginBottom,
-              left: marginLeft,
-              right: marginRight,
-              top: marginTop,
-            },
+  const settings = useMemo<PageSettings>(() => {
+    const normalized = normalizePageMargins(rawSettings.margins);
+    const margins: PageMargins =
+      normalized.top === normalized.right &&
+      normalized.top === normalized.bottom &&
+      normalized.top === normalized.left
+        ? normalized.top
+        : {
+            bottom: normalized.bottom,
+            left: normalized.left,
+            right: normalized.right,
+            top: normalized.top,
+          };
+
+    return {
+      ...(rawSettings.columns !== undefined
+        ? { columns: rawSettings.columns }
+        : {}),
+      ...(rawSettings.differentFirstPage !== undefined
+        ? { differentFirstPage: rawSettings.differentFirstPage }
+        : {}),
+      ...(rawSettings.differentOddEven !== undefined
+        ? { differentOddEven: rawSettings.differentOddEven }
+        : {}),
+      ...(rawSettings.footerRoots !== undefined
+        ? { footerRoots: rawSettings.footerRoots }
+        : {}),
+      ...(rawSettings.headerRoots !== undefined
+        ? { headerRoots: rawSettings.headerRoots }
+        : {}),
+      margins,
+      ...(rawSettings.orientation !== undefined
+        ? { orientation: rawSettings.orientation }
+        : {}),
       preset: rawSettings.preset,
-    }),
-    [marginBottom, marginLeft, marginRight, marginTop, rawSettings.preset]
-  );
+      ...(rawSettings.sections !== undefined && rawSettings.sections.length > 0
+        ? { sections: rawSettings.sections }
+        : {}),
+      ...(rawSettings.size !== undefined ? { size: rawSettings.size } : {}),
+    };
+  }, [rawSettings]);
   const metrics = useMemo(
-    () => resolvePageMetrics(settings, pageGap),
+    () => resolveSectionPageMetrics(settings, 0, pageGap),
     [pageGap, settings]
   );
 
@@ -1094,13 +1144,17 @@ export function PaginationSurface({
     const releaseBaseSheet = styleRoot ? acquireBaseSheet(styleRoot) : null;
     const gapSheet = createInstanceGapSheet(styleRoot);
 
-    const applyRootMetrics = (pageCount: number) => {
-      gapSheet.setRootMetrics(pagedId, metrics, pageCount);
+    const applyRootMetrics = (totalHeight: number) => {
+      gapSheet.setRootMetrics(pagedId, metrics, totalHeight);
       editable.setAttribute('data-editor-paged', 'true');
       editable.setAttribute('data-editor-paged-id', pagedId);
     };
 
-    applyRootMetrics(sliceStateRef.current?.pageCount ?? 1);
+    applyRootMetrics(
+      sliceStateRef.current
+        ? totalPagesHeight(sliceStateRef.current.pages, metrics)
+        : metrics.pageHeight
+    );
 
     let passScheduled = 0;
     let residualRafId = 0;
@@ -1143,6 +1197,8 @@ export function PaginationSurface({
             el instanceof HTMLElement &&
             !el.hasAttribute('data-editor-root-chrome-ignore') &&
             getDirectBlockKey(el, idx) === prev.keys[idx] &&
+            blockFlowFlags(readBlockFlowHints(el)) ===
+              (prev.flowFlags[idx] ?? 0) &&
             !findOwnedTable(el)
           ) {
             const rect = el.getBoundingClientRect();
@@ -1317,7 +1373,13 @@ export function PaginationSurface({
               }
             }
 
-            sparseItems[i] = { collapsedMarginTop, height, key };
+            const dirtyEl = isDirty ? editable.children[i] : undefined;
+            const flowHints =
+              dirtyEl instanceof HTMLElement
+                ? readBlockFlowHints(dirtyEl)
+                : flowHintsFromFlags(prev.flowFlags[i] ?? 0);
+
+            sparseItems[i] = { ...flowHints, collapsedMarginTop, height, key };
           }
         }
       }
@@ -1327,7 +1389,8 @@ export function PaginationSurface({
           prev,
           sparseItems,
           dirtyIndices,
-          metrics
+          metrics,
+          settings
         );
 
         sliceStateRef.current = nextState;
@@ -1346,7 +1409,7 @@ export function PaginationSurface({
           return child instanceof HTMLElement ? child : undefined;
         };
 
-        applyRootMetrics(nextState.pageCount);
+        applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
         gapSheet.syncBreaks(
           pagedId,
           nextBreakMargins,
@@ -1365,7 +1428,10 @@ export function PaginationSurface({
               if (!el) continue;
               const actualTop =
                 (el.getBoundingClientRect().top - editableTop) / zoom;
-              const targetTop = pageContentStart(entry.pageIndex, metrics);
+              const targetPage = nextState.pages[entry.pageIndex];
+              const targetTop = targetPage
+                ? targetPage.top + targetPage.contentRect.top
+                : pageContentStart(entry.pageIndex, metrics);
               const residual = actualTop - targetTop;
 
               if (Math.abs(residual) > 0.5) {
@@ -1393,7 +1459,12 @@ export function PaginationSurface({
 
         publish(
           editable,
-          buildPageLayoutSnapshot(nextState.pageCount, settings, pageGap)
+          buildPageLayoutSnapshot(
+            nextState.pageCount,
+            settings,
+            pageGap,
+            nextState.pages
+          )
         );
         return;
       }
@@ -1408,7 +1479,7 @@ export function PaginationSurface({
         gapSheet.syncBreaks(pagedId, new Map(), () => undefined, new Map());
         rowBreakStore.clearAll();
         sliceStateRef.current = null;
-        applyRootMetrics(1);
+        applyRootMetrics(metrics.pageHeight);
         publish(editable, buildPageLayoutSnapshot(1, settings, pageGap));
         return;
       }
@@ -1420,7 +1491,11 @@ export function PaginationSurface({
       const useMeasuringGate = mode === 'full' || !prev || hasAnyTable;
 
       if (useMeasuringGate) {
-        gapSheet.setRootMetrics(pagedId, metrics, prev?.pageCount ?? 1);
+        gapSheet.setRootMetrics(
+          pagedId,
+          metrics,
+          prev ? totalPagesHeight(prev.pages, metrics) : metrics.pageHeight
+        );
         editable.setAttribute('data-editor-pagination-measuring', 'true');
       }
 
@@ -1478,7 +1553,9 @@ export function PaginationSurface({
           }
         }
 
-        items[i] = { collapsedMarginTop, height, key };
+        const flowHints = blockEl ? readBlockFlowHints(blockEl) : {};
+
+        items[i] = { ...flowHints, collapsedMarginTop, height, key };
       }
 
       const nextTableBreaks = new Map<string, number>();
@@ -1495,13 +1572,27 @@ export function PaginationSurface({
             height: meta.firstRowOffset + meta.firstGroupHeight,
             splittable: false,
           };
-          const probeState = computePageBreaks(probeItems, metrics);
+          const probeState = computePageBreaks(probeItems, metrics, settings);
           const tableStartY = probeState.blockTops[tableIndex] ?? 0;
+          const tablePageIndex = probeState.blockPages[tableIndex] ?? 0;
+          const tablePage = probeState.pages[tablePageIndex];
+          const tableSectionMetrics = tablePage
+            ? resolveSectionPageMetrics(
+                settings,
+                tablePage.sectionIndex,
+                pageGap
+              )
+            : metrics;
+          const tablePageTop = tablePage
+            ? tablePage.top
+            : pageTopOffset(tablePageIndex, tableSectionMetrics);
           const pushedWhole = probeState.breaksByKey.has(tableItem.key);
           const { addedHeight, breaks } = computeTableBreaksFromMeta(
             meta,
             tableStartY,
-            metrics
+            tableSectionMetrics,
+            tablePageIndex,
+            tablePageTop
           );
 
           for (const [rowKey, gapPx] of breaks) {
@@ -1511,7 +1602,7 @@ export function PaginationSurface({
           items[tableIndex] = {
             ...tableItem,
             height: meta.naturalHeight + addedHeight,
-            splittable: !pushedWhole,
+            splittable: !pushedWhole && !tableItem.keepLinesTogether,
           };
         }
       }
@@ -1521,8 +1612,14 @@ export function PaginationSurface({
         prev &&
         dirtyIndices.length > 0 &&
         tableMetaByIndex.size === 0
-          ? computeIncrementalPageBreaks(prev, items, dirtyIndices, metrics)
-          : computePageBreaks(items, metrics);
+          ? computeIncrementalPageBreaks(
+              prev,
+              items,
+              dirtyIndices,
+              metrics,
+              settings
+            )
+          : computePageBreaks(items, metrics, settings);
 
       sliceStateRef.current = nextState;
 
@@ -1534,7 +1631,7 @@ export function PaginationSurface({
         indexByKey.set(key, entry.index);
       }
 
-      applyRootMetrics(nextState.pageCount);
+      applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
       gapSheet.syncBreaks(
         pagedId,
         nextBreakMargins,
@@ -1556,7 +1653,10 @@ export function PaginationSurface({
             if (!el) continue;
             const actualTop =
               (el.getBoundingClientRect().top - editableTop) / zoom;
-            const targetTop = pageContentStart(entry.pageIndex, metrics);
+            const targetPage = nextState.pages[entry.pageIndex];
+            const targetTop = targetPage
+              ? targetPage.top + targetPage.contentRect.top
+              : pageContentStart(entry.pageIndex, metrics);
             const residual = actualTop - targetTop;
 
             if (Math.abs(residual) > 0.5) {
@@ -1594,7 +1694,12 @@ export function PaginationSurface({
       syncObservedBlockChildren(elements);
       publish(
         editable,
-        buildPageLayoutSnapshot(nextState.pageCount, settings, pageGap)
+        buildPageLayoutSnapshot(
+          nextState.pageCount,
+          settings,
+          pageGap,
+          nextState.pages
+        )
       );
     };
 
@@ -1781,8 +1886,13 @@ export function PaginationSurface({
   ]);
 
   const pageCount = snapshot?.pageCount ?? 1;
-  const totalHeight = totalPagedHeight(pageCount, metrics);
   const pages = snapshot?.pages ?? [];
+  const totalHeight = totalPagesHeight(pages, metrics);
+  const surfaceWidth = pages.reduce(
+    (maxWidth, pageItem) => Math.max(maxWidth, pageItem.width),
+    metrics.pageWidth
+  );
+  const effectivePageGap = snapshot?.pageGap ?? metrics.pageGap;
 
   return (
     <TableRowPageBreakContext value={rowBreakStore}>
@@ -1812,43 +1922,56 @@ export function PaginationSurface({
             data-editor-page-surfaces="true"
             style={{
               height: totalHeight,
-              left: `max(0px, calc(50% - ${metrics.pageWidth / 2}px))`,
+              left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,
               pointerEvents: 'none',
               position: 'absolute',
               top: 0,
-              width: metrics.pageWidth,
+              width: surfaceWidth,
               zIndex: 0,
             }}
           >
-            {pages.map((pageItem) => (
-              <div
-                data-editor-page-index={pageItem.index}
-                data-editor-page-surface="true"
-                key={pageItem.index}
-                style={{
-                  height: pageItem.height,
-                  left: 0,
-                  position: 'absolute',
-                  top: pageItem.top,
-                  width: pageItem.width,
-                }}
-              >
-                {renderPage ? (
-                  renderPage({ page: pageItem, pageCount, settings })
-                ) : (
-                  <div
-                    style={{
-                      backgroundColor:
-                        'var(--editor-page-surface, var(--background, #ffffff))',
-                      boxShadow:
-                        'var(--editor-page-shadow, 0 1px 3px rgba(0, 0, 0, 0.08))',
-                      height: '100%',
-                      width: '100%',
-                    }}
-                  />
-                )}
-              </div>
-            ))}
+            {pages.map((pageItem) => {
+              const pageLeft = (surfaceWidth - pageItem.width) / 2;
+              const section = settings.sections?.[pageItem.sectionIndex];
+              const renderProps: PaginationRenderPageProps = {
+                page: pageItem,
+                pageCount,
+                ...(section !== undefined ? { section } : {}),
+                sectionIndex: pageItem.sectionIndex,
+                sectionPageIndex: pageItem.sectionPageIndex,
+                settings,
+              };
+
+              return (
+                <div
+                  data-editor-page-index={pageItem.index}
+                  data-editor-page-surface="true"
+                  key={pageItem.index}
+                  style={{
+                    height: pageItem.height,
+                    left: pageLeft,
+                    position: 'absolute',
+                    top: pageItem.top,
+                    width: pageItem.width,
+                  }}
+                >
+                  {renderPage ? (
+                    renderPage(renderProps)
+                  ) : (
+                    <div
+                      style={{
+                        backgroundColor:
+                          'var(--editor-page-surface, var(--background, #ffffff))',
+                        boxShadow:
+                          'var(--editor-page-shadow, 0 1px 3px rgba(0, 0, 0, 0.08))',
+                        height: '100%',
+                        width: '100%',
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : null}
 
@@ -1858,66 +1981,86 @@ export function PaginationSurface({
             data-editor-page-breaks="true"
             style={{
               height: totalHeight,
-              left: `max(0px, calc(50% - ${metrics.pageWidth / 2}px))`,
+              left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,
               pointerEvents: 'none',
               position: 'absolute',
               top: 0,
-              width: metrics.pageWidth,
+              width: surfaceWidth,
               zIndex: 1,
             }}
           >
-            {pages.map((pageItem) => (
-              <React.Fragment key={pageItem.index}>
-                {renderHeader ? (
-                  <div
-                    data-editor-page-header={pageItem.index}
-                    style={{
-                      height: metrics.margins.top,
-                      left: 0,
-                      overflow: 'hidden',
-                      pointerEvents: 'auto',
-                      position: 'absolute',
-                      top: pageItem.top,
-                      width: pageItem.width,
-                    }}
-                  >
-                    {renderHeader({ page: pageItem, pageCount, settings })}
-                  </div>
-                ) : null}
-                {renderFooter ? (
-                  <div
-                    data-editor-page-footer={pageItem.index}
-                    style={{
-                      height: metrics.margins.bottom,
-                      left: 0,
-                      overflow: 'hidden',
-                      pointerEvents: 'auto',
-                      position: 'absolute',
-                      top:
-                        pageItem.top + pageItem.height - metrics.margins.bottom,
-                      width: pageItem.width,
-                    }}
-                  >
-                    {renderFooter({ page: pageItem, pageCount, settings })}
-                  </div>
-                ) : null}
-                {pageItem.index < pageCount - 1 ? (
-                  <div
-                    aria-hidden="true"
-                    data-editor-page-gutter={pageItem.index}
-                    style={{
-                      backgroundColor: 'var(--editor-page-gutter, transparent)',
-                      height: metrics.pageGap,
-                      left: 0,
-                      pointerEvents: 'none',
-                      position: 'absolute',
-                      top: pageItem.top + pageItem.height,
-                      width: pageItem.width,
-                    }}
-                  />
-                ) : null}
-              </React.Fragment>
-            ))}
+            {pages.map((pageItem) => {
+              const pageLeft = (surfaceWidth - pageItem.width) / 2;
+              const headerHeight = pageItem.contentRect.top;
+              const footerHeight = Math.max(
+                0,
+                pageItem.height -
+                  pageItem.contentRect.top -
+                  pageItem.contentRect.height
+              );
+              const section = settings.sections?.[pageItem.sectionIndex];
+              const renderProps: PaginationRenderPageProps = {
+                page: pageItem,
+                pageCount,
+                ...(section !== undefined ? { section } : {}),
+                sectionIndex: pageItem.sectionIndex,
+                sectionPageIndex: pageItem.sectionPageIndex,
+                settings,
+              };
+
+              return (
+                <React.Fragment key={pageItem.index}>
+                  {renderHeader ? (
+                    <div
+                      data-editor-page-header={pageItem.index}
+                      style={{
+                        height: headerHeight,
+                        left: pageLeft,
+                        overflow: 'hidden',
+                        pointerEvents: 'auto',
+                        position: 'absolute',
+                        top: pageItem.top,
+                        width: pageItem.width,
+                      }}
+                    >
+                      {renderHeader(renderProps)}
+                    </div>
+                  ) : null}
+                  {renderFooter ? (
+                    <div
+                      data-editor-page-footer={pageItem.index}
+                      style={{
+                        height: footerHeight,
+                        left: pageLeft,
+                        overflow: 'hidden',
+                        pointerEvents: 'auto',
+                        position: 'absolute',
+                        top: pageItem.top + pageItem.height - footerHeight,
+                        width: pageItem.width,
+                      }}
+                    >
+                      {renderFooter(renderProps)}
+                    </div>
+                  ) : null}
+                  {pageItem.index < pageCount - 1 ? (
+                    <div
+                      aria-hidden="true"
+                      data-editor-page-gutter={pageItem.index}
+                      style={{
+                        backgroundColor:
+                          'var(--editor-page-gutter, transparent)',
+                        height: effectivePageGap,
+                        left: pageLeft,
+                        pointerEvents: 'none',
+                        position: 'absolute',
+                        top: pageItem.top + pageItem.height,
+                        width: pageItem.width,
+                      }}
+                    />
+                  ) : null}
+                </React.Fragment>
+              );
+            })}
           </div>
         ) : null}
 

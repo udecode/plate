@@ -111,6 +111,8 @@ export type PageLayoutPage = Readonly<{
   contentRect: PageRect;
   height: number;
   index: number;
+  sectionIndex: number;
+  sectionPageIndex: number;
   top: number;
   width: number;
 }>;

@@ -20,7 +20,11 @@ import {
   reviewPackageKeys,
   type ReviewPart,
 } from '../../internal/reviewPart';
-import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
+import {
+  isAllowedDynamicWordFieldInstruction,
+  isValidCaptionCategory,
+  isValidUserBookmarkSlug,
+} from '../../internal/wordFields';
 import { parseXmlTree } from '../../internal/xmlTree';
 import {
   el,
@@ -1155,16 +1159,35 @@ export const buildOoxmlPackage = (
     Math.max(0, idSeeds?.abstractNumId ?? 0, idSeeds?.numId ?? 0)
   );
 
-  // Pre-register heading/summary bookmarks so forward TOC links resolve.
+  // Pre-register heading/summary and user-named bookmarks so forward links & REF fields resolve.
   let nextBookmarkId = Math.max(
     idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0,
     maxCompiledRevisionId > 0 ? maxRevisionIdUsed + 1 : 0
   );
   const bookmarks = new Map<string, Readonly<{ id: number; name: string }>>();
+  const usedNamedBookmarksLower = new Set<string>();
   const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
     for (const block of blocks) {
-      if (block.kind === 'paragraph' && block.bookmark) {
-        if (!bookmarks.has(block.bookmark)) {
+      if (block.kind === 'paragraph') {
+        if (
+          block.namedBookmark &&
+          isValidUserBookmarkSlug(block.namedBookmark) &&
+          !bookmarks.has(block.namedBookmark)
+        ) {
+          const lower = block.namedBookmark.toLowerCase();
+
+          if (!usedNamedBookmarksLower.has(lower)) {
+            const id = nextBookmarkId;
+
+            nextBookmarkId += 1;
+            usedNamedBookmarksLower.add(lower);
+            bookmarks.set(block.namedBookmark, {
+              id,
+              name: block.namedBookmark,
+            });
+          }
+        }
+        if (block.bookmark && !bookmarks.has(block.bookmark)) {
           const id = nextBookmarkId;
 
           nextBookmarkId += 1;
@@ -1183,6 +1206,25 @@ export const buildOoxmlPackage = (
   };
 
   registerBookmarks(compiled.blocks);
+  const emittedBookmarkIds = new Set<number>();
+
+  const resolveWordFieldInstruction = (instruction: string): string => {
+    const match =
+      /^(\s*(?:PAGE)?REF\s+)(?:"([^"]+)"|([^\s\\]+))([\s\S]*)$/i.exec(
+        instruction
+      );
+
+    if (!match) return instruction;
+    const [, prefix, quotedTarget, bareTarget, suffix] = match;
+    const target = quotedTarget ?? bareTarget;
+
+    if (!target) return instruction;
+    const resolved = bookmarks.get(target);
+
+    if (!resolved) return instruction;
+
+    return `${prefix}${resolved.name}${suffix}`;
+  };
 
   const reviewBookmarkIds = new Map<string, number>();
   const getReviewBookmarkId = (name: string): number => {
@@ -1822,7 +1864,11 @@ export const buildOoxmlPackage = (
                 ])
               : null;
 
-          if (isAllowedDynamicWordFieldInstruction(inline.instruction)) {
+          const resolvedInstruction = resolveWordFieldInstruction(
+            inline.instruction
+          );
+
+          if (isAllowedDynamicWordFieldInstruction(resolvedInstruction)) {
             if (isDeletedField) {
               const complexDeletedField = raw(
                 [
@@ -1831,7 +1877,7 @@ export const buildOoxmlPackage = (
                   ]),
                   el('w:r', undefined, [
                     el('w:delInstrText', { 'xml:space': 'preserve' }, [
-                      ` ${inline.instruction} `,
+                      ` ${resolvedInstruction} `,
                     ]),
                   ]),
                   el('w:r', undefined, [
@@ -1850,7 +1896,7 @@ export const buildOoxmlPackage = (
             } else {
               const fieldXml = el(
                 'w:fldSimple',
-                { 'w:instr': ` ${inline.instruction} ` },
+                { 'w:instr': ` ${resolvedInstruction} ` },
                 [textNode]
               );
 
@@ -1984,7 +2030,8 @@ export const buildOoxmlPackage = (
     extraReviewStarts?: readonly string[],
     extraReviewEnds?: readonly string[],
     leadingRuns?: readonly XmlRaw[],
-    paragraphMarkReviewRun?: ReviewRun
+    paragraphMarkReviewRun?: ReviewRun,
+    trailingRuns?: readonly XmlRaw[]
   ): XmlRaw => {
     const isTaskChecked =
       block.isCheckedTaskContinuation === true ||
@@ -2006,6 +2053,20 @@ export const buildOoxmlPackage = (
 
     if (effectiveStyle && effectiveStyle !== 'Normal') {
       pPrChildren.push(el('w:pStyle', { 'w:val': effectiveStyle }));
+    }
+    if (block.keepNext) {
+      pPrChildren.push(el('w:keepNext'));
+    }
+    if (block.keepLines) {
+      pPrChildren.push(el('w:keepLines'));
+    }
+    if (block.pageBreakBefore) {
+      pPrChildren.push(el('w:pageBreakBefore'));
+    }
+    if (block.widowControl === true) {
+      pPrChildren.push(el('w:widowControl'));
+    } else if (block.widowControl === false) {
+      pPrChildren.push(el('w:widowControl', { 'w:val': '0' }));
     }
     if (listPlacement) {
       pPrChildren.push(
@@ -2230,9 +2291,31 @@ export const buildOoxmlPackage = (
       runLook: effectiveRunLook,
     };
 
-    const headingBookmark = block.bookmark
+    const candidateHeadingBookmark = block.bookmark
       ? bookmarks.get(block.bookmark)
       : undefined;
+    const headingBookmark =
+      candidateHeadingBookmark &&
+      !emittedBookmarkIds.has(candidateHeadingBookmark.id)
+        ? candidateHeadingBookmark
+        : undefined;
+
+    if (headingBookmark) {
+      emittedBookmarkIds.add(headingBookmark.id);
+    }
+
+    const candidateUserBookmark =
+      block.namedBookmark && block.namedBookmark !== block.bookmark
+        ? bookmarks.get(block.namedBookmark)
+        : undefined;
+    const userBookmark =
+      candidateUserBookmark && !emittedBookmarkIds.has(candidateUserBookmark.id)
+        ? candidateUserBookmark
+        : undefined;
+
+    if (userBookmark) {
+      emittedBookmarkIds.add(userBookmark.id);
+    }
     const reviewStarts = [
       ...(extraReviewStarts ?? []),
       ...(block.reviewBlockStart ?? []),
@@ -2256,6 +2339,12 @@ export const buildOoxmlPackage = (
             'w:name': headingBookmark.name,
           })
         : null,
+      userBookmark
+        ? el('w:bookmarkStart', {
+            'w:id': userBookmark.id,
+            'w:name': userBookmark.name,
+          })
+        : null,
       ...(leadingRuns ?? []),
       ...buildInlinesXml(
         block.children,
@@ -2264,6 +2353,8 @@ export const buildOoxmlPackage = (
         block.preserveWhitespace === true,
         false
       ),
+      ...(trailingRuns ?? []),
+      userBookmark ? el('w:bookmarkEnd', { 'w:id': userBookmark.id }) : null,
       headingBookmark
         ? el('w:bookmarkEnd', { 'w:id': headingBookmark.id })
         : null,
@@ -3742,35 +3833,98 @@ export const buildOoxmlPackage = (
                       : {}),
                   },
                 ];
-          const sdtContentXml = tocChildren.flatMap((tocChild) =>
-            tocChild.kind === 'paragraph'
+          const validCaptionCategory = isValidCaptionCategory(
+            block.captionCategory
+          )
+            ? block.captionCategory
+            : undefined;
+          const wrapTocFieldRun = (node: XmlRaw) =>
+            block.reviewRun ? wrapReviewRun(node, block.reviewRun) : node;
+          const isDeletedTocField = Boolean(block.reviewRun?.deletion);
+          const captionFieldBeginRuns: XmlRaw[] | undefined =
+            validCaptionCategory
               ? [
-                  buildParagraphXml(
-                    block.reviewRun
-                      ? {
-                          ...tocChild,
-                          children: attachReviewRunToCompiledInlines(
-                            tocChild.children,
-                            block.reviewRun
-                          ),
-                        }
-                      : tocChild,
-                    effectiveScope,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    block.reviewRun
+                  wrapTocFieldRun(
+                    el('w:r', undefined, [
+                      el('w:fldChar', { 'w:fldCharType': 'begin' }),
+                    ])
+                  ),
+                  wrapTocFieldRun(
+                    el('w:r', undefined, [
+                      el(
+                        isDeletedTocField ? 'w:delInstrText' : 'w:instrText',
+                        { 'xml:space': 'preserve' },
+                        [` TOC \\h \\z \\c "${validCaptionCategory}" `]
+                      ),
+                    ])
+                  ),
+                  wrapTocFieldRun(
+                    el('w:r', undefined, [
+                      el('w:fldChar', { 'w:fldCharType': 'separate' }),
+                    ])
                   ),
                 ]
-              : buildBlocksXml([tocChild], effectiveScope)
-          );
+              : undefined;
+          const captionFieldEndRuns: XmlRaw[] | undefined = validCaptionCategory
+            ? [
+                wrapTocFieldRun(
+                  el('w:r', undefined, [
+                    el('w:fldChar', { 'w:fldCharType': 'end' }),
+                  ])
+                ),
+              ]
+            : undefined;
+          const sdtContentXml: XmlRaw[] = [];
+
+          if (captionFieldBeginRuns && tocChildren[0]?.kind !== 'paragraph') {
+            sdtContentXml.push(el('w:p', undefined, captionFieldBeginRuns));
+          }
+          tocChildren.forEach((tocChild, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === tocChildren.length - 1;
+
+            if (tocChild.kind === 'paragraph') {
+              sdtContentXml.push(
+                buildParagraphXml(
+                  block.reviewRun
+                    ? {
+                        ...tocChild,
+                        children: attachReviewRunToCompiledInlines(
+                          tocChild.children,
+                          block.reviewRun
+                        ),
+                      }
+                    : tocChild,
+                  effectiveScope,
+                  undefined,
+                  undefined,
+                  undefined,
+                  isFirst ? captionFieldBeginRuns : undefined,
+                  block.reviewRun,
+                  isLast ? captionFieldEndRuns : undefined
+                )
+              );
+            } else {
+              sdtContentXml.push(...buildBlocksXml([tocChild], effectiveScope));
+            }
+          });
+          if (captionFieldEndRuns && tocChildren.at(-1)?.kind !== 'paragraph') {
+            sdtContentXml.push(el('w:p', undefined, captionFieldEndRuns));
+          }
 
           const sdtEl = el('w:sdt', undefined, [
             el('w:sdtPr', undefined, [
-              el('w:tag', { 'w:val': 'editor:toc' }),
+              el('w:tag', {
+                'w:val': validCaptionCategory
+                  ? `editor:toc:${validCaptionCategory}`
+                  : 'editor:toc',
+              }),
               el('w:docPartObj', undefined, [
-                el('w:docPartGallery', { 'w:val': 'Table of Contents' }),
+                el('w:docPartGallery', {
+                  'w:val': validCaptionCategory
+                    ? 'Table of Figures'
+                    : 'Table of Contents',
+                }),
               ]),
             ]),
             el('w:sdtContent', undefined, sdtContentXml),

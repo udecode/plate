@@ -1,9 +1,9 @@
 ---
 title: Plate Business
-description: 在自有基础设施中强制执行服务端安全边界，运行 57 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
+description: 在自有基础设施中强制执行服务端安全边界，运行 58 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、57 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、58 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
 
 - **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
 - **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
@@ -27,15 +27,15 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | --- | --- | --- | --- |
 | `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | 统一的 `createPlateSecurity(policy)` 内核：线上级 `projectRead` 脱敏、多根文档标签页与同步区块 ACL、仅建议式 AI 智能体沙箱、修改额度限制、修订版锁定审批、签名对比回执、WORM SHA-256 审计链以及 `PlateSecurityProfile` 导出。 | [安全内核](/cn/docs/business/security-kernel) |
 | `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | 零网络 `renderCompliancePdf` 导出服务：在 HTML/Typst 渲染前执行不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、禁用 JS 的离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | 全部 57 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接 `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens` 的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | 全部 58 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接 `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome` 的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
 
 ### 诚实的线上脱敏适用范围
 
 `SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。共享同一主房间的实时 `access: 'suggest'` 协作者会收到主房间状态；当外部交易对手需要隔离的实时协同编辑时，请使用 `kernel.createSubRoomConfig(...)`。
 
-## 57 项必拦金丝雀覆盖的五大安全边界
+## 58 项必拦金丝雀覆盖的五大安全边界
 
-`@plate-business/security-proof` 在五大核心安全边界上提供 57 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
+`@plate-business/security-proof` 在五大核心安全边界上提供 58 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
 
 - **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
 - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
@@ -43,7 +43,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 - **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出。
 - **PR 阻断式验证（`plate verify`）：** 带正负对照的确定性 CI 套件、最小化反例缩减以及面向 GitHub Code Scanning 的 SARIF 输出。
 
-### 完整 57 项安全金丝雀覆盖表
+### 完整 58 项安全金丝雀覆盖表
 
 | # | 金丝雀 ID | 验证的安全边界 |
 | --- | --- | --- |
@@ -104,6 +104,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | 55 | `ai-block-prompt-injection-and-cloudsafe-egress` | AI Block CloudSafe 出站拦截、提示词注入漂移防护、受众越权外泄防火墙、直接写入门禁与 WORM 签名回执。 |
 | 56 | `doc-share-commenter-fence-link-expiry-and-export-gate` | 评论者仅建议服务端准入门禁、链接撤销时活跃访客会话驱逐与只读视图失效、导出与双文档对比拦截、评论任务防伪造、零预言机命名版本历史与还原 ACL 及 WORM 签名回执。 |
 | 57 | `scoped-writer-lens-sync-redaction` | 单房间实时 `suggest`/`edit` `EditorLens` 线上级部分树与子块 `text.mask` 脱敏、零泄露隐藏提交、授权令牌切换门禁、光标坐标屏蔽、服务端写入约束与签名 WORM 审计回执。 |
+| 58 | `print-chrome-classification-watermark-and-line-seal` | Print Chrome 服务端准入密级页眉页脚锁定、首页与奇偶页根防护、法律行号锁定、查看者签名水印、双世界题注与交叉引用无干扰及签名 WORM 回执。 |
 
 ## `plate verify` CI 与 GitHub Action
 
@@ -115,7 +116,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-secu
 
 支持的套件与输出：
 
-- `--suite`：可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync`、`markdown-vault`、`workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks` 或 `browser-ime`（默认运行前三项）。
+- `--suite`：可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync`、`markdown-vault`、`workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks`、`doc-share`、`scoped-lens`、`print-chrome` 或 `browser-ime`（默认运行前三项）。
 - `--format`：`text`、`json` 或 `sarif`（可直接上传至 GitHub Code Scanning）。
 - `--baseline <path>`、`--init-baseline`、`--update-baseline`：固定已知告警并在每个 PR 上阻断新增回归。
 - `--seed <int>`、`--replay <file>`、`--emit-test <dir>`：确定性重放缩减后的最小反例并生成回归测试。

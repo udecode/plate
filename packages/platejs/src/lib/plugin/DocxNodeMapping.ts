@@ -47,10 +47,20 @@ export type DocxBorder = Readonly<{
 export type DocxBlockProps = Readonly<{
   /** Horizontal paragraph alignment. */
   align?: 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
+  /** User-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`, excluding `bookmark_\d+`). */
+  bookmark?: string;
   /** Paragraph left/start indentation in CSS pixels (`px`). */
   indentPx?: number;
+  /** Keep all lines of this paragraph together on one page (`w:keepLines`). */
+  keepLines?: boolean;
+  /** Keep this paragraph on the same page as the following paragraph (`w:keepNext`). */
+  keepNext?: boolean;
   /** Paragraph line-height multiplier (for example `1.5`). */
   lineHeight?: number;
+  /** Force a page break immediately before this paragraph (`w:pageBreakBefore`). */
+  pageBreakBefore?: boolean;
+  /** Control widow/orphan lines (`w:widowControl`; `false` emits `w:val="0"`). */
+  widowControl?: boolean;
 }>;
 
 /** Character-level marks produced by text-mark DOCX mappings or inline runs. */
@@ -189,7 +199,7 @@ export type DocxBlock =
   | Readonly<{
       /** Horizontal paragraph alignment override. */
       align?: DocxBlockProps['align'];
-      /** Optional Word bookmark name wrapped around this paragraph. */
+      /** Optional opaque Word bookmark key mapped to `bookmark_<id>`. */
       bookmark?: string;
       /** Inline content of the paragraph. */
       children: readonly DocxInline[];
@@ -199,9 +209,17 @@ export type DocxBlock =
       indentPx?: number;
       /** Mark this paragraph as part of a fenced code block. */
       isCodeBlock?: boolean;
+      /** Keep all lines of this paragraph together on one page (`w:keepLines`). */
+      keepLines?: boolean;
+      /** Keep this paragraph on the same page as the following paragraph (`w:keepNext`). */
+      keepNext?: boolean;
       kind: 'paragraph';
       /** Line-height multiplier override. */
       lineHeight?: number;
+      /** Preserved user-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`). */
+      namedBookmark?: string;
+      /** Force a page break immediately before this paragraph (`w:pageBreakBefore`). */
+      pageBreakBefore?: boolean;
       /** Preserve leading, trailing, and repeated spaces on runs. */
       preserveWhitespace?: boolean;
       /** Word built-in paragraph style name. */
@@ -214,6 +232,8 @@ export type DocxBlock =
         | 'Heading6'
         | 'Normal'
         | 'Quote';
+      /** Control widow/orphan lines (`w:widowControl`; `false` emits `w:val="0"`). */
+      widowControl?: boolean;
     }>
   | Readonly<{
       /** Callout shading color override. */
@@ -279,6 +299,8 @@ export type DocxBlock =
       ref: string;
     }>
   | Readonly<{
+      /** Optional Word `TOC \c "<Category>"` caption sequence label for a Table of Captions. */
+      captionCategory?: string;
       /** Cached heading links or placeholder blocks inside a Word table of contents control. */
       children: readonly DocxBlock[];
       kind: 'toc';
@@ -305,9 +327,14 @@ export type DocxImportListInfo = Readonly<{
 /** Block-level formatting and list properties read from WordprocessingML. */
 export type DocxImportBlockProps = Readonly<{
   align?: DocxBlockProps['align'];
+  bookmark?: string;
   indentPx?: number;
+  keepLines?: boolean;
+  keepNext?: boolean;
   lineHeight?: number;
   list?: DocxImportListInfo;
+  pageBreakBefore?: boolean;
+  widowControl?: boolean;
 }>;
 
 /** Table cell in the DOCX import intermediate representation. */
@@ -410,6 +437,8 @@ export type DocxImportBlock =
       ref: string;
     }>
   | Readonly<{
+      /** Optional Word `TOC \c "<Category>"` caption sequence label decoded from a Table of Captions. */
+      captionCategory?: string;
       /** Fallback blocks decoded from the Word TOC entries when no TOC plugin claims this node. */
       children: readonly DocxImportBlock[];
       kind: 'toc';

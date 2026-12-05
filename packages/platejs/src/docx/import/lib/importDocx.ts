@@ -302,6 +302,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
   decodeStory: (
     blocks: readonly WordBlockNode[],
     options: Readonly<{
+      consumedInventoryStarts?: Set<number>;
       diagnostics: DocxDiagnostic[];
       droppedProperties: Map<string, { count: number; message: string }>;
       isCommentsStory?: boolean;
@@ -602,7 +603,7 @@ const compileDocxImportTarget = <V extends Value>(
 
         const elementDecoders = new Map<
           DocxImportNodeKind,
-          ElementDecoderEntry
+          ElementDecoderEntry[]
         >();
         const markDecoders = new Map<keyof DocxRunMarks, MarkDecoderEntry[]>();
         const propertyDecoders: PropertyDecoderEntry[] = [];
@@ -638,12 +639,24 @@ const compileDocxImportTarget = <V extends Value>(
           if (typeof declaration.decode !== 'function') continue;
 
           if (targetType !== null && typeof declaration.node === 'string') {
-            elementDecoders.set(declaration.node as DocxImportNodeKind, {
+            const nodeKind = declaration.node as DocxImportNodeKind;
+            const list = elementDecoders.get(nodeKind) ?? [];
+            const existingIndex = list.findIndex(
+              (entry) =>
+                entry.owner === owner && entry.targetType === targetType
+            );
+            const nextEntry: ElementDecoderEntry = {
               decode: declaration.decode as ElementDecoderEntry['decode'],
-              node: declaration.node as DocxImportNodeKind,
+              node: nodeKind,
               owner,
               targetType,
-            });
+            };
+
+            if (existingIndex !== -1) {
+              list.splice(existingIndex, 1);
+            }
+            list.push(nextEntry);
+            elementDecoders.set(nodeKind, list);
             continue;
           }
 
@@ -763,9 +776,39 @@ const compileDocxImportTarget = <V extends Value>(
           return { makeReport, recordDroppedProp };
         };
 
+        const tryDecodeElement = (
+          kind: DocxImportNodeKind,
+          run: (
+            decoder: ElementDecoderEntry
+          ) => Descendant | readonly Descendant[] | null | undefined,
+          predicate?: (decoder: ElementDecoderEntry) => boolean
+        ):
+          | Readonly<{
+              decoded: Descendant | readonly Descendant[] | null;
+              decoder: ElementDecoderEntry;
+            }>
+          | undefined => {
+          const decoders = elementDecoders.get(kind);
+
+          if (!decoders) return undefined;
+          for (let i = decoders.length - 1; i >= 0; i -= 1) {
+            const decoder = decoders[i];
+
+            if (predicate && !predicate(decoder)) continue;
+            const decoded = run(decoder);
+
+            if (decoded !== undefined) {
+              return { decoded, decoder };
+            }
+          }
+
+          return undefined;
+        };
+
         const decodeStory: DocxImportTarget<V>['decodeStory'] = (
           blocks,
           {
+            consumedInventoryStarts,
             diagnostics,
             droppedProperties,
             isCommentsStory = false,
@@ -1230,28 +1273,29 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'inlineEquation') {
-                const decoder = elementDecoders.get('inlineEquation');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('inlineEquation', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: (items) => decodeIrInlines(items),
                     node: { kind: 'inlineEquation', latex: inline.latex },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (match) {
+                  if (match.decoded) {
+                    const items = Array.isArray(match.decoded)
+                      ? match.decoded
+                      : [match.decoded];
 
                     for (const item of items) {
                       const wrapped = withAuthored(item, inline.revisions);
 
                       pushInlineVoid(wrapped);
                     }
-                    continue;
                   }
+                  continue;
                 }
                 const leaf: Descendant = withAuthored(
                   { text: inline.latex },
@@ -1264,54 +1308,54 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'footnoteReference') {
-                const decoder = elementDecoders.get('footnoteReference');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('footnoteReference', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: (items) => decodeIrInlines(items),
                     node: { kind: 'footnoteReference', ref: inline.ref },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (match?.decoded) {
+                  const items = Array.isArray(match.decoded)
+                    ? match.decoded
+                    : [match.decoded];
 
-                    for (const item of items) {
-                      const wrapped = withAuthored(item, inline.revisions);
+                  for (const item of items) {
+                    const wrapped = withAuthored(item, inline.revisions);
 
-                      trackDecodedInline(wrapped);
-                      out.push(wrapped);
-                    }
+                    trackDecodedInline(wrapped);
+                    out.push(wrapped);
                   }
                 }
                 continue;
               }
               if (inline.kind === 'checkbox') {
-                const decoder = elementDecoders.get('checkbox');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('checkbox', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: (items) => decodeIrInlines(items),
                     node: { checked: inline.checked, kind: 'checkbox' },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (match) {
+                  if (match.decoded) {
+                    const items = Array.isArray(match.decoded)
+                      ? match.decoded
+                      : [match.decoded];
 
                     for (const item of items) {
                       const wrapped = withAuthored(item, inline.revisions);
 
                       pushInlineVoid(wrapped);
                     }
-                    continue;
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
@@ -1326,12 +1370,9 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'wordField') {
-                const decoder = elementDecoders.get('wordField');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('wordField', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: (items) => decodeIrInlines(items),
                     node: {
@@ -1340,17 +1381,31 @@ const compileDocxImportTarget = <V extends Value>(
                       text: inline.text,
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (match) {
+                  if (consumedInventoryStarts && inline.inventoryStarts) {
+                    for (const start of inline.inventoryStarts) {
+                      consumedInventoryStarts.add(start);
+                    }
+                  }
+                  if (match.decoded) {
+                    const items = Array.isArray(match.decoded)
+                      ? match.decoded
+                      : [match.decoded];
 
                     for (const item of items) {
                       const wrapped = withAuthored(item, inline.revisions);
 
                       pushInlineVoid(wrapped);
                     }
-                    continue;
+                  }
+                  continue;
+                }
+                if (consumedInventoryStarts && inline.inventoryStarts) {
+                  for (const start of inline.inventoryStarts) {
+                    consumedInventoryStarts.delete(start);
                   }
                 }
                 if (inline.text.length > 0) {
@@ -1366,12 +1421,9 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'mention') {
-                const decoder = elementDecoders.get('mention');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('mention', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: (items) => decodeIrInlines(items),
                     node: {
@@ -1382,18 +1434,22 @@ const compileDocxImportTarget = <V extends Value>(
                       ref: inline.ref,
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (match) {
+                  if (match.decoded) {
+                    const items = Array.isArray(match.decoded)
+                      ? match.decoded
+                      : [match.decoded];
 
                     for (const item of items) {
                       const wrapped = withAuthored(item, inline.revisions);
 
                       pushInlineVoid(wrapped);
                     }
-                    continue;
                   }
+                  continue;
                 }
                 const fallbackText = `@${inline.label ?? inline.ref}`;
                 const leaf: Descendant = withAuthored(
@@ -1407,13 +1463,11 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'link') {
-                const mentionDecoder =
+                if (
                   isCommentsStory &&
-                  inline.url.toLowerCase().startsWith('mailto:')
-                    ? elementDecoders.get('mention')
-                    : undefined;
-
-                if (mentionDecoder) {
+                  inline.url.toLowerCase().startsWith('mailto:') &&
+                  elementDecoders.has('mention')
+                ) {
                   const linkText = inline.children
                     .map((child) => (child.kind === 'text' ? child.text : ''))
                     .join('')
@@ -1431,30 +1485,35 @@ const compileDocxImportTarget = <V extends Value>(
 
                   if (linkText.startsWith('@') && mailtoRef.length > 0) {
                     const label = linkText.slice(1).trim();
-                    const ctx = readFormatContext(mentionDecoder.owner);
-                    const decoded = mentionDecoder.decode({
-                      ...ctx,
-                      decodeBlocks: (items) => decodeIrBlocks(items),
-                      decodeInlines: (items) => decodeIrInlines(items),
-                      node: {
-                        kind: 'mention',
-                        ...(label.length > 0 && label !== mailtoRef
-                          ? { label }
-                          : {}),
-                        ref: mailtoRef,
-                      },
-                      report: makeReport(),
-                    });
+                    const mentionMatch = tryDecodeElement(
+                      'mention',
+                      (decoder) =>
+                        decoder.decode({
+                          ...readFormatContext(decoder.owner),
+                          decodeBlocks: (items) => decodeIrBlocks(items),
+                          decodeInlines: (items) => decodeIrInlines(items),
+                          node: {
+                            kind: 'mention',
+                            ...(label.length > 0 && label !== mailtoRef
+                              ? { label }
+                              : {}),
+                            ref: mailtoRef,
+                          },
+                          report: makeReport(),
+                        })
+                    );
 
-                    if (decoded) {
-                      const items = Array.isArray(decoded)
-                        ? decoded
-                        : [decoded];
+                    if (mentionMatch) {
+                      if (mentionMatch.decoded) {
+                        const items = Array.isArray(mentionMatch.decoded)
+                          ? mentionMatch.decoded
+                          : [mentionMatch.decoded];
 
-                      for (const item of items) {
-                        const wrapped = withAuthored(item, inline.revisions);
+                        for (const item of items) {
+                          const wrapped = withAuthored(item, inline.revisions);
 
-                        pushInlineVoid(wrapped);
+                          pushInlineVoid(wrapped);
+                        }
                       }
                       continue;
                     }
@@ -1483,18 +1542,15 @@ const compileDocxImportTarget = <V extends Value>(
                   lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
                   continue;
                 }
-                const decoder = elementDecoders.get('link');
                 let decodedLinkChildren: Descendant[] | undefined;
                 const getLinkChildren = () => {
                   decodedLinkChildren ??= decodeWordInlines(inline.children);
 
                   return decodedLinkChildren;
                 };
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const linkMatch = tryDecodeElement('link', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (items) => decodeIrBlocks(items),
                     decodeInlines: () => getLinkChildren(),
                     node: {
@@ -1503,10 +1559,14 @@ const compileDocxImportTarget = <V extends Value>(
                       url: urlDecision.ok ? urlDecision.url : '',
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (linkMatch) {
+                  if (linkMatch.decoded) {
+                    const items = Array.isArray(linkMatch.decoded)
+                      ? linkMatch.decoded
+                      : [linkMatch.decoded];
 
                     for (const item of items) {
                       const wrapped = withAuthored(item, inline.revisions);
@@ -1514,8 +1574,8 @@ const compileDocxImportTarget = <V extends Value>(
                       trackDecodedInline(wrapped);
                       out.push(wrapped);
                     }
-                    continue;
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
@@ -1545,6 +1605,68 @@ const compileDocxImportTarget = <V extends Value>(
               TextApi.isText(lastTextLeaf)
             ) {
               flushPendingStartsOnto(lastTextLeaf, lastTextLeaf.text.length);
+            }
+
+            return out;
+          };
+
+          const toImportInlines = (
+            inlines: readonly WordInlineNode[]
+          ): DocxImportInline[] => {
+            const out: DocxImportInline[] = [];
+
+            for (const inline of inlines) {
+              if (
+                inline.kind === 'commentStart' ||
+                inline.kind === 'commentEnd' ||
+                inline.kind === 'commentRef' ||
+                inline.kind === 'inlineImageBlock'
+              ) {
+                continue;
+              }
+              if (!isVisible(inline.revisions)) continue;
+              if (inline.kind === 'text') {
+                out.push({
+                  kind: 'text',
+                  marks: inline.marks,
+                  text: inline.text,
+                });
+              } else if (inline.kind === 'link') {
+                out.push({
+                  children: toImportInlines(inline.children),
+                  kind: 'link',
+                  url: inline.url,
+                });
+              } else if (inline.kind === 'inlineEquation') {
+                out.push({
+                  kind: 'inlineEquation',
+                  latex: inline.latex,
+                });
+              } else if (inline.kind === 'footnoteReference') {
+                out.push({
+                  kind: 'footnoteReference',
+                  ref: inline.ref,
+                });
+              } else if (inline.kind === 'checkbox') {
+                out.push({
+                  checked: inline.checked,
+                  kind: 'checkbox',
+                });
+              } else if (inline.kind === 'wordField') {
+                out.push({
+                  instruction: inline.instruction,
+                  kind: 'wordField',
+                  text: inline.text,
+                });
+              } else if (inline.kind === 'mention') {
+                out.push({
+                  kind: 'mention',
+                  ...(inline.label !== undefined
+                    ? { label: inline.label }
+                    : {}),
+                  ref: inline.ref,
+                });
+              }
             }
 
             return out;
@@ -1763,14 +1885,11 @@ const compileDocxImportTarget = <V extends Value>(
               ) {
                 return decoded;
               }
-              const prevDecoder = elementDecoders.get(fmt.previousKind);
               const dummyChildren: Descendant[] = [{ text: '' }];
               let prevNode: Descendant | null = null;
-
-              if (prevDecoder) {
-                const ctx = readFormatContext(prevDecoder.owner);
-                const rawPrev = prevDecoder.decode({
-                  ...ctx,
+              const prevMatch = tryDecodeElement(fmt.previousKind, (decoder) =>
+                decoder.decode({
+                  ...readFormatContext(decoder.owner),
                   decodeBlocks: (b) => decodeIrBlocks(b),
                   decodeInlines: () => dummyChildren,
                   node:
@@ -1791,14 +1910,15 @@ const compileDocxImportTarget = <V extends Value>(
                             : {}),
                         },
                   report: () => {},
-                });
+                })
+              );
 
-                if (
-                  rawPrev &&
-                  (ElementApi.isElement(rawPrev) || TextApi.isText(rawPrev))
-                ) {
-                  prevNode = rawPrev;
-                }
+              if (
+                prevMatch?.decoded &&
+                (ElementApi.isElement(prevMatch.decoded) ||
+                  TextApi.isText(prevMatch.decoded))
+              ) {
+                prevNode = prevMatch.decoded;
               }
               if (!prevNode) {
                 prevNode = { children: dummyChildren, type: defaultBlockType };
@@ -1862,37 +1982,69 @@ const compileDocxImportTarget = <V extends Value>(
               if (!isVisible(block.revisions)) continue;
 
               if (block.kind === 'paragraph') {
-                const decoder = elementDecoders.get('paragraph');
-                const children = decodeWordInlines(block.children);
+                const irChildren = toImportInlines(block.children);
+                let decodedParagraphChildren: Descendant[] | undefined;
+                const getParagraphChildren = () => {
+                  decodedParagraphChildren ??= decodeWordInlines(
+                    block.children
+                  );
 
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                  return decodedParagraphChildren;
+                };
+                const match = tryDecodeElement('paragraph', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: () => children,
+                    decodeInlines: (items) =>
+                      items === irChildren
+                        ? getParagraphChildren()
+                        : decodeIrInlines(items),
                     node: {
-                      children: [],
+                      children: irChildren,
                       kind: 'paragraph',
                       ...(block.props ? { props: block.props } : {}),
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
+                if (match) {
+                  if (
+                    consumedInventoryStarts &&
+                    decodedParagraphChildren === undefined
+                  ) {
+                    const consumeFieldStarts = (
+                      items: readonly WordInlineNode[]
+                    ) => {
+                      for (const item of items) {
+                        if (item.kind === 'wordField' && item.inventoryStarts) {
+                          for (const start of item.inventoryStarts) {
+                            consumedInventoryStarts.add(start);
+                          }
+                        } else if (item.kind === 'link') {
+                          consumeFieldStarts(item.children);
+                        }
+                      }
+                    };
+
+                    consumeFieldStarts(block.children);
+                  }
+                  if (match.decoded) {
                     if (block.formatRevision) {
                       const formatted = applyBlockFormatRevision(
-                        decoded,
+                        match.decoded,
                         block
                       );
 
                       pushDecoded(formatted, { ...block, props: undefined });
                     } else {
-                      pushDecoded(decoded, block);
+                      pushDecoded(match.decoded, block);
                     }
-                    continue;
                   }
+                  continue;
                 }
+                const children = getParagraphChildren();
+
                 if (block.formatRevision) {
                   const formatted = applyBlockFormatRevision(
                     { children, type: defaultBlockType },
@@ -1907,38 +2059,68 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'heading') {
-                const decoder = elementDecoders.get('heading');
-                const children = decodeWordInlines(block.children);
+                const irChildren = toImportInlines(block.children);
+                let decodedHeadingChildren: Descendant[] | undefined;
+                const getHeadingChildren = () => {
+                  decodedHeadingChildren ??= decodeWordInlines(block.children);
 
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                  return decodedHeadingChildren;
+                };
+                const match = tryDecodeElement('heading', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: () => children,
+                    decodeInlines: (items) =>
+                      items === irChildren
+                        ? getHeadingChildren()
+                        : decodeIrInlines(items),
                     node: {
-                      children: [],
+                      children: irChildren,
                       kind: 'heading',
                       level: block.level,
                       ...(block.props ? { props: block.props } : {}),
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
+                if (match) {
+                  if (
+                    consumedInventoryStarts &&
+                    decodedHeadingChildren === undefined
+                  ) {
+                    const consumeFieldStarts = (
+                      items: readonly WordInlineNode[]
+                    ) => {
+                      for (const item of items) {
+                        if (item.kind === 'wordField' && item.inventoryStarts) {
+                          for (const start of item.inventoryStarts) {
+                            consumedInventoryStarts.add(start);
+                          }
+                        } else if (item.kind === 'link') {
+                          consumeFieldStarts(item.children);
+                        }
+                      }
+                    };
+
+                    consumeFieldStarts(block.children);
+                  }
+                  if (match.decoded) {
                     if (block.formatRevision) {
                       const formatted = applyBlockFormatRevision(
-                        decoded,
+                        match.decoded,
                         block
                       );
 
                       pushDecoded(formatted, { ...block, props: undefined });
                     } else {
-                      pushDecoded(decoded, block);
+                      pushDecoded(match.decoded, block);
                     }
-                    continue;
                   }
+                  continue;
                 }
+                const children = getHeadingChildren();
+
                 diagnostics.push(
                   docxUnsupportedContent({
                     action: 'unwrapped',
@@ -1963,13 +2145,10 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'blockquote') {
-                const decoder = elementDecoders.get('blockquote');
                 const childBlocks = decodeWordBlocks(block.children, false);
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('blockquote', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: () => childBlocks,
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: {
@@ -1978,12 +2157,14 @@ const compileDocxImportTarget = <V extends Value>(
                       ...(block.props ? { props: block.props } : {}),
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    pushDecoded(decoded, block);
-                    continue;
+                if (match) {
+                  if (match.decoded) {
+                    pushDecoded(match.decoded, block);
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
@@ -2000,28 +2181,27 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'horizontalRule') {
-                const decoder = elementDecoders.get('horizontalRule');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('horizontalRule', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) => decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: { kind: 'horizontalRule' },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const pushed = pushDecoded(decoded, block);
+                if (match) {
+                  if (match.decoded) {
+                    const pushed = pushDecoded(match.decoded, block);
 
                     attachVoidBlockComments(
                       pushed,
                       block.commentStarts,
                       block.commentEnds
                     );
-                    continue;
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
@@ -2037,14 +2217,13 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'blockEquation') {
-                const blockDecoder = elementDecoders.get('blockEquation');
-                const blockEquationAllowsList = (() => {
-                  if (!blockDecoder || block.props?.list === undefined) {
-                    return true;
-                  }
+                const blockEquationAllowsList = (
+                  decoder: ElementDecoderEntry
+                ) => {
+                  if (block.props?.list === undefined) return true;
                   const allowedProps =
                     compiled.properties.elementAllowedByType.get(
-                      blockDecoder.targetType
+                      decoder.targetType
                     );
                   const listTypePropIds =
                     compiled.properties.lookup.element.exact.get('listType');
@@ -2054,50 +2233,56 @@ const compileDocxImportTarget = <V extends Value>(
                     listTypePropIds &&
                     listTypePropIds.some((id) => allowedProps.has(id))
                   );
-                })();
+                };
+                const blockMatch = tryDecodeElement(
+                  'blockEquation',
+                  (decoder) =>
+                    decoder.decode({
+                      ...readFormatContext(decoder.owner),
+                      decodeBlocks: (b) => decodeIrBlocks(b),
+                      decodeInlines: (i) => decodeIrInlines(i),
+                      node: { kind: 'blockEquation', latex: block.latex },
+                      report: makeReport(),
+                    }),
+                  blockEquationAllowsList
+                );
 
-                if (blockDecoder && blockEquationAllowsList) {
-                  const ctx = readFormatContext(blockDecoder.owner);
-                  const decoded = blockDecoder.decode({
-                    ...ctx,
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: { kind: 'blockEquation', latex: block.latex },
-                    report: makeReport(),
-                  });
-
-                  if (decoded) {
-                    const pushed = pushDecoded(decoded, block);
+                if (blockMatch) {
+                  if (blockMatch.decoded) {
+                    const pushed = pushDecoded(blockMatch.decoded, block);
 
                     attachVoidBlockComments(
                       pushed,
                       block.commentStarts,
                       block.commentEnds
                     );
-                    continue;
                   }
+                  continue;
                 }
-                const inlineDecoder = elementDecoders.get('inlineEquation');
+                const inlineMatch = tryDecodeElement(
+                  'inlineEquation',
+                  (decoder) =>
+                    decoder.decode({
+                      ...readFormatContext(decoder.owner),
+                      decodeBlocks: (b) => decodeIrBlocks(b),
+                      decodeInlines: (i) => decodeIrInlines(i),
+                      node: { kind: 'inlineEquation', latex: block.latex },
+                      report: makeReport(),
+                    })
+                );
 
-                if (inlineDecoder) {
-                  const ctx = readFormatContext(inlineDecoder.owner);
-                  const decoded = inlineDecoder.decode({
-                    ...ctx,
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: { kind: 'inlineEquation', latex: block.latex },
-                    report: makeReport(),
-                  });
-
-                  if (decoded) {
-                    const items = Array.isArray(decoded) ? decoded : [decoded];
+                if (inlineMatch) {
+                  if (inlineMatch.decoded) {
+                    const items = Array.isArray(inlineMatch.decoded)
+                      ? inlineMatch.decoded
+                      : [inlineMatch.decoded];
 
                     pushDecoded(
                       { children: items, type: defaultBlockType },
                       block
                     );
-                    continue;
                   }
+                  continue;
                 }
                 pushDecoded(
                   {
@@ -2110,7 +2295,7 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'table') {
-                const decoder = elementDecoders.get('table');
+                const hasTableDecoders = elementDecoders.has('table');
                 const cachedCells = new Map<object, Descendant[]>();
                 const getCellChildren = (cell: {
                   children: readonly WordBlockNode[];
@@ -2164,7 +2349,7 @@ const compileDocxImportTarget = <V extends Value>(
                     ? tablePropRev.previousMarginLeftPx
                     : block.marginLeftPx;
 
-                if (decoder) {
+                if (hasTableDecoders) {
                   const cellDecoded = new Map<
                     DocxImportBlock[],
                     Descendant[]
@@ -2221,25 +2406,27 @@ const compileDocxImportTarget = <V extends Value>(
                         : { minHeightPx: rowMinHeightPx }),
                     };
                   });
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
-                    decodeBlocks: (b) =>
-                      cellDecoded.get(b as DocxImportBlock[]) ??
-                      decodeIrBlocks(b),
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: {
-                      ...(effectiveColumnWidthsPx === undefined
-                        ? {}
-                        : { columnWidthsPx: effectiveColumnWidthsPx }),
-                      kind: 'table',
-                      ...(effectiveMarginLeftPx === undefined
-                        ? {}
-                        : { marginLeftPx: effectiveMarginLeftPx }),
-                      rows: irRows,
-                    },
-                    report: makeReport(),
-                  });
+                  const tableMatch = tryDecodeElement('table', (decoder) =>
+                    decoder.decode({
+                      ...readFormatContext(decoder.owner),
+                      decodeBlocks: (b) =>
+                        cellDecoded.get(b as DocxImportBlock[]) ??
+                        decodeIrBlocks(b),
+                      decodeInlines: (i) => decodeIrInlines(i),
+                      node: {
+                        ...(effectiveColumnWidthsPx === undefined
+                          ? {}
+                          : { columnWidthsPx: effectiveColumnWidthsPx }),
+                        kind: 'table',
+                        ...(effectiveMarginLeftPx === undefined
+                          ? {}
+                          : { marginLeftPx: effectiveMarginLeftPx }),
+                        rows: irRows,
+                      },
+                      report: makeReport(),
+                    })
+                  );
+                  const decoded = tableMatch?.decoded;
 
                   if (decoded) {
                     let finalTable: Descendant | readonly Descendant[] =
@@ -2584,12 +2771,9 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'blockImage') {
-                const decoder = elementDecoders.get('blockImage');
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('blockImage', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) => decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: {
@@ -2605,18 +2789,20 @@ const compileDocxImportTarget = <V extends Value>(
                         : { widthPx: block.widthPx }),
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const pushed = pushDecoded(decoded, block);
+                if (match) {
+                  if (match.decoded) {
+                    const pushed = pushDecoded(match.decoded, block);
 
                     attachVoidBlockComments(
                       pushed,
                       block.commentStarts,
                       block.commentEnds
                     );
-                    continue;
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxResourceOmitted({
@@ -2631,13 +2817,10 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'codeBlock') {
-                const decoder = elementDecoders.get('codeBlock');
                 const children = decodeWordInlines(block.children);
-
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                const match = tryDecodeElement('codeBlock', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) => decodeIrBlocks(b),
                     decodeInlines: () => children,
                     node: {
@@ -2646,12 +2829,14 @@ const compileDocxImportTarget = <V extends Value>(
                       ...(block.props ? { props: block.props } : {}),
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    pushDecoded(decoded, block);
-                    continue;
+                if (match) {
+                  if (match.decoded) {
+                    pushDecoded(match.decoded, block);
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
@@ -2668,33 +2853,35 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'toc') {
-                const decoder = elementDecoders.get('toc');
+                const marker: DocxImportBlock[] = [];
+                let decodedChildren: Descendant[] | undefined;
+                const getTocChildren = () => {
+                  if (!decodedChildren) {
+                    decodedChildren = decodeWordBlocks(block.children, false);
+                  }
 
-                if (decoder) {
-                  const marker: DocxImportBlock[] = [];
-                  let decodedChildren: Descendant[] | undefined;
-                  const getTocChildren = () => {
-                    if (!decodedChildren) {
-                      decodedChildren = decodeWordBlocks(block.children, false);
-                    }
-
-                    return decodedChildren;
-                  };
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
+                  return decodedChildren;
+                };
+                const match = tryDecodeElement('toc', (decoder) =>
+                  decoder.decode({
+                    ...readFormatContext(decoder.owner),
                     decodeBlocks: (b) =>
                       b === marker ? getTocChildren() : decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
                     node: {
+                      ...(block.captionCategory !== undefined
+                        ? { captionCategory: block.captionCategory }
+                        : {}),
                       children: marker,
                       kind: 'toc',
                     },
                     report: makeReport(),
-                  });
+                  })
+                );
 
-                  if (decoded) {
-                    const pushed = pushDecoded(decoded, block);
+                if (match) {
+                  if (match.decoded) {
+                    const pushed = pushDecoded(match.decoded, block);
                     const firstLeaf = pushed
                       .map((node) => findFirstTextLeaf(node))
                       .find(Boolean);
@@ -2744,16 +2931,19 @@ const compileDocxImportTarget = <V extends Value>(
 
                       collectTocComments(block.children);
                     }
-                    continue;
                   }
+                  continue;
                 }
                 diagnostics.push(
                   docxUnsupportedContent({
                     action: 'unwrapped',
-                    feature: 'toc',
+                    feature: block.captionCategory
+                      ? 'field-instruction'
+                      : 'toc',
                     impact: 'lossy',
-                    message:
-                      'DOCX table of contents was unwrapped because no TOC plugin is installed.',
+                    message: block.captionCategory
+                      ? `DOCX table of captions ("${block.captionCategory}") was unwrapped because no caption table plugin is installed.`
+                      : 'DOCX table of contents was unwrapped because no TOC plugin is installed.',
                     part,
                   })
                 );
@@ -2771,20 +2961,21 @@ const compileDocxImportTarget = <V extends Value>(
             const out: Descendant[] = [];
 
             for (const block of items) {
-              const decoder = elementDecoders.get(block.kind);
-
-              if (decoder) {
-                const ctx = readFormatContext(decoder.owner);
-                const decoded = decoder.decode({
-                  ...ctx,
+              const match = tryDecodeElement(block.kind, (decoder) =>
+                decoder.decode({
+                  ...readFormatContext(decoder.owner),
                   decodeBlocks: (b) => decodeIrBlocks(b),
                   decodeInlines: (i) => decodeIrInlines(i),
                   node: block,
                   report: makeReport(),
-                });
+                })
+              );
 
-                if (decoded) {
-                  const list = Array.isArray(decoded) ? decoded : [decoded];
+              if (match) {
+                if (match.decoded) {
+                  const list = Array.isArray(match.decoded)
+                    ? match.decoded
+                    : [match.decoded];
                   const props = 'props' in block ? block.props : undefined;
                   const withProps = props
                     ? list.map((item) =>
@@ -2795,8 +2986,8 @@ const compileDocxImportTarget = <V extends Value>(
                     : list;
 
                   out.push(...withProps);
-                  continue;
                 }
+                continue;
               }
               if (
                 block.kind === 'paragraph' ||
@@ -2891,8 +3082,8 @@ const compileDocxImportTarget = <V extends Value>(
             resolveAuthorName = (userId: string) => userId
           ) => {
             if (hasUnbackedPendingMarks) return false;
-            const linkDecoder = elementDecoders.get('link');
-            const imageDecoder = elementDecoders.get('blockImage');
+            const linkDecoders = elementDecoders.get('link') ?? [];
+            const imageDecoders = elementDecoders.get('blockImage') ?? [];
             const urlProps = ['url', 'href', 'src'] as const;
             const collectNativeUrls = (
               nodes: readonly Descendant[],
@@ -2927,8 +3118,10 @@ const compileDocxImportTarget = <V extends Value>(
             const admittedElementTypes = collectTypes(nativeReview.children);
 
             admittedElementTypes.add(defaultBlockType);
-            for (const entry of elementDecoders.values()) {
-              admittedElementTypes.add(entry.targetType);
+            for (const entries of elementDecoders.values()) {
+              for (const entry of entries) {
+                admittedElementTypes.add(entry.targetType);
+              }
             }
             const nativeUrls = collectNativeUrls(nativeReview.children);
             const isUrlProp = (key: string): boolean =>
@@ -2941,11 +3134,11 @@ const compileDocxImportTarget = <V extends Value>(
               if (!nativeUrls.has(`${nodeType}\0${prop}\0${value}`)) {
                 return false;
               }
-              if (
-                linkDecoder &&
-                nodeType === linkDecoder.targetType &&
-                prop === 'url'
-              ) {
+              const linkDecoder = linkDecoders.findLast(
+                (entry) => entry.targetType === nodeType
+              );
+
+              if (linkDecoder && prop === 'url') {
                 const decoded = linkDecoder.decode({
                   ...readFormatContext(linkDecoder.owner),
                   decodeBlocks: () => [],
@@ -2963,8 +3156,7 @@ const compileDocxImportTarget = <V extends Value>(
                 );
               }
               if (
-                imageDecoder &&
-                nodeType === imageDecoder.targetType &&
+                imageDecoders.some((entry) => entry.targetType === nodeType) &&
                 prop === 'url'
               ) {
                 return decideUrl('image', value).ok;
@@ -3705,9 +3897,9 @@ const compileDocxImportTarget = <V extends Value>(
                 }
                 const record = node as Record<string, unknown>;
                 const isVoid = editorSchema.isVoid(node);
-                const isImageBlock =
-                  imageDecoder !== undefined &&
-                  node.type === imageDecoder.targetType;
+                const isImageBlock = imageDecoders.some(
+                  (entry) => entry.targetType === node.type
+                );
                 const listType =
                   typeof record.listType === 'string'
                     ? record.listType
@@ -4957,31 +5149,34 @@ const compileDocxImportTarget = <V extends Value>(
             droppedProperties,
             part
           ) => {
-            const decoder = elementDecoders.get('footnoteDefinition');
+            const decoders = elementDecoders.get('footnoteDefinition');
             const fallbackChildren = rootValue(children, defaultBlockType);
 
-            if (!decoder) {
+            if (!decoders || decoders.length === 0) {
               return [
                 { children: fallbackChildren, ref, type: 'footnoteDefinition' },
               ];
             }
-            const ctx = readFormatContext(decoder.owner);
             const { makeReport } = createDocxFormatReporter(
               diagnostics,
               droppedProperties,
               part
             );
-            const decoded = decoder.decode({
-              ...ctx,
-              decodeBlocks: () => [...fallbackChildren],
-              decodeInlines: () => [],
-              node: { children: [], kind: 'footnoteDefinition', ref },
-              report: makeReport(),
-            });
+            const match = tryDecodeElement('footnoteDefinition', (decoder) =>
+              decoder.decode({
+                ...readFormatContext(decoder.owner),
+                decodeBlocks: () => [...fallbackChildren],
+                decodeInlines: () => [],
+                node: { children: [], kind: 'footnoteDefinition', ref },
+                report: makeReport(),
+              })
+            );
 
-            if (!decoded) return [];
+            if (!match?.decoded) return [];
 
-            return Array.isArray(decoded) ? decoded : [decoded];
+            return Array.isArray(match.decoded)
+              ? match.decoded
+              : [match.decoded];
           },
           decodeStory,
           defaultBlockType,
@@ -6290,6 +6485,7 @@ const importBoundedDocx = async <V extends Value>(
 
   const revisionIds = new Set(mainStory.revisions.map((r) => r.id));
   const decodedProposed = target.decodeStory(mainStory.blocks, {
+    consumedInventoryStarts: consumedInventoryByPart.get(mainDocumentPart),
     diagnostics,
     droppedProperties: droppedMain,
     mode: 'proposed',
@@ -6375,7 +6571,14 @@ const importBoundedDocx = async <V extends Value>(
           message: `DOCX ${feature} formatting was omitted.`,
         });
       }
+      let noteConsumed = consumedInventoryByPart.get(parts.footnotesPart);
+
+      if (!noteConsumed) {
+        noteConsumed = new Set();
+        consumedInventoryByPart.set(parts.footnotesPart, noteConsumed);
+      }
       const noteDecoded = target.decodeStory(noteStory.blocks, {
+        consumedInventoryStarts: noteConsumed,
         diagnostics,
         droppedProperties: noteDropped,
         mode: 'proposed',
@@ -6762,7 +6965,14 @@ const importBoundedDocx = async <V extends Value>(
         );
       }
       if (useReviewMode) anyStoryHadRevisions = true;
+      let storyConsumed = consumedInventoryByPart.get(partName);
+
+      if (!storyConsumed) {
+        storyConsumed = new Set();
+        consumedInventoryByPart.set(partName, storyConsumed);
+      }
       const decodedStory = target.decodeStory(story.blocks, {
+        consumedInventoryStarts: storyConsumed,
         diagnostics,
         droppedProperties: droppedStory,
         mode: useReviewMode ? 'review' : 'proposed',
@@ -7000,7 +7210,14 @@ const importBoundedDocx = async <V extends Value>(
             existing?.message ?? `DOCX ${feature} formatting was omitted.`,
         });
       }
+      let commentConsumed = consumedInventoryByPart.get(parts.commentsPart);
+
+      if (!commentConsumed) {
+        commentConsumed = new Set();
+        consumedInventoryByPart.set(parts.commentsPart, commentConsumed);
+      }
       const commentDecoded = target.decodeStory(commentStory.blocks, {
+        consumedInventoryStarts: commentConsumed,
         diagnostics,
         droppedProperties: droppedComments,
         isCommentsStory: true,

@@ -23,7 +23,11 @@ import {
   type DocxRawBodySpan,
 } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
-import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
+import {
+  isAllowedDynamicWordFieldInstruction,
+  isValidCaptionCategory,
+  isValidUserBookmarkSlug,
+} from '../../internal/wordFields';
 import { ommlElementToTex } from '../../internal/wordMath';
 import {
   xmlChildElements,
@@ -213,6 +217,7 @@ export type WordInlineNode =
     }>
   | Readonly<{
       instruction: string;
+      inventoryStarts?: readonly number[];
       kind: 'wordField';
       revisions: readonly ActiveWordRevision[];
       text: string;
@@ -355,6 +360,7 @@ export type WordBlockNode =
     }>
   | Readonly<{
       bindingIds?: readonly string[];
+      captionCategory?: string;
       children: readonly WordBlockNode[];
       kind: 'toc';
       revisions: readonly ActiveWordRevision[];
@@ -543,31 +549,99 @@ const toDocxCellBorders = (
   };
 };
 
-const isRepresentableTocInstruction = (raw: string): boolean => {
+const parseRepresentableTocInstruction = (
+  raw: string
+): Readonly<{ captionCategory?: string }> | null => {
   const trimmed = raw.trim();
 
-  if (!/^TOC(?:\s|$)/i.test(trimmed)) return false;
-  // Reject non-heading TOC switches (\c caption sequence, \a caption without label, \f TC entry).
-  if (/(?:^|\s)\\[caf](?:\s|"|$)/i.test(trimmed)) return false;
+  if (!/^TOC(?:\s|$)/i.test(trimmed)) return null;
+  // Reject non-heading / non-caption TOC switches (\a caption without label, \f TC entry).
+  if (/(?:^|\s)\\[af](?:\s|"|$)/i.test(trimmed)) return null;
 
-  return true;
+  const cSwitches = trimmed.match(/(?:^|\s)\\c(?:\s|"|$)/gi);
+
+  if (!cSwitches) return {};
+  if (cSwitches.length > 1) return null;
+
+  const cMatch =
+    /(?:^|\s)\\c(?:\s+"([^"]+)"|\s+([^\s\\"]+)|"([^"]+)")(?=\s|$)/i.exec(
+      trimmed
+    );
+  const rawCategory = (cMatch?.[1] ?? cMatch?.[2] ?? cMatch?.[3])?.trim();
+
+  if (!rawCategory || !isValidCaptionCategory(rawCategory)) return null;
+
+  return { captionCategory: rawCategory };
 };
 
 const isTocNestedFieldInstruction = (raw: string): boolean =>
   /^(?:PAGEREF|HYPERLINK)(?:\s|$)/i.test(raw.trim());
 
-const isPlateTocSdt = (sdt: XmlElement): boolean => {
+const parsePlateTocSdtTag = (
+  sdt: XmlElement
+): Readonly<{ captionCategory?: string }> | null => {
   const sdtPr = wordChild(sdt, 'sdtPr');
+  const tag = wordAttr(wordChild(sdtPr, 'tag'), 'val');
 
-  return wordAttr(wordChild(sdtPr, 'tag'), 'val') === 'editor:toc';
+  if (tag === 'editor:toc') return {};
+  if (tag?.startsWith('editor:toc:')) {
+    const category = tag.slice('editor:toc:'.length).trim();
+
+    if (isValidCaptionCategory(category)) {
+      return { captionCategory: category };
+    }
+  }
+
+  return null;
 };
 
 const isWordTocGallerySdt = (sdt: XmlElement): boolean => {
   const sdtPr = wordChild(sdt, 'sdtPr');
   const docPartObj = wordChild(sdtPr, 'docPartObj');
-  const gallery = wordAttr(wordChild(docPartObj, 'docPartGallery'), 'val');
+  const gallery = wordAttr(wordChild(docPartObj, 'docPartGallery'), 'val')
+    ?.trim()
+    .toLowerCase();
 
-  return gallery?.trim().toLowerCase() === 'table of contents';
+  return gallery === 'table of contents' || gallery === 'table of figures';
+};
+
+const readWordOnOff = (
+  parent: XmlElement | undefined,
+  local: string
+): boolean | undefined => {
+  const el = wordChild(parent, local);
+
+  if (!el) return undefined;
+  const val = wordAttr(el, 'val')?.trim().toLowerCase();
+
+  if (
+    val === undefined ||
+    val === '' ||
+    val === '1' ||
+    val === 'true' ||
+    val === 'on'
+  ) {
+    return true;
+  }
+  if (val === '0' || val === 'false' || val === 'off') {
+    return false;
+  }
+
+  return undefined;
+};
+
+const readParagraphFlowProps = (pPr: XmlElement | undefined) => {
+  const keepLines = readWordOnOff(pPr, 'keepLines');
+  const keepNext = readWordOnOff(pPr, 'keepNext');
+  const pageBreakBefore = readWordOnOff(pPr, 'pageBreakBefore');
+  const widowControl = readWordOnOff(pPr, 'widowControl');
+
+  return {
+    ...(keepLines !== undefined ? { keepLines } : {}),
+    ...(keepNext !== undefined ? { keepNext } : {}),
+    ...(pageBreakBefore !== undefined ? { pageBreakBefore } : {}),
+    ...(widowControl !== undefined ? { widowControl } : {}),
+  };
 };
 
 const UNCAPTURABLE_TOC_LOCALS = new Set([
@@ -1653,6 +1727,9 @@ export const readWordStory = (
             }
             activeFieldTarget(out, fieldState).push({
               instruction: popped.wordFieldInstruction,
+              ...(popped.inventoryStarts.length > 0
+                ? { inventoryStarts: [...popped.inventoryStarts] }
+                : {}),
               kind: 'wordField',
               revisions: currentRevisions(),
               text: collectWordInlinePlainText(popped.wordFieldChildren),
@@ -1670,6 +1747,9 @@ export const readWordStory = (
             }
             activeFieldTarget(out, fieldState).push({
               instruction: popped.instrText.trim(),
+              ...(popped.inventoryStarts.length > 0
+                ? { inventoryStarts: [...popped.inventoryStarts] }
+                : {}),
               kind: 'wordField',
               revisions: currentRevisions(),
               text: '',
@@ -2323,6 +2403,9 @@ export const readWordStory = (
           );
           activeFieldTarget(out, fieldState).push({
             instruction: simpleInstr,
+            ...(child.startCodeUnit !== undefined
+              ? { inventoryStarts: [child.startCodeUnit] }
+              : {}),
             kind: 'wordField',
             revisions: currentRevisions(),
             text: collectWordInlinePlainText(fieldInlines),
@@ -2370,12 +2453,52 @@ export const readWordStory = (
     }
   };
 
+  const findParagraphUserBookmark = (
+    paragraph: XmlElement
+  ): string | undefined => {
+    const walk = (node: XmlElement): string | undefined => {
+      for (const child of xmlChildElements(node)) {
+        if (isWordElement(child, 'bookmarkStart')) {
+          const name = wordAttr(child, 'name');
+
+          if (
+            name &&
+            !bindingBookmarks?.has(name) &&
+            isValidUserBookmarkSlug(name)
+          ) {
+            return name;
+          }
+          continue;
+        }
+        if (
+          isWordElement(child, 'pPr') ||
+          isWordElement(child, 'tbl') ||
+          isWordElement(child, 'txbxContent')
+        ) {
+          continue;
+        }
+        const nested = walk(child);
+
+        if (nested !== undefined) return nested;
+      }
+
+      return undefined;
+    };
+
+    return walk(paragraph);
+  };
+
   const readSingleParagraph = (
     paragraph: XmlElement,
     pPr: XmlElement | undefined,
-    listItem: DocxListItem | undefined
+    listItem: DocxListItem | undefined,
+    leadingUserBookmark?: string
   ): WordBlockNode[] => {
     const resolved = styles.resolveParagraph(pPr, listItem !== undefined);
+    const flowProps = readParagraphFlowProps(pPr);
+    const hasFlowProps = Object.keys(flowProps).length > 0;
+    const paragraphBookmark =
+      findParagraphUserBookmark(paragraph) ?? leadingUserBookmark;
     const blockBindings = new Set<string>(activeBookmarks.values());
     const revisions = currentRevisions();
 
@@ -2540,12 +2663,18 @@ export const readWordStory = (
             resolved.align !== undefined ||
             resolved.indentPx !== undefined ||
             resolved.lineHeight !== undefined ||
+            paragraphBookmark !== undefined ||
+            hasFlowProps ||
             listItem !== undefined
               ? {
                   ...(resolved.align ? { align: resolved.align } : {}),
+                  ...(paragraphBookmark !== undefined
+                    ? { bookmark: paragraphBookmark }
+                    : {}),
                   ...(resolved.indentPx === undefined
                     ? {}
                     : { indentPx: resolved.indentPx }),
+                  ...flowProps,
                   ...(resolved.lineHeight === undefined
                     ? {}
                     : { lineHeight: resolved.lineHeight }),
@@ -2613,7 +2742,9 @@ export const readWordStory = (
         !resolved.isBlockquote &&
         !resolved.isCodeBlock &&
         revisions.length === 0 &&
-        (!bindings || bindings.length === 0)
+        (!bindings || bindings.length === 0) &&
+        paragraphBookmark === undefined &&
+        flowProps.pageBreakBefore !== true
       ) {
         if (resolved.align !== undefined) {
           dropProperty('alignment');
@@ -2632,21 +2763,28 @@ export const readWordStory = (
       const nonListProps: DocxImportBlockProps | undefined =
         resolved.align !== undefined ||
         resolved.indentPx !== undefined ||
-        resolved.lineHeight !== undefined
+        resolved.lineHeight !== undefined ||
+        hasFlowProps
           ? {
               ...(resolved.align ? { align: resolved.align } : {}),
               ...(resolved.indentPx !== undefined
                 ? { indentPx: resolved.indentPx }
                 : {}),
+              ...flowProps,
               ...(resolved.lineHeight !== undefined
                 ? { lineHeight: resolved.lineHeight }
                 : {}),
             }
           : undefined;
       const props: DocxImportBlockProps | undefined =
-        nonListProps !== undefined || listProps !== undefined
+        nonListProps !== undefined ||
+        listProps !== undefined ||
+        paragraphBookmark !== undefined
           ? {
               ...nonListProps,
+              ...(paragraphBookmark !== undefined
+                ? { bookmark: paragraphBookmark }
+                : {}),
               ...(listProps ? { list: listProps } : {}),
             }
           : undefined;
@@ -4059,6 +4197,7 @@ export const readWordStory = (
     | Readonly<{
         afterRuns: readonly XmlElement[];
         beforeRuns: readonly XmlElement[];
+        captionCategory?: string;
         consumedStarts: readonly number[];
         endIdx: number;
         kind: 'toc';
@@ -4106,6 +4245,7 @@ export const readWordStory = (
     const tocParagraphs: XmlElement[] = [];
     const skippedBookmarks: XmlElement[] = [];
     let sawAnyEnd = false;
+    let parsedCaptionCategory: string | undefined;
 
     for (let pIdx = startIdx; pIdx < siblings.length; pIdx += 1) {
       const sibling = siblings[pIdx];
@@ -4154,7 +4294,10 @@ export const readWordStory = (
 
             if (!top) return false;
             if (fieldStack.length === 1) {
-              if (!isRepresentableTocInstruction(top.instr)) return false;
+              const parsed = parseRepresentableTocInstruction(top.instr);
+
+              if (!parsed) return false;
+              parsedCaptionCategory = parsed.captionCategory;
             } else if (!isTocNestedFieldInstruction(top.instr)) {
               return false;
             }
@@ -4165,7 +4308,12 @@ export const readWordStory = (
 
             if (!top) return false;
             if (fieldStack.length === 0) {
-              return isRepresentableTocInstruction(top.instr);
+              const parsed = parseRepresentableTocInstruction(top.instr);
+
+              if (!parsed) return false;
+              parsedCaptionCategory = parsed.captionCategory;
+
+              return true;
             }
             if (!isTocNestedFieldInstruction(top.instr)) return false;
           }
@@ -4221,6 +4369,9 @@ export const readWordStory = (
           return {
             afterRuns,
             beforeRuns,
+            ...(parsedCaptionCategory !== undefined
+              ? { captionCategory: parsedCaptionCategory }
+              : {}),
             consumedStarts,
             endIdx: pIdx,
             kind: 'toc',
@@ -4282,6 +4433,7 @@ export const readWordStory = (
       pendingXmlStart = -1;
     };
     let unclosedComplexFieldAfter = false;
+    let pendingUserBookmark: Readonly<{ id: string; name: string }> | undefined;
 
     for (let childIdx = 0; childIdx < siblings.length; childIdx += 1) {
       flushPendingSpan(childIdx);
@@ -4294,6 +4446,26 @@ export const readWordStory = (
         isWordElement(child, 'bookmarkEnd')
       ) {
         handleBookmarkElement(child);
+        if (isWordElement(child, 'bookmarkStart')) {
+          if (!pendingUserBookmark) {
+            const id = wordAttr(child, 'id');
+            const name = wordAttr(child, 'name');
+
+            if (
+              id &&
+              name &&
+              !bindingBookmarks?.has(name) &&
+              isValidUserBookmarkSlug(name)
+            ) {
+              pendingUserBookmark = { id, name };
+            }
+          }
+        } else if (
+          pendingUserBookmark &&
+          wordAttr(child, 'id') === pendingUserBookmark.id
+        ) {
+          pendingUserBookmark = undefined;
+        }
         continue;
       }
 
@@ -4302,6 +4474,9 @@ export const readWordStory = (
       }
 
       if (isWordElement(child, 'p')) {
+        const leadingUserBookmark = pendingUserBookmark?.name;
+
+        pendingUserBookmark = undefined;
         const pPr = wordChild(child, 'pPr');
         const pPrChange = wordChild(pPr, 'pPrChange');
         const listItem = numbering.get(child);
@@ -4311,6 +4486,7 @@ export const readWordStory = (
             (el) => !isWordElement(el, 'pPr')
           );
           const simpleTocIndices: Array<{
+            captionCategory?: string;
             index: number;
             starts: readonly number[];
           }> = [];
@@ -4318,14 +4494,23 @@ export const readWordStory = (
           for (let idx = 0; idx < pChildren.length; idx += 1) {
             const el = pChildren[idx];
 
-            if (
-              isWordElement(el, 'fldSimple') &&
-              isRepresentableTocInstruction(wordAttr(el, 'instr') ?? '')
-            ) {
-              const starts = collectVerifiedSimpleTocStarts(el);
+            if (isWordElement(el, 'fldSimple')) {
+              const parsedToc = parseRepresentableTocInstruction(
+                wordAttr(el, 'instr') ?? ''
+              );
 
-              if (starts) {
-                simpleTocIndices.push({ index: idx, starts });
+              if (parsedToc) {
+                const starts = collectVerifiedSimpleTocStarts(el);
+
+                if (starts) {
+                  simpleTocIndices.push({
+                    ...(parsedToc.captionCategory !== undefined
+                      ? { captionCategory: parsedToc.captionCategory }
+                      : {}),
+                    index: idx,
+                    starts,
+                  });
+                }
               }
             }
           }
@@ -4333,14 +4518,19 @@ export const readWordStory = (
           if (simpleTocIndices.length > 0) {
             let cursor = 0;
 
-            for (const { index: tocIdx, starts } of simpleTocIndices) {
+            for (const {
+              captionCategory,
+              index: tocIdx,
+              starts,
+            } of simpleTocIndices) {
               const beforeEls = pChildren.slice(cursor, tocIdx);
 
               if (beforeEls.length > 0) {
                 const beforeBlocks = readSingleParagraph(
                   sliceParagraphElement(child, beforeEls),
                   pPr,
-                  cursor === 0 ? listItem : undefined
+                  cursor === 0 ? listItem : undefined,
+                  cursor === 0 ? leadingUserBookmark : undefined
                 );
 
                 for (const b of beforeBlocks) {
@@ -4370,6 +4560,7 @@ export const readWordStory = (
 
               rawBlocks.push({
                 ...(bindings ? { bindingIds: bindings } : {}),
+                ...(captionCategory !== undefined ? { captionCategory } : {}),
                 children: fallbackBlocks,
                 kind: 'toc',
                 revisions: currentRevisions(),
@@ -4402,7 +4593,8 @@ export const readWordStory = (
                 const beforeBlocks = readSingleParagraph(
                   sliceParagraphElement(child, complexToc.beforeRuns),
                   pPr,
-                  listItem
+                  listItem,
+                  leadingUserBookmark
                 );
 
                 for (const b of beforeBlocks) {
@@ -4442,6 +4634,9 @@ export const readWordStory = (
 
               rawBlocks.push({
                 ...(bindings ? { bindingIds: bindings } : {}),
+                ...(complexToc.captionCategory !== undefined
+                  ? { captionCategory: complexToc.captionCategory }
+                  : {}),
                 children: fallbackBlocks,
                 kind: 'toc',
                 revisions: currentRevisions(),
@@ -4611,21 +4806,26 @@ export const readWordStory = (
           }
         }
 
-        rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
+        rawBlocks.push(
+          ...readSingleParagraph(child, pPr, listItem, leadingUserBookmark)
+        );
         continue;
       }
 
       if (isWordElement(child, 'tbl')) {
+        pendingUserBookmark = undefined;
         rawBlocks.push(readTable(child));
         continue;
       }
 
       if (isWordElement(child, 'sdt')) {
+        pendingUserBookmark = undefined;
         const sdtContent = wordChild(child, 'sdtContent');
+        const plateTocTag = parsePlateTocSdtTag(child);
 
         if (
           !suppressTocFields &&
-          isPlateTocSdt(child) &&
+          plateTocTag !== null &&
           sdtContent &&
           isCleanPlateTocContent(sdtContent)
         ) {
@@ -4710,6 +4910,9 @@ export const readWordStory = (
 
           rawBlocks.push({
             ...(bindings ? { bindingIds: bindings } : {}),
+            ...(plateTocTag.captionCategory !== undefined
+              ? { captionCategory: plateTocTag.captionCategory }
+              : {}),
             children: fallbackBlocks,
             kind: 'toc',
             revisions: tocRevisions,
@@ -4721,7 +4924,7 @@ export const readWordStory = (
 
           if (
             !suppressTocFields &&
-            isWordTocGallerySdt(child) &&
+            (isWordTocGallerySdt(child) || plateTocTag !== null) &&
             innerBlocks.some((b) => b.kind === 'toc')
           ) {
             recordConsumedElement(child);

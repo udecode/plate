@@ -42,3 +42,29 @@ export const isAllowedDynamicWordFieldInstruction = (
 
   return firstToken !== undefined && DYNAMIC_WORD_FIELDS.has(firstToken);
 };
+
+const USER_BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+const INTERNAL_BOOKMARK_NAME_RE = /^bookmark_\d+$/i;
+const CAPTION_CATEGORY_RE = /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/;
+
+/**
+ * Validate a user-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`),
+ * excluding `_`-prefixed Word internal bookmarks and synthetic `bookmark_<id>` names.
+ */
+export const isValidUserBookmarkSlug = (
+  raw: string | undefined
+): raw is string =>
+  typeof raw === 'string' &&
+  USER_BOOKMARK_SLUG_RE.test(raw) &&
+  !INTERNAL_BOOKMARK_NAME_RE.test(raw);
+
+/**
+ * Validate a Word `TOC \c "<Category>"` caption sequence label
+ * (`/^[A-Za-z][A-Za-z0-9 _-]{0,39}$/`, trimmed).
+ */
+export const isValidCaptionCategory = (
+  raw: string | undefined
+): raw is string =>
+  typeof raw === 'string' &&
+  raw === raw.trim() &&
+  CAPTION_CATEGORY_RE.test(raw);

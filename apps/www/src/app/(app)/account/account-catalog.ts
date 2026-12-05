@@ -279,6 +279,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Role-scoped share links, Commenter suggest-only fence, live link revocation eviction, server disableExport & zero-oracle version/compare ACLs',
       },
+      {
+        id: 'print-chrome-classification-watermark-and-line-seal',
+        title:
+          'Print Chrome classification anti-strip, first-page/odd-even/root-redirection locks, locked legal line numbers, server viewer watermarks, two-world caption/cross-ref non-interference & WORM ppc1. receipts',
+      },
     ],
     id: 'publishing',
   },
@@ -584,9 +589,11 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'publishing',
     description:
-      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, hardened self-hosted Gotenberg v9 Docker recipe/adapter, and Typst WASM font-asset packaging PDF Worker.',
+      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, multi-section Page Chrome press routes (/press/page-chrome/{html,typst,pdf,index}) with captions/cross-refs/line-number seals, hardened self-hosted Gotenberg v9 Docker recipe/adapter, and Typst WASM font-asset packaging PDF Worker.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
+      '@lib/press/page-chrome-engine.ts',
+      '@lib/press/page-chrome-press.ts',
       '@lib/press/page-css.ts',
       '@lib/press/typst-compiler.ts',
       '@lib/press/gotenberg-adapter.ts',
@@ -832,10 +839,11 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      'Runnable Playwright browser suite covering typing, IME composition, slash menus, tables, two-tab sync, Ink, and mobile viewports.',
+      '10 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, Page Chrome pagination/sections/press routes, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
+      '~/tests/e2e/page-chrome-proof-suite.ts',
       '~/tests/e2e/plate-proof-suite.md',
     ],
     infra: 'Playwright test runner (local or CI)',
@@ -1043,7 +1051,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy with live smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.38.0) with live /press/page-chrome/* and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1101,7 +1109,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

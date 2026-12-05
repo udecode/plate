@@ -130,7 +130,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'docs-press': {
     description:
-      '面向智能体的 /llms.txt 与 .md 工作区发布器，支持 Accept 内容协商、CSS @page 打印样式、加固自托管 Gotenberg v9 Docker 方案与适配器，以及 Typst WASM 字体打包 PDF Worker。',
+      '面向智能体的 /llms.txt 与 .md 工作区发布器，支持 Accept 内容协商、CSS @page 打印样式、多节 Page Chrome 排版路由（/press/page-chrome/{html,typst,pdf,index}，含题注/交叉引用/行号封签）、加固自托管 Gotenberg v9 Docker 方案与适配器，以及 Typst WASM 字体打包 PDF Worker。',
     infra:
       'Cloudflare Worker + Browser Rendering、Gotenberg v9 Docker 或 Typst WASM/CLI',
     title: '文档发布器与 PDF 排版 Worker',
@@ -203,7 +203,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'playwright-suite': {
     description:
-      '可直接运行的 Playwright 浏览器验证套件，覆盖输入、IME 组合输入、斜杠菜单、表格、双标签页同步、手写批注与移动端视口。',
+      '10 套可直接运行的 Playwright 浏览器验证套件，覆盖输入、IME 组合输入、斜杠菜单、表格、双标签页同步、手写批注、Page Chrome 分页/分节/排版路由与移动端视口。',
     infra: 'Playwright 测试运行器（本地或 CI）',
     title: 'Playwright UI 与 IME 验证套件',
   },
@@ -278,7 +278,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
-    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering，并执行在线冒烟验证。',
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.38.0），并执行 /press/page-chrome/* 与工作区在线冒烟验证。',
   'plate-deploy-expo':
     '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
   'plate-deploy-vercel':
@@ -323,6 +323,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'mutation-budgets': '智能体修改额度限制',
   'playbook-ethical-wall-and-clause-lock': '条款手册锁定与伦理隔离墙',
   'press-redaction': '发布文档与 /llms.txt 脱敏',
+  'print-chrome-classification-watermark-and-line-seal':
+    'Print Chrome 密级防剥离、首页/奇偶页/根重定向锁定、锁定法律行号、服务端查看者水印、双世界题注/交叉引用无干扰与 WORM ppc1. 回执',
   'procedure-enforcement': '流程步骤强制执行',
   'raster-image-region-redaction': '字节级光栅图像区域脱敏',
   'records-aggregate-oracle': '聚合查询小分桶防推断抑制',

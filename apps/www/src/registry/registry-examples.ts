@@ -738,6 +738,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A cloud services agreement with an editable confidential header, page-numbered footer, auto-numbered figure and table captions, live cross-references, a list of figures and tables, a landscape appendix with legal line numbers, and a watermark.',
+    files: [
+      {
+        path: 'examples/page-chrome-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+    },
+    name: 'page-chrome-demo',
+    title: 'Page chrome',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

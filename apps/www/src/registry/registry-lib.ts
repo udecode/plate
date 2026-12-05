@@ -154,4 +154,17 @@ export const registryLib: Registry['items'] = [
     name: 'doc-share-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency page chrome engine: section and header/footer slot resolution, caption, bookmark and cross-reference indexing, Word SEQ/REF field instructions, watermark SVG, and print HTML compilation.',
+    files: [
+      {
+        path: 'lib/page-chrome-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'page-chrome-engine',
+    type: 'registry:lib',
+  },
 ];

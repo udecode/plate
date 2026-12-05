@@ -2284,6 +2284,44 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Word-grade page chrome: editable first-page, odd/even and per-section headers and footers, section breaks with landscape pages and legal line numbers, auto-numbered captions, live cross-references, a list of figures and tables, watermarks, and Pageless width presets.',
+    files: [
+      {
+        path: 'components/editor/page-chrome.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+      examples: ['page-chrome-demo'],
+    },
+    name: 'page-chrome',
+    title: 'Page Chrome',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugins and zero-JS renderers for page chrome: section breaks, page-flow controls, bookmarks, captions, cross-references and lists of captions, with HTML, Markdown and native Word (SEQ, REF, TOC) codecs, plus repeating table headers in print.',
+    files: [
+      {
+        path: 'components/editor/page-chrome-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/page-chrome-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+      examples: ['page-chrome-demo'],
+    },
+    name: 'page-chrome-static',
+    title: 'Page Chrome Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
     files: [
       {

@@ -5795,6 +5795,159 @@
         "description": "Page actions for a document header: copy the page as Markdown, or take it to an AI assistant. CloudSafe-private or secret-bearing pages keep Copy but turn off every AI path, and say why."
       }
     ],
+    "page-chrome": [
+      {
+        "name": "PageChromeContent",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/page-chrome.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-layout"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "page-chrome-content"
+            ]
+          }
+        ],
+        "description": "`PaginationPlugin` `wrapContent` slot: Paged headers/footers with one editable story at a time, watermark, line numbers, and Pageless width and cover. Sections re-derive from `sectionBreak` blocks on every edit.",
+        "extends": [
+          "WrapContentProps"
+        ]
+      },
+      {
+        "name": "PageChromeWorkspace",
+        "props": [
+          {
+            "name": "initialChrome",
+            "required": false,
+            "type": "PageChromeConfig"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-chrome.tsx",
+        "description": "Holds view-only chrome (watermark, Pageless width, cover, line numbers)."
+      },
+      {
+        "name": "PageSetupPopover",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-chrome.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "page-chrome-setup"
+            ]
+          }
+        ],
+        "description": "Paged/Pageless, paper, headers, watermark, line numbers and refresh."
+      },
+      {
+        "name": "SectionBreakElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/page-chrome.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "section-break"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof SectionBreakPlugin>"
+        ]
+      }
+    ],
+    "page-chrome-static": [
+      {
+        "name": "PageChromeStatic",
+        "props": [
+          {
+            "name": "chrome",
+            "required": false,
+            "type": "PageChromeConfig"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "document",
+            "required": false,
+            "type": "PageChromeDocumentLike"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-chrome-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "page-chrome-static"
+            ]
+          }
+        ],
+        "description": "Static document frame: cover banner, watermark, default header and footer, and the print rules for page flow and repeating table headers."
+      },
+      {
+        "name": "SectionBreakStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/page-chrome-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "section-break"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSectionBreakPlugin>"
+        ]
+      },
+      {
+        "name": "StoryPreview",
+        "props": [
+          {
+            "name": "nodes",
+            "required": true,
+            "type": "readonly PageChromeNodeLike[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "required": false,
+            "type": "number"
+          },
+          {
+            "name": "pageCount",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-chrome-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "page-chrome-story-preview"
+            ]
+          }
+        ],
+        "description": "Read-only header or footer story with Word `PAGE`/`NUMPAGES` fields resolved for one page."
+      }
+    ],
     "pengpt": [
       {
         "name": "PenSheetElement",
