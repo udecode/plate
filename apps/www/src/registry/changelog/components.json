@@ -368,6 +368,13 @@
       "2026-10-11-fix-demo-values",
       "2026-08-12-canonical-node-props"
     ],
+    "basic-marks": [
+      "2026-12-05-fix-highlight-find-replace-shortcut",
+      "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",
+      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+      "2026-11-01-fix-highlight-after-equality-substitution",
+      "2026-08-17-flat-editor-registry"
+    ],
     "ink-dock": [
       "2026-12-05-fix-ink-focus-dock-and-recovery",
       "2026-12-03-ink-craft-and-demo",
@@ -533,12 +540,6 @@
       "2026-12-05-fix-light-surface-primary-contrast",
       "2026-12-01-agent-bridge-confinement-and-comments",
       "2026-11-30-ai-first-class-author"
-    ],
-    "basic-marks": [
-      "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",
-      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
-      "2026-11-01-fix-highlight-after-equality-substitution",
-      "2026-08-17-flat-editor-registry"
     ],
     "select-editor": [
       "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",

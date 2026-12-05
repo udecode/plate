@@ -14,7 +14,7 @@ docs:
 
 Highlight applies the `highlight` leaf mark to selected text. It is the authoring mark; [Find](/docs/find) uses transient decorations for search results.
 
-<ComponentPreview name="basic-marks-demo" caption="Select text and press Mod+Shift+H or click Highlight to mark text with a highlight." />
+<ComponentPreview name="basic-marks-demo" caption="Select text and press Ctrl+Shift+H or click Highlight to mark text with a highlight." />
 
 <PackageInfo>
 
@@ -35,7 +35,7 @@ Highlight applies the `highlight` leaf mark to selected text. It is the authorin
 
 ### Add basic marks
 
-`BasicMarksKit` includes `HighlightPlugin`, `HighlightLeaf`, the `==` input rule, and a `mod+shift+h` shortcut.
+`BasicMarksKit` includes `HighlightPlugin`, `HighlightLeaf`, the `==` input rule, and a `ctrl+shift+h` shortcut.
 
 <ComponentSource name="basic-marks" />
 
@@ -102,7 +102,7 @@ export const highlightPlugin = HighlightPlugin.configure({
   inputRules: [
     HighlightRules.markdown({ variant: '==' }),
   ],
-  shortcuts: { toggle: { keys: 'mod+shift+h' } },
+  shortcuts: { toggle: { keys: 'ctrl+shift+h' } },
 });
 ```
 
@@ -115,7 +115,7 @@ export const highlightPlugin = HighlightPlugin.configure({
 | `HighlightRules.markdown` | `platejs` | Optional mark input rule factory. |
 | `HighlightLeaf` | Registry UI | Styled client highlight leaf using `EditorLeaf`. |
 | `HighlightLeafStatic` | Registry UI | Static rendering version using `EditorLeaf`. |
-| `BasicMarksKit` | Registry | Adds `HighlightPlugin`, `HighlightLeaf`, the `==` input rule, and `mod+shift+h`. |
+| `BasicMarksKit` | Registry | Adds `HighlightPlugin`, `HighlightLeaf`, the `==` input rule, and `ctrl+shift+h`. |
 | `MarkToolbarButton` | Registry UI | Reads active mark state and calls the mark toggle hook. |
 
 The package owns the mark. The registry owns highlight color and toolbar placement.
@@ -131,7 +131,7 @@ The package owns the mark. The registry owns highlight color and toolbar placeme
 | HTML tags | `mark` |
 | Render output | `mark` |
 | Kit input rules | `==` variant |
-| Kit shortcut | `mod+shift+h` |
+| Kit shortcut | `ctrl+shift+h` |
 
 ## API Reference
 

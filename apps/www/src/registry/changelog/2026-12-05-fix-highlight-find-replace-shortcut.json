@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-fix-highlight-find-replace-shortcut",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-fix-highlight-find-replace-shortcut.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Avoid Cmd+Shift+H collision between HighlightPlugin and FindKit on macOS",
+  "targets": [
+    {
+      "name": "basic-marks",
+      "files": ["apps/www/src/registry/components/editor/basic-marks.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-basic-marks-avoid-cmd-shift-h-675eb5e8",
+      "kind": "fix",
+      "summary": "Bind `HighlightPlugin` toggle to `ctrl+shift+h` on every platform so `Cmd+Shift+H` opens Find and Replace on macOS without colliding.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["basic-marks"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-fix-highlight-find-replace-shortcut",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

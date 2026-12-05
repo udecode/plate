@@ -82,7 +82,8 @@ export const BasicMarksKit = [
   HighlightPlugin.configure({
     component: HighlightLeaf,
     inputRules: [HighlightRules.markdown({ variant: '==' })],
-    shortcuts: { toggle: { keys: 'mod+shift+h' } },
+    // Use Ctrl+Shift+H on every platform so Cmd+Shift+H stays free for Find and Replace on macOS.
+    shortcuts: { toggle: { keys: 'ctrl+shift+h' } },
   }),
   KbdPlugin.configure({ component: KbdLeaf }),
 ] as const;

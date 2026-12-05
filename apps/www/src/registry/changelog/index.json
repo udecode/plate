@@ -259,6 +259,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-fix-highlight-find-replace-shortcut",
+      "href": "/registry/changelog/2026-12-05-fix-highlight-find-replace-shortcut.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Avoid Cmd+Shift+H collision between HighlightPlugin and FindKit on macOS",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["basic-marks"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-fix-ink-focus-dock-and-recovery",
       "href": "/registry/changelog/2026-12-05-fix-ink-focus-dock-and-recovery.json",
       "status": "draft",
