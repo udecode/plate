@@ -142,6 +142,7 @@ vitest.config.*
 /tooling/scripts/dispatch.*
 /tooling/scripts/fix-first-principles.*
 /tooling/scripts/fix-red-first.*
+/tooling/scripts/ga-cutover.*
 /tooling/scripts/gdocs.*
 /tooling/scripts/hand-drive.*
 /tooling/scripts/knowledge/
