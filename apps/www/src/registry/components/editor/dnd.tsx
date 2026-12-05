@@ -1220,7 +1220,7 @@ function ExternalEdgeDropOverlay({
       }}
     >
       <span className="inline-flex items-center gap-1.5 rounded-full border border-editor-primary/30 bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm">
-        <Columns2Icon className="size-3.5 text-editor-primary" />
+        <Columns2Icon className="size-3.5 text-foreground" />
         {label}
       </span>
     </div>

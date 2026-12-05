@@ -9,7 +9,7 @@ export function LinkElementStatic(
     <EditorElement
       {...props}
       as="a"
-      className="font-medium text-primary underline underline-offset-4"
+      className="font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground"
       attributes={{
         ...props.attributes,
         ...props.editor.plugin(BaseLinkPlugin).api.getAttributes(props.element),

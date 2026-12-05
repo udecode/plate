@@ -315,7 +315,7 @@ function VotingTableCard({
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <CheckCheckIcon className="size-4 text-primary" />
+          <CheckCheckIcon className="size-4 text-foreground" />
           <span className="font-semibold text-foreground">{data.title}</span>
           <span className="rounded-full border border-border bg-muted px-2 py-1 text-xs text-muted-foreground">
             {data.voteMode === 'single'
@@ -404,7 +404,7 @@ function VotingTableCard({
                   <td className="py-2 pr-2 font-medium text-foreground">
                     <span>{option.label}</span>
                     {isLeading && (
-                      <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-1 text-xs font-medium text-primary">
+                      <span className="ml-1.5 rounded bg-primary/15 px-1.5 py-1 text-xs font-medium text-foreground">
                         Leading
                       </span>
                     )}
@@ -440,7 +440,7 @@ function VotingTableCard({
                       className={cn(
                         'h-6 gap-1 px-2 text-xs',
                         hasVoted &&
-                          'border-primary/50 bg-primary/10 text-primary'
+                          'border-primary/50 bg-primary/15 text-foreground'
                       )}
                       disabled={data.closed}
                       onClick={() =>
@@ -536,7 +536,7 @@ function StatusTrackerCard({
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ListTodoIcon className="size-4 text-primary" />
+          <ListTodoIcon className="size-4 text-foreground" />
           <span className="font-semibold text-foreground">{data.title}</span>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -941,7 +941,7 @@ export function SyncedBlockElement(
                 </span>
               ) : parsedDocUrl ? (
                 <button
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/25"
                   data-slot="synced-transclusion-origin"
                   onClick={() => workspace?.onNavigateHost?.(parsedDocUrl.id)}
                   onPointerDown={(event) => event.preventDefault()}
@@ -1215,7 +1215,7 @@ export function SyncedBlockToolbarButton() {
             type="button"
             variant="ghost"
           >
-            <CheckCheckIcon className="size-3.5 text-primary" />
+            <CheckCheckIcon className="size-3.5 text-foreground" />
             Voting table
           </Button>
           <Button
@@ -1447,13 +1447,13 @@ export function UnlinkedMentionsDrawer({
         type="button"
         variant="outline"
       >
-        <SparklesIcon className="size-3.5 text-primary" />
+        <SparklesIcon className="size-3.5 text-foreground" />
         <span>Unlinked mentions</span>
         <span
           className={cn(
             'rounded-full px-1.5 py-0.5 font-mono text-xs leading-none font-semibold',
             mentions.length > 0
-              ? 'bg-primary/15 text-primary'
+              ? 'bg-primary/15 text-foreground'
               : 'bg-muted text-muted-foreground'
           )}
           data-slot="unlinked-mentions-count"
@@ -1479,7 +1479,7 @@ export function UnlinkedMentionsDrawer({
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <div className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2">
-                  <SparklesIcon className="size-4 text-primary" />
+                  <SparklesIcon className="size-4 text-foreground" />
                   <h2 className="text-sm font-semibold text-foreground">
                     Unlinked mentions
                   </h2>
@@ -1522,7 +1522,7 @@ export function UnlinkedMentionsDrawer({
                     >
                       <div className="mb-1.5 flex items-center justify-between gap-2">
                         <button
-                          className="truncate text-left font-semibold text-foreground hover:text-primary"
+                          className="truncate text-left font-semibold text-foreground hover:underline"
                           onClick={() => {
                             onNavigateDoc?.(candidate.sourceDocId);
                           }}
@@ -1548,7 +1548,7 @@ export function UnlinkedMentionsDrawer({
                       </p>
 
                       <div className="mb-2.5 flex items-start gap-1.5 text-xs text-muted-foreground">
-                        <Link2Icon className="mt-0.5 size-3 shrink-0 text-primary" />
+                        <Link2Icon className="mt-0.5 size-3 shrink-0 text-foreground" />
                         <span className="min-w-0 break-words">
                           Link{' '}
                           <strong className="font-medium text-foreground">
@@ -1617,7 +1617,7 @@ export function WorkspaceDocLinkElement(
           synced?.onNavigateHost?.(parsed.id);
         },
       }}
-      className="cursor-pointer rounded-xs bg-primary/10 px-1 py-0.5 font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:bg-primary/15"
+      className="cursor-pointer rounded-xs bg-primary/15 px-1 py-0.5 font-medium text-foreground underline decoration-foreground/40 underline-offset-2 transition-colors hover:bg-primary/25 hover:decoration-foreground"
     >
       {props.children}
     </EditorElement>

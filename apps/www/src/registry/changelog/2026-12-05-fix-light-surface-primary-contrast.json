@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-fix-light-surface-primary-contrast",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-fix-light-surface-primary-contrast.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix low-contrast text-primary styling on light surfaces across editor registry components",
+  "targets": [
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link-static",
+      "files": ["apps/www/src/registry/components/editor/link-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citation",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citation.tsx",
+        "apps/www/src/registry/components/editor/citations-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citation-static",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citations-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote-static",
+      "files": ["apps/www/src/registry/components/editor/footnote-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date",
+      "files": ["apps/www/src/registry/components/editor/date.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date-static",
+      "files": ["apps/www/src/registry/components/editor/date-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-caret",
+      "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-link-fix-low-contrast-text-164e067b",
+      "kind": "fix",
+      "summary": "Replace low-contrast `text-primary` styling on light surfaces with high-contrast foreground and secondary tokens so bright shadcn primary themes maintain WCAG AA (>=4.5:1) readability while keeping editor highlights and comment anchors soft.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "link",
+        "link-static",
+        "comment",
+        "citation",
+        "citation-static",
+        "footnote",
+        "footnote-static",
+        "find",
+        "date",
+        "date-static",
+        "ai-caret",
+        "dnd",
+        "database"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-fix-light-surface-primary-contrast",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

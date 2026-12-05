@@ -17,7 +17,7 @@ export function FootnoteReferenceElementStatic(
     <EditorElement
       {...props}
       as="sup"
-      className="mx-0.5 align-super text-xs font-medium text-primary"
+      className="mx-0.5 align-super text-xs font-medium text-foreground underline decoration-foreground/40 underline-offset-2"
     >
       {props.children}
       <a

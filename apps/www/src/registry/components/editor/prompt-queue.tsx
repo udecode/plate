@@ -406,7 +406,7 @@ export function PromptQueueRail({
               </div>
               {editing ? (
                 <div className="flex shrink-0 items-center gap-1">
-                  <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                     Editing
                   </span>
                   <Button
@@ -626,7 +626,7 @@ export function PromptQuoteChips({
           data-quote-source={quote.source}
           data-slot="prompt-quote-chip"
         >
-          <QuoteIcon aria-hidden className="size-3 shrink-0 text-primary" />
+          <QuoteIcon aria-hidden className="size-3 shrink-0 text-foreground" />
           <span className="max-w-28 shrink-0 truncate rounded bg-background px-1 py-px text-[11px] font-medium text-muted-foreground ring-1 ring-border">
             {quote.label}
           </span>

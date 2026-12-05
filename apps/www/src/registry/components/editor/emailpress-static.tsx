@@ -105,7 +105,7 @@ export function PaywallElementStatic(
         className="rounded-xl border border-border bg-muted/40 px-6 py-5 text-center"
         data-slot="paywall-card"
       >
-        <div className="mb-1 text-[11px] font-semibold tracking-widest text-primary uppercase">
+        <div className="mb-1 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
           {minTier || 'paid'} tier paywall
         </div>
         <div className="text-base font-semibold text-foreground">

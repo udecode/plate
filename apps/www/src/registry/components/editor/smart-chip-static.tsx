@@ -90,7 +90,7 @@ export function SmartChipStaticElement(
           </span>
           {href && (
             <a
-              className="shrink-0 font-medium text-primary underline-offset-4 hover:underline"
+              className="shrink-0 font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground"
               href={href}
               rel="noopener noreferrer"
               target="_blank"

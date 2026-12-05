@@ -264,7 +264,7 @@ export function PinnedSkillBar({
             key={name}
             className={cn(
               pillClass,
-              'border-primary/20 bg-primary/10 text-primary'
+              'border-primary/30 bg-primary/15 text-foreground'
             )}
           >
             <PinIcon className="size-3" />${label}
@@ -272,7 +272,7 @@ export function PinnedSkillBar({
               aria-label={`Unpin ${label}`}
               className={cn(
                 dismissClass,
-                'text-primary/70 hover:bg-primary/15'
+                'text-muted-foreground hover:bg-primary/20 hover:text-foreground'
               )}
               type="button"
               onClick={() => onUnpin(name)}
@@ -328,7 +328,7 @@ export function PromptSlotStrip({
         return (
           <label
             key={spec.name}
-            className="inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-muted-foreground data-[active=true]:text-primary"
+            className="inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-muted-foreground data-[active=true]:text-foreground"
             data-active={activeSlot === spec.name}
             htmlFor={fieldId}
           >

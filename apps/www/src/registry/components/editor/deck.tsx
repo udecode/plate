@@ -1115,7 +1115,7 @@ export function DeckLayoutPanel({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" />
+          <Sparkles className="size-4 text-foreground" />
           <h2 className="text-sm font-semibold">AI Slide Layout Generator</h2>
           {controller.plan && (
             <Badge

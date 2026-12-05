@@ -278,7 +278,7 @@ export function FootnoteReferenceElement(
               data-state={isResolved ? 'resolved' : 'unresolved'}
               title={isResolved ? undefined : 'No definition'}
               className={cn(
-                'cursor-pointer rounded-xs px-0.5 font-medium text-primary text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
+                'cursor-pointer rounded-xs px-0.5 font-medium text-foreground text-xs underline decoration-foreground/40 underline-offset-2 hover:bg-accent hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
                 'data-[state=unresolved]:border data-[state=unresolved]:border-amber-500/60 data-[state=unresolved]:border-dashed data-[state=unresolved]:bg-amber-500/10 data-[state=unresolved]:text-amber-800 dark:data-[state=unresolved]:text-amber-300',
                 ((selected && focused) || isSelectionInsideAtom) &&
                   'ring-2 ring-ring ring-offset-1'

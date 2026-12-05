@@ -911,13 +911,13 @@ export function ImportToolbarButton({
             <FileUpIcon
               className={cn(
                 'size-5 text-muted-foreground transition-colors',
-                isDragging && 'text-primary'
+                isDragging && 'text-foreground'
               )}
             />
             <p className="text-sm text-foreground">
               Drop a file here or{' '}
               <button
-                className="font-medium underline underline-offset-4 outline-none hover:text-primary focus-visible:rounded-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
+                className="font-medium underline underline-offset-4 outline-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
                 disabled={disabled}
                 type="button"
                 onClick={browse}

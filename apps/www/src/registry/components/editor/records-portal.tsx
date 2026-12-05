@@ -214,7 +214,7 @@ function PortalCell({
     <span
       className={cn(
         (numeric || computed) && 'font-mono tabular-nums',
-        computed && 'text-primary',
+        computed && 'font-medium text-foreground',
         isFormulaError(value) && 'text-destructive'
       )}
     >
@@ -613,7 +613,7 @@ export function PortalViewAsBar({
               'inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium',
               locked
                 ? 'bg-muted text-muted-foreground'
-                : 'bg-primary/10 text-primary'
+                : 'bg-primary/15 text-foreground'
             )}
             data-portal-schema={locked ? 'locked' : 'editable'}
           >
@@ -803,7 +803,7 @@ export function PortalIntakeForm({
                       className={cn(
                         'h-8 rounded-md border px-3 text-xs transition-colors',
                         raw === option
-                          ? 'border-primary bg-primary/10 font-medium text-primary'
+                          ? 'border-primary/60 bg-primary/15 font-medium text-foreground'
                           : 'border-border hover:bg-accent'
                       )}
                       role="radio"

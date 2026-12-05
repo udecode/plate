@@ -21,7 +21,7 @@ export function DateElementStatic(
         className={cn(
           'w-fit rounded-sm px-1',
           reminder
-            ? 'inline-flex items-center gap-1 bg-blue-500/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400'
+            ? 'inline-flex items-center gap-1 bg-blue-500/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400'
             : 'bg-muted text-muted-foreground'
         )}
       >

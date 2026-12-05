@@ -221,7 +221,7 @@ export function WorkspaceMigratorWorkbench({
     >
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <Archive className="size-4 text-primary" />
+          <Archive className="size-4 text-foreground" />
           <div>
             <h2 className="text-sm leading-tight font-semibold">{title}</h2>
             <p className="text-xs text-muted-foreground">
@@ -317,7 +317,7 @@ export function WorkspaceMigratorWorkbench({
       </div>
 
       {isDragging ? (
-        <div className="border-b border-primary bg-primary/5 px-4 py-3 text-center text-xs font-medium text-primary">
+        <div className="border-b border-primary/60 bg-primary/10 px-4 py-3 text-center text-xs font-medium text-foreground">
           Drop your Notion .zip, Obsidian folder, Logseq graph, Evernote .enex,
           Confluence HTML, or .docx files to migrate locally
         </div>

@@ -477,7 +477,7 @@ const renderStaticNode = (
       return (
         <a
           key={key}
-          className="text-sm font-medium text-primary underline underline-offset-4"
+          className="text-sm font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground"
           href={href}
           rel="noopener noreferrer"
           target="_blank"

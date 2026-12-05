@@ -1262,7 +1262,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
     Link: ({ props }) =>
       isSafeLiveBlockUrl(props.href, 'navigation') ? (
         <a
-          className="text-sm font-medium text-primary underline underline-offset-4"
+          className="text-sm font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground"
           href={props.href}
           rel="noopener noreferrer"
           target="_blank"
@@ -1679,7 +1679,7 @@ export function LiveBlockElement(
               </PopoverTrigger>
               <PopoverContent align="end" className="w-64 p-3 text-xs">
                 <div className="mb-1 flex items-center gap-1.5 font-semibold">
-                  <ShieldCheckIcon className="size-3.5 text-primary" />
+                  <ShieldCheckIcon className="size-3.5 text-foreground" />
                   CSP-safe
                 </div>
                 <p className="text-muted-foreground">

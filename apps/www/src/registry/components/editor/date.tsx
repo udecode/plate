@@ -276,7 +276,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
           'inline-flex items-center gap-1',
           isReminderPastDue(element.value)
             ? 'bg-destructive/10 text-destructive'
-            : 'bg-blue-500/10 text-blue-600 hover:bg-blue-500/15 dark:bg-blue-500/15 dark:text-blue-400'
+            : 'bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:bg-blue-500/15 dark:text-blue-400'
         )
       : 'bg-muted text-muted-foreground',
     inlineSuggestionVariants({ on: 'parent' })
@@ -441,7 +441,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                                 size: 'icon',
                                 variant: 'ghost',
                               }),
-                              'relative isolate z-10 flex aspect-square size-auto w-full min-w-(--cell-size) flex-col border-0 leading-none font-normal group-focus-visible/day:z-10 group-focus-visible/day:ring-[3px] group-focus-visible/day:ring-ring/50 data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground'
+                              'relative isolate z-10 flex aspect-square size-auto w-full min-w-(--cell-size) flex-col border-0 leading-none font-normal group-focus-visible/day:z-10 group-focus-visible/day:ring-[3px] group-focus-visible/day:ring-ring/50 data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground data-[selected-single=true]:hover:bg-primary/90 data-[selected-single=true]:hover:text-primary-foreground'
                             )}
                             data-selected-single={state.selected}
                           >

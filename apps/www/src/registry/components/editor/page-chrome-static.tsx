@@ -213,7 +213,7 @@ export function CrossRefStatic(
       className={cn(
         'rounded px-1 font-medium',
         target
-          ? 'bg-primary/10 text-primary'
+          ? 'bg-primary/15 text-foreground'
           : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300'
       )}
       attributes={{ ...props.attributes, 'data-slot': 'cross-ref' }}

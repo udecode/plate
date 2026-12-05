@@ -812,7 +812,7 @@ const OPTION_TOGGLES = [
 ] as const;
 
 const OPTION_TOGGLE_CLASS =
-  'text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary dark:aria-pressed:bg-primary/20';
+  'text-muted-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground aria-pressed:ring-1 aria-pressed:ring-border';
 
 // Captured text is inserted as matched, so Preserve case has nothing to do.
 const hasDynamicCaptureReference = (template: string) => {

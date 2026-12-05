@@ -430,7 +430,7 @@ export function WorkspaceQueryPalette({
               tabIndex={-1}
               type="button"
             >
-              <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground group-data-[state=active]/row:text-primary" />
+              <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground group-data-[state=active]/row:text-foreground" />
               <span className="grid min-w-0 flex-1 gap-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">

@@ -216,7 +216,7 @@ export function AiCaret({
           <SparklesIcon aria-hidden className="size-3 shrink-0" />
           <span className="truncate">{name}</span>
           {statusLabel && (
-            <span className="shrink-0 opacity-85" data-ai-caret-status="">
+            <span className="shrink-0" data-ai-caret-status="">
               · {statusLabel}
             </span>
           )}
@@ -251,7 +251,7 @@ export function AiCaret({
       }}
     >
       <span
-        className="absolute w-0.5 bg-primary"
+        className="absolute w-0.5 bg-foreground"
         data-ai-actor={presence.actor}
         data-ai-caret=""
         data-ai-state={presence.state}
@@ -285,7 +285,7 @@ export function AiCaret({
         <SparklesIcon aria-hidden className="size-3 shrink-0" />
         <span className="truncate">{name}</span>
         {statusLabel && (
-          <span className="shrink-0 opacity-85" data-ai-caret-status="">
+          <span className="shrink-0" data-ai-caret-status="">
             · {statusLabel}
           </span>
         )}

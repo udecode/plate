@@ -227,7 +227,7 @@ function PendingQuestionnaireForm({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <BadgeHelpIcon className="size-4 shrink-0 text-primary" />
+          <BadgeHelpIcon className="size-4 shrink-0 text-foreground" />
           <span className="min-w-0 text-sm leading-snug font-medium">
             {spec.title ?? 'The agent needs your input'}
           </span>

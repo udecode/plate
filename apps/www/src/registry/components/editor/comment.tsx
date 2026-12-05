@@ -60,7 +60,7 @@ import { useUser, useUserDirectory } from './user-directory';
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
-    'border-b-2 border-b-highlight/70 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-highlight! data-comment-active:bg-highlight/40! dark:border-b-highlight/60 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-highlight/80 [&_[data-comment-id]]:bg-highlight/30',
+    'border-b-2 border-b-highlight/60 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-highlight/85! data-comment-active:bg-highlight/35! dark:border-b-highlight/55 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-highlight/75 [&_[data-comment-id]]:bg-highlight/30',
 };
 
 export const CommentKit = [

@@ -1218,7 +1218,7 @@ export function BoardFrameElement(
 
 // A suggested arrow or pen line keeps the suggestion's color over its own.
 const SUGGESTED_INK =
-  'data-[editor-authored-change]:text-[var(--suggestion-fg,var(--editor-primary,_var(--primary)))] [&[data-editor-authored-change]_[data-board-ink]]:text-[var(--suggestion-fg,var(--editor-primary,_var(--primary)))]!';
+  'data-[editor-authored-change]:text-[var(--suggestion-fg,var(--foreground))] [&[data-editor-authored-change]_[data-board-ink]]:text-[var(--suggestion-fg,var(--foreground))]!';
 
 export function BoardArrowElement(
   props: EditorElementProps<typeof BoardArrowPlugin>

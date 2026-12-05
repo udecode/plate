@@ -120,7 +120,7 @@ export function CitationElementStatic(
       className={
         formatted.hasUnresolved || formatted.hasCollision
           ? 'inline-flex items-baseline rounded border border-dashed border-amber-500/70 bg-amber-500/10 px-1 text-xs font-medium text-amber-800 dark:text-amber-300'
-          : 'inline-flex items-baseline rounded bg-primary/10 px-1 text-sm font-medium text-primary'
+          : 'inline-flex items-baseline rounded border border-border/60 bg-secondary px-1 text-sm font-medium text-secondary-foreground'
       }
       data-slot="citation-static"
     >

@@ -1,0 +1,14 @@
+---
+id: 2026-12-05-fix-light-surface-primary-contrast
+date: 2026-12-05
+status: draft
+kind: fix
+summary: 'Fix low-contrast text-primary styling on light surfaces across editor registry components'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-link-fix-low-contrast-text-164e067b","kind":"fix","migrationNotes":[]} -->
+
+- **`link`**, **`link-static`**, **`comment`**, **`citation`**, **`citation-static`**, **`footnote`**, **`footnote-static`**, **`find`**, **`date`**, **`date-static`**, **`ai-caret`**, **`dnd`**, **`database`**: Replace low-contrast `text-primary` styling on light surfaces with high-contrast foreground and secondary tokens so bright shadcn primary themes maintain WCAG AA (>=4.5:1) readability while keeping editor highlights and comment anchors soft.

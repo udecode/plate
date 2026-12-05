@@ -612,7 +612,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         {showDragOver && (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary/70 bg-background/90 text-sm font-medium text-primary"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary/70 bg-background/90 text-sm font-medium text-foreground"
           >
             <FileUp className="size-4" />
             Drop to upload

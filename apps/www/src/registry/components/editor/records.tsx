@@ -784,7 +784,7 @@ export function LedgerTableCellElement(
           'mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium select-none',
           cellResult.error
             ? 'bg-destructive/15 text-destructive'
-            : 'bg-primary/10 text-primary'
+            : 'bg-primary/15 text-foreground'
         )}
         contentEditable={false}
         data-editor-root-chrome-ignore="true"
@@ -2044,7 +2044,7 @@ function RelationChips({
           className={cn(
             'inline-flex max-w-40 items-center gap-1 truncate rounded px-1.5 py-0.5 text-[11px] font-medium',
             variant === 'relation'
-              ? 'bg-primary/10 text-primary'
+              ? 'bg-primary/15 text-foreground'
               : 'bg-muted text-muted-foreground'
           )}
           data-relation-chip={variant}
@@ -2275,7 +2275,9 @@ export function RelationalWorkspaceView({
         <span
           className={cn(
             'font-mono tabular-nums',
-            isFormulaError(value) ? 'text-destructive' : 'text-primary'
+            isFormulaError(value)
+              ? 'text-destructive'
+              : 'font-medium text-foreground'
           )}
           title={`=${col.formula}`}
         >

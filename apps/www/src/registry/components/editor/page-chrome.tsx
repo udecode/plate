@@ -339,7 +339,7 @@ function ActiveStoryEditor({
         }
       }}
     >
-      <span className="absolute start-0 -top-5 text-xs font-medium text-primary">
+      <span className="absolute start-0 -top-5 text-xs font-medium text-foreground">
         {label} · Esc to return
       </span>
       <EditorContent
@@ -1017,7 +1017,7 @@ export function CrossRefElement(
         className={cn(
           'mx-px inline-flex items-center gap-1 rounded px-1 align-baseline text-[0.92em] font-medium transition-colors',
           label
-            ? 'bg-primary/10 text-primary hover:bg-primary/15'
+            ? 'bg-primary/15 text-foreground hover:bg-primary/25'
             : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300',
           selected && 'ring-2 ring-ring'
         )}

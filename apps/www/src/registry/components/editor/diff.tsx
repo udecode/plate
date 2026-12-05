@@ -73,7 +73,7 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:rounded-xs',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:bg-editor-insert/22!',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:px-0.5',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:text-primary!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:text-foreground!',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:decoration-editor-insert',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:rounded-xs',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:bg-editor-delete/22!',

@@ -24,7 +24,7 @@ const ACTION_TONE: Record<TableMergeRowAction, string> = {
   delete: 'bg-destructive/10 text-destructive',
   error: 'bg-destructive/10 text-destructive',
   skip: 'bg-muted text-muted-foreground',
-  update: 'bg-primary/10 text-primary',
+  update: 'bg-primary/15 text-foreground',
 };
 
 const SUMMARY_PILLS = [

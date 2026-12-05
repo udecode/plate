@@ -437,7 +437,7 @@ function ColumnMapper({
                 </td>
                 <td className="px-2 py-2.5">
                   <div className="flex flex-wrap gap-1">
-                    <Chip className="bg-primary/10 text-primary">
+                    <Chip className="bg-primary/15 text-foreground">
                       {inferred?.kind ?? mapping.targetKind}
                     </Chip>
                     {inferred && inferred.formatHint !== 'plain' && (
@@ -687,7 +687,7 @@ function ImportPanel({
               <FileTextIcon
                 className={cn(
                   'mt-0.5 size-4 shrink-0',
-                  selected ? 'text-primary' : 'text-muted-foreground'
+                  selected ? 'text-foreground' : 'text-muted-foreground'
                 )}
               />
               <span className="min-w-0">

@@ -765,7 +765,7 @@ function FilterRulePill({
                           >
                             <OptionTag option={option} />
                             {selected && (
-                              <CheckIcon className="size-3.5 shrink-0 text-editor-primary" />
+                              <CheckIcon className="size-3.5 shrink-0 text-foreground" />
                             )}
                           </button>
                         );
@@ -1098,9 +1098,9 @@ export function DatabaseFilterBar({
                 {sorts.length === 1 && firstSort ? (
                   <>
                     {firstSort.direction === 'asc' ? (
-                      <ArrowUpIcon className="size-3 text-editor-primary" />
+                      <ArrowUpIcon className="size-3 text-foreground" />
                     ) : (
-                      <ArrowDownIcon className="size-3 text-editor-primary" />
+                      <ArrowDownIcon className="size-3 text-foreground" />
                     )}
                     <span className="max-w-40 truncate">
                       {firstSortProperty?.name ?? 'Sort'}
@@ -1108,7 +1108,7 @@ export function DatabaseFilterBar({
                   </>
                 ) : (
                   <>
-                    <ArrowUpDownIcon className="size-3 text-editor-primary" />
+                    <ArrowUpDownIcon className="size-3 text-foreground" />
                     <span>{sorts.length} sorts</span>
                   </>
                 )}
@@ -1290,7 +1290,8 @@ export function DatabaseQueryToolbar({
               aria-pressed={filterPickerOpen || filterBarOpen}
               className={cn(
                 iconButtonClassName,
-                (filterPickerOpen || filterBarOpen) && 'text-editor-primary'
+                (filterPickerOpen || filterBarOpen) &&
+                  'bg-accent text-accent-foreground'
               )}
               title="Filter"
               type="button"
@@ -1316,7 +1317,10 @@ export function DatabaseQueryToolbar({
         <button
           aria-label="Filter"
           aria-pressed={filterBarOpen || filterCount > 0}
-          className={cn(iconButtonClassName, 'text-editor-primary')}
+          className={cn(
+            iconButtonClassName,
+            'bg-accent text-accent-foreground'
+          )}
           onClick={onToggleFilterBar}
           title="Filter"
           type="button"
@@ -1335,7 +1339,7 @@ export function DatabaseQueryToolbar({
             aria-pressed={sortCount > 0}
             className={cn(
               iconButtonClassName,
-              sortCount > 0 && 'text-editor-primary'
+              sortCount > 0 && 'bg-accent text-accent-foreground'
             )}
             title="Sort"
             type="button"
@@ -1369,7 +1373,7 @@ export function DatabaseQueryToolbar({
               aria-pressed={hiddenCount > 0}
               className={cn(
                 iconButtonClassName,
-                hiddenCount > 0 && 'text-editor-primary'
+                hiddenCount > 0 && 'bg-accent text-accent-foreground'
               )}
               title={
                 hiddenCount > 0

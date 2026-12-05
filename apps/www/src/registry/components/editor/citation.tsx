@@ -314,7 +314,7 @@ export function CitationElement(
           'mx-0.5 inline-flex cursor-pointer items-baseline gap-1 rounded px-1.5 py-0.5 text-[0.875em] font-medium transition-colors select-none',
           isWarning
             ? 'border border-dashed border-amber-500/80 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
-            : 'bg-primary/10 text-primary hover:bg-primary/20',
+            : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground',
           selected && 'ring-2 ring-ring'
         )}
         contentEditable={false}
@@ -698,7 +698,7 @@ export function TufteSidenoteLayout({
                       ↩
                     </button>
                     <button
-                      className="rounded px-1 text-xs text-primary hover:bg-primary/10"
+                      className="rounded px-1 text-xs font-medium text-foreground underline decoration-foreground/35 underline-offset-2 hover:bg-accent hover:decoration-foreground"
                       onClick={() => {
                         if (editingFootnotes) {
                           setEditingFootnotes(false);
@@ -797,7 +797,7 @@ export function BibliographyPanel({ className }: { className?: string }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div className="flex items-center gap-2">
-          <BookOpenCheck className="size-4 text-primary" />
+          <BookOpenCheck className="size-4 text-foreground" />
           <h3 className="font-semibold text-foreground">
             References ({formattedEntries.length})
           </h3>
@@ -920,7 +920,7 @@ export function DiligenceGroundingPanel({
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" />
+          <Sparkles className="size-4 text-foreground" />
           <h3 className="text-sm font-semibold text-foreground">
             Corpus Grounding
           </h3>

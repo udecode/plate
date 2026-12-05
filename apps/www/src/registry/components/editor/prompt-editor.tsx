@@ -1696,7 +1696,7 @@ function PromptSkillOptions({
                 <div className="flex items-center gap-1.5">
                   <span className="truncate font-medium">${skill.label}</span>
                   {isPinned ? (
-                    <span className="rounded bg-primary/10 px-1 py-0.5 text-xs font-medium text-primary">
+                    <span className="rounded bg-primary/15 px-1 py-0.5 text-xs font-medium text-foreground">
                       Pinned
                     </span>
                   ) : null}
@@ -2418,7 +2418,7 @@ export function PromptEditor({
             markdownReveal &&
               '[&_[data-md-role=delimiter]]:font-normal [&_[data-md-role=delimiter]]:text-muted-foreground/60 [&_[data-md-role=content][data-md-token=bold]]:font-semibold [&_[data-md-role=content][data-md-token=italic]]:italic [&_[data-md-role=content][data-md-token=strike]]:line-through [&_[data-md-role=content][data-md-token=strike]]:text-muted-foreground [&_[data-md-role=content][data-md-token=code]]:rounded [&_[data-md-role=content][data-md-token=code]]:bg-muted/80 [&_[data-md-role=content][data-md-token=code]]:px-1 [&_[data-md-role=content][data-md-token=code]]:font-mono [&_[data-md-role=content][data-md-token=code]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:font-mono [&_[data-md-role=content][data-md-token=code-fence]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:text-muted-foreground [&_[data-md-role=content][data-md-token=heading]]:font-semibold [&_[data-md-role=content][data-md-token=blockquote]]:italic [&_[data-md-role=content][data-md-token=blockquote]]:text-muted-foreground [&_[data-md-role=content][data-md-token=link]]:underline [&_[data-md-role=content][data-md-token=link]]:decoration-muted-foreground/60 [&_[data-md-role=content][data-md-token=link]]:underline-offset-2',
             Boolean(slots?.length) &&
-              '[&_[data-slot-token=true]]:rounded [&_[data-slot-token=true]]:bg-primary/10 [&_[data-slot-token=true]]:px-1 [&_[data-slot-token=true]]:font-medium [&_[data-slot-token=true]]:text-primary',
+              '[&_[data-slot-token=true]]:rounded [&_[data-slot-token=true]]:bg-primary/15 [&_[data-slot-token=true]]:px-1 [&_[data-slot-token=true]]:font-medium [&_[data-slot-token=true]]:text-foreground',
             className
           )}
           data-drag-over={showDragOver ? 'true' : undefined}

@@ -2452,7 +2452,7 @@ function VoiceDictation({
                 onClick={listen}
                 type="button"
               >
-                <MicIcon className="size-4 text-primary" />
+                <MicIcon className="size-4 text-foreground" />
                 <span className="font-medium">Dictate live</span>
               </button>
             )}
