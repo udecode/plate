@@ -35,6 +35,7 @@ import {
   useEditorSelector,
   useElementSelected,
   usePath,
+  usePluginStore,
   useStateFieldValue,
 } from 'platejs/react';
 import * as React from 'react';
@@ -180,9 +181,9 @@ const toMargins = (margins: PageMargins | undefined) =>
       };
 
 const usePageSettings = (): PageSettings => {
-  const editor = useEditor();
   const persisted = useStateFieldValue(paginationPageField);
-  return persisted ?? editor.plugin(PaginationPlugin).api.getPage();
+  const defaultPage = usePluginStore(PaginationPlugin, 'page');
+  return persisted ?? defaultPage;
 };
 
 /** Point a story slot at its root, creating the root on first use. */
