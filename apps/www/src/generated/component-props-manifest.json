@@ -12080,10 +12080,22 @@
             "type": "boolean"
           },
           {
+            "name": "activeThreadId",
+            "required": false,
+            "type": "string | null",
+            "description": "Controls the open chat; `null` opens the first thread. Pair with `onActiveThreadIdChange`."
+          },
+          {
             "name": "agentName",
             "required": false,
             "type": "string",
             "default": "'Workspace AI'"
+          },
+          {
+            "name": "approvalMode",
+            "required": false,
+            "type": "WorkspaceAiApprovalMode",
+            "description": "Controls the approval mode; pair with `onApprovalModeChange`."
           },
           {
             "name": "automations",
@@ -12189,6 +12201,16 @@
             "default": "DEFAULT_WORKSPACE_AI_MODELS"
           },
           {
+            "name": "onActiveThreadIdChange",
+            "required": false,
+            "type": "(threadId: string | null) => void"
+          },
+          {
+            "name": "onApprovalModeChange",
+            "required": false,
+            "type": "(mode: WorkspaceAiApprovalMode) => void"
+          },
+          {
             "name": "onInsertText",
             "required": false,
             "type": "(text: string) => void",
@@ -12221,6 +12243,12 @@
             "description": "Called once the drawer has taken `pendingAsk`, so the host can clear it."
           },
           {
+            "name": "onThreadsChange",
+            "required": false,
+            "type": "(threads: readonly WorkspaceAiThread[]) => void",
+            "description": "Fires on every thread change, including each streamed chunk."
+          },
+          {
             "name": "open",
             "required": false,
             "type": "boolean",
@@ -12247,6 +12275,12 @@
             "name": "searchShortcut",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "threads",
+            "required": false,
+            "type": "readonly WorkspaceAiThread[]",
+            "description": "Controls the chat threads, such as ones loaded from storage; pair with `onThreadsChange`."
           },
           {
             "name": "userId",

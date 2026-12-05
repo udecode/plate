@@ -233,6 +233,10 @@ export interface WorkspaceAiRequest {
   readonly context: WorkspaceAiCompiledContext;
   /** Active memories in scope; empty while Incognito is on. */
   readonly memories?: readonly AgentMemoryEntry[];
+  /** Earlier turns of the active branch, oldest first. */
+  readonly messages?: ReadonlyArray<
+    Readonly<{ role: 'assistant' | 'user'; text: string }>
+  >;
   readonly model?: string;
   /** Streams text and tool progress into the reply while it is pending. */
   readonly onStream?: (event: WorkspaceAiStreamEvent) => void;
@@ -243,6 +247,7 @@ export interface WorkspaceAiRequest {
   /** Aborts when the user presses Stop. */
   readonly signal?: AbortSignal;
   readonly source: 'chat' | 'task';
+  readonly threadId?: string;
   readonly webSearch?: boolean;
 }
 
@@ -295,14 +300,18 @@ type Message =
       text: string;
     };
 
-type Thread = {
+export type WorkspaceAiThread = {
   activeBranchId: string;
   branches: readonly ThreadBranchNode[];
   id: string;
   messagesByBranch: Readonly<Record<string, readonly Message[]>>;
   /** The first prompt, or `null` until the thread has one. */
   title: string | null;
+  /** Last time a turn started or finished, for sorting saved chats. */
+  updatedAtMs?: number;
 };
+
+type Thread = WorkspaceAiThread;
 
 type DrawerView = 'chat' | 'memory' | 'skills' | 'tasks';
 
@@ -441,10 +450,15 @@ const toggleId = (ids: readonly string[], id: string) =>
 
 const newId = () => crypto.randomUUID().replaceAll('-', '');
 
-const createThread = (
-  scope: Readonly<{ ownerId: string; tenantId: string }>
-): Thread => {
-  const id = newId();
+export const createWorkspaceAiThread = (
+  scope: Readonly<{
+    id?: string;
+    ownerId: string;
+    tenantId: string;
+    title?: string | null;
+  }>
+): WorkspaceAiThread => {
+  const id = scope.id ?? newId();
   const branchId = `${id}-main`;
   const nowMs = Date.now();
 
@@ -468,7 +482,8 @@ const createThread = (
     ],
     id,
     messagesByBranch: { [branchId]: [] },
-    title: null,
+    title: scope.title ?? null,
+    updatedAtMs: nowMs,
   };
 };
 
@@ -1745,7 +1760,9 @@ const clampDelivery = (
 export function WorkspaceAiDrawer({
   access,
   activePageId,
+  activeThreadId: activeThreadIdProp,
   agentName = 'Workspace AI',
+  approvalMode: approvalModeProp,
   automations: automationsProp,
   canReadPage = allowAll,
   className,
@@ -1766,6 +1783,8 @@ export function WorkspaceAiDrawer({
   memories: memoriesProp,
   model: modelProp,
   models = DEFAULT_WORKSPACE_AI_MODELS,
+  onActiveThreadIdChange,
+  onApprovalModeChange,
   onInsertText,
   onMemoriesChange,
   onModelChange,
@@ -1773,6 +1792,7 @@ export function WorkspaceAiDrawer({
   onOpenPage,
   onPendingAskHandled,
   onSearchOpenChange,
+  onThreadsChange,
   open: openProp,
   pendingAsk,
   policy,
@@ -1780,11 +1800,16 @@ export function WorkspaceAiDrawer({
   respond,
   searchOpen,
   searchShortcut,
+  threads: threadsProp,
   userId,
 }: {
   access: WorkspaceAiAccessModel;
   activePageId: string;
+  /** Controls the open chat; `null` opens the first thread. Pair with `onActiveThreadIdChange`. */
+  activeThreadId?: string | null;
   agentName?: string;
+  /** Controls the approval mode; pair with `onApprovalModeChange`. */
+  approvalMode?: WorkspaceAiApprovalMode;
   /** Skills, connectors and scheduled tasks for the Skills and Tasks views. */
   automations?: WorkspaceAiAutomations;
   canReadPage?: (pageId: string) => boolean;
@@ -1814,6 +1839,8 @@ export function WorkspaceAiDrawer({
   /** Controls the selected model; pair with `onModelChange`. */
   model?: string;
   models?: readonly WorkspaceAiModelOption[];
+  onActiveThreadIdChange?: (threadId: string | null) => void;
+  onApprovalModeChange?: (mode: WorkspaceAiApprovalMode) => void;
   /** Replaces the default "Insert into page", which adds paragraphs below the selection. */
   onInsertText?: (text: string) => void;
   onMemoriesChange?: (memories: readonly AgentMemoryEntry[]) => void;
@@ -1823,6 +1850,8 @@ export function WorkspaceAiDrawer({
   /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
   onPendingAskHandled?: (id: number) => void;
   onSearchOpenChange: (open: boolean) => void;
+  /** Fires on every thread change, including each streamed chunk. */
+  onThreadsChange?: (threads: readonly WorkspaceAiThread[]) => void;
   /** Controls whether the drawer is open; pair with `onOpenChange`. */
   open?: boolean;
   /** A question asked from outside the drawer; each new `id` sends once. */
@@ -1837,6 +1866,8 @@ export function WorkspaceAiDrawer({
   respond: WorkspaceAiRespond;
   searchOpen: boolean;
   searchShortcut?: string;
+  /** Controls the chat threads, such as ones loaded from storage; pair with `onThreadsChange`. */
+  threads?: readonly WorkspaceAiThread[];
   /** Owner of memories and chat branches. Defaults to the first member. */
   userId?: string;
 }) {
@@ -1844,7 +1875,8 @@ export function WorkspaceAiDrawer({
   const tenantId = access.spaceId;
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
   const [view, setView] = React.useState<DrawerView>('chat');
-  const [approvalMode, setApprovalMode] = React.useState(defaultApprovalMode);
+  const [uncontrolledApprovalMode, setUncontrolledApprovalMode] =
+    React.useState(defaultApprovalMode);
   const [uncontrolledModel, setUncontrolledModel] = React.useState(
     () => defaultModel ?? models[0]?.id ?? 'auto'
   );
@@ -1863,12 +1895,11 @@ export function WorkspaceAiDrawer({
     Readonly<Record<string, string>>
   >({});
   const [editingPageId, setEditingPageId] = React.useState<string | null>(null);
-  const [threads, setThreads] = React.useState(() => [
-    createThread({ ownerId, tenantId }),
-  ]);
-  const [activeThreadId, setActiveThreadId] = React.useState<string | null>(
-    null
-  );
+  const [uncontrolledThreads, setUncontrolledThreads] = React.useState<
+    readonly WorkspaceAiThread[]
+  >(() => [createWorkspaceAiThread({ ownerId, tenantId })]);
+  const [uncontrolledActiveThreadId, setUncontrolledActiveThreadId] =
+    React.useState<string | null>(null);
   const [threadsOpen, setThreadsOpen] = React.useState(false);
   const [forkError, setForkError] = React.useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = React.useState(false);
@@ -1962,6 +1993,39 @@ export function WorkspaceAiDrawer({
   const selectModel = (next: string) => {
     if (modelProp === undefined) setUncontrolledModel(next);
     onModelChange?.(next);
+  };
+  const approvalMode = approvalModeProp ?? uncontrolledApprovalMode;
+  const setApprovalMode = (next: WorkspaceAiApprovalMode) => {
+    if (approvalModeProp === undefined) setUncontrolledApprovalMode(next);
+    onApprovalModeChange?.(next);
+  };
+  const threads = threadsProp ?? uncontrolledThreads;
+  // Stream chunks can land before the host re-renders with the last change, so
+  // each update builds on the newest list rather than this render's copy.
+  const threadsRef = React.useRef(threads);
+
+  React.useLayoutEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  const setThreads = (
+    update: (
+      current: readonly WorkspaceAiThread[]
+    ) => readonly WorkspaceAiThread[]
+  ) => {
+    const next = update(threadsRef.current);
+
+    threadsRef.current = next;
+    if (threadsProp === undefined) setUncontrolledThreads(next);
+    onThreadsChange?.(next);
+  };
+  const activeThreadId =
+    activeThreadIdProp === undefined
+      ? uncontrolledActiveThreadId
+      : activeThreadIdProp;
+  const setActiveThreadId = (next: string | null) => {
+    if (activeThreadIdProp === undefined) setUncontrolledActiveThreadId(next);
+    onActiveThreadIdChange?.(next);
   };
   const memories = memoriesProp ?? uncontrolledMemories;
   const setMemories = (next: readonly AgentMemoryEntry[]) => {
@@ -2276,10 +2340,30 @@ export function WorkspaceAiDrawer({
   const send = async (raw: string, extraPageIds: readonly string[] = []) => {
     const query = raw.trim();
 
-    if (!query || busy || !activeThread) return;
+    if (!query || busy) return;
 
-    const threadId = activeThread.id;
-    const branchId = activeThread.activeBranchId;
+    const chat = activeThread ?? createWorkspaceAiThread({ ownerId, tenantId });
+
+    if (!activeThread) {
+      setThreads((current) => [chat, ...current]);
+      setActiveThreadId(chat.id);
+    }
+
+    const threadId = chat.id;
+    const branchId = chat.activeBranchId;
+    const history = branchMessages(chat).flatMap((message) =>
+      message.text.trim()
+        ? [
+            {
+              role:
+                message.role === 'user'
+                  ? ('user' as const)
+                  : ('assistant' as const),
+              text: message.text,
+            },
+          ]
+        : []
+    );
     const pageId = activeAttached ? activePageId : null;
     const attached = dedupe([...attachedPageIds, ...extraPageIds]).filter(
       (id) => id !== pageId
@@ -2326,6 +2410,7 @@ export function WorkspaceAiDrawer({
         ],
       },
       title: thread.title ?? query,
+      updatedAtMs: Date.now(),
     }));
     setPendingThreadId(threadId);
 
@@ -2400,12 +2485,14 @@ export function WorkspaceAiDrawer({
             : {}),
           context,
           memories: scopedMemories,
+          messages: history,
           model,
           onStream,
           page: pageId ? (pageById(pageId) ?? null) : null,
           query,
           signal: controller.signal,
           source: 'chat',
+          threadId,
           webSearch,
         }),
         onStream,
@@ -2456,6 +2543,10 @@ export function WorkspaceAiDrawer({
       }));
     } finally {
       for (const item of sentAttachments) revokeAttachment(item);
+      updateThread(threadId, (thread) => ({
+        ...thread,
+        updatedAtMs: Date.now(),
+      }));
       if (runRef.current?.controller === controller) {
         runRef.current = null;
         setPendingThreadId(null);
@@ -2586,7 +2677,7 @@ export function WorkspaceAiDrawer({
     setThreadsOpen(false);
     if (messages.length === 0) return;
 
-    const thread = createThread({ ownerId, tenantId });
+    const thread = createWorkspaceAiThread({ ownerId, tenantId });
 
     setThreads((current) => [thread, ...current]);
     setActiveThreadId(thread.id);
