@@ -6473,6 +6473,8 @@
         "source-hash:partition:mention",
         "source-hash:partition:react-core",
         "source-hash:partition:standard-basic-nodes",
+        "source-hash:partition:sync",
+        "source-hash:partition:sync-server",
         "source-hash:partition:table"
       ],
       "inputs": [
@@ -6531,6 +6533,8 @@
         "source-hash:partition:core",
         "source-hash:partition:react-core",
         "source-hash:partition:static",
+        "source-hash:partition:sync",
+        "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:table-react"
       ],

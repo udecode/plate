@@ -4,6 +4,7 @@ import {
   defineEffect,
   definePlugin,
   ElementApi,
+  fractionalKeyBetween,
   HistoryPlugin,
   nanoid,
   NodeApi,
@@ -14,12 +15,16 @@ import {
   type Anchor,
   type Descendant,
   type Editor,
+  type EditorCommit,
   type EditorDocumentValue,
   type EditorEffectHistoryReplayResult,
+  type EditorJsonValue,
+  type EditorUpdateTransaction,
   type Location,
   type NamedRootKey,
   type NodeKey,
   type Path,
+  type PluginSchemaDeclaration,
   type Range,
   type Value,
 } from '../../core';
@@ -74,6 +79,23 @@ import {
   registerCommentRangeReader,
   unregisterCommentRangeReader,
 } from './comment-range-reader.internal';
+import {
+  buildMessageRecord,
+  buildThreadRecord,
+  COMMENT_MESSAGES_RECORD_SET,
+  COMMENT_THREADS_RECORD_SET,
+  commentMessagesByThreadIndex,
+  commentMessagesRecordSet,
+  commentThreadsRecordSet,
+  computeContentRevision,
+  encodeMessageRecordKey,
+  encodeThreadGenerationKey,
+  LOCAL_COMMENT_RECORD_WRITE,
+  materializeThreadFromRecords,
+  nextMessageOrder,
+  nextThreadOrder,
+  readRefusalCode,
+} from './comment-records.internal';
 import {
   type CommentAttachmentChange,
   createCommentThreadIndex,
@@ -417,8 +439,13 @@ export const encodeCommentAnchor = (
           : null;
     if (!children) return null;
     const stream = buildCommentRootStream(children, schema);
+    const commentsPlugin = editor.plugin(BaseCommentsPlugin);
+    const revision =
+      commentsPlugin.installed && commentsPlugin.store.get('storage') === 'crdt'
+        ? computeContentRevision(editor)
+        : editor.read.revision();
     return encodeCommentAnchorFromStream(stream, storedRange, {
-      revision: editor.read.revision(),
+      revision,
       root,
     });
   });
@@ -603,6 +630,9 @@ export type CommentsChange = Readonly<{
   ids: readonly string[];
 }>;
 
+/** Storage backend for `BaseCommentsPlugin`: `'external'` (default) or `'crdt'` (document CRDT records). */
+export type CommentStorageMode = 'crdt' | 'external';
+
 export type CommentsPluginState = {
   /** Loaded once, before mount, against the matching initial document. */
   initialComments: SavedComments | null;
@@ -610,6 +640,8 @@ export type CommentsPluginState = {
   mutate: (
     request: CommentMutationRequest
   ) => CommentMutationDecision | Promise<CommentMutationDecision>;
+  /** `'external'` (default) keeps app-owned storage; `'crdt'` backs comments with document CRDT records for native sync. */
+  storage: CommentStorageMode;
 };
 
 /** Per-presentation comment interaction state owned by `BaseCommentsPlugin`. */
@@ -620,9 +652,15 @@ export type CommentsPluginViewState = Readonly<{
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 const MAX_TOMBSTONES = 10_000;
 
+const defaultMutate: CommentsPluginState['mutate'] = ({ proposed }) => ({
+  status: 'commit',
+  thread: proposed,
+});
+
 const initialState: CommentsPluginState = {
   initialComments: null,
-  mutate: ({ proposed }) => ({ status: 'commit', thread: proposed }),
+  mutate: defaultMutate,
+  storage: 'external',
 };
 
 type InFlightMutation = {
@@ -641,7 +679,9 @@ type InFlightMutation = {
 /**
  * Owns comment records and their native range lifetime for one editor.
  * Load `initialComments` from the app's thread rows and quote-verified
- * `CommentAnchor` records, and save `api.anchors()` alongside the document.
+ * `CommentAnchor` records, and save `api.anchors()` alongside the document,
+ * or opt into `storage: 'crdt'` to store and sync threads, messages, resolve
+ * state, and quote-verified anchors natively in document CRDT records.
  * Successful local thread creation joins session undo after durable commit,
  * except when `history: 'skip'`, through a read-only view, or on a
  * `propose-only` view.
@@ -652,8 +692,23 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   initialViewState: (): CommentsPluginViewState => ({
     activeIds: EMPTY_IDS,
   }),
+  schema: ({ initialState: state }): PluginSchemaDeclaration =>
+    state.storage === 'crdt'
+      ? {
+          records: {
+            [COMMENT_THREADS_RECORD_SET]: commentThreadsRecordSet,
+            [COMMENT_MESSAGES_RECORD_SET]: commentMessagesRecordSet,
+          },
+        }
+      : { records: {} },
 }).extend(({ editor, store }) => {
   const runtimeOwner = getInternalEditorRuntimeOwner(editor);
+  const isCrdtStorage = store.get('storage') === 'crdt';
+  const localWriteToken = Symbol('comments.local-record-write');
+  let suppressNextProposeOnlyCommit = false;
+  const crdtThreadIds = new Set<string>();
+  const threadGenerations = new Map<string, string>();
+  const messageThreadIds = new Map<string, string>();
   const threads = new Map<string, CommentThread>();
   const anchors = new Map<string, Anchor<Range>>();
   // Live anchors saved while their thread is not loaded here; they paint nothing.
@@ -715,7 +770,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   });
 
   const storedRevision = () =>
-    withStoredAuthoredRead(editor, () => editor.read.revision());
+    withStoredAuthoredRead(editor, () =>
+      isCrdtStorage ? computeContentRevision(editor) : editor.read.revision()
+    );
 
   const getRootStream = (
     root: NamedRootKey | undefined,
@@ -1028,7 +1085,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         pendingBeforeDocument = null;
       }
       if (destroyed) return;
+      const consumedProposeOnlyWrite = suppressNextProposeOnlyCommit;
+      if (consumedProposeOnlyWrite) {
+        suppressNextProposeOnlyCommit = false;
+      }
+      const isOwnRecordWrite =
+        consumedProposeOnlyWrite ||
+        commit.annotations[LOCAL_COMMENT_RECORD_WRITE.key] === localWriteToken;
+      const isSnapshotCommit = commit.tags.includes('collaboration-snapshot');
+      const isReplaceCommit = commit.changed.hasAny('replace');
+      const hasCrdtRecordDeltas =
+        isCrdtStorage &&
+        !isOwnRecordWrite &&
+        (commit.changed.hasAny('records') ||
+          isSnapshotCommit ||
+          isReplaceCommit);
+
       if (
+        !hasCrdtRecordDeltas &&
         unresolvedAnchors.size() === 0 &&
         anchors.size === 0 &&
         orphans.size === 0
@@ -1036,7 +1110,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         return;
       }
 
-      const isSnapshotCommit = commit.tags.includes('collaboration-snapshot');
+      const snapshotDetachedIds = new Set<string>();
       if (isSnapshotCommit || unresolvedAnchors.size() > 0) {
         const isHydration =
           commit.changed.hasAny('replace') || isSnapshotCommit;
@@ -1343,6 +1417,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               lastLiveRanges.delete(id);
               releaseIfUnheld(id, live);
               setUnresolvedAnchor(id, primary);
+              snapshotDetachedIds.add(id);
               changedIds.add(id);
             }
           };
@@ -1809,6 +1884,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
       }
 
+      if (hasCrdtRecordDeltas) {
+        reconcileCrdtRecordsFromCommit(
+          commit,
+          isSnapshotCommit || isReplaceCommit,
+          snapshotDetachedIds
+        );
+      }
+
+      const crdtAnchorRefreshIds = new Set<string>();
       if (anchors.size > 0 || orphans.size > 0) {
         let clearedParked = false;
         for (const changedAnchor of commit.changed.anchors()) {
@@ -1826,6 +1910,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           );
           if (nextRange) {
             lastLiveRanges.set(id, nextRange);
+            if (anchors.get(id) === anchor && crdtThreadIds.has(id)) {
+              crdtAnchorRefreshIds.add(id);
+            }
             if (
               anchors.get(id) === anchor &&
               unresolvedAnchors.has(id) &&
@@ -1845,7 +1932,322 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           announceAnchors();
         }
       }
+
+      if (
+        isCrdtStorage &&
+        !isOwnRecordWrite &&
+        !isSnapshotCommit &&
+        !isReplaceCommit &&
+        !commit.tags.includes('collaboration') &&
+        crdtThreadIds.size > 0 &&
+        commit.changed.hasAny('document')
+      ) {
+        refreshCrdtAnchorsAfterLocalEdit(commit, crdtAnchorRefreshIds);
+      }
     });
+  };
+
+  const sameStoredAnchor = (
+    left: CommentAnchor | null | undefined,
+    right: CommentAnchor | null | undefined
+  ): boolean => {
+    if (!left || !right) return left === right;
+    return (
+      left.root === right.root &&
+      left.start.elementId === right.start.elementId &&
+      left.start.offset === right.start.offset &&
+      left.end.elementId === right.end.elementId &&
+      left.end.offset === right.end.offset &&
+      left.quote.exact === right.quote.exact &&
+      left.quote.prefix === right.quote.prefix &&
+      left.quote.suffix === right.quote.suffix
+    );
+  };
+
+  const refreshCrdtAnchorsAfterLocalEdit = (
+    commit: EditorCommit,
+    anchorCandidates: Set<string>
+  ) => {
+    // Also detect in-place equal-length text replacements inside blocks holding CRDT anchors.
+    const rootsToCheck = new Set<NamedRootKey | undefined>();
+    for (const id of crdtThreadIds) {
+      const live = anchors.get(id);
+      if (live) rootsToCheck.add(live.root);
+    }
+    const touchedTextKeys = new Set<NodeKey>();
+    for (const root of rootsToCheck) {
+      for (const key of commit.changed.nodeKeys('text', root)) {
+        touchedTextKeys.add(key);
+      }
+    }
+    if (touchedTextKeys.size > 0) {
+      withStoredAuthoredRead(editor, () => {
+        for (const id of crdtThreadIds) {
+          if (anchorCandidates.has(id)) continue;
+          const live = anchors.get(id);
+          if (!live) continue;
+          const range = resolveStoredAnchor(live);
+          if (!range) continue;
+          const startKey = editor.key(RangeApi.start(range).path);
+          const endKey = editor.key(RangeApi.end(range).path);
+          if (
+            (startKey && touchedTextKeys.has(startKey)) ||
+            (endKey && touchedTextKeys.has(endKey))
+          ) {
+            anchorCandidates.add(id);
+          }
+        }
+      });
+    }
+    if (anchorCandidates.size === 0) return;
+
+    const streamCache = new Map<string, CommentRootStream | null>();
+    const revision = storedRevision();
+    const patches: Array<Readonly<{ anchor: CommentAnchor; id: string }>> = [];
+
+    for (const id of anchorCandidates) {
+      if (!crdtThreadIds.has(id)) continue;
+      const live = anchors.get(id);
+      if (!live) continue;
+      const range = withStoredAuthoredRead(editor, () => {
+        const resolved = resolveStoredAnchor(live);
+        return resolved && !editor.read.ranges.isEmpty(resolved)
+          ? resolved
+          : null;
+      });
+      if (!range) continue;
+      const fresh = encodeStoredRange(range, revision, streamCache);
+      if (!fresh) continue;
+      const existingRec = editor.read.records.get(commentThreadsRecordSet, id);
+      if (!existingRec) continue;
+      const existingAnchor = existingRec.anchor as
+        | CommentAnchor
+        | null
+        | undefined;
+      if (sameStoredAnchor(existingAnchor, fresh)) continue;
+      lastEncodedAnchors.set(id, fresh);
+      patches.push({ anchor: fresh, id });
+    }
+    if (patches.length === 0) return;
+
+    try {
+      editor.update.result((tx) => {
+        tx.tags.add('history-skip');
+        tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+        for (const { anchor, id } of patches) {
+          if (editor.read.records.has(commentThreadsRecordSet, id)) {
+            tx.records.patch(commentThreadsRecordSet, id, {
+              set: { anchor: anchor as unknown as EditorJsonValue },
+            });
+          }
+        }
+      });
+    } catch {
+      // Best-effort anchor refresh; live anchor remains mapped locally.
+    }
+  };
+
+  const reconcileCrdtRecordsFromCommit = (
+    commit: EditorCommit,
+    fullSync: boolean,
+    snapshotDetachedIds: ReadonlySet<string>
+  ) => {
+    const affectedThreadIds = new Set<string>();
+    if (fullSync) {
+      for (const id of editor.read.records.ids(commentThreadsRecordSet)) {
+        affectedThreadIds.add(id);
+      }
+      for (const id of crdtThreadIds) {
+        affectedThreadIds.add(id);
+      }
+    } else {
+      for (const delta of commit.changed.records(commentThreadsRecordSet)) {
+        affectedThreadIds.add(delta.id);
+      }
+      for (const delta of commit.changed.records(commentMessagesRecordSet)) {
+        if (delta.action === 'drop') {
+          const mappedThreadId = messageThreadIds.get(delta.id);
+          if (mappedThreadId) affectedThreadIds.add(mappedThreadId);
+          messageThreadIds.delete(delta.id);
+        } else {
+          const msgRec = editor.read.records.get(
+            commentMessagesRecordSet,
+            delta.id
+          );
+          if (msgRec && typeof msgRec.threadId === 'string') {
+            affectedThreadIds.add(msgRec.threadId);
+            messageThreadIds.set(delta.id, msgRec.threadId);
+          }
+        }
+      }
+    }
+    if (affectedThreadIds.size === 0) return;
+
+    const changedIds = new Set<string>();
+    const visibilityChangedIds = new Set<string>();
+    const anchorsChangedIds = new Set<string>();
+    const idsToPrune = new Set<string>();
+    const streamCache = new Map<string, CommentRootStream | null>();
+    let cachedRevision: string | undefined;
+    const readRevision = () => {
+      cachedRevision ??= storedRevision();
+      return cachedRevision;
+    };
+
+    for (const id of affectedThreadIds) {
+      const materialized = materializeThreadFromRecords(editor, id);
+      if (!materialized) {
+        if (!crdtThreadIds.has(id) && !threads.has(id)) continue;
+        // Only prune threads owned by CRDT records (never wipe external/applyRemote threads).
+        if (!crdtThreadIds.has(id)) continue;
+        crdtThreadIds.delete(id);
+        threadGenerations.delete(id);
+        const existing = threads.get(id);
+        const previousAnchor = anchors.get(id);
+        const previousOrphan = orphans.get(id);
+        const hadUnresolved = unresolvedAnchors.has(id);
+        threads.delete(id);
+        anchors.delete(id);
+        orphans.delete(id);
+        lastLiveRanges.delete(id);
+        deleteUnresolvedAnchor(id);
+        lastEncodedAnchors.delete(id);
+        if (queues.has(id)) {
+          generations.set(id, (generations.get(id) ?? 0) + 1);
+        }
+        releaseIfUnheld(id, previousAnchor);
+        releaseIfUnheld(id, previousOrphan);
+        if (existing || previousAnchor || previousOrphan || hadUnresolved) {
+          changedIds.add(id);
+          if (existing) {
+            visibilityChangedIds.add(id);
+            idsToPrune.add(id);
+          }
+          if (previousAnchor || previousOrphan || hadUnresolved) {
+            anchorsChangedIds.add(id);
+          }
+        }
+        continue;
+      }
+
+      const {
+        anchor: rawAnchor,
+        generation,
+        messageRecordKeys,
+        thread,
+      } = materialized;
+      crdtThreadIds.add(id);
+      threadGenerations.set(id, generation);
+      for (const key of messageRecordKeys) {
+        messageThreadIds.set(key, id);
+      }
+
+      const existing = threads.get(id);
+      const previousAnchor = anchors.get(id);
+      const previousOrphan = orphans.get(id);
+      const hasLiveAnchor = hasAttachedLiveAnchor(previousAnchor);
+      const threadChanged = !existing || !isEqual(existing, thread);
+      let anchorTouched = false;
+
+      if (thread.target.type === 'range') {
+        if (snapshotDetachedIds.has(id)) {
+          // Keep just-detached snapshot anchor unresolved rather than re-attaching via Tier 3.
+        } else if (hasLiveAnchor) {
+          orphans.delete(id);
+          deleteUnresolvedAnchor(id);
+        } else if (rawAnchor) {
+          const preservedCollapsedAnchor = previousAnchor ?? previousOrphan;
+          const rev = readRevision();
+          const stream = getRootStream(rawAnchor.root, streamCache);
+          const resolved = stream
+            ? resolveCommentAnchor(stream, rawAnchor, {
+                allowTier3: !preservedCollapsedAnchor,
+                currentRevision: rev,
+                root: rawAnchor.root,
+              })
+            : null;
+          orphans.delete(id);
+          if (resolved) {
+            deleteUnresolvedAnchor(id);
+            const live = anchorAt(resolved.range);
+            anchors.set(id, live);
+            trackLiveRange(id, live);
+            lastEncodedAnchors.set(
+              id,
+              (stream &&
+                encodeCommentAnchorFromStream(stream, resolved.range, {
+                  revision: rev,
+                  root: rawAnchor.root,
+                })) ??
+                rawAnchor
+            );
+            if (previousAnchor && previousAnchor !== live) {
+              releaseIfUnheld(id, previousAnchor);
+            }
+            if (previousOrphan && previousOrphan !== live) {
+              releaseIfUnheld(id, previousOrphan);
+            }
+            anchorTouched = true;
+          } else {
+            if (preservedCollapsedAnchor) {
+              anchors.set(id, preservedCollapsedAnchor);
+            } else {
+              anchors.delete(id);
+            }
+            if (!isEqual(unresolvedAnchors.get(id), rawAnchor)) {
+              setUnresolvedAnchor(id, rawAnchor);
+              anchorTouched = true;
+            }
+          }
+        }
+      } else if (
+        previousAnchor ||
+        previousOrphan ||
+        unresolvedAnchors.has(id)
+      ) {
+        anchors.delete(id);
+        orphans.delete(id);
+        lastLiveRanges.delete(id);
+        deleteUnresolvedAnchor(id);
+        lastEncodedAnchors.delete(id);
+        releaseIfUnheld(id, previousAnchor);
+        releaseIfUnheld(id, previousOrphan);
+        anchorTouched = true;
+      }
+
+      if (!threadChanged && !anchorTouched) continue;
+
+      threads.set(id, thread);
+      changedIds.add(id);
+      if (
+        Boolean(existing) !== Boolean(thread) ||
+        Boolean(existing?.resolution) !== Boolean(thread.resolution)
+      ) {
+        visibilityChangedIds.add(id);
+      }
+      if (thread.resolution) {
+        idsToPrune.add(id);
+      }
+      if (anchorTouched) {
+        anchorsChangedIds.add(id);
+      }
+    }
+
+    if (changedIds.size === 0) return;
+
+    rebuildSnapshot();
+    let announce = () => {
+      if (visibilityChangedIds.size > 0) {
+        refreshIds([...visibilityChangedIds]);
+      }
+    };
+    if (anchorsChangedIds.size > 0) {
+      syncSource();
+      announce = refreshViews([...anchorsChangedIds]);
+    }
+    idsToPrune.forEach((id) => pruneActiveId(id));
+    announce();
+    publish({ threads: [...changedIds] });
   };
 
   const seed = store.get('initialComments');
@@ -1940,10 +2342,66 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   };
 
   const initialize = () => {
-    if (initialComments) {
+    const existingCrdtThreads = isCrdtStorage
+      ? editor.read.records.ordered(commentThreadsRecordSet)
+      : [];
+
+    if (existingCrdtThreads.length > 0) {
+      // CRDT records are the single source of truth when already present in the document.
+      threads.clear();
+      const streamCache = new Map<string, CommentRootStream | null>();
+      const revision = storedRevision();
+
+      for (const [entryId] of existingCrdtThreads) {
+        const materialized = materializeThreadFromRecords(editor, entryId);
+        if (!materialized) continue;
+        const {
+          anchor: rawAnchor,
+          generation,
+          messageRecordKeys,
+          thread,
+        } = materialized;
+        crdtThreadIds.add(thread.id);
+        threadGenerations.set(thread.id, generation);
+        for (const key of messageRecordKeys) {
+          messageThreadIds.set(key, thread.id);
+        }
+        threads.set(thread.id, thread);
+        if (thread.target.type === 'range' && rawAnchor) {
+          const stream = getRootStream(rawAnchor.root, streamCache);
+          const resolved = stream
+            ? resolveCommentAnchor(stream, rawAnchor, {
+                allowTier3: true,
+                currentRevision: revision,
+                root: rawAnchor.root,
+              })
+            : null;
+          if (resolved) {
+            const live = anchorAt(resolved.range);
+            anchors.set(thread.id, live);
+            trackLiveRange(thread.id, live);
+            lastEncodedAnchors.set(
+              thread.id,
+              (stream &&
+                encodeCommentAnchorFromStream(stream, resolved.range, {
+                  revision,
+                  root: rawAnchor.root,
+                })) ??
+                rawAnchor
+            );
+          } else {
+            setUnresolvedAnchor(thread.id, rawAnchor);
+          }
+        }
+      }
+      rebuildSnapshot();
+    } else if (initialComments) {
       const loaded = admitAnchors(initialComments, orphans);
       const previousOrphans = [...orphans];
-      loaded.anchors.forEach((anchor, id) => anchors.set(id, anchor));
+      loaded.anchors.forEach((anchor, id) => {
+        anchors.set(id, anchor);
+        trackLiveRange(id, anchor);
+      });
       orphans.clear();
       loaded.orphans.forEach((anchor, id) => {
         orphans.set(id, anchor);
@@ -2596,6 +3054,473 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     });
   };
 
+  type CrdtWriteRequest = Readonly<{
+    commandEditor: RuntimeAnyEditor;
+    createHistoryStep?: (
+      canonical: CommentThread
+    ) => CommentCreationHistoryTransition | null;
+    operation: CommentOperation;
+    restoreActiveIds?: () => () => void;
+  }>;
+
+  const commitCrdtMutation = (
+    id: string,
+    previous: CommentThread | null,
+    canonical: CommentThread | null,
+    anchor: Anchor<Range> | undefined,
+    encodedAnchor: CommentAnchor | null | undefined,
+    crdtWrite: CrdtWriteRequest,
+    afterWrite?: () => void,
+    activateHandoff?: () => void
+  ): CommentMutationResult => {
+    const prevThread = threads.get(id);
+    const prevAnchor = anchors.get(id);
+    const prevOrphan = orphans.get(id);
+    const prevUnresolved = unresolvedAnchors.get(id);
+    const prevLastEncoded = lastEncodedAnchors.get(id);
+    const prevLastLiveRange = lastLiveRanges.get(id);
+    const prevComposer = composer;
+    const prevSnapshot = snapshot;
+    const prevCrdtTracked = crdtThreadIds.has(id);
+    const prevGeneration = threadGenerations.get(id);
+
+    const existingRec = editor.read.records.get(commentThreadsRecordSet, id);
+    let nextGeneration: string | undefined = prevGeneration;
+    let nextCrdtTracked = prevCrdtTracked;
+    const addedMessageKeys: string[] = [];
+    const droppedMessageKeys: string[] = [];
+    let hasRecordOps = false;
+
+    const currentAnchorForThread = (
+      source: CommentThread
+    ): CommentAnchor | null => {
+      if (source.target.type !== 'range') return null;
+      if (encodedAnchor) return encodedAnchor;
+      const live = anchors.get(source.id);
+      if (live) {
+        const range = withStoredAuthoredRead(editor, () => {
+          const resolved = resolveStoredAnchor(live);
+          return resolved && !editor.read.ranges.isEmpty(resolved)
+            ? resolved
+            : null;
+        });
+        if (range) {
+          const encoded = encodeStoredRange(range, storedRevision());
+          if (encoded) return encoded;
+        }
+      }
+      return (
+        lastEncodedAnchors.get(source.id) ??
+        unresolvedAnchors.get(source.id) ??
+        null
+      );
+    };
+
+    let applyCrdtOps: (tx: EditorUpdateTransaction) => void = () => {};
+
+    if (canonical === null) {
+      if (existingRec) {
+        hasRecordOps = true;
+        const dropGen = existingRec.generation;
+        const indexedKeys = editor.read.index(
+          commentMessagesByThreadIndex,
+          encodeThreadGenerationKey(id, dropGen)
+        );
+        const keysToDrop = new Set<string>(indexedKeys);
+        for (const msg of previous?.messages ?? []) {
+          keysToDrop.add(encodeMessageRecordKey(id, dropGen, msg.id));
+        }
+        droppedMessageKeys.push(...keysToDrop);
+        applyCrdtOps = (tx) => {
+          for (const key of keysToDrop) {
+            if (editor.read.records.has(commentMessagesRecordSet, key)) {
+              tx.records.drop(commentMessagesRecordSet, key);
+            }
+          }
+          tx.records.drop(commentThreadsRecordSet, id);
+        };
+      }
+      nextCrdtTracked = false;
+      nextGeneration = undefined;
+    } else if (crdtWrite.operation === 'createThread') {
+      hasRecordOps = true;
+      // Mint a fresh generation on every create/redo so stale offline replies from a deleted generation never resurrect.
+      const generation = nanoid();
+      const threadOrder = nextThreadOrder(editor);
+      const threadPayload = buildThreadRecord(
+        canonical,
+        encodedAnchor,
+        threadOrder,
+        generation
+      );
+      const messageWrites: Array<
+        Readonly<{
+          key: string;
+          payload: ReturnType<typeof buildMessageRecord>;
+        }>
+      > = [];
+      let prevOrder: string | null = null;
+      for (const msg of canonical.messages) {
+        const msgOrder = fractionalKeyBetween(prevOrder, null);
+        prevOrder = msgOrder;
+        const key = encodeMessageRecordKey(id, generation, msg.id);
+        addedMessageKeys.push(key);
+        messageWrites.push({
+          key,
+          payload: buildMessageRecord(id, generation, msg, msgOrder),
+        });
+      }
+      nextGeneration = generation;
+      nextCrdtTracked = true;
+      applyCrdtOps = (tx) => {
+        tx.records.put(commentThreadsRecordSet, id, threadPayload);
+        for (const item of messageWrites) {
+          tx.records.put(commentMessagesRecordSet, item.key, item.payload);
+        }
+      };
+    } else if (previous) {
+      hasRecordOps = true;
+      const needsMaterialize = !existingRec;
+      const generation = existingRec?.generation ?? prevGeneration ?? 'seed';
+      const seedWrites: Array<
+        Readonly<{
+          key: string;
+          payload: ReturnType<typeof buildMessageRecord>;
+        }>
+      > = [];
+      let seedLastOrder: string | null = null;
+      let seedThreadPayload: ReturnType<typeof buildThreadRecord> | null = null;
+
+      if (needsMaterialize) {
+        seedThreadPayload = buildThreadRecord(
+          previous,
+          currentAnchorForThread(previous),
+          nextThreadOrder(editor),
+          generation
+        );
+        for (const msg of previous.messages) {
+          const msgOrder = fractionalKeyBetween(seedLastOrder, null);
+          seedLastOrder = msgOrder;
+          const key = encodeMessageRecordKey(id, generation, msg.id);
+          addedMessageKeys.push(key);
+          seedWrites.push({
+            key,
+            payload: buildMessageRecord(id, generation, msg, msgOrder),
+          });
+        }
+      }
+
+      const prevMsgsById = new Map(previous.messages.map((m) => [m.id, m]));
+      const nextMsgsById = new Map(canonical.messages.map((m) => [m.id, m]));
+
+      const threadSet: {
+        data?: EditorJsonValue;
+        excerpt?: string;
+        resolution?: EditorJsonValue;
+      } = {};
+      const threadUnset: Array<'data' | 'resolution'> = [];
+      if (!isEqual(previous.resolution, canonical.resolution)) {
+        if (canonical.resolution === null) {
+          threadUnset.push('resolution');
+        } else {
+          threadSet.resolution = canonical.resolution;
+        }
+      }
+      if (!isEqual(previous.data, canonical.data)) {
+        if (canonical.data === undefined) {
+          threadUnset.push('data');
+        } else {
+          threadSet.data = canonical.data;
+        }
+      }
+      if (previous.excerpt !== canonical.excerpt) {
+        threadSet.excerpt = canonical.excerpt;
+      }
+
+      const addedMessages: Array<
+        Readonly<{
+          key: string;
+          payload: ReturnType<typeof buildMessageRecord>;
+        }>
+      > = [];
+      let runningOrder = needsMaterialize ? seedLastOrder : null;
+      for (const msg of canonical.messages) {
+        if (prevMsgsById.has(msg.id)) continue;
+        const msgOrder =
+          runningOrder !== null
+            ? fractionalKeyBetween(runningOrder, null)
+            : nextMessageOrder(editor, id, generation);
+        runningOrder = msgOrder;
+        const key = encodeMessageRecordKey(id, generation, msg.id);
+        addedMessageKeys.push(key);
+        addedMessages.push({
+          key,
+          payload: buildMessageRecord(id, generation, msg, msgOrder),
+        });
+      }
+
+      const patchedMessages: Array<
+        Readonly<{
+          key: string;
+          set: {
+            body?: EditorJsonValue;
+            data?: EditorJsonValue;
+            editedAt?: string;
+          };
+          unset: Array<'data' | 'editedAt'>;
+        }>
+      > = [];
+      for (const msg of canonical.messages) {
+        const prevMsg = prevMsgsById.get(msg.id);
+        if (!prevMsg) continue;
+        const set: {
+          body?: EditorJsonValue;
+          data?: EditorJsonValue;
+          editedAt?: string;
+        } = {};
+        const unset: Array<'data' | 'editedAt'> = [];
+        if (!isEqual(prevMsg.body, msg.body)) {
+          set.body = msg.body as unknown as EditorJsonValue;
+        }
+        if (prevMsg.editedAt !== msg.editedAt) {
+          if (msg.editedAt === undefined) unset.push('editedAt');
+          else set.editedAt = msg.editedAt;
+        }
+        if (!isEqual(prevMsg.data, msg.data)) {
+          if (msg.data === undefined) unset.push('data');
+          else set.data = msg.data;
+        }
+        if (Object.keys(set).length > 0 || unset.length > 0) {
+          const key = encodeMessageRecordKey(id, generation, msg.id);
+          patchedMessages.push({ key, set, unset });
+        }
+      }
+
+      const removedKeys: string[] = [];
+      for (const prevMsg of previous.messages) {
+        if (!nextMsgsById.has(prevMsg.id)) {
+          const key = encodeMessageRecordKey(id, generation, prevMsg.id);
+          removedKeys.push(key);
+          droppedMessageKeys.push(key);
+        }
+      }
+
+      nextGeneration = generation;
+      nextCrdtTracked = true;
+
+      applyCrdtOps = (tx) => {
+        if (seedThreadPayload) {
+          tx.records.put(commentThreadsRecordSet, id, seedThreadPayload);
+          for (const item of seedWrites) {
+            tx.records.put(commentMessagesRecordSet, item.key, item.payload);
+          }
+        }
+        if (Object.keys(threadSet).length > 0 || threadUnset.length > 0) {
+          tx.records.patch(commentThreadsRecordSet, id, {
+            ...(Object.keys(threadSet).length > 0 ? { set: threadSet } : {}),
+            ...(threadUnset.length > 0 ? { unset: threadUnset } : {}),
+          });
+        }
+        for (const item of addedMessages) {
+          tx.records.put(commentMessagesRecordSet, item.key, item.payload);
+        }
+        for (const item of patchedMessages) {
+          tx.records.patch(commentMessagesRecordSet, item.key, {
+            ...(Object.keys(item.set).length > 0 ? { set: item.set } : {}),
+            ...(item.unset.length > 0 ? { unset: item.unset } : {}),
+          });
+        }
+        for (const key of removedKeys) {
+          if (editor.read.records.has(commentMessagesRecordSet, key)) {
+            tx.records.drop(commentMessagesRecordSet, key);
+          }
+        }
+      };
+    }
+
+    // Apply in-memory state first so commit observers see finished state,
+    // holding displaced anchors until the CRDT write is admitted.
+    if (canonical) {
+      threads.set(id, canonical);
+      if (anchor) {
+        anchors.set(id, anchor);
+        trackLiveRange(id, anchor);
+        deleteUnresolvedAnchor(id);
+      }
+      if (encodedAnchor) {
+        lastEncodedAnchors.set(id, encodedAnchor);
+      }
+      orphans.delete(id);
+    } else {
+      threads.delete(id);
+      anchors.delete(id);
+      lastLiveRanges.delete(id);
+      if (!orphans.has(id)) {
+        deleteUnresolvedAnchor(id);
+        lastEncodedAnchors.delete(id);
+      }
+    }
+    const retiredComposer = canonical && composer?.id === id ? composer : null;
+    const handoff = retiredComposer !== null;
+    if (handoff) composer = null;
+    const visibilityChanged =
+      Boolean(prevThread) !== Boolean(canonical) ||
+      Boolean(prevThread?.resolution) !== Boolean(canonical?.resolution);
+    rebuildSnapshot({ handoff });
+    let announce = () => {
+      if (visibilityChanged) refreshIds([id]);
+    };
+    const anchorChanged = prevAnchor !== anchors.get(id);
+    if (anchorChanged) {
+      syncSource();
+      announce = refreshViews([id]);
+    }
+
+    const restoreActive =
+      handoff && activateHandoff && canonical && !canonical.resolution
+        ? crdtWrite.restoreActiveIds?.()
+        : undefined;
+    if (handoff && activateHandoff && canonical && !canonical.resolution) {
+      runEditorObserver(editor, 'after-commit', activateHandoff, 'comments');
+    }
+
+    const rollbackMemory = () => {
+      if (prevThread !== undefined) threads.set(id, prevThread);
+      else threads.delete(id);
+      if (prevAnchor !== undefined) anchors.set(id, prevAnchor);
+      else anchors.delete(id);
+      if (prevOrphan !== undefined) orphans.set(id, prevOrphan);
+      else orphans.delete(id);
+      if (prevUnresolved !== undefined) setUnresolvedAnchor(id, prevUnresolved);
+      else deleteUnresolvedAnchor(id);
+      if (prevLastEncoded !== undefined) {
+        lastEncodedAnchors.set(id, prevLastEncoded);
+      } else {
+        lastEncodedAnchors.delete(id);
+      }
+      if (prevLastLiveRange !== undefined) {
+        lastLiveRanges.set(id, prevLastLiveRange);
+      } else {
+        lastLiveRanges.delete(id);
+      }
+      composer = prevComposer;
+      snapshot = prevSnapshot;
+      restoreActive?.();
+      if (anchorChanged) {
+        syncSource();
+        refreshViews([id]);
+      }
+    };
+
+    const historyStep =
+      canonical && crdtWrite.createHistoryStep
+        ? crdtWrite.createHistoryStep(canonical)
+        : null;
+
+    if (hasRecordOps) {
+      const writeEditor: Editor =
+        isProposeOnlyView(crdtWrite.commandEditor) ||
+        !crdtWrite.commandEditor.read.view.isReadOnly()
+          ? (crdtWrite.commandEditor as Editor)
+          : editor;
+
+      if (historyStep) {
+        try {
+          const histResult = recordEditorHistoryEffect(
+            crdtWrite.commandEditor,
+            commentCreationHistoryEffect,
+            historyStep,
+            (tx) => {
+              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+              applyCrdtOps(tx);
+            }
+          );
+          if (histResult.status !== 'recorded') {
+            rollbackMemory();
+            return {
+              code:
+                'reason' in histResult && typeof histResult.reason === 'string'
+                  ? histResult.reason
+                  : 'history-blocked',
+              status: 'rejected',
+            };
+          }
+        } catch (error) {
+          rollbackMemory();
+          return {
+            code: readRefusalCode(error),
+            status: 'rejected',
+          };
+        }
+      } else {
+        const proposeOnlyWrite = isProposeOnlyView(writeEditor);
+        try {
+          if (proposeOnlyWrite) {
+            suppressNextProposeOnlyCommit = true;
+          }
+          const updateResult = writeEditor.update.result((tx) => {
+            tx.tags.add('history-skip');
+            if (!proposeOnlyWrite) {
+              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+            }
+            applyCrdtOps(tx);
+          });
+          if (updateResult.status === 'refused') {
+            rollbackMemory();
+            return {
+              code: readRefusalCode(updateResult.refusal),
+              status: 'rejected',
+            };
+          }
+        } catch (error) {
+          rollbackMemory();
+          return {
+            code: readRefusalCode(error),
+            status: 'rejected',
+          };
+        } finally {
+          suppressNextProposeOnlyCommit = false;
+        }
+      }
+    }
+
+    if (nextCrdtTracked) {
+      crdtThreadIds.add(id);
+      if (nextGeneration !== undefined) {
+        threadGenerations.set(id, nextGeneration);
+      }
+    } else {
+      crdtThreadIds.delete(id);
+      threadGenerations.delete(id);
+    }
+    for (const key of droppedMessageKeys) {
+      messageThreadIds.delete(key);
+    }
+    for (const key of addedMessageKeys) {
+      messageThreadIds.set(key, id);
+    }
+
+    if (canonical === null) {
+      if (queues.has(id)) generations.set(id, (generations.get(id) ?? 0) + 1);
+      else generations.delete(id);
+    }
+    if (anchorChanged) {
+      releaseIfUnheld(id, prevAnchor);
+    }
+    releaseIfUnheld(id, prevOrphan);
+    releaseIfUnheld(id, retiredComposer?.anchor);
+    if (afterWrite) {
+      runEditorObserver(editor, 'after-commit', afterWrite, 'comments');
+    }
+    const current = threads.get(id);
+    if (!current || current.resolution) {
+      pruneActiveId(id);
+    }
+    announce();
+    publish({ threads: [id] });
+    return { status: 'applied', value: undefined };
+  };
+
   const commitMutation = async (
     id: string,
     operation: CommentOperation,
@@ -2606,6 +3531,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       activateHandoff,
       afterWrite,
       allowEmpty = false,
+      crdtWrite,
       fallbackEncodedAnchor = null,
       fromReplay = false,
       isCurrent = () => true,
@@ -2614,6 +3540,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       activateHandoff?: () => void;
       afterWrite?: (canonical: CommentThread | null) => void;
       allowEmpty?: boolean;
+      crdtWrite?: CrdtWriteRequest;
       fallbackEncodedAnchor?: CommentAnchor | null;
       fromReplay?: boolean;
       isCurrent?: () => boolean;
@@ -3064,6 +3991,20 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (canonical === null) {
         lastSettledMutationByThread.delete(id);
       }
+      if (isCrdtStorage && crdtWrite) {
+        return commitCrdtMutation(
+          id,
+          previous,
+          canonical,
+          resolvedCommitAnchor.nextLocation,
+          resolvedCommitAnchor.nextEncoded,
+          crdtWrite,
+          !abortedAfterCommit && afterWrite
+            ? () => afterWrite(canonical)
+            : undefined,
+          !abortedAfterCommit ? activateHandoff : undefined
+        );
+      }
       setThread(
         id,
         canonical,
@@ -3196,6 +4137,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               value = canonical;
             },
             allowEmpty: true,
+            ...(isCrdtStorage
+              ? {
+                  crdtWrite: {
+                    commandEditor: replayEditor,
+                    operation: transition.value
+                      ? 'createThread'
+                      : 'removeThread',
+                  },
+                }
+              : {}),
             fallbackEncodedAnchor: transition.value ? nextEncodedAnchor : null,
             fromReplay: true,
             isCurrent: () =>
@@ -3320,7 +4271,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               proposed && freezeComment(proposed),
               actorId,
               undefined,
-              { signal }
+              {
+                ...(isCrdtStorage
+                  ? { crdtWrite: { commandEditor, operation } }
+                  : {}),
+                signal,
+              }
             );
           },
           signal
@@ -3380,6 +4336,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     inFlightMutations.clear();
     submitHolds.clear();
     rangesAwaitingMutate.clear();
+    crdtThreadIds.clear();
+    threadGenerations.clear();
+    messageThreadIds.clear();
     threads.clear();
     initialComments = null;
     queues.clear();
@@ -3592,6 +4551,27 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 claimed.activateHandoff = activateHandoff;
               }
               try {
+                const buildCreationHistoryStep = (
+                  canonical: CommentThread
+                ): CommentCreationHistoryTransition | null => {
+                  if (input.signal?.aborted) return null;
+                  if (commandEditor.read.view.isReadOnly()) return null;
+                  const skipHistory =
+                    input.history === 'skip' ||
+                    isProposeOnlyView(commandEditor);
+                  if (skipHistory) return null;
+                  const history = commandEditor.plugin(HistoryPlugin);
+                  if (!history.installed) return null;
+                  return {
+                    anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
+                    attachment: anchor
+                      ? captureHistoryAnchor(editor, anchor)
+                      : null,
+                    messageId: canonical.messages[0].id,
+                    previous: null,
+                    value: canonical,
+                  };
+                };
                 const result = await commitMutation(
                   thread.id,
                   'createThread',
@@ -3600,34 +4580,39 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   anchor,
                   {
                     activateHandoff,
-                    afterWrite: (canonical) => {
-                      if (!canonical || input.signal?.aborted) return;
-                      if (commandEditor.read.view.isReadOnly()) return;
-                      const skipHistory =
-                        input.history === 'skip' ||
-                        isProposeOnlyView(commandEditor);
-
-                      if (skipHistory) return;
-
-                      const history = commandEditor.plugin(HistoryPlugin);
-                      if (!history.installed) return;
-                      const step = {
-                        anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
-                        attachment: anchor
-                          ? captureHistoryAnchor(editor, anchor)
-                          : null,
-                        messageId: canonical.messages[0].id,
-                        previous: null,
-                        value: canonical,
-                      };
-
-                      recordEditorHistoryEffect(
-                        commandEditor,
-                        commentCreationHistoryEffect,
-                        step,
-                        () => {}
-                      );
-                    },
+                    ...(isCrdtStorage
+                      ? {
+                          crdtWrite: {
+                            commandEditor,
+                            createHistoryStep: buildCreationHistoryStep,
+                            operation: 'createThread',
+                            restoreActiveIds: () => {
+                              const prevActive = activeIdsOf(
+                                commandEditor,
+                                viewStore
+                              );
+                              return () =>
+                                setActiveFor(
+                                  commandEditor,
+                                  prevActive,
+                                  viewStore
+                                );
+                            },
+                          },
+                        }
+                      : {
+                          afterWrite: (canonical) => {
+                            if (!canonical) return;
+                            const step = buildCreationHistoryStep(canonical);
+                            if (!step) return;
+                            recordEditorHistoryEffect(
+                              commandEditor,
+                              commentCreationHistoryEffect,
+                              step,
+                              () => {}
+                            );
+                          },
+                        }),
                     signal: input.signal,
                   }
                 );
