@@ -76,7 +76,6 @@ import {
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
-  getLastCommit as editorGetLastCommit,
   getSnapshot as editorGetSnapshot,
   setEditorReadOnly,
   subscribeSharedEditorViewState,
@@ -809,7 +808,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
   const changeCallbacksCell = useCommittedChangeCallbackCell(changeCallbacks);
   const editorBaseline = useMemo(
     () => ({
-      commitVersion: editorGetLastCommit(editor)?.version ?? 0,
+      commitVersion: editor.read.lastCommit()?.version ?? 0,
       snapshot: editorGetSnapshot(editor),
     }),
     [editor]
@@ -943,7 +942,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         onChange(undefined, [], editor.read.view.root());
       }
     );
-    const latestCommit = editorGetLastCommit(editor);
+    const latestCommit = editor.read.lastCommit();
 
     if (
       latestCommit &&

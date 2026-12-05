@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-bidirectional-live-deck-lenses",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-bidirectional-live-deck-lenses.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Add Plite #4 bidirectional live slide lenses, DeckLiveSlide, and #16 workspace MultiBuffer deck support",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-bidirectional-live-deck-lenses",
+      "kind": "update",
+      "summary": "Add Plite `#4` bidirectional slide lenses (`createDeckSlideLens`, `getDeckSlideKey`, `createDeckSlideView`, `useDeckSlideLens`), live editable `DeckLiveSlide` and live default `DeckSlideCanvas`/`DeckPresenter` over real Plate plugins (tables, code, ink, math), math/ink outline slide layouts in `deck.tsx`, and `#16` `createDeckSlideExcerpt`/`createDeckMultiBuffer` workspace helpers",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-bidirectional-live-deck-lenses",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

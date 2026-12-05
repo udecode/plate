@@ -43,6 +43,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-bidirectional-live-deck-lenses",
+      "href": "/registry/changelog/2026-12-05-bidirectional-live-deck-lenses.json",
+      "status": "draft",
+      "kind": "update",
+      "summary": "Add Plite #4 bidirectional live slide lenses, DeckLiveSlide, and #16 workspace MultiBuffer deck support",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-block-handle-menu",
       "href": "/registry/changelog/2026-12-05-block-handle-menu.json",
       "status": "draft",

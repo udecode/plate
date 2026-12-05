@@ -13,6 +13,7 @@ import {
   DEFAULT_DECK_PRESENTATION,
   DeckPresenter,
   type DeckSlideClassNames,
+  type DeckSlideRenderMode,
   printDeck,
 } from '@/registry/components/editor/deck-presenter';
 import type {
@@ -34,8 +35,10 @@ export type DeckToolbarButtonProps = DeckSlideClassNames &
     channelId?: string;
     /** Trigger content. Defaults to the play icon. */
     children?: React.ReactNode;
+    editable?: boolean;
     isDropdown?: boolean;
     layoutGenerator?: DeckOutlineAiGenerator;
+    mode?: DeckSlideRenderMode;
     /** Controls the presenter's open state with `open`. */
     onOpenChange?: (open: boolean) => void;
     open?: boolean;
@@ -55,8 +58,10 @@ export function DeckToolbarButton({
   channelId,
   children,
   contentClassName,
+  editable,
   isDropdown = true,
   layoutGenerator,
+  mode,
   onOpenChange,
   open: openProp,
   options,
@@ -152,7 +157,9 @@ export function DeckToolbarButton({
       <DeckPresenter
         channelId={channelId}
         contentClassName={contentClassName}
+        editable={editable}
         editor={editor}
+        mode={mode}
         onOpenChange={setOpen}
         open={open}
         options={presenterOptions}

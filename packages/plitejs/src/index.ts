@@ -167,7 +167,8 @@ export type {
   TxOnlyMethod,
 } from './core/tx-only';
 export { createEditor } from './create-editor';
-export { composeLenses, defineLens, defineRecordLens } from './core/lens';
+export { defineRecordLens } from './core/lens';
+export { composeLenses, defineLens } from './core/lens-bootstrap';
 export {
   liftLensChange,
   projectDocumentChange,

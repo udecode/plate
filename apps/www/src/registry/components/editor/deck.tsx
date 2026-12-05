@@ -17,6 +17,7 @@ export type DeckSlideLayoutKind =
   | 'callout'
   | 'code'
   | 'comparison'
+  | 'math'
   | 'section'
   | 'title'
   | 'two-column';
@@ -38,6 +39,7 @@ export type DeckOutlineSlideSpec = Readonly<{
   columns?: readonly DeckSlideColumn[];
   id?: string;
   layout: DeckSlideLayoutKind;
+  math?: Readonly<{ latex: string }>;
   notes?: string;
   subtitle?: string;
   table?: DeckSlideTable;
@@ -88,6 +90,7 @@ const VALID_LAYOUT_KINDS = new Set<DeckSlideLayoutKind>([
   'callout',
   'code',
   'comparison',
+  'math',
   'section',
   'title',
   'two-column',
@@ -98,6 +101,7 @@ const LAYOUT_LABELS: Readonly<Record<DeckSlideLayoutKind, string>> = {
   callout: 'Callout',
   code: 'Code',
   comparison: 'Table',
+  math: 'Math',
   section: 'Section',
   title: 'Title',
   'two-column': '2-Column',
@@ -171,6 +175,7 @@ function buildSlideFromSection(
   const columns: Array<{ bullets: string[]; heading: string }> = [];
   let activeColumn: { bullets: string[]; heading: string } | null = null;
   let codeBlock: { content: string; language?: string } | undefined;
+  let mathBlock: { latex: string } | undefined;
   let callout: { icon?: string; text: string; variant?: string } | undefined;
   let table: { headers: string[]; rows: string[][] } | undefined;
 
@@ -200,6 +205,33 @@ function buildSlideFromSection(
 
       if (i < bodyLines.length) i += 1;
       codeBlock = { content: codeLines.join('\n'), language };
+      continue;
+    }
+
+    if (trimmed.startsWith('$$')) {
+      const singleLine = /^\$\$(.+?)\$\$$/.exec(trimmed);
+
+      if (singleLine?.[1]?.trim()) {
+        mathBlock = { latex: singleLine[1].trim() };
+        i += 1;
+        continue;
+      }
+
+      const mathLines: string[] = [];
+
+      i += 1;
+      while (
+        i < bodyLines.length &&
+        !(bodyLines[i] ?? '').trim().startsWith('$$')
+      ) {
+        mathLines.push(bodyLines[i] ?? '');
+        i += 1;
+      }
+
+      if (i < bodyLines.length) i += 1;
+      const expr = mathLines.join('\n').trim();
+
+      if (expr.length > 0) mathBlock = { latex: expr };
       continue;
     }
 
@@ -297,6 +329,8 @@ function buildSlideFromSection(
 
   if (codeBlock) {
     layout = 'code';
+  } else if (mathBlock) {
+    layout = 'math';
   } else if (table) {
     layout = 'comparison';
   } else if (columns.length >= 2) {
@@ -337,6 +371,7 @@ function buildSlideFromSection(
     columns: normalizedColumns,
     id: `slide-${slideIndex + 1}`,
     layout,
+    ...(mathBlock ? { math: mathBlock } : {}),
     notes: notes.length > 0 ? notes.join('\n') : undefined,
     subtitle,
     table,
@@ -530,6 +565,11 @@ function normalizeSlideSpec(
         }
       : undefined;
 
+  const math =
+    isRecord(raw.math) && typeof raw.math.latex === 'string'
+      ? { latex: raw.math.latex.trim() }
+      : undefined;
+
   return {
     bullets: bullets && bullets.length > 0 ? bullets : undefined,
     callout: callout && callout.text.length > 0 ? callout : undefined,
@@ -540,6 +580,7 @@ function normalizeSlideSpec(
         ? raw.id.trim()
         : `slide-${slideIndex + 1}`,
     layout,
+    ...(math && math.latex.length > 0 ? { math } : {}),
     notes:
       typeof raw.notes === 'string' && raw.notes.trim()
         ? raw.notes.trim()
@@ -734,6 +775,14 @@ export function compileSlidePlanToPlateBlocks(
         children: [{ text: slide.code.content }],
         ...(slide.code.language ? { language: slide.code.language } : {}),
         type: 'codeBlock',
+      });
+    }
+
+    if (slide.math?.latex) {
+      blocks.push({
+        children: [{ text: '' }],
+        latex: slide.math.latex,
+        type: 'equation',
       });
     }
 

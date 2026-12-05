@@ -4459,6 +4459,30 @@
         ]
       },
       {
+        "name": "DeckLiveSlide",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-deck-live-slide"
+          },
+          {
+            "name": "data-deck-slide-mode",
+            "values": [
+              "live"
+            ]
+          },
+          {
+            "name": "data-deck-slide-writable"
+          }
+        ],
+        "description": "Live bidirectional slide surface backed by a Plite `#4` `EditorLens`. Renders the host editor's real live Plate plugins (tables, code blocks, ink, math, columns, callouts, boards) directly from canonical document blocks so edits sync both ways in real time without cloning.",
+        "extends": [
+          "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
+          "Readonly<{ authored?: EditorViewOptions['authored']; className?: string; editable?: boolean; editor: Editor; options?: ProjectDeckOptions; presentation?: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; slide: DeckSlide; }>"
+        ]
+      },
+      {
         "name": "DeckSlideCanvas",
         "props": [],
         "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
@@ -4467,13 +4491,16 @@
             "name": "data-deck-slide-kind"
           },
           {
+            "name": "data-deck-slide-mode"
+          },
+          {
             "name": "data-slide-id"
           }
         ],
-        "description": "One projected slide, rendered static and scaled to fit its viewport.",
+        "description": "One projected slide scaled to fit its viewport. Defaults to `mode=\"live\"` using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass `mode=\"static\"` for non-interactive thumbnails (overview grid, next preview).",
         "extends": [
           "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
-          "Readonly<{ className?: string; editor: Editor; presentation: readonly BasePluginInput[]; slide: DeckSlide; }>"
+          "Readonly<{ className?: string; editable?: boolean; editor: Editor; mode?: DeckSlideRenderMode; options?: ProjectDeckOptions; presentation: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; slide: DeckSlide; }>"
         ]
       }
     ],

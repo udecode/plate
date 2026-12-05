@@ -1126,7 +1126,7 @@
           "kind": "const",
           "name": "composeLenses",
           "runtime": true,
-          "signature": "composeLenses: (outer: EditorLens, inner: EditorLens, ...rest: readonly EditorLens[]) => EditorLens",
+          "signature": "composeLenses: typeof composeLenses$1",
           "source": null,
           "typeParameters": []
         },
@@ -1574,7 +1574,7 @@
           "kind": "const",
           "name": "defineLens",
           "runtime": true,
-          "signature": "defineLens: (spec: EditorLensSpec) => EditorLens",
+          "signature": "defineLens: typeof defineLens$1",
           "source": null,
           "typeParameters": []
         },
@@ -6795,7 +6795,7 @@
           "kind": "type",
           "name": "MarksOf",
           "runtime": false,
-          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$2<TextProps<TextOf<N>>>>;",
+          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$1<TextProps<TextOf<N>>>>;",
           "source": null,
           "typeParameters": [
             "N"
@@ -23501,7 +23501,7 @@
           "kind": "const",
           "name": "composeLenses",
           "runtime": true,
-          "signature": "composeLenses: (outer: EditorLens, inner: EditorLens, ...rest: readonly EditorLens[]) => EditorLens",
+          "signature": "composeLenses: typeof composeLenses$1",
           "source": null,
           "typeParameters": []
         },
@@ -23984,7 +23984,7 @@
           "kind": "const",
           "name": "defineLens",
           "runtime": true,
-          "signature": "defineLens: (spec: EditorLensSpec) => EditorLens",
+          "signature": "defineLens: typeof defineLens$1",
           "source": null,
           "typeParameters": []
         },
@@ -29955,7 +29955,7 @@
           "kind": "type",
           "name": "MarksOf",
           "runtime": false,
-          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$2<TextProps<TextOf<N>>>>;",
+          "signature": "type MarksOf<N> = Simplify<UnionToIntersection$1<TextProps<TextOf<N>>>>;",
           "source": null,
           "typeParameters": [
             "N"

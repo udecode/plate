@@ -49,6 +49,12 @@
       "2026-09-08-inline-combobox-input",
       "2026-08-17-flat-editor-registry"
     ],
+    "deck": [
+      "2026-12-05-bidirectional-live-deck-lenses",
+      "2026-12-04-deck-ai-layout-panel",
+      "2026-12-02-add-deck-presenter",
+      "2026-12-02-export-shell-and-popover-craft"
+    ],
     "dnd": [
       "2026-12-05-block-handle-menu",
       "2026-12-05-dnd-core-extraction",
@@ -1001,11 +1007,6 @@
     "chat-table-morph-demo": [
       "2026-12-04-chat-table-morph-live-explainer",
       "2026-12-03-chat-table-morph-demo"
-    ],
-    "deck": [
-      "2026-12-04-deck-ai-layout-panel",
-      "2026-12-02-add-deck-presenter",
-      "2026-12-02-export-shell-and-popover-craft"
     ],
     "doc-share-engine": ["2026-12-04-doc-share"],
     "doc-share": ["2026-12-04-doc-share"],

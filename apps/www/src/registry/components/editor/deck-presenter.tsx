@@ -8,15 +8,28 @@ import {
   FileText,
   Grid2X2,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   Scan,
   StickyNote,
   X,
 } from 'lucide-react';
-import type { BasePluginInput, Editor, EditorDocumentValue } from 'platejs';
+import {
+  type BasePluginInput,
+  type Editor,
+  type EditorDocumentValue,
+  type EditorLens,
+  type EditorViewOptions,
+  createEditorView,
+} from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import { useEditorSelector, useOptionalEditor } from 'platejs/react';
+import {
+  EditorContent,
+  EditorRoot,
+  useEditorSelector,
+  useOptionalEditor,
+} from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -29,7 +42,11 @@ import {
 import {
   type DeckProjection,
   type DeckSlide,
+  type DeckSlideLensOptions,
+  type DeckSlideLensTarget,
   type ProjectDeckOptions,
+  createDeckSlideLens,
+  getDeckSlideKey,
   projectDeck,
 } from '@/registry/components/editor/deck-projection';
 import {
@@ -80,12 +97,34 @@ export type DeckSlideClassNames = Readonly<{
   staticClassName?: string;
 }>;
 
+export type DeckSlideRenderMode = 'live' | 'static';
+
+export type DeckSlideViewOptions = DeckSlideLensOptions &
+  Readonly<{
+    authored?: EditorViewOptions['authored'];
+    projection?: 'accepted' | 'proposed';
+  }>;
+
+export type DeckLiveSlideProps = DeckSlideClassNames &
+  Readonly<{
+    authored?: EditorViewOptions['authored'];
+    className?: string;
+    editable?: boolean;
+    editor: Editor;
+    options?: ProjectDeckOptions;
+    presentation?: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
+    slide: DeckSlide;
+  }>;
+
 export type DeckPresenterProps = DeckSlideClassNames &
   Readonly<{
     channelId?: string;
     className?: string;
+    editable?: boolean;
     editor?: Editor;
     initialSlideId?: string;
+    mode?: DeckSlideRenderMode;
     onOpenChange: (open: boolean) => void;
     open: boolean;
     options?: ProjectDeckOptions;
@@ -95,6 +134,11 @@ export type DeckPresenterProps = DeckSlideClassNames &
 
 const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
+
+const DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME =
+  'prose max-w-none text-2xl leading-relaxed [&_h1]:text-5xl [&_h1]:font-bold [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-2xl [&_li]:text-2xl';
+const DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME =
+  '[&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-xl [&_table]:border [&_table]:bg-card/80 [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-xl [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-xl [&_.katex-display]:border [&_.katex-display]:bg-card/70 [&_.katex-display]:p-4';
 
 function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -290,6 +334,140 @@ export function projectEditorDeck(
   );
 }
 
+function hasAuthoredRead(
+  editor: Editor
+): editor is Editor &
+  Readonly<{ read: Editor['read'] & { authored: unknown } }> {
+  return editor.plugin(AuthoredPlugin).installed;
+}
+
+/**
+ * Create a live bidirectional Plite `#4` lens view for one projected slide
+ * directly over `editor`, without cloning slide blocks. When `editor` has
+ * pending `AuthoredPlugin` changes and no explicit `authored` option is passed,
+ * defaults to an audience-safe `preview` view so unapproved suggestions never
+ * leak into the slide.
+ */
+export function createDeckSlideView(
+  editor: Editor,
+  slide: DeckSlide | DeckSlideLensTarget,
+  options: DeckSlideViewOptions = {}
+): Editor {
+  const {
+    authored: authoredOption,
+    projection = 'accepted',
+    ...lensOptions
+  } = options;
+  const authoredPlugin = editor.plugin(AuthoredPlugin);
+  const hasPendingAuthored =
+    authoredPlugin.installed &&
+    authoredPlugin.read.changes({ limit: 1 }).items.length > 0;
+  const authored =
+    authoredOption ??
+    (hasPendingAuthored ? { preview: projection } : undefined);
+  const lens = createDeckSlideLens(slide, lensOptions);
+
+  if (authored && hasAuthoredRead(editor)) {
+    return createEditorView(editor, {
+      authored,
+      lens,
+      ...(lensOptions.readOnly ? { readOnly: true } : {}),
+    });
+  }
+
+  return createEditorView(editor, {
+    lens,
+    ...(lensOptions.readOnly ? { readOnly: true } : {}),
+  });
+}
+
+/**
+ * Memoize a slide's Plite `#4` `EditorLens` keyed by its stable slide identity
+ * (`getDeckSlideKey`) so typing or inserting blocks inside the slide preserves
+ * the mounted `<EditorRoot>` view, focus, and caret.
+ */
+export function useDeckSlideLens(
+  slide: DeckSlide | DeckSlideLensTarget | null,
+  options?: DeckSlideLensOptions
+): EditorLens | null {
+  const slideKey = slide ? getDeckSlideKey(slide) : null;
+  const kind = slide?.kind;
+  const isFullSlide = Boolean(slide && 'source' in slide);
+  const anchorBlockId = slide
+    ? isFullSlide
+      ? (slide as DeckSlide).source.anchorBlockId
+      : (slide as DeckSlideLensTarget).anchorBlockId
+    : undefined;
+  const boardRootKey = slide
+    ? isFullSlide
+      ? (slide as DeckSlide).source.boardRootKey
+      : (slide as DeckSlideLensTarget).boardRootKey
+    : undefined;
+  const documentSlideIndex = slide
+    ? isFullSlide
+      ? (slide as DeckSlide).source.documentSlideIndex
+      : (slide as DeckSlideLensTarget).documentSlideIndex
+    : undefined;
+  const frameId = slide
+    ? isFullSlide
+      ? (slide as DeckSlide).source.frameId
+      : (slide as DeckSlideLensTarget).frameId
+    : undefined;
+  const slideIndex = slide
+    ? isFullSlide
+      ? (slide as DeckSlide).index
+      : (slide as DeckSlideLensTarget).slideIndex
+    : undefined;
+  const excludedBoardsKey = slide
+    ? ((isFullSlide
+        ? (slide as DeckSlide).source.excludedBoardRootKeys
+        : (slide as DeckSlideLensTarget).excludedBoardRootKeys
+      )?.join('\u0000') ?? '')
+    : '';
+  const fallbackBlockIdsKey =
+    slide && !anchorBlockId
+      ? ((isFullSlide
+          ? (slide as DeckSlide).source.blockIds
+          : (slide as DeckSlideLensTarget).blockIds
+        )?.join('\u0000') ?? '')
+      : '';
+
+  return React.useMemo(() => {
+    if (!slideKey || !kind) return null;
+    const excludedBoardRootKeys = excludedBoardsKey
+      ? excludedBoardsKey.split('\u0000')
+      : undefined;
+    const blockIds = fallbackBlockIdsKey
+      ? fallbackBlockIdsKey.split('\u0000')
+      : undefined;
+
+    return createDeckSlideLens(
+      {
+        ...(anchorBlockId ? { anchorBlockId } : {}),
+        ...(blockIds ? { blockIds } : {}),
+        ...(boardRootKey ? { boardRootKey } : {}),
+        ...(documentSlideIndex !== undefined ? { documentSlideIndex } : {}),
+        ...(excludedBoardRootKeys ? { excludedBoardRootKeys } : {}),
+        ...(frameId ? { frameId } : {}),
+        kind,
+        ...(slideIndex !== undefined ? { slideIndex } : {}),
+      },
+      options
+    );
+  }, [
+    anchorBlockId,
+    boardRootKey,
+    documentSlideIndex,
+    excludedBoardsKey,
+    fallbackBlockIdsKey,
+    frameId,
+    kind,
+    options,
+    slideIndex,
+    slideKey,
+  ]);
+}
+
 function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
   boxStyle: string;
   stageStyle: string;
@@ -420,20 +598,151 @@ function isInteractiveTarget(target: EventTarget | null, key: string): boolean {
   return false;
 }
 
-/** One projected slide, rendered static and scaled to fit its viewport. */
+/**
+ * Live bidirectional slide surface backed by a Plite `#4` `EditorLens`. Renders
+ * the host editor's real live Plate plugins (tables, code blocks, ink, math,
+ * columns, callouts, boards) directly from canonical document blocks so edits
+ * sync both ways in real time without cloning.
+ */
+export function DeckLiveSlide({
+  authored,
+  className,
+  editable = true,
+  editor,
+  options,
+  presentation = DEFAULT_DECK_PRESENTATION,
+  projection = 'accepted',
+  slide,
+  staticClassName,
+}: DeckLiveSlideProps) {
+  const editorReadOnly = useEditorSelector(
+    editor,
+    (current) => current.read.view.isReadOnly(),
+    { dependsOn: 'readOnly' }
+  );
+  const hasPendingAuthored = useEditorSelector(editor, (current) => {
+    const plugin = current.plugin(AuthoredPlugin);
+
+    return (
+      plugin.installed && plugin.read.changes({ limit: 1 }).items.length > 0
+    );
+  });
+
+  const effectiveAuthored = React.useMemo<
+    EditorViewOptions['authored'] | undefined
+  >(
+    () =>
+      authored ?? (hasPendingAuthored ? { preview: projection } : undefined),
+    [authored, hasPendingAuthored, projection]
+  );
+
+  const isPreviewOnly = Boolean(
+    effectiveAuthored &&
+    'preview' in effectiveAuthored &&
+    effectiveAuthored.preview
+  );
+  const effectiveReadOnly = !editable || editorReadOnly || isPreviewOnly;
+  const requiresStaticFallback =
+    slide.kind === 'frame' ||
+    Boolean(slide.source.hasNestedRedactions && !editable);
+
+  const lensOptions = React.useMemo<DeckSlideLensOptions>(
+    () => ({
+      ...options,
+      ...(effectiveReadOnly ? { readOnly: true } : {}),
+    }),
+    [effectiveReadOnly, options]
+  );
+  const slideLens = useDeckSlideLens(
+    requiresStaticFallback ? null : slide,
+    lensOptions
+  );
+
+  const slideEditor = React.useMemo(() => {
+    if (!slideLens) return null;
+    if (!effectiveAuthored || !hasAuthoredRead(editor)) return editor;
+
+    return createEditorView(editor, {
+      authored: effectiveAuthored,
+      lens: slideLens,
+      ...(effectiveReadOnly ? { readOnly: true } : {}),
+    });
+  }, [editor, effectiveAuthored, effectiveReadOnly, slideLens]);
+
+  if (requiresStaticFallback || !slideLens || !slideEditor) {
+    return (
+      <EditorStatic
+        className={cn(
+          staticClassName === undefined &&
+            slide.kind === 'document' &&
+            DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+          staticClassName,
+          className
+        )}
+        document={slide.document as unknown as EditorDocumentValue}
+        editor={editor}
+        presentation={presentation}
+      />
+    );
+  }
+
+  return (
+    <EditorRoot
+      editor={slideEditor}
+      lens={effectiveAuthored ? undefined : slideLens}
+      primary={false}
+      readOnly={effectiveReadOnly}
+      suppressInstanceWarning
+    >
+      <EditorContent
+        aria-label={`Slide: ${slide.title}`}
+        className={cn(
+          'size-full outline-none',
+          staticClassName === undefined &&
+            slide.kind === 'document' &&
+            cn(
+              DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+              DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME
+            ),
+          staticClassName,
+          className
+        )}
+        data-deck-live-slide={slide.id}
+        data-deck-slide-mode="live"
+        data-deck-slide-writable={effectiveReadOnly ? 'false' : 'true'}
+        disableDefaultStyles
+        readOnly={effectiveReadOnly}
+      />
+    </EditorRoot>
+  );
+}
+
+/**
+ * One projected slide scaled to fit its viewport. Defaults to `mode="live"`
+ * using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass
+ * `mode="static"` for non-interactive thumbnails (overview grid, next preview).
+ */
 export function DeckSlideCanvas({
   className,
   contentClassName,
+  editable = true,
   editor,
+  mode = 'live',
+  options,
   presentation,
+  projection = 'accepted',
   slide,
   slideClassName,
   staticClassName,
 }: DeckSlideClassNames &
   Readonly<{
     className?: string;
+    editable?: boolean;
     editor: Editor;
+    mode?: DeckSlideRenderMode;
+    options?: ProjectDeckOptions;
     presentation: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
     slide: DeckSlide;
   }>) {
   const viewportRef = React.useRef<HTMLDivElement>(null);
@@ -481,6 +790,7 @@ export function DeckSlideCanvas({
           slideClassName
         )}
         data-deck-slide-kind={slide.kind}
+        data-deck-slide-mode={mode}
         data-slide-id={slide.id}
         style={{
           height: slide.stageSize.height * scale,
@@ -500,17 +810,29 @@ export function DeckSlideCanvas({
             width: slide.stageSize.width,
           }}
         >
-          <EditorStatic
-            className={cn(
-              staticClassName === undefined &&
-                slide.kind === 'document' &&
-                'prose max-w-none [&_h1]:text-5xl [&_h1]:font-bold [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-2xl [&_li]:text-2xl',
-              staticClassName
-            )}
-            document={slide.document as unknown as EditorDocumentValue}
-            editor={editor}
-            presentation={presentation}
-          />
+          {mode === 'live' ? (
+            <DeckLiveSlide
+              editable={editable}
+              editor={editor}
+              options={options}
+              presentation={presentation}
+              projection={projection}
+              slide={slide}
+              staticClassName={staticClassName}
+            />
+          ) : (
+            <EditorStatic
+              className={cn(
+                staticClassName === undefined &&
+                  slide.kind === 'document' &&
+                  DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+                staticClassName
+              )}
+              document={slide.document as unknown as EditorDocumentValue}
+              editor={editor}
+              presentation={presentation}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -519,15 +841,18 @@ export function DeckSlideCanvas({
 
 /**
  * Full-screen live presentation overlay over headings, `horizontalRule`,
- * columns, and isolated `boardFrame` slides with speaker notes, overview grid,
- * blackout curtain, timer, BroadcastChannel sync, and 16:9 slide print.
+ * columns, and isolated `boardFrame` slides backed by Plite `#4` bidirectional
+ * lenses with live editing, speaker notes, overview grid, blackout curtain,
+ * timer, BroadcastChannel sync, and 16:9 slide print.
  */
 export function DeckPresenter({
   channelId,
   className,
   contentClassName,
+  editable = true,
   editor: editorProp,
   initialSlideId,
+  mode = 'live',
   onOpenChange,
   open,
   options,
@@ -545,8 +870,10 @@ export function DeckPresenter({
     <DeckPresenterModal
       channelId={channelId}
       className={className}
+      editable={editable}
       editor={editor}
       initialSlideId={initialSlideId}
+      mode={mode}
       slideClassNames={{ contentClassName, slideClassName, staticClassName }}
       onOpenChange={onOpenChange}
       options={options}
@@ -559,8 +886,10 @@ export function DeckPresenter({
 function DeckPresenterModal({
   channelId,
   className,
+  editable,
   editor,
   initialSlideId,
+  mode,
   onOpenChange,
   options,
   presentation,
@@ -569,8 +898,10 @@ function DeckPresenterModal({
 }: Readonly<{
   channelId?: string;
   className?: string;
+  editable: boolean;
   editor: Editor;
   initialSlideId?: string;
+  mode: DeckSlideRenderMode;
   onOpenChange: (open: boolean) => void;
   options?: ProjectDeckOptions;
   presentation: readonly BasePluginInput[];
@@ -580,6 +911,11 @@ function DeckPresenterModal({
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
   );
+  const editorReadOnly = useEditorSelector(
+    editor,
+    (current) => current.read.view.isReadOnly(),
+    { dependsOn: 'readOnly' }
+  );
   const hasPendingAuthored = useEditorSelector(editor, (current) => {
     const authored = current.plugin(AuthoredPlugin);
 
@@ -587,6 +923,9 @@ function DeckPresenterModal({
       authored.installed && authored.read.changes({ limit: 1 }).items.length > 0
     );
   });
+  const [liveEditingEnabled, setLiveEditingEnabled] = React.useState(editable);
+  const canEditLive = mode === 'live' && !editorReadOnly && !hasPendingAuthored;
+  const isStageEditable = canEditLive && liveEditingEnabled;
 
   const { deck, projectionError } = React.useMemo(() => {
     try {
@@ -779,6 +1118,19 @@ function DeckPresenterModal({
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        event.key === 'Escape' &&
+        !event.isComposing &&
+        event.target instanceof HTMLElement &&
+        event.target.isContentEditable
+      ) {
+        event.preventDefault();
+        event.target.blur();
+        dialogRef.current?.focus();
+
+        return;
+      }
+
+      if (
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
@@ -910,6 +1262,22 @@ function DeckPresenterModal({
           </div>
 
           <div className="flex items-center gap-1">
+            {mode === 'live' && activeSlide?.kind !== 'frame' && (
+              <Button
+                aria-label="Toggle live slide editing"
+                aria-pressed={isStageEditable}
+                className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                data-slot="deck-live-edit-toggle"
+                disabled={!canEditLive}
+                onClick={() => setLiveEditingEnabled((prev) => !prev)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <Pencil className="mr-1.5 size-4" />
+                {isStageEditable ? 'Live edit' : 'Locked'}
+              </Button>
+            )}
             <Button
               aria-label="Toggle speaker notes"
               aria-pressed={showNotes}
@@ -1039,6 +1407,7 @@ function DeckPresenterModal({
                   <div className="aspect-video w-full bg-zinc-900 p-2">
                     <DeckSlideCanvas
                       editor={editor}
+                      mode="static"
                       presentation={presentation}
                       slide={slide}
                       {...slideClassNames}
@@ -1058,8 +1427,12 @@ function DeckPresenterModal({
               <div className="relative flex min-w-0 flex-1 flex-col p-6">
                 {activeSlide ? (
                   <DeckSlideCanvas
+                    editable={isStageEditable}
                     editor={editor}
+                    mode={mode}
+                    options={options}
                     presentation={presentation}
+                    projection={projection}
                     slide={activeSlide}
                     {...slideClassNames}
                   />
@@ -1147,6 +1520,7 @@ function DeckPresenterModal({
                       <div className="aspect-video w-full overflow-hidden rounded border border-zinc-800 bg-zinc-950 p-1">
                         <DeckSlideCanvas
                           editor={editor}
+                          mode="static"
                           presentation={presentation}
                           slide={nextSlide}
                           {...slideClassNames}
