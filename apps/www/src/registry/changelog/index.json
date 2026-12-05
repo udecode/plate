@@ -209,6 +209,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-polish-suggestion-review-bar",
+      "href": "/registry/changelog/2026-12-05-polish-suggestion-review-bar.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Restyle the suggestion review bar as a sticky-ready strip that wraps to two rows on phones",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["suggestion-review-bar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-records-board-calendar-interactivity",
       "href": "/registry/changelog/2026-12-05-records-board-calendar-interactivity.json",
       "status": "draft",

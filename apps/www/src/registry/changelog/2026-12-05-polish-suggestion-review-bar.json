@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-polish-suggestion-review-bar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-polish-suggestion-review-bar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Restyle the suggestion review bar as a sticky-ready strip that wraps to two rows on phones",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-suggestion-review-bar-polish-1148ebd4",
+      "kind": "behavior",
+      "summary": "Give the bar a translucent `bg-background/95` surface with a hairline border, so it stays readable when pinned over scrolled text with `sticky top-0`. Add an emerald pending dot beside the counter, emerald hover on `Accept` and `Accept all`, destructive hover on `Reject` and `Reject all`, and a divider before the bulk buttons. Below the `sm` breakpoint, keep Prev/Next and `Accept`/`Reject` on the first row and wrap the view toggle, author filter, bulk buttons and summary below it.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-polish-suggestion-review-bar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

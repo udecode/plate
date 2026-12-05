@@ -1,0 +1,14 @@
+---
+id: 2026-12-05-polish-suggestion-review-bar
+date: 2026-12-05
+status: draft
+kind: behavior
+summary: 'Restyle the suggestion review bar as a sticky-ready strip that wraps to two rows on phones'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-suggestion-review-bar-polish-1148ebd4","kind":"behavior","migrationNotes":[]} -->
+
+- **`suggestion-review-bar`**: Give the bar a translucent `bg-background/95` surface with a hairline border, so it stays readable when pinned over scrolled text with `sticky top-0`. Add an emerald pending dot beside the counter, emerald hover on `Accept` and `Accept all`, destructive hover on `Reject` and `Reject all`, and a divider before the bulk buttons. Below the `sm` breakpoint, keep Prev/Next and `Accept`/`Reject` on the first row and wrap the view toggle, author filter, bulk buttons and summary below it.

@@ -347,7 +347,7 @@ function ReviewViewToggle({
   return (
     <div
       aria-label="Review view"
-      className="flex items-center rounded-md border bg-muted/60 p-0.5"
+      className="flex items-center rounded-md border border-border/80 bg-muted/50 p-0.5"
       data-slot="suggestion-review-view"
       role="group"
     >
@@ -355,7 +355,7 @@ function ReviewViewToggle({
         <Button
           key={option.value}
           aria-pressed={value === option.value}
-          className="h-6 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
+          className="h-5.5 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs dark:hover:bg-transparent dark:data-[state=active]:bg-background"
           data-state={value === option.value ? 'active' : 'inactive'}
           onClick={() => onChange(option.value)}
           size="xs"
@@ -389,7 +389,7 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
   const user = useUser(authorId);
 
   return (
-    <span className="font-medium text-foreground">
+    <span className="truncate font-medium text-foreground">
       {user?.name ?? authorId}
     </span>
   );
@@ -901,14 +901,18 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        'flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs print:hidden',
+        'flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
         className
       )}
       data-editor-keep-selection-visible=""
       data-slot="suggestion-review-bar"
       role="region"
     >
-      <div className="flex items-center gap-1">
+      <div className="-order-2 flex items-center gap-1 sm:order-none">
+        <span
+          aria-hidden="true"
+          className="mr-0.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
+        />
         <Button
           aria-label="Previous suggestion (Shift+F7)"
           disabled={groups.length === 0 || isPreview}
@@ -951,7 +955,7 @@ function SuggestionReviewBarContent({
       </div>
 
       {activeGroup && (
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-muted-foreground">
+        <div className="order-1 flex min-w-0 flex-1 basis-40 items-center gap-1.5 truncate text-muted-foreground sm:order-none sm:basis-0">
           <ActiveAuthorLabel authorId={activeGroup.authorId} />
           <span className="shrink-0">· {summary.label}</span>
           {summary.reason && (
@@ -995,7 +999,7 @@ function SuggestionReviewBarContent({
         >
           <SelectTrigger
             aria-label="Filter suggestions by author"
-            className="h-7 text-xs"
+            className="h-7 text-xs data-[size=sm]:h-7"
             size="sm"
           >
             <SelectValue>
@@ -1013,9 +1017,10 @@ function SuggestionReviewBarContent({
         </Select>
       )}
 
-      <div className="flex items-center gap-1">
+      <div className="-order-1 ml-auto flex items-center gap-1 sm:order-none sm:ml-0">
         <Button
           aria-label="Accept suggestion (Mod+Shift+Y)"
+          className="hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
           disabled={!canAccept}
           onClick={() => decideGroup('accept')}
           size="xs"
@@ -1028,6 +1033,7 @@ function SuggestionReviewBarContent({
         </Button>
         <Button
           aria-label="Reject suggestion (Mod+Shift+U)"
+          className="hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
           disabled={!canReject}
           onClick={() => decideGroup('reject')}
           size="xs"
@@ -1038,52 +1044,59 @@ function SuggestionReviewBarContent({
           <XIcon className="size-3.5" />
           Reject
         </Button>
-        {groups.length > 1 && (
-          <>
-            <Button
-              aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
-              disabled={!canDecideAll}
-              onClick={() => decideAll('accept')}
-              size="xs"
-              title={
-                filterName
-                  ? `Accept every suggestion by ${filterName}`
-                  : 'Accept every suggestion'
-              }
-              type="button"
-              variant="ghost"
-            >
-              <CheckCheckIcon className="size-3.5" />
-              Accept all
-              {filterName && (
-                <span className="max-w-24 truncate">by {filterName}</span>
-              )}
-            </Button>
-            <Button
-              aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
-              disabled={!canDecideAll}
-              onClick={() => decideAll('reject')}
-              size="xs"
-              title={
-                filterName
-                  ? `Reject every suggestion by ${filterName}`
-                  : 'Reject every suggestion'
-              }
-              type="button"
-              variant="ghost"
-            >
-              Reject all
-              {filterName && (
-                <span className="max-w-24 truncate">by {filterName}</span>
-              )}
-            </Button>
-          </>
-        )}
       </div>
+
+      {groups.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span
+            aria-hidden="true"
+            className="mx-0.5 hidden h-4 w-px bg-border sm:block"
+          />
+          <Button
+            aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
+            className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+            disabled={!canDecideAll}
+            onClick={() => decideAll('accept')}
+            size="xs"
+            title={
+              filterName
+                ? `Accept every suggestion by ${filterName}`
+                : 'Accept every suggestion'
+            }
+            type="button"
+            variant="ghost"
+          >
+            <CheckCheckIcon className="size-3.5" />
+            Accept all
+            {filterName && (
+              <span className="max-w-24 truncate">by {filterName}</span>
+            )}
+          </Button>
+          <Button
+            aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
+            className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+            disabled={!canDecideAll}
+            onClick={() => decideAll('reject')}
+            size="xs"
+            title={
+              filterName
+                ? `Reject every suggestion by ${filterName}`
+                : 'Reject every suggestion'
+            }
+            type="button"
+            variant="ghost"
+          >
+            Reject all
+            {filterName && (
+              <span className="max-w-24 truncate">by {filterName}</span>
+            )}
+          </Button>
+        </div>
+      )}
 
       {outcomeMessage && (
         <div
-          className="flex w-full items-center gap-2 rounded-sm bg-destructive/10 px-2 py-1 text-destructive"
+          className="order-last flex w-full items-center gap-2 rounded-sm bg-destructive/10 px-2 py-1 text-destructive"
           data-slot="suggestion-review-outcome"
           role="status"
         >

@@ -969,7 +969,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "12ea304aba3829d6fdaf971cf81f3c47779704af25ad47b2be683fff4c3b93e8",
+  "generation": "60964e97c4a188a5576cd8f1b3a4f373b5d3fb2b14a59fb9a24d8e6f1bde578c",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -2133,7 +2133,7 @@
     "r/suggestion-demo.json": "8fae94612fc7ecec519c05ee423a8a799b9096e56d0ce0edb3273951580b819a",
     "r/suggestion-format-demo.json": "3777f060aa2afeceec6455a7f00c1d64e2f3fbf9e8fb65466768ee7b933bff4a",
     "r/suggestion-persistence-demo.json": "761fa05ee8edc0be673408ac0bfa0ef487e6b7e6dcda83ada39092b258979c8b",
-    "r/suggestion-review-bar.json": "4620473d172f0fa942cfe1d3886ed4b82603ac1ffa7dd390c5cce99213880824",
+    "r/suggestion-review-bar.json": "79cf08d4dd3e47dd46e21d8565013766ca37e651993822a8169aeb2411c89ef7",
     "r/suggestion-style.json": "96ed196f91665f4832fb381365e1e4caad512cdb6b3c78a9649143f95381b96e",
     "r/suggestion-table-demo.json": "fa6171ee10d0a27564a819a5d9bee10c2234749e300fd69b7ee391830c35ad4d",
     "r/suggestion-toolbar-button.json": "8cc337d8f2019eff280ee6a1c5b295c86935dfb2d6450224904f77f248bc5486",
