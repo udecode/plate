@@ -50,12 +50,12 @@ import {
   TextAlignPlugin,
   UnderlinePlugin,
   useEditor,
+  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
   useElement,
   useElementSelected,
   useElementSelector,
-  useFocusedLast,
   usePath,
   usePluginStore,
   useSelectionFragmentProp,
@@ -101,6 +101,7 @@ import {
   ToolbarGroup,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
+import { useFloatingToolbarYielded } from '@/registry/components/editor/toolbar-overlay';
 
 import {
   ColorDropdownMenuItems,
@@ -1168,14 +1169,15 @@ function TableFloatingToolbar({
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
   tableNodeKey: NodeKey;
 }) {
-  const selectedCellCount = useEditorSelector((editor) => {
-    const view = editor.plugin(TablePlugin).read.selection();
+  const editor = useEditor();
+  const selectedCellCount = useEditorSelector((innerEditor) => {
+    const view = innerEditor.plugin(TablePlugin).read.selection();
 
     return view?.tableKey === tableNodeKey ? view.cells.length : 0;
   });
   const authoredPreview = useEditorSelector(
-    (editor) => {
-      const authored = editor.plugin(AuthoredPlugin);
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
       const view = authored.installed ? authored.read.view() : null;
 
       return view !== null && 'preview' in view;
@@ -1183,28 +1185,80 @@ function TableFloatingToolbar({
     { dependsOn: 'authored' }
   );
   const selected = useElementSelected();
-  const isFocusedLast = useFocusedLast();
+  const editorFocused = useEditorFocused();
+  const { yielded } = useFloatingToolbarYielded('desktop');
+  const [barFocused, setBarFocused] = React.useState(false);
+  const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const barRef = React.useRef<HTMLDivElement>(null);
+  const watchFocus = selected || selectedCellCount > 0 || barFocused;
+
+  React.useEffect(() => {
+    if (!watchFocus) return undefined;
+
+    const doc =
+      barRef.current?.ownerDocument ??
+      editor.api.dom.editable()?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (!doc) return undefined;
+
+    const NodeCtor = doc.defaultView?.Node ?? Node;
+    const trackFocus = (event: FocusEvent) => {
+      const next =
+        event.type === 'focusin' ? event.target : event.relatedTarget;
+
+      setBarFocused(
+        next instanceof NodeCtor && !!barRef.current?.contains(next)
+      );
+    };
+
+    doc.addEventListener('focusin', trackFocus, true);
+    doc.addEventListener('focusout', trackFocus, true);
+
+    return () => {
+      doc.removeEventListener('focusin', trackFocus, true);
+      doc.removeEventListener('focusout', trackFocus, true);
+    };
+  }, [editor, watchFocus]);
+
+  const hasFocus = editorFocused || barFocused || ownedOverlayOpen;
   const isSingleCellToolbarOpen =
-    !authoredPreview && isFocusedLast && selected && selectedCellCount === 1;
+    !authoredPreview &&
+    !yielded &&
+    hasFocus &&
+    selected &&
+    selectedCellCount === 1;
   const isExpandedSelectionPending =
-    !authoredPreview && isFocusedLast && selectedCellCount > 1;
+    !authoredPreview && !yielded && hasFocus && selectedCellCount > 1;
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
 
   return (
     <FloatingPopover open={isToolbarOpen} modal={false}>
       <FloatingPopoverAnchor element={children as React.ReactElement} />
       {isSingleCellToolbarOpen && (
-        <TableFloatingToolbarContent {...props} singleCell />
+        <TableFloatingToolbarContent
+          {...props}
+          barRef={barRef}
+          onOverlayOpenChange={setOwnedOverlayOpen}
+          singleCell
+        />
       )}
       {isExpandedSelectionPending && (
-        <DelayedExpandedSelectionTableFloatingToolbarContent {...props} />
+        <DelayedExpandedSelectionTableFloatingToolbarContent
+          {...props}
+          barRef={barRef}
+          onOverlayOpenChange={setOwnedOverlayOpen}
+        />
       )}
     </FloatingPopover>
   );
 }
 
 function DelayedExpandedSelectionTableFloatingToolbarContent(
-  props: React.ComponentProps<typeof FloatingPopoverContent>
+  props: React.ComponentProps<typeof FloatingPopoverContent> & {
+    barRef: React.RefObject<HTMLDivElement | null>;
+    onOverlayOpenChange: (open: boolean) => void;
+  }
 ) {
   const [isReady, setIsReady] = React.useState(false);
 
@@ -1349,9 +1403,13 @@ function TableMultiCellFormattingGroup() {
 }
 
 function TableFloatingToolbarContent({
+  barRef,
+  onOverlayOpenChange,
   singleCell = false,
   ...props
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
+  barRef: React.RefObject<HTMLDivElement | null>;
+  onOverlayOpenChange: (open: boolean) => void;
   singleCell?: boolean;
 }) {
   const editor = useEditor();
@@ -1390,8 +1448,10 @@ function TableFloatingToolbarContent({
       {...props}
     >
       <Toolbar
+        ref={barRef}
         className="no-scrollbar flex w-auto max-w-[80vw] flex-row overflow-x-auto rounded-md border bg-popover p-1 shadow-md print:hidden"
         contentEditable={false}
+        onOverlayOpenChange={onOverlayOpenChange}
       >
         {!singleCell && <TableMultiCellFormattingGroup />}
         <ToolbarGroup>

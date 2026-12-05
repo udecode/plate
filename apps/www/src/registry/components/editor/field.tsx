@@ -44,6 +44,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 // Dimmed text on a suggestion's tint falls below 4.5:1, so it stays opaque there.
@@ -304,6 +305,8 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     openAs.formKind === formKind;
 
   if (openAs && !open) setOpenAs(null);
+
+  useYieldFloatingToolbar(open || filling);
 
   React.useEffect(() => {
     if (!open || formKind !== 'settings') return undefined;

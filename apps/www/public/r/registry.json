@@ -5450,6 +5450,7 @@
         "https://platejs.org/r/field-toolbar-button.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/suggestion-style.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "button",
         "checkbox",
         "input",
@@ -6449,6 +6450,7 @@
         "https://platejs.org/r/font-color-toolbar-button.json",
         "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "button"
       ],
       "files": [

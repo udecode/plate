@@ -169,6 +169,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-field-table-toolbar-and-mobile-popover",
+      "href": "/registry/changelog/2026-12-05-field-table-toolbar-and-mobile-popover.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Hide the table toolbar when focus moves to a field or fill mode, and keep floating popovers above the mobile soft keyboard",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["field", "table", "floating-popover"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-fix-android-equation-and-editable-voids",
       "href": "/registry/changelog/2026-12-05-fix-android-equation-and-editable-voids.json",
       "status": "draft",

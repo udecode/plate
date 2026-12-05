@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-field-table-toolbar-and-mobile-popover",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-field-table-toolbar-and-mobile-popover.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide the table toolbar when focus moves to a field or fill mode, and keep floating popovers above the mobile soft keyboard",
+  "targets": [
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-field-table-toolbar-when-focus-f9728fe8",
+      "kind": "fix",
+      "summary": "Hide the table toolbar when focus moves to a field or fill mode, and keep floating popovers above the mobile soft keyboard",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field", "table", "floating-popover"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-field-table-toolbar-and-mobile-popover",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

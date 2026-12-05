@@ -2,6 +2,7 @@
 
 import {
   autoUpdate,
+  detectOverflow,
   flip,
   FloatingPortal,
   limitShift,
@@ -16,6 +17,7 @@ import * as React from 'react';
 
 import {
   isToolbarSwipe,
+  softKeyboardUp,
   TOUCH_SWIPE_SLOP_PX,
   useToolbarScrollDismiss,
 } from '@/registry/components/editor/toolbar-overlay';
@@ -796,6 +798,55 @@ const getAnchorToken = (target: object): number => {
   return token;
 };
 
+const VISUAL_VIEWPORT_PADDING_PX = 16;
+const SOFT_KEYBOARD_REVEAL_DELAY_MS = 200;
+
+function resolveAnchorElement(
+  anchor: FloatingAnchorTarget,
+  host: Element | null
+): Element | null {
+  if (anchor && 'ownerDocument' in anchor && anchor.nodeType === 1) {
+    return anchor;
+  }
+
+  if (anchor && 'contextElement' in anchor && anchor.contextElement) {
+    return anchor.contextElement;
+  }
+
+  return host;
+}
+
+function scrollAnchorIntoVisualViewport(
+  anchor: Element | null,
+  view: Window,
+  deltaY: number
+) {
+  let remaining = deltaY;
+  let current = anchor?.parentElement ?? null;
+
+  while (current && Math.abs(remaining) > 1) {
+    const { overflowY } = view.getComputedStyle(current);
+
+    if (
+      (overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay') &&
+      current.scrollHeight > current.clientHeight
+    ) {
+      const before = current.scrollTop;
+
+      current.scrollTop += remaining;
+      remaining -= current.scrollTop - before;
+    }
+
+    current = current.parentElement;
+  }
+
+  if (Math.abs(remaining) > 1) {
+    view.scrollBy({ behavior: 'instant', top: remaining });
+  }
+}
+
 export function FloatingPopoverContent({
   align = 'center',
   alignOffset,
@@ -838,53 +889,115 @@ export function FloatingPopoverContent({
   const expectedAnchorToken = anchor ? getAnchorToken(anchor) : null;
   const placedTokenRef = React.useRef<number | null>(null);
   const onPlacedRef = React.useRef(onPlaced);
-  const { floatingStyles, isPositioned, middlewareData, placement, refs } =
-    useFloating({
-      middleware: [
-        offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
-        shift({
-          boundary: boundary ?? undefined,
-          crossAxis: false,
-          limiter: limitShift(),
-          padding: 8,
-        }),
-        flip(boundary ? { boundary } : undefined),
-        size({
-          apply: ({ availableHeight, elements, rects }) => {
-            elements.floating.style.setProperty(
-              '--floating-popover-anchor-width',
-              `${rects.reference.width}px`
-            );
-            elements.floating.style.setProperty(
-              '--floating-popover-available-height',
-              `${availableHeight}px`
-            );
-          },
-        }),
-        {
-          fn: ({ elements }) => {
-            const refEl = elements.reference;
-            const token =
-              anchorTokens.get(refEl) ??
-              ('contextElement' in refEl && refEl.contextElement
-                ? (anchorTokens.get(refEl.contextElement) ?? null)
-                : null);
+  const clampedDeltaRef = React.useRef(0);
+  const {
+    floatingStyles,
+    isPositioned,
+    middlewareData,
+    placement,
+    refs,
+    update,
+  } = useFloating({
+    middleware: [
+      offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
+      shift({
+        boundary: boundary ?? undefined,
+        crossAxis: false,
+        limiter: limitShift(),
+        padding: 8,
+      }),
+      flip(boundary ? { boundary } : undefined),
+      {
+        fn: async (state) => {
+          if (pinned || anchorHidden) {
+            return { data: { clampedDeltaY: 0 } };
+          }
 
-            return { data: { token } };
-          },
-          name: 'placedAnchor',
+          const doc = state.elements.floating.ownerDocument;
+
+          if (!softKeyboardUp(doc)) {
+            return { data: { clampedDeltaY: 0 } };
+          }
+
+          const overflow = await detectOverflow(state, {
+            padding: VISUAL_VIEWPORT_PADDING_PX,
+            rootBoundary: 'viewport',
+          });
+          let nextY = state.y;
+
+          if (overflow.bottom > 0) {
+            nextY -= overflow.bottom;
+          }
+          if (overflow.top > 0) {
+            nextY += overflow.top;
+          }
+
+          const minY = state.y + overflow.top;
+
+          if (nextY < minY) {
+            nextY = minY;
+          }
+
+          return {
+            data: { clampedDeltaY: state.y - nextY },
+            y: nextY,
+          };
         },
-      ],
-      open: open && !!anchor,
-      placement: align === 'center' ? side : `${side}-${align}`,
-      strategy: 'fixed',
-      whileElementsMounted: autoUpdate,
-    });
+        name: 'visualViewportClamp',
+      },
+      size({
+        apply: ({ availableHeight, elements, rects }) => {
+          const doc = elements.floating.ownerDocument;
+          const viewportHeight = doc.defaultView?.visualViewport?.height;
+          const resolvedAvailableHeight =
+            !pinned && !anchorHidden && viewportHeight && softKeyboardUp(doc)
+              ? Math.max(
+                  availableHeight,
+                  Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX * 2)
+                )
+              : availableHeight;
+
+          elements.floating.style.setProperty(
+            '--floating-popover-anchor-width',
+            `${rects.reference.width}px`
+          );
+          elements.floating.style.setProperty(
+            '--floating-popover-available-height',
+            `${resolvedAvailableHeight}px`
+          );
+        },
+      }),
+      {
+        fn: ({ elements }) => {
+          const refEl = elements.reference;
+          const token =
+            anchorTokens.get(refEl) ??
+            ('contextElement' in refEl && refEl.contextElement
+              ? (anchorTokens.get(refEl.contextElement) ?? null)
+              : null);
+
+          return { data: { token } };
+        },
+        name: 'placedAnchor',
+      },
+    ],
+    open: open && !!anchor,
+    placement: align === 'center' ? side : `${side}-${align}`,
+    strategy: 'fixed',
+    whileElementsMounted: autoUpdate,
+  });
   const [placedSide, placedAlign = 'center'] = placement.split('-');
   const floatingRef = useComposedRef(refs.setFloating);
   const contentRef = useComposedRef(ref, setFloatingElement);
+  const clampedDeltaY =
+    (
+      middlewareData.visualViewportClamp as
+        | { clampedDeltaY?: number }
+        | undefined
+    )?.clampedDeltaY ?? 0;
 
   React.useInsertionEffect(() => {
+    clampedDeltaRef.current = clampedDeltaY;
     onPlacedRef.current = onPlaced;
     contentCallbacksRef.current = {
       onEscapeKeyDown,
@@ -917,6 +1030,55 @@ export function FloatingPopoverContent({
     placedTokenRef.current = expectedAnchorToken;
     onPlacedRef.current?.();
   }, [expectedAnchorToken, isPositioned, measuredToken, open]);
+
+  React.useEffect(() => {
+    if (pinned || !open || !anchor || anchorHidden) return undefined;
+
+    const anchorEl = resolveAnchorElement(anchor, hostRef.current);
+    const doc =
+      anchorEl?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+    const view = doc?.defaultView;
+    const viewport = view?.visualViewport;
+
+    if (!doc || !view || !viewport) return undefined;
+
+    let revealTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const reveal = () => {
+      revealTimer = undefined;
+      if (!softKeyboardUp(doc)) return;
+
+      const delta = clampedDeltaRef.current;
+
+      if (Math.abs(delta) <= 1) return;
+
+      scrollAnchorIntoVisualViewport(anchorEl, view, delta);
+      update();
+    };
+    const scheduleReveal = (delay: number) => {
+      globalThis.clearTimeout(revealTimer);
+      revealTimer = globalThis.setTimeout(reveal, delay);
+    };
+    const onViewportChange = () => {
+      update();
+      if (softKeyboardUp(doc)) {
+        scheduleReveal(SOFT_KEYBOARD_REVEAL_DELAY_MS);
+      }
+    };
+
+    if (isPositioned && softKeyboardUp(doc)) {
+      scheduleReveal(0);
+    }
+
+    viewport.addEventListener('resize', onViewportChange);
+    viewport.addEventListener('scroll', onViewportChange);
+
+    return () => {
+      globalThis.clearTimeout(revealTimer);
+      viewport.removeEventListener('resize', onViewportChange);
+      viewport.removeEventListener('scroll', onViewportChange);
+    };
+  }, [anchor, anchorHidden, hostRef, isPositioned, open, pinned, update]);
 
   const [hostRoot, setHostRoot] = React.useState<HTMLElement | undefined>(
     undefined

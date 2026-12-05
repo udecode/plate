@@ -1,5 +1,5 @@
 {
-  "generation": "e84afd780db3cc8f102aee0516ec218d2bcac1a15cc872f58530795d318f99d7",
+  "generation": "cef142252ec2e0350145db23291a0a9b30d2dd7503f330adc73962b607e6d2fd",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -5563,6 +5563,7 @@
             "@plate/field-toolbar-button",
             "@plate/floating-popover",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "button",
             "checkbox",
             "input",
@@ -6574,6 +6575,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/plate-ui",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "button"
           ]
         },
@@ -20931,6 +20933,7 @@
             "@plate/field-toolbar-button",
             "@plate/floating-popover",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "button",
             "checkbox",
             "input",
@@ -21942,6 +21945,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/plate-ui",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "button"
           ]
         },
@@ -36297,6 +36301,7 @@
             "@plate/field-toolbar-button",
             "@plate/floating-popover",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "button",
             "checkbox",
             "input",
@@ -37308,6 +37313,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/plate-ui",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "button"
           ]
         },
