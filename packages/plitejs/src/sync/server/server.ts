@@ -821,6 +821,7 @@ type LoadedRoom = {
   isSetValued: DocumentSetPropertyResolver;
   logged: number;
   name: string;
+  pendingRollback: DocumentChange | null;
   prevProjectionCache: Map<string, CachedProjectionEntry>;
   prevProjectionCacheVersion: number;
   projectionCache: Map<string, CachedProjectionEntry>;
@@ -1138,6 +1139,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       isSetValued,
       logged: 0,
       name,
+      pendingRollback: null,
       prevProjectionCache: new Map(),
       prevProjectionCacheVersion: -1,
       projectionCache: new Map(),
@@ -1424,6 +1426,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const flushPendingRollback = (room: LoadedRoom) => {
+    const pending = room.pendingRollback;
+
+    if (!pending) return;
+
+    room.pendingRollback = null;
+    rollbackRoomEditor(room, pending);
+  };
+
   const actorMintOf = (room: LoadedRoom, actor: string): ElementIdMint => {
     let mint = room.actorMints.get(actor);
 
@@ -1622,7 +1633,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     slot.pendingTurns += 1;
 
     const prev = slot.hookTurns[depth] ?? Promise.resolve();
-    const task = prev.then(() => fn());
+    const task = prev.then(() => {
+      if (slot.room?.pendingRollback) {
+        flushPendingRollback(slot.room);
+      }
+
+      return fn();
+    });
 
     slot.hookTurns[depth] = task.catch(() => {});
 
@@ -2131,8 +2148,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const slot = slots.get(room.name);
 
     if (!slot) return await fn();
-    if (!alreadyRolledBack) {
-      rollbackRoomEditor(room, admittedCommit);
+    if (!alreadyRolledBack && room.pendingRollback === null) {
+      room.pendingRollback = admittedCommit;
     }
 
     const nextDepth = slot.hookDepth + 1;
@@ -2834,7 +2851,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     let entryMeta: Readonly<Record<string, unknown>> | undefined;
-    let rolledBackForHook = false;
+    let enteredHook = false;
     const snapEpoch = room.epoch;
     const snapHead = room.head;
     const snapRevision = room.revision;
@@ -2850,161 +2867,37 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       );
     };
 
-    if (onAdmit) {
-      let decision: SyncAdmitDecision;
-      const admitContext: SyncAdmitContext = {
-        after: structuredClone(documentOf(headValue)),
-        before: structuredClone(documentOf(room.value)),
-        change: structuredClone(published),
-        epoch: room.epoch,
-        grant: effectiveGrant,
-        hopDepth: commitHopDepth,
-        origin: commitOriginValue,
-        principal: member.grant.actor,
-        room: room.name,
-        source,
-        version,
-        writer,
-      };
+    const rewritten =
+      admission.text === JSON.stringify(submit.change) ? {} : { published };
+    let settled: Extract<
+      Awaited<ReturnType<typeof storage.settle>>,
+      { ok: true }
+    >;
+    let beforeValue: JsonEditorValue;
 
-      try {
-        rolledBackForHook = true;
-        decision = await runInsideRoomHook(room, admittedCommit, false, () =>
-          onAdmit(admitContext)
-        );
-      } catch (error) {
-        reportError(error);
-
-        return {
-          countAbuse: false,
-          kind: 'receipt',
-          receipt: refusal(submit, 'policy', receiptHeadVersion()),
+    try {
+      if (onAdmit) {
+        let decision: SyncAdmitDecision;
+        const admitContext: SyncAdmitContext = {
+          after: structuredClone(documentOf(headValue)),
+          before: structuredClone(documentOf(room.value)),
+          change: structuredClone(published),
+          epoch: room.epoch,
+          grant: effectiveGrant,
+          hopDepth: commitHopDepth,
+          origin: commitOriginValue,
+          principal: member.grant.actor,
+          room: room.name,
+          source,
+          version,
+          writer,
         };
-      }
-
-      if (
-        typeof decision !== 'object' ||
-        decision === null ||
-        typeof decision.allow !== 'boolean'
-      ) {
-        reportError(
-          new TypeError(
-            'SyncServerOptions.onAdmit returned an invalid decision.'
-          )
-        );
-
-        return {
-          countAbuse: false,
-          kind: 'receipt',
-          receipt: refusal(submit, 'policy', receiptHeadVersion()),
-        };
-      }
-
-      if (!decision.allow) {
-        const reasonValid =
-          decision.reason === 'policy' || decision.reason === 'grant';
-        const codeValid =
-          decision.code === undefined || isValidPolicyCode(decision.code);
-
-        if (!reasonValid || !codeValid) {
-          reportError(
-            new TypeError(
-              'SyncServerOptions.onAdmit returned an invalid refusal reason or code.'
-            )
-          );
-
-          return {
-            countAbuse: false,
-            kind: 'receipt',
-            receipt: refusal(submit, 'policy', receiptHeadVersion()),
-          };
-        }
-
-        return {
-          countAbuse: false,
-          kind: 'receipt',
-          receipt: refusal(
-            submit,
-            decision.reason,
-            receiptHeadVersion(),
-            decision.code
-          ),
-        };
-      }
-
-      if (decision.entryMeta !== undefined) {
-        const parsedMeta = readEntryMeta(decision.entryMeta);
-
-        if (parsedMeta === null) {
-          reportError(
-            new RangeError(
-              'SyncServerOptions.onAdmit returned invalid or oversized entryMeta.'
-            )
-          );
-
-          return {
-            countAbuse: false,
-            kind: 'receipt',
-            receipt: refusal(submit, 'policy', receiptHeadVersion()),
-          };
-        }
-        entryMeta = parsedMeta;
-      }
-
-      if (decision.outbox !== undefined) {
-        if (!Array.isArray(decision.outbox)) {
-          reportError(
-            new TypeError(
-              'SyncServerOptions.onAdmit outbox must be an array of OutboxIntentDraft objects.'
-            )
-          );
-
-          return {
-            countAbuse: false,
-            kind: 'receipt',
-            receipt: refusal(submit, 'policy', receiptHeadVersion()),
-          };
-        }
 
         try {
-          for (let idx = 0; idx < decision.outbox.length; idx += 1) {
-            const draft = decision.outbox[idx];
-
-            if (!isPlainObject(draft) || !isValidOutboxTopic(draft.topic)) {
-              throw new TypeError(
-                'SyncServerOptions.onAdmit emitted an invalid outbox intent draft.'
-              );
-            }
-            if (
-              draft.idempotencyKey !== undefined &&
-              !isValidIdempotencyKey(draft.idempotencyKey)
-            ) {
-              throw new TypeError(
-                'SyncServerOptions.onAdmit emitted an invalid outbox idempotencyKey.'
-              );
-            }
-            if (outboxInputs.length >= OUTBOX_MAX_INTENTS_PER_COMMIT) {
-              throw new RangeError(
-                `Commit exceeded ${OUTBOX_MAX_INTENTS_PER_COMMIT} outbox intents.`
-              );
-            }
-            const normalized = normalizeOutboxPayload(draft.payload);
-
-            outboxInputs.push({
-              actor: effectiveGrant.actor,
-              at,
-              epoch: room.epoch,
-              hopDepth: Math.min(commitHopDepth + 1, TRIGGER_MAX_HOP_DEPTH),
-              idempotencyKey:
-                draft.idempotencyKey ?? `admit:${room.epoch}:${version}:${idx}`,
-              origin: 'admit',
-              payload: normalized.value,
-              principal: member.grant.actor,
-              topic: draft.topic,
-              ...(txId === undefined ? {} : { txId }),
-              version,
-            });
-          }
+          enteredHook = true;
+          decision = await runInsideRoomHook(room, admittedCommit, false, () =>
+            onAdmit(admitContext)
+          );
         } catch (error) {
           reportError(error);
 
@@ -3014,188 +2907,329 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             receipt: refusal(submit, 'policy', receiptHeadVersion()),
           };
         }
-      }
 
-      if (!beforeSettle()) {
-        return done(null);
-      }
-      if (roomOrGrantMutated()) {
-        return { kind: 'retry-hook' };
-      }
-    }
+        if (
+          typeof decision !== 'object' ||
+          decision === null ||
+          typeof decision.allow !== 'boolean'
+        ) {
+          reportError(
+            new TypeError(
+              'SyncServerOptions.onAdmit returned an invalid decision.'
+            )
+          );
 
-    const rewritten =
-      admission.text === JSON.stringify(submit.change) ? {} : { published };
-    const due =
-      version - room.checkpointed >= checkpointEvery ||
-      room.logged + bytes >= CHECKPOINT_BYTES;
-
-    let compactThrough: number | undefined;
-
-    if (due && retentionMs !== null) {
-      const compactBefore = at - retentionMs;
-      const checkpoints = await storage.checkpoints(room.name, room.floor);
-      const eligible = checkpoints.findLast(
-        (checkpoint) => checkpoint.at < compactBefore
-      );
-
-      if (eligible && eligible.version > room.floor) {
-        if (onBeforeCompact) {
-          let allowCompact = true;
-          const compactContext: SyncBeforeCompactContext = {
-            epoch: room.epoch,
-            floor: room.floor,
-            room: room.name,
-            throughVersion: eligible.version,
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'policy', receiptHeadVersion()),
           };
+        }
 
-          try {
-            const wasRolledBack = rolledBackForHook;
+        if (!decision.allow) {
+          const reasonValid =
+            decision.reason === 'policy' || decision.reason === 'grant';
+          const codeValid =
+            decision.code === undefined || isValidPolicyCode(decision.code);
 
-            rolledBackForHook = true;
-            const decision = await runInsideRoomHook(
-              room,
-              admittedCommit,
-              wasRolledBack,
-              () => onBeforeCompact(compactContext)
+          if (!reasonValid || !codeValid) {
+            reportError(
+              new TypeError(
+                'SyncServerOptions.onAdmit returned an invalid refusal reason or code.'
+              )
             );
 
-            if (decision === false) allowCompact = false;
+            return {
+              countAbuse: false,
+              kind: 'receipt',
+              receipt: refusal(submit, 'policy', receiptHeadVersion()),
+            };
+          }
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              decision.reason,
+              receiptHeadVersion(),
+              decision.code
+            ),
+          };
+        }
+
+        if (decision.entryMeta !== undefined) {
+          const parsedMeta = readEntryMeta(decision.entryMeta);
+
+          if (parsedMeta === null) {
+            reportError(
+              new RangeError(
+                'SyncServerOptions.onAdmit returned invalid or oversized entryMeta.'
+              )
+            );
+
+            return {
+              countAbuse: false,
+              kind: 'receipt',
+              receipt: refusal(submit, 'policy', receiptHeadVersion()),
+            };
+          }
+          entryMeta = parsedMeta;
+        }
+
+        if (decision.outbox !== undefined) {
+          if (!Array.isArray(decision.outbox)) {
+            reportError(
+              new TypeError(
+                'SyncServerOptions.onAdmit outbox must be an array of OutboxIntentDraft objects.'
+              )
+            );
+
+            return {
+              countAbuse: false,
+              kind: 'receipt',
+              receipt: refusal(submit, 'policy', receiptHeadVersion()),
+            };
+          }
+
+          try {
+            for (let idx = 0; idx < decision.outbox.length; idx += 1) {
+              const draft = decision.outbox[idx];
+
+              if (!isPlainObject(draft) || !isValidOutboxTopic(draft.topic)) {
+                throw new TypeError(
+                  'SyncServerOptions.onAdmit emitted an invalid outbox intent draft.'
+                );
+              }
+              if (
+                draft.idempotencyKey !== undefined &&
+                !isValidIdempotencyKey(draft.idempotencyKey)
+              ) {
+                throw new TypeError(
+                  'SyncServerOptions.onAdmit emitted an invalid outbox idempotencyKey.'
+                );
+              }
+              if (outboxInputs.length >= OUTBOX_MAX_INTENTS_PER_COMMIT) {
+                throw new RangeError(
+                  `Commit exceeded ${OUTBOX_MAX_INTENTS_PER_COMMIT} outbox intents.`
+                );
+              }
+              const normalized = normalizeOutboxPayload(draft.payload);
+
+              outboxInputs.push({
+                actor: effectiveGrant.actor,
+                at,
+                epoch: room.epoch,
+                hopDepth: Math.min(commitHopDepth + 1, TRIGGER_MAX_HOP_DEPTH),
+                idempotencyKey:
+                  draft.idempotencyKey ??
+                  `admit:${room.epoch}:${version}:${idx}`,
+                origin: 'admit',
+                payload: normalized.value,
+                principal: member.grant.actor,
+                topic: draft.topic,
+                ...(txId === undefined ? {} : { txId }),
+                version,
+              });
+            }
           } catch (error) {
             reportError(error);
-            allowCompact = false;
+
+            return {
+              countAbuse: false,
+              kind: 'receipt',
+              receipt: refusal(submit, 'policy', receiptHeadVersion()),
+            };
           }
-          if (allowCompact) {
-            compactThrough = eligible.version;
-          }
-        } else {
-          compactThrough = eligible.version;
+        }
+
+        if (!beforeSettle()) {
+          return done(null);
+        }
+        if (roomOrGrantMutated()) {
+          return { kind: 'retry-hook' };
         }
       }
-      if (!beforeSettle()) {
-        if (!rolledBackForHook) renewEditor(room);
 
-        return done(null);
-      }
-      if (rolledBackForHook && roomOrGrantMutated()) {
-        return { kind: 'retry-hook' };
-      }
-    }
+      const due =
+        version - room.checkpointed >= checkpointEvery ||
+        room.logged + bytes >= CHECKPOINT_BYTES;
 
-    const settled = await storage.settle(room.name, {
-      ...(due
-        ? {
-            checkpoint: {
-              ...(compactThrough === undefined ? {} : { compactThrough }),
-              document: documentOf(headValue),
-            },
+      let compactThrough: number | undefined;
+
+      if (due && retentionMs !== null) {
+        const compactBefore = at - retentionMs;
+        const checkpoints = await storage.checkpoints(room.name, room.floor);
+        const eligible = checkpoints.findLast(
+          (checkpoint) => checkpoint.at < compactBefore
+        );
+
+        if (eligible && eligible.version > room.floor) {
+          if (onBeforeCompact) {
+            let allowCompact = true;
+            const compactContext: SyncBeforeCompactContext = {
+              epoch: room.epoch,
+              floor: room.floor,
+              room: room.name,
+              throughVersion: eligible.version,
+            };
+
+            try {
+              const wasRolledBack =
+                enteredHook && room.pendingRollback !== admittedCommit;
+
+              enteredHook = true;
+              const decision = await runInsideRoomHook(
+                room,
+                admittedCommit,
+                wasRolledBack,
+                () => onBeforeCompact(compactContext)
+              );
+
+              if (decision === false) allowCompact = false;
+            } catch (error) {
+              reportError(error);
+              allowCompact = false;
+            }
+            if (allowCompact) {
+              compactThrough = eligible.version;
+            }
+          } else {
+            compactThrough = eligible.version;
           }
-        : {}),
-      ...(v4Check.deletedIds.length > 0
-        ? { deletedIds: v4Check.deletedIds }
-        : {}),
-      entry: {
-        at,
-        bytes,
-        change: published,
-        ...(entryMeta === undefined ? {} : { entryMeta }),
-        hopDepth: commitHopDepth,
-        origin: commitOriginValue,
-        principal: member.grant.actor,
-        seq,
-        version,
-        writer,
-      },
-      expected: {
-        epoch: room.epoch,
-        head: room.head,
-        revision: room.revision,
-      },
-      ...(turnMeta?.expectedLease === undefined
-        ? {}
-        : {
-            expectedLease: {
-              ...turnMeta.expectedLease,
-              now: Date.now(),
-            },
-          }),
-      mark,
-      ...(outboxInputs.length > 0 ? { outbox: outboxInputs } : {}),
-      owners: covered.owners,
-      receipt: {
-        digest,
-        key,
-        status: 'accepted',
-        ...(txId === undefined ? {} : { txId }),
-        version,
-        ...rewritten,
-      },
-      ...(v4Check.restoredIds.length > 0
-        ? { restoredIds: v4Check.restoredIds }
-        : {}),
-      ...(v4Check.scopes.length > 0 ? { scopes: v4Check.scopes } : {}),
-      ...(turnMeta?.turnIdempotencyKey === undefined
-        ? {}
-        : { turnIdempotencyKey: turnMeta.turnIdempotencyKey }),
-    });
+        }
+        if (!beforeSettle()) {
+          if (!enteredHook) renewEditor(room);
 
-    if (!settled.ok) {
-      if (!rolledBackForHook) renewEditor(room);
-
-      if (settled.reason === 'duplicate') {
-        return {
-          kind: 'duplicate-turn',
-          outbox: settled.outbox,
-          receipt: settled.receipt,
-          revision: settled.revision,
-        };
-      }
-      if (settled.reason === 'lease') {
-        return {
-          countAbuse: false,
-          kind: 'receipt',
-          receipt: refusal(submit, 'lease', receiptHeadVersion()),
-        };
-      }
-      if (settled.reason === 'outbox-limit') {
-        return {
-          countAbuse: false,
-          kind: 'receipt',
-          receipt: refusal(
-            submit,
-            'policy',
-            receiptHeadVersion(),
-            'outbox-limit'
-          ),
-        };
+          return done(null);
+        }
+        if (enteredHook && roomOrGrantMutated()) {
+          return { kind: 'retry-hook' };
+        }
       }
 
-      return { actual: settled.actual, kind: 'conflict' };
-    }
+      const settleResult = await storage.settle(room.name, {
+        ...(due
+          ? {
+              checkpoint: {
+                ...(compactThrough === undefined ? {} : { compactThrough }),
+                document: documentOf(headValue),
+              },
+            }
+          : {}),
+        ...(v4Check.deletedIds.length > 0
+          ? { deletedIds: v4Check.deletedIds }
+          : {}),
+        entry: {
+          at,
+          bytes,
+          change: published,
+          ...(entryMeta === undefined ? {} : { entryMeta }),
+          hopDepth: commitHopDepth,
+          origin: commitOriginValue,
+          principal: member.grant.actor,
+          seq,
+          version,
+          writer,
+        },
+        expected: {
+          epoch: room.epoch,
+          head: room.head,
+          revision: room.revision,
+        },
+        ...(turnMeta?.expectedLease === undefined
+          ? {}
+          : {
+              expectedLease: {
+                ...turnMeta.expectedLease,
+                now: Date.now(),
+              },
+            }),
+        mark,
+        ...(outboxInputs.length > 0 ? { outbox: outboxInputs } : {}),
+        owners: covered.owners,
+        receipt: {
+          digest,
+          key,
+          status: 'accepted',
+          ...(txId === undefined ? {} : { txId }),
+          version,
+          ...rewritten,
+        },
+        ...(v4Check.restoredIds.length > 0
+          ? { restoredIds: v4Check.restoredIds }
+          : {}),
+        ...(v4Check.scopes.length > 0 ? { scopes: v4Check.scopes } : {}),
+        ...(turnMeta?.turnIdempotencyKey === undefined
+          ? {}
+          : { turnIdempotencyKey: turnMeta.turnIdempotencyKey }),
+      });
 
-    const beforeValue = room.value;
+      if (!settleResult.ok) {
+        if (!enteredHook) renewEditor(room);
 
-    room.floor = settled.floor;
-    room.revision = settled.revision;
-    room.head = version;
-    room.headEntry = { change: published, seq, version, writer };
-    room.value = headValue;
-    room.checkpointed = due ? version : room.checkpointed;
-    room.logged = due ? 0 : room.logged + bytes;
+        if (settleResult.reason === 'duplicate') {
+          return {
+            kind: 'duplicate-turn',
+            outbox: settleResult.outbox,
+            receipt: settleResult.receipt,
+            revision: settleResult.revision,
+          };
+        }
+        if (settleResult.reason === 'lease') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'lease', receiptHeadVersion()),
+          };
+        }
+        if (settleResult.reason === 'outbox-limit') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              'policy',
+              receiptHeadVersion(),
+              'outbox-limit'
+            ),
+          };
+        }
 
-    if (rolledBackForHook) {
-      try {
-        room.editor.update(REMOTE, () => {
-          applyDocumentChange(
-            getEditorRuntimeOwner(room.editor),
-            admittedCommit
-          );
-        });
-      } catch {
-        renewEditor(room);
+        return { actual: settleResult.actual, kind: 'conflict' };
       }
-      if (!sameDocument(valueOf(room.editor), room.value)) {
-        renewEditor(room);
+
+      settled = settleResult;
+      beforeValue = room.value;
+
+      room.floor = settled.floor;
+      room.revision = settled.revision;
+      room.head = version;
+      room.headEntry = { change: published, seq, version, writer };
+      room.value = headValue;
+      room.checkpointed = due ? version : room.checkpointed;
+      room.logged = due ? 0 : room.logged + bytes;
+
+      if (room.pendingRollback === admittedCommit) {
+        room.pendingRollback = null;
+      } else if (enteredHook) {
+        try {
+          room.editor.update(REMOTE, () => {
+            applyDocumentChange(
+              getEditorRuntimeOwner(room.editor),
+              admittedCommit
+            );
+          });
+        } catch {
+          renewEditor(room);
+        }
+        if (!sameDocument(valueOf(room.editor), room.value)) {
+          renewEditor(room);
+        }
+      }
+    } finally {
+      if (room.pendingRollback === admittedCommit) {
+        flushPendingRollback(room);
       }
     }
 
@@ -6292,6 +6326,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             isSetValued: setValuedIn(editor),
             logged: 0,
             name,
+            pendingRollback: null,
             prevProjectionCache: new Map(),
             prevProjectionCacheVersion: -1,
             projectionCache: new Map(),
@@ -6565,6 +6600,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let validationEditor: AnyEditor | null = null;
 
     if (requestedVersion === undefined && slot?.room && slot.room.serving) {
+      if (slot.room.pendingRollback) {
+        flushPendingRollback(slot.room);
+      }
       doc = documentOf(slot.room.value);
       ({ epoch, head: version, revision: headRevision, schema } = slot.room);
       validationEditor = slot.room.editor;
