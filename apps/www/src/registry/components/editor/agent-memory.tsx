@@ -809,8 +809,8 @@ const TAB_LABELS: Readonly<Record<MemoryPanelTab, string>> = {
   pinned: 'Pinned',
 };
 
-const isMemoryPanelTab = (value: string): value is MemoryPanelTab =>
-  value in TAB_LABELS;
+const isMemoryPanelTab = (value: unknown): value is MemoryPanelTab =>
+  typeof value === 'string' && value in TAB_LABELS;
 
 export function MemoryPanel({
   allowGlobalMemory = false,
@@ -943,13 +943,13 @@ export function MemoryPanel({
       </div>
 
       <Tabs
-        className="min-h-0 flex-1 gap-0"
+        className="flex min-h-0 flex-1 flex-col gap-0"
         onValueChange={(value) => {
           if (isMemoryPanelTab(value)) setTab(value);
         }}
         value={tab}
       >
-        <TabsList className="mx-3 mt-2 grid h-8 w-auto grid-cols-3">
+        <TabsList className="mx-3 mt-2 grid h-8 w-auto shrink-0 grid-cols-3">
           {(Object.keys(TAB_LABELS) as MemoryPanelTab[]).map((value) => (
             <TabsTrigger
               key={value}
@@ -963,7 +963,10 @@ export function MemoryPanel({
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent className="min-h-0 overflow-y-auto px-3 py-2" value={tab}>
+        <TabsContent
+          className="min-h-0 w-full flex-1 overflow-y-auto px-3 py-2"
+          value={tab}
+        >
           {tab === 'pending' && visible.length > 0 && (
             <p className="mb-2 text-xs text-muted-foreground">
               Imported and tool-written memories stay out of replies until you

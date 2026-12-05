@@ -28,8 +28,8 @@ import {
   INITIAL_TASKS,
   OWNER,
   OWNER_ID,
-  respondToWorkspaceAi,
   SPACE_ID,
+  streamWorkspaceAiReply,
   WORKSPACE_MEMBERS,
   WORKSPACE_PAGES,
   WORKSPACE_USERS,
@@ -174,7 +174,7 @@ export default function WorkspaceAiChatDemo() {
             onOpenPage={openPage}
             onSearchOpenChange={setSearchOpen}
             defaultPages={WORKSPACE_PAGES}
-            respond={respondToWorkspaceAi}
+            respond={streamWorkspaceAiReply}
             searchOpen={searchOpen}
           />
         </div>

@@ -449,6 +449,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-workspace-ai-streaming-and-controls",
+      "href": "/registry/changelog/2026-12-05-workspace-ai-streaming-and-controls.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Stream workspace AI replies as Markdown with Stop, tool and edit-proposal cards, a model picker, a + tools menu, live @ page mentions, and memory, skills and tasks views",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "workspace-ai-drawer",
+        "agent-automations",
+        "agent-memory",
+        "workspace-ai-chat-demo"
+      ],
+      "entries": 6,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-agent-artifact-workspace-extensions",
       "href": "/registry/changelog/2026-12-04-agent-artifact-workspace-extensions.json",
       "status": "draft",

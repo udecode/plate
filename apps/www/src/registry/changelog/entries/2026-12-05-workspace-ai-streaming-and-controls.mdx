@@ -1,0 +1,34 @@
+---
+id: 2026-12-05-workspace-ai-streaming-and-controls
+date: 2026-12-05
+status: draft
+kind: new
+summary: 'Stream workspace AI replies as Markdown with Stop, tool and edit-proposal cards, a model picker, a + tools menu, live @ page mentions, and memory, skills and tasks views'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-workspace-ai-drawer-stream-replies-markdown-stop-c996ddae","kind":"new","migrationNotes":[]} -->
+
+- **`workspace-ai-drawer`**: Stream replies as Markdown through `request.onStream` or an async iterable, stop them with a Stop button, and show `editor_read` and `editor_edit` cards with before/after patch previews.
+
+<!-- entry: {"id":"2026-12-05-workspace-ai-drawer-composer-tools-models-1f4e7a20","kind":"new","migrationNotes":[]} -->
+
+- **`workspace-ai-drawer`**: Add a model picker, a `+` menu for files, page mentions, web search, skills and tasks, and `@` mentions that list pages loaded after mount.
+
+<!-- entry: {"id":"2026-12-05-workspace-ai-drawer-memory-skills-tasks-views-8b2d93c4","kind":"new","migrationNotes":[]} -->
+
+- **`workspace-ai-drawer`**: Add Personalize, Skills and Tasks views built on `MemoryPanel`, `SkillPluginStudio` and `ScheduledTasksPanel`, plus conversation branches in the chat switcher.
+
+<!-- entry: {"id":"2026-12-05-agent-automations-dropdown-selects-5c0e61d9","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-automations`**: Replace the native schedule and skill selects in `ScheduledTasksPanel` with dropdown menus.
+
+<!-- entry: {"id":"2026-12-05-agent-memory-nullable-tab-value-2a7f0b55","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-memory`**: Accept a `null` tab value so `MemoryPanel` type-checks with Base UI tabs.
+
+<!-- entry: {"id":"2026-12-05-workspace-ai-chat-demo-streaming-e4c19d87","kind":"new","migrationNotes":[]} -->
+
+- **`workspace-ai-chat-demo`**: Stream demo replies word by word with Markdown and edit-tool progress.

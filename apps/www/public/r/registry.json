@@ -7799,7 +7799,7 @@
     {
       "name": "workspace-ai-drawer",
       "title": "Workspace AI Drawer",
-      "description": "Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.",
+      "description": "Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -7809,7 +7809,14 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/agent-automation-engine.json",
+        "https://platejs.org/r/agent-automations.json",
+        "https://platejs.org/r/agent-memory.json",
+        "https://platejs.org/r/agent-memory-engine.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/editor-plugins-static.json",
+        "https://platejs.org/r/editor-static.json",
+        "https://platejs.org/r/inert-remote-media.json",
         "https://platejs.org/r/workspace-ai-drawer-static.json",
         "button",
         "dialog",
@@ -8173,9 +8180,9 @@
       "registryDependencies": [
         "https://platejs.org/r/agent-automation-engine.json",
         "https://platejs.org/r/agent-automations-static.json",
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "button",
         "input",
-        "native-select",
         "switch",
         "textarea"
       ],

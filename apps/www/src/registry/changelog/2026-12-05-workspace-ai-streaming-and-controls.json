@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-workspace-ai-streaming-and-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-workspace-ai-streaming-and-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Stream workspace AI replies as Markdown with Stop, tool and edit-proposal cards, a model picker, a + tools menu, live @ page mentions, and memory, skills and tasks views",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-chat-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts",
+        "apps/www/src/registry/examples/workspace-ai-chat-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-workspace-ai-drawer-stream-replies-markdown-stop-c996ddae",
+      "kind": "new",
+      "summary": "Stream replies as Markdown through `request.onStream` or an async iterable, stop them with a Stop button, and show `editor_read` and `editor_edit` cards with before/after patch previews.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-workspace-ai-drawer-composer-tools-models-1f4e7a20",
+      "kind": "new",
+      "summary": "Add a model picker, a `+` menu for files, page mentions, web search, skills and tasks, and `@` mentions that list pages loaded after mount.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-workspace-ai-drawer-memory-skills-tasks-views-8b2d93c4",
+      "kind": "new",
+      "summary": "Add Personalize, Skills and Tasks views built on `MemoryPanel`, `SkillPluginStudio` and `ScheduledTasksPanel`, plus conversation branches in the chat switcher.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-agent-automations-dropdown-selects-5c0e61d9",
+      "kind": "fix",
+      "summary": "Replace the native schedule and skill selects in `ScheduledTasksPanel` with dropdown menus.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-automations"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-agent-memory-nullable-tab-value-2a7f0b55",
+      "kind": "fix",
+      "summary": "Accept a `null` tab value so `MemoryPanel` type-checks with Base UI tabs.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-memory"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-workspace-ai-chat-demo-streaming-e4c19d87",
+      "kind": "new",
+      "summary": "Stream demo replies word by word with Markdown and edit-tool progress.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-chat-demo"],
+      "source": {
+        "line": 34,
+        "row": 6,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-streaming-and-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

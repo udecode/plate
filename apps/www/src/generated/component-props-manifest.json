@@ -11611,6 +11611,12 @@
             "default": "'Workspace AI'"
           },
           {
+            "name": "automations",
+            "required": false,
+            "type": "WorkspaceAiAutomations",
+            "description": "Skills, connectors and scheduled tasks for the Skills and Tasks views."
+          },
+          {
             "name": "canReadPage",
             "required": false,
             "type": "(pageId: string) => boolean",
@@ -11628,10 +11634,27 @@
             "default": "'review-for-me'"
           },
           {
+            "name": "defaultIncognito",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
             "name": "defaultInstructionPageIds",
             "required": false,
             "type": "readonly string[]",
             "default": "EMPTY_IDS"
+          },
+          {
+            "name": "defaultMemories",
+            "required": false,
+            "type": "readonly AgentMemoryEntry[]",
+            "default": "EMPTY_MEMORIES"
+          },
+          {
+            "name": "defaultModel",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "defaultOpen",
@@ -11649,7 +11672,8 @@
             "name": "defaultTasks",
             "required": false,
             "type": "readonly ScheduledAiTask[]",
-            "default": "EMPTY_TASKS"
+            "default": "EMPTY_TASKS",
+            "description": "Legacy scheduled-task previews listed above the Tasks panel."
           },
           {
             "name": "demoBadge",
@@ -11672,10 +11696,38 @@
             "description": "Fills its container and drops the floating launcher."
           },
           {
+            "name": "memories",
+            "required": false,
+            "type": "readonly AgentMemoryEntry[]",
+            "description": "Controls the memory list; pair with `onMemoriesChange`."
+          },
+          {
+            "name": "model",
+            "required": false,
+            "type": "string",
+            "description": "Controls the selected model; pair with `onModelChange`."
+          },
+          {
+            "name": "models",
+            "required": false,
+            "type": "readonly WorkspaceAiModelOption[]",
+            "default": "DEFAULT_WORKSPACE_AI_MODELS"
+          },
+          {
             "name": "onInsertText",
             "required": false,
             "type": "(text: string) => void",
             "description": "Replaces the default \"Insert into page\", which adds paragraphs below the selection."
+          },
+          {
+            "name": "onMemoriesChange",
+            "required": false,
+            "type": "(memories: readonly AgentMemoryEntry[]) => void"
+          },
+          {
+            "name": "onModelChange",
+            "required": false,
+            "type": "(modelId: string) => void"
           },
           {
             "name": "onOpenChange",
@@ -11720,6 +11772,12 @@
             "name": "searchShortcut",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "type": "string",
+            "description": "Owner of memories and chat branches. Defaults to the first member."
           }
         ],
         "source": "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
@@ -11729,8 +11787,9 @@
             "values": [
               "workspace-ai-composer-card",
               "workspace-ai-empty",
+              "workspace-ai-mention-empty",
               "workspace-ai-mention-menu",
-              "workspace-ai-thinking"
+              "workspace-ai-tools-menu"
             ]
           },
           {
@@ -11743,6 +11802,9 @@
             "name": "data-workspace-ai-active-chip"
           },
           {
+            "name": "data-workspace-ai-active-skill"
+          },
+          {
             "name": "data-workspace-ai-add-page"
           },
           {
@@ -11752,7 +11814,13 @@
             "name": "data-workspace-ai-approval-select"
           },
           {
+            "name": "data-workspace-ai-attach"
+          },
+          {
             "name": "data-workspace-ai-attached"
+          },
+          {
+            "name": "data-workspace-ai-attachment"
           },
           {
             "name": "data-workspace-ai-clamp"
@@ -11764,13 +11832,25 @@
             "name": "data-workspace-ai-context"
           },
           {
+            "name": "data-workspace-ai-current-view"
+          },
+          {
             "name": "data-workspace-ai-demo-badge"
           },
           {
             "name": "data-workspace-ai-drawer"
           },
           {
+            "name": "data-workspace-ai-file-input"
+          },
+          {
             "name": "data-workspace-ai-filtered"
+          },
+          {
+            "name": "data-workspace-ai-fork-branch"
+          },
+          {
+            "name": "data-workspace-ai-incognito"
           },
           {
             "name": "data-workspace-ai-instructions-editor"
@@ -11779,7 +11859,7 @@
             "name": "data-workspace-ai-launcher"
           },
           {
-            "name": "data-workspace-ai-link"
+            "name": "data-workspace-ai-mention-inline"
           },
           {
             "name": "data-workspace-ai-mention-option"
@@ -11791,10 +11871,22 @@
             ]
           },
           {
+            "name": "data-workspace-ai-model-option"
+          },
+          {
+            "name": "data-workspace-ai-model-select"
+          },
+          {
             "name": "data-workspace-ai-new-chat"
           },
           {
             "name": "data-workspace-ai-new-chat-option"
+          },
+          {
+            "name": "data-workspace-ai-open-skills"
+          },
+          {
+            "name": "data-workspace-ai-page-option"
           },
           {
             "name": "data-workspace-ai-plan"
@@ -11806,16 +11898,31 @@
             "name": "data-workspace-ai-run-preview"
           },
           {
+            "name": "data-workspace-ai-schedule"
+          },
+          {
             "name": "data-workspace-ai-send"
           },
           {
             "name": "data-workspace-ai-skill"
           },
           {
+            "name": "data-workspace-ai-skill-switcher"
+          },
+          {
+            "name": "data-workspace-ai-skill-toggle"
+          },
+          {
             "name": "data-workspace-ai-starter"
           },
           {
-            "name": "data-workspace-ai-tab"
+            "name": "data-workspace-ai-stop"
+          },
+          {
+            "name": "data-workspace-ai-tab",
+            "values": [
+              "chat"
+            ]
           },
           {
             "name": "data-workspace-ai-task"
@@ -11834,8 +11941,29 @@
           },
           {
             "name": "data-workspace-ai-thread-switcher"
+          },
+          {
+            "name": "data-workspace-ai-tools-trigger"
+          },
+          {
+            "name": "data-workspace-ai-view",
+            "values": [
+              "memory",
+              "skills",
+              "tasks"
+            ]
+          },
+          {
+            "name": "data-workspace-ai-view-trigger"
+          },
+          {
+            "name": "data-workspace-ai-web-search"
+          },
+          {
+            "name": "data-workspace-ai-web-search-pill"
           }
-        ]
+        ],
+        "description": "Docked workspace AI companion. The active-page chip follows document switches while each chat thread stays open; replies stream in as Markdown, and edits land as tracked suggestions or direct edits only as far as the effective approval mode allows."
       },
       {
         "name": "WorkspaceSearchOrAsk",

@@ -1,5 +1,5 @@
 {
-  "generation": "1425f2873b35e767fbac8fc72f40034f71697659aded53b71d15377d4f459ee0",
+  "generation": "52ca33cba077c1fb8506ca1f81f497198c7d59d86f8f8ab5841144d23b788ce1",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7926,7 +7926,7 @@
           ]
         },
         {
-          "description": "Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.",
+          "description": "Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.",
           "files": [
             {
               "path": "lib/workspace-ai-engine.ts",
@@ -7962,7 +7962,14 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/editor-plugins-static",
+            "@plate/editor-static",
+            "@plate/inert-remote-media",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -8328,9 +8335,9 @@
           "registryDependencies": [
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
+            "@plate/editor-dropdown-menu",
             "button",
             "input",
-            "native-select",
             "switch",
             "textarea"
           ]
@@ -23238,7 +23245,7 @@
           ]
         },
         {
-          "description": "Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.",
+          "description": "Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.",
           "files": [
             {
               "path": "lib/workspace-ai-engine.ts",
@@ -23274,7 +23281,14 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/editor-plugins-static",
+            "@plate/editor-static",
+            "@plate/inert-remote-media",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -23640,9 +23654,9 @@
           "registryDependencies": [
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
+            "@plate/editor-dropdown-menu",
             "button",
             "input",
-            "native-select",
             "switch",
             "textarea"
           ]
@@ -38548,7 +38562,7 @@
           ]
         },
         {
-          "description": "Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.",
+          "description": "Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.",
           "files": [
             {
               "path": "lib/workspace-ai-engine.ts",
@@ -38584,7 +38598,14 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/agent-automation-engine",
+            "@plate/agent-automations",
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/editor-plugins-static",
+            "@plate/editor-static",
+            "@plate/inert-remote-media",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -38950,9 +38971,9 @@
           "registryDependencies": [
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
+            "@plate/editor-dropdown-menu",
             "button",
             "input",
-            "native-select",
             "switch",
             "textarea"
           ]

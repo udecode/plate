@@ -2251,7 +2251,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Docked workspace AI drawer with a removable active-page chip, Always ask / Review for me / Auto approval modes clamped by page grants, Page-as-Instructions and Skills context, scheduled AI tasks with tracked-diff previews, a Search-or-Ask modal, and Share-modal agent access settings.',
+      'Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.',
     files: [
       {
         path: 'lib/workspace-ai-engine.ts',

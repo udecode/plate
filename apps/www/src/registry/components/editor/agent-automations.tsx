@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   CalendarIcon,
+  ChevronDownIcon,
   GitBranchIcon,
   Link2Icon,
   ListTodoIcon,
@@ -19,12 +20,15 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -968,6 +972,49 @@ export function AutomationModeSwitch({
 
 const CUSTOM_CRON = 'custom';
 
+function OptionMenu({
+  id,
+  onValueChange,
+  options,
+  value,
+}: Readonly<{
+  id: string;
+  onValueChange: (value: string) => void;
+  options: ReadonlyArray<Readonly<{ label: string; value: string }>>;
+  value: string;
+}>) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger>
+        <button
+          className="flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-sm text-foreground shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+          data-value={value}
+          id={id}
+          type="button"
+        >
+          <span className="truncate">
+            {options.find((option) => option.value === value)?.label ??
+              'Select'}
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-44">
+        <DropdownMenuRadioGroup onValueChange={onValueChange} value={value}>
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option.value} value={option.value}>
+              {option.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 const nextRunFromNow = (cron: ParsedAutomationCron) =>
   computeNextAutomationRunMs(cron, Date.now()) ?? undefined;
 
@@ -1001,9 +1048,9 @@ export function ScheduledTasksPanel({
 }>) {
   const editor = useEditor();
   const formId = React.useId();
-  const [name, setName] = React.useState('Weekly Release Digest');
+  const [name, setName] = React.useState('Daily summary');
   const [preset, setPreset] = React.useState(
-    AUTOMATION_CRON_PRESETS[1]?.id ?? CUSTOM_CRON
+    AUTOMATION_CRON_PRESETS[0]?.id ?? CUSTOM_CRON
   );
   const [customCron, setCustomCron] = React.useState('30 8 * * 1-5');
   const [skillId, setSkillId] = React.useState(skills[0]?.id ?? '');
@@ -1182,38 +1229,32 @@ export function ScheduledTasksPanel({
             <label className={LABEL_CLASS} htmlFor={`${formId}-preset`}>
               Schedule (UTC)
             </label>
-            <NativeSelect
+            <OptionMenu
               id={`${formId}-preset`}
-              onChange={(event) => setPreset(event.target.value)}
-              size="sm"
+              onValueChange={setPreset}
+              options={[
+                ...AUTOMATION_CRON_PRESETS.map((item) => ({
+                  label: item.label,
+                  value: item.id,
+                })),
+                { label: 'Custom cron', value: CUSTOM_CRON },
+              ]}
               value={preset}
-            >
-              {AUTOMATION_CRON_PRESETS.map((item) => (
-                <NativeSelectOption key={item.id} value={item.id}>
-                  {item.label}
-                </NativeSelectOption>
-              ))}
-              <NativeSelectOption value={CUSTOM_CRON}>
-                Custom cron
-              </NativeSelectOption>
-            </NativeSelect>
+            />
           </div>
           <div className="flex flex-col gap-1">
             <label className={LABEL_CLASS} htmlFor={`${formId}-skill`}>
               Skill
             </label>
-            <NativeSelect
+            <OptionMenu
               id={`${formId}-skill`}
-              onChange={(event) => setSkillId(event.target.value)}
-              size="sm"
+              onValueChange={setSkillId}
+              options={skills.map((item) => ({
+                label: item.label,
+                value: item.id,
+              }))}
               value={skillId}
-            >
-              {skills.map((item) => (
-                <NativeSelectOption key={item.id} value={item.id}>
-                  {item.label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            />
           </div>
         </div>
         {preset === CUSTOM_CRON && (
@@ -1244,6 +1285,7 @@ export function ScheduledTasksPanel({
           {parsed.ok ? <code>{parsed.cron.expression}</code> : parsed.detail}
           {parsed.ok &&
             skill &&
+            skill.requiredConnectors.length > 0 &&
             ` · uses ${skill.requiredConnectors.join(', ')}`}
         </p>
         <div className="flex flex-wrap items-center gap-2">

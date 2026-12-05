@@ -5,6 +5,7 @@ import type {
   WorkspaceAiMember,
   WorkspaceAiRequest,
   WorkspaceAiReply,
+  WorkspaceAiStreamEvent,
 } from '@/registry/components/editor/workspace-ai-drawer';
 import type {
   PageAgentAccessSettings,
@@ -305,10 +306,62 @@ const EDITS: Readonly<Record<string, readonly DemoEditTemplate[]>> = {
 
 const ANSWERS: Readonly<Record<string, string>> = {
   'pricing-faq':
-    'Annual billing saves 20% on both paid tiers, seats prorate to the day, and SSO plus audit logs are Business only.',
+    '**Annual billing saves 20%** on both paid tiers.\n\n- Seats prorate to the day.\n- SSO and audit logs are **Business** only.',
   'q4-launch':
-    'Business gets Workspace Sync on November 18 and Pro a week later. The two open risks are the importer beta and the unfinished support playbook.',
+    'Business gets **Workspace Sync on November 18**, and Pro a week later.\n\nTwo risks are still open:\n\n1. The importer beta.\n2. The unfinished support playbook.',
 };
+
+const wait = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+
+/**
+ * Streams `respondToWorkspaceAi` like a model would: tool progress first, then
+ * the reply text a few words at a time, then the final reply.
+ *
+ * @yields {WorkspaceAiStreamEvent} Tool, text-delta, and final reply events
+ *   until `request.signal` aborts.
+ */
+export async function* streamWorkspaceAiReply(
+  request: WorkspaceAiRequest
+): AsyncGenerator<WorkspaceAiStreamEvent> {
+  const { signal } = request;
+  const reply = respondToWorkspaceAi(request);
+  const editing = (reply.edits?.length ?? 0) > 0;
+
+  if (editing) {
+    yield {
+      tool: { id: 'editor_edit', name: 'editor_edit', status: 'running' },
+      type: 'tool',
+    };
+  }
+  await wait(350, signal);
+
+  for (const word of reply.text.match(/\S+\s*/g) ?? []) {
+    if (signal?.aborted) return;
+    yield { delta: word, type: 'text-delta' };
+    await wait(45, signal);
+  }
+  if (signal?.aborted) return;
+  if (editing) {
+    yield {
+      tool: { id: 'editor_edit', name: 'editor_edit', status: 'done' },
+      type: 'tool',
+    };
+  }
+
+  yield { reply, type: 'reply' };
+}
 
 /** Local stand-in for a model call: answers from the attached page and proposes edits on request. */
 export function respondToWorkspaceAi({
@@ -327,7 +380,7 @@ export function respondToWorkspaceAi({
 
   if (!page) {
     return {
-      text: 'No page is attached. Re-attach the active page or add one with + Page so I know what to read.',
+      text: 'No page is attached. Re-attach the active page or mention one with @ so I know what to read.',
     };
   }
   if (wantsEdit) {
