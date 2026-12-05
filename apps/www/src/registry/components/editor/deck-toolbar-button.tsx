@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_DECK_PRESENTATION,
   DeckPresenter,
+  type DeckSlideClassNames,
   printDeck,
 } from '@/registry/components/editor/deck-presenter';
 import type {
@@ -26,13 +27,22 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
-export type DeckToolbarButtonProps = Readonly<{
-  channelId?: string;
-  layoutGenerator?: DeckOutlineAiGenerator;
-  options?: ProjectDeckOptions;
-  presentation?: readonly BasePluginInput[];
-  projection?: 'accepted' | 'proposed';
-}>;
+export type DeckToolbarButtonProps = DeckSlideClassNames &
+  Readonly<{
+    buttonClassName?: string;
+    buttonRef?: React.Ref<HTMLButtonElement>;
+    channelId?: string;
+    /** Trigger content. Defaults to the play icon. */
+    children?: React.ReactNode;
+    isDropdown?: boolean;
+    layoutGenerator?: DeckOutlineAiGenerator;
+    /** Controls the presenter's open state with `open`. */
+    onOpenChange?: (open: boolean) => void;
+    open?: boolean;
+    options?: ProjectDeckOptions;
+    presentation?: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
+  }>;
 
 /**
  * Toolbar menu to launch full-screen presentation mode over headings and board
@@ -40,14 +50,28 @@ export type DeckToolbarButtonProps = Readonly<{
  * or print slides to 16:9 PDF.
  */
 export function DeckToolbarButton({
+  buttonClassName,
+  buttonRef,
   channelId,
+  children,
+  contentClassName,
+  isDropdown = true,
   layoutGenerator,
+  onOpenChange,
+  open: openProp,
   options,
   presentation = DEFAULT_DECK_PRESENTATION,
   projection = 'accepted',
+  slideClassName,
+  staticClassName,
 }: DeckToolbarButtonProps) {
   const editor = useModelEditor();
-  const [open, setOpen] = React.useState(false);
+  const [openState, setOpenState] = React.useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onOpenChange?.(next);
+  };
   const [layoutOpen, setLayoutOpen] = React.useState(false);
   const [splitBy, setSplitBy] = React.useState<DeckSplitMode>(
     options?.splitBy ?? 'auto'
@@ -65,8 +89,14 @@ export function DeckToolbarButton({
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger>
-          <ToolbarButton isDropdown pressed={open} tooltip="Present deck">
-            <Play className="size-4" />
+          <ToolbarButton
+            className={buttonClassName}
+            isDropdown={isDropdown}
+            pressed={open}
+            ref={buttonRef}
+            tooltip="Present deck"
+          >
+            {children ?? <Play className="size-4" />}
           </ToolbarButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
@@ -121,12 +151,15 @@ export function DeckToolbarButton({
 
       <DeckPresenter
         channelId={channelId}
+        contentClassName={contentClassName}
         editor={editor}
         onOpenChange={setOpen}
         open={open}
         options={presenterOptions}
         presentation={presentation}
         projection={projection}
+        slideClassName={slideClassName}
+        staticClassName={staticClassName}
       />
     </>
   );

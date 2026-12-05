@@ -27,6 +27,7 @@ import {
   BoardStaticKit,
 } from '@/registry/components/editor/board-static';
 import {
+  type DeckProjection,
   type DeckSlide,
   type ProjectDeckOptions,
   projectDeck,
@@ -68,17 +69,29 @@ export type PrintDeckOptions = ProjectDeckOptions &
     projection?: 'accepted' | 'proposed';
   }>;
 
-export type DeckPresenterProps = Readonly<{
-  channelId?: string;
-  className?: string;
-  editor?: Editor;
-  initialSlideId?: string;
-  onOpenChange: (open: boolean) => void;
-  open: boolean;
-  options?: ProjectDeckOptions;
-  presentation?: readonly BasePluginInput[];
-  projection?: 'accepted' | 'proposed';
+/**
+ * Class overrides for a projected slide: the slide box, its padded content
+ * box, and the static document root. A `staticClassName` replaces the default
+ * document typography, so a custom presentation owns its own type scale.
+ */
+export type DeckSlideClassNames = Readonly<{
+  contentClassName?: string;
+  slideClassName?: string;
+  staticClassName?: string;
 }>;
+
+export type DeckPresenterProps = DeckSlideClassNames &
+  Readonly<{
+    channelId?: string;
+    className?: string;
+    editor?: Editor;
+    initialSlideId?: string;
+    onOpenChange: (open: boolean) => void;
+    open: boolean;
+    options?: ProjectDeckOptions;
+    presentation?: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
+  }>;
 
 const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
@@ -106,7 +119,9 @@ function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
  * restricted browser storage environments.
  */
 export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
-  const senderId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const senderId = `${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 10)}`;
   const channelName = `deck:${channelId}`;
   const storageKey = `deck-sync:${channelId}`;
   const listeners = new Set<
@@ -238,7 +253,9 @@ function projectDocumentForDeck(
     const detail = result.diagnostics.map((d) => d.message).join('; ');
 
     throw new Error(
-      `Cannot project deck with pending authored changes (${detail || 'refused'}).`
+      `Cannot project deck with pending authored changes (${
+        detail || 'refused'
+      }).`
     );
   }
 
@@ -257,6 +274,22 @@ function resolveProjectedEditorDocument(
   return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
 }
 
+/**
+ * Project the editor's live document into deck slides, resolving pending
+ * authored changes first, so embedded and full-screen decks share one
+ * projection.
+ */
+export function projectEditorDeck(
+  editor: Editor,
+  options?: ProjectDeckOptions,
+  projection: 'accepted' | 'proposed' = 'accepted'
+): DeckProjection {
+  return projectDeck(
+    resolveProjectedEditorDocument(editor, projection),
+    options
+  );
+}
+
 function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
   boxStyle: string;
   stageStyle: string;
@@ -270,7 +303,9 @@ function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
 
   return {
     boxStyle: `width:${scaledWidth}px;height:${scaledHeight}px;position:relative;overflow:hidden;flex:none;`,
-    stageStyle: `width:${slide.stageSize.width}px;height:${slide.stageSize.height}px;transform:scale(${scale.toFixed(6)});transform-origin:top left;`,
+    stageStyle: `width:${slide.stageSize.width}px;height:${
+      slide.stageSize.height
+    }px;transform:scale(${scale.toFixed(6)});transform-origin:top left;`,
   };
 }
 
@@ -304,7 +339,9 @@ export async function printDeck(
     });
     const noteMarkup =
       includeNotes && slide.notesText.trim().length > 0
-        ? `<aside class="deck-print-notes">${escapeHtml(slide.notesText)}</aside>`
+        ? `<aside class="deck-print-notes">${escapeHtml(
+            slide.notesText
+          )}</aside>`
         : '';
     const inner = (() => {
       if (slide.kind !== 'frame') {
@@ -317,7 +354,9 @@ export async function printDeck(
     })();
 
     renderedSlides.push(
-      `<section class="deck-print-slide" data-slide-id="${escapeHtml(slide.id)}">${inner}${noteMarkup}</section>`
+      `<section class="deck-print-slide" data-slide-id="${escapeHtml(
+        slide.id
+      )}">${inner}${noteMarkup}</section>`
     );
   }
 
@@ -381,17 +420,22 @@ function isInteractiveTarget(target: EventTarget | null, key: string): boolean {
   return false;
 }
 
-function ScaledSlideCanvas({
+/** One projected slide, rendered static and scaled to fit its viewport. */
+export function DeckSlideCanvas({
   className,
+  contentClassName,
   editor,
   presentation,
   slide,
-}: Readonly<{
-  className?: string;
-  editor: Editor;
-  presentation: readonly BasePluginInput[];
-  slide: DeckSlide;
-}>) {
+  slideClassName,
+  staticClassName,
+}: DeckSlideClassNames &
+  Readonly<{
+    className?: string;
+    editor: Editor;
+    presentation: readonly BasePluginInput[];
+    slide: DeckSlide;
+  }>) {
   const viewportRef = React.useRef<HTMLDivElement>(null);
   const [scale, setScale] = React.useState(1);
 
@@ -432,7 +476,10 @@ function ScaledSlideCanvas({
       ref={viewportRef}
     >
       <div
-        className="relative overflow-hidden rounded-lg border bg-background text-foreground shadow-2xl"
+        className={cn(
+          'relative overflow-hidden rounded-lg border bg-background text-foreground shadow-2xl',
+          slideClassName
+        )}
         data-deck-slide-kind={slide.kind}
         data-slide-id={slide.id}
         style={{
@@ -443,7 +490,8 @@ function ScaledSlideCanvas({
         <div
           className={cn(
             'relative overflow-hidden',
-            slide.kind === 'document' && 'box-border p-14'
+            slide.kind === 'document' && 'box-border p-14',
+            contentClassName
           )}
           style={{
             height: slide.stageSize.height,
@@ -454,8 +502,10 @@ function ScaledSlideCanvas({
         >
           <EditorStatic
             className={cn(
-              slide.kind === 'document' &&
-                'prose max-w-none [&_h1]:text-5xl [&_h1]:font-bold [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-2xl [&_li]:text-2xl'
+              staticClassName === undefined &&
+                slide.kind === 'document' &&
+                'prose max-w-none [&_h1]:text-5xl [&_h1]:font-bold [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-2xl [&_li]:text-2xl',
+              staticClassName
             )}
             document={slide.document as unknown as EditorDocumentValue}
             editor={editor}
@@ -475,6 +525,7 @@ function ScaledSlideCanvas({
 export function DeckPresenter({
   channelId,
   className,
+  contentClassName,
   editor: editorProp,
   initialSlideId,
   onOpenChange,
@@ -482,6 +533,8 @@ export function DeckPresenter({
   options,
   presentation = DEFAULT_DECK_PRESENTATION,
   projection = 'accepted',
+  slideClassName,
+  staticClassName,
 }: DeckPresenterProps) {
   const contextEditor = useOptionalEditor();
   const editor = editorProp ?? contextEditor;
@@ -494,6 +547,7 @@ export function DeckPresenter({
       className={className}
       editor={editor}
       initialSlideId={initialSlideId}
+      slideClassNames={{ contentClassName, slideClassName, staticClassName }}
       onOpenChange={onOpenChange}
       options={options}
       presentation={presentation}
@@ -511,6 +565,7 @@ function DeckPresenterModal({
   options,
   presentation,
   projection,
+  slideClassNames,
 }: Readonly<{
   channelId?: string;
   className?: string;
@@ -520,6 +575,7 @@ function DeckPresenterModal({
   options?: ProjectDeckOptions;
   presentation: readonly BasePluginInput[];
   projection: 'accepted' | 'proposed';
+  slideClassNames: DeckSlideClassNames;
 }>) {
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
@@ -981,10 +1037,11 @@ function DeckPresenterModal({
                   type="button"
                 >
                   <div className="aspect-video w-full bg-zinc-900 p-2">
-                    <ScaledSlideCanvas
+                    <DeckSlideCanvas
                       editor={editor}
                       presentation={presentation}
                       slide={slide}
+                      {...slideClassNames}
                     />
                   </div>
                   <div className="flex items-center justify-between bg-zinc-900/90 px-3 py-2 text-xs text-zinc-300">
@@ -1000,10 +1057,11 @@ function DeckPresenterModal({
             <>
               <div className="relative flex min-w-0 flex-1 flex-col p-6">
                 {activeSlide ? (
-                  <ScaledSlideCanvas
+                  <DeckSlideCanvas
                     editor={editor}
                     presentation={presentation}
                     slide={activeSlide}
+                    {...slideClassNames}
                   />
                 ) : (
                   <div
@@ -1087,10 +1145,11 @@ function DeckPresenterModal({
                         Next: {nextSlide.title}
                       </div>
                       <div className="aspect-video w-full overflow-hidden rounded border border-zinc-800 bg-zinc-950 p-1">
-                        <ScaledSlideCanvas
+                        <DeckSlideCanvas
                           editor={editor}
                           presentation={presentation}
                           slide={nextSlide}
+                          {...slideClassNames}
                         />
                       </div>
                     </div>

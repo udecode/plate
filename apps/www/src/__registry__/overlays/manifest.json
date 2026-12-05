@@ -921,7 +921,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "2a945e1abd9b945ba22e2892c9c2eb1ea9792de358b6dc11347c01952f5c7d31",
+  "generation": "178eb788407f90a8446ec4847a53ba2e258307b938937b909250b7e43369cb0d",
   "itemCount": 354,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1820,7 +1820,7 @@
     "r/database-portal-demo.json": "3b7afa5a487a63837015bd7f6a2407543752a951e8effbee348eae44a8778adc",
     "r/date-static.json": "b79abdb1e8e79e07ceaa9ab389e7cdcf3be7a18021c520702a034f9ad05130f3",
     "r/date.json": "170b8cec3e3d47283ad37e03cf150928ce7b51239415f2d2d9448fe1df66383c",
-    "r/deck.json": "82ca171fc0061e099ec36ee1a2963186c8cc51b95cd6b555cdb888cd9607547b",
+    "r/deck.json": "65132c9d3bc16e0942d2cebc5e7a4ef6fbabaf55a8aec927e51871453964082e",
     "r/details-static.json": "ded4c3569a0c8a01b6ba5ac3be198bb73dff7d9daccf56d4e900322003da8d15",
     "r/details-toolbar-button.json": "046fc563de6a48d7d20eea71d57cb7ce44c34010f4bec1ee71c2ccc3065a98cc",
     "r/details.json": "8b6bff7fdc480379bc3aeb06e53397b3d54a2ec0f2768f2293bcc4e66dbcf67d",

@@ -3069,6 +3069,24 @@
         "extends": [
           "Readonly<{ defaultMode?: DeckLayoutApplyMode; defaultOutline?: string; editor?: Editor | null; generator?: DeckOutlineAiGenerator; inline?: boolean; maxSlides?: number; onApplied?: (result: DeckLayoutApplyResult) => void; onOpenChange?: (open: boolean) => void; open?: boolean; }>"
         ]
+      },
+      {
+        "name": "DeckSlideCanvas",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-deck-slide-kind"
+          },
+          {
+            "name": "data-slide-id"
+          }
+        ],
+        "description": "One projected slide, rendered static and scaled to fit its viewport.",
+        "extends": [
+          "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
+          "Readonly<{ className?: string; editor: Editor; presentation: readonly BasePluginInput[]; slide: DeckSlide; }>"
+        ]
       }
     ],
     "details": [
