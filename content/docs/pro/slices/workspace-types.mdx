@@ -16,7 +16,7 @@ description: "Attach composable #supertags with C3 MRO inherited typed fields, l
 - Resolves composable `#supertag` multiple inheritance using C3 MRO with monotonic security lattices (`locked`, `required`, `sensitivity`), rejecting cycles, inconsistent precedence orders, and field-type conflicts before saving.
 - Persists schemas and typed document properties in Cloudflare D1 using single-row atomic optimistic CAS (`supertag_docs` with `tags_json` and `properties_json`) so concurrent losing writes never desynchronize tag indexes.
 - Compiles `.base` YAML views into parameterized SQLite/D1 JSON1 queries with 2-valued predicate guards, NULL-safe keyset cursors bound to `(tenantId, spaceId, viewSpecHash, visibilityGeneration)`, and a hard 80-parameter limit.
-- Runs under strict Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker runtime overhead and pairs directly with `@plate-business/security-kernel` (`kernel.createBusinessWorkspaceTypesGuard()`) for server-authoritative admission locks, two-world field redaction, formula non-interference, and signed WORM action receipts.
+- Runs under strict Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker runtime overhead and pairs directly with `@plate-business/security-kernel` (`kernel.createBusinessWorkspaceTypesGuard()`) for server-authoritative admission locks, two-world field redaction, formula non-interference, and signed append-only action receipts.
 
 ## Quickstart
 

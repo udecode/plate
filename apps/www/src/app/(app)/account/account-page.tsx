@@ -23,6 +23,13 @@ import { Icons } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { FOUNDING_PLUS_SUMMARY, getTierCheckoutHref } from '@/lib/pricing';
 
@@ -258,7 +265,7 @@ const COPY = {
     inviting: 'Inviting...',
     keyNameLabel: 'API key name',
     keyPlaceholder: 'Key name (e.g. CI or local dev)',
-    keyScopeAll: 'Full Business (skills:read + verify:run)',
+    keyScopeAll: 'All scopes (skills:read + verify:run)',
     keyScopeLabel: 'API key scope',
     keyScopeSkills: 'Skills & modules only (skills:read)',
     keyScopeVerify: 'CI verify only (verify:run)',
@@ -1114,22 +1121,30 @@ export function AccountPageClient({
                       value={keyName}
                     />
                     {state.data.entitlement.hasPlateVerifyCi && (
-                      <select
-                        aria-label={t.keyScopeLabel}
-                        className="h-9 shrink-0 cursor-pointer rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
-                        onChange={(event) =>
-                          setKeyScopePreset(
-                            event.target.value as ApiKeyScopePreset
-                          )
+                      <Select
+                        onValueChange={(value) =>
+                          setKeyScopePreset(value as ApiKeyScopePreset)
                         }
                         value={keyScopePreset}
                       >
-                        <option value="skills:read,verify:run">
-                          {t.keyScopeAll}
-                        </option>
-                        <option value="skills:read">{t.keyScopeSkills}</option>
-                        <option value="verify:run">{t.keyScopeVerify}</option>
-                      </select>
+                        <SelectTrigger
+                          aria-label={t.keyScopeLabel}
+                          className="w-full min-w-0 shrink-0 text-sm sm:w-auto [&_[data-slot=select-value]]:truncate"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="skills:read,verify:run">
+                            {t.keyScopeAll}
+                          </SelectItem>
+                          <SelectItem value="skills:read">
+                            {t.keyScopeSkills}
+                          </SelectItem>
+                          <SelectItem value="verify:run">
+                            {t.keyScopeVerify}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
                     )}
                     <Button
                       className="shrink-0"

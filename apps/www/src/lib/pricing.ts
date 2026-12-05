@@ -239,7 +239,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       'Security Kernel & field ACLs',
       'Zero-network Compliance PDF',
       'Sandboxed AI agent writes',
-      'WORM audit & approvals',
+      'Append-only audit & approvals',
       'plate verify CI & Action',
       `${BUSINESS_CANARY_COUNT} must-fail security canaries`,
     ],
@@ -271,7 +271,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          'Revision-pinned approval gates, immutable WORM audit logs & compliance PDF worker',
+          'Revision-pinned approval gates, append-only audit logs & compliance PDF worker',
       },
       {
         availability: 'early-access',
@@ -280,7 +280,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries covering wire redaction, field and portal ACLs, AI agent and MCP Apps sandboxing, Live Blocks, revision-pinned approvals, quarantined CSV/XLSX imports, Git pre-merge gates, WORM audit chains, and zero-network Compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries covering wire redaction, field and portal ACLs, AI agent and MCP Apps sandboxing, Live Blocks, revision-pinned approvals, quarantined CSV/XLSX imports, Git pre-merge gates, tamper-evident audit chains, and zero-network Compliance PDF (zero customer PII)`,
       },
     ],
     description:
