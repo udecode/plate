@@ -1,0 +1,408 @@
+'use client';
+
+import { ChevronRightIcon, PlusIcon } from 'lucide-react';
+import {
+  type Cell,
+  type DatabaseEdit,
+  type DatabaseProperties,
+  type DatabaseRow,
+  type DatabaseRowGroup,
+  type DatabaseSnapshot,
+  type DatabaseView,
+  type GroupableProperty,
+  MAX_TITLE_LENGTH,
+  readCell,
+  type ValueProperty,
+} from 'platejs/database';
+import { type ReactNode, useLayoutEffect, useState } from 'react';
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+
+import { CommitInput, OPTION_DOT_CLASSES, OptionTag } from './database-cell';
+
+/** Strips the shadcn open/close keyframes from popovers and menus. */
+export const NO_MOTION =
+  'data-[state=closed]:animate-none data-[state=open]:animate-none';
+
+export type AddRowOptions = {
+  cells?: Record<string, Cell | null>;
+  templateId?: string;
+  title?: string | null;
+};
+
+export type AddRow = (options?: AddRowOptions) => void;
+
+export type DateProperty = ValueProperty & {
+  type: 'created-time' | 'date' | 'edited-time';
+};
+
+const isDateProperty = (
+  property: DatabaseProperties[number]
+): property is DateProperty =>
+  property.type === 'date' ||
+  property.type === 'created-time' ||
+  property.type === 'edited-time';
+
+export function dateProperties(properties: DatabaseProperties) {
+  return properties.filter(isDateProperty);
+}
+
+/** The date property a calendar or timeline keys on, or `null` for created time. */
+export function resolveDateProperty(
+  properties: DatabaseProperties,
+  view: Pick<DatabaseView, 'config'>
+): DateProperty | null {
+  const candidates = dateProperties(properties);
+
+  return (
+    candidates.find((property) => property.id === view.config.datePropertyId) ??
+    candidates.find((property) => property.type === 'date') ??
+    candidates[0] ??
+    null
+  );
+}
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** Local `YYYY-MM-DD` key for a date. */
+export function dayKey(date: Date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )}`;
+}
+
+/** Parse a `YYYY-MM-DD` key as a local midnight date. */
+export function parseDayKey(key: string) {
+  const [year, month, day] = key.split('-').map(Number);
+
+  return new Date(year, month - 1, day);
+}
+
+/** The local day a row lands on for the given date property. */
+export function rowDay(
+  property: DateProperty | null,
+  row: DatabaseRow
+): string | null {
+  if (!property) return dayKey(row.createdAt);
+
+  const view = readCell(property, row.cells[property.id], row);
+
+  if (view.type === 'date') return view.value;
+  if (view.type !== 'created-time' && view.type !== 'edited-time') return null;
+
+  return view.value ? dayKey(new Date(view.value)) : null;
+}
+
+/** Callback ref plus the element's content-box width, kept in sync on resize. */
+export function useElementWidth<T extends HTMLElement>() {
+  const [element, setElement] = useState<T | null>(null);
+  const [width, setWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!element) return undefined;
+
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.round(entry.contentRect.width));
+    });
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, [element]);
+
+  return [setElement, width] as const;
+}
+
+/** Put a freshly added row's title into edit mode once it renders. */
+export function usePendingTitleEdit(
+  pendingNewRowId: string | null | undefined,
+  rows: readonly DatabaseRow[]
+) {
+  const [handledId, setHandledId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  if (
+    pendingNewRowId &&
+    pendingNewRowId !== handledId &&
+    rows.some((row) => row.id === pendingNewRowId)
+  ) {
+    setHandledId(pendingNewRowId);
+    setEditingId(pendingNewRowId);
+  }
+
+  return [editingId, setEditingId] as const;
+}
+
+export type LayoutProps = {
+  database: DatabaseSnapshot;
+  edit: DatabaseEdit | null;
+  hasActiveQuery: boolean;
+  onClearQuery: () => void;
+  openPage: (pageId: string) => void;
+  rows: readonly DatabaseRow[];
+  view: DatabaseView;
+  groupBy?: GroupableProperty | null;
+  onAddRow?: AddRow;
+  pendingNewRowId?: string | null;
+};
+
+/** Row title that opens the page, or an inline input while renaming. */
+export function RowTitle({
+  className,
+  edit,
+  editing,
+  onDone,
+  openPage,
+  row,
+  stretch = false,
+}: {
+  edit: DatabaseEdit | null;
+  editing: boolean;
+  onDone: () => void;
+  openPage: (pageId: string) => void;
+  row: DatabaseRow;
+  className?: string;
+  stretch?: boolean;
+}) {
+  if (edit && editing) {
+    return (
+      <CommitInput
+        aria-label="Name"
+        autoFocus
+        className={cn('relative z-10 font-medium', className)}
+        keepDraftOnFailure
+        maxLength={MAX_TITLE_LENGTH}
+        onCommit={(title) => edit.write([{ rowId: row.id, title }])}
+        onDone={onDone}
+        placeholder="Untitled"
+        value={row.title ?? ''}
+      />
+    );
+  }
+
+  return (
+    <button
+      className={cn(
+        'min-w-0 truncate text-left font-medium outline-none focus-visible:underline disabled:cursor-default',
+        !row.title && 'text-muted-foreground',
+        stretch && 'after:absolute after:inset-0 after:rounded-[inherit]',
+        className
+      )}
+      disabled={!row.canOpen}
+      onClick={() => openPage(row.id)}
+      type="button"
+    >
+      {row.title || 'Untitled'}
+    </button>
+  );
+}
+
+export function GroupLabel({ group }: { group: DatabaseRowGroup }) {
+  if (group.option) {
+    return <OptionTag option={group.option} status />;
+  }
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+      {group.color && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            OPTION_DOT_CLASSES[group.color]
+          )}
+        />
+      )}
+      <span className="truncate">{group.label}</span>
+    </span>
+  );
+}
+
+const groupKey = (group: DatabaseRowGroup) => group.key ?? '\u0000none';
+
+/** Collapsed-state bookkeeping shared by every grouped layout. */
+export function useCollapsedGroups() {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+
+  return {
+    isCollapsed: (group: DatabaseRowGroup) => collapsed.has(groupKey(group)),
+    toggle: (group: DatabaseRowGroup) =>
+      setCollapsed((current) => {
+        const next = new Set(current);
+        const key = groupKey(group);
+
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+
+        return next;
+      }),
+  };
+}
+
+export function GroupHeader({
+  collapsed,
+  group,
+  onAdd,
+  onToggle,
+}: {
+  collapsed: boolean;
+  group: DatabaseRowGroup;
+  onToggle: () => void;
+  onAdd?: () => void;
+}) {
+  return (
+    <div className="group/group flex min-w-0 items-center gap-1.5 py-1">
+      <button
+        aria-expanded={!collapsed}
+        aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${group.label}`}
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+        onClick={onToggle}
+        type="button"
+      >
+        <ChevronRightIcon
+          className={cn(
+            'size-3.5 transition-transform duration-150',
+            !collapsed && 'rotate-90'
+          )}
+        />
+      </button>
+      <GroupLabel group={group} />
+      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        {group.rows.length}
+      </span>
+      {onAdd && (
+        <button
+          aria-label={`New page in ${group.label}`}
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/group:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          onClick={onAdd}
+          type="button"
+        >
+          <PlusIcon className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function NewRowButton({
+  className,
+  label = 'New',
+  onClick,
+}: {
+  onClick: () => void;
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <button
+      className={cn(
+        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
+        className
+      )}
+      onClick={onClick}
+      type="button"
+    >
+      <PlusIcon className="size-4" />
+      {label}
+    </button>
+  );
+}
+
+export function EmptyRows({
+  children,
+  hasActiveQuery,
+  onClearQuery,
+}: {
+  hasActiveQuery: boolean;
+  onClearQuery: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
+      {hasActiveQuery ? (
+        <>
+          <span>No matching rows.</span>
+          <button
+            className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+            onClick={onClearQuery}
+            type="button"
+          >
+            Clear search and filters
+          </button>
+        </>
+      ) : (
+        (children ?? <span>No pages yet.</span>)
+      )}
+    </div>
+  );
+}
+
+/** Compact registry `Select` for view header settings. */
+export function ViewSelect({
+  label,
+  onValueChange,
+  options,
+  value,
+}: {
+  label: string;
+  onValueChange: (value: string) => void;
+  options: ReadonlyArray<{ label: string; value: string }>;
+  value: string;
+}) {
+  return (
+    <Select
+      onValueChange={(next) => {
+        if (next != null) onValueChange(next);
+      }}
+      value={value}
+    >
+      <SelectTrigger
+        aria-label={label}
+        className="h-7 max-w-48 min-w-0 gap-1 text-xs data-[size=sm]:h-7"
+        size="sm"
+      >
+        <span className="shrink-0 text-muted-foreground">{label}</span>
+        <SelectValue>
+          {options.find((option) => option.value === value)?.label}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent className={NO_MOTION}>
+        {options.map((option) => (
+          <SelectItem
+            className="text-xs"
+            key={option.value}
+            value={option.value}
+          >
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Non-title properties a card or list row shows, minus hidden ones. */
+export function visibleValueProperties(
+  properties: DatabaseProperties,
+  view: Pick<DatabaseView, 'config'>,
+  exclude: ReadonlyArray<string | undefined> = []
+) {
+  const hidden = new Set(view.config.hiddenProperties);
+  const skip = new Set(exclude);
+
+  return properties.filter(
+    (property): property is ValueProperty =>
+      property.type !== 'title' &&
+      !hidden.has(property.id) &&
+      !skip.has(property.id)
+  );
+}

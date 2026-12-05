@@ -79,6 +79,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-database-views-calculate-autofill",
+      "href": "/registry/changelog/2026-12-05-database-views-calculate-autofill.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Gallery, List, Calendar, Timeline, and Chart database views, column calculate footers, grouping, status/person/files/timestamp properties, row templates, linked views, and AI autofill columns",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["database"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-dnd-core-extraction",
       "href": "/registry/changelog/2026-12-05-dnd-core-extraction.json",
       "status": "draft",

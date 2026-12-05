@@ -1,6 +1,7 @@
 import {
   BaseDatabasePlugin,
   type DatabaseData,
+  type DatabaseSummary,
 } from '../../../features/database';
 import { toReactPlugin } from '../../core';
 
@@ -8,15 +9,20 @@ const useNoDatabase: (databaseId: string) => DatabaseData = () => ({
   status: 'missing',
 });
 
+const EMPTY_DATABASES: readonly DatabaseSummary[] = [];
+const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>
+  EMPTY_DATABASES;
+
 /**
  * React database block plugin adding the `useDatabase` data-source injection
- * hook and keyboard `Enter` focus handoff onto `BaseDatabasePlugin`.
+ * hook, `useDatabaseList` linked-view picker hook, and keyboard `Enter` focus handoff onto `BaseDatabasePlugin`.
  */
 export const DatabasePlugin = toReactPlugin(BaseDatabasePlugin).extend(
   ({ schema: { type } }) => ({
     initialState: {
       entering: null as string | null,
       useDatabase: useNoDatabase,
+      useDatabaseList: useNoDatabaseList,
     },
     shortcuts: {
       enter: {

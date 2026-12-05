@@ -12,6 +12,7 @@ import {
   type DatabaseRow,
   type DatabaseRowValues,
   isDate,
+  isReadOnlyPropertyType,
   MAX_NAME_LENGTH,
   MAX_OPTIONS,
   MAX_TEXT_LENGTH,
@@ -65,15 +66,20 @@ function parseCellsPayload(raw: unknown): PasteValue[][] | null {
 function cellValue(row: DatabaseRow, property: Property): PasteValue {
   if (property.type === 'title') return row.title || null;
 
-  const view = readCell(property, row.cells[property.id]);
+  const view = readCell(property, row.cells[property.id], row);
 
   switch (view.type) {
+    case 'files':
+    case 'person': {
+      return view.value.length > 0 ? view.value : null;
+    }
     case 'multi-select': {
       return view.value.length > 0
         ? view.value.map((option) => option.name)
         : null;
     }
-    case 'select': {
+    case 'select':
+    case 'status': {
       return view.value ? [view.value.name] : null;
     }
     default: {
@@ -405,21 +411,46 @@ export function pastePlan(
 
         return CHECKED.has(text.trim().toLowerCase()) || null;
       }
+      case 'created-time':
+      case 'edited-time': {
+        return null;
+      }
       case 'date': {
         return typeof value === 'string' ? parseDate(value) : null;
       }
+      case 'files':
+      case 'person': {
+        const items = (Array.isArray(value) ? value : text.split(','))
+          .map((entry) =>
+            storable(
+              entry
+                .trim()
+                .slice(
+                  0,
+                  property.type === 'person' ? MAX_NAME_LENGTH : MAX_TEXT_LENGTH
+                )
+            )
+          )
+          .filter(Boolean);
+        const deduped = [...new Set(items)].slice(
+          0,
+          property.type === 'person' ? 50 : 20
+        );
+
+        return deduped.length > 0 ? deduped : null;
+      }
       case 'multi-select':
-      case 'select': {
+      case 'select':
+      case 'status': {
+        const isSingle =
+          property.type === 'select' || property.type === 'status';
         const names =
           typeof value === 'object'
             ? value
-            : property.type === 'select'
+            : isSingle
               ? [text]
               : text.split(',');
-        const ids = optionIds(
-          property,
-          property.type === 'select' ? names.slice(0, 1) : names
-        );
+        const ids = optionIds(property, isSingle ? names.slice(0, 1) : names);
 
         return ids.length > 0 ? ids : null;
       }
@@ -473,6 +504,7 @@ export function pastePlan(
         }
         continue;
       }
+      if (isReadOnlyPropertyType(property.type)) continue;
 
       const cell = toCell(property, value);
 

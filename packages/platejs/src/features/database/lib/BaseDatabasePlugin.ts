@@ -10,8 +10,10 @@ import {
 import {
   type AddOption,
   buildDatabaseExportTable,
+  type Cell,
   type DatabaseAutofillAdapter,
   type DatabaseLayout,
+  type DatabaseRowTemplate,
   type DatabaseRowValues,
   type DatabaseSnapshot,
   type DatabaseView,
@@ -41,6 +43,29 @@ export type DatabaseEdit = {
   reorderViews: (viewIds: readonly string[]) => void;
   setView: (viewId: string, patch: DatabaseViewPatch) => void;
   write: (rows: DatabaseRowValues[], additions?: DatabaseAdditions) => boolean;
+  createRowFromTemplate?: (
+    templateId: string,
+    overrides?: {
+      cells?: Record<string, Cell | null>;
+      title?: string | null;
+    }
+  ) => Promise<string | null>;
+  createTemplate?: (input: {
+    name: string;
+    cells?: Record<string, Cell | null>;
+    icon?: string | null;
+    isDefault?: boolean;
+  }) => Promise<DatabaseRowTemplate | null>;
+  deleteTemplate?: (templateId: string) => Promise<boolean>;
+  updateTemplate?: (
+    templateId: string,
+    patch: {
+      cells?: Record<string, Cell | null>;
+      icon?: string | null;
+      isDefault?: boolean;
+      name?: string;
+    }
+  ) => Promise<DatabaseRowTemplate | null>;
 };
 
 /** Recorded database write step stored on editor history for undo and redo replay. */
@@ -97,6 +122,7 @@ export type DatabaseData =
       openPage: (pageId: string) => void;
       saving: boolean;
       status: 'ready';
+      isLinked?: boolean;
       isPage?: boolean;
       onSelectRouteView?: (viewId: string) => void;
       routeViewId?: string | null;

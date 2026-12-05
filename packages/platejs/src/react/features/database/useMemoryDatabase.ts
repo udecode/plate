@@ -6,6 +6,7 @@ import {
   type DatabaseData,
   type DatabaseEdit,
   type DatabaseHistory,
+  type DatabaseSummary,
   type MemoryDatabaseStore,
 } from '../../../features/database';
 import { getEditorRuntimeOwner, useEditor } from '../../core';
@@ -96,8 +97,16 @@ export function useMemoryDatabase(
           return false;
         }
       },
+      createRowFromTemplate: (templateId, overrides) =>
+        Promise.resolve(
+          store.createRowFromTemplate(databaseId, templateId, overrides)
+        ),
+      createTemplate: (input) =>
+        Promise.resolve(store.createTemplate(databaseId, input)),
       createView: (input) =>
         Promise.resolve(store.createView(databaseId, input)),
+      deleteTemplate: (templateId) =>
+        Promise.resolve(store.deleteTemplate(databaseId, templateId)),
       deleteView: (viewId) =>
         Promise.resolve(store.deleteView(databaseId, viewId)),
       duplicateRows: (rowIds) =>
@@ -108,6 +117,8 @@ export function useMemoryDatabase(
         store.reorderRows(databaseId, rowId, afterRowId),
       reorderViews: (viewIds) => store.reorderViews(databaseId, viewIds),
       setView: (viewId, patch) => store.setView(databaseId, viewId, patch),
+      updateTemplate: (templateId, patch) =>
+        Promise.resolve(store.updateTemplate(databaseId, templateId, patch)),
       write: (rows, additions) => {
         const added = additions?.added ?? [];
         if (rows.length + added.length === 0) return false;
@@ -159,5 +170,30 @@ export function createMemoryDatabaseHook(
 ): (databaseId: string) => DatabaseData {
   return function useBoundMemoryDatabase(databaseId: string) {
     return useMemoryDatabase(store, databaseId, options);
+  };
+}
+
+/**
+ * Create a stable `useDatabaseList` hook for `DatabasePlugin.configure({ initialState: { useDatabaseList } })`.
+ */
+export function createMemoryDatabaseListHook(
+  store: MemoryDatabaseStore
+): () => readonly DatabaseSummary[] {
+  let cached: readonly DatabaseSummary[] = store.listSnapshots();
+  let cachedKey = JSON.stringify(cached);
+
+  const getSnapshot = () => {
+    const next = store.listSnapshots();
+    const key = JSON.stringify(next);
+    if (key !== cachedKey) {
+      cached = next;
+      cachedKey = key;
+    }
+
+    return cached;
+  };
+
+  return function useBoundMemoryDatabaseList() {
+    return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
   };
 }

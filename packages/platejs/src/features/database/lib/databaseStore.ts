@@ -15,15 +15,19 @@ import {
   DatabaseModelError,
   type DatabaseProperties,
   type DatabaseRow,
+  type DatabaseRowTemplate,
   type DatabaseRowValues,
   type DatabaseSnapshot,
+  type DatabaseSummary,
   type DatabaseView,
   type DatabaseViewPatch,
   emptyViewConfig,
   isStorableText,
+  MAX_NAME_LENGTH,
   MAX_TITLE_LENGTH,
   MAX_VIEWS,
   parseCell,
+  parseStoredCells,
   removeDatabaseSnapshotView,
   reorderDatabaseSnapshotRows,
   reorderDatabaseSnapshotViews,
@@ -49,6 +53,23 @@ export type MemoryDatabaseStore = {
   archiveRows: (databaseId: string, rowIds: readonly string[]) => boolean;
   changeSchema: (databaseId: string, change: SchemaChange) => boolean;
   classifyError: (error: unknown) => DatabaseHistoryError;
+  createRowFromTemplate: (
+    databaseId: string,
+    templateId: string,
+    overrides?: {
+      cells?: Record<string, Cell | null>;
+      title?: string | null;
+    }
+  ) => string | null;
+  createTemplate: (
+    databaseId: string,
+    input: {
+      name: string;
+      cells?: Record<string, Cell | null>;
+      icon?: string | null;
+      isDefault?: boolean;
+    }
+  ) => DatabaseRowTemplate | null;
   createView: (
     databaseId: string,
     input: {
@@ -57,10 +78,12 @@ export type MemoryDatabaseStore = {
       name?: string | null;
     }
   ) => DatabaseView | null;
+  deleteTemplate: (databaseId: string, templateId: string) => boolean;
   deleteView: (databaseId: string, viewId: string) => boolean;
   duplicateRows: (databaseId: string, rowIds: readonly string[]) => string[];
   duplicateView: (databaseId: string, viewId: string) => DatabaseView | null;
   getSnapshot: (databaseId: string) => DatabaseSnapshot | null;
+  listSnapshots: () => readonly DatabaseSummary[];
   reorderRows: (
     databaseId: string,
     rowId: string,
@@ -75,6 +98,16 @@ export type MemoryDatabaseStore = {
     patch: DatabaseViewPatch
   ) => void;
   subscribe: (listener: () => void) => () => void;
+  updateTemplate: (
+    databaseId: string,
+    templateId: string,
+    patch: {
+      cells?: Record<string, Cell | null>;
+      icon?: string | null;
+      isDefault?: boolean;
+      name?: string;
+    }
+  ) => DatabaseRowTemplate | null;
   write: (
     databaseId: string,
     rows: readonly DatabaseRowValues[],
@@ -231,6 +264,58 @@ export function createMemoryDatabaseStore(
 
       return { kind: 'error' };
     },
+    createRowFromTemplate: (databaseId, templateId, overrides) => {
+      const current = snapshots.get(databaseId);
+      if (!current) return null;
+      const template = current.templates?.find(
+        (candidate) => candidate.id === templateId
+      );
+      if (!template) return null;
+
+      const rowId = createDatabaseKey();
+      const mergedCells: Record<string, Cell | null> = {
+        ...template.cells,
+        ...overrides?.cells,
+      };
+      const title =
+        overrides?.title !== undefined ? overrides.title : template.name;
+      const now = new Date();
+      const created: DatabaseRow = {
+        canOpen: true,
+        cells: parseStoredCells(current.properties, mergedCells),
+        createdAt: now,
+        icon: template.icon,
+        id: rowId,
+        title: title || null,
+        updatedAt: now,
+      };
+
+      commit({ ...current, rows: [...current.rows, created] });
+
+      return rowId;
+    },
+    createTemplate: (databaseId, input) => {
+      const current = snapshots.get(databaseId);
+      if (!current) return null;
+      const name = input.name.trim().slice(0, MAX_NAME_LENGTH);
+      if (!name || !isStorableText(name)) return null;
+
+      const existing = current.templates ?? [];
+      const created: DatabaseRowTemplate = {
+        cells: parseStoredCells(current.properties, input.cells ?? {}),
+        icon: input.icon ?? null,
+        id: createDatabaseKey(),
+        ...(input.isDefault ? { isDefault: true } : {}),
+        name,
+      };
+      const nextTemplates = input.isDefault
+        ? [...existing.map((tpl) => ({ ...tpl, isDefault: false })), created]
+        : [...existing, created];
+
+      commit({ ...current, templates: nextTemplates });
+
+      return created;
+    },
     createView: (databaseId, input) => {
       const current = snapshots.get(databaseId);
       if (!current || current.views.length >= MAX_VIEWS) return null;
@@ -246,6 +331,19 @@ export function createMemoryDatabaseStore(
       commit(addDatabaseSnapshotView(current, view));
 
       return view;
+    },
+    deleteTemplate: (databaseId, templateId) => {
+      const current = snapshots.get(databaseId);
+      if (!current?.templates?.some((tpl) => tpl.id === templateId)) {
+        return false;
+      }
+
+      commit({
+        ...current,
+        templates: current.templates.filter((tpl) => tpl.id !== templateId),
+      });
+
+      return true;
     },
     deleteView: (databaseId, viewId) => {
       const current = snapshots.get(databaseId);
@@ -293,7 +391,22 @@ export function createMemoryDatabaseStore(
         ...source,
         config: {
           calculations: { ...source.config.calculations },
+          ...(source.config.chartAggregate !== undefined
+            ? { chartAggregate: source.config.chartAggregate }
+            : {}),
+          ...(source.config.chartGroupBy !== undefined
+            ? { chartGroupBy: source.config.chartGroupBy }
+            : {}),
+          ...(source.config.chartType !== undefined
+            ? { chartType: source.config.chartType }
+            : {}),
+          ...(source.config.chartValueBy !== undefined
+            ? { chartValueBy: source.config.chartValueBy }
+            : {}),
           columnWidths: { ...source.config.columnWidths },
+          ...(source.config.datePropertyId !== undefined
+            ? { datePropertyId: source.config.datePropertyId }
+            : {}),
           filterMode: source.config.filterMode,
           filters: source.config.filters.map((rule) => ({
             ...rule,
@@ -311,6 +424,17 @@ export function createMemoryDatabaseStore(
       return view;
     },
     getSnapshot: (databaseId) => snapshots.get(databaseId) ?? null,
+    listSnapshots: () =>
+      [...snapshots.values()].map((snapshot) => ({
+        icon: snapshot.icon,
+        id: snapshot.id,
+        title: snapshot.title,
+        views: snapshot.views.map((view) => ({
+          id: view.id,
+          layout: view.layout,
+          name: view.name,
+        })),
+      })),
     reorderRows: (databaseId, rowId, afterRowId) => {
       const current = snapshots.get(databaseId);
       if (!current) return;
@@ -431,6 +555,45 @@ export function createMemoryDatabaseStore(
       return () => {
         listeners.delete(listener);
       };
+    },
+    updateTemplate: (databaseId, templateId, patch) => {
+      const current = snapshots.get(databaseId);
+      const existing = current?.templates ?? [];
+      const target = existing.find((tpl) => tpl.id === templateId);
+      if (!current || !target) return null;
+
+      const nextName =
+        patch.name !== undefined
+          ? patch.name.trim().slice(0, MAX_NAME_LENGTH)
+          : target.name;
+      if (!nextName || !isStorableText(nextName)) return null;
+
+      const updated: DatabaseRowTemplate = {
+        ...target,
+        ...(patch.cells !== undefined
+          ? {
+              cells: parseStoredCells(current.properties, {
+                ...target.cells,
+                ...patch.cells,
+              }),
+            }
+          : {}),
+        ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
+        ...(patch.isDefault !== undefined
+          ? { isDefault: patch.isDefault }
+          : {}),
+        name: nextName,
+      };
+      const nextTemplates = existing.map((tpl) => {
+        if (tpl.id === templateId) return updated;
+        if (patch.isDefault === true) return { ...tpl, isDefault: false };
+
+        return tpl;
+      });
+
+      commit({ ...current, templates: nextTemplates });
+
+      return updated;
     },
     write: (databaseId, rows, { added = [], options = [] } = {}) => {
       const current = snapshots.get(databaseId);

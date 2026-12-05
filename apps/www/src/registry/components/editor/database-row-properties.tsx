@@ -1,8 +1,11 @@
 'use client';
 
+import { PlusIcon } from 'lucide-react';
 import {
   type DatabaseEdit,
+  type DatabasePerson,
   type DatabaseRow,
+  isReadOnlyPropertyType,
   isSelectProperty,
   readCell,
   type ValueProperty,
@@ -15,17 +18,20 @@ import { toast } from 'sonner';
 import { Checkbox } from '@/components/ui/checkbox';
 
 import {
+  AutofillButton,
+  canAutofill,
+  type DatabaseAutofill,
+  useDatabaseAutofill,
+} from './database-autofill';
+import {
   CellEditor,
   CellText,
   canEditAsText,
   type EditEnd,
+  ListValueCell,
+  PROPERTY_TYPES,
 } from './database-cell';
-import {
-  isTyping,
-  OptionTag,
-  SelectCell,
-  selectedOptions,
-} from './database-table';
+import { AddPropertyMenu, isTyping, SelectCell } from './database-table';
 
 export function DatabaseRowProperties({
   databaseId,
@@ -40,15 +46,18 @@ export function DatabaseRowProperties({
   const readOnly = useEditorReadOnly();
   const list = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const autofill = useDatabaseAutofill(
+    data.status === 'ready' ? data.database : null,
+    data.status === 'ready' && !readOnly ? data.edit : null
+  );
 
   if (data.status !== 'ready') return null;
 
   const row = data.database.rows.find((candidate) => candidate.id === rowId);
   const [, ...properties] = data.database.properties;
-
-  if (!row || properties.length === 0) return null;
-
   const edit = readOnly ? null : data.edit;
+
+  if (!row || (properties.length === 0 && !edit)) return null;
 
   const focusValue = (index: number) => {
     const property = properties[index];
@@ -120,22 +129,69 @@ export function DatabaseRowProperties({
           data-property={property.id}
           key={property.id}
         >
-          <div className="w-40 shrink-0 truncate text-muted-foreground">
-            {property.name}
+          <div className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground sm:w-40 [&_svg]:size-3.5 [&_svg]:shrink-0">
+            {PROPERTY_TYPES[property.type].icon}
+            <span className="truncate">{property.name}</span>
           </div>
-          <div className="min-w-0 flex-1 px-1.5 py-1">
-            <PropertyValue
-              edit={edit}
-              editing={editing === property.id}
-              onEdit={() => setEditing(property.id)}
-              onEnd={(to) => end(index, to)}
-              property={property}
-              row={row}
-            />
+          <div className="group/value flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1">
+            <div className="min-w-0 flex-1">
+              <PropertyValue
+                edit={edit}
+                editing={editing === property.id}
+                onEdit={() => setEditing(property.id)}
+                onEnd={(to) => end(index, to)}
+                people={data.database.people}
+                property={property}
+                row={row}
+              />
+            </div>
+            {edit && property.ai && canAutofill(property) && (
+              <RowAutofillButton
+                autofill={autofill}
+                property={property}
+                row={row}
+              />
+            )}
           </div>
         </div>
       ))}
+      {edit && (
+        <AddPropertyMenu edit={edit}>
+          <button
+            className="mt-1 flex h-8 w-fit items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            type="button"
+          >
+            <PlusIcon className="size-3.5" />
+            Add a property
+          </button>
+        </AddPropertyMenu>
+      )}
     </div>
+  );
+}
+
+function RowAutofillButton({
+  autofill,
+  property,
+  row,
+}: {
+  autofill: DatabaseAutofill;
+  property: ValueProperty;
+  row: DatabaseRow;
+}) {
+  const busy = autofill.isRunning(property.id, row.id);
+
+  return (
+    <AutofillButton
+      busy={busy}
+      className={
+        busy
+          ? undefined
+          : 'opacity-0 group-hover/value:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
+      }
+      label={`Run AI autofill for ${property.name}`}
+      onRun={() => autofill.run(property, [row])}
+    />
   );
 }
 
@@ -144,6 +200,7 @@ function PropertyValue({
   editing,
   onEdit,
   onEnd,
+  people,
   property,
   row,
 }: {
@@ -153,6 +210,7 @@ function PropertyValue({
   onEnd: (to: EditEnd) => void;
   property: ValueProperty;
   row: DatabaseRow;
+  people?: readonly DatabasePerson[];
 }) {
   if (property.type === 'checkbox') {
     const view = readCell(property, row.cells[property.id]);
@@ -173,17 +231,10 @@ function PropertyValue({
       />
     );
   }
+  if (!edit || isReadOnlyPropertyType(property.type)) {
+    return <CellText people={people} property={property} row={row} />;
+  }
   if (isSelectProperty(property)) {
-    if (!edit) {
-      return (
-        <div className="flex flex-wrap gap-1">
-          {selectedOptions(property, row).map((option) => (
-            <OptionTag key={option.id} option={option} />
-          ))}
-        </div>
-      );
-    }
-
     return (
       <SelectCell
         edit={edit}
@@ -197,8 +248,24 @@ function PropertyValue({
       />
     );
   }
-  if (!canEditAsText(property)) return null;
-  if (!edit) return <CellText property={property} row={row} />;
+  if (property.type === 'person' || property.type === 'files') {
+    return (
+      <ListValueCell
+        edit={edit}
+        onClose={onEnd}
+        onOpen={onEdit}
+        open={editing}
+        people={people}
+        property={property}
+        query=""
+        returnFocus={false}
+        row={row}
+      />
+    );
+  }
+  if (!canEditAsText(property)) {
+    return <CellText people={people} property={property} row={row} />;
+  }
   if (editing) {
     return (
       <CellEditor
@@ -218,7 +285,7 @@ function PropertyValue({
       onClick={onEdit}
       type="button"
     >
-      <CellText property={property} row={row} />
+      <CellText people={people} property={property} row={row} />
     </button>
   );
 }

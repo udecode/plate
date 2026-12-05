@@ -14868,7 +14868,7 @@
           "kind": "const",
           "name": "BaseDatabasePlugin",
           "runtime": true,
-          "signature": "BaseDatabasePlugin: BasePlugin<Readonly<{\n  effectTypes: true;\n  formats: true;\n}> & Readonly<{\n  name: \"database\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly aiAutofill: {\n      readonly run: (input: DatabaseAutofillInput) => Promise<DatabaseAutofillResult>;\n    } | null;\n    readonly exportBaseUrl: string | null;\n    readonly exportSnapshots: {\n      readonly [x: string]: {\n        readonly icon: string | null;\n        readonly id: string;\n        readonly properties: readonly [{\n          readonly id: typeof TITLE_ID;\n          readonly name: string;\n          readonly type: 'title';\n        }, ...{\n          readonly id: string;\n          readonly name: string;\n          readonly options: readonly {\n            readonly color: OptionColor;\n            readonly id: string;\n            readonly name: string;\n          }[];\n          readonly type: ValueType;\n        }[]];\n        readonly role: 'editor' | 'owner' | 'reader';\n        readonly rows: readonly {\n          readonly canOpen: boolean;\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly createdAt: Date;\n          readonly icon: string | null;\n          readonly id: string;\n          readonly title: string | null;\n          readonly updatedAt: Date;\n        }[];\n        readonly title: string | null;\n        readonly views: readonly [{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }, ...{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }[]];\n      };\n    } | null;\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n}> & Readonly<{\n  api: {\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n    }>;\n    key: \"databaseId\";\n    localId: \"databaseId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"viewId\";\n    localId: \"viewId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        databaseId: PropertyStringDescriptor<{\n          readonly required: true;\n        }>;\n        viewId: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      };\n      readonly void: \"block\";\n    };\n  };\n}>>",
+          "signature": "BaseDatabasePlugin: BasePlugin<Readonly<{\n  effectTypes: true;\n  formats: true;\n}> & Readonly<{\n  name: \"database\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly aiAutofill: {\n      readonly run: (input: DatabaseAutofillInput) => Promise<DatabaseAutofillResult>;\n    } | null;\n    readonly exportBaseUrl: string | null;\n    readonly exportSnapshots: {\n      readonly [x: string]: {\n        readonly icon: string | null;\n        readonly id: string;\n        readonly properties: readonly [{\n          readonly id: typeof TITLE_ID;\n          readonly name: string;\n          readonly type: 'title';\n        }, ...{\n          readonly id: string;\n          readonly name: string;\n          readonly options: readonly {\n            readonly color: OptionColor;\n            readonly id: string;\n            readonly name: string;\n          }[];\n          readonly type: ValueType;\n          readonly ai?: {\n            readonly action: DatabaseAutofillAction;\n            readonly prompt?: string;\n            readonly targetLanguage?: string;\n          } | undefined;\n        }[]];\n        readonly role: 'editor' | 'owner' | 'reader';\n        readonly rows: readonly {\n          readonly canOpen: boolean;\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly createdAt: Date;\n          readonly icon: string | null;\n          readonly id: string;\n          readonly title: string | null;\n          readonly updatedAt: Date;\n        }[];\n        readonly title: string | null;\n        readonly views: readonly [{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n            readonly chartAggregate?: ChartAggregate;\n            readonly chartGroupBy?: string | null;\n            readonly chartType?: ChartType;\n            readonly chartValueBy?: string | null;\n            readonly datePropertyId?: string | null;\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }, ...{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n            readonly chartAggregate?: ChartAggregate;\n            readonly chartGroupBy?: string | null;\n            readonly chartType?: ChartType;\n            readonly chartValueBy?: string | null;\n            readonly datePropertyId?: string | null;\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }[]];\n        readonly parentDocumentId?: string | null;\n        readonly people?: readonly {\n          readonly id: string;\n          readonly name: string;\n          readonly image?: string | null;\n        }[] | undefined;\n        readonly templates?: readonly {\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly icon: string | null;\n          readonly id: string;\n          readonly name: string;\n          readonly isDefault?: boolean;\n        }[] | undefined;\n      };\n    } | null;\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n}> & Readonly<{\n  api: {\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n    }>;\n    key: \"databaseId\";\n    localId: \"databaseId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"viewId\";\n    localId: \"viewId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        databaseId: PropertyStringDescriptor<{\n          readonly required: true;\n        }>;\n        viewId: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      };\n      readonly void: \"block\";\n    };\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -14885,7 +14885,7 @@
         },
         "platejs/database:boardProperty": {
           "aliases": [],
-          "documentation": "Resolve the active select property used to group a board view.",
+          "documentation": "Resolve the active select/status property used to group a board view.",
           "entrypoint": "platejs/database",
           "kind": "function",
           "name": "boardProperty",
@@ -14896,12 +14896,12 @@
         },
         "platejs/database:BoardProperty": {
           "aliases": [],
-          "documentation": "Select property eligible to group rows in a board view.",
+          "documentation": "Select or status property eligible to group rows in a board view.",
           "entrypoint": "platejs/database",
           "kind": "type",
           "name": "BoardProperty",
           "runtime": false,
-          "signature": "type BoardProperty = ValueProperty & {\n  type: 'select';\n};",
+          "signature": "type BoardProperty = ValueProperty & {\n  type: 'select' | 'status';\n};",
           "source": null,
           "typeParameters": []
         },
@@ -14989,7 +14989,51 @@
           "kind": "type",
           "name": "CellView",
           "runtime": false,
-          "signature": "type CellView = {\n  type: 'checkbox';\n  value: boolean;\n} | {\n  type: 'date' | 'text' | 'url';\n  value: string | null;\n} | {\n  type: 'multi-select';\n  value: readonly SelectOption[];\n} | {\n  type: 'number';\n  value: number | null;\n} | {\n  type: 'select';\n  value: SelectOption | null;\n};",
+          "signature": "type CellView = {\n  type: 'checkbox';\n  value: boolean;\n} | {\n  type: 'created-time' | 'date' | 'edited-time' | 'text' | 'url';\n  value: string | null;\n} | {\n  type: 'files' | 'person';\n  value: readonly string[];\n} | {\n  type: 'multi-select';\n  value: readonly SelectOption[];\n} | {\n  type: 'number';\n  value: number | null;\n} | {\n  type: 'select' | 'status';\n  value: SelectOption | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:CHART_AGGREGATES": {
+          "aliases": [],
+          "documentation": "Supported aggregation modes for a chart database view.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "CHART_AGGREGATES",
+          "runtime": true,
+          "signature": "CHART_AGGREGATES: readonly ['count', 'sum', 'average']",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:CHART_TYPES": {
+          "aliases": [],
+          "documentation": "Supported chart rendering modes for a chart database view.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "CHART_TYPES",
+          "runtime": true,
+          "signature": "CHART_TYPES: readonly ['bar', 'donut', 'line']",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:ChartAggregate": {
+          "aliases": [],
+          "documentation": "Chart aggregation operator for chart views.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "ChartAggregate",
+          "runtime": false,
+          "signature": "type ChartAggregate = (typeof CHART_AGGREGATES)[number];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:ChartType": {
+          "aliases": [],
+          "documentation": "Chart visual mode for chart views.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "ChartType",
+          "runtime": false,
+          "signature": "type ChartType = (typeof CHART_TYPES)[number];",
           "source": null,
           "typeParameters": []
         },
@@ -15125,6 +15169,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database:DATABASE_LAYOUTS": {
+          "aliases": [],
+          "documentation": "Supported visual layout modes for a database view.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "DATABASE_LAYOUTS",
+          "runtime": true,
+          "signature": "DATABASE_LAYOUTS: readonly ['table', 'board', 'gallery', 'list', 'calendar', 'timeline', 'chart']",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:DATABASE_REPLAY_TAG_PREFIX": {
           "aliases": [],
           "documentation": "Prefix stamped onto replay tags when trashing or restoring rows during undo and redo.",
@@ -15209,7 +15264,7 @@
           "kind": "type",
           "name": "DatabaseData",
           "runtime": false,
-          "signature": "type DatabaseData = {\n  status: 'loading' | 'missing';\n} | {\n  retry: () => void;\n  status: 'error';\n} | {\n  database: DatabaseSnapshot;\n  edit: DatabaseEdit | null;\n  openPage: (pageId: string) => void;\n  saving: boolean;\n  status: 'ready';\n  isPage?: boolean;\n  onSelectRouteView?: (viewId: string) => void;\n  routeViewId?: string | null;\n};",
+          "signature": "type DatabaseData = {\n  status: 'loading' | 'missing';\n} | {\n  retry: () => void;\n  status: 'error';\n} | {\n  database: DatabaseSnapshot;\n  edit: DatabaseEdit | null;\n  openPage: (pageId: string) => void;\n  saving: boolean;\n  status: 'ready';\n  isLinked?: boolean;\n  isPage?: boolean;\n  onSelectRouteView?: (viewId: string) => void;\n  routeViewId?: string | null;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -15220,7 +15275,7 @@
           "kind": "type",
           "name": "DatabaseEdit",
           "runtime": false,
-          "signature": "type DatabaseEdit = {\n  archiveRows: (rowIds: readonly string[]) => Promise<boolean>;\n  changeSchema: (change: SchemaChange) => boolean;\n  createView: (input: {\n    layout: DatabaseLayout;\n    groupBy?: string | null;\n    name?: string | null;\n  }) => Promise<DatabaseView | null>;\n  deleteView: (viewId: string) => Promise<boolean>;\n  duplicateRows: (rowIds: readonly string[]) => Promise<string[]>;\n  duplicateView: (viewId: string) => Promise<DatabaseView | null>;\n  reorderRows: (rowId: string, afterRowId: string | null) => void;\n  reorderViews: (viewIds: readonly string[]) => void;\n  setView: (viewId: string, patch: DatabaseViewPatch) => void;\n  write: (rows: DatabaseRowValues[], additions?: DatabaseAdditions) => boolean;\n};",
+          "signature": "type DatabaseEdit = {\n  archiveRows: (rowIds: readonly string[]) => Promise<boolean>;\n  changeSchema: (change: SchemaChange) => boolean;\n  createView: (input: {\n    layout: DatabaseLayout;\n    groupBy?: string | null;\n    name?: string | null;\n  }) => Promise<DatabaseView | null>;\n  deleteView: (viewId: string) => Promise<boolean>;\n  duplicateRows: (rowIds: readonly string[]) => Promise<string[]>;\n  duplicateView: (viewId: string) => Promise<DatabaseView | null>;\n  reorderRows: (rowId: string, afterRowId: string | null) => void;\n  reorderViews: (viewIds: readonly string[]) => void;\n  setView: (viewId: string, patch: DatabaseViewPatch) => void;\n  write: (rows: DatabaseRowValues[], additions?: DatabaseAdditions) => boolean;\n  createRowFromTemplate?: (templateId: string, overrides?: {\n    cells?: Record<string, Cell | null>;\n    title?: string | null;\n  }) => Promise<string | null>;\n  createTemplate?: (input: {\n    name: string;\n    cells?: Record<string, Cell | null>;\n    icon?: string | null;\n    isDefault?: boolean;\n  }) => Promise<DatabaseRowTemplate | null>;\n  deleteTemplate?: (templateId: string) => Promise<boolean>;\n  updateTemplate?: (templateId: string, patch: {\n    cells?: Record<string, Cell | null>;\n    icon?: string | null;\n    isDefault?: boolean;\n    name?: string;\n  }) => Promise<DatabaseRowTemplate | null>;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -15270,12 +15325,12 @@
         },
         "platejs/database:DatabaseLayout": {
           "aliases": [],
-          "documentation": "Supported visual layout mode for a database view (`table` or `board`).",
+          "documentation": "Supported visual layout mode for a database view.",
           "entrypoint": "platejs/database",
           "kind": "type",
           "name": "DatabaseLayout",
           "runtime": false,
-          "signature": "type DatabaseLayout = 'board' | 'table';",
+          "signature": "type DatabaseLayout = (typeof DATABASE_LAYOUTS)[number];",
           "source": null,
           "typeParameters": []
         },
@@ -15314,6 +15369,17 @@
             "T"
           ]
         },
+        "platejs/database:DatabasePerson": {
+          "aliases": [],
+          "documentation": "Workspace person candidate shown in `person` property pickers.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "DatabasePerson",
+          "runtime": false,
+          "signature": "type DatabasePerson = {\n  id: string;\n  name: string;\n  image?: string | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:DatabaseProperties": {
           "aliases": [],
           "documentation": "Ordered database schema tuple starting with the `TitleProperty` followed by value properties.",
@@ -15322,6 +15388,17 @@
           "name": "DatabaseProperties",
           "runtime": false,
           "signature": "type DatabaseProperties = readonly [TitleProperty, ...ValueProperty[]];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:DatabasePropertyAI": {
+          "aliases": [],
+          "documentation": "Optional AI autofill configuration stored on a database property.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "DatabasePropertyAI",
+          "runtime": false,
+          "signature": "type DatabasePropertyAI = {\n  action: DatabaseAutofillAction;\n  prompt?: string;\n  targetLanguage?: string;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -15347,6 +15424,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database:DatabaseRowGroup": {
+          "aliases": [],
+          "documentation": "Named collapsible group produced by `groupRowsByProperty` for Table, List, and Gallery views.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "DatabaseRowGroup",
+          "runtime": false,
+          "signature": "type DatabaseRowGroup = {\n  key: string | null;\n  label: string;\n  rows: readonly DatabaseRow[];\n  valueForNewRow: Cell | null;\n  color?: OptionColor;\n  option?: SelectOption | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:DatabaseRowTemplate": {
+          "aliases": [],
+          "documentation": "Reusable row template stored on a database for `+ New` split-menu creation.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "DatabaseRowTemplate",
+          "runtime": false,
+          "signature": "type DatabaseRowTemplate = {\n  cells: Cells;\n  icon: string | null;\n  id: string;\n  name: string;\n  isDefault?: boolean;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:DatabaseRowValues": {
           "aliases": [],
           "documentation": "Sparse row mutation targeting a row's title and/or specific cell keys.",
@@ -15360,12 +15459,23 @@
         },
         "platejs/database:DatabaseSnapshot": {
           "aliases": [],
-          "documentation": "Complete point-in-time read model of a database's properties, views, rows, and caller role.",
+          "documentation": "Complete point-in-time read model of a database's properties, views, rows, templates, and caller role.",
           "entrypoint": "platejs/database",
           "kind": "type",
           "name": "DatabaseSnapshot",
           "runtime": false,
-          "signature": "type DatabaseSnapshot = {\n  icon: string | null;\n  id: string;\n  properties: DatabaseProperties;\n  role: 'editor' | 'owner' | 'reader';\n  rows: readonly DatabaseRow[];\n  title: string | null;\n  views: readonly [DatabaseView, ...DatabaseView[]];\n};",
+          "signature": "type DatabaseSnapshot = {\n  icon: string | null;\n  id: string;\n  properties: DatabaseProperties;\n  role: 'editor' | 'owner' | 'reader';\n  rows: readonly DatabaseRow[];\n  title: string | null;\n  views: readonly [DatabaseView, ...DatabaseView[]];\n  parentDocumentId?: string | null;\n  people?: readonly DatabasePerson[];\n  templates?: readonly DatabaseRowTemplate[];\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:DatabaseSummary": {
+          "aliases": [],
+          "documentation": "Compact summary of an available database for linked-view source pickers.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "DatabaseSummary",
+          "runtime": false,
+          "signature": "type DatabaseSummary = {\n  icon: string | null;\n  id: string;\n  title: string | null;\n  views: ReadonlyArray<{\n    id: string;\n    layout: DatabaseLayout;\n    name: string | null;\n  }>;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -15454,6 +15564,17 @@
           "name": "defaultRowValuesForFilters",
           "runtime": true,
           "signature": "declare function defaultRowValuesForFilters(properties: DatabaseProperties, view: Pick<DatabaseView, 'config'>): {\n  cells: Record<string, Cell>;\n  title?: string;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:defaultStatusOptions": {
+          "aliases": [],
+          "documentation": "Default starter options for newly created `status` properties.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "defaultStatusOptions",
+          "runtime": true,
+          "signature": "defaultStatusOptions: () => SelectOption[]",
           "source": null,
           "typeParameters": []
         },
@@ -15655,14 +15776,47 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database:groupableProperty": {
+          "aliases": [],
+          "documentation": "Resolve the active grouping property for Table, List, Gallery, or Board views when `view.groupBy` is set.",
+          "entrypoint": "platejs/database",
+          "kind": "function",
+          "name": "groupableProperty",
+          "runtime": true,
+          "signature": "declare function groupableProperty(properties: DatabaseProperties, view: Pick<DatabaseView, 'groupBy'>): GroupableProperty | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:GroupableProperty": {
+          "aliases": [],
+          "documentation": "Property eligible to group rows in Table, List, Gallery, or Board views.",
+          "entrypoint": "platejs/database",
+          "kind": "type",
+          "name": "GroupableProperty",
+          "runtime": false,
+          "signature": "type GroupableProperty = ValueProperty & {\n  type: 'checkbox' | 'person' | 'select' | 'status';\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:groupRows": {
           "aliases": [],
-          "documentation": "Partition rows into ordered `BoardColumn` lanes for a grouping select property.",
+          "documentation": "Partition rows into ordered `BoardColumn` lanes for a grouping select or status property.",
           "entrypoint": "platejs/database",
           "kind": "function",
           "name": "groupRows",
           "runtime": true,
           "signature": "declare function groupRows(rows: readonly DatabaseRow[], property: BoardProperty): readonly BoardColumn[];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:groupRowsByProperty": {
+          "aliases": [],
+          "documentation": "Partition rows into ordered collapsible groups for `select`, `status`, `person`, or `checkbox` properties.",
+          "entrypoint": "platejs/database",
+          "kind": "function",
+          "name": "groupRowsByProperty",
+          "runtime": true,
+          "signature": "declare function groupRowsByProperty(rows: readonly DatabaseRow[], property: GroupableProperty): readonly DatabaseRowGroup[];",
           "source": null,
           "typeParameters": []
         },
@@ -15674,6 +15828,17 @@
           "name": "initialProperties",
           "runtime": true,
           "signature": "initialProperties: (titleName?: string) => DatabaseProperties",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:isBoardProperty": {
+          "aliases": [],
+          "documentation": "Type guard checking whether a property can drive Board columns (`select` or `status`).",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "isBoardProperty",
+          "runtime": true,
+          "signature": "isBoardProperty: (property: DatabaseProperties[number] | undefined) => property is BoardProperty",
           "source": null,
           "typeParameters": []
         },
@@ -15699,6 +15864,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database:isDatabaseLayout": {
+          "aliases": [],
+          "documentation": "Check whether a raw value is a supported `DatabaseLayout`.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "isDatabaseLayout",
+          "runtime": true,
+          "signature": "isDatabaseLayout: (value: unknown) => value is DatabaseLayout",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:isDatabaseNewRowId": {
           "aliases": [],
           "documentation": "Check whether a value is a valid 16-character base58 new-row identifier.",
@@ -15721,9 +15897,31 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database:isGroupableProperty": {
+          "aliases": [],
+          "documentation": "Type guard checking whether a property can group rows in Table, List, or Gallery views.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "isGroupableProperty",
+          "runtime": true,
+          "signature": "isGroupableProperty: (property: DatabaseProperties[number] | undefined) => property is GroupableProperty",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/database:isReadOnlyPropertyType": {
+          "aliases": [],
+          "documentation": "Check whether a property type is computed from row metadata and read-only.",
+          "entrypoint": "platejs/database",
+          "kind": "const",
+          "name": "isReadOnlyPropertyType",
+          "runtime": true,
+          "signature": "isReadOnlyPropertyType: (type: ValueType) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database:isSelectProperty": {
           "aliases": [],
-          "documentation": "Type guard checking whether a property is a `select` or `multi-select` column.",
+          "documentation": "Type guard checking whether a property is a `select`, `multi-select`, or `status` column.",
           "entrypoint": "platejs/database",
           "kind": "const",
           "name": "isSelectProperty",
@@ -15893,7 +16091,7 @@
           "kind": "type",
           "name": "MemoryDatabaseStore",
           "runtime": false,
-          "signature": "type MemoryDatabaseStore = {\n  archiveRows: (databaseId: string, rowIds: readonly string[]) => boolean;\n  changeSchema: (databaseId: string, change: SchemaChange) => boolean;\n  classifyError: (error: unknown) => DatabaseHistoryError;\n  createView: (databaseId: string, input: {\n    layout: DatabaseLayout;\n    groupBy?: string | null;\n    name?: string | null;\n  }) => DatabaseView | null;\n  deleteView: (databaseId: string, viewId: string) => boolean;\n  duplicateRows: (databaseId: string, rowIds: readonly string[]) => string[];\n  duplicateView: (databaseId: string, viewId: string) => DatabaseView | null;\n  getSnapshot: (databaseId: string) => DatabaseSnapshot | null;\n  reorderRows: (databaseId: string, rowId: string, afterRowId: string | null) => void;\n  reorderViews: (databaseId: string, viewIds: readonly string[]) => void;\n  replay: (request: DatabaseReplayRequest) => void;\n  setSnapshot: (snapshot: DatabaseSnapshot) => void;\n  setView: (databaseId: string, viewId: string, patch: DatabaseViewPatch) => void;\n  subscribe: (listener: () => void) => () => void;\n  write: (databaseId: string, rows: readonly DatabaseRowValues[], additions?: DatabaseAdditions) => {\n    old: DatabaseRowValues[];\n  };\n};",
+          "signature": "type MemoryDatabaseStore = {\n  archiveRows: (databaseId: string, rowIds: readonly string[]) => boolean;\n  changeSchema: (databaseId: string, change: SchemaChange) => boolean;\n  classifyError: (error: unknown) => DatabaseHistoryError;\n  createRowFromTemplate: (databaseId: string, templateId: string, overrides?: {\n    cells?: Record<string, Cell | null>;\n    title?: string | null;\n  }) => string | null;\n  createTemplate: (databaseId: string, input: {\n    name: string;\n    cells?: Record<string, Cell | null>;\n    icon?: string | null;\n    isDefault?: boolean;\n  }) => DatabaseRowTemplate | null;\n  createView: (databaseId: string, input: {\n    layout: DatabaseLayout;\n    groupBy?: string | null;\n    name?: string | null;\n  }) => DatabaseView | null;\n  deleteTemplate: (databaseId: string, templateId: string) => boolean;\n  deleteView: (databaseId: string, viewId: string) => boolean;\n  duplicateRows: (databaseId: string, rowIds: readonly string[]) => string[];\n  duplicateView: (databaseId: string, viewId: string) => DatabaseView | null;\n  getSnapshot: (databaseId: string) => DatabaseSnapshot | null;\n  listSnapshots: () => readonly DatabaseSummary[];\n  reorderRows: (databaseId: string, rowId: string, afterRowId: string | null) => void;\n  reorderViews: (databaseId: string, viewIds: readonly string[]) => void;\n  replay: (request: DatabaseReplayRequest) => void;\n  setSnapshot: (snapshot: DatabaseSnapshot) => void;\n  setView: (databaseId: string, viewId: string, patch: DatabaseViewPatch) => void;\n  subscribe: (listener: () => void) => () => void;\n  updateTemplate: (databaseId: string, templateId: string, patch: {\n    cells?: Record<string, Cell | null>;\n    icon?: string | null;\n    isDefault?: boolean;\n    name?: string;\n  }) => DatabaseRowTemplate | null;\n  write: (databaseId: string, rows: readonly DatabaseRowValues[], additions?: DatabaseAdditions) => {\n    old: DatabaseRowValues[];\n  };\n};",
           "source": null,
           "typeParameters": []
         },
@@ -16135,7 +16333,7 @@
           "kind": "function",
           "name": "readCell",
           "runtime": true,
-          "signature": "declare function readCell(property: ValueProperty, cell: Cell | undefined): CellView;",
+          "signature": "declare function readCell(property: ValueProperty, cell: Cell | undefined, row?: Pick<DatabaseRow, 'createdAt' | 'updatedAt'>): CellView;",
           "source": null,
           "typeParameters": []
         },
@@ -16234,7 +16432,7 @@
           "kind": "type",
           "name": "SchemaChange",
           "runtime": false,
-          "signature": "type SchemaChange = {\n  property: ValueProperty;\n  type: 'addProperty';\n} | {\n  name: string;\n  propertyId: string;\n  type: 'renameProperty';\n} | {\n  propertyId: string;\n  type: 'deleteProperty';\n} | {\n  propertyId: string;\n  to: ValueType;\n  type: 'changeType';\n} | {\n  index: number;\n  propertyId: string;\n  type: 'moveProperty';\n} | {\n  option: SelectOption;\n  propertyId: string;\n  type: 'addOption';\n} | {\n  optionId: string;\n  propertyId: string;\n  type: 'updateOption';\n  color?: OptionColor;\n  name?: string;\n} | {\n  optionId: string;\n  propertyId: string;\n  type: 'deleteOption';\n};",
+          "signature": "type SchemaChange = {\n  property: ValueProperty;\n  type: 'addProperty';\n} | {\n  name: string;\n  propertyId: string;\n  type: 'renameProperty';\n} | {\n  propertyId: string;\n  type: 'deleteProperty';\n} | {\n  propertyId: string;\n  to: ValueType;\n  type: 'changeType';\n} | {\n  index: number;\n  propertyId: string;\n  type: 'moveProperty';\n} | {\n  option: SelectOption;\n  propertyId: string;\n  type: 'addOption';\n} | {\n  optionId: string;\n  propertyId: string;\n  type: 'updateOption';\n  color?: OptionColor;\n  name?: string;\n} | {\n  optionId: string;\n  propertyId: string;\n  type: 'deleteOption';\n} | {\n  ai: DatabasePropertyAI | null;\n  propertyId: string;\n  type: 'setPropertyAI';\n};",
           "source": null,
           "typeParameters": []
         },
@@ -16262,12 +16460,12 @@
         },
         "platejs/database:SelectType": {
           "aliases": [],
-          "documentation": "Property type discriminator for option-backed columns (`select` or `multi-select`).",
+          "documentation": "Property type discriminator for option-backed columns (`select`, `multi-select`, or `status`).",
           "entrypoint": "platejs/database",
           "kind": "type",
           "name": "SelectType",
           "runtime": false,
-          "signature": "type SelectType = 'multi-select' | 'select';",
+          "signature": "type SelectType = 'multi-select' | 'select' | 'status';",
           "source": null,
           "typeParameters": []
         },
@@ -16366,7 +16564,7 @@
           "kind": "const",
           "name": "VALUE_TYPES",
           "runtime": true,
-          "signature": "VALUE_TYPES: readonly ['text', 'number', 'select', 'multi-select', 'date', 'checkbox', 'url']",
+          "signature": "VALUE_TYPES: readonly ['text', 'number', 'select', 'multi-select', 'status', 'date', 'person', 'files', 'checkbox', 'url', 'created-time', 'edited-time']",
           "source": null,
           "typeParameters": []
         },
@@ -16377,7 +16575,7 @@
           "kind": "type",
           "name": "ValueProperty",
           "runtime": false,
-          "signature": "type ValueProperty = {\n  id: string;\n  name: string;\n  options: readonly SelectOption[];\n  type: ValueType;\n};",
+          "signature": "type ValueProperty = {\n  id: string;\n  name: string;\n  options: readonly SelectOption[];\n  type: ValueType;\n  ai?: DatabasePropertyAI;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -16405,12 +16603,12 @@
         },
         "platejs/database:ViewConfig": {
           "aliases": [],
-          "documentation": "Persisted per-view table/board configuration for filters, sorts, widths, hidden columns, and calculations.",
+          "documentation": "Persisted per-view configuration for filters, sorts, widths, hidden columns, calculations, and chart/date settings.",
           "entrypoint": "platejs/database",
           "kind": "type",
           "name": "ViewConfig",
           "runtime": false,
-          "signature": "type ViewConfig = {\n  calculations: ColumnCalculations;\n  columnWidths: Record<string, number>;\n  filterMode: FilterMode;\n  filters: readonly FilterRule[];\n  hiddenProperties: readonly string[];\n  sorts: readonly SortRule[];\n};",
+          "signature": "type ViewConfig = {\n  calculations: ColumnCalculations;\n  columnWidths: Record<string, number>;\n  filterMode: FilterMode;\n  filters: readonly FilterRule[];\n  hiddenProperties: readonly string[];\n  sorts: readonly SortRule[];\n  chartAggregate?: ChartAggregate;\n  chartGroupBy?: string | null;\n  chartType?: ChartType;\n  chartValueBy?: string | null;\n  datePropertyId?: string | null;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -16421,13 +16619,13 @@
           "kind": "type",
           "name": "ViewConfigPatch",
           "runtime": false,
-          "signature": "type ViewConfigPatch = {\n  calculations?: Record<string, CalculationOperator | null>;\n  columnWidths?: Record<string, number | null>;\n  filterMode?: FilterMode;\n  filters?: readonly FilterRule[];\n  hiddenProperties?: readonly string[];\n  sorts?: readonly SortRule[];\n};",
+          "signature": "type ViewConfigPatch = {\n  calculations?: Record<string, CalculationOperator | null>;\n  chartAggregate?: ChartAggregate;\n  chartGroupBy?: string | null;\n  chartType?: ChartType;\n  chartValueBy?: string | null;\n  columnWidths?: Record<string, number | null>;\n  datePropertyId?: string | null;\n  filterMode?: FilterMode;\n  filters?: readonly FilterRule[];\n  hiddenProperties?: readonly string[];\n  sorts?: readonly SortRule[];\n};",
           "source": null,
           "typeParameters": []
         },
         "platejs/database:viewDisplayName": {
           "aliases": [],
-          "documentation": "Return a view's trimmed name or its default layout label (`Table` or `Board`).",
+          "documentation": "Return a view's trimmed name or its default layout label.",
           "entrypoint": "platejs/database",
           "kind": "const",
           "name": "viewDisplayName",
@@ -16469,14 +16667,25 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/database/react:createMemoryDatabaseListHook": {
+          "aliases": [],
+          "documentation": "Create a stable `useDatabaseList` hook for `DatabasePlugin.configure({ initialState: { useDatabaseList } })`.",
+          "entrypoint": "platejs/database/react",
+          "kind": "function",
+          "name": "createMemoryDatabaseListHook",
+          "runtime": true,
+          "signature": "declare function createMemoryDatabaseListHook(store: MemoryDatabaseStore): () => readonly DatabaseSummary[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/database/react:DatabasePlugin": {
           "aliases": [],
-          "documentation": "React database block plugin adding the `useDatabase` data-source injection\nhook and keyboard `Enter` focus handoff onto `BaseDatabasePlugin`.",
+          "documentation": "React database block plugin adding the `useDatabase` data-source injection\nhook, `useDatabaseList` linked-view picker hook, and keyboard `Enter` focus handoff onto `BaseDatabasePlugin`.",
           "entrypoint": "platejs/database/react",
           "kind": "const",
           "name": "DatabasePlugin",
           "runtime": true,
-          "signature": "DatabasePlugin: Plugin<Readonly<{\n  readonly api: {\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n    }>;\n    key: \"databaseId\";\n    localId: \"databaseId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"viewId\";\n    localId: \"viewId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  readonly schema: {\n    readonly element: {\n      readonly properties: {\n        databaseId: PropertyStringDescriptor<{\n          readonly required: true;\n        }>;\n        viewId: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      };\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"database\";\n  readonly initialState: {\n    readonly aiAutofill: {\n      readonly run: (input: DatabaseAutofillInput) => Promise<DatabaseAutofillResult>;\n    } | null;\n    readonly exportBaseUrl: string | null;\n    readonly exportSnapshots: {\n      readonly [x: string]: {\n        readonly icon: string | null;\n        readonly id: string;\n        readonly properties: readonly [{\n          readonly id: typeof TITLE_ID;\n          readonly name: string;\n          readonly type: 'title';\n        }, ...{\n          readonly id: string;\n          readonly name: string;\n          readonly options: readonly {\n            readonly color: OptionColor;\n            readonly id: string;\n            readonly name: string;\n          }[];\n          readonly type: ValueType;\n        }[]];\n        readonly role: 'editor' | 'owner' | 'reader';\n        readonly rows: readonly {\n          readonly canOpen: boolean;\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly createdAt: Date;\n          readonly icon: string | null;\n          readonly id: string;\n          readonly title: string | null;\n          readonly updatedAt: Date;\n        }[];\n        readonly title: string | null;\n        readonly views: readonly [{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }, ...{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }[]];\n      };\n    } | null;\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n    readonly entering: string | null;\n    readonly useDatabase: (databaseId: string) => DatabaseData;\n  };\n  readonly shortcuts: true;\n  readonly effectTypes: true;\n  readonly formats: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "DatabasePlugin: Plugin<Readonly<{\n  readonly api: {\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n    }>;\n    key: \"databaseId\";\n    localId: \"databaseId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"viewId\";\n    localId: \"viewId\";\n    ownerName: \"database\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  readonly schema: {\n    readonly element: {\n      readonly properties: {\n        databaseId: PropertyStringDescriptor<{\n          readonly required: true;\n        }>;\n        viewId: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      };\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"database\";\n  readonly initialState: {\n    readonly aiAutofill: {\n      readonly run: (input: DatabaseAutofillInput) => Promise<DatabaseAutofillResult>;\n    } | null;\n    readonly exportBaseUrl: string | null;\n    readonly exportSnapshots: {\n      readonly [x: string]: {\n        readonly icon: string | null;\n        readonly id: string;\n        readonly properties: readonly [{\n          readonly id: typeof TITLE_ID;\n          readonly name: string;\n          readonly type: 'title';\n        }, ...{\n          readonly id: string;\n          readonly name: string;\n          readonly options: readonly {\n            readonly color: OptionColor;\n            readonly id: string;\n            readonly name: string;\n          }[];\n          readonly type: ValueType;\n          readonly ai?: {\n            readonly action: DatabaseAutofillAction;\n            readonly prompt?: string;\n            readonly targetLanguage?: string;\n          } | undefined;\n        }[]];\n        readonly role: 'editor' | 'owner' | 'reader';\n        readonly rows: readonly {\n          readonly canOpen: boolean;\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly createdAt: Date;\n          readonly icon: string | null;\n          readonly id: string;\n          readonly title: string | null;\n          readonly updatedAt: Date;\n        }[];\n        readonly title: string | null;\n        readonly views: readonly [{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n            readonly chartAggregate?: ChartAggregate;\n            readonly chartGroupBy?: string | null;\n            readonly chartType?: ChartType;\n            readonly chartValueBy?: string | null;\n            readonly datePropertyId?: string | null;\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }, ...{\n          readonly config: {\n            readonly calculations: {\n              readonly [x: string]: \"average\" | \"checked\" | \"count_all\" | \"count_empty\" | \"count_not_empty\" | \"count_unique\" | \"count_values\" | \"earliest_date\" | \"latest_date\" | \"max\" | \"median\" | \"min\" | \"none\" | \"percent_checked\" | \"percent_empty\" | \"percent_not_empty\" | \"percent_unchecked\" | \"range\" | \"sum\" | \"unchecked\";\n            };\n            readonly columnWidths: {\n              readonly [x: string]: number;\n            };\n            readonly filterMode: FilterMode;\n            readonly filters: readonly {\n              readonly id: string;\n              readonly op: FilterOperator;\n              readonly propertyId: string;\n              readonly value?: number | string | null;\n            }[];\n            readonly hiddenProperties: readonly string[];\n            readonly sorts: readonly {\n              readonly direction: SortDirection;\n              readonly propertyId: string;\n            }[];\n            readonly chartAggregate?: ChartAggregate;\n            readonly chartGroupBy?: string | null;\n            readonly chartType?: ChartType;\n            readonly chartValueBy?: string | null;\n            readonly datePropertyId?: string | null;\n          };\n          readonly groupBy: string | null;\n          readonly id: string;\n          readonly layout: DatabaseLayout;\n          readonly name: string | null;\n          readonly position: number;\n        }[]];\n        readonly parentDocumentId?: string | null;\n        readonly people?: readonly {\n          readonly id: string;\n          readonly name: string;\n          readonly image?: string | null;\n        }[] | undefined;\n        readonly templates?: readonly {\n          readonly cells: {\n            readonly [x: string]: Cell;\n          };\n          readonly icon: string | null;\n          readonly id: string;\n          readonly name: string;\n          readonly isDefault?: boolean;\n        }[] | undefined;\n      };\n    } | null;\n    readonly replayWrite: (step: DatabaseWriteStep, context: EditorEffectHistoryReplayContext<DatabaseWriteStep>) => Promise<DatabaseWriteStep>;\n    readonly entering: string | null;\n    readonly useDatabase: (databaseId: string) => DatabaseData;\n    readonly useDatabaseList: () => readonly DatabaseSummary[];\n  };\n  readonly shortcuts: true;\n  readonly effectTypes: true;\n  readonly formats: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -16498,7 +16707,7 @@
           "kind": "function",
           "name": "useDatabaseView",
           "runtime": true,
-          "signature": "declare function useDatabaseView({ data, elementViewId }: UseDatabaseViewOptions): {\n  activeView: DatabaseView | null;\n  addFilterForProperty: (property: DatabaseProperties[number]) => void;\n  addNewRow: () => void;\n  clearQuery: () => void;\n  edit: DatabaseEdit | null;\n  editingFilterId: string | null;\n  effectiveView: DatabaseView | null;\n  filterBarCollapsed: boolean;\n  groupBy: BoardProperty | null;\n  handleSearchChange: (next: string) => void;\n  hasActiveQuery: boolean;\n  patchViewConfig: (patch: ViewConfigPatch) => void;\n  pendingNewRowId: string | null;\n  pinRows: (rowIds: readonly string[]) => void;\n  pinnedRowIds: ReadonlySet<string>;\n  searchQuery: string;\n  selectView: (viewId: string) => void;\n  setEditingFilterId: import(\"react\").Dispatch<import(\"react\").SetStateAction<string | null>>;\n  setFilterBarCollapsed: import(\"react\").Dispatch<import(\"react\").SetStateAction<boolean>>;\n  setPendingNewRowId: import(\"react\").Dispatch<import(\"react\").SetStateAction<string | null>>;\n  setSearchQuery: import(\"react\").Dispatch<import(\"react\").SetStateAction<string>>;\n  sortByProperty: (propertyId: string, direction: 'asc' | 'desc') => void;\n  viewRows: readonly DatabaseRow[];\n};",
+          "signature": "declare function useDatabaseView({ data, elementViewId }: UseDatabaseViewOptions): {\n  activeGroupBy: GroupableProperty | null;\n  activeView: DatabaseView | null;\n  addFilterForProperty: (property: DatabaseProperties[number]) => void;\n  addNewRow: (options?: {\n    cells?: Record<string, Cell | null>;\n    templateId?: string;\n    title?: string | null;\n  }) => void;\n  clearQuery: () => void;\n  edit: DatabaseEdit | null;\n  editingFilterId: string | null;\n  effectiveView: DatabaseView | null;\n  filterBarCollapsed: boolean;\n  groupBy: BoardProperty | null;\n  handleSearchChange: (next: string) => void;\n  hasActiveQuery: boolean;\n  patchViewConfig: (patch: ViewConfigPatch) => void;\n  pendingNewRowId: string | null;\n  pinRows: (rowIds: readonly string[]) => void;\n  pinnedRowIds: ReadonlySet<string>;\n  searchQuery: string;\n  selectView: (viewId: string) => void;\n  setEditingFilterId: import(\"react\").Dispatch<import(\"react\").SetStateAction<string | null>>;\n  setFilterBarCollapsed: import(\"react\").Dispatch<import(\"react\").SetStateAction<boolean>>;\n  setPendingNewRowId: import(\"react\").Dispatch<import(\"react\").SetStateAction<string | null>>;\n  setSearchQuery: import(\"react\").Dispatch<import(\"react\").SetStateAction<string>>;\n  sortByProperty: (propertyId: string, direction: 'asc' | 'desc') => void;\n  viewRows: readonly DatabaseRow[];\n};",
           "source": null,
           "typeParameters": []
         },

@@ -1,0 +1,290 @@
+'use client';
+
+import { FileTextIcon } from 'lucide-react';
+import type { DatabaseRow, ViewConfigPatch } from 'platejs/database';
+import { useLayoutEffect, useRef, useState } from 'react';
+
+import { cn } from '@/lib/utils';
+
+import { rowAccent } from './database-calendar';
+import { OPTION_DOT_CLASSES } from './database-cell';
+import {
+  dateProperties,
+  dayKey,
+  EmptyRows,
+  type LayoutProps,
+  NewRowButton,
+  resolveDateProperty,
+  rowDay,
+  ViewSelect,
+} from './database-views';
+
+type Scale = 'month' | 'quarter' | 'week';
+
+const SCALES: Readonly<
+  Record<
+    Scale,
+    { dayWidth: number; label: string; minDays: number; pad: number }
+  >
+> = {
+  month: { dayWidth: 14, label: 'Month', minDays: 120, pad: 14 },
+  quarter: { dayWidth: 5, label: 'Quarter', minDays: 365, pad: 45 },
+  week: { dayWidth: 40, label: 'Week', minDays: 42, pad: 7 },
+};
+
+const DAY_MS = 86_400_000;
+const ROW_HEIGHT = 36;
+
+const dayNumber = (key: string) =>
+  Math.round(Date.parse(`${key}T00:00:00Z`) / DAY_MS);
+
+const dayFromNumber = (value: number) => new Date(value * DAY_MS);
+
+const MONTH_LABEL = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  timeZone: 'UTC',
+  year: 'numeric',
+});
+
+export function DatabaseTimeline({
+  database,
+  hasActiveQuery,
+  onAddRow,
+  onClearQuery,
+  onPatchConfig,
+  openPage,
+  rows,
+  view,
+}: LayoutProps & { onPatchConfig: (patch: ViewConfigPatch) => void }) {
+  const [scale, setScale] = useState<Scale>('month');
+  const scroller = useRef<HTMLDivElement>(null);
+  const candidates = dateProperties(database.properties);
+  const dateProperty = resolveDateProperty(database.properties, view);
+  const { dayWidth, minDays, pad } = SCALES[scale];
+  const today = dayNumber(dayKey(new Date()));
+  const dated: Array<{ day: number; row: DatabaseRow }> = [];
+  const undated: DatabaseRow[] = [];
+
+  for (const row of rows) {
+    const day = rowDay(dateProperty, row);
+
+    if (day) dated.push({ day: dayNumber(day), row });
+    else undated.push(row);
+  }
+
+  const days = dated.map((item) => item.day);
+  const firstDay = Math.min(today, ...days) - pad;
+  const startDate = dayFromNumber(firstDay);
+  const start = dayNumber(`${startDate.toISOString().slice(0, 7)}-01`);
+  const end = Math.max(today, ...days, start + minDays) + pad;
+  const total = end - start + 1;
+  const width = total * dayWidth;
+  const ticks: Array<{ day: number; label: string | null; month: boolean }> =
+    [];
+
+  for (let day = start; day <= end; day += 1) {
+    const date = dayFromNumber(day);
+    const isMonthStart = date.getUTCDate() === 1;
+    const showDay =
+      scale === 'week' || (scale === 'month' && date.getUTCDay() === 1);
+
+    if (isMonthStart || showDay) {
+      ticks.push({
+        day,
+        label: showDay ? String(date.getUTCDate()) : null,
+        month: isMonthStart,
+      });
+    }
+  }
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+
+    if (!element) return;
+
+    element.scrollLeft = Math.max(
+      0,
+      (today - start) * dayWidth - element.clientWidth / 3
+    );
+  }, [dayWidth, start, today]);
+
+  return (
+    <div className="space-y-2" data-database-timeline="">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          aria-label="Timeline scale"
+          className="inline-flex rounded-md border border-border p-0.5"
+          role="radiogroup"
+        >
+          {(Object.keys(SCALES) as Scale[]).map((key) => (
+            <button
+              aria-checked={scale === key}
+              className={cn(
+                'h-6 rounded px-2 text-xs transition-colors',
+                scale === key
+                  ? 'bg-accent font-medium text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              key={key}
+              onClick={() => setScale(key)}
+              role="radio"
+              type="button"
+            >
+              {SCALES[key].label}
+            </button>
+          ))}
+        </div>
+        {candidates.length > 1 ? (
+          <ViewSelect
+            label="Date by"
+            onValueChange={(value) => onPatchConfig({ datePropertyId: value })}
+            options={candidates.map((property) => ({
+              label: property.name,
+              value: property.id,
+            }))}
+            value={dateProperty?.id ?? ''}
+          />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Date by {dateProperty?.name ?? 'Created time'}
+          </span>
+        )}
+      </div>
+
+      {rows.length === 0 ? (
+        <EmptyRows
+          hasActiveQuery={hasActiveQuery}
+          onClearQuery={onClearQuery}
+        />
+      ) : (
+        <div className="flex overflow-hidden rounded-lg border border-border text-sm">
+          <div className="w-28 shrink-0 border-r border-border sm:w-44">
+            <div className="h-12 border-b border-border bg-muted/40" />
+            {[...dated.map((item) => item.row), ...undated].map((row) => (
+              <div
+                className="flex min-w-0 items-center gap-1.5 border-b border-border/60 px-2"
+                key={row.id}
+                style={{ height: ROW_HEIGHT }}
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center text-xs text-muted-foreground">
+                  {row.icon ?? <FileTextIcon className="size-3.5" />}
+                </span>
+                <button
+                  className={cn(
+                    'min-w-0 truncate text-left text-sm hover:underline disabled:no-underline',
+                    !row.title && 'text-muted-foreground'
+                  )}
+                  disabled={!row.canOpen}
+                  onClick={() => openPage(row.id)}
+                  type="button"
+                >
+                  {row.title || 'Untitled'}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="min-w-0 flex-1 overflow-x-auto" ref={scroller}>
+            <div className="relative" style={{ width }}>
+              <div className="sticky top-0 h-12 border-b border-border bg-muted/40">
+                {ticks.map((tick) => (
+                  <div
+                    className="absolute top-0 h-full"
+                    key={tick.day}
+                    style={{ left: (tick.day - start) * dayWidth }}
+                  >
+                    {tick.month && (
+                      <span className="absolute top-1 left-1 text-xs font-medium whitespace-nowrap text-foreground tabular-nums">
+                        {MONTH_LABEL.format(dayFromNumber(tick.day))}
+                      </span>
+                    )}
+                    {tick.label && (
+                      <span
+                        className="absolute bottom-1 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+                        style={{
+                          left: scale === 'week' ? 0 : -12,
+                          width: scale === 'week' ? dayWidth : 24,
+                        }}
+                      >
+                        {tick.label}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        'absolute bottom-0 h-2 w-px',
+                        tick.month ? 'h-full bg-border' : 'bg-border/70'
+                      )}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-primary/70"
+                style={{ left: (today - start) * dayWidth + dayWidth / 2 }}
+              >
+                <span className="absolute top-1 left-1 rounded bg-primary px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-primary-foreground">
+                  Today
+                </span>
+              </div>
+              {dated.map(({ day, row }) => {
+                const accent = rowAccent(database.properties, row);
+                const left = (day - start) * dayWidth;
+                const barWidth = Math.max(dayWidth, 12);
+
+                return (
+                  <div
+                    className="relative border-b border-border/60"
+                    key={row.id}
+                    style={{ height: ROW_HEIGHT }}
+                  >
+                    <button
+                      aria-label={`${row.title || 'Untitled'}, ${dayFromNumber(
+                        day
+                      )
+                        .toISOString()
+                        .slice(0, 10)}`}
+                      className={cn(
+                        'absolute top-2 h-5 rounded-md transition-opacity hover:opacity-80 disabled:cursor-default',
+                        accent ? OPTION_DOT_CLASSES[accent] : 'bg-primary/70'
+                      )}
+                      disabled={!row.canOpen}
+                      onClick={() => openPage(row.id)}
+                      style={{ left, width: barWidth }}
+                      type="button"
+                    />
+                    <span
+                      className="pointer-events-none absolute top-2 max-w-60 truncate text-xs leading-5 whitespace-nowrap text-foreground"
+                      style={{ left: left + barWidth + 6 }}
+                    >
+                      {row.title || 'Untitled'}
+                    </span>
+                  </div>
+                );
+              })}
+              {undated.map((row) => (
+                <div
+                  className="flex items-center border-b border-border/60 px-2 text-xs text-muted-foreground"
+                  key={row.id}
+                  style={{ height: ROW_HEIGHT }}
+                >
+                  <span className="sticky left-2">No date</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {onAddRow && (
+        <NewRowButton
+          onClick={() =>
+            onAddRow(
+              dateProperty?.type === 'date'
+                ? { cells: { [dateProperty.id]: dayKey(new Date()) } }
+                : undefined
+            )
+          }
+        />
+      )}
+    </div>
+  );
+}

@@ -10,7 +10,6 @@ import {
   type DatabaseView,
   defaultRowValuesForFilters,
   groupRows,
-  readCell,
 } from 'platejs/database';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -25,9 +24,19 @@ import {
 
 import { cn } from '@/lib/utils';
 
-import { CommitInput, OptionTag } from './database-table';
+import { CellText, CommitInput, isCellEmpty, OptionTag } from './database-cell';
+import type { AddRow } from './database-views';
 
 const BOARD_PAGE_SIZE = 25;
+const CARD_TYPES = new Set<string>([
+  'date',
+  'files',
+  'multi-select',
+  'number',
+  'person',
+  'select',
+  'status',
+]);
 const DRAG_DISTANCE = 4;
 
 type Drag = { over: string | null; rowId: string };
@@ -151,6 +160,7 @@ function BoardCard({
   onKeyDown,
   onPointerDown,
   openPage,
+  people,
   properties,
   row,
 }: {
@@ -165,6 +175,7 @@ function BoardCard({
   openPage: (pageId: string) => void;
   properties: DatabaseSnapshot['properties'];
   row: DatabaseRow;
+  people?: DatabaseSnapshot['people'];
 }) {
   const [, ...columns] = properties;
   const cardRef = useRef<HTMLDivElement>(null);
@@ -222,28 +233,21 @@ function BoardCard({
         if (
           property.id === groupById ||
           hiddenProperties.has(property.id) ||
-          (property.type !== 'select' && property.type !== 'multi-select')
+          !CARD_TYPES.has(property.type) ||
+          isCellEmpty(property, row)
         ) {
           return null;
         }
 
-        const cell = readCell(property, row.cells[property.id]);
-
-        if (cell.type === 'select') {
-          return cell.value ? (
-            <div className="flex flex-wrap gap-1" key={property.id}>
-              <OptionTag option={cell.value} />
-            </div>
-          ) : null;
-        }
-
-        return cell.type === 'multi-select' && cell.value.length > 0 ? (
-          <div className="flex flex-wrap gap-1" key={property.id}>
-            {cell.value.map((option) => (
-              <OptionTag key={option.id} option={option} />
-            ))}
+        return (
+          <div
+            className="flex min-w-0 flex-wrap gap-1 text-xs"
+            key={property.id}
+            title={property.name}
+          >
+            <CellText people={people} property={property} row={row} />
           </div>
-        ) : null;
+        );
       })}
     </div>
   );
@@ -254,6 +258,7 @@ export function DatabaseBoard({
   edit,
   groupBy,
   hasActiveQuery,
+  onAddRow,
   onClearQuery,
   onPinRows,
   openPage,
@@ -270,6 +275,7 @@ export function DatabaseBoard({
   openPage: (pageId: string) => void;
   rows: readonly DatabaseRow[];
   view: DatabaseView;
+  onAddRow?: AddRow;
   pendingNewRowId?: string | null;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -463,8 +469,15 @@ export function DatabaseBoard({
               key={key}
             >
               <header className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-                {option ? <OptionTag option={option} /> : <span>No value</span>}
-                <span>{columnRows.length}</span>
+                {option ? (
+                  <OptionTag
+                    option={option}
+                    status={groupBy.type === 'status'}
+                  />
+                ) : (
+                  <span>No {groupBy.name}</span>
+                )}
+                <span className="tabular-nums">{columnRows.length}</span>
               </header>
               {shown.map((row, cardIndex) => (
                 <BoardCard
@@ -482,6 +495,7 @@ export function DatabaseBoard({
                     edit ? (event) => start(event, row.id, key) : undefined
                   }
                   openPage={openPage}
+                  people={database.people}
                   properties={database.properties}
                   row={row}
                 />
@@ -504,6 +518,14 @@ export function DatabaseBoard({
                 <button
                   className="flex items-center gap-1 rounded px-1 py-1 text-sm text-muted-foreground hover:bg-muted"
                   onClick={() => {
+                    if (onAddRow) {
+                      onAddRow({
+                        cells: { [groupBy.id]: option ? [option.id] : null },
+                      });
+
+                      return;
+                    }
+
                     const rowId = createDatabaseKey();
                     const defaults = defaultRowValuesForFilters(
                       database.properties,

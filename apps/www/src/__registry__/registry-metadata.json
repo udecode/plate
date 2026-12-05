@@ -1,5 +1,5 @@
 {
-  "generation": "52ca33cba077c1fb8506ca1f81f497198c7d59d86f8f8ab5841144d23b788ce1",
+  "generation": "3af2927746eaa7290ceea8bce144c85122ce19bb9015438a4c53523de27a8ea5",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4527,7 +4527,7 @@
           "type": "registry:component"
         },
         {
-          "description": "Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.",
+          "description": "Inline and full-page structured databases with table, board, gallery, list, calendar, timeline, and chart views, grouping, column calculations, status, person, file, and timestamp properties, row templates, linked views, AI autofill columns, filtering, sorting, clipboard grid, and pluggable persistence adapters.",
           "files": [
             {
               "path": "components/editor/database.tsx",
@@ -4563,6 +4563,41 @@
               "path": "components/editor/database-row-properties.tsx",
               "type": "registry:component",
               "target": "@components/editor/database-row-properties.tsx"
+            },
+            {
+              "path": "components/editor/database-views.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-views.tsx"
+            },
+            {
+              "path": "components/editor/database-autofill.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-autofill.tsx"
+            },
+            {
+              "path": "components/editor/database-gallery.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-gallery.tsx"
+            },
+            {
+              "path": "components/editor/database-list.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-list.tsx"
+            },
+            {
+              "path": "components/editor/database-calendar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-calendar.tsx"
+            },
+            {
+              "path": "components/editor/database-timeline.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-timeline.tsx"
+            },
+            {
+              "path": "components/editor/database-chart.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-chart.tsx"
             }
           ],
           "name": "database",
@@ -4575,7 +4610,6 @@
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/editor-dropdown-menu",
             "@plate/floating-popover",
             "@plate/plate-ui",
             "checkbox",
@@ -19846,7 +19880,7 @@
           "type": "registry:component"
         },
         {
-          "description": "Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.",
+          "description": "Inline and full-page structured databases with table, board, gallery, list, calendar, timeline, and chart views, grouping, column calculations, status, person, file, and timestamp properties, row templates, linked views, AI autofill columns, filtering, sorting, clipboard grid, and pluggable persistence adapters.",
           "files": [
             {
               "path": "components/editor/database.tsx",
@@ -19882,6 +19916,41 @@
               "path": "components/editor/database-row-properties.tsx",
               "type": "registry:component",
               "target": "@components/editor/database-row-properties.tsx"
+            },
+            {
+              "path": "components/editor/database-views.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-views.tsx"
+            },
+            {
+              "path": "components/editor/database-autofill.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-autofill.tsx"
+            },
+            {
+              "path": "components/editor/database-gallery.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-gallery.tsx"
+            },
+            {
+              "path": "components/editor/database-list.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-list.tsx"
+            },
+            {
+              "path": "components/editor/database-calendar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-calendar.tsx"
+            },
+            {
+              "path": "components/editor/database-timeline.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-timeline.tsx"
+            },
+            {
+              "path": "components/editor/database-chart.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-chart.tsx"
             }
           ],
           "name": "database",
@@ -19894,7 +19963,6 @@
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/editor-dropdown-menu",
             "@plate/floating-popover",
             "@plate/plate-ui",
             "checkbox",
@@ -35163,7 +35231,7 @@
           "type": "registry:component"
         },
         {
-          "description": "Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.",
+          "description": "Inline and full-page structured databases with table, board, gallery, list, calendar, timeline, and chart views, grouping, column calculations, status, person, file, and timestamp properties, row templates, linked views, AI autofill columns, filtering, sorting, clipboard grid, and pluggable persistence adapters.",
           "files": [
             {
               "path": "components/editor/database.tsx",
@@ -35199,6 +35267,41 @@
               "path": "components/editor/database-row-properties.tsx",
               "type": "registry:component",
               "target": "@components/editor/database-row-properties.tsx"
+            },
+            {
+              "path": "components/editor/database-views.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-views.tsx"
+            },
+            {
+              "path": "components/editor/database-autofill.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-autofill.tsx"
+            },
+            {
+              "path": "components/editor/database-gallery.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-gallery.tsx"
+            },
+            {
+              "path": "components/editor/database-list.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-list.tsx"
+            },
+            {
+              "path": "components/editor/database-calendar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-calendar.tsx"
+            },
+            {
+              "path": "components/editor/database-timeline.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-timeline.tsx"
+            },
+            {
+              "path": "components/editor/database-chart.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/database-chart.tsx"
             }
           ],
           "name": "database",
@@ -35211,7 +35314,6 @@
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/editor-dropdown-menu",
             "@plate/floating-popover",
             "@plate/plate-ui",
             "checkbox",

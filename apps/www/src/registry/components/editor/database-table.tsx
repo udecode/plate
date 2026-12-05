@@ -5,34 +5,41 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowUpIcon,
-  CalendarIcon,
   CheckIcon,
-  CheckSquareIcon,
   ChevronDownIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeOffIcon,
   GripVerticalIcon,
-  HashIcon,
-  LinkIcon,
   ListFilterIcon,
-  ListIcon,
   PencilIcon,
   PlusIcon,
-  TagsIcon,
+  SparklesIcon,
   TextIcon,
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
 import {
+  CALCULATION_OPERATORS_BY_TYPE,
+  type CalculationOperator,
+  type Cell,
+  calculateColumn,
   clampColumnWidth,
+  columnCalculation,
   columnWidth,
   createDatabaseKey,
+  type DatabaseAutofillAction,
   type DatabaseEdit,
+  type DatabasePerson,
   type DatabaseRow,
+  type DatabaseRowGroup,
   type DatabaseSnapshot,
   type DatabaseView,
   defaultRowValuesForFilters,
+  defaultStatusOptions,
+  type GroupableProperty,
+  groupRowsByProperty,
+  isReadOnlyPropertyType,
   isSelectProperty,
   MAX_NAME_LENGTH,
   moveVisiblePropertyIndex,
@@ -63,9 +70,9 @@ import {
 } from 'platejs/database';
 import {
   type ClipboardEvent,
-  type ComponentProps,
   type DragEvent,
   type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useLayoutEffect,
@@ -77,12 +84,6 @@ import { flushSync } from 'react-dom';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
-import {
   FloatingPopover,
   FloatingPopoverAnchor,
   FloatingPopoverContent,
@@ -90,49 +91,33 @@ import {
 } from '@/registry/components/editor/floating-popover';
 
 import {
+  AI_ACTIONS,
+  AutofillButton,
+  AutofillRuleEditor,
+  canAutofill,
+  type DatabaseAutofill,
+  defaultPropertyAI,
+  useDatabaseAutofill,
+} from './database-autofill';
+import {
   CellEditor,
   CellText,
+  CommitInput,
   canEditAsText,
   type EditEnd,
+  ListValueCell,
+  formatDay,
+  formatTimestamp,
+  OPTION_CLASSES,
+  OptionTag,
+  PROPERTY_TYPES,
 } from './database-cell';
+import { GroupHeader, useCollapsedGroups } from './database-views';
 
-const TYPE_LABELS: Record<ValueType, { icon: ReactNode; label: string }> = {
-  checkbox: { icon: <CheckSquareIcon />, label: 'Checkbox' },
-  date: { icon: <CalendarIcon />, label: 'Date' },
-  'multi-select': { icon: <TagsIcon />, label: 'Multi-select' },
-  number: { icon: <HashIcon />, label: 'Number' },
-  select: { icon: <ListIcon />, label: 'Select' },
-  text: { icon: <TextIcon />, label: 'Text' },
-  url: { icon: <LinkIcon />, label: 'URL' },
-};
+export { CommitInput, OptionTag };
 
-const OPTION_CLASSES: Record<OptionColor, string> = {
-  blue: 'bg-blue-100 text-blue-900 dark:bg-blue-900/50 dark:text-blue-100',
-  brown: 'bg-amber-100 text-amber-950 dark:bg-amber-950/60 dark:text-amber-100',
-  gray: 'bg-muted text-foreground',
-  green: 'bg-green-100 text-green-900 dark:bg-green-900/50 dark:text-green-100',
-  orange:
-    'bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-100',
-  pink: 'bg-pink-100 text-pink-900 dark:bg-pink-900/50 dark:text-pink-100',
-  purple:
-    'bg-purple-100 text-purple-900 dark:bg-purple-900/50 dark:text-purple-100',
-  red: 'bg-red-100 text-red-900 dark:bg-red-900/50 dark:text-red-100',
-  yellow:
-    'bg-yellow-100 text-yellow-900 dark:bg-yellow-900/50 dark:text-yellow-100',
-};
-
-export function OptionTag({ option }: { option: SelectOption }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex max-w-full truncate rounded px-1.5 py-0.5 text-xs',
-        OPTION_CLASSES[option.color]
-      )}
-    >
-      {option.name}
-    </span>
-  );
-}
+const GUTTER_WIDTH = 'w-6 sm:w-15';
+const TITLE_LEFT = 'left-6 sm:left-15';
 
 const cellClassName =
   'border-border border-b border-r px-2 py-1.5 align-top break-words';
@@ -156,51 +141,6 @@ function moveFocusByArrow(event: KeyboardEvent<HTMLElement>) {
 
   event.preventDefault();
   next.focus();
-}
-
-export function CommitInput({
-  className,
-  keepDraftOnFailure = false,
-  onCommit,
-  onDone,
-  value,
-  ...props
-}: Omit<
-  ComponentProps<'input'>,
-  'defaultValue' | 'onBlur' | 'onKeyDown' | 'value'
-> & {
-  keepDraftOnFailure?: boolean;
-  onCommit: (value: string) => unknown;
-  onDone?: () => void;
-  value: string;
-}) {
-  return (
-    <input
-      {...props}
-      className={cn(inputClassName, className)}
-      defaultValue={value}
-      key={value}
-      onBlur={(event) => {
-        const input = event.currentTarget;
-
-        if (input.value !== value && onCommit(input.value) === false) {
-          if (keepDraftOnFailure) return;
-
-          input.value = value;
-        }
-        onDone?.();
-      }}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === 'Escape') event.currentTarget.value = value;
-        if (event.key === 'Enter' || event.key === 'Escape') {
-          event.currentTarget.blur();
-        }
-      }}
-    />
-  );
 }
 
 export function selectedOptions(property: SelectProperty, row: DatabaseRow) {
@@ -230,6 +170,7 @@ function SelectPicker({
     selectedOptions(property, row).map((option) => option.id)
   );
   const multi = property.type === 'multi-select';
+  const status = property.type === 'status';
   const search = query.trim().toLowerCase();
   const matches = property.options.filter((option) =>
     option.name.toLowerCase().includes(search)
@@ -361,7 +302,7 @@ function SelectPicker({
                     aria-label={`Color ${color}`}
                     aria-pressed={editingOption.color === color}
                     className={cn(
-                      'rounded px-1.5 py-0.5 text-[11px] capitalize',
+                      'rounded px-1.5 py-0.5 text-xs capitalize',
                       OPTION_CLASSES[color],
                       editingOption.color === color && 'ring-2 ring-ring'
                     )}
@@ -404,7 +345,7 @@ function SelectPicker({
                 onClick={() => toggle(option.id)}
                 type="button"
               >
-                <OptionTag option={option} />
+                <OptionTag option={option} status={status} />
                 {selected.has(option.id) && (
                   <CheckIcon className="ml-auto size-3.5 text-muted-foreground" />
                 )}
@@ -450,7 +391,10 @@ function SelectPicker({
           >
             <PlusIcon className="size-3.5" />
             Create{' '}
-            <OptionTag option={{ color: 'gray', id: '', name: query.trim() }} />
+            <OptionTag
+              option={{ color: 'gray', id: '', name: query.trim() }}
+              status={status}
+            />
           </button>
         )}
       </div>
@@ -496,7 +440,11 @@ export function SelectCell({
           type="button"
         >
           {selectedOptions(property, row).map((option) => (
-            <OptionTag key={option.id} option={option} />
+            <OptionTag
+              key={option.id}
+              option={option}
+              status={property.type === 'status'}
+            />
           ))}
         </button>
       </FloatingPopoverTrigger>
@@ -549,6 +497,7 @@ export function SelectCell({
 type Property = DatabaseSnapshot['properties'][number];
 
 function PropertyHeader({
+  autofill,
   canMoveLeft,
   canMoveRight,
   edit,
@@ -558,50 +507,80 @@ function PropertyHeader({
   onMove,
   onOpenChange,
   onReturnFocus,
+  onRunAutofill,
   onSort,
   open,
   property,
 }: {
+  autofill: DatabaseAutofill;
   canMoveLeft: boolean;
   canMoveRight: boolean;
   edit: DatabaseEdit | null;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+  property: Property;
   onDelete?: () => void;
   onFilter?: () => void;
   onHide?: () => void;
   onMove?: (direction: 'left' | 'right') => void;
-  onOpenChange: (open: boolean) => void;
   onReturnFocus?: () => void;
+  onRunAutofill?: (scope: 'all' | 'empty') => void;
   onSort?: (direction: 'asc' | 'desc') => void;
-  open: boolean;
-  property: Property;
 }) {
   const icon =
-    property.type === 'title' ? <TextIcon /> : TYPE_LABELS[property.type].icon;
+    property.type === 'title' ? (
+      <TextIcon />
+    ) : (
+      PROPERTY_TYPES[property.type].icon
+    );
   const label = (
     <span className="flex min-w-0 items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:shrink-0">
       {icon}
       <span className="truncate">{property.name || 'Untitled'}</span>
     </span>
   );
+  const aiRule = property.type !== 'title' && property.ai;
+  const menu =
+    !edit && !onSort && !onFilter ? (
+      label
+    ) : (
+      <PropertyMenu
+        autofill={autofill}
+        canMoveLeft={canMoveLeft}
+        canMoveRight={canMoveRight}
+        edit={edit}
+        label={label}
+        onDelete={onDelete}
+        onFilter={onFilter}
+        onHide={onHide}
+        onMove={onMove}
+        onOpenChange={onOpenChange}
+        onReturnFocus={onReturnFocus}
+        onRunAutofill={onRunAutofill}
+        onSort={onSort}
+        open={open}
+        property={property}
+      />
+    );
 
-  if (!edit && !onSort && !onFilter) return label;
+  if (!aiRule) return menu;
 
   return (
-    <PropertyMenu
-      canMoveLeft={canMoveLeft}
-      canMoveRight={canMoveRight}
-      edit={edit}
-      label={label}
-      onDelete={onDelete}
-      onFilter={onFilter}
-      onHide={onHide}
-      onMove={onMove}
-      onOpenChange={onOpenChange}
-      onReturnFocus={onReturnFocus}
-      onSort={onSort}
-      open={open}
-      property={property}
-    />
+    <div className="flex min-w-0 items-center gap-0.5">
+      <div className="min-w-0 flex-1">{menu}</div>
+      {edit && onRunAutofill ? (
+        <AutofillButton
+          busy={autofill.isRunning(property.id)}
+          label={`Run AI autofill for ${property.name}`}
+          onRun={() => onRunAutofill('all')}
+        />
+      ) : (
+        <SparklesIcon
+          aria-label="AI autofill column"
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+      )}
+    </div>
   );
 }
 
@@ -609,6 +588,7 @@ const itemClassName =
   'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4';
 
 function PropertyMenu({
+  autofill,
   canMoveLeft,
   canMoveRight,
   edit,
@@ -619,10 +599,13 @@ function PropertyMenu({
   onMove,
   onOpenChange,
   onReturnFocus,
+  onRunAutofill,
   onSort,
   open,
   property,
 }: {
+  autofill: DatabaseAutofill;
+  onRunAutofill?: (scope: 'all' | 'empty') => void;
   canMoveLeft: boolean;
   canMoveRight: boolean;
   edit: DatabaseEdit | null;
@@ -660,7 +643,7 @@ function PropertyMenu({
       </FloatingPopoverTrigger>
       <FloatingPopoverContent
         align="start"
-        className="w-56 p-1"
+        className="max-h-[min(36rem,75vh)] w-64 overflow-y-auto p-1"
         onFinalFocus={(event) => {
           event.preventDefault();
           if (skipReturnFocusRef.current) {
@@ -738,6 +721,21 @@ function PropertyMenu({
             )}
           </>
         )}
+        {edit && property.type !== 'title' && canAutofill(property) && (
+          <>
+            <div className="my-1 border-t border-border" />
+            <AutofillRuleEditor
+              autofill={autofill}
+              edit={edit}
+              onRun={(scope) => {
+                skipReturnFocusRef.current = true;
+                onOpenChange(false);
+                onRunAutofill?.(scope);
+              }}
+              property={property}
+            />
+          </>
+        )}
         {edit && property.type !== 'title' && (
           <>
             <div className="my-1 border-t border-border" />
@@ -756,8 +754,8 @@ function PropertyMenu({
                 }
                 type="button"
               >
-                {TYPE_LABELS[type].icon}
-                {TYPE_LABELS[type].label}
+                {PROPERTY_TYPES[type].icon}
+                {PROPERTY_TYPES[type].label}
                 {property.type === type && <CheckIcon className="ml-auto" />}
               </button>
             ))}
@@ -833,41 +831,93 @@ function PropertyMenu({
   );
 }
 
-function AddPropertyButton({ edit }: { edit: DatabaseEdit }) {
+/** Add a property of `type`, seeding status options or an AI rule. */
+export function addProperty(
+  edit: DatabaseEdit,
+  type: ValueType,
+  action?: DatabaseAutofillAction
+) {
+  const meta = action
+    ? AI_ACTIONS.find((item) => item.action === action)
+    : undefined;
+
+  return edit.changeSchema({
+    property: {
+      id: createDatabaseKey(),
+      name: meta?.propertyName ?? PROPERTY_TYPES[type].label,
+      options: type === 'status' ? defaultStatusOptions() : [],
+      type,
+      ...(action ? { ai: defaultPropertyAI(action) } : {}),
+    },
+    type: 'addProperty',
+  });
+}
+
+const tileClassName =
+  'flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground';
+
+/** Popover listing AI autofill quick creators and every property type. */
+export function AddPropertyMenu({
+  children,
+  edit,
+}: {
+  children: ReactElement;
+  edit: DatabaseEdit;
+}) {
+  const [open, setOpen] = useState(false);
+  const create = (type: ValueType, action?: DatabaseAutofillAction) => {
+    addProperty(edit, type, action);
+    setOpen(false);
+  };
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger>
-        <button
-          aria-label="Add a property"
-          className="rounded p-1 text-muted-foreground hover:bg-accent"
-          data-database-add=""
-          type="button"
-        >
-          <PlusIcon className="size-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {VALUE_TYPES.map((type) => (
-          <DropdownMenuItem
-            key={type}
-            onSelect={() =>
-              edit.changeSchema({
-                property: {
-                  id: createDatabaseKey(),
-                  name: TYPE_LABELS[type].label,
-                  options: [],
-                  type,
-                },
-                type: 'addProperty',
-              })
-            }
-          >
-            {TYPE_LABELS[type].icon}
-            {TYPE_LABELS[type].label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <FloatingPopover onOpenChange={setOpen} open={open}>
+      <FloatingPopoverTrigger>{children}</FloatingPopoverTrigger>
+      <FloatingPopoverContent
+        align="end"
+        className="w-80 p-1.5"
+        data-add-property=""
+        onKeyDownCapture={moveFocusByArrow}
+      >
+        <p className="flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
+          <SparklesIcon className="size-3.5" />
+          AI autofill
+        </p>
+        <div className="grid grid-cols-1 gap-0.5">
+          {AI_ACTIONS.map((item) => (
+            <button
+              className={tileClassName}
+              key={item.action}
+              onClick={() => create('text', item.action)}
+              type="button"
+            >
+              {item.icon}
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{item.label}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {item.description}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="my-1.5 border-t border-border" />
+        <p className="px-2 pb-1 text-xs text-muted-foreground">Type</p>
+        <div className="grid grid-cols-2 gap-0.5">
+          {VALUE_TYPES.map((type) => (
+            <button
+              className={tileClassName}
+              key={type}
+              onClick={() => create(type)}
+              type="button"
+            >
+              {PROPERTY_TYPES[type].icon}
+              <span className="truncate">{PROPERTY_TYPES[type].label}</span>
+            </button>
+          ))}
+        </div>
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }
 
@@ -924,81 +974,119 @@ function TitleCell({
 }
 
 function TableCell({
+  autofill,
   edit,
   editing,
   onEdit,
   onEnd,
+  people,
   property,
   row,
 }: {
+  autofill: DatabaseAutofill;
   edit: DatabaseEdit | null;
   editing: Editing | null;
   onEdit: () => void;
   onEnd: (end: EditEnd) => void;
   property: ValueProperty;
   row: DatabaseRow;
+  people?: readonly DatabasePerson[];
 }) {
-  if (property.type === 'checkbox') {
-    const view = readCell(property, row.cells[property.id]);
+  const value = (() => {
+    if (property.type === 'checkbox') {
+      const view = readCell(property, row.cells[property.id]);
 
-    return (
-      <Checkbox
-        aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-        checked={view.type === 'checkbox' && view.value}
-        disabled={!edit}
-        onCheckedChange={(checked) =>
-          edit?.write([
-            {
-              cells: { [property.id]: checked === true ? true : null },
-              rowId: row.id,
-            },
-          ])
-        }
-        onClick={(event) =>
-          event.currentTarget.closest<HTMLElement>('[data-column]')?.focus()
-        }
-        tabIndex={-1}
-      />
-    );
-  }
-  if (isSelectProperty(property)) {
-    if (!edit) {
       return (
-        <div className="flex flex-wrap gap-1">
-          {selectedOptions(property, row).map((option) => (
-            <OptionTag key={option.id} option={option} />
-          ))}
-        </div>
+        <Checkbox
+          aria-label={`${property.name}, ${row.title || 'Untitled'}`}
+          checked={view.type === 'checkbox' && view.value}
+          disabled={!edit}
+          onCheckedChange={(checked) =>
+            edit?.write([
+              {
+                cells: { [property.id]: checked === true ? true : null },
+                rowId: row.id,
+              },
+            ])
+          }
+          onClick={(event) =>
+            event.currentTarget.closest<HTMLElement>('[data-column]')?.focus()
+          }
+          tabIndex={-1}
+        />
+      );
+    }
+    if (isReadOnlyPropertyType(property.type) || !edit) {
+      return <CellText people={people} property={property} row={row} />;
+    }
+    if (isSelectProperty(property)) {
+      return (
+        <SelectCell
+          edit={edit}
+          onClose={onEnd}
+          onOpen={onEdit}
+          open={editing !== null}
+          property={property}
+          query={editing?.text ?? ''}
+          returnFocus={false}
+          row={row}
+          triggerTabIndex={-1}
+        />
+      );
+    }
+    if (property.type === 'person' || property.type === 'files') {
+      return (
+        <ListValueCell
+          edit={edit}
+          onClose={onEnd}
+          onOpen={onEdit}
+          open={editing !== null}
+          people={people}
+          property={property}
+          query={editing?.text ?? ''}
+          returnFocus={false}
+          row={row}
+          triggerTabIndex={-1}
+        />
+      );
+    }
+    if (editing) {
+      return (
+        <CellEditor
+          edit={edit}
+          onEnd={onEnd}
+          property={property}
+          row={row}
+          text={editing.text}
+        />
       );
     }
 
-    return (
-      <SelectCell
-        edit={edit}
-        onClose={onEnd}
-        onOpen={onEdit}
-        open={editing !== null}
-        property={property}
-        query={editing?.text ?? ''}
-        returnFocus={false}
-        row={row}
-        triggerTabIndex={-1}
-      />
-    );
-  }
-  if (edit && editing) {
-    return (
-      <CellEditor
-        edit={edit}
-        onEnd={onEnd}
-        property={property}
-        row={row}
-        text={editing.text}
-      />
-    );
-  }
+    return <CellText people={people} property={property} row={row} />;
+  })();
 
-  return <CellText property={property} row={row} />;
+  if (!property.ai || !edit || editing) return value;
+
+  const busy = autofill.isRunning(property.id, row.id);
+
+  return (
+    <div className="relative min-h-5">
+      {value}
+      <AutofillButton
+        busy={busy}
+        className={cn(
+          'absolute top-0 right-0 bg-background',
+          busy
+            ? 'opacity-100'
+            : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
+        )}
+        label={`Run AI autofill for ${property.name} on ${
+          row.title || 'Untitled'
+        }`}
+        onRun={() => autofill.run(property, [row])}
+      />
+    </div>
+  );
 }
 
 const copyData = (data: Record<string, string>) => {
@@ -1035,7 +1123,9 @@ export const isTyping = (target: EventTarget | null) =>
 
 const focusCell = (table: HTMLTableElement | null, cell: GridCell) => {
   const element = table?.querySelector<HTMLElement>(
-    `[data-row="${CSS.escape(cell.rowId ?? '')}"][data-column="${CSS.escape(cell.columnId)}"]`
+    `[data-row="${CSS.escape(cell.rowId ?? '')}"][data-column="${CSS.escape(
+      cell.columnId
+    )}"]`
   );
 
   if (element) element.focus();
@@ -1091,7 +1181,7 @@ function RowActionsMenu({
           canReorder ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           open
             ? 'opacity-100'
-            : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
+            : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-60'
         )}
         data-row-handle={row.id}
         draggable={canReorder}
@@ -1200,13 +1290,17 @@ function TableRow({
   onSelectCheckboxClick,
   onToggleRowSelect,
   openPage,
+  people,
   properties,
   row,
   rowIndex,
   rowMenuOpen,
   selectedFrom,
   selectedTo,
+  autofill,
 }: {
+  autofill: DatabaseAutofill;
+  people?: readonly DatabasePerson[];
   canReorder: boolean;
   cursorColumnId: string | null;
   dropPosition: 'above' | 'below' | null;
@@ -1257,7 +1351,7 @@ function TableRow({
       index === 0
         ? cn(
             'sticky z-10',
-            edit ? 'left-15' : 'left-0',
+            edit ? TITLE_LEFT : 'left-0',
             isRowSelected
               ? 'bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_6%,var(--background))]'
               : 'bg-background',
@@ -1284,11 +1378,16 @@ function TableRow({
       onDrop={onDrop}
     >
       {edit && (
-        <td className="sticky left-0 z-20 w-15 bg-background pr-1 align-middle">
+        <td
+          className={cn(
+            'sticky left-0 z-20 bg-background pr-0.5 align-middle sm:pr-1',
+            GUTTER_WIDTH
+          )}
+        >
           <div className="flex items-center justify-end gap-0.5">
             <button
               aria-label={`Insert row below ${row.title || 'Untitled'}`}
-              className="inline-flex size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+              className="hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 sm:inline-flex"
               data-row-insert={row.id}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1316,6 +1415,7 @@ function TableRow({
               aria-label={`Select row ${row.title || 'Untitled'}`}
               checked={isRowSelected}
               className={cn(
+                'max-sm:hidden',
                 hasRowSelection || isRowSelected
                   ? 'opacity-100'
                   : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
@@ -1343,8 +1443,10 @@ function TableRow({
       {columns.map((property, index) => (
         <td {...cellProps(property.id, index + 1)} key={property.id}>
           <TableCell
+            autofill={autofill}
             edit={edit}
             editing={editingAt(property.id)}
+            people={people}
             onEdit={() => onEdit(at(property.id), null)}
             onEnd={(end) => onEnd(at(property.id), end)}
             property={property}
@@ -1364,6 +1466,163 @@ function TableRow({
   );
 }
 
+function GroupRows({
+  children,
+  collapsed,
+  columnCount,
+  group,
+  onAdd,
+  onToggle,
+}: {
+  children: ReactNode;
+  collapsed: boolean;
+  columnCount: number;
+  group: DatabaseRowGroup;
+  onToggle: () => void;
+  onAdd?: () => void;
+}) {
+  return (
+    <>
+      <tr data-database-group={group.key ?? ''}>
+        <td className="border-b border-border p-0" colSpan={columnCount}>
+          <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
+            <GroupHeader
+              collapsed={collapsed}
+              group={group}
+              onAdd={onAdd}
+              onToggle={onToggle}
+            />
+          </div>
+        </td>
+      </tr>
+      {children}
+    </>
+  );
+}
+
+const CALCULATION_LABELS: Readonly<
+  Record<CalculationOperator, { menu: string; short: string }>
+> = {
+  average: { menu: 'Average', short: 'Average' },
+  checked: { menu: 'Checked', short: 'Checked' },
+  count_all: { menu: 'Count all', short: 'Count' },
+  count_empty: { menu: 'Count empty', short: 'Empty' },
+  count_not_empty: { menu: 'Count not empty', short: 'Not empty' },
+  count_unique: { menu: 'Count unique', short: 'Unique' },
+  count_values: { menu: 'Count values', short: 'Values' },
+  earliest_date: { menu: 'Earliest date', short: 'Earliest' },
+  latest_date: { menu: 'Latest date', short: 'Latest' },
+  max: { menu: 'Max', short: 'Max' },
+  median: { menu: 'Median', short: 'Median' },
+  min: { menu: 'Min', short: 'Min' },
+  none: { menu: 'None', short: '' },
+  percent_checked: { menu: 'Percent checked', short: 'Checked' },
+  percent_empty: { menu: 'Percent empty', short: 'Empty' },
+  percent_not_empty: { menu: 'Percent not empty', short: 'Not empty' },
+  percent_unchecked: { menu: 'Percent unchecked', short: 'Unchecked' },
+  range: { menu: 'Range', short: 'Range' },
+  sum: { menu: 'Sum', short: 'Sum' },
+  unchecked: { menu: 'Unchecked', short: 'Unchecked' },
+};
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatCalculation(
+  operator: CalculationOperator,
+  result: { formatted: string; value: number | string | null }
+) {
+  if (operator === 'earliest_date' || operator === 'latest_date') {
+    if (typeof result.value !== 'string') return result.formatted || '—';
+
+    return ISO_DAY.test(result.value)
+      ? formatDay(result.value)
+      : formatTimestamp(result.value) || result.formatted;
+  }
+  if (typeof result.value === 'number' && !result.formatted.endsWith('%')) {
+    return result.value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+
+  return result.formatted;
+}
+
+function CalculationCell({
+  onPatchConfig,
+  property,
+  rows,
+  view,
+}: {
+  onPatchConfig: (patch: ViewConfigPatch) => void;
+  property: Property;
+  rows: readonly DatabaseRow[];
+  view: DatabaseView;
+}) {
+  const [open, setOpen] = useState(false);
+  const operator = columnCalculation(property.id, view);
+  const operators = CALCULATION_OPERATORS_BY_TYPE[property.type];
+  const result =
+    operator === 'none' ? null : calculateColumn(rows, property, operator);
+
+  return (
+    <FloatingPopover onOpenChange={setOpen} open={open}>
+      <FloatingPopoverTrigger>
+        <button
+          aria-label={`Calculate ${property.name}`}
+          className={cn(
+            'flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-[opacity,background-color] duration-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100',
+            !result && !open && 'opacity-50 group-hover/footer:opacity-100'
+          )}
+          type="button"
+        >
+          {result ? (
+            <>
+              <span className="shrink-0">
+                {CALCULATION_LABELS[operator].short}
+              </span>
+              <span className="truncate font-medium text-foreground tabular-nums">
+                {formatCalculation(operator, result)}
+              </span>
+            </>
+          ) : (
+            <>
+              Calculate
+              <ChevronDownIcon className="size-3 shrink-0" />
+            </>
+          )}
+        </button>
+      </FloatingPopoverTrigger>
+      <FloatingPopoverContent
+        align="end"
+        className="max-h-80 w-48 overflow-y-auto p-1"
+        onKeyDownCapture={moveFocusByArrow}
+        role="menu"
+      >
+        {operators.map((item) => (
+          <button
+            aria-checked={item === operator}
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            key={item}
+            onClick={() => {
+              onPatchConfig({
+                calculations: {
+                  [property.id]: item === 'none' ? null : item,
+                },
+              });
+              setOpen(false);
+            }}
+            role="menuitemradio"
+            type="button"
+          >
+            <span className="flex-1 truncate">
+              {CALCULATION_LABELS[item].menu}
+            </span>
+            {item === operator && <CheckIcon className="size-3.5 shrink-0" />}
+          </button>
+        ))}
+      </FloatingPopoverContent>
+    </FloatingPopover>
+  );
+}
+
 const END_KEYS = {
   down: { key: 'ArrowDown', shiftKey: false },
   left: { key: 'Tab', shiftKey: true },
@@ -1373,6 +1632,7 @@ const END_KEYS = {
 export function DatabaseTable({
   database,
   edit,
+  groupBy = null,
   hasActiveQuery,
   memory,
   onClearQuery,
@@ -1382,13 +1642,14 @@ export function DatabaseTable({
   onSortProperty,
   openPage,
   pendingNewRowId,
-  rows,
+  rows: viewRows,
   view,
 }: {
   database: DatabaseSnapshot;
   edit: DatabaseEdit | null;
   hasActiveQuery: boolean;
   memory: CursorMemory;
+  groupBy?: GroupableProperty | null;
   onClearQuery: () => void;
   onFilterProperty?: (property: Property) => void;
   onPatchConfig: (patch: ViewConfigPatch) => void;
@@ -1418,8 +1679,17 @@ export function DatabaseTable({
   );
   const selectionAnchorIdRef = useRef<string | null>(null);
   const shiftSelectRef = useRef(false);
+  const autofill = useDatabaseAutofill(database, edit);
+  const { isCollapsed, toggle: toggleGroup } = useCollapsedGroups();
+  const groups = groupBy ? groupRowsByProperty(viewRows, groupBy) : null;
+  const rows = groups
+    ? groups.flatMap((group) => (isCollapsed(group) ? [] : group.rows))
+    : viewRows;
   const canReorderRows =
-    edit !== null && view.config.sorts.length === 0 && !hasActiveQuery;
+    edit !== null &&
+    view.config.sorts.length === 0 &&
+    !hasActiveQuery &&
+    groups === null;
   const visibleRowIdSet = new Set(rows.map((row) => row.id));
   const activeSelectedIds = [...selectedRowIds].filter((id) =>
     visibleRowIdSet.has(id)
@@ -1600,6 +1870,20 @@ export function DatabaseTable({
   const bounds = rangeBounds(shape, grid.range);
 
   const startEdit = (cell: GridCell, text: string | null) => {
+    const property = visProperties.find(
+      (candidate) => candidate.id === cell.columnId
+    );
+
+    if (
+      property &&
+      property.type !== 'title' &&
+      isReadOnlyPropertyType(property.type)
+    ) {
+      select(cell, true);
+
+      return;
+    }
+
     setEditing({ cell, text });
     select(cell, false);
   };
@@ -1806,7 +2090,11 @@ export function DatabaseTable({
     }
   };
 
-  const addRow = (rowEdit: DatabaseEdit, afterRowId?: string) => {
+  const addRow = (
+    rowEdit: DatabaseEdit,
+    afterRowId?: string,
+    cells?: Record<string, Cell | null>
+  ) => {
     const rowId = createDatabaseKey();
     const defaults = defaultRowValuesForFilters(database.properties, view);
 
@@ -1814,7 +2102,7 @@ export function DatabaseTable({
       rowEdit.write([], {
         added: [
           {
-            cells: defaults.cells,
+            cells: { ...defaults.cells, ...cells },
             rowId,
             ...(defaults.title !== undefined ? { title: defaults.title } : {}),
           },
@@ -2019,7 +2307,7 @@ export function DatabaseTable({
           !isValue &&
             cn(
               'sticky z-20 border-r bg-background',
-              edit ? 'left-15' : 'left-0'
+              edit ? TITLE_LEFT : 'left-0'
             ),
           overColId === property.id &&
             dragColId !== property.id &&
@@ -2051,6 +2339,7 @@ export function DatabaseTable({
         }
       >
         <PropertyHeader
+          autofill={autofill}
           canMoveLeft={leftTarget !== null}
           canMoveRight={rightTarget !== null}
           edit={edit}
@@ -2112,6 +2401,11 @@ export function DatabaseTable({
           onReturnFocus={() =>
             focusCell(tableRef.current, { columnId: property.id, rowId: null })
           }
+          onRunAutofill={
+            edit && property.type !== 'title' && canAutofill(property)
+              ? (scope) => autofill.run(property, viewRows, scope)
+              : undefined
+          }
           onSort={
             onSortProperty
               ? (direction) => onSortProperty(property.id, direction)
@@ -2138,6 +2432,58 @@ export function DatabaseTable({
           />
         )}
       </th>
+    );
+  };
+
+  const shownIndex = new Map(shown.map((row, index) => [row.id, index]));
+  const renderRow = (row: DatabaseRow, index: number) => {
+    const covered =
+      bounds !== null && index >= bounds.top && index <= bounds.bottom;
+
+    return (
+      <TableRow
+        autofill={autofill}
+        canReorder={canReorderRows}
+        cursorColumnId={cursor.rowId === row.id ? cursor.columnId : null}
+        dropPosition={overRow?.id === row.id ? overRow.position : null}
+        edit={edit}
+        editing={editing?.cell.rowId === row.id ? editing : null}
+        hasRowSelection={hasRowSelection}
+        isRowSelected={activeSelectedSet.has(row.id)}
+        key={row.id}
+        onArchive={() => {
+          void edit?.archiveRows([row.id]);
+        }}
+        onDragEnd={() => {
+          dragRowIdRef.current = null;
+          setOverRow(null);
+        }}
+        onDragOver={(event) => handleRowDragOver(event, row.id)}
+        onDragStart={(event) => handleRowDragStart(event, row.id)}
+        onDrop={(event) => handleRowDrop(event, row.id, index)}
+        onDuplicate={() => {
+          void duplicateRows([row.id]);
+        }}
+        onEdit={startEdit}
+        onEnd={endEdit}
+        onInsertBelow={() => {
+          if (edit) addRow(edit, row.id);
+        }}
+        onRowMenuOpenChange={(open) => setRowMenuId(open ? row.id : null)}
+        onRowMenuReturnFocus={() => focusCell(tableRef.current, cursor)}
+        onSelectCheckboxClick={(shiftKey) => {
+          shiftSelectRef.current = shiftKey;
+        }}
+        onToggleRowSelect={(checked) => toggleRowSelection(row.id, checked)}
+        openPage={openPage}
+        people={database.people}
+        properties={visProperties}
+        row={row}
+        rowIndex={index + 2}
+        rowMenuOpen={rowMenuId === row.id}
+        selectedFrom={covered ? bounds.left : null}
+        selectedTo={covered ? bounds.right : null}
+      />
     );
   };
 
@@ -2214,7 +2560,12 @@ export function DatabaseTable({
           </button>
         </div>
       )}
-      <div className={cn('relative z-50 overflow-x-auto', edit && 'sm:-ml-15')}>
+      <div
+        className={cn(
+          'relative z-50 overflow-x-auto pb-3',
+          edit && '-ml-6 sm:-ml-15'
+        )}
+      >
         <table
           aria-readonly={edit ? undefined : true}
           aria-rowcount={rows.length + 1}
@@ -2279,7 +2630,7 @@ export function DatabaseTable({
           role="grid"
         >
           <colgroup>
-            {edit && <col style={{ width: 60 }} />}
+            {edit && <col className={GUTTER_WIDTH} />}
             {visProperties.map((property) => (
               <col
                 key={property.id}
@@ -2295,8 +2646,10 @@ export function DatabaseTable({
             <tr aria-rowindex={1} className="group/header">
               {edit && (
                 <th
-                  className="sticky left-0 z-20 w-15 bg-background pr-1 text-left font-normal"
-                  style={{ width: 60 }}
+                  className={cn(
+                    'sticky left-0 z-20 bg-background pr-0.5 text-left font-normal sm:pr-1',
+                    GUTTER_WIDTH
+                  )}
                 >
                   <div className="flex items-center justify-end">
                     <Checkbox
@@ -2309,6 +2662,7 @@ export function DatabaseTable({
                             : false
                       }
                       className={cn(
+                        'max-sm:hidden',
                         hasRowSelection
                           ? 'opacity-100'
                           : 'opacity-0 group-hover/header:opacity-100 hover:opacity-100 focus-visible:opacity-100'
@@ -2331,17 +2685,31 @@ export function DatabaseTable({
               {header(title)}
               {columns.map((property) => header(property))}
               <th className="min-w-10 border-b border-border px-1 text-left font-normal">
-                {edit && <AddPropertyButton edit={edit} />}
+                {edit && (
+                  <AddPropertyMenu edit={edit}>
+                    <button
+                      aria-label="Add a property"
+                      className="rounded p-1 text-muted-foreground hover:bg-accent"
+                      data-database-add=""
+                      type="button"
+                    >
+                      <PlusIcon className="size-4" />
+                    </button>
+                  </AddPropertyMenu>
+                )}
               </th>
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && (
+            {viewRows.length === 0 && (
               <tr>
                 {edit && (
                   <td
                     aria-label="Empty row gutter"
-                    className="sticky left-0 z-20 w-15 bg-background"
+                    className={cn(
+                      'sticky left-0 z-20 bg-background',
+                      GUTTER_WIDTH
+                    )}
                   />
                 )}
                 <td
@@ -2372,67 +2740,68 @@ export function DatabaseTable({
                 </td>
               </tr>
             )}
-            {shown.map((row, index) => {
-              const covered =
-                bounds !== null &&
-                index >= bounds.top &&
-                index <= bounds.bottom;
+            {groups
+              ? groups.map((group) => (
+                  <GroupRows
+                    collapsed={isCollapsed(group)}
+                    columnCount={visProperties.length + (edit ? 2 : 1)}
+                    group={group}
+                    key={group.key ?? '\u0000none'}
+                    onAdd={
+                      edit && groupBy
+                        ? () =>
+                            addRow(edit, undefined, {
+                              [groupBy.id]: group.valueForNewRow,
+                            })
+                        : undefined
+                    }
+                    onToggle={() => toggleGroup(group)}
+                  >
+                    {group.rows.flatMap((row) => {
+                      const index = shownIndex.get(row.id);
 
-              return (
-                <TableRow
-                  canReorder={canReorderRows}
-                  cursorColumnId={
-                    cursor.rowId === row.id ? cursor.columnId : null
-                  }
-                  dropPosition={
-                    overRow?.id === row.id ? overRow.position : null
-                  }
-                  edit={edit}
-                  editing={editing?.cell.rowId === row.id ? editing : null}
-                  hasRowSelection={hasRowSelection}
-                  isRowSelected={activeSelectedSet.has(row.id)}
-                  key={row.id}
-                  onArchive={() => {
-                    void edit?.archiveRows([row.id]);
-                  }}
-                  onDragEnd={() => {
-                    dragRowIdRef.current = null;
-                    setOverRow(null);
-                  }}
-                  onDragOver={(event) => handleRowDragOver(event, row.id)}
-                  onDragStart={(event) => handleRowDragStart(event, row.id)}
-                  onDrop={(event) => handleRowDrop(event, row.id, index)}
-                  onDuplicate={() => {
-                    void duplicateRows([row.id]);
-                  }}
-                  onEdit={startEdit}
-                  onEnd={endEdit}
-                  onInsertBelow={() => {
-                    if (edit) addRow(edit, row.id);
-                  }}
-                  onRowMenuOpenChange={(open) =>
-                    setRowMenuId(open ? row.id : null)
-                  }
-                  onRowMenuReturnFocus={() =>
-                    focusCell(tableRef.current, cursor)
-                  }
-                  onSelectCheckboxClick={(shiftKey) => {
-                    shiftSelectRef.current = shiftKey;
-                  }}
-                  onToggleRowSelect={(checked) =>
-                    toggleRowSelection(row.id, checked)
-                  }
-                  openPage={openPage}
-                  properties={visProperties}
-                  row={row}
-                  rowIndex={index + 2}
-                  rowMenuOpen={rowMenuId === row.id}
-                  selectedFrom={covered ? bounds.left : null}
-                  selectedTo={covered ? bounds.right : null}
-                />
-              );
-            })}
+                      return index === undefined ? [] : [renderRow(row, index)];
+                    })}
+                  </GroupRows>
+                ))
+              : shown.map(renderRow)}
           </tbody>
+          {viewRows.length > 0 && (
+            <tfoot>
+              <tr className="group/footer" data-database-calculations="">
+                {edit && (
+                  <td
+                    aria-label="Calculation gutter"
+                    className={cn(
+                      'sticky left-0 z-20 bg-background',
+                      GUTTER_WIDTH
+                    )}
+                  />
+                )}
+                {visProperties.map((property, index) => (
+                  <td
+                    className={cn(
+                      'px-1 py-0.5 align-top',
+                      index === 0 &&
+                        cn(
+                          'sticky z-10 bg-background',
+                          edit ? TITLE_LEFT : 'left-0'
+                        )
+                    )}
+                    key={property.id}
+                  >
+                    <CalculationCell
+                      onPatchConfig={onPatchConfig}
+                      property={property}
+                      rows={viewRows}
+                      view={view}
+                    />
+                  </td>
+                ))}
+                <td aria-label="Calculation trailing spacer" />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
       {remaining > 0 && (
@@ -2441,7 +2810,7 @@ export function DatabaseTable({
           onClick={() => reveal(shown.length + TABLE_PAGE_SIZE)}
           type="button"
         >
-          Show more ({remaining})
+          Show more (<span className="tabular-nums">{remaining}</span>)
         </button>
       )}
       {edit && (

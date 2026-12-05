@@ -19,10 +19,32 @@ export const VALUE_TYPES = [
   'number',
   'select',
   'multi-select',
+  'status',
   'date',
+  'person',
+  'files',
   'checkbox',
   'url',
+  'created-time',
+  'edited-time',
 ] as const;
+
+/** Supported visual layout modes for a database view. */
+export const DATABASE_LAYOUTS = [
+  'table',
+  'board',
+  'gallery',
+  'list',
+  'calendar',
+  'timeline',
+  'chart',
+] as const;
+
+/** Supported chart rendering modes for a chart database view. */
+export const CHART_TYPES = ['bar', 'donut', 'line'] as const;
+
+/** Supported aggregation modes for a chart database view. */
+export const CHART_AGGREGATES = ['count', 'sum', 'average'] as const;
 
 /** Default maximum number of non-title properties in a database. */
 export const MAX_PROPERTIES = 50;
@@ -145,8 +167,12 @@ export type CalculationOperator = (typeof CALCULATION_OPERATORS)[number];
 export type OptionColor = (typeof OPTION_COLORS)[number];
 /** Union of supported non-title database property types. */
 export type ValueType = (typeof VALUE_TYPES)[number];
-/** Property type discriminator for option-backed columns (`select` or `multi-select`). */
-export type SelectType = 'multi-select' | 'select';
+/** Property type discriminator for option-backed columns (`select`, `multi-select`, or `status`). */
+export type SelectType = 'multi-select' | 'select' | 'status';
+/** Chart visual mode for chart views. */
+export type ChartType = (typeof CHART_TYPES)[number];
+/** Chart aggregation operator for chart views. */
+export type ChartAggregate = (typeof CHART_AGGREGATES)[number];
 
 /** Discriminated success or error result returned by runtime database parsers. */
 export type DatabaseParseResult<T> =
@@ -162,10 +188,33 @@ const DATABASE_NEW_ROW_ID_REGEX = /^[1-9A-HJ-NP-Za-km-z]{16}$/;
 
 const OPTION_COLOR_SET = new Set<string>(OPTION_COLORS);
 const VALUE_TYPE_SET = new Set<string>(VALUE_TYPES);
+const DATABASE_LAYOUT_SET = new Set<string>(DATABASE_LAYOUTS);
+const CHART_TYPE_SET = new Set<string>(CHART_TYPES);
+const CHART_AGGREGATE_SET = new Set<string>(CHART_AGGREGATES);
 const FILTER_MODE_SET = new Set<string>(FILTER_MODES);
 const SORT_DIRECTION_SET = new Set<string>(SORT_DIRECTIONS);
 const FILTER_OPERATOR_SET = new Set<string>(FILTER_OPERATORS);
 const CALCULATION_OPERATOR_SET = new Set<string>(CALCULATION_OPERATORS);
+const AUTOFILL_ACTION_SET = new Set<string>([
+  'custom',
+  'summarize',
+  'translate',
+]);
+
+/** Check whether a raw value is a supported `DatabaseLayout`. */
+export const isDatabaseLayout = (value: unknown): value is DatabaseLayout =>
+  typeof value === 'string' && DATABASE_LAYOUT_SET.has(value);
+
+/** Check whether a property type is computed from row metadata and read-only. */
+export const isReadOnlyPropertyType = (type: ValueType): boolean =>
+  type === 'created-time' || type === 'edited-time';
+
+/** Default starter options for newly created `status` properties. */
+export const defaultStatusOptions = (): SelectOption[] => [
+  { color: 'gray', id: createDatabaseKey(), name: 'Not started' },
+  { color: 'blue', id: createDatabaseKey(), name: 'In progress' },
+  { color: 'green', id: createDatabaseKey(), name: 'Done' },
+];
 
 /** Mint a URL-safe 16-character base58 identifier valid for keys and new rows. */
 export const createDatabaseKey = (): string => generateBase58Id();
@@ -201,12 +250,20 @@ export type TitleProperty = {
   type: 'title';
 };
 
+/** Optional AI autofill configuration stored on a database property. */
+export type DatabasePropertyAI = {
+  action: DatabaseAutofillAction;
+  prompt?: string;
+  targetLanguage?: string;
+};
+
 /** Union of all non-title database property definitions. */
 export type ValueProperty = {
   id: string;
   name: string;
   options: readonly SelectOption[];
   type: ValueType;
+  ai?: DatabasePropertyAI;
 };
 
 /** Database property definition carrying an ordered list of `SelectOption` values. */
@@ -229,20 +286,29 @@ export type DatabaseRowValues = {
 /** Formatted display representation of a single database cell. */
 export type CellView =
   | { type: 'checkbox'; value: boolean }
-  | { type: 'date' | 'text' | 'url'; value: string | null }
+  | {
+      type: 'created-time' | 'date' | 'edited-time' | 'text' | 'url';
+      value: string | null;
+    }
+  | { type: 'files' | 'person'; value: readonly string[] }
   | { type: 'multi-select'; value: readonly SelectOption[] }
   | { type: 'number'; value: number | null }
-  | { type: 'select'; value: SelectOption | null };
+  | { type: 'select' | 'status'; value: SelectOption | null };
 
 /** Map of property type to the filter operators valid for that column. */
 export const FILTER_OPERATORS_BY_TYPE: Readonly<
   Record<'title' | ValueType, readonly FilterOperator[]>
 > = {
   checkbox: ['is_checked', 'is_unchecked'],
+  'created-time': ['is', 'before', 'after'],
   date: ['is', 'before', 'after', 'is_empty', 'is_not_empty'],
+  'edited-time': ['is', 'before', 'after'],
+  files: ['contains', 'not_contains', 'is_empty', 'is_not_empty'],
   'multi-select': ['contains', 'not_contains', 'is_empty', 'is_not_empty'],
   number: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'is_not_empty'],
+  person: ['contains', 'not_contains', 'is_empty', 'is_not_empty'],
   select: ['is', 'is_not', 'is_empty', 'is_not_empty'],
+  status: ['is', 'is_not', 'is_empty', 'is_not_empty'],
   text: [
     'contains',
     'not_contains',
@@ -285,7 +351,10 @@ export const CALCULATION_OPERATORS_BY_TYPE: Readonly<
     'percent_checked',
     'percent_unchecked',
   ],
+  'created-time': [...BASE_CALCULATIONS, 'earliest_date', 'latest_date'],
   date: [...BASE_CALCULATIONS, 'earliest_date', 'latest_date'],
+  'edited-time': [...BASE_CALCULATIONS, 'earliest_date', 'latest_date'],
+  files: BASE_CALCULATIONS,
   'multi-select': BASE_CALCULATIONS,
   number: [
     ...BASE_CALCULATIONS,
@@ -296,7 +365,9 @@ export const CALCULATION_OPERATORS_BY_TYPE: Readonly<
     'max',
     'range',
   ],
+  person: BASE_CALCULATIONS,
   select: BASE_CALCULATIONS,
+  status: BASE_CALCULATIONS,
   text: BASE_CALCULATIONS,
   title: BASE_CALCULATIONS,
   url: BASE_CALCULATIONS,
@@ -319,7 +390,7 @@ export type SortRule = {
 /** Map of property ID to selected footer `CalculationOperator`. */
 export type ColumnCalculations = Readonly<Record<string, CalculationOperator>>;
 
-/** Persisted per-view table/board configuration for filters, sorts, widths, hidden columns, and calculations. */
+/** Persisted per-view configuration for filters, sorts, widths, hidden columns, calculations, and chart/date settings. */
 export type ViewConfig = {
   calculations: ColumnCalculations;
   columnWidths: Record<string, number>;
@@ -327,20 +398,30 @@ export type ViewConfig = {
   filters: readonly FilterRule[];
   hiddenProperties: readonly string[];
   sorts: readonly SortRule[];
+  chartAggregate?: ChartAggregate;
+  chartGroupBy?: string | null;
+  chartType?: ChartType;
+  chartValueBy?: string | null;
+  datePropertyId?: string | null;
 };
 
 /** Partial update applied to a `ViewConfig` via `mergeViewConfig`. */
 export type ViewConfigPatch = {
   calculations?: Record<string, CalculationOperator | null>;
+  chartAggregate?: ChartAggregate;
+  chartGroupBy?: string | null;
+  chartType?: ChartType;
+  chartValueBy?: string | null;
   columnWidths?: Record<string, number | null>;
+  datePropertyId?: string | null;
   filterMode?: FilterMode;
   filters?: readonly FilterRule[];
   hiddenProperties?: readonly string[];
   sorts?: readonly SortRule[];
 };
 
-/** Supported visual layout mode for a database view (`table` or `board`). */
-export type DatabaseLayout = 'board' | 'table';
+/** Supported visual layout mode for a database view. */
+export type DatabaseLayout = (typeof DATABASE_LAYOUTS)[number];
 
 /** Saved database view definition with layout, ordering position, optional grouping, and config. */
 export type DatabaseView = {
@@ -350,6 +431,34 @@ export type DatabaseView = {
   layout: DatabaseLayout;
   name: string | null;
   position: number;
+};
+
+/** Workspace person candidate shown in `person` property pickers. */
+export type DatabasePerson = {
+  id: string;
+  name: string;
+  image?: string | null;
+};
+
+/** Reusable row template stored on a database for `+ New` split-menu creation. */
+export type DatabaseRowTemplate = {
+  cells: Cells;
+  icon: string | null;
+  id: string;
+  name: string;
+  isDefault?: boolean;
+};
+
+/** Compact summary of an available database for linked-view source pickers. */
+export type DatabaseSummary = {
+  icon: string | null;
+  id: string;
+  title: string | null;
+  views: ReadonlyArray<{
+    id: string;
+    layout: DatabaseLayout;
+    name: string | null;
+  }>;
 };
 
 /** Single record in a database snapshot with title, cells, and timestamps. */
@@ -363,7 +472,7 @@ export type DatabaseRow = {
   updatedAt: Date;
 };
 
-/** Complete point-in-time read model of a database's properties, views, rows, and caller role. */
+/** Complete point-in-time read model of a database's properties, views, rows, templates, and caller role. */
 export type DatabaseSnapshot = {
   icon: string | null;
   id: string;
@@ -372,6 +481,9 @@ export type DatabaseSnapshot = {
   rows: readonly DatabaseRow[];
   title: string | null;
   views: readonly [DatabaseView, ...DatabaseView[]];
+  parentDocumentId?: string | null;
+  people?: readonly DatabasePerson[];
+  templates?: readonly DatabaseRowTemplate[];
 };
 
 /** Discriminated schema mutation for adding, renaming, reordering, deleting, or editing properties and options. */
@@ -389,7 +501,12 @@ export type SchemaChange =
       color?: OptionColor;
       name?: string;
     }
-  | { optionId: string; propertyId: string; type: 'deleteOption' };
+  | { optionId: string; propertyId: string; type: 'deleteOption' }
+  | {
+      ai: DatabasePropertyAI | null;
+      propertyId: string;
+      type: 'setPropertyAI';
+    };
 
 /** Schema option addition needed before writing pasted select or multi-select values. */
 export type AddOption = Extract<SchemaChange, { type: 'addOption' }>;
@@ -442,6 +559,48 @@ export function parseSelectOption(
   });
 }
 
+function parsePropertyAI(
+  raw: unknown,
+  maxTextLength = MAX_TEXT_LENGTH
+): DatabaseParseResult<DatabasePropertyAI> {
+  if (!isPlainRecord(raw)) return fail('Expected an AI config object.');
+  if (typeof raw.action !== 'string' || !AUTOFILL_ACTION_SET.has(raw.action)) {
+    return fail('Invalid AI autofill action.');
+  }
+
+  let prompt: string | undefined;
+  if (raw.prompt !== undefined) {
+    if (
+      typeof raw.prompt !== 'string' ||
+      raw.prompt.length > maxTextLength ||
+      !isStorableText(raw.prompt)
+    ) {
+      return fail('Invalid AI prompt.');
+    }
+    const trimmed = raw.prompt.trim();
+    if (trimmed.length > 0) prompt = trimmed;
+  }
+
+  let targetLanguage: string | undefined;
+  if (raw.targetLanguage !== undefined) {
+    if (
+      typeof raw.targetLanguage !== 'string' ||
+      raw.targetLanguage.length > MAX_NAME_LENGTH ||
+      !isStorableText(raw.targetLanguage)
+    ) {
+      return fail('Invalid AI target language.');
+    }
+    const trimmed = raw.targetLanguage.trim();
+    if (trimmed.length > 0) targetLanguage = trimmed;
+  }
+
+  return ok({
+    action: raw.action as DatabaseAutofillAction,
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(targetLanguage !== undefined ? { targetLanguage } : {}),
+  });
+}
+
 /** Validate and normalize a raw non-title `ValueProperty`, defaulting missing `options` to `[]`. */
 export function parseValueProperty(
   raw: unknown,
@@ -476,7 +635,15 @@ export function parseValueProperty(
     }
   }
 
+  let ai: DatabasePropertyAI | undefined;
+  if (raw.ai !== undefined && raw.ai !== null) {
+    const parsedAI = parsePropertyAI(raw.ai);
+    if (!parsedAI.ok) return parsedAI;
+    ai = parsedAI.value;
+  }
+
   return ok({
+    ...(ai ? { ai } : {}),
     id: raw.id,
     name: parsedName.value,
     options,
@@ -714,9 +881,42 @@ export function parseViewConfig(raw: unknown): ViewConfig {
   // discards saved filters, sorts, widths, or hidden columns.
   const calculations = parseCalculationsRecord(value.calculations);
 
+  const datePropertyId =
+    value.datePropertyId === null
+      ? null
+      : isDatabaseKey(value.datePropertyId)
+        ? value.datePropertyId
+        : undefined;
+  const chartType =
+    typeof value.chartType === 'string' && CHART_TYPE_SET.has(value.chartType)
+      ? (value.chartType as ChartType)
+      : undefined;
+  const chartAggregate =
+    typeof value.chartAggregate === 'string' &&
+    CHART_AGGREGATE_SET.has(value.chartAggregate)
+      ? (value.chartAggregate as ChartAggregate)
+      : undefined;
+  const chartGroupBy =
+    value.chartGroupBy === null
+      ? null
+      : isDatabaseKey(value.chartGroupBy)
+        ? value.chartGroupBy
+        : undefined;
+  const chartValueBy =
+    value.chartValueBy === null
+      ? null
+      : isDatabaseKey(value.chartValueBy)
+        ? value.chartValueBy
+        : undefined;
+
   return {
     calculations,
+    ...(chartAggregate !== undefined ? { chartAggregate } : {}),
+    ...(chartGroupBy !== undefined ? { chartGroupBy } : {}),
+    ...(chartType !== undefined ? { chartType } : {}),
+    ...(chartValueBy !== undefined ? { chartValueBy } : {}),
     columnWidths,
+    ...(datePropertyId !== undefined ? { datePropertyId } : {}),
     filterMode,
     filters,
     hiddenProperties,
@@ -822,6 +1022,47 @@ export function parseViewConfigPatch(
       sorts.push(parsed.value);
     }
     patch.sorts = sorts;
+  }
+
+  if (raw.datePropertyId !== undefined) {
+    if (raw.datePropertyId !== null && !isDatabaseKey(raw.datePropertyId)) {
+      return fail('Invalid date property id.');
+    }
+    patch.datePropertyId = raw.datePropertyId;
+  }
+
+  if (raw.chartType !== undefined) {
+    if (
+      typeof raw.chartType !== 'string' ||
+      !CHART_TYPE_SET.has(raw.chartType)
+    ) {
+      return fail('Invalid chart type.');
+    }
+    patch.chartType = raw.chartType as ChartType;
+  }
+
+  if (raw.chartAggregate !== undefined) {
+    if (
+      typeof raw.chartAggregate !== 'string' ||
+      !CHART_AGGREGATE_SET.has(raw.chartAggregate)
+    ) {
+      return fail('Invalid chart aggregate.');
+    }
+    patch.chartAggregate = raw.chartAggregate as ChartAggregate;
+  }
+
+  if (raw.chartGroupBy !== undefined) {
+    if (raw.chartGroupBy !== null && !isDatabaseKey(raw.chartGroupBy)) {
+      return fail('Invalid chart group property id.');
+    }
+    patch.chartGroupBy = raw.chartGroupBy;
+  }
+
+  if (raw.chartValueBy !== undefined) {
+    if (raw.chartValueBy !== null && !isDatabaseKey(raw.chartValueBy)) {
+      return fail('Invalid chart value property id.');
+    }
+    patch.chartValueBy = raw.chartValueBy;
   }
 
   return ok(patch);
@@ -938,6 +1179,24 @@ export function parseSchemaChange(
         type: 'deleteOption',
       });
     }
+    case 'setPropertyAI': {
+      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
+      if (raw.ai === null) {
+        return ok({
+          ai: null,
+          propertyId: raw.propertyId,
+          type: 'setPropertyAI',
+        });
+      }
+      const parsedAI = parsePropertyAI(raw.ai);
+      if (!parsedAI.ok) return parsedAI;
+
+      return ok({
+        ai: parsedAI.value,
+        propertyId: raw.propertyId,
+        type: 'setPropertyAI',
+      });
+    }
     default: {
       return fail('Unknown schema change type.');
     }
@@ -982,9 +1241,41 @@ export function mergeViewConfig(
     ? [...new Set(patch.hiddenProperties.filter((id) => id !== TITLE_ID))]
     : [...current.hiddenProperties];
 
+  const nextDatePropertyId =
+    patch.datePropertyId !== undefined
+      ? patch.datePropertyId
+      : current.datePropertyId;
+  const nextChartType =
+    patch.chartType !== undefined ? patch.chartType : current.chartType;
+  const nextChartAggregate =
+    patch.chartAggregate !== undefined
+      ? patch.chartAggregate
+      : current.chartAggregate;
+  const nextChartGroupBy =
+    patch.chartGroupBy !== undefined
+      ? patch.chartGroupBy
+      : current.chartGroupBy;
+  const nextChartValueBy =
+    patch.chartValueBy !== undefined
+      ? patch.chartValueBy
+      : current.chartValueBy;
+
   let merged: ViewConfig = {
     calculations: nextCalculations,
+    ...(nextChartAggregate !== undefined
+      ? { chartAggregate: nextChartAggregate }
+      : {}),
+    ...(nextChartGroupBy !== undefined
+      ? { chartGroupBy: nextChartGroupBy }
+      : {}),
+    ...(nextChartType !== undefined ? { chartType: nextChartType } : {}),
+    ...(nextChartValueBy !== undefined
+      ? { chartValueBy: nextChartValueBy }
+      : {}),
     columnWidths: nextWidths,
+    ...(nextDatePropertyId !== undefined
+      ? { datePropertyId: nextDatePropertyId }
+      : {}),
     filterMode: patch.filterMode ?? current.filterMode,
     filters: patch.filters ?? current.filters,
     hiddenProperties: nextHidden,
@@ -1011,10 +1302,38 @@ export function mergeViewConfig(
       }
     }
 
+    const validDatePropertyId =
+      merged.datePropertyId && byId.has(merged.datePropertyId)
+        ? merged.datePropertyId
+        : merged.datePropertyId === null
+          ? null
+          : undefined;
+    const validChartGroupBy =
+      merged.chartGroupBy && byId.has(merged.chartGroupBy)
+        ? merged.chartGroupBy
+        : merged.chartGroupBy === null
+          ? null
+          : undefined;
+    const validChartValueBy =
+      merged.chartValueBy && byId.has(merged.chartValueBy)
+        ? merged.chartValueBy
+        : merged.chartValueBy === null
+          ? null
+          : undefined;
+
     merged = {
       ...merged,
       calculations: prunedCalculations,
+      ...(validChartGroupBy !== undefined
+        ? { chartGroupBy: validChartGroupBy }
+        : { chartGroupBy: null }),
+      ...(validChartValueBy !== undefined
+        ? { chartValueBy: validChartValueBy }
+        : { chartValueBy: null }),
       columnWidths: prunedWidths,
+      ...(validDatePropertyId !== undefined
+        ? { datePropertyId: validDatePropertyId }
+        : { datePropertyId: null }),
       filters: merged.filters.filter((rule) => byId.has(rule.propertyId)),
       hiddenProperties: merged.hiddenProperties.filter(
         (id) => id !== TITLE_ID && byId.has(id)
@@ -1026,20 +1345,32 @@ export function mergeViewConfig(
   return merged;
 }
 
-/** Return a view's trimmed name or its default layout label (`Table` or `Board`). */
+const LAYOUT_DISPLAY_NAMES: Readonly<Record<DatabaseLayout, string>> = {
+  board: 'Board',
+  calendar: 'Calendar',
+  chart: 'Chart',
+  gallery: 'Gallery',
+  list: 'List',
+  table: 'Table',
+  timeline: 'Timeline',
+};
+
+/** Return a view's trimmed name or its default layout label. */
 export const viewDisplayName = (view: Pick<DatabaseView, 'layout' | 'name'>) =>
-  view.name?.trim() || (view.layout === 'board' ? 'Board' : 'Table');
+  view.name?.trim() || LAYOUT_DISPLAY_NAMES[view.layout] || 'Table';
 
 /** Create the default initial database property list (`Name` title column). */
 export const initialProperties = (titleName = 'Name'): DatabaseProperties => [
   { id: TITLE_ID, name: titleName, type: 'title' },
 ];
 
-/** Type guard checking whether a property is a `select` or `multi-select` column. */
+/** Type guard checking whether a property is a `select`, `multi-select`, or `status` column. */
 export const isSelectProperty = (
   property: ValueProperty
 ): property is SelectProperty =>
-  property.type === 'select' || property.type === 'multi-select';
+  property.type === 'select' ||
+  property.type === 'multi-select' ||
+  property.type === 'status';
 
 const findValueProperty = (
   properties: DatabaseProperties,
@@ -1129,8 +1460,15 @@ export function applySchemaChange(
       ];
     }
     case 'changeType': {
+      const currentProp = findValueProperty(properties, change.propertyId);
+      const nextOptions =
+        change.to === 'status' && currentProp.options.length === 0
+          ? defaultStatusOptions()
+          : currentProp.options;
+
       return replaceProperty(properties, {
-        ...findValueProperty(properties, change.propertyId),
+        ...currentProp,
+        options: nextOptions,
         type: change.to,
       });
     }
@@ -1184,6 +1522,16 @@ export function applySchemaChange(
         limits.maxOptions
       );
     }
+    case 'setPropertyAI': {
+      const currentProp = findValueProperty(properties, change.propertyId);
+      if (change.ai === null) {
+        const { ai: _removed, ...rest } = currentProp;
+
+        return replaceProperty(properties, rest);
+      }
+
+      return replaceProperty(properties, { ...currentProp, ai: change.ai });
+    }
     default: {
       throw new DatabaseModelError('Unknown schema change.');
     }
@@ -1206,19 +1554,45 @@ export const isDate = (value: string) => {
 const optionIds = (cell: Cell | undefined): readonly string[] =>
   Array.isArray(cell) ? cell : [];
 
+const toIsoTimestampString = (date: Date): string =>
+  Number.isNaN(date.getTime()) ? '' : date.toISOString();
+
+const stringArray = (cell: Cell | undefined): readonly string[] =>
+  Array.isArray(cell) ? cell.filter((item) => item.trim().length > 0) : [];
+
 /** Resolve a row's cell for a property into a display-ready `CellView`. */
 export function readCell(
   property: ValueProperty,
-  cell: Cell | undefined
+  cell: Cell | undefined,
+  row?: Pick<DatabaseRow, 'createdAt' | 'updatedAt'>
 ): CellView {
   switch (property.type) {
     case 'checkbox': {
       return { type: 'checkbox', value: cell === true };
     }
+    case 'created-time': {
+      return {
+        type: 'created-time',
+        value: row ? toIsoTimestampString(row.createdAt) || null : null,
+      };
+    }
     case 'date': {
       return {
         type: 'date',
         value: typeof cell === 'string' && isDate(cell) ? cell : null,
+      };
+    }
+    case 'edited-time': {
+      return {
+        type: 'edited-time',
+        value: row ? toIsoTimestampString(row.updatedAt) || null : null,
+      };
+    }
+    case 'files':
+    case 'person': {
+      return {
+        type: property.type,
+        value: stringArray(cell),
       };
     }
     case 'multi-select': {
@@ -1235,12 +1609,13 @@ export function readCell(
         value: typeof cell === 'number' && Number.isFinite(cell) ? cell : null,
       };
     }
-    case 'select': {
+    case 'select':
+    case 'status': {
       const value = optionIds(cell)
         .map((id) => property.options.find((option) => option.id === id))
         .find((option) => option !== undefined);
 
-      return { type: 'select', value: value ?? null };
+      return { type: property.type, value: value ?? null };
     }
     case 'text':
     case 'url': {
@@ -1273,13 +1648,36 @@ export function parseCell(
 
       return input || null;
     }
+    case 'created-time':
+    case 'edited-time': {
+      throw new DatabaseModelError(`${property.type} is read-only.`);
+    }
     case 'date': {
       if (typeof input !== 'string' || !isDate(input)) failCell();
 
       return input;
     }
+    case 'files': {
+      if (
+        !Array.isArray(input) ||
+        input.length > 20 ||
+        !input.every(
+          (entry): entry is string =>
+            typeof entry === 'string' &&
+            entry.trim().length > 0 &&
+            entry.length <= maxTextLength &&
+            isStorableText(entry)
+        )
+      ) {
+        failCell();
+      }
+      const deduped = [...new Set(input.map((entry) => entry.trim()))];
+
+      return deduped.length === 0 ? null : deduped;
+    }
     case 'multi-select':
-    case 'select': {
+    case 'select':
+    case 'status': {
       const known = new Set(property.options.map((option) => option.id));
 
       if (
@@ -1287,7 +1685,8 @@ export function parseCell(
         !input.every(
           (id): id is string => typeof id === 'string' && known.has(id)
         ) ||
-        (property.type === 'select' && input.length > 1) ||
+        ((property.type === 'select' || property.type === 'status') &&
+          input.length > 1) ||
         new Set(input).size !== input.length
       ) {
         failCell();
@@ -1299,6 +1698,24 @@ export function parseCell(
       if (typeof input !== 'number' || !Number.isFinite(input)) failCell();
 
       return input === 0 ? 0 : input;
+    }
+    case 'person': {
+      if (
+        !Array.isArray(input) ||
+        input.length > 50 ||
+        !input.every(
+          (entry): entry is string =>
+            typeof entry === 'string' &&
+            entry.trim().length > 0 &&
+            entry.length <= MAX_NAME_LENGTH &&
+            isStorableText(entry)
+        )
+      ) {
+        failCell();
+      }
+      const deduped = [...new Set(input.map((entry) => entry.trim()))];
+
+      return deduped.length === 0 ? null : deduped;
     }
     case 'text':
     case 'url': {
@@ -1323,11 +1740,18 @@ const storedFits = (type: ValueType, cell: unknown): cell is Cell => {
     case 'checkbox': {
       return cell === true;
     }
+    case 'created-time':
+    case 'edited-time': {
+      return false;
+    }
     case 'number': {
       return typeof cell === 'number' && Number.isFinite(cell);
     }
+    case 'files':
     case 'multi-select':
-    case 'select': {
+    case 'person':
+    case 'select':
+    case 'status': {
       return Array.isArray(cell) && cell.every((id) => typeof id === 'string');
     }
     case 'date':
@@ -1489,14 +1913,30 @@ export function linkHref(value: string | null): string | null {
   }
 }
 
-/** Select property eligible to group rows in a board view. */
-export type BoardProperty = ValueProperty & { type: 'select' };
+/** Select or status property eligible to group rows in a board view. */
+export type BoardProperty = ValueProperty & { type: 'select' | 'status' };
 
-const isBoardProperty = (
+/** Property eligible to group rows in Table, List, Gallery, or Board views. */
+export type GroupableProperty = ValueProperty & {
+  type: 'checkbox' | 'person' | 'select' | 'status';
+};
+
+/** Type guard checking whether a property can drive Board columns (`select` or `status`). */
+export const isBoardProperty = (
   property: DatabaseProperties[number] | undefined
-): property is BoardProperty => property?.type === 'select';
+): property is BoardProperty =>
+  property?.type === 'select' || property?.type === 'status';
 
-/** Resolve the active select property used to group a board view. */
+/** Type guard checking whether a property can group rows in Table, List, or Gallery views. */
+export const isGroupableProperty = (
+  property: DatabaseProperties[number] | undefined
+): property is GroupableProperty =>
+  property?.type === 'select' ||
+  property?.type === 'status' ||
+  property?.type === 'person' ||
+  property?.type === 'checkbox';
+
+/** Resolve the active select/status property used to group a board view. */
 export function boardProperty(
   properties: DatabaseProperties,
   view: Pick<DatabaseView, 'groupBy'>
@@ -1506,6 +1946,17 @@ export function boardProperty(
   if (isBoardProperty(exact)) return exact;
 
   return properties.find(isBoardProperty) ?? null;
+}
+
+/** Resolve the active grouping property for Table, List, Gallery, or Board views when `view.groupBy` is set. */
+export function groupableProperty(
+  properties: DatabaseProperties,
+  view: Pick<DatabaseView, 'groupBy'>
+): GroupableProperty | null {
+  if (!view.groupBy) return null;
+  const exact = properties.find((candidate) => candidate.id === view.groupBy);
+
+  return isGroupableProperty(exact) ? exact : null;
 }
 
 /** Return properties visible in a view after removing hidden property IDs. */
@@ -1633,7 +2084,7 @@ function matchesFilter(
     }
   }
 
-  const cell = readCell(property, row.cells[property.id]);
+  const cell = readCell(property, row.cells[property.id], row);
 
   switch (cell.type) {
     case 'text':
@@ -1706,7 +2157,8 @@ function matchesFilter(
         }
       }
     }
-    case 'select': {
+    case 'select':
+    case 'status': {
       const id = cell.value?.id ?? null;
       const target = typeof rule.value === 'string' ? rule.value : '';
 
@@ -1729,6 +2181,30 @@ function matchesFilter(
         }
         case 'is_not': {
           return id !== target;
+        }
+        default: {
+          return true;
+        }
+      }
+    }
+    case 'files':
+    case 'person': {
+      const items = cell.value.map((entry) => entry.toLowerCase());
+      const target =
+        typeof rule.value === 'string' ? rule.value.trim().toLowerCase() : '';
+
+      switch (rule.op) {
+        case 'is_empty': {
+          return items.length === 0;
+        }
+        case 'is_not_empty': {
+          return items.length > 0;
+        }
+        case 'contains': {
+          return items.some((entry) => entry.includes(target));
+        }
+        case 'not_contains': {
+          return !items.some((entry) => entry.includes(target));
         }
         default: {
           return true;
@@ -1777,8 +2253,10 @@ function matchesFilter(
         }
       }
     }
-    case 'date': {
-      const { value } = cell;
+    case 'created-time':
+    case 'date':
+    case 'edited-time': {
+      const value = cell.value ? cell.value.slice(0, 10) : null;
       const target =
         typeof rule.value === 'string' && isDate(rule.value)
           ? rule.value
@@ -1823,20 +2301,28 @@ function rowSearchText(
     const property = properties[i];
     if (property.type === 'title') continue;
 
-    const cell = readCell(property, row.cells[property.id]);
+    const cell = readCell(property, row.cells[property.id], row);
 
     switch (cell.type) {
+      case 'created-time':
+      case 'date':
+      case 'edited-time':
       case 'text':
-      case 'url':
-      case 'date': {
+      case 'url': {
         if (cell.value) parts.push(cell.value);
+        break;
+      }
+      case 'files':
+      case 'person': {
+        for (const entry of cell.value) parts.push(entry);
         break;
       }
       case 'number': {
         if (cell.value !== null) parts.push(String(cell.value));
         break;
       }
-      case 'select': {
+      case 'select':
+      case 'status': {
         if (cell.value) parts.push(cell.value.name);
         break;
       }
@@ -1871,8 +2357,8 @@ function compareByProperty(
     return av.localeCompare(bv, undefined, { sensitivity: 'base' }) * dir;
   }
 
-  const ac = readCell(property, a.cells[property.id]);
-  const bc = readCell(property, b.cells[property.id]);
+  const ac = readCell(property, a.cells[property.id], a);
+  const bc = readCell(property, b.cells[property.id], b);
 
   if (ac.type === 'checkbox' && bc.type === 'checkbox') {
     if (ac.value === bc.value) return 0;
@@ -1888,7 +2374,10 @@ function compareByProperty(
     return (ac.value - bc.value) * dir;
   }
 
-  if (ac.type === 'select' && bc.type === 'select') {
+  if (
+    (ac.type === 'select' && bc.type === 'select') ||
+    (ac.type === 'status' && bc.type === 'status')
+  ) {
     const ai = ac.value
       ? property.options.findIndex((o) => o.id === ac.value?.id)
       : -1;
@@ -1917,7 +2406,22 @@ function compareByProperty(
   }
 
   if (
+    (ac.type === 'person' && bc.type === 'person') ||
+    (ac.type === 'files' && bc.type === 'files')
+  ) {
+    const av = ac.value.join(', ');
+    const bv = bc.value.join(', ');
+    if (!av && !bv) return 0;
+    if (!av) return 1;
+    if (!bv) return -1;
+
+    return av.localeCompare(bv, undefined, { sensitivity: 'base' }) * dir;
+  }
+
+  if (
     (ac.type === 'date' && bc.type === 'date') ||
+    (ac.type === 'created-time' && bc.type === 'created-time') ||
+    (ac.type === 'edited-time' && bc.type === 'edited-time') ||
     (ac.type === 'text' && bc.type === 'text') ||
     (ac.type === 'url' && bc.type === 'url')
   ) {
@@ -1927,7 +2431,11 @@ function compareByProperty(
     if (!av) return 1;
     if (!bv) return -1;
 
-    if (ac.type === 'date') {
+    if (
+      ac.type === 'date' ||
+      ac.type === 'created-time' ||
+      ac.type === 'edited-time'
+    ) {
       return (av < bv ? -1 : av > bv ? 1 : 0) * dir;
     }
 
@@ -2087,13 +2595,24 @@ export function defaultRowValuesForFilters(
         }
         break;
       }
-      case 'select': {
+      case 'select':
+      case 'status': {
         if (
           rule.op === 'is' &&
           typeof rule.value === 'string' &&
           property.options.some((option) => option.id === rule.value)
         ) {
           candidate = [rule.value];
+        }
+        break;
+      }
+      case 'person': {
+        if (
+          rule.op === 'contains' &&
+          typeof rule.value === 'string' &&
+          rule.value.trim().length > 0
+        ) {
+          candidate = [rule.value.trim()];
         }
         break;
       }
@@ -2110,6 +2629,11 @@ export function defaultRowValuesForFilters(
             ? existing
             : [...existing, rule.value];
         }
+        break;
+      }
+      case 'created-time':
+      case 'edited-time':
+      case 'files': {
         break;
       }
     }
@@ -2139,7 +2663,7 @@ export type BoardColumn = {
   rows: readonly DatabaseRow[];
 };
 
-/** Partition rows into ordered `BoardColumn` lanes for a grouping select property. */
+/** Partition rows into ordered `BoardColumn` lanes for a grouping select or status property. */
 export function groupRows(
   rows: readonly DatabaseRow[],
   property: BoardProperty
@@ -2148,8 +2672,11 @@ export function groupRows(
 
   for (const option of property.options) byOption.set(option.id, []);
   for (const row of rows) {
-    const cell = readCell(property, row.cells[property.id]);
-    const optionId = cell.type === 'select' ? (cell.value?.id ?? null) : null;
+    const cell = readCell(property, row.cells[property.id], row);
+    const optionId =
+      cell.type === 'select' || cell.type === 'status'
+        ? (cell.value?.id ?? null)
+        : null;
 
     byOption.get(optionId)?.push(row);
   }
@@ -2158,6 +2685,115 @@ export function groupRows(
     option,
     rows: byOption.get(option?.id ?? null) ?? [],
   }));
+}
+
+/** Named collapsible group produced by `groupRowsByProperty` for Table, List, and Gallery views. */
+export type DatabaseRowGroup = {
+  key: string | null;
+  label: string;
+  rows: readonly DatabaseRow[];
+  valueForNewRow: Cell | null;
+  color?: OptionColor;
+  option?: SelectOption | null;
+};
+
+/** Partition rows into ordered collapsible groups for `select`, `status`, `person`, or `checkbox` properties. */
+export function groupRowsByProperty(
+  rows: readonly DatabaseRow[],
+  property: GroupableProperty
+): readonly DatabaseRowGroup[] {
+  if (isBoardProperty(property)) {
+    const columns = groupRows(rows, property);
+
+    return [
+      ...columns
+        .filter((col) => col.option !== null)
+        .map((col) => ({
+          color: col.option?.color,
+          key: col.option?.id ?? null,
+          label: col.option?.name ?? `No ${property.name}`,
+          option: col.option,
+          rows: col.rows,
+          valueForNewRow: col.option ? ([col.option.id] as const) : null,
+        })),
+      ...columns
+        .filter((col) => col.option === null && col.rows.length > 0)
+        .map((col) => ({
+          key: null,
+          label: `No ${property.name}`,
+          option: null,
+          rows: col.rows,
+          valueForNewRow: null,
+        })),
+    ];
+  }
+
+  if (property.type === 'checkbox') {
+    const checked: DatabaseRow[] = [];
+    const unchecked: DatabaseRow[] = [];
+    for (const row of rows) {
+      if (readCell(property, row.cells[property.id], row).value === true) {
+        checked.push(row);
+      } else {
+        unchecked.push(row);
+      }
+    }
+
+    return [
+      {
+        color: 'green',
+        key: 'checked',
+        label: 'Checked',
+        rows: checked,
+        valueForNewRow: true,
+      },
+      {
+        color: 'gray',
+        key: 'unchecked',
+        label: 'Unchecked',
+        rows: unchecked,
+        valueForNewRow: null,
+      },
+    ];
+  }
+
+  const byPerson = new Map<string, DatabaseRow[]>();
+  const unassigned: DatabaseRow[] = [];
+
+  for (const row of rows) {
+    const cell = readCell(property, row.cells[property.id], row);
+    const people = cell.type === 'person' ? cell.value : [];
+    if (people.length === 0) {
+      unassigned.push(row);
+    } else {
+      const lead = people[0];
+      const bucket = byPerson.get(lead) ?? [];
+      bucket.push(row);
+      byPerson.set(lead, bucket);
+    }
+  }
+
+  const groups: DatabaseRowGroup[] = [...byPerson.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .map(([person, bucket]) => ({
+      color: 'blue' as const,
+      key: person,
+      label: person,
+      rows: bucket,
+      valueForNewRow: [person] as const,
+    }));
+
+  if (unassigned.length > 0 || groups.length === 0) {
+    groups.push({
+      color: 'gray',
+      key: null,
+      label: `No ${property.name}`,
+      rows: unassigned,
+      valueForNewRow: null,
+    });
+  }
+
+  return groups;
 }
 
 /** Formatted summary label and numeric value produced by `calculateColumn`. */
@@ -2237,7 +2873,7 @@ export function calculateColumn(
       continue;
     }
 
-    const cell = readCell(property, row.cells[property.id]);
+    const cell = readCell(property, row.cells[property.id], row);
 
     switch (cell.type) {
       case 'text':
@@ -2250,12 +2886,15 @@ export function calculateColumn(
         }
         break;
       }
-      case 'date': {
+      case 'created-time':
+      case 'date':
+      case 'edited-time': {
         if (cell.value !== null) {
+          const day = cell.value.slice(0, 10);
           nonEmpty += 1;
           valueCount += 1;
-          uniqueKeys.add(cell.value);
-          dates.push(cell.value);
+          uniqueKeys.add(day);
+          dates.push(day);
         }
         break;
       }
@@ -2268,7 +2907,8 @@ export function calculateColumn(
         }
         break;
       }
-      case 'select': {
+      case 'select':
+      case 'status': {
         if (cell.value !== null) {
           nonEmpty += 1;
           valueCount += 1;
@@ -2281,6 +2921,15 @@ export function calculateColumn(
           nonEmpty += 1;
           valueCount += cell.value.length;
           for (const option of cell.value) uniqueKeys.add(option.id);
+        }
+        break;
+      }
+      case 'files':
+      case 'person': {
+        if (cell.value.length > 0) {
+          nonEmpty += 1;
+          valueCount += cell.value.length;
+          for (const entry of cell.value) uniqueKeys.add(entry);
         }
         break;
       }
@@ -2365,7 +3014,12 @@ export function calculateColumn(
       return { formatted: formatNumberResult(range), value: range };
     }
     case 'earliest_date': {
-      if (property.type !== 'date' || dates.length === 0) {
+      if (
+        (property.type !== 'date' &&
+          property.type !== 'created-time' &&
+          property.type !== 'edited-time') ||
+        dates.length === 0
+      ) {
         return { formatted: '', value: null };
       }
       const earliest = dates.reduce((a, b) => (a < b ? a : b));
@@ -2373,7 +3027,12 @@ export function calculateColumn(
       return { formatted: earliest, value: earliest };
     }
     case 'latest_date': {
-      if (property.type !== 'date' || dates.length === 0) {
+      if (
+        (property.type !== 'date' &&
+          property.type !== 'created-time' &&
+          property.type !== 'edited-time') ||
+        dates.length === 0
+      ) {
         return { formatted: '', value: null };
       }
       const latest = dates.reduce((a, b) => (a > b ? a : b));
@@ -2399,14 +3058,22 @@ const formatExportCell = (
 ): string => {
   if (property.type === 'title') return row.title?.trim() || 'Untitled';
 
-  const cell = readCell(property, row.cells[property.id]);
+  const cell = readCell(property, row.cells[property.id], row);
 
   switch (cell.type) {
     case 'checkbox': {
       return cell.value ? 'Yes' : '';
     }
+    case 'created-time':
+    case 'edited-time': {
+      return cell.value ? cell.value.slice(0, 10) : '';
+    }
     case 'date': {
       return cell.value ?? '';
+    }
+    case 'files':
+    case 'person': {
+      return cell.value.join(', ');
     }
     case 'multi-select': {
       return cell.value.map((option) => option.name).join(', ');
@@ -2414,7 +3081,8 @@ const formatExportCell = (
     case 'number': {
       return cell.value === null ? '' : String(cell.value);
     }
-    case 'select': {
+    case 'select':
+    case 'status': {
       return cell.value?.name ?? '';
     }
     case 'text':

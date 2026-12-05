@@ -4,6 +4,7 @@ import { AuthoredPlugin } from '../../../authored';
 import {
   applyViewQuery,
   boardProperty,
+  type Cell,
   createDatabaseKey,
   type DatabaseData,
   type DatabaseProperties,
@@ -11,6 +12,7 @@ import {
   defaultRowValuesForFilters,
   FILTER_OPERATORS_BY_TYPE,
   type FilterRule,
+  groupableProperty,
   MAX_FILTERS,
   MAX_SORTS,
   mergeViewConfig,
@@ -30,7 +32,9 @@ export function defaultFilterRuleForProperty(
     op,
     propertyId: property.id,
     value:
-      property.type === 'select' || property.type === 'multi-select'
+      property.type === 'select' ||
+      property.type === 'multi-select' ||
+      property.type === 'status'
         ? (property.options[0]?.id ?? '')
         : '',
   };
@@ -188,6 +192,13 @@ export function useDatabaseView({
       ? boardProperty(data.database.properties, effectiveView)
       : null;
 
+  const activeGroupBy =
+    data.status === 'ready' && effectiveView
+      ? effectiveView.layout === 'board'
+        ? groupBy
+        : groupableProperty(data.database.properties, effectiveView)
+      : null;
+
   const addFilterForProperty = (property: DatabaseProperties[number]) => {
     if (!effectiveView) return;
     if (effectiveView.config.filters.length >= MAX_FILTERS) {
@@ -228,32 +239,68 @@ export function useDatabaseView({
     patchViewConfig({ sorts: nextSorts });
   };
 
-  const addNewRow = () => {
+  const addNewRow = (options?: {
+    cells?: Record<string, Cell | null>;
+    templateId?: string;
+    title?: string | null;
+  }) => {
     if (data.status !== 'ready' || !edit || !effectiveView) return;
 
-    const rowId = createDatabaseKey();
     const defaults = defaultRowValuesForFilters(
       data.database.properties,
       effectiveView
     );
-    const cells = { ...defaults.cells };
+    const mergedCells: Record<string, Cell | null> = { ...defaults.cells };
 
     if (
       effectiveView.layout === 'board' &&
       groupBy &&
-      cells[groupBy.id] === undefined &&
+      mergedCells[groupBy.id] === undefined &&
       groupBy.options[0]
     ) {
-      cells[groupBy.id] = [groupBy.options[0].id];
+      mergedCells[groupBy.id] = [groupBy.options[0].id];
     }
+
+    if (options?.cells) {
+      for (const [key, value] of Object.entries(options.cells)) {
+        mergedCells[key] = value;
+      }
+    }
+
+    const templateId =
+      options?.templateId ??
+      data.database.templates?.find((tpl) => tpl.isDefault)?.id;
+
+    if (templateId && edit.createRowFromTemplate) {
+      void edit
+        .createRowFromTemplate(templateId, {
+          cells: mergedCells,
+          ...(options?.title !== undefined
+            ? { title: options.title }
+            : defaults.title !== undefined
+              ? { title: defaults.title }
+              : {}),
+        })
+        .then((createdId) => {
+          if (createdId) {
+            pinRows([createdId]);
+            setPendingNewRowId(createdId);
+          }
+        });
+
+      return;
+    }
+
+    const rowId = createDatabaseKey();
+    const title = options?.title !== undefined ? options.title : defaults.title;
 
     if (
       edit.write([], {
         added: [
           {
-            cells,
+            cells: mergedCells,
             rowId,
-            ...(defaults.title !== undefined ? { title: defaults.title } : {}),
+            ...(title !== undefined ? { title } : {}),
           },
         ],
       })
@@ -269,6 +316,7 @@ export function useDatabaseView({
   };
 
   return {
+    activeGroupBy,
     activeView,
     addFilterForProperty,
     addNewRow,

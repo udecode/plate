@@ -392,7 +392,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.',
+      'Inline and full-page structured databases with table, board, gallery, list, calendar, timeline, and chart views, grouping, column calculations, status, person, file, and timestamp properties, row templates, linked views, AI autofill columns, filtering, sorting, clipboard grid, and pluggable persistence adapters.',
     files: [
       {
         path: 'components/editor/database.tsx',
@@ -420,6 +420,34 @@ export const registryFeatures: Registry['items'] = [
       },
       {
         path: 'components/editor/database-row-properties.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-views.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-autofill.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-gallery.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-list.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-calendar.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-timeline.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-chart.tsx',
         type: 'registry:component',
       },
     ],

@@ -4454,14 +4454,13 @@
     {
       "name": "database",
       "title": "Database",
-      "description": "Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.",
+      "description": "Inline and full-page structured databases with table, board, gallery, list, calendar, timeline, and chart views, grouping, column calculations, status, person, file, and timestamp properties, row templates, linked views, AI autofill columns, filtering, sorting, clipboard grid, and pluggable persistence adapters.",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "sonner"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/plate-ui.json",
         "checkbox",
@@ -4503,6 +4502,41 @@
           "path": "src/registry/components/editor/database-row-properties.tsx",
           "type": "registry:component",
           "target": "@components/editor/database-row-properties.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-views.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-views.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-autofill.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-autofill.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-gallery.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-gallery.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-list.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-list.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-calendar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-calendar.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-timeline.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-timeline.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-chart.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-chart.tsx"
         }
       ],
       "type": "registry:component"

@@ -3454,6 +3454,87 @@
     ],
     "database": [
       {
+        "name": "AddPropertyMenu",
+        "props": [
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-add-property"
+          }
+        ],
+        "description": "Popover listing AI autofill quick creators and every property type."
+      },
+      {
+        "name": "AutofillButton",
+        "props": [
+          {
+            "name": "busy",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "label",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onRun",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-autofill-run"
+          }
+        ],
+        "description": "Small sparkle trigger that runs autofill for one column or one cell."
+      },
+      {
+        "name": "AutofillRuleEditor",
+        "props": [
+          {
+            "name": "autofill",
+            "required": true,
+            "type": "DatabaseAutofill"
+          },
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit"
+          },
+          {
+            "name": "onRun",
+            "required": true,
+            "type": "(scope: 'all' | 'empty') => void"
+          },
+          {
+            "name": "property",
+            "required": true,
+            "type": "ValueProperty"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-autofill-editor"
+          }
+        ],
+        "description": "Column-menu section that edits a property's AI rule and runs it."
+      },
+      {
         "name": "CellEditor",
         "props": [
           {
@@ -3496,9 +3577,15 @@
             "name": "row",
             "required": true,
             "type": "DatabaseRow"
+          },
+          {
+            "name": "people",
+            "required": false,
+            "type": "readonly DatabasePerson[]"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/database-cell.tsx"
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx",
+        "description": "Read-only rendering of any value property, shared by every layout."
       },
       {
         "name": "CommitInput",
@@ -3525,7 +3612,7 @@
             "type": "() => void"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/database-table.tsx",
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx",
         "extends": [
           "Omit< ComponentProps<'input'>, 'defaultValue' | 'onBlur' | 'onKeyDown' | 'value' >"
         ]
@@ -3579,6 +3666,11 @@
             "type": "DatabaseView"
           },
           {
+            "name": "onAddRow",
+            "required": false,
+            "type": "AddRow"
+          },
+          {
             "name": "pendingNewRowId",
             "required": false,
             "type": "string | null"
@@ -3589,6 +3681,47 @@
           {
             "name": "data-board-column"
           }
+        ]
+      },
+      {
+        "name": "DatabaseCalendar",
+        "props": [
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-calendar-day"
+          },
+          {
+            "name": "data-database-calendar"
+          }
+        ],
+        "extends": [
+          "LayoutProps"
+        ]
+      },
+      {
+        "name": "DatabaseChart",
+        "props": [
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-chart.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-chart"
+          }
+        ],
+        "extends": [
+          "LayoutProps"
         ]
       },
       {
@@ -3660,6 +3793,32 @@
         ]
       },
       {
+        "name": "DatabaseGallery",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-gallery"
+          }
+        ],
+        "extends": [
+          "LayoutProps"
+        ]
+      },
+      {
+        "name": "DatabaseList",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/database-list.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-list"
+          }
+        ],
+        "extends": [
+          "LayoutProps"
+        ]
+      },
+      {
         "name": "DatabaseQueryToolbar",
         "props": [
           {
@@ -3713,14 +3872,37 @@
             "type": "string"
           },
           {
+            "name": "edit",
+            "required": false,
+            "type": "DatabaseEdit | null",
+            "default": "null"
+          },
+          {
+            "name": "groupBy",
+            "required": false,
+            "type": "string | null",
+            "default": "null"
+          },
+          {
             "name": "onAddRow",
             "required": false,
-            "type": "() => void"
+            "type": "AddRow"
+          },
+          {
+            "name": "onGroupByChange",
+            "required": false,
+            "type": "(propertyId: string | null) => void"
           },
           {
             "name": "onPopoverOpenChange",
             "required": false,
             "type": "(open: boolean) => void"
+          },
+          {
+            "name": "templates",
+            "required": false,
+            "type": "readonly DatabaseRowTemplate[]",
+            "default": "NO_TEMPLATES"
           }
         ],
         "source": "apps/www/src/registry/components/editor/database-toolbar.tsx",
@@ -3808,6 +3990,12 @@
             "type": "DatabaseView"
           },
           {
+            "name": "groupBy",
+            "required": false,
+            "type": "GroupableProperty | null",
+            "default": "null"
+          },
+          {
             "name": "onFilterProperty",
             "required": false,
             "type": "(property: Property) => void"
@@ -3832,11 +4020,36 @@
             "name": "data-column"
           },
           {
+            "name": "data-database-add"
+          },
+          {
+            "name": "data-database-calculations"
+          },
+          {
             "name": "data-row"
           },
           {
             "name": "data-select-all"
           }
+        ]
+      },
+      {
+        "name": "DatabaseTimeline",
+        "props": [
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-timeline"
+          }
+        ],
+        "extends": [
+          "LayoutProps"
         ]
       },
       {
@@ -3871,15 +4084,244 @@
         "source": "apps/www/src/registry/components/editor/database-toolbar.tsx"
       },
       {
+        "name": "EmptyRows",
+        "props": [
+          {
+            "name": "hasActiveQuery",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onClearQuery",
+            "required": true,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx"
+      },
+      {
+        "name": "FileChip",
+        "props": [
+          {
+            "name": "value",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onRemove",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-arrow-skip"
+          }
+        ]
+      },
+      {
+        "name": "GroupHeader",
+        "props": [
+          {
+            "name": "collapsed",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "group",
+            "required": true,
+            "type": "DatabaseRowGroup"
+          },
+          {
+            "name": "onToggle",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onAdd",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx"
+      },
+      {
+        "name": "GroupLabel",
+        "props": [
+          {
+            "name": "group",
+            "required": true,
+            "type": "DatabaseRowGroup"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx"
+      },
+      {
+        "name": "ListValueCell",
+        "props": [
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit"
+          },
+          {
+            "name": "onClose",
+            "required": true,
+            "type": "(end: EditEnd) => void"
+          },
+          {
+            "name": "onOpen",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "property",
+            "required": true,
+            "type": "ValueProperty"
+          },
+          {
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "returnFocus",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "row",
+            "required": true,
+            "type": "DatabaseRow"
+          },
+          {
+            "name": "people",
+            "required": false,
+            "type": "readonly DatabasePerson[]",
+            "default": "NO_PEOPLE"
+          },
+          {
+            "name": "triggerTabIndex",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx",
+        "description": "Popover cell editor for `person` and `files` properties."
+      },
+      {
+        "name": "NewRowButton",
+        "props": [
+          {
+            "name": "onClick",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "label",
+            "required": false,
+            "type": "string",
+            "default": "'New'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx"
+      },
+      {
         "name": "OptionTag",
         "props": [
           {
             "name": "option",
             "required": true,
             "type": "SelectOption"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "status",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/database-table.tsx"
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx"
+      },
+      {
+        "name": "PersonChip",
+        "props": [
+          {
+            "name": "name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onRemove",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-arrow-skip"
+          }
+        ]
+      },
+      {
+        "name": "RowTitle",
+        "props": [
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit | null"
+          },
+          {
+            "name": "editing",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onDone",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "openPage",
+            "required": true,
+            "type": "(pageId: string) => void"
+          },
+          {
+            "name": "row",
+            "required": true,
+            "type": "DatabaseRow"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "stretch",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx",
+        "description": "Row title that opens the page, or an inline input while renaming."
       },
       {
         "name": "SelectCell",
@@ -3931,6 +4373,33 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/database-table.tsx"
+      },
+      {
+        "name": "ViewSelect",
+        "props": [
+          {
+            "name": "label",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onValueChange",
+            "required": true,
+            "type": "(value: string) => void"
+          },
+          {
+            "name": "options",
+            "required": true,
+            "type": "ReadonlyArray<{ label: string; value: string }>"
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-views.tsx",
+        "description": "Compact registry `Select` for view header settings."
       }
     ],
     "date": [
