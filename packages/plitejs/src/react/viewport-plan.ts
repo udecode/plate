@@ -13,11 +13,12 @@ export type EditableViewportMissingRange = {
   boundaryId: string;
   endIndex: number;
   focusNodeKey: NodeKey | null;
+  spacerHeight?: number;
   startIndex: number;
 };
 
 export type EditableViewportPlan = {
-  coordinateSpace: 'canvas' | 'flow';
+  coordinateSpace: 'canvas' | 'flow' | 'paged';
   missingRanges: readonly EditableViewportMissingRange[];
   mountedTopLevelNodeKeys: ReadonlySet<NodeKey>;
   mountedTopLevelRanges: readonly MountedTopLevelRange[];
@@ -66,9 +67,11 @@ const coalesceIndexes = (
 
 const createMissingRanges = ({
   mountedRanges,
+  spacerHeightForRange,
   topLevelNodeKeys,
 }: {
   mountedRanges: readonly MountedTopLevelRange[];
+  spacerHeightForRange?: (startIndex: number, endIndex: number) => number;
   topLevelNodeKeys: readonly NodeKey[];
 }): readonly EditableViewportMissingRange[] => {
   const ranges: EditableViewportMissingRange[] = [];
@@ -76,11 +79,14 @@ const createMissingRanges = ({
   const push = (startIndex: number, endIndex: number) => {
     if (startIndex > endIndex) return;
 
+    const spacerHeight = spacerHeightForRange?.(startIndex, endIndex);
+
     ranges.push({
       anchorNodeKey: topLevelNodeKeys[startIndex] ?? null,
       boundaryId: `viewport:${startIndex}-${endIndex}`,
       endIndex,
       focusNodeKey: topLevelNodeKeys[endIndex] ?? null,
+      ...(spacerHeight !== undefined ? { spacerHeight } : {}),
       startIndex,
     });
   };
@@ -101,14 +107,16 @@ export const createEditableViewportPlan = ({
   requestMount,
   scrollToPath,
   sizeAtIndex,
+  spacerHeightForRange,
   startAtIndex,
   topLevelNodeKeys,
   totalSize,
 }: {
   coordinateSpace: EditableViewportPlan['coordinateSpace'];
   indexes: Iterable<number>;
-  scrollToPath: EditableViewportPlan['scrollToPath'];
+  scrollToPath?: EditableViewportPlan['scrollToPath'];
   sizeAtIndex: (index: number) => number;
+  spacerHeightForRange?: (startIndex: number, endIndex: number) => number;
   startAtIndex: (index: number) => number;
   topLevelNodeKeys: readonly NodeKey[];
   totalSize: number;
@@ -142,12 +150,13 @@ export const createEditableViewportPlan = ({
     measureElement,
     missingRanges: createMissingRanges({
       mountedRanges: mountedTopLevelRanges,
+      spacerHeightForRange,
       topLevelNodeKeys,
     }),
     mountedTopLevelNodeKeys: new Set(items.map((item) => item.nodeKey)),
     mountedTopLevelRanges,
     requestMount,
-    scrollToPath,
+    scrollToPath: scrollToPath ?? (() => false),
     totalSize,
   };
 };

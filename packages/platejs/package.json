@@ -629,7 +629,6 @@
     "@codemirror/language": "6.12.4",
     "@codemirror/state": "6.7.2",
     "@codemirror/view": "6.41.0",
-    "@tanstack/react-virtual": "^3.13.25",
     "@testing-library/react": "16.3.0",
     "@types/katex": "0.16.7",
     "@types/lodash": "^4.17.13",
@@ -662,7 +661,6 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
-    "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
     "katex": "0.16.22",
     "linkedom": "^0.18.13",
@@ -681,9 +679,6 @@
       "optional": true
     },
     "@codemirror/view": {
-      "optional": true
-    },
-    "@tanstack/react-virtual": {
       "optional": true
     },
     "diff-match-patch-ts": {

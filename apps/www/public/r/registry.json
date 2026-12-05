@@ -10748,7 +10748,6 @@
       "name": "huge-document-demo",
       "dependencies": [
         "@faker-js/faker",
-        "@tanstack/react-virtual@^3.13.25",
         "diff-match-patch-ts@^0.6.0",
         "next",
         "platejs",

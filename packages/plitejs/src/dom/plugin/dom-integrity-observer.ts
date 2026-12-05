@@ -220,6 +220,7 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-view-selection',
   'data-editor-viewport-boundary',
   'data-editor-viewport-selection',
+  'data-editor-viewport-spacer',
   'data-editor-virtualized-row',
   'data-editor-virtualized-viewport',
   'data-editor-void',

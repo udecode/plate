@@ -18,7 +18,8 @@ import { useEditorHostScrollElement } from './hooks/use-editor-dom-scope';
 import { useInheritedReadOnly } from './hooks/use-editor-read-only';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
 import { findScrollableAncestor } from './scroll-root';
-import { useVirtualizedRootPlan } from './virtualized/use-virtualized-root-plan';
+import { PaginationViewportBridgeContext } from './viewport-bridge';
+import { useHeightMapViewport } from './virtualized/use-height-map-viewport';
 
 export type VirtualizedEditorContentProps<
   TElement extends Element = Element,
@@ -103,6 +104,17 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   ...props
 }: VirtualizedEditorContentProps<TElement>) => {
   assertOptions({ estimatedBlockSize, overscan });
+  const editor = useEditorContext();
+  const editableRoot: RootKey =
+    editor.read((state) => state.view.root()) ?? 'main';
+  const paginationBridge = React.useContext(PaginationViewportBridgeContext);
+  const activeBridge =
+    paginationBridge &&
+    paginationBridge.editor === editor &&
+    paginationBridge.root === editableRoot
+      ? paginationBridge
+      : null;
+
   const [rootElement, setRootElement] = React.useState<HTMLDivElement | null>(
     null
   );
@@ -118,7 +130,7 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   const topLevelNodeKeys = useRootNodeKeys();
   const selectionPaths = useSelectionPaths(true);
   const descendantCaretOwnerPaths = useDescendantCaretOwnerPaths(true);
-  const hostScrollElement = useEditorHostScrollElement(useEditorContext());
+  const hostScrollElement = useEditorHostScrollElement(editor);
 
   useIsomorphicLayoutEffect(() => {
     if (hostScrollElement || !rootElement) {
@@ -156,13 +168,74 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   const scrollElement = hostScrollElement ?? detectedScrollElement;
   const composingTopLevelIndex =
     composingNodeKey === null ? -1 : topLevelNodeKeys.indexOf(composingNodeKey);
+  const retainedIndexes = React.useMemo(
+    () => [
+      ...(selectionPaths
+        ?.map((path) => path[0])
+        .filter((index): index is number => typeof index === 'number') ?? []),
+      ...descendantCaretOwnerPaths
+        .map((path) => path[0])
+        .filter((index): index is number => typeof index === 'number'),
+      ...promotedTopLevelIndexes,
+      ...(composingTopLevelIndex >= 0 ? [composingTopLevelIndex] : []),
+    ],
+    [
+      composingTopLevelIndex,
+      descendantCaretOwnerPaths,
+      promotedTopLevelIndexes,
+      selectionPaths,
+    ]
+  );
+
+  const registerWithPagination = activeBridge?.registerVirtualizedChild ?? null;
+
+  // When composed inside an enabled `PaginationSurface`, hand viewport ownership
+  // to the shared paged HeightMap so both layers mount one unified in-flow window.
+  useIsomorphicLayoutEffect(() => {
+    if (!registerWithPagination) return undefined;
+
+    registerWithPagination({
+      estimatedBlockSize,
+      overscan,
+      printing,
+      retainedIndexes,
+      rootElement,
+      scrollElement,
+    });
+
+    return undefined;
+  }, [
+    estimatedBlockSize,
+    overscan,
+    printing,
+    registerWithPagination,
+    retainedIndexes,
+    rootElement,
+    scrollElement,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!registerWithPagination) return undefined;
+
+    return () => {
+      registerWithPagination(null);
+    };
+  }, [registerWithPagination]);
+
+  const pagedPlan =
+    !printing && activeBridge?.pagedViewportPlan
+      ? activeBridge.pagedViewportPlan
+      : null;
+
   const options = React.useMemo(
     () => ({ estimatedBlockSize, overscan }),
     [estimatedBlockSize, overscan]
   );
-  const plan = useVirtualizedRootPlan({
+  const flowPlan = useHeightMapViewport({
     composingTopLevelIndex:
       composingTopLevelIndex >= 0 ? composingTopLevelIndex : null,
+    editor,
+    enabled: !printing && pagedPlan === null,
     options,
     promotedTopLevelIndexes,
     retainedPaths: descendantCaretOwnerPaths,
@@ -171,6 +244,7 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
     selectionPaths,
     topLevelNodeKeys,
   });
+
   const requestMount = React.useCallback((index: number) => {
     const appendToBatch = promotionBatchActiveRef.current;
 
@@ -189,13 +263,19 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
       return prev.includes(index) ? prev : [...prev, index];
     });
   }, []);
+
+  const activePlan = pagedPlan ?? flowPlan;
   const viewportPlan = React.useMemo(
     () => ({
-      ...plan,
-      requestMount,
+      ...activePlan,
+      requestMount: (index: number) => {
+        requestMount(index);
+        activePlan.requestMount?.(index);
+      },
     }),
-    [plan, requestMount]
+    [activePlan, requestMount]
   );
+
   const ref = React.useCallback(
     (element: HTMLDivElement | null) => {
       setRootElement(element);

@@ -68,6 +68,8 @@ export type {
   AnchorGeometryOptions,
   AnchorGeometryOwner,
   AnchorPoint,
+  MeasureRequest,
+  MeasureView,
   NodeAnchorTarget,
   UseAnchorGeometryOptions,
 } from 'plitejs/react';
@@ -110,6 +112,7 @@ export {
   useTimelineFrame,
   useTimelineSelector,
   useTimelineTrack,
+  requestMeasure,
   react,
   ReactUpdatePolicy,
 } from 'plitejs/react';

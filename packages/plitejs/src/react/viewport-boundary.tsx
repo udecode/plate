@@ -10,12 +10,14 @@ export const EditableViewportBoundary = React.memo(
     boundaryId,
     endIndex,
     focusNodeKey,
+    spacerHeight,
     startIndex,
   }: {
     anchorNodeKey: NodeKey | null;
     boundaryId: string;
     endIndex: number;
     focusNodeKey: NodeKey | null;
+    spacerHeight?: number;
     startIndex: number;
   }) => {
     const coverage = useEditableDOMRuntime()?.domCoverage;
@@ -49,12 +51,34 @@ export const EditableViewportBoundary = React.memo(
       [boundary, coverage]
     );
 
+    if (spacerHeight !== undefined) {
+      return (
+        <div
+          aria-hidden="true"
+          contentEditable={false}
+          data-editor-dom-coverage-boundary={boundaryId}
+          data-editor-dom-coverage-edge="owner"
+          data-editor-root-chrome-ignore="true"
+          data-editor-viewport-boundary="true"
+          data-editor-viewport-spacer="true"
+          style={{
+            height: Math.max(0, spacerHeight),
+            margin: 0,
+            padding: 0,
+            pointerEvents: 'none',
+            width: '100%',
+          }}
+        />
+      );
+    }
+
     return (
       <div
         aria-hidden="true"
         contentEditable={false}
         data-editor-dom-coverage-boundary={boundaryId}
         data-editor-dom-coverage-edge="owner"
+        data-editor-root-chrome-ignore="true"
         data-editor-viewport-boundary="true"
         hidden
       />

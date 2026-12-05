@@ -9,10 +9,10 @@ budget. Ordinary `EditorContent` always mounts the complete document.
 
 ## Usage
 
-Install the virtualizer with React:
+Install `platejs` with React:
 
 ```bash
-npm install platejs @tanstack/react-virtual react react-dom
+npm install platejs react react-dom
 ```
 
 Render `VirtualizedEditorContent` from its dedicated entrypoint. Give it a bounded
@@ -64,7 +64,7 @@ target before scrolling or editing it.
 | ---------------- | -------------------------------------------------------------------------------------- |
 | Browser find     | Native find sees mounted blocks only.                                                  |
 | Screen readers   | Assistive technology traverses mounted blocks only.                                    |
-| Print and export | DOM-based output includes mounted blocks only.                                         |
+| Print and export | `beforeprint` and `matchMedia('print')` mount every top-level block in normal flow for printing; DOM-based custom export outside print sees mounted blocks only. |
 | Copy             | Plate serializes selected model content to plain text, HTML, and its fragment format. |
 
 Use `EditorContent` when the product requires complete native find, accessibility

@@ -430,7 +430,7 @@ export const entrypointDags = {
           ['react-core'],
           ['plitejs/react/virtualized'],
           {
-            peerDependencies: ['@tanstack/react-virtual', 'react', 'react-dom'],
+            peerDependencies: ['react', 'react-dom'],
           }
         )
       ),
@@ -597,13 +597,13 @@ export const entrypointDags = {
           ['root', 'react', 'react-virtualized-core'],
           [],
           {
-            peerDependencies: ['@tanstack/react-virtual', 'react', 'react-dom'],
+            peerDependencies: ['react', 'react-dom'],
           }
         )
       ),
       'react-virtualized-core': client(
         privateDirectory('react/virtualized', ['root', 'react'], [], {
-          peerDependencies: ['@tanstack/react-virtual', 'react', 'react-dom'],
+          peerDependencies: ['react', 'react-dom'],
         })
       ),
       root: headless(root()),

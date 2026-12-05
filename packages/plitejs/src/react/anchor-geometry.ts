@@ -32,10 +32,15 @@ import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
 import { findDOMRootRuntime } from '../dom/plugin/dom-root-runtime';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import { getViewPresentation } from '../editor-runtime-view';
+import { getPathByNodeKey } from './editable/runtime-editor-api';
 import {
   getPliteNodeElementByKey,
   getPliteNodeElementByPath,
 } from './hooks/use-plite-node-ref';
+import {
+  getHeightMapAnchorHost,
+  subscribeHeightMapAnchorHost,
+} from './viewport-bridge';
 
 /** 2D coordinate resolved from an anchor box. */
 export type AnchorPoint = Readonly<{
@@ -58,6 +63,8 @@ export type AnchorGeometry = Readonly<{
   clipRect: ViewportRect | null;
   containerScaleX: number | null;
   containerScaleY: number | null;
+  /** True when synthesized from an unmounted virtualized HeightMap block instead of a live DOM element. */
+  estimated: boolean;
   layoutRect: ViewportRect | null;
   relativeRect: ViewportRect | null;
   scrollLeft: number;
@@ -757,6 +764,7 @@ export const measureElementAnchorGeometry = (
     clipRect,
     containerScaleX,
     containerScaleY,
+    estimated: false,
     layoutRect,
     relativeRect,
     scrollLeft,
@@ -806,6 +814,7 @@ const isAnchorGeometryEqual = (
 
   return (
     left.visible === right.visible &&
+    left.estimated === right.estimated &&
     isNumberWithin(left.containerScaleX, right.containerScaleX, epsilon) &&
     isNumberWithin(left.containerScaleY, right.containerScaleY, epsilon) &&
     isNumberWithin(left.scrollLeft, right.scrollLeft, epsilon) &&
@@ -976,6 +985,147 @@ export const resolveAnchorElement = (
   return element;
 };
 
+const resolveOffscreenTargetPath = (
+  view: Editor,
+  target: NodeAnchorTarget,
+  requestedRoot: NamedRootKey | undefined
+): Path | null => {
+  if (target.kind === 'element' || target.kind === 'named') return null;
+
+  if (target.kind === 'node-key') {
+    const path = getPathByNodeKey(view, target.key);
+
+    return path && path.length > 0 ? path : null;
+  }
+
+  if (target.kind === 'node-path') {
+    if (target.path.length === 0) return null;
+
+    return view.read((state) =>
+      state.nodes.get(target.path) ? target.path : null
+    );
+  }
+
+  if (target.kind === 'node-id') {
+    const path = findNodePathByIdInView(view, target.id, requestedRoot);
+
+    return path && path.length > 0 ? path : null;
+  }
+
+  try {
+    const path = target.anchor.resolve(view);
+
+    return path && path.length > 0 ? path : null;
+  } catch {
+    return null;
+  }
+};
+
+const measureOffscreenHeightMapAnchorGeometry = (
+  view: Editor,
+  editable: HTMLElement,
+  target: NodeAnchorTarget,
+  requestedRoot: NamedRootKey | undefined,
+  container: HTMLElement | null
+): AnchorGeometry | null => {
+  const host = getHeightMapAnchorHost(editable);
+
+  if (!host) return null;
+
+  const path = resolveOffscreenTargetPath(view, target, requestedRoot);
+
+  if (!path) return null;
+
+  const topLevelIndex = path[0];
+
+  if (typeof topLevelIndex !== 'number') return null;
+
+  const blockRect = host.getBlockRect(topLevelIndex);
+
+  if (!blockRect) return null;
+
+  const editableViewport = toViewportRect(editable.getBoundingClientRect());
+  const editableScale = computeAxisAlignedScale(editable, editableViewport);
+  const scaleX = editableScale?.scaleX ?? 1;
+  const scaleY = editableScale?.scaleY ?? 1;
+  const viewportLeft =
+    editableViewport.left + (editable.clientLeft + blockRect.left) * scaleX;
+  const viewportTop =
+    editableViewport.top + (editable.clientTop + blockRect.top) * scaleY;
+  const viewportRect = createViewportRect(
+    viewportLeft,
+    viewportTop,
+    viewportLeft + blockRect.width * scaleX,
+    viewportTop + blockRect.height * scaleY
+  );
+  const editableLayout = computeLayoutRect(editable, container);
+  const layoutRect = editableLayout
+    ? createViewportRect(
+        editableLayout.left + editable.clientLeft + blockRect.left,
+        editableLayout.top + editable.clientTop + blockRect.top,
+        editableLayout.left +
+          editable.clientLeft +
+          blockRect.left +
+          blockRect.width,
+        editableLayout.top +
+          editable.clientTop +
+          blockRect.top +
+          blockRect.height
+      )
+    : null;
+
+  let containerScaleX: number | null = 1;
+  let containerScaleY: number | null = 1;
+  let relativeRect: ViewportRect | null = viewportRect;
+
+  if (container) {
+    const containerRect = toViewportRect(container.getBoundingClientRect());
+    const scale = computeAxisAlignedScale(container, containerRect);
+
+    if (!scale) {
+      containerScaleX = null;
+      containerScaleY = null;
+      relativeRect = null;
+    } else {
+      containerScaleX = scale.scaleX;
+      containerScaleY = scale.scaleY;
+      const relLeft =
+        (viewportRect.left - containerRect.left) / scale.scaleX -
+        container.clientLeft;
+      const relTop =
+        (viewportRect.top - containerRect.top) / scale.scaleY -
+        container.clientTop;
+      const relWidth = viewportRect.width / scale.scaleX;
+      const relHeight = viewportRect.height / scale.scaleY;
+
+      relativeRect = createViewportRect(
+        relLeft,
+        relTop,
+        relLeft + relWidth,
+        relTop + relHeight
+      );
+    }
+  }
+
+  const { scrollLeft, scrollTop } = readCumulativeScroll(editable, container);
+  const targetClip = readTargetClipRect(editable);
+  const clipRect = targetClip.kind === 'unbounded' ? null : targetClip.clipRect;
+
+  return Object.freeze({
+    clipRect,
+    containerScaleX,
+    containerScaleY,
+    estimated: true,
+    layoutRect,
+    relativeRect,
+    scrollLeft,
+    scrollTop,
+    viewportRect,
+    visible: false,
+    visibleRect: null,
+  });
+};
+
 export const areAnchorTargetsEqual = (
   left: NodeAnchorTarget | null,
   right: NodeAnchorTarget | null
@@ -1064,6 +1214,7 @@ export function createAnchorGeometryOwner(
   let stopViewState: (() => void) | null = null;
   let stopDomScope: (() => void) | null = null;
   let stopLayout: (() => void) | null = null;
+  let stopHeightMapHost: (() => void) | null = null;
   let stopNamedAnchors: (() => void) | null = null;
   let stopFontsListener: (() => void) | null = null;
   let stopLoadListener: (() => void) | null = null;
@@ -1078,6 +1229,7 @@ export function createAnchorGeometryOwner(
           ? editableRef.current
           : null,
         element: null,
+        requestedRoot: undefined as NamedRootKey | undefined,
         view: null as Editor | null,
       };
     }
@@ -1107,6 +1259,7 @@ export function createAnchorGeometryOwner(
       container,
       editable,
       element,
+      requestedRoot,
       view: viewMatch?.view ?? null,
     };
   };
@@ -1127,10 +1280,19 @@ export function createAnchorGeometryOwner(
   };
 
   const publishMeasurement = (): AnchorGeometry | null => {
-    const { container, element } = resolveCurrentBinding();
+    const { container, editable, element, requestedRoot, view } =
+      resolveCurrentBinding();
     const next = element?.isConnected
       ? measureElementAnchorGeometry(element, { container })
-      : null;
+      : target && view && editable?.isConnected
+        ? measureOffscreenHeightMapAnchorGeometry(
+            view,
+            editable,
+            target,
+            requestedRoot,
+            container
+          )
+        : null;
 
     if (isAnchorGeometryEqual(snapshot, next, epsilon)) {
       return snapshot;
@@ -1239,6 +1401,8 @@ export function createAnchorGeometryOwner(
     stopDomScope = null;
     stopLayout?.();
     stopLayout = null;
+    stopHeightMapHost?.();
+    stopHeightMapHost = null;
     stopNamedAnchors?.();
     stopNamedAnchors = null;
     teardownDocumentListeners();
@@ -1376,6 +1540,15 @@ export function createAnchorGeometryOwner(
       stopLayout = null;
       if (nextRuntime?.connected) {
         stopLayout = nextRuntime.subscribeLayout(scheduleMeasure);
+      }
+
+      stopHeightMapHost?.();
+      stopHeightMapHost = null;
+      if (editable) {
+        stopHeightMapHost = subscribeHeightMapAnchorHost(
+          editable,
+          scheduleMeasure
+        );
       }
 
       observedTarget = element;

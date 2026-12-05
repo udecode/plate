@@ -21388,7 +21388,7 @@
           "kind": "type",
           "name": "PageLayoutSnapshot",
           "runtime": false,
-          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  settings: PageSettings;\n}>;",
+          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  /** True once every block contributing to this layout has been measured under current settings. */\n  settled: boolean;\n  settings: PageSettings;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -21577,7 +21577,7 @@
           "kind": "type",
           "name": "PageLayoutSnapshot",
           "runtime": false,
-          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  settings: PageSettings;\n}>;",
+          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  /** True once every block contributing to this layout has been measured under current settings. */\n  settled: boolean;\n  settings: PageSettings;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -21952,7 +21952,7 @@
           "kind": "type",
           "name": "AnchorGeometry",
           "runtime": false,
-          "signature": "type AnchorGeometry = Readonly<{\n  clipRect: ViewportRect | null;\n  containerScaleX: number | null;\n  containerScaleY: number | null;\n  layoutRect: ViewportRect | null;\n  relativeRect: ViewportRect | null;\n  scrollLeft: number;\n  scrollTop: number;\n  viewportRect: ViewportRect;\n  visible: boolean;\n  visibleRect: ViewportRect | null;\n}>;",
+          "signature": "type AnchorGeometry = Readonly<{\n  clipRect: ViewportRect | null;\n  containerScaleX: number | null;\n  containerScaleY: number | null;\n  /** True when synthesized from an unmounted virtualized HeightMap block instead of a live DOM element. */\n  estimated: boolean;\n  layoutRect: ViewportRect | null;\n  relativeRect: ViewportRect | null;\n  scrollLeft: number;\n  scrollTop: number;\n  viewportRect: ViewportRect;\n  visible: boolean;\n  visibleRect: ViewportRect | null;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29559,6 +29559,33 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:MeasureRequest": {
+          "aliases": [],
+          "documentation": "Paired DOM read/write request executed inside one editor animation frame:\nevery queued `read` runs in `'dom-read'` before any queued `write` runs in\n`'dom-write'`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "MeasureRequest",
+          "runtime": false,
+          "signature": "type MeasureRequest<T, TEditor extends AnyEditor = AnyEditor> = Readonly<{\n  key?: object | string;\n  read: (view: MeasureView<TEditor>) => T;\n  write?: (measure: T, view: MeasureView<TEditor>) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "T",
+            "TEditor extends AnyEditor = AnyEditor"
+          ]
+        },
+        "platejs/react:MeasureView": {
+          "aliases": [],
+          "documentation": "Live DOM handles exposed to batched `requestMeasure` callbacks.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "MeasureView",
+          "runtime": false,
+          "signature": "type MeasureView<TEditor extends AnyEditor = AnyEditor> = Readonly<{\n  editable: HTMLElement | null;\n  editor: TEditor;\n  scrollElement: HTMLElement | null;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends AnyEditor = AnyEditor"
+          ]
+        },
         "platejs/react:mergeRecordCrdtState": {
           "aliases": [],
           "documentation": "Join two `RecordCrdtState` snapshots. Strictly commutative, associative, and\nidempotent (`merge(a, b) == merge(b, a)`, `merge(merge(a, b), c) == merge(a, merge(b, c))`,\n`merge(a, a) == a`).",
@@ -32295,6 +32322,20 @@
           "source": null,
           "typeParameters": [
             "TWidget = never"
+          ]
+        },
+        "platejs/react:requestMeasure": {
+          "aliases": [],
+          "documentation": "Schedule a paired DOM read/write pass on the editor's single-frame DOM phase\nscheduler. All queued `read` callbacks run together in `'dom-read'` before\nany `write` callback runs in `'dom-write'`. Requests sharing `key` coalesce\nwithin the same frame; requests added while a batch is draining defer cleanly\nto the next frame.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "requestMeasure",
+          "runtime": true,
+          "signature": "declare function requestMeasure<T, TEditor extends AnyEditor = AnyEditor>(editor: TEditor, request: MeasureRequest<T, TEditor>): () => void;",
+          "source": null,
+          "typeParameters": [
+            "T",
+            "TEditor extends AnyEditor = AnyEditor"
           ]
         },
         "platejs/react:resolveAnchorElement": {

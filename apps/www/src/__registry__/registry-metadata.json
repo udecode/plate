@@ -1,5 +1,5 @@
 {
-  "generation": "e2a7b132b4b8e8e6b897555224d6eb563e0e97d5c71ccf3c058c5561fe3bd80b",
+  "generation": "dd5b39f22853c6cb8b19d486dfe38e74d876405c6c7a228254833f09382a3c2e",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -10934,7 +10934,6 @@
           "type": "registry:example",
           "dependencies": [
             "@faker-js/faker",
-            "@tanstack/react-virtual@^3.13.25",
             "diff-match-patch-ts@^0.6.0",
             "next",
             "platejs",
@@ -26289,7 +26288,6 @@
           "type": "registry:example",
           "dependencies": [
             "@faker-js/faker",
-            "@tanstack/react-virtual@^3.13.25",
             "diff-match-patch-ts@^0.6.0",
             "next",
             "platejs",
@@ -41642,7 +41640,6 @@
           "type": "registry:example",
           "dependencies": [
             "@faker-js/faker",
-            "@tanstack/react-virtual@^3.13.25",
             "diff-match-patch-ts@^0.6.0",
             "next",
             "platejs",

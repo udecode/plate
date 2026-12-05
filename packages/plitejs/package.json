@@ -206,7 +206,6 @@
     "@cloudflare/vitest-plugin": "1.4.10",
     "@cloudflare/workers-types": "5.20261028.1",
     "@happy-dom/global-registrator": "20.11.15",
-    "@tanstack/react-virtual": "^3.13.25",
     "@testing-library/dom": "10.4.0",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.3.0",
@@ -223,15 +222,11 @@
     "vitest": "^4.1.0"
   },
   "peerDependencies": {
-    "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0"
   },
   "peerDependenciesMeta": {
-    "@tanstack/react-virtual": {
-      "optional": true
-    },
     "diff-match-patch-ts": {
       "optional": true
     },

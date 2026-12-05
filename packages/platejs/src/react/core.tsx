@@ -70,6 +70,8 @@ export type {
   AnchorGeometryOptions,
   AnchorGeometryOwner,
   AnchorPoint,
+  MeasureRequest,
+  MeasureView,
   NodeAnchorTarget,
   UseAnchorGeometryOptions,
 } from './plite-react';
@@ -97,6 +99,7 @@ export {
   useTimelineFrame,
   useTimelineSelector,
   useTimelineTrack,
+  requestMeasure,
   react,
   ReactUpdatePolicy,
 } from './plite-react';

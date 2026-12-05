@@ -1290,6 +1290,7 @@
         "source-hash:partition:core",
         "source-hash:partition:pagination",
         "source-hash:partition:react",
+        "source-hash:partition:react-virtualized",
         "source-hash:partition:testing"
       ],
       "inputs": [

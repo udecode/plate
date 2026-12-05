@@ -92,26 +92,29 @@ const EXACT_EPSILON = 1e-6;
 const FLOW_PAGE_BREAK_BEFORE = 1;
 const FLOW_KEEP_WITH_NEXT = 2;
 const FLOW_KEEP_LINES_TOGETHER = 4;
+const FLOW_SPLITTABLE = 8;
 
 export const blockFlowFlags = (
   item: Pick<
     SlicerBlockInput,
-    'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+    'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore' | 'splittable'
   >
 ): number =>
   (item.pageBreakBefore ? FLOW_PAGE_BREAK_BEFORE : 0) |
   (item.keepWithNext ? FLOW_KEEP_WITH_NEXT : 0) |
-  (item.keepLinesTogether ? FLOW_KEEP_LINES_TOGETHER : 0);
+  (item.keepLinesTogether ? FLOW_KEEP_LINES_TOGETHER : 0) |
+  (item.splittable ? FLOW_SPLITTABLE : 0);
 
 export const flowHintsFromFlags = (
   flags: number
 ): Pick<
   SlicerBlockInput,
-  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore' | 'splittable'
 > => ({
   ...(flags & FLOW_KEEP_LINES_TOGETHER ? { keepLinesTogether: true } : {}),
   ...(flags & FLOW_KEEP_WITH_NEXT ? { keepWithNext: true } : {}),
   ...(flags & FLOW_PAGE_BREAK_BEFORE ? { pageBreakBefore: true } : {}),
+  ...(flags & FLOW_SPLITTABLE ? { splittable: true } : {}),
 });
 
 export const normalizePageMargins = (
@@ -730,12 +733,22 @@ export const computePageBreaks = (
  * and converges by shifted index matched on stable `NodeKey` when blocks are
  * inserted, split, merged, or deleted.
  */
+export type IncrementalPageBreakOptions = Readonly<{
+  /**
+   * When true, caller guarantees all blocks strictly before the earliest dirty
+   * index kept identical keys and flow flags (for example, derived directly
+   * from commit deltas + `HeightMap`), avoiding an O(start) prefix scan.
+   */
+  trustedPrefix?: boolean;
+}>;
+
 export const computeIncrementalPageBreaks = (
   prev: PageSliceState | null,
   items: readonly SlicerBlockInput[],
   dirtyIndices: readonly number[],
   metrics: ResolvedPageMetrics,
-  settings?: PageSettings
+  settings?: PageSettings,
+  options?: IncrementalPageBreakOptions
 ): PageSliceState => {
   const effectiveMetrics =
     settings?.sections && settings.sections.length > 0
@@ -869,15 +882,29 @@ export const computeIncrementalPageBreaks = (
 
   // Verify prefix integrity up to `start` BEFORE mutating `prev`; if keys or
   // flow hints before `start` shifted, fall back to a clean full slice from 0.
-  for (let i = 0; i < Math.min(start, prevCount); i++) {
-    const item = items[i];
+  if (options?.trustedPrefix) {
+    if (start > 0) {
+      const boundary = items[start - 1];
 
-    if (
-      !item ||
-      prev.keys[i] !== item.key ||
-      (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
-    ) {
-      return computePageBreaks(items, metrics, settings);
+      if (
+        !boundary ||
+        prev.keys[start - 1] !== boundary.key ||
+        (prev.flowFlags[start - 1] ?? 0) !== blockFlowFlags(boundary)
+      ) {
+        return computePageBreaks(items, metrics, settings);
+      }
+    }
+  } else {
+    for (let i = 0; i < Math.min(start, prevCount); i++) {
+      const item = items[i];
+
+      if (
+        !item ||
+        prev.keys[i] !== item.key ||
+        (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
+      ) {
+        return computePageBreaks(items, metrics, settings);
+      }
     }
   }
 
@@ -896,6 +923,10 @@ export const computeIncrementalPageBreaks = (
 
   let blocksVisited = 0;
   let convergedAt = -1;
+  let convergedDeltaPages = 0;
+  const allowConstantPageShift =
+    !settings?.differentOddEven &&
+    (!settings?.sections || settings.sections.length <= 1);
 
   // For same-length edits, mutate `prev` arrays directly in-place (zero O(N) copy).
   // For length-changing edits, collect the rewritten window then splice only on
@@ -1031,6 +1062,26 @@ export const computeIncrementalPageBreaks = (
 
     // Check convergence BEFORE overwriting `prev` slots when in-place.
     const prevIdx = i - deltaLen;
+    const prevPage =
+      prevIdx >= 0 && prevIdx < prevCount
+        ? (prev.blockPages[prevIdx] ?? 0)
+        : -1;
+    const deltaPages = thisPage - prevPage;
+    const prevOffsetOnPage =
+      prevPage >= 0
+        ? (prev.blockTops[prevIdx] ?? 0) -
+          pageContentStart(prevPage, effectiveMetrics)
+        : Number.NaN;
+    const thisOffsetOnPage =
+      thisTop - pageContentStart(thisPage, effectiveMetrics);
+    const sameFirstPageRegime =
+      !settings?.differentFirstPage || (thisPage > 0 && prevPage > 0);
+    const pageShiftMatches =
+      deltaPages === 0
+        ? Math.abs(thisTop - (prev.blockTops[prevIdx] ?? 0)) <= EXACT_EPSILON
+        : allowConstantPageShift &&
+          sameFirstPageRegime &&
+          Math.abs(thisOffsetOnPage - prevOffsetOnPage) <= EXACT_EPSILON;
     const canConverge =
       i > maxDirty &&
       prevIdx >= 0 &&
@@ -1038,8 +1089,7 @@ export const computeIncrementalPageBreaks = (
       !item.keepWithNext &&
       prev.keys[prevIdx] === item.key &&
       (prev.flowFlags[prevIdx] ?? 0) === itemFlags &&
-      thisPage === prev.blockPages[prevIdx] &&
-      Math.abs(thisTop - (prev.blockTops[prevIdx] ?? 0)) <= EXACT_EPSILON &&
+      pageShiftMatches &&
       Math.abs(height - (prev.heights[prevIdx] ?? 0)) <= EXACT_EPSILON &&
       Math.abs(collapsedMarginTop - (prev.collapsedMargins[prevIdx] ?? 0)) <=
         EXACT_EPSILON;
@@ -1053,6 +1103,7 @@ export const computeIncrementalPageBreaks = (
 
     if (canConverge) {
       convergedAt = i;
+      convergedDeltaPages = deltaPages;
       break;
     }
   }
@@ -1079,23 +1130,34 @@ export const computeIncrementalPageBreaks = (
   let copiedSuffix = 0;
 
   if (convergedAt !== -1) {
-    if (!inPlace) {
+    const deltaY = convergedDeltaPages * effectiveMetrics.pageStride;
+
+    if (!inPlace || convergedDeltaPages !== 0) {
       for (let j = convergedAt + 1; j < nextCount; j++) {
         const prevIdx = j - deltaLen;
         const carriedKey = prev.keys[prevIdx] ?? '';
 
-        nextKeys[j] = carriedKey;
-        nextHeights[j] = prev.heights[prevIdx] ?? 0;
-        nextMargins[j] = prev.collapsedMargins[prevIdx] ?? 0;
-        nextFlowFlags[j] = prev.flowFlags[prevIdx] ?? 0;
-        nextPages[j] = prev.blockPages[prevIdx] ?? 0;
-        nextTops[j] = prev.blockTops[prevIdx] ?? 0;
+        if (!inPlace) {
+          nextKeys[j] = carriedKey;
+          nextHeights[j] = prev.heights[prevIdx] ?? 0;
+          nextMargins[j] = prev.collapsedMargins[prevIdx] ?? 0;
+          nextFlowFlags[j] = prev.flowFlags[prevIdx] ?? 0;
+        }
+        nextPages[j] = (prev.blockPages[prevIdx] ?? 0) + convergedDeltaPages;
+        nextTops[j] = (prev.blockTops[prevIdx] ?? 0) + deltaY;
         copiedSuffix += 1;
 
         const existingBreak = prev.breaksByKey.get(carriedKey);
 
-        if (existingBreak && existingBreak.index !== j) {
-          prev.breaksByKey.set(carriedKey, { ...existingBreak, index: j });
+        if (
+          existingBreak &&
+          (existingBreak.index !== j || convergedDeltaPages !== 0)
+        ) {
+          prev.breaksByKey.set(carriedKey, {
+            ...existingBreak,
+            index: j,
+            pageIndex: existingBreak.pageIndex + convergedDeltaPages,
+          });
         }
       }
     }
@@ -1287,7 +1349,8 @@ export const buildPageLayoutSnapshot = (
   pageCount: number,
   settings: PageSettings,
   pageGap = DEFAULT_PAGE_GAP,
-  computedPages?: readonly PageLayoutPage[]
+  computedPages?: readonly PageLayoutPage[],
+  settled = true
 ): PageLayoutSnapshot => {
   const metrics = resolveSectionPageMetrics(settings, 0, pageGap);
   const safeCount =
@@ -1303,6 +1366,7 @@ export const buildPageLayoutSnapshot = (
     pageCount: safeCount,
     pageGap: metrics.pageGap,
     pages,
+    settled,
     settings: cloneFrozenSettings(settings),
   });
 };
@@ -1416,6 +1480,7 @@ export const samePageLayoutSnapshot = (
   if (
     left.pageCount !== right.pageCount ||
     left.pageGap !== right.pageGap ||
+    left.settled !== right.settled ||
     left.pages.length !== right.pages.length ||
     !samePageSettings(left.settings, right.settings)
   ) {

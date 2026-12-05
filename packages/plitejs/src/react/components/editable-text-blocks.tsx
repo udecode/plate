@@ -132,6 +132,7 @@ import {
   subscribePliteViewSelection,
 } from '../view-selection';
 import { EditableViewportBoundary } from '../viewport-boundary';
+import { PaginationViewportBridgeContext } from '../viewport-bridge';
 import {
   createEditableViewportPlan,
   type EditableViewportPlan,
@@ -2093,6 +2094,48 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
           );
         })}
       </div>
+    ) : viewportPlan.coordinateSpace === 'paged' ? (
+      (() => {
+        const pagedChildren: ReactNode[] = [];
+        let missingIndex = 0;
+        let itemIndex = 0;
+
+        for (const fold of offscreenLeadingFolds) {
+          pagedChildren.push(
+            <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
+          );
+        }
+
+        while (
+          missingIndex < viewportPlan.missingRanges.length ||
+          itemIndex < viewportPlan.items.length
+        ) {
+          const range = viewportPlan.missingRanges[missingIndex];
+          const item = viewportPlan.items[itemIndex];
+
+          if (range && (!item || range.startIndex < item.index)) {
+            pagedChildren.push(
+              <EditableViewportBoundary
+                anchorNodeKey={range.anchorNodeKey}
+                boundaryId={range.boundaryId}
+                endIndex={range.endIndex}
+                focusNodeKey={range.focusNodeKey}
+                key={range.boundaryId}
+                spacerHeight={range.spacerHeight ?? 0}
+                startIndex={range.startIndex}
+              />
+            );
+            missingIndex += 1;
+          } else if (item) {
+            if (!rootBlockIndex.foldedContinuationKeys.has(item.nodeKey)) {
+              pagedChildren.push(...renderRootNodeUnitItems(item.nodeKey));
+            }
+            itemIndex += 1;
+          }
+        }
+
+        return pagedChildren;
+      })()
     ) : (
       <>
         {missingBoundaries}
@@ -2152,14 +2195,16 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             ref={editableRootRef}
             scrollSelectionIntoView={scrollSelectionIntoView}
             spellCheck={spellCheck}
-            style={style}
+            style={viewportPlan ? { overflowAnchor: 'none', ...style } : style}
           >
             {viewportPlan && (
               <EditableCoverageMaterializer
                 materialize={materializeViewportBoundary}
               />
             )}
-            {renderedNodes}
+            <PaginationViewportBridgeContext value={null}>
+              {renderedNodes}
+            </PaginationViewportBridgeContext>
             <InactiveSelectionCaret
               editableRef={inactiveSelectionEditableRef}
               store={inactiveSelectionStore}

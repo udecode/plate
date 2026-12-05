@@ -122,6 +122,8 @@ export type PageLayoutSnapshot = Readonly<{
   pageCount: number;
   pageGap: number;
   pages: readonly PageLayoutPage[];
+  /** True once every block contributing to this layout has been measured under current settings. */
+  settled: boolean;
   settings: PageSettings;
 }>;
 

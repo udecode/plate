@@ -1824,6 +1824,31 @@ export const steps = [
     key: [],
   },
   {
+    name: 'heightmap-pagination-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:heightmap-pagination-invariants',
+    light: 'pnpm check:heightmap-pagination-invariants --light',
+    invariant:
+      'Persistent B-tree HeightMap balance and differential linear-oracle parity across splices/measurements/pushes/oracle updates, single-frame requestMeasure read-before-write batching with unrelated timer isolation and deferred re-entrancy, intrinsic PaginationFrameCache exact-width/LRU/margin-collapse laws, incremental page-slicer splittable/constant-shift/multi-section oddPage parity, and strict ascending in-flow paged viewport partitions hold.',
+    fix: 'Fix packages/plitejs/src/core/height-map.ts, packages/plitejs/src/react/{request-measure,viewport-plan,viewport-bridge,virtualized}.ts*, or packages/plitejs/src/pagination/; debug with pnpm check:heightmap-pagination-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/heightmap-pagination-invariants.ts',
+      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/react/request-measure.ts',
+      'packages/plitejs/src/react/viewport-plan.ts',
+      'packages/plitejs/src/react/viewport-bridge.ts',
+      'packages/plitejs/src/react/viewport-boundary.tsx',
+      'packages/plitejs/src/react/virtualized.tsx',
+      'packages/plitejs/src/react/virtualized/use-height-map-viewport.ts',
+      'packages/plitejs/src/pagination/index.ts',
+      'packages/plitejs/src/pagination/frame-cache.internal.ts',
+      'packages/plitejs/src/pagination/page-slicer.internal.ts',
+      'packages/plitejs/src/pagination/react.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'workspace-query-invariants',
     cores: 2,
     private: true,

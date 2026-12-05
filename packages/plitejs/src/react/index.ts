@@ -177,5 +177,10 @@ export {
   react,
 } from './plugin/with-react';
 export type { TypedText, TypedTextListener } from './editable/typed-text';
+export {
+  type MeasureRequest,
+  type MeasureView,
+  requestMeasure,
+} from './request-measure';
 export { ReactUpdatePolicy } from './update-policy';
 export type { RangeGeometry, RangeRects, ViewportRect } from './range-geometry';
