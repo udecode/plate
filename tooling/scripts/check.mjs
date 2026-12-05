@@ -312,12 +312,127 @@ const sources = () =>
   }));
 const latin1Text = (source) =>
   (source.text ??= source.bytes.toString('latin1'));
+const DOTTED_TOKEN = /[\w.-]+\.[\w.-]+/gu;
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const namePattern = (paths) =>
   new RegExp(
     `(?<![\\w.-])(?:${paths.map((path) => literal(basename(path))).join('|')})`,
     'u'
   );
+let reachIndexCache;
+const reachIndex = () => {
+  if (reachIndexCache) return reachIndexCache;
+  const tracked = trackedFiles(root, { untracked: true });
+  const dottedNames = new Set();
+  const byPrefix = new Map();
+  const plainNames = [];
+  for (const file of tracked) {
+    if (!isToolingScript(file) && !isAgentFile(file)) continue;
+    const name = basename(file);
+    if (
+      /^[\w.-]+$/u.test(name) &&
+      name.includes('.') &&
+      !name.startsWith('.') &&
+      !name.endsWith('.')
+    ) {
+      dottedNames.add(name);
+      const prefix = name.slice(0, name.indexOf('.'));
+      let list = byPrefix.get(prefix);
+      if (!list) {
+        list = [];
+        byPrefix.set(prefix, list);
+      }
+      list.push(name);
+    } else {
+      plainNames.push(name);
+    }
+  }
+  const byName = new Map();
+  const addHit = (name, file) => {
+    let list = byName.get(name);
+    if (!list) {
+      list = [];
+      byName.set(name, list);
+    }
+    list.push(file);
+  };
+  const indexed = new Set([...dottedNames, ...plainNames]);
+  const plainChecks = plainNames.map((name) => ({
+    name,
+    needle: Buffer.from(name),
+    pattern: new RegExp(`(?<![\\w.-])${literal(name)}`, 'u'),
+  }));
+  const files = [];
+  for (const file of tracked) {
+    if (file.startsWith('docs/') || !CLASSIFIED.test(file)) continue;
+    let bytes;
+    try {
+      bytes = readFileSync(join(root, file));
+    } catch {
+      continue;
+    }
+    files.push(file);
+    let text = null;
+    const getText = () => (text ??= bytes.toString('latin1'));
+    if (dottedNames.size > 0) {
+      const seen = new Set();
+      for (const match of getText().matchAll(DOTTED_TOKEN)) {
+        const token = match[0];
+        if (dottedNames.has(token) && !seen.has(token)) {
+          seen.add(token);
+          addHit(token, file);
+        }
+        const dot = token.indexOf('.');
+        const candidates = dot > 0 ? byPrefix.get(token.slice(0, dot)) : null;
+        if (candidates) {
+          for (const candidate of candidates) {
+            if (token.startsWith(candidate) && !seen.has(candidate)) {
+              seen.add(candidate);
+              addHit(candidate, file);
+            }
+          }
+        }
+      }
+    }
+    for (const { name, needle, pattern } of plainChecks) {
+      if (bytes.includes(needle) && pattern.test(getText())) {
+        addHit(name, file);
+      }
+    }
+  }
+  reachIndexCache = { byName, files, indexed };
+  return reachIndexCache;
+};
+const hitsFor = (level, pattern) => {
+  const { byName, files, indexed } = reachIndex();
+  const hits = new Set();
+  const unindexed = [];
+  for (const entry of level) {
+    const name = basename(entry);
+    if (indexed.has(name)) {
+      for (const file of byName.get(name) ?? []) hits.add(file);
+    } else {
+      unindexed.push(Buffer.from(name));
+    }
+  }
+  if (unindexed.length > 0) {
+    for (const file of files) {
+      if (hits.has(file)) continue;
+      try {
+        const bytes = readFileSync(join(root, file));
+        if (
+          unindexed.some((needle) => bytes.includes(needle)) &&
+          pattern.test(bytes.toString('latin1'))
+        ) {
+          hits.add(file);
+        }
+      } catch {
+        // Ignore files removed after trackedFiles() ran.
+      }
+    }
+  }
+  return [...hits];
+};
 const toolingReaches = new Map();
 const toolingReach = (file) => {
   if (!isToolingScript(file) && !isAgentFile(file)) return null;
@@ -340,36 +455,36 @@ const toolingReach = (file) => {
     const pattern = namePattern(level);
     const carriers = level.filter((path) => typeCarriers.has(path));
     const carrierPattern = carriers.length > 0 ? namePattern(carriers) : null;
-    const needles = level.map((path) => Buffer.from(basename(path)));
-    const hits = sources().filter(
-      (source) =>
-        needles.some((needle) => source.bytes.includes(needle)) &&
-        pattern.test(latin1Text(source))
-    );
-    const named = (hit) =>
-      mentionsOutsideComments(join(root, hit.file), pattern);
-    const importsData = (hit) => dataImport.test(latin1Text(hit));
+    const hits = hitsFor(level, pattern);
+    const named = (hit) => mentionsOutsideComments(join(root, hit), pattern);
+    const importsData = (hit) => {
+      try {
+        return dataImport.test(readFileSync(join(root, hit), 'latin1'));
+      } catch {
+        return false;
+      }
+    };
     const namesCarrier = (hit) =>
       carrierPattern !== null &&
-      mentionsOutsideComments(join(root, hit.file), carrierPattern);
+      mentionsOutsideComments(join(root, hit), carrierPattern);
     const carriesTypes = first && dataImport ? importsData : namesCarrier;
     level = [];
     for (const hit of hits) {
-      if (TEST.test(hit.file)) {
-        if (!reach.tests.has(hit.file) && named(hit)) {
-          reach.tests.add(hit.file);
+      if (TEST.test(hit)) {
+        if (!reach.tests.has(hit) && named(hit)) {
+          reach.tests.add(hit);
         }
-      } else if (isToolingScript(hit.file)) {
-        if (typeCarriers.has(hit.file) || !named(hit)) continue;
-        const fresh = !reach.scripts.has(hit.file);
+      } else if (isToolingScript(hit)) {
+        if (typeCarriers.has(hit) || !named(hit)) continue;
+        const fresh = !reach.scripts.has(hit);
         const carries = carriesTypes(hit);
-        reach.scripts.add(hit.file);
-        if (carries) typeCarriers.add(hit.file);
-        if (fresh || carries) level.push(hit.file);
+        reach.scripts.add(hit);
+        if (carries) typeCarriers.add(hit);
+        if (fresh || carries) level.push(hit);
       } else if (
         !reach.product &&
-        hit.file !== 'package.json' &&
-        (CODE.test(hit.file) || BUILD_CONFIG.test(hit.file))
+        hit !== 'package.json' &&
+        (CODE.test(hit) || BUILD_CONFIG.test(hit))
       ) {
         reach.product = first ? named(hit) : carriesTypes(hit);
       }
@@ -2660,7 +2775,7 @@ export const steps = [
     // core share, and traces www fully only once the www step has built
     // packages/cli/dist.
     name: 'step-reads',
-    cores: 4,
+    cores: 8,
     alone: 'reruns the keyed steps',
     run: 'node tooling/scripts/check-step-reads.mjs',
     fix: 'Update the failing step affected rule, ignoredReads, or filesOnly in tooling/scripts/check.mjs',

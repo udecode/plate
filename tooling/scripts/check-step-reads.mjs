@@ -16,7 +16,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as checkModule from './check.mjs';
-import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
+import {
+  changedSince,
+  hasPrivateHalf,
+  isSplit,
+  pairedCommit,
+  showAt,
+  trackedFiles,
+  untrackedFiles,
+} from './private-files.mjs';
 
 const { planAffected, planStepAffected, steps } = checkModule;
 
@@ -354,8 +362,245 @@ const evaluateStep = async (step) => {
   return { gaps, probe };
 };
 
+const FULL_TRACE_TRIGGERS = [
+  'bunfig.toml',
+  'config/',
+  'package.json',
+  'pnpm-workspace.yaml',
+  'tooling/config/',
+  'tooling/scripts/check-step-reads.mjs',
+  'tooling/scripts/step-reads-preload.mjs',
+  'tsconfig.json',
+  'turbo.json',
+];
+
+const matchesTrigger = (file) =>
+  FULL_TRACE_TRIGGERS.some((trigger) =>
+    trigger.endsWith('/') ? file.startsWith(trigger) : file === trigger
+  );
+
+const parseStepsArray = (source) => {
+  const marker = 'export const steps = [';
+  const start = source.indexOf(marker);
+  if (start === -1) return null;
+  const openBracket = start + marker.length - 1;
+  let depth = 0;
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  let itemStart = openBracket + 1;
+  const items = [];
+  for (let i = openBracket; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && next === '/') {
+        blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[' || ch === '{' || ch === '(') {
+      depth += 1;
+    } else if (ch === ']' || ch === '}' || ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        const tail = source.slice(itemStart, i).trim();
+        if (tail) items.push(tail);
+        return {
+          after: source.slice(i + 1),
+          before: source.slice(0, openBracket),
+          items,
+        };
+      }
+    } else if (ch === ',' && depth === 1) {
+      const entry = source.slice(itemStart, i).trim();
+      if (entry) items.push(entry);
+      itemStart = i + 1;
+    }
+  }
+  return null;
+};
+
+const stepNameOfChunk = (chunk) => {
+  const match =
+    /^\{\s*(?:\/\/[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*name:\s*['"]([^'"]+)['"]/u.exec(
+      chunk
+    );
+  return match?.[1] ?? null;
+};
+
+const changedStepsInCheckMjs = (oldSource, newSource) => {
+  const prev = parseStepsArray(oldSource);
+  const curr = parseStepsArray(newSource);
+  if (!prev || !curr) return null;
+  if (prev.before !== curr.before || prev.after !== curr.after) return null;
+  const splitChunks = (items) => {
+    const named = new Map();
+    const unnamed = [];
+    for (const item of items) {
+      const name = stepNameOfChunk(item);
+      if (name) named.set(name, item);
+      else unnamed.push(item);
+    }
+    return { named, unnamed };
+  };
+  const oldChunks = splitChunks(prev.items);
+  const newChunks = splitChunks(curr.items);
+  if (
+    oldChunks.unnamed.length !== newChunks.unnamed.length ||
+    oldChunks.unnamed.some((chunk, index) => chunk !== newChunks.unnamed[index])
+  ) {
+    return null;
+  }
+  const changed = new Set();
+  for (const [name, chunk] of newChunks.named) {
+    if (oldChunks.named.get(name) !== chunk) changed.add(name);
+  }
+  return changed;
+};
+
+const selectIncrementalSteps = (allKeyed, baseRef) => {
+  if (isSplit(root) && !pairedCommit(root, baseRef)) {
+    console.info(
+      `[step-reads] cannot pair --base ${baseRef} with private half; tracing all ${allKeyed.length} keyed steps`
+    );
+    return allKeyed;
+  }
+  const diffFiles = changedSince(root, baseRef);
+  if (diffFiles === null) {
+    console.info(
+      `[step-reads] cannot resolve --base ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+    );
+    return allKeyed;
+  }
+  const changed = [...new Set([...diffFiles, ...untrackedFiles(root)])];
+  if (changed.length === 0) {
+    console.info(
+      `[step-reads] no files changed since ${baseRef}; tracing 0 of ${allKeyed.length} keyed steps`
+    );
+    return [];
+  }
+  if (changed.some(matchesTrigger)) {
+    console.info(
+      `[step-reads] global or tracer files changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+    );
+    return allKeyed;
+  }
+  const changedStepNames = new Set();
+  if (changed.includes('tooling/scripts/check.mjs')) {
+    const oldCheck = showAt(root, baseRef, 'tooling/scripts/check.mjs');
+    if (oldCheck.status !== 0) {
+      console.info(
+        `[step-reads] tooling/scripts/check.mjs changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+      );
+      return allKeyed;
+    }
+    const newCheck = readFileSync(
+      path.join(root, 'tooling/scripts/check.mjs'),
+      'utf-8'
+    );
+    const diffed = changedStepsInCheckMjs(oldCheck.stdout, newCheck);
+    if (diffed === null) {
+      console.info(
+        `[step-reads] shared logic in tooling/scripts/check.mjs changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+      );
+      return allKeyed;
+    }
+    for (const name of diffed) changedStepNames.add(name);
+  }
+  const otherChanged = changed.filter(
+    (file) => file !== 'tooling/scripts/check.mjs'
+  );
+  const changedBasenames = new Set(
+    otherChanged.map((file) => path.basename(file))
+  );
+  const picked = allKeyed.filter((step) => {
+    if (changedStepNames.has(step.name)) return true;
+    if (otherChanged.length === 0) return false;
+    if (planStepAffected) {
+      if (planStepAffected(step, otherChanged, otherChanged)) return true;
+    } else if (
+      planAffected(otherChanged, otherChanged).some(
+        ({ command, step: planned }) => command && planned.name === step.name
+      )
+    ) {
+      return true;
+    }
+    if (step.readsRun) {
+      return leaves(step.readsRun).some(({ command }) =>
+        command
+          .split(/[\s"'`;&|()]+/u)
+          .some((token) => changedBasenames.has(path.basename(token)))
+      );
+    }
+    return false;
+  });
+  console.info(
+    `[step-reads] incremental since ${baseRef}: tracing ${picked.length} of ${allKeyed.length} keyed steps${picked.length > 0 ? ` (${picked.map((step) => step.name).join(', ')})` : ''}`
+  );
+  return picked;
+};
+
+const parseArgs = (argv) => {
+  const names = [];
+  let base = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--base') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) {
+        return { error: '[step-reads] --base needs a git ref.' };
+      }
+      base = value;
+      i += 1;
+      continue;
+    }
+    names.push(argv[i]);
+  }
+  if (base && names.length > 0) {
+    return {
+      error: '[step-reads] pass either step names or --base <ref>, not both.',
+    };
+  }
+  return { base, names };
+};
+
 const main = async () => {
-  const names = process.argv.slice(2);
+  const parsed = parseArgs(process.argv.slice(2));
+  if (parsed.error) {
+    console.error(parsed.error);
+    return 1;
+  }
+  const { names } = parsed;
+  const baseRef =
+    parsed.base ??
+    (names.length === 0 ? process.env.STEP_READS_BASE || null : null);
   const unknown = names.filter(
     (name) => !steps.some((step) => step.name === name)
   );
@@ -364,18 +609,22 @@ const main = async () => {
     return 1;
   }
   const privateHalf = hasPrivateHalf(root);
-  const selected = steps.filter(
+  const allKeyed = steps.filter(
     (entry) =>
       entry.key &&
       !entry.optIn &&
       (names.length === 0 || names.includes(entry.name)) &&
       (privateHalf || !entry.private)
   );
+  const selected =
+    baseRef && names.length === 0
+      ? selectIncrementalSteps(allKeyed, baseRef)
+      : allKeyed;
   const parsedCores = Number(process.env.CHECK_CORES);
   const budget =
     Number.isInteger(parsedCores) && parsedCores > 0
       ? parsedCores
-      : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2) || 1));
+      : Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2) || 1));
 
   const results = new Array(selected.length);
   const pending = selected
