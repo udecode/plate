@@ -3257,6 +3257,156 @@
         ]
       }
     ],
+    "doc-audio": [
+      {
+        "name": "AudioButtonElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/doc-audio.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-mode"
+          },
+          {
+            "name": "data-playing"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "audio-button",
+              "audio-button-trigger"
+            ]
+          },
+          {
+            "name": "data-target-tab-id"
+          }
+        ],
+        "description": "Interactive inline `audioButton` pill rendered inside Plate paragraphs. Stores intent only (`label`, `mode`, `targetTabId`, `voiceStyle`, `speed`) and dispatches playback to the view's `DocAudioPlugin` controller.",
+        "extends": [
+          "EditorElementProps<typeof AudioButtonPlugin>"
+        ]
+      },
+      {
+        "name": "DocAudioPlayer",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "cloudSafePrivate",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "When true, enforces CloudSafe local-only speech: Web Speech refuses remote browser voices (`voice.localService !== true`) and cloud synthesis is blocked."
+          },
+          {
+            "name": "documentSnapshot",
+            "required": false,
+            "type": "EditorDocumentValue",
+            "description": "Optional custom document snapshot (e.g. audience-redacted projection)."
+          },
+          {
+            "name": "onSelectTab",
+            "required": false,
+            "type": "(tabId: string) => void",
+            "description": "Optional callback to switch active tab when an AudioButton targets another tab."
+          },
+          {
+            "name": "onSynthesize",
+            "required": false,
+            "type": "(params: { readonly mode: DocAudioMode; readonly speed: number; readonly tabId: string | null; readonly voiceStyle: DocAudioVoiceStyle; }...",
+            "description": "Optional Pro Worker synthesis hook returning an authenticated manifest."
+          },
+          {
+            "name": "tabs",
+            "required": false,
+            "type": "readonly DocAudioPlayerTabOption[]"
+          },
+          {
+            "name": "targetTabId",
+            "required": false,
+            "type": "string | null"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-audio.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-mode"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "doc-audio-cues-trigger",
+              "doc-audio-error",
+              "doc-audio-play",
+              "doc-audio-player"
+            ]
+          },
+          {
+            "name": "data-status"
+          }
+        ],
+        "description": "Tab-aware Document Audio Player (`Listen to this tab`, `Summary`, and `2-Speaker Overview`) with real utterance/VTT paragraph-synced highlighting and CloudSafe `localService` browser voice enforcement."
+      },
+      {
+        "name": "VoiceTypingBar",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "lang",
+            "required": false,
+            "type": "string",
+            "default": "'en-US'"
+          },
+          {
+            "name": "onTranscriptApplied",
+            "required": false,
+            "type": "(info: { readonly applied: number; readonly transcript: string; }) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-audio.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-listening"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "voice-command-input",
+              "voice-command-popover-trigger",
+              "voice-command-submit",
+              "voice-typing-bar",
+              "voice-typing-interim",
+              "voice-typing-status",
+              "voice-typing-toggle"
+            ]
+          }
+        ],
+        "description": "Continuous Voice Typing bar backed by Plite's `openSpeculativeLane` so interim dictation hypotheses paint inline with zero undo or sync churn, then commit once on finalization with lock and AuthoredPlugin guards."
+      }
+    ],
+    "doc-audio-static": [
+      {
+        "name": "AudioButtonElementStatic",
+        "props": [
+          {
+            "name": "resolvePlaybackHref",
+            "required": false,
+            "type": "(props: { readonly mode: string; readonly targetTabId?: string; }) => string | undefined"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/doc-audio-static.tsx",
+        "description": "Zero-JS RSC static renderer for inline `audioButton` nodes. Renders a compact accessible playback pill referencing logical intent only (never leaking raw cache keys or unauthenticated R2 URLs).",
+        "extends": [
+          "EditorElementProps< typeof BaseAudioButtonPlugin >"
+        ]
+      }
+    ],
     "doc-share": [
       {
         "name": "CommentTasksPanel",

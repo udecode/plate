@@ -289,6 +289,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Structural-only style blueprint isolation, exemplar canary-bleed firewall, org building-block & dropdown preset separation-of-duties locks, chip admission integrity & signed WORM receipts',
       },
+      {
+        id: 'doc-audio-redaction-cache-cloudsafe-and-receipt',
+        title:
+          'Document Audio pre-TTS redaction & room-aware tab ACLs, live-reprojected cache anti-poisoning, CloudSafe egress block, onAdmit audio-button locks & append-only pda1. receipts',
+      },
     ],
     id: 'publishing',
   },
@@ -566,6 +571,29 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: [],
     relatedPluginHref: '/docs/lock',
     title: 'Audience Disclosure, PII Detector & Clean Export',
+  },
+  {
+    category: 'publishing',
+    demoHref: '/blocks/doc-audio-demo',
+    description:
+      'Self-hosted Cloudflare Worker + D1/R2 lease-fenced content-addressed TTS and 2-speaker Audio Overview generator with escaped WebVTT paragraph sync, Bearer HTTP Range streaming, SSRF-hardened BYOK adapters, and fail-closed Business policy.docAudio guard hooks.',
+    docHref: '/docs/pro/slices/doc-audio',
+    files: [
+      '@lib/doc-audio/doc-audio-engine.ts',
+      '@lib/doc-audio/doc-audio-store.ts',
+      '@lib/doc-audio/doc-audio-worker.ts',
+      '@lib/doc-audio/README.md',
+    ],
+    infra:
+      'Cloudflare Workers + D1 + private R2 + BYOK TTS (zero platejs runtime)',
+    name: 'doc-audio',
+    registryDependencies: [
+      '@plate/doc-audio-engine',
+      '@plate/doc-audio',
+      '@plate/doc-audio-static',
+    ],
+    relatedPluginHref: '/docs/media',
+    title: 'Document Audio Overviews & Audience-Keyed TTS Worker',
   },
   {
     category: 'collaboration',
@@ -867,11 +895,12 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      '11 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, and mobile viewports.',
+      '13 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
       '~/tests/e2e/page-chrome-proof-suite.ts',
+      '~/tests/e2e/doc-audio-proof-suite.ts',
       '~/tests/e2e/plate-proof-suite.md',
     ],
     infra: 'Playwright test runner (local or CI)',
@@ -1079,7 +1108,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.40.0) with live format-blocks, print-chrome, and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.41.0) with live doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1137,7 +1166,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

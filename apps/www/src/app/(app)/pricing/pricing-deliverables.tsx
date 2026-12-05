@@ -267,6 +267,13 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
     title: '工作区超级标签与 .base D1/JSON1 Worker',
   },
+  'doc-audio': {
+    description:
+      '独立 Cloudflare Worker、D1 状态存储与私有 R2 对象存储，实现按受众隔离的文档朗读、音频摘要、双人播客概览、转义 WebVTT 段落同步、Bearer Range 流式播放与 Business 安全门禁。',
+    infra:
+      'Cloudflare Workers + D1 + 私有 R2 + BYOK TTS（无需 platejs 运行时）',
+    title: '文档音频概览与受众隔离 TTS Worker',
+  },
   'doc-share': {
     description:
       '独立 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持查看/批注/编辑成员权限、256 位随机过期访客链接与原子兑换、服务端禁止导出门禁、评论任务、自动分组命名版本历史、零泄露双文档对比以及通用 Paper/Potion 客户端。',
@@ -284,7 +291,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
-    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.38.0），并执行 /press/page-chrome/* 与工作区在线冒烟验证。',
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.41.0），并执行 doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
   'plate-deploy-expo':
     '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
   'plate-deploy-vercel':
@@ -310,6 +317,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'context-chips-command-bar': '上下文标签与命令栏权限范围',
   'deck-redaction': '幻灯片演示文稿脱敏',
   'document-tabs-acl': '文档标签页 ACL 隔离',
+  'doc-audio-redaction-cache-cloudsafe-and-receipt':
+    '文档音频 TTS 前脱敏与标签页 ACL 投影、实时重投影防缓存投毒、CloudSafe 隐私拦截、onAdmit 音频按钮锁定与不可篡改 pda1. 回执',
   'doc-share-commenter-fence-link-expiry-and-export-gate':
     '角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出与零泄露版本/对比 ACL',
   'e2ee-recovery-escrow-revocation-and-opacity':

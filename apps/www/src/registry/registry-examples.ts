@@ -776,6 +776,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Listen to any document tab aloud with paragraph-synced highlighting, click inline Play Audio Summary and 2-Speaker Overview buttons, dictate continuously with SpeculativeLane voice formatting commands, and toggle audience redaction or CloudSafe local-only playback.',
+    files: [
+      {
+        path: 'examples/doc-audio-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/media', title: 'Media' }],
+    },
+    name: 'doc-audio-demo',
+    title: 'Document audio & voice',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

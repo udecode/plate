@@ -2322,6 +2322,44 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Document audio player (Listen to this tab, Audio Summary, and 2-Speaker Overview with view-local paragraph highlighting and CloudSafe local-only speech), inline AudioButton pills, and continuous SpeculativeLane VoiceTypingBar dictation with voice formatting commands.',
+    files: [
+      {
+        path: 'components/editor/doc-audio.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media', title: 'Media' }],
+      examples: ['doc-audio-demo'],
+    },
+    name: 'doc-audio',
+    title: 'Document Audio & Voice',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugins and zero-JS static renderer for intent-only inline AudioButton elements and view-local DocAudioPlugin decoration wiring.',
+    files: [
+      {
+        path: 'components/editor/doc-audio-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/doc-audio-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media', title: 'Media' }],
+      examples: ['doc-audio-demo'],
+    },
+    name: 'doc-audio-static',
+    title: 'Document Audio Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
     files: [
       {

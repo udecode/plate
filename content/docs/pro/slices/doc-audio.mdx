@@ -1,0 +1,59 @@
+---
+title: Document Audio
+description: Run a self-hosted Cloudflare Worker with D1 and private R2 storage for audience-isolated document read-aloud, Audio Summary, 2-Speaker Overview, and WebVTT paragraph sync.
+---
+
+<ComponentPreview
+  name="doc-audio-demo"
+  caption="Play a document tab aloud with paragraph-synced highlighting, click inline Audio Summary and 2-Speaker Overview buttons, dictate via SpeculativeLane voice commands, and test redaction and CloudSafe local-only speech."
+/>
+
+<ProSliceInfo name="doc-audio" />
+
+## What it solves
+
+- Runs a zero-editor-runtime Cloudflare Worker (`createDocAudioWorker`) over tenant-scoped D1 state (`createD1DocAudioStore`) and private R2 object storage for immutable generation-keyed audio, WebVTT cues, and overview manifests.
+- Serves authenticated Bearer-only `Range` (`206 Partial Content`) audio and WebVTT playback with `Cache-Control: private, no-store`, strict `Origin` allowlists, SSRF-hardened BYOK TTS provider egress, daily quota caps, and crash-safe lease guards.
+- Enforces live viewer re-projection on every synthesis, manifest, audio, VTT, and idempotent replay request so redacted sections, denied document tabs, unaccepted suggestions, and `CloudSafe` private documents never leak into cached audio or cloud TTS providers.
+- Pairs directly with the MIT `DocAudioKit`, `AudioButtonKit`, and `VoiceTypingBar` components plus `deploy-doc-audio-worker.mjs` in `plate-deploy-cloudflare` (`v1.41.0+`) and `doc-audio-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Wires into `@plate-business/security-kernel` and `plate verify --suite doc-audio` CI for pre-TTS redaction non-interference, audience cache isolation, audio-button schema locks, and signed append-only receipts.
+
+## Quickstart
+
+```ts
+import { createD1DocAudioStore } from '@/lib/doc-audio/doc-audio-store';
+import { createDocAudioWorker } from '@/lib/doc-audio/doc-audio-worker';
+
+function buildWorker(env: { DB: D1Database; AUDIO_BUCKET: R2Bucket }) {
+  return createDocAudioWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessDocAudioGuard(),
+    loadDocumentSnapshot: async ({ docId, tenantId }) =>
+      loadAuthoritativeSnapshot(tenantId, docId),
+    r2: env.AUDIO_BUCKET,
+    requireBusinessGuard: true,
+    store: createD1DocAudioStore(env.DB),
+    synthesizeTts: async (input) => callByokTts(input),
+  });
+}
+
+export default {
+  fetch(request: Request, env: { DB: D1Database; AUDIO_BUCKET: R2Bucket }) {
+    return buildWorker(env).fetch(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/doc-audio` or `npx @platejs/cli sync @plate-pro/doc-audio` copies `@/lib/doc-audio/README.md` into your repository with D1 schema SQL, private R2 bucket configuration, `plate-deploy-cloudflare` (`v1.41.0+`) deploy and smoke commands, and Business guard wiring.
+
+## Related
+
+- [Media](/docs/media)
+- [Document Tabs](/docs/pro/slices/document-tabs)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

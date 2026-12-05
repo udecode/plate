@@ -180,4 +180,17 @@ export const registryLib: Registry['items'] = [
     name: 'format-blocks-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency document audio engine: accepted-projection speech extraction, 2-speaker Audio Overview planner, escaped WebVTT block-sync compiler/parser, continuous voice dictation command parser, PII scrubbing, CloudSafe metadata inspection, allowlist audioButton scrubbing, and audience-keyed cache material.',
+    files: [
+      {
+        path: 'lib/doc-audio-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'doc-audio-engine',
+    type: 'registry:lib',
+  },
 ];

@@ -43,6 +43,7 @@ const BUSINESS_SLICE_NAMES = new Set([
   'approvals',
   'branch-review',
   'context-chips',
+  'doc-audio',
   'doc-share',
   'document-tabs',
   'gitsync',
@@ -87,6 +88,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Review multi-doc agent branch diffs across a folder tree, enforce write-scope limits, run locked-clause-safe find and replace, and merge approved files atomically.',
       title: 'Branch review inbox',
+    },
+    'doc-audio-demo': {
+      description:
+        'Listen to any document tab aloud with paragraph-synced highlighting, click inline Audio Summary and 2-Speaker Overview buttons, dictate via SpeculativeLane voice commands, and enforce redaction and CloudSafe local-only speech.',
+      title: 'Document audio & voice',
     },
     'doc-share-demo': {
       description:
@@ -502,7 +508,7 @@ export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];
 // sit above the "Show more" fold.
 const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   collaboration: ['board-demo', 'doc-share-demo', 'local-sync-demo'],
-  publishing: ['page-chrome-demo'],
+  publishing: ['page-chrome-demo', 'doc-audio-demo'],
   workspace: [
     'agent-starter-demo',
     'inline-tabs-ai-block-demo',

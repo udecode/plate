@@ -7922,6 +7922,78 @@
       "type": "registry:component"
     },
     {
+      "name": "doc-audio",
+      "title": "Document Audio & Voice",
+      "description": "Document audio player (Listen to this tab, Audio Summary, and 2-Speaker Overview with view-local paragraph highlighting and CloudSafe local-only speech), inline AudioButton pills, and continuous SpeculativeLane VoiceTypingBar dictation with voice formatting commands.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/doc-audio-engine.json",
+        "https://platejs.org/r/doc-audio-static.json",
+        "button",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/doc-audio.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/doc-audio.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/media",
+            "title": "Media"
+          }
+        ],
+        "examples": [
+          "doc-audio-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "doc-audio-static",
+      "title": "Document Audio Static",
+      "description": "Server plugins and zero-JS static renderer for intent-only inline AudioButton elements and view-local DocAudioPlugin decoration wiring.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/doc-audio-engine.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/doc-audio-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/doc-audio-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/doc-audio-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/doc-audio-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/media",
+            "title": "Media"
+          }
+        ],
+        "examples": [
+          "doc-audio-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-block",
       "title": "AI Block",
       "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
@@ -9091,6 +9163,18 @@
       "files": [
         {
           "path": "src/registry/lib/format-blocks-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "doc-audio-engine",
+      "description": "Zero-dependency document audio engine: accepted-projection speech extraction, 2-speaker Audio Overview planner, escaped WebVTT block-sync compiler/parser, continuous voice dictation command parser, PII scrubbing, CloudSafe metadata inspection, allowlist audioButton scrubbing, and audience-keyed cache material.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/doc-audio-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -10772,6 +10856,40 @@
           {
             "route": "/docs/format-blocks",
             "title": "Format Blocks"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "doc-audio-demo",
+      "title": "Document audio & voice",
+      "description": "Listen to any document tab aloud with paragraph-synced highlighting, click inline Play Audio Summary and 2-Speaker Overview buttons, dictate continuously with SpeculativeLane voice formatting commands, and toggle audience redaction or CloudSafe local-only playback.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/doc-audio.json",
+        "https://platejs.org/r/doc-audio-engine.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/list.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/doc-audio-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
+        "docs": [
+          {
+            "route": "/docs/media",
+            "title": "Media"
           }
         ]
       },
