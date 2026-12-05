@@ -136,7 +136,7 @@ const createMediaChildren = (
       ? caption
       : [{ text: '' }];
 
-export const deriveFileNameFromUrl = (url: string): string | undefined => {
+const deriveFileNameFromUrl = (url: string): string | undefined => {
   if (isBlobUri(url)) return undefined;
 
   try {

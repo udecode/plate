@@ -10347,7 +10347,6 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "plitejs#source-hash:partition:workspace",
-        "source-hash:partition:core",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
         "source-hash:partition:media",

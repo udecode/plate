@@ -73,6 +73,7 @@ export const failuresOf = (output, root, step) => {
   const headers = new Map();
   const summaries = new Set();
   let nodeFile;
+  let pendingOxlint;
   const add = (file, test) => {
     const failure = { file, test: test.trim() };
     failures.set(failureKey(failure), failure);
@@ -167,8 +168,24 @@ export const failuresOf = (output, root, step) => {
       );
       continue;
     }
+    const oxlintDiag = /^\s+[x×]\s+([a-z0-9-]+(?:\([^)]+\))?):\s+(.+)$/u.exec(
+      line
+    );
+    if (oxlintDiag) {
+      pendingOxlint = `${oxlintDiag[1]}: ${oxlintDiag[2]}`;
+      continue;
+    }
+    if (pendingOxlint) {
+      const oxlintLoc = /^\s*,-\[(\S+?):\d+:\d+\]$/u.exec(line);
+      if (oxlintLoc) {
+        add(resolve(oxlintLoc[1], packageName) ?? oxlintLoc[1], pendingOxlint);
+        pendingOxlint = undefined;
+        continue;
+      }
+      if (line.trim().length === 0) pendingOxlint = undefined;
+    }
     const checkError =
-      /^Error: ((?:API reference manifest is stale|Drifted @plate-pro slice files detected|Entrypoint Turbo config is stale|Generated registry output is stale|Public symbol .+ is owned by both .+|Registry generation .+ is stale).*)$/u.exec(
+      /^Error: ((?:API reference manifest is stale|Drifted @plate-\S+(?: \S+)? files detected|Entrypoint Turbo config is stale|Generated registry output is stale|Public symbol .+ is owned by both .+|Registry generation .+ is stale).*)$/u.exec(
         line
       );
     if (checkError) {
