@@ -1,4 +1,14 @@
 import { computeThreeWayBranchMerge } from '../../core/branch-merge';
+import { canonicalJsonString } from '../../core/canonical-digest';
+import {
+  type AppliedOpTraceEntry,
+  type BlameBlockEntry,
+  type BlameTextSpan,
+  computeDocumentBlame,
+  deduplicateRestoredSteps,
+  evaluateStepLiveness,
+  remapV4StepsIds,
+} from '../../core/causal/step-closure';
 import {
   createV4DocumentChange,
   DocumentChange,
@@ -7,7 +17,7 @@ import {
   getV4RecordSteps,
   getV4Steps,
 } from '../../core/change/document-change';
-import { cloneJson, isRecord } from '../../core/change/json';
+import { cloneJson, isRecord, jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { extractV4Between } from '../../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
@@ -16,6 +26,12 @@ import {
   remintIntroducedV4Steps,
 } from '../../core/change/v4/ids';
 import {
+  applyV4RecordSteps,
+  readRecordFieldWriteId,
+  readRecordWriteId,
+} from '../../core/change/v4/record-steps';
+import {
+  type V4Step,
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
 } from '../../core/change/v4/types';
@@ -47,7 +63,10 @@ import type {
   EditorBranchConflict,
   EditorBranchConflictChoice,
 } from '../../interfaces/branch';
-import type { EditorDocumentValue } from '../../interfaces/editor';
+import type {
+  EditorDocumentValue,
+  HistoryMissingParentPolicy,
+} from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
 import { rebaseOver, schemaFingerprintOf, SYNC_REBASE } from '../wire/protocol';
 import type {
@@ -255,17 +274,124 @@ export type CreateLocalOplogOptions = Readonly<{
   storage?: StorageAdapter;
 }>;
 
-/** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, cold merge, and E2EE. */
+/** Options for `LocalOplog.commit`. */
+export type OplogCommitOptions = Readonly<{
+  author?: string;
+  origin?: string;
+  reverts?: readonly OpId[];
+  timestamp?: number;
+  txId?: string;
+}>;
+
+/** Filter for `LocalOplog.entries`. */
+export type OplogEntryFilter = Readonly<{
+  author?: string;
+  origin?: string;
+  txId?: string;
+}>;
+
+/** Discriminated result of `LocalOplog.checkout`. */
+export type OplogCheckoutResult =
+  | Readonly<{
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      status: 'ok';
+      versionVector: VersionVector;
+    }>
+  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
+  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
+
+/** Discriminated result of `LocalOplog.diff`. */
+export type OplogDiffResult =
+  | Readonly<{
+      added: readonly OplogEntry[];
+      change: DocumentChange;
+      commonFrontiers: Frontiers;
+      fromDocument: EditorDocumentValue;
+      removed: readonly OplogEntry[];
+      status: 'ok';
+      toDocument: EditorDocumentValue;
+    }>
+  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
+  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
+
+/** Attributed UTF-16 text span inside a block returned by `LocalOplog.blame`. */
+export type BlameSpan = BlameTextSpan<OpId>;
+
+/** Attributed block entry returned by `LocalOplog.blame`. */
+export type BlockBlame = BlameBlockEntry<OpId>;
+
+/** Discriminated result of `LocalOplog.blame`. */
+export type OplogBlameResult =
+  | Readonly<{
+      blocks: readonly BlockBlame[];
+      frontiers: Frontiers;
+      status: 'ok';
+    }>
+  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
+  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
+
+/** Discriminated selector for causal selective `LocalOplog.revert`. */
+export type OplogRevertTarget =
+  | Readonly<{ author: string; kind: 'author' }>
+  | Readonly<{ kind: 'opIds'; opIds: readonly OpId[] }>
+  | Readonly<{ kind: 'origin'; origin: string }>
+  | Readonly<{ kind: 'spans'; spans: readonly OpSpan[] }>
+  | Readonly<{ kind: 'txId'; txId: string }>;
+
+/** Options for `LocalOplog.revert`. */
+export type OplogRevertOptions = Readonly<{
+  dryRun?: boolean;
+  onMissingParent?: HistoryMissingParentPolicy;
+  revertAuthor?: string;
+  revertOrigin?: string;
+  timestamp?: number;
+  txId?: string;
+}>;
+
+/** Discriminated result of `LocalOplog.revert`. */
+export type OplogRevertResult =
+  | Readonly<{
+      change: DocumentChange;
+      document: EditorDocumentValue;
+      entry: OplogEntry;
+      frontiers: Frontiers;
+      revertedOps: readonly OpId[];
+      skippedOps: readonly OpId[];
+      status: 'applied';
+    }>
+  | Readonly<{
+      change: DocumentChange;
+      document: EditorDocumentValue;
+      frontiers: Frontiers;
+      revertedOps: readonly OpId[];
+      skippedOps: readonly OpId[];
+      status: 'preview';
+    }>
+  | Readonly<{
+      missingParents: readonly string[];
+      reason: string;
+      status: 'blocked';
+    }>
+  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>
+  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
+  | Readonly<{ status: 'empty' }>;
+
+/** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, checkout/diff/blame/revert, cold merge, and E2EE. */
 export type LocalOplog = Readonly<{
+  blame: (frontiers?: Frontiers) => OplogBlameResult;
+  checkout: (frontiers: Frontiers) => OplogCheckoutResult;
   commit: (
     change: DocumentChange | DocumentChangeJson,
-    options?: Readonly<{ timestamp?: number }>
+    options?: OplogCommitOptions
   ) => OplogEntry;
   compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
   conflicts: () => readonly EditorBranchConflict[];
   destroy: () => void;
+  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;
   readonly docId: string;
   document: () => EditorDocumentValue;
+  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];
   export: (mode: OplogExportMode) => Promise<Uint8Array>;
   flush: () => Promise<StorageKey | null>;
   frontiers: () => Frontiers;
@@ -289,6 +415,10 @@ export type LocalOplog = Readonly<{
   resolveConflicts: (
     resolutions: Readonly<Record<string, EditorBranchConflictChoice>>
   ) => OplogEntry | null;
+  revert: (
+    target: OplogRevertTarget,
+    options?: OplogRevertOptions
+  ) => OplogRevertResult;
   rotateEpoch: (record: KeyEpochRecord) => Promise<void>;
   schemaFingerprint: () => Promise<string>;
   shallowRoot: () => Frontiers | null;
@@ -304,11 +434,72 @@ const compareCanonicalEntries = (a: OplogEntry, b: OplogEntry): number => {
 const frontiersKey = (frontiers: Frontiers): string =>
   frontiers.map(formatOpId).join('|');
 
+const buildV4Change = (
+  steps: readonly V4Step[],
+  jsonRecords?: Readonly<
+    Record<string, Readonly<Record<string, string | null>>>
+  >
+): DocumentChange => {
+  const hasRecords =
+    jsonRecords !== undefined && Object.keys(jsonRecords).length > 0;
+
+  if (steps.length === 0 && !hasRecords) return DocumentChange.empty;
+  if (!hasRecords) return createV4DocumentChange(steps);
+
+  return DocumentChange.fromJSON({
+    ...(steps.length > 0 ? { steps: [...steps] } : {}),
+    records: jsonRecords,
+    version: 4,
+  });
+};
+
+const diffPlainRecords = (
+  beforeDoc: JsonEditorValue,
+  afterDoc: JsonEditorValue,
+  mutableSets: ReadonlySet<string>
+): Record<string, Record<string, string | null>> | undefined => {
+  const beforeRecs = recordStoreToJson(getValueRecords(beforeDoc));
+  const afterRecs = recordStoreToJson(getValueRecords(afterDoc));
+  const allSets = new Set([
+    ...Object.keys(beforeRecs),
+    ...Object.keys(afterRecs),
+  ]);
+  const out: Record<string, Record<string, string | null>> = {};
+
+  for (const setName of allSets) {
+    if (
+      setName === V4_RECORD_META_SET ||
+      setName === V4_REGISTER_SET ||
+      mutableSets.has(setName)
+    ) {
+      continue;
+    }
+    const bSet = beforeRecs[setName] ?? {};
+    const aSet = afterRecs[setName] ?? {};
+    const keys = new Set([...Object.keys(bSet), ...Object.keys(aSet)]);
+    const diff: Record<string, string | null> = {};
+
+    for (const id of keys) {
+      const bVal = bSet[id];
+      const aVal = aSet[id];
+
+      if (jsonEqual(bVal, aVal)) continue;
+      diff[id] = aVal === undefined ? null : canonicalJsonString(aVal);
+    }
+    if (Object.keys(diff).length > 0) {
+      out[setName] = diff;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
 const extractRecordOpsFromChange = (
   change: DocumentChange,
   entry: OplogEntry,
   mutableSets: ReadonlySet<string>,
-  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>
+  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>,
+  currentDoc?: JsonEditorValue
 ): readonly RecordCrdtOp[] => {
   const ops: RecordCrdtOp[] = [];
   const stamp = createRecordStamp(
@@ -317,6 +508,7 @@ const extractRecordOpsFromChange = (
     entry.id.counter
   );
   const steps = getV4RecordSteps(change);
+  let checkedRecords = currentDoc ? getValueRecords(currentDoc) : undefined;
 
   for (const step of steps) {
     if (
@@ -327,6 +519,14 @@ const extractRecordOpsFromChange = (
       continue;
     }
     if (step.action === 'put') {
+      if (
+        checkedRecords !== undefined &&
+        step.expectedWriteId !== undefined &&
+        readRecordWriteId(checkedRecords, step.recordSet, step.id) !==
+          step.expectedWriteId
+      ) {
+        continue;
+      }
       const setFields = setFieldsByRecordSet.get(step.recordSet);
 
       ops.push({
@@ -339,21 +539,93 @@ const extractRecordOpsFromChange = (
         ...(setFields && setFields.length > 0 ? { setFields } : {}),
         stamp,
       });
+      if (checkedRecords !== undefined) {
+        checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
+      }
     } else if (step.action === 'patch') {
+      let effectiveDelta = step.delta;
+
+      if (checkedRecords !== undefined && step.expectedWriteIds !== undefined) {
+        const currentChecked = checkedRecords;
+        const expected = step.expectedWriteIds;
+        const fieldMatches = (field: string): boolean =>
+          !Object.hasOwn(expected, field) ||
+          readRecordFieldWriteId(
+            currentChecked,
+            step.recordSet,
+            step.id,
+            field
+          ) === expected[field];
+        const nextSet: Record<string, unknown> = {};
+        const nextUnset: string[] = [];
+        const nextAdd: Record<string, readonly unknown[]> = {};
+        const nextRemove: Record<string, readonly unknown[]> = {};
+
+        if (step.delta.set) {
+          for (const [k, v] of Object.entries(step.delta.set)) {
+            if (fieldMatches(k)) nextSet[k] = v;
+          }
+        }
+        if (step.delta.unset) {
+          for (const k of step.delta.unset) {
+            if (fieldMatches(k)) nextUnset.push(k);
+          }
+        }
+        if (step.delta.add) {
+          for (const [k, v] of Object.entries(step.delta.add)) {
+            if (fieldMatches(k)) nextAdd[k] = v;
+          }
+        }
+        if (step.delta.remove) {
+          for (const [k, v] of Object.entries(step.delta.remove)) {
+            if (fieldMatches(k)) nextRemove[k] = v;
+          }
+        }
+        if (
+          Object.keys(nextSet).length === 0 &&
+          nextUnset.length === 0 &&
+          Object.keys(nextAdd).length === 0 &&
+          Object.keys(nextRemove).length === 0
+        ) {
+          continue;
+        }
+        effectiveDelta = {
+          ...(Object.keys(nextSet).length > 0 ? { set: nextSet } : {}),
+          ...(nextUnset.length > 0 ? { unset: nextUnset } : {}),
+          ...(Object.keys(nextAdd).length > 0 ? { add: nextAdd } : {}),
+          ...(Object.keys(nextRemove).length > 0 ? { remove: nextRemove } : {}),
+        };
+      }
       ops.push({
         action: 'patch',
-        delta: step.delta,
+        delta: effectiveDelta,
         id: step.id,
         recordSet: step.recordSet,
         stamp,
       });
+      if (checkedRecords !== undefined) {
+        checkedRecords = applyV4RecordSteps(checkedRecords, [
+          { ...step, delta: effectiveDelta },
+        ]);
+      }
     } else if (step.action === 'drop') {
+      if (
+        checkedRecords !== undefined &&
+        step.expectedWriteId !== undefined &&
+        readRecordWriteId(checkedRecords, step.recordSet, step.id) !==
+          step.expectedWriteId
+      ) {
+        continue;
+      }
       ops.push({
         action: 'drop',
         id: step.id,
         recordSet: step.recordSet,
         stamp,
       });
+      if (checkedRecords !== undefined) {
+        checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
+      }
     }
   }
 
@@ -461,10 +733,12 @@ const remintCollidingIdsForEntry = (
   change: DocumentChange,
   currentDoc: JsonEditorValue,
   entryIdKey: string
-): DocumentChange => {
+): Readonly<{ change: DocumentChange; idMap: ReadonlyMap<string, string> }> => {
   const steps = getV4Steps(change);
 
-  if (!steps || steps.length === 0) return change;
+  if (!steps || steps.length === 0) {
+    return { change, idMap: new Map() };
+  }
 
   const occupied = collectAllValueElementIds(currentDoc);
   let seq = 0;
@@ -474,9 +748,14 @@ const remintCollidingIdsForEntry = (
     return `lo.${entryIdKey}.${seq.toString(36)}`;
   });
 
-  if (reminted.idMap.size === 0) return change;
+  if (reminted.idMap.size === 0) {
+    return { change, idMap: reminted.idMap };
+  }
 
-  return createV4DocumentChange(reminted.steps, change.toJSON().records);
+  return {
+    change: buildV4Change(reminted.steps, change.toJSON().records),
+    idMap: reminted.idMap,
+  };
 };
 
 /**
@@ -632,6 +911,8 @@ export const createLocalOplog = (
   );
   let shallowRootState: Frontiers | null = null;
   let shallowBaseVvState: VersionVector = Object.freeze({});
+  let shallowLamportFloorState = 0;
+  let shallowRecordCrdtState: RecordCrdtState | null = null;
 
   const readyEntries = new Map<string, OplogEntry>();
   const pendingEntries = new Map<string, OplogEntry>();
@@ -852,21 +1133,142 @@ export const createLocalOplog = (
     return result;
   };
 
+  type AppliedEntryRecord = Readonly<{
+    afterDoc: JsonEditorValue;
+    appliedChange: DocumentChange;
+    beforeDoc: JsonEditorValue;
+    entry: OplogEntry;
+  }>;
+
   const materializeSubset = (
     subset: ReadonlyMap<string, OplogEntry>,
-    sharedStateCache?: Map<string, JsonEditorValue>
+    sharedStateCache?: Map<string, JsonEditorValue>,
+    collectTrace = false
   ): Readonly<{
+    appliedLog: readonly AppliedEntryRecord[];
+    currentlyReverted: ReadonlySet<string>;
     document: EditorDocumentValue;
     recordCrdt: RecordCrdtState;
   }> => {
     const ordered = topologicalOrder(subset);
     let doc: JsonEditorValue = cloneJson(baseDocument);
-    let crdt = seedRecordCrdtFromDocument(
-      baseDocument,
-      mutableRecordSets,
-      setFieldsByRecordSet
-    );
+    let crdt = shallowRecordCrdtState
+      ? cloneJson(shallowRecordCrdtState)
+      : seedRecordCrdtFromDocument(
+          baseDocument,
+          mutableRecordSets,
+          setFieldsByRecordSet
+        );
     const stateCache = sharedStateCache ?? new Map<string, JsonEditorValue>();
+    type IdCreator = Readonly<{ opId: OpId | null; remintedId: string }>;
+    const creatorsByOriginalId = new Map<string, IdCreator[]>();
+    const collidedOriginalIds = new Set<string>();
+    const vvByEntry = new Map<string, Map<string, number>>();
+    const seedBaseCreators = (nodes: readonly unknown[]): void => {
+      for (const item of nodes) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as { children?: readonly unknown[]; id?: unknown };
+
+        if (
+          typeof rec.id === 'string' &&
+          rec.id.length > 0 &&
+          !creatorsByOriginalId.has(rec.id)
+        ) {
+          creatorsByOriginalId.set(rec.id, [
+            { opId: null, remintedId: rec.id },
+          ]);
+        }
+        if (Array.isArray(rec.children)) {
+          seedBaseCreators(rec.children);
+        }
+      }
+    };
+
+    seedBaseCreators(doc.children);
+    if (doc.roots) {
+      for (const rootName of Object.keys(doc.roots)) {
+        if (!Object.hasOwn(doc.roots, rootName)) continue;
+        const children = doc.roots[rootName];
+
+        if (Array.isArray(children)) seedBaseCreators(children);
+      }
+    }
+
+    const registerIntroducedCreators = (
+      change: DocumentChange,
+      opId: OpId,
+      remintMap?: ReadonlyMap<string, string>
+    ): void => {
+      if (remintMap && remintMap.size > 0) {
+        for (const [oldId, newId] of remintMap) {
+          let list = creatorsByOriginalId.get(oldId);
+
+          if (!list) {
+            list = [];
+            creatorsByOriginalId.set(oldId, list);
+          }
+          list.push({ opId, remintedId: newId });
+          collidedOriginalIds.add(oldId);
+        }
+      }
+
+      const steps = getV4Steps(change);
+
+      if (!steps) return;
+      const registerTree = (node: unknown): void => {
+        if (!node || typeof node !== 'object') return;
+        const rec = node as { children?: readonly unknown[]; id?: unknown };
+
+        if (
+          typeof rec.id === 'string' &&
+          rec.id.length > 0 &&
+          !creatorsByOriginalId.has(rec.id)
+        ) {
+          creatorsByOriginalId.set(rec.id, [{ opId, remintedId: rec.id }]);
+        }
+        if (Array.isArray(rec.children)) {
+          for (const child of rec.children) registerTree(child);
+        }
+      };
+
+      for (const step of steps) {
+        if (step.op === 'insert_node' || step.op === 'wrap_inline') {
+          registerTree(step.node);
+        } else if (
+          step.op === 'split_node' &&
+          !creatorsByOriginalId.has(step.newId)
+        ) {
+          creatorsByOriginalId.set(step.newId, [
+            { opId, remintedId: step.newId },
+          ]);
+        }
+      }
+    };
+
+    const hasAnyRevert = ordered.some(
+      (e) => e.reverts !== undefined && e.reverts.length > 0
+    );
+    const trackAppliedRecords = collectTrace || hasAnyRevert;
+    const revertHistory: Array<
+      Readonly<{ key: string; targets: readonly string[] }>
+    > = [];
+    const skippedDuplicateReverts = new Set<string>();
+    const computeCurrentlyReverted = (): Set<string> => {
+      const reverted = new Set<string>();
+
+      for (let i = revertHistory.length - 1; i >= 0; i -= 1) {
+        const item = revertHistory[i];
+
+        if (reverted.has(item.key)) continue;
+        for (const t of item.targets) reverted.add(t);
+      }
+
+      return reverted;
+    };
+    const appliedByKey = new Map<string, AppliedEntryRecord>();
+    const appliedOrder = new Map<string, number>();
+    let nextAppliedSeq = 0;
+    const appliedLog: AppliedEntryRecord[] = [];
 
     if (!stateCache.has('')) {
       stateCache.set('', cloneJson(doc));
@@ -885,7 +1287,7 @@ export const createLocalOplog = (
       if (cached) return cloneJson(cached);
 
       const ancMap = collectAncestors(deps.map(formatOpId), subset);
-      const subResult = materializeSubset(ancMap, stateCache);
+      const subResult = materializeSubset(ancMap, stateCache, false);
       const subDoc = subResult.document as JsonEditorValue;
 
       stateCache.set(cacheKey, cloneJson(subDoc));
@@ -894,30 +1296,241 @@ export const createLocalOplog = (
     };
 
     // Track only the maximal frontier tips of already-applied entries (O(|frontiers|) memory).
-    // Because every element of `appliedFrontiers` has out-degree 0 among applied entries,
-    // an entry causally dominates all previously applied entries iff every tip in
-    // `appliedFrontiers` appears directly in `entry.deps`.
     const appliedFrontiers = new Set<string>();
 
     for (const entry of ordered) {
       const entryKey = formatOpId(entry.id);
       const entryDepKeys = new Set<string>();
+      const depVv = new Map<string, number>();
 
       for (const dep of entry.deps) {
         const depKey = formatOpId(dep);
 
         if (subset.has(depKey)) {
           entryDepKeys.add(depKey);
+          const parentVv = vvByEntry.get(depKey);
+
+          if (parentVv) {
+            for (const [peer, count] of parentVv) {
+              const prev = depVv.get(peer) ?? 0;
+
+              if (count > prev) depVv.set(peer, count);
+            }
+          }
+        }
+      }
+      const entryVv = new Map(depVv);
+
+      entryVv.set(
+        entry.id.peer,
+        Math.max(entryVv.get(entry.id.peer) ?? 0, entry.id.counter)
+      );
+      vvByEntry.set(entryKey, entryVv);
+
+      let rawChange = DocumentChange.fromJSON(entry.change);
+
+      // For every collided original ID, find the earliest canonical creator
+      // observed in this entry's strict causal past (`depVv`): that creator
+      // held the plain ID in this entry's dependency document. If that creator
+      // was reminted in the global replay, translate `oldId -> remintedId`.
+      if (collidedOriginalIds.size > 0) {
+        const remapIds = new Map<string, string>();
+
+        for (const oldId of collidedOriginalIds) {
+          const creators = creatorsByOriginalId.get(oldId);
+
+          if (!creators || creators.length < 2) continue;
+          let winnerInDepDoc: IdCreator | null = null;
+
+          for (const creator of creators) {
+            if (
+              creator.opId === null ||
+              (depVv.get(creator.opId.peer) ?? 0) >= creator.opId.counter
+            ) {
+              winnerInDepDoc = creator;
+              break;
+            }
+          }
+          if (winnerInDepDoc && winnerInDepDoc.remintedId !== oldId) {
+            remapIds.set(oldId, winnerInDepDoc.remintedId);
+          }
+        }
+        if (remapIds.size > 0) {
+          const rawSteps = getV4Steps(rawChange);
+
+          if (rawSteps && rawSteps.length > 0) {
+            const remapped = remapV4StepsIds(rawSteps, remapIds);
+
+            if (remapped !== rawSteps) {
+              rawChange = buildV4Change(remapped, rawChange.toJSON().records);
+            }
+          }
         }
       }
 
-      const rawChange = DocumentChange.fromJSON(entry.change);
+      // Causal revert check: resolve transitive revert-chain status, skip
+      // already-reverted targets (or targets of skipped duplicate reverts), and
+      // recompute only the remaining targets in descending applied order.
+      const entryReverts =
+        entry.reverts !== undefined && entry.reverts.length > 0
+          ? entry.reverts
+          : null;
+      const targetRevertKeys = entryReverts
+        ? entryReverts.map(formatOpId)
+        : null;
+      const currentlyRevertedNow =
+        targetRevertKeys !== null ? computeCurrentlyReverted() : null;
+      const remainingRevertKeys =
+        targetRevertKeys !== null && currentlyRevertedNow !== null
+          ? targetRevertKeys.filter(
+              (k) =>
+                !currentlyRevertedNow.has(k) && !skippedDuplicateReverts.has(k)
+            )
+          : null;
+
+      if (remainingRevertKeys !== null && remainingRevertKeys.length === 0) {
+        skippedDuplicateReverts.add(entryKey);
+        for (const depKey of entryDepKeys) {
+          appliedFrontiers.delete(depKey);
+        }
+        appliedFrontiers.add(entryKey);
+        appliedOrder.set(entryKey, nextAppliedSeq);
+        nextAppliedSeq += 1;
+        if (trackAppliedRecords) {
+          const emptyRec: AppliedEntryRecord = {
+            afterDoc: cloneJson(doc),
+            appliedChange: DocumentChange.empty,
+            beforeDoc: cloneJson(doc),
+            entry,
+          };
+
+          appliedByKey.set(entryKey, emptyRec);
+          if (collectTrace) appliedLog.push(emptyRec);
+        }
+        continue;
+      }
+
+      let partialRevertComputedOnLiveDoc = false;
+
+      if (
+        remainingRevertKeys !== null &&
+        targetRevertKeys !== null &&
+        remainingRevertKeys.length < targetRevertKeys.length
+      ) {
+        let workingDoc: JsonEditorValue = doc;
+        const partialRecordSteps = [];
+        const remainingRecords = [...remainingRevertKeys]
+          .map((k) => appliedByKey.get(k))
+          .filter((r): r is AppliedEntryRecord => r !== undefined)
+          .sort(
+            (a, b) =>
+              (appliedOrder.get(formatOpId(b.entry.id)) ?? 0) -
+              (appliedOrder.get(formatOpId(a.entry.id)) ?? 0)
+          );
+
+        for (const rec of remainingRecords) {
+          if (rec.appliedChange.empty) continue;
+          const rawInv = rec.appliedChange.invert(rec.beforeDoc);
+          const filteredInv = filterConditionalRecordInverseSteps(
+            rawInv,
+            rec.afterDoc,
+            workingDoc
+          );
+
+          if (filteredInv.empty) continue;
+          const filteredInvRecordSteps = getV4RecordSteps(filteredInv);
+          const filteredInvDocSteps = (getV4Steps(filteredInv) ?? []).filter(
+            (s) => s.op !== 'patch_record'
+          );
+          const filteredInvPlainRecords = filteredInv.toJSON().records;
+          const docOnlyInv = buildV4Change(
+            filteredInvDocSteps,
+            filteredInvPlainRecords
+          );
+          const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
+            isSetValued,
+          }).filter((s) => s.op !== 'patch_record');
+          const bridgeChange =
+            bridgeSteps.length > 0
+              ? createV4DocumentChange(bridgeSteps)
+              : DocumentChange.empty;
+          let candidateDocPart = docOnlyInv;
+
+          if (!docOnlyInv.empty && !bridgeChange.empty) {
+            const rebased = rebaseOver(
+              [bridgeChange],
+              docOnlyInv,
+              rec.afterDoc,
+              {
+                ...SYNC_REBASE,
+                ...(gridSpec ? { gridSpec } : {}),
+                isSetValued,
+              }
+            );
+
+            if (rebased.kind !== 'rebased') continue;
+            candidateDocPart = rebased.change;
+          }
+          const candidate = buildV4Change(
+            [
+              ...(getV4Steps(candidateDocPart) ?? []).filter(
+                (s) => s.op !== 'patch_record'
+              ),
+              ...filteredInvRecordSteps,
+            ],
+            candidateDocPart.toJSON().records
+          );
+          const candSteps = getV4Steps(candidate) ?? [];
+          const candRecords = candidate.toJSON().records;
+          const deduped = deduplicateRestoredSteps(workingDoc, candSteps);
+
+          if (!deduped.ok) continue;
+          const liveness = evaluateStepLiveness(
+            workingDoc,
+            deduped.steps,
+            'skip'
+          );
+
+          if (
+            !liveness.ok ||
+            (liveness.appliedSteps.length === 0 && !candRecords)
+          ) {
+            continue;
+          }
+          const stepChange = buildV4Change(liveness.appliedSteps, candRecords);
+
+          if (stepChange.empty) continue;
+          const nextApplied = applyChangeWithDeterministicSalvage(
+            stepChange,
+            workingDoc
+          );
+
+          workingDoc = nextApplied.document;
+          for (const rs of getV4RecordSteps(stepChange)) {
+            partialRecordSteps.push(rs);
+          }
+        }
+
+        const partialDocSteps = extractV4Between(doc, workingDoc, {
+          isSetValued,
+        }).filter((s) => s.op !== 'patch_record');
+        const partialPlainRecords = diffPlainRecords(
+          doc,
+          workingDoc,
+          mutableRecordSets
+        );
+        const combinedSteps = [...partialDocSteps, ...partialRecordSteps];
+
+        rawChange = buildV4Change(combinedSteps, partialPlainRecords);
+        partialRevertComputedOnLiveDoc = true;
+      }
 
       for (const recOp of extractRecordOpsFromChange(
         rawChange,
         entry,
         mutableRecordSets,
-        setFieldsByRecordSet
+        setFieldsByRecordSet,
+        doc
       )) {
         crdt = applyRecordCrdtOp(crdt, recOp);
       }
@@ -931,20 +1544,26 @@ export const createLocalOplog = (
         }
       }
       let nextChange = rawChange;
+      let remintMap: ReadonlyMap<string, string> | undefined;
 
-      if (!isLinear) {
+      if (!isLinear && !partialRevertComputedOnLiveDoc) {
         const depDoc = getStateAtDeps(entry.deps);
         const reminted = remintCollidingIdsForEntry(rawChange, doc, entryKey);
+
+        if (reminted.idMap.size > 0) {
+          remintMap = reminted.idMap;
+        }
+
         const deltaSteps = extractV4Between(depDoc, doc, { isSetValued });
         const bridgeChange =
           deltaSteps.length > 0
             ? createV4DocumentChange(deltaSteps)
             : DocumentChange.empty;
 
-        nextChange = reminted;
+        nextChange = reminted.change;
 
-        if (!bridgeChange.empty) {
-          const rebased = rebaseOver([bridgeChange], reminted, depDoc, {
+        if (!bridgeChange.empty && !nextChange.empty) {
+          const rebased = rebaseOver([bridgeChange], reminted.change, depDoc, {
             ...SYNC_REBASE,
             ...(gridSpec ? { gridSpec } : {}),
             isSetValued,
@@ -956,14 +1575,22 @@ export const createLocalOplog = (
         }
       }
 
+      const beforeEntryDoc = trackAppliedRecords ? cloneJson(doc) : doc;
       const applied = applyChangeWithDeterministicSalvage(nextChange, doc);
 
       doc = applied.document;
+      registerIntroducedCreators(applied.applied, entry.id, remintMap);
+
+      if (remainingRevertKeys !== null && remainingRevertKeys.length > 0) {
+        revertHistory.push({ key: entryKey, targets: remainingRevertKeys });
+      }
 
       for (const depKey of entryDepKeys) {
         appliedFrontiers.delete(depKey);
       }
       appliedFrontiers.add(entryKey);
+      appliedOrder.set(entryKey, nextAppliedSeq);
+      nextAppliedSeq += 1;
       const docWithRecords = applyMaterializedRecords(
         doc,
         crdt,
@@ -971,13 +1598,31 @@ export const createLocalOplog = (
       );
 
       doc = docWithRecords;
+      if (trackAppliedRecords) {
+        const appliedRec: AppliedEntryRecord = {
+          afterDoc: cloneJson(doc),
+          appliedChange: applied.applied,
+          beforeDoc: beforeEntryDoc,
+          entry,
+        };
+
+        appliedByKey.set(entryKey, appliedRec);
+        if (collectTrace) {
+          appliedLog.push(appliedRec);
+        }
+      }
     }
 
     const finalDoc = cloneJson(doc) as EditorDocumentValue;
 
     validateDocument(finalDoc);
 
-    return { document: finalDoc, recordCrdt: crdt };
+    return {
+      appliedLog,
+      currentlyReverted: computeCurrentlyReverted(),
+      document: finalDoc,
+      recordCrdt: crdt,
+    };
   };
 
   const recomputeCoordinates = (): void => {
@@ -1138,7 +1783,7 @@ export const createLocalOplog = (
 
   const commitInternal = (
     changeInput: DocumentChange | DocumentChangeJson,
-    commitOptions?: Readonly<{ timestamp?: number }>
+    commitOptions?: OplogCommitOptions
   ): OplogEntry => {
     assertAlive();
     const change =
@@ -1150,13 +1795,27 @@ export const createLocalOplog = (
     const nextLamport = maxLamport + 1;
     const id: OpId = Object.freeze({ counter: nextCounter, peer: peerId });
     const deps = currentFrontiers;
+    const normalizedReverts =
+      commitOptions?.reverts && commitOptions.reverts.length > 0
+        ? normalizeFrontiers(commitOptions.reverts)
+        : undefined;
     const unsigned: Omit<OplogEntry, 'contentHash'> = {
+      ...(commitOptions?.author !== undefined
+        ? { author: commitOptions.author }
+        : {}),
       change: changeJson,
       deps,
       id,
       lamport: nextLamport,
+      ...(commitOptions?.origin !== undefined
+        ? { origin: commitOptions.origin }
+        : {}),
+      ...(normalizedReverts ? { reverts: normalizedReverts } : {}),
       ...(commitOptions?.timestamp !== undefined
         ? { timestamp: commitOptions.timestamp }
+        : {}),
+      ...(commitOptions?.txId !== undefined
+        ? { txId: commitOptions.txId }
         : {}),
       ...(options.e2ee
         ? { writerDeviceId: options.e2ee.identity.deviceId }
@@ -1223,6 +1882,12 @@ export const createLocalOplog = (
           : {}),
         schema,
         ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
+        ...(shallowRootState
+          ? { shallowLamportFloor: shallowLamportFloorState }
+          : {}),
+        ...(shallowRootState && shallowRecordCrdtState
+          ? { shallowRecordCrdt: cloneJson(shallowRecordCrdtState) }
+          : {}),
         ...(shallowRootState ? { shallowRoot: shallowRootState } : {}),
       });
     }
@@ -1274,6 +1939,14 @@ export const createLocalOplog = (
         }
       }
 
+      let rootLamportFloor = shallowLamportFloorState;
+
+      for (const ancEntry of ancMap.values()) {
+        if (ancEntry.lamport > rootLamportFloor) {
+          rootLamportFloor = ancEntry.lamport;
+        }
+      }
+
       return encodeOplogPayload({
         baseDocument: cloneJson(materializedAtRoot.document),
         docId,
@@ -1288,6 +1961,10 @@ export const createLocalOplog = (
           : {}),
         schema,
         shallowBaseVv: targetVv,
+        shallowLamportFloor: rootLamportFloor,
+        ...(mutableRecordSets.size > 0
+          ? { shallowRecordCrdt: cloneJson(materializedAtRoot.recordCrdt) }
+          : {}),
         shallowRoot: targetFrontiers,
       });
     }
@@ -1405,6 +2082,8 @@ export const createLocalOplog = (
     const savedRecordCrdt = currentRecordCrdt;
     const savedShallowRoot = shallowRootState;
     const savedShallowBaseVv = shallowBaseVvState;
+    const savedShallowLamportFloor = shallowLamportFloorState;
+    const savedShallowRecordCrdt = shallowRecordCrdtState;
     const savedReadyEntries = new Map(readyEntries);
     const savedPendingEntries = new Map(pendingEntries);
     const savedFrontiers = currentFrontiers;
@@ -1421,6 +2100,8 @@ export const createLocalOplog = (
       currentRecordCrdt = savedRecordCrdt;
       shallowRootState = savedShallowRoot;
       shallowBaseVvState = savedShallowBaseVv;
+      shallowLamportFloorState = savedShallowLamportFloor;
+      shallowRecordCrdtState = savedShallowRecordCrdt;
       readyEntries.clear();
       for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
       pendingEntries.clear();
@@ -1455,6 +2136,13 @@ export const createLocalOplog = (
         if (payload.mode === 'shallow-snapshot') {
           shallowRootState = payload.shallowRoot ?? Object.freeze([]);
           shallowBaseVvState = payload.shallowBaseVv ?? Object.freeze({});
+          shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
+          shallowRecordCrdtState = payload.shallowRecordCrdt
+            ? cloneJson(payload.shallowRecordCrdt)
+            : null;
+          if (shallowLamportFloorState > maxLamport) {
+            maxLamport = shallowLamportFloorState;
+          }
         }
         snapshotAdopted = true;
         hasAuthoritativeBase = true;
@@ -1490,6 +2178,13 @@ export const createLocalOplog = (
           baseDocument = cloneJson(payload.baseDocument);
           shallowRootState = payload.shallowRoot;
           shallowBaseVvState = payload.shallowBaseVv;
+          shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
+          shallowRecordCrdtState = payload.shallowRecordCrdt
+            ? cloneJson(payload.shallowRecordCrdt)
+            : null;
+          if (shallowLamportFloorState > maxLamport) {
+            maxLamport = shallowLamportFloorState;
+          }
           snapshotAdopted = true;
           hasAuthoritativeBase = true;
         }
@@ -2019,8 +2714,781 @@ export const createLocalOplog = (
     return Object.freeze([...snapChunks, ...incChunks]);
   };
 
+  type ValidatedFrontiers =
+    | Readonly<{
+        ancMap: Map<string, OplogEntry>;
+        frontiers: Frontiers;
+        status: 'ok';
+        vv: VersionVector;
+      }>
+    | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
+    | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
+
+  const validateCausalFrontiers = (
+    rawFrontiers: Frontiers
+  ): ValidatedFrontiers => {
+    const normalized = normalizeFrontiers(rawFrontiers);
+
+    if (normalized.length === 0) {
+      if (shallowRootState !== null) {
+        return { shallowRoot: shallowRootState, status: 'before-shallow-root' };
+      }
+
+      return {
+        ancMap: new Map(),
+        frontiers: normalized,
+        status: 'ok',
+        vv: Object.freeze({}),
+      };
+    }
+
+    if (
+      shallowRootState !== null &&
+      frontiersEqual(normalized, shallowRootState)
+    ) {
+      return {
+        ancMap: new Map(),
+        frontiers: normalized,
+        status: 'ok',
+        vv: shallowBaseVvState,
+      };
+    }
+
+    const missing: OpId[] = [];
+    let sawPruned = false;
+
+    for (const tip of normalized) {
+      const key = formatOpId(tip);
+
+      if (readyEntries.has(key)) continue;
+      if (
+        shallowRootState !== null &&
+        (shallowRootState.some((r) => compareOpId(r, tip) === 0) ||
+          versionVectorContains(shallowBaseVvState, tip))
+      ) {
+        sawPruned = true;
+        continue;
+      }
+      missing.push(tip);
+    }
+
+    if (missing.length > 0) {
+      return {
+        missing: normalizeFrontiers(missing),
+        status: 'missing-frontiers',
+      };
+    }
+
+    const ancMap = collectAncestors(normalized.map(formatOpId), readyEntries);
+
+    // Every shallowRoot tip must either be explicitly in `normalized` or causally
+    // reached via `ancMap`'s dependency edges; otherwise the frontier predates shallowRoot.
+    if (shallowRootState !== null) {
+      const reachedShallowTips = new Set<string>();
+
+      for (const tip of normalized) {
+        if (shallowRootState.some((r) => compareOpId(r, tip) === 0)) {
+          reachedShallowTips.add(formatOpId(tip));
+        }
+      }
+      for (const ancEntry of ancMap.values()) {
+        for (const dep of ancEntry.deps) {
+          if (shallowRootState.some((r) => compareOpId(r, dep) === 0)) {
+            reachedShallowTips.add(formatOpId(dep));
+          }
+        }
+      }
+      const coversShallowRoot = shallowRootState.every((rootTip) =>
+        reachedShallowTips.has(formatOpId(rootTip))
+      );
+
+      if (!coversShallowRoot || (sawPruned && ancMap.size === 0)) {
+        return { shallowRoot: shallowRootState, status: 'before-shallow-root' };
+      }
+    }
+
+    const vv = computeFrontiersToVv(normalized) ?? shallowBaseVvState;
+
+    return { ancMap, frontiers: normalized, status: 'ok', vv };
+  };
+
+  const maximalTipsOf = (pool: ReadonlyMap<string, OplogEntry>): Frontiers => {
+    if (pool.size === 0) {
+      return shallowRootState ?? Object.freeze([]);
+    }
+    const referenced = new Set<string>();
+
+    for (const entry of pool.values()) {
+      for (const dep of entry.deps) {
+        referenced.add(formatOpId(dep));
+      }
+    }
+    const tips: OpId[] = [];
+
+    for (const [key, entry] of pool) {
+      if (!referenced.has(key)) tips.push(entry.id);
+    }
+
+    return normalizeFrontiers(tips);
+  };
+
+  const filterConditionalRecordInverseSteps = (
+    invChange: DocumentChange,
+    entryAfterDoc: JsonEditorValue,
+    workingDoc: JsonEditorValue
+  ): DocumentChange => {
+    const rawJson = invChange.toJSON();
+    const recordSteps = getV4RecordSteps(invChange);
+    const hasPlainRecords =
+      rawJson.records !== undefined && Object.keys(rawJson.records).length > 0;
+    const docSteps = getV4Steps(invChange) ?? [];
+    const nonRecordSteps = docSteps.filter((s) => s.op !== 'patch_record');
+
+    if (recordSteps.length === 0 && !hasPlainRecords) return invChange;
+
+    const afterRecords = recordStoreToJson(getValueRecords(entryAfterDoc));
+    const workingStore = getValueRecords(workingDoc);
+    const currentRecords = recordStoreToJson(workingStore);
+    const filteredRecordSteps = [];
+
+    for (const recStep of recordSteps) {
+      if (!mutableRecordSets.has(recStep.recordSet)) {
+        filteredRecordSteps.push(recStep);
+        continue;
+      }
+      const afterRec = afterRecords[recStep.recordSet]?.[recStep.id];
+      const liveRec = currentRecords[recStep.recordSet]?.[recStep.id];
+
+      if (recStep.action === 'patch') {
+        const nextSet: Record<string, unknown> = {};
+        const nextUnset: string[] = [];
+        const reboundExpectedWriteIds: Record<string, string | null> = {};
+
+        if (recStep.delta.set) {
+          for (const [field, val] of Object.entries(recStep.delta.set)) {
+            // Only revert field if live record still holds what the reverted entry wrote.
+            const liveField = isRecord(liveRec) ? liveRec[field] : undefined;
+            const afterField = isRecord(afterRec) ? afterRec[field] : undefined;
+
+            if (jsonEqual(liveField, afterField)) {
+              nextSet[field] = val;
+              reboundExpectedWriteIds[field] = readRecordFieldWriteId(
+                workingStore,
+                recStep.recordSet,
+                recStep.id,
+                field
+              );
+            }
+          }
+        }
+        if (recStep.delta.unset) {
+          for (const field of recStep.delta.unset) {
+            const liveField = isRecord(liveRec) ? liveRec[field] : undefined;
+            const afterField = isRecord(afterRec) ? afterRec[field] : undefined;
+
+            if (jsonEqual(liveField, afterField)) {
+              nextUnset.push(field);
+              reboundExpectedWriteIds[field] = readRecordFieldWriteId(
+                workingStore,
+                recStep.recordSet,
+                recStep.id,
+                field
+              );
+            }
+          }
+        }
+        if (recStep.delta.add) {
+          for (const field of Object.keys(recStep.delta.add)) {
+            reboundExpectedWriteIds[field] = readRecordFieldWriteId(
+              workingStore,
+              recStep.recordSet,
+              recStep.id,
+              field
+            );
+          }
+        }
+        if (recStep.delta.remove) {
+          for (const field of Object.keys(recStep.delta.remove)) {
+            reboundExpectedWriteIds[field] = readRecordFieldWriteId(
+              workingStore,
+              recStep.recordSet,
+              recStep.id,
+              field
+            );
+          }
+        }
+        if (
+          Object.keys(nextSet).length > 0 ||
+          nextUnset.length > 0 ||
+          recStep.delta.add ||
+          recStep.delta.remove
+        ) {
+          filteredRecordSteps.push({
+            ...recStep,
+            delta: {
+              ...(Object.keys(nextSet).length > 0 ? { set: nextSet } : {}),
+              ...(nextUnset.length > 0 ? { unset: nextUnset } : {}),
+              ...(recStep.delta.add ? { add: recStep.delta.add } : {}),
+              ...(recStep.delta.remove ? { remove: recStep.delta.remove } : {}),
+            },
+            ...(recStep.expectedWriteIds !== undefined
+              ? { expectedWriteIds: reboundExpectedWriteIds }
+              : {}),
+          });
+        }
+      } else if (recStep.action === 'drop') {
+        if (jsonEqual(liveRec, afterRec)) {
+          filteredRecordSteps.push({
+            ...recStep,
+            ...(recStep.expectedWriteId !== undefined
+              ? {
+                  expectedWriteId: readRecordWriteId(
+                    workingStore,
+                    recStep.recordSet,
+                    recStep.id
+                  ),
+                }
+              : {}),
+          });
+        }
+      } else if (
+        recStep.action === 'put' &&
+        (afterRec === undefined
+          ? liveRec === undefined
+          : jsonEqual(liveRec, afterRec))
+      ) {
+        filteredRecordSteps.push({
+          ...recStep,
+          ...(recStep.expectedWriteId !== undefined
+            ? {
+                expectedWriteId: readRecordWriteId(
+                  workingStore,
+                  recStep.recordSet,
+                  recStep.id
+                ),
+              }
+            : {}),
+        });
+      }
+    }
+
+    let filteredRecords: typeof rawJson.records;
+
+    if (rawJson.records) {
+      const nextRecords: Record<string, Record<string, string | null>> = {};
+
+      for (const [setName, entries] of Object.entries(rawJson.records)) {
+        if (!mutableRecordSets.has(setName)) {
+          nextRecords[setName] = entries;
+          continue;
+        }
+        const keptEntries: Record<string, string | null> = {};
+
+        for (const [recId, rawVal] of Object.entries(entries)) {
+          const afterRec = afterRecords[setName]?.[recId];
+          const liveRec = currentRecords[setName]?.[recId];
+
+          if (
+            afterRec === undefined
+              ? liveRec === undefined
+              : jsonEqual(liveRec, afterRec)
+          ) {
+            keptEntries[recId] = rawVal;
+          }
+        }
+        if (Object.keys(keptEntries).length > 0) {
+          nextRecords[setName] = keptEntries;
+        }
+      }
+      if (Object.keys(nextRecords).length > 0) {
+        filteredRecords = nextRecords;
+      }
+    }
+
+    const nextSteps = [...nonRecordSteps, ...filteredRecordSteps];
+
+    return buildV4Change(nextSteps, filteredRecords);
+  };
+
   const oplog: LocalOplog = Object.freeze({
+    blame: (frontiers?: Frontiers): OplogBlameResult => {
+      assertAlive();
+      const targetFrontiers = frontiers ?? currentFrontiers;
+      const validated = validateCausalFrontiers(targetFrontiers);
+
+      if (validated.status !== 'ok') {
+        return Object.freeze(validated);
+      }
+
+      const materialized = materializeSubset(validated.ancMap, undefined, true);
+      const trace: Array<AppliedOpTraceEntry<OpId>> =
+        materialized.appliedLog.map(
+          ({ appliedChange, beforeDoc, afterDoc, entry }) => {
+            let steps = getV4Steps(appliedChange);
+
+            if ((!steps || steps.length === 0) && !appliedChange.empty) {
+              try {
+                steps = extractV4Between(beforeDoc, afterDoc, { isSetValued });
+              } catch {
+                steps = [];
+              }
+            }
+
+            return {
+              attribution: Object.freeze({
+                ...(entry.author !== undefined ? { author: entry.author } : {}),
+                opId: entry.id,
+                ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+                ...(entry.timestamp !== undefined
+                  ? { timestamp: entry.timestamp }
+                  : {}),
+              }),
+              steps: steps ?? [],
+            };
+          }
+        );
+
+      const blocks = computeDocumentBlame(
+        baseDocument as JsonEditorValue,
+        materialized.document as JsonEditorValue,
+        trace
+      );
+
+      return Object.freeze({
+        blocks,
+        frontiers: validated.frontiers,
+        status: 'ok',
+      });
+    },
+    checkout: (frontiers: Frontiers): OplogCheckoutResult => {
+      assertAlive();
+      const validated = validateCausalFrontiers(frontiers);
+
+      if (validated.status !== 'ok') {
+        return Object.freeze(validated);
+      }
+
+      const materialized = materializeSubset(validated.ancMap);
+
+      return Object.freeze({
+        document: materialized.document,
+        frontiers: validated.frontiers,
+        status: 'ok',
+        versionVector: validated.vv,
+      });
+    },
     commit: (change, commitOptions) => commitInternal(change, commitOptions),
+    diff: (from: Frontiers, to: Frontiers): OplogDiffResult => {
+      assertAlive();
+      const fromValidated = validateCausalFrontiers(from);
+
+      if (fromValidated.status !== 'ok') {
+        return Object.freeze(fromValidated);
+      }
+      const toValidated = validateCausalFrontiers(to);
+
+      if (toValidated.status !== 'ok') {
+        return Object.freeze(toValidated);
+      }
+
+      const commonPool = new Map<string, OplogEntry>();
+      const addedPool = new Map<string, OplogEntry>();
+      const removedPool = new Map<string, OplogEntry>();
+
+      for (const [key, entry] of toValidated.ancMap) {
+        if (fromValidated.ancMap.has(key)) {
+          commonPool.set(key, entry);
+        } else {
+          addedPool.set(key, entry);
+        }
+      }
+      for (const [key, entry] of fromValidated.ancMap) {
+        if (!toValidated.ancMap.has(key)) {
+          removedPool.set(key, entry);
+        }
+      }
+
+      const sharedCache = new Map<string, JsonEditorValue>();
+      const fromMat = materializeSubset(fromValidated.ancMap, sharedCache);
+      const toMat = materializeSubset(toValidated.ancMap, sharedCache);
+      const change = documentChangeBetween(fromMat.document, toMat.document, {
+        isSetValued,
+      });
+
+      return Object.freeze({
+        added: Object.freeze(topologicalOrder(addedPool)),
+        change,
+        commonFrontiers: maximalTipsOf(commonPool),
+        fromDocument: fromMat.document,
+        removed: Object.freeze(topologicalOrder(removedPool)),
+        status: 'ok',
+        toDocument: toMat.document,
+      });
+    },
+    entries: (filter?: OplogEntryFilter): readonly OplogEntry[] => {
+      assertAlive();
+      const ordered = topologicalOrder(readyEntries);
+
+      if (!filter) return Object.freeze(ordered);
+
+      return Object.freeze(
+        ordered.filter((entry) => {
+          if (filter.author !== undefined && entry.author !== filter.author) {
+            return false;
+          }
+          if (filter.origin !== undefined && entry.origin !== filter.origin) {
+            return false;
+          }
+          if (filter.txId !== undefined && entry.txId !== filter.txId) {
+            return false;
+          }
+
+          return true;
+        })
+      );
+    },
+    revert: (
+      target: OplogRevertTarget,
+      revertOptions: OplogRevertOptions = {}
+    ): OplogRevertResult => {
+      assertAlive();
+      const missingParentPolicy = revertOptions.onMissingParent ?? 'block';
+      const targetKeys = new Set<string>();
+      const missing: OpId[] = [];
+      let sawPruned = false;
+
+      if (target.kind === 'opIds') {
+        for (const id of target.opIds) {
+          const key = formatOpId(id);
+
+          if (readyEntries.has(key)) {
+            targetKeys.add(key);
+          } else if (
+            shallowRootState !== null &&
+            versionVectorContains(shallowBaseVvState, id)
+          ) {
+            sawPruned = true;
+          } else {
+            missing.push(id);
+          }
+        }
+      } else if (target.kind === 'spans') {
+        for (const span of target.spans) {
+          for (let offset = 0; offset < span.len; offset += 1) {
+            const id: OpId = {
+              counter: span.counter + offset,
+              peer: span.peer,
+            };
+            const key = formatOpId(id);
+
+            if (readyEntries.has(key)) {
+              targetKeys.add(key);
+            } else if (
+              shallowRootState !== null &&
+              versionVectorContains(shallowBaseVvState, id)
+            ) {
+              sawPruned = true;
+            } else {
+              missing.push(id);
+            }
+          }
+        }
+      } else {
+        for (const [key, entry] of readyEntries) {
+          if (
+            (target.kind === 'author' && entry.author === target.author) ||
+            (target.kind === 'origin' && entry.origin === target.origin) ||
+            (target.kind === 'txId' && entry.txId === target.txId)
+          ) {
+            targetKeys.add(key);
+          }
+        }
+      }
+
+      if (missing.length > 0) {
+        return Object.freeze({
+          missing: normalizeFrontiers(missing),
+          status: 'missing-frontiers',
+        });
+      }
+      if (sawPruned && shallowRootState !== null) {
+        return Object.freeze({
+          shallowRoot: shallowRootState,
+          status: 'before-shallow-root',
+        });
+      }
+      if (targetKeys.size === 0) {
+        return Object.freeze({ status: 'empty' });
+      }
+
+      const materialized = materializeSubset(readyEntries, undefined, true);
+      const targetRecords = materialized.appliedLog
+        .filter((rec) => {
+          const key = formatOpId(rec.entry.id);
+
+          return (
+            targetKeys.has(key) && !materialized.currentlyReverted.has(key)
+          );
+        })
+        .reverse();
+
+      if (targetRecords.length === 0) {
+        return Object.freeze({ status: 'empty' });
+      }
+
+      let workingDoc: JsonEditorValue = currentDocument;
+      const appliedRecordSteps = [];
+      const revertedOps: OpId[] = [];
+      const skippedOps: OpId[] = [];
+
+      for (const rec of targetRecords) {
+        if (rec.appliedChange.empty) {
+          skippedOps.push(rec.entry.id);
+          continue;
+        }
+
+        const rawInverse = rec.appliedChange.invert(rec.beforeDoc);
+        const filteredInverse = filterConditionalRecordInverseSteps(
+          rawInverse,
+          rec.afterDoc,
+          workingDoc
+        );
+
+        if (filteredInverse.empty) {
+          skippedOps.push(rec.entry.id);
+          continue;
+        }
+
+        const filteredRecordSteps = getV4RecordSteps(filteredInverse);
+        const filteredDocSteps = (getV4Steps(filteredInverse) ?? []).filter(
+          (s) => s.op !== 'patch_record'
+        );
+        const filteredPlainRecords = filteredInverse.toJSON().records;
+        const docOnlyInverse = buildV4Change(
+          filteredDocSteps,
+          filteredPlainRecords
+        );
+        const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
+          isSetValued,
+        }).filter((s) => s.op !== 'patch_record');
+        const bridgeChange =
+          bridgeSteps.length > 0
+            ? createV4DocumentChange(bridgeSteps)
+            : DocumentChange.empty;
+
+        let candidateDocPart = docOnlyInverse;
+
+        if (!docOnlyInverse.empty && !bridgeChange.empty) {
+          const rebased = rebaseOver(
+            [bridgeChange],
+            docOnlyInverse,
+            rec.afterDoc,
+            {
+              ...SYNC_REBASE,
+              ...(gridSpec ? { gridSpec } : {}),
+              isSetValued,
+            }
+          );
+
+          if (rebased.kind !== 'rebased') {
+            const rawSteps = getV4Steps(docOnlyInverse) ?? [];
+            const rawLiveness = evaluateStepLiveness(
+              workingDoc,
+              rawSteps,
+              missingParentPolicy
+            );
+
+            if (!rawLiveness.ok) {
+              return Object.freeze({
+                missingParents: rawLiveness.missingParents,
+                reason: rawLiveness.reason,
+                status: 'blocked',
+              });
+            }
+            if (
+              missingParentPolicy === 'skip' &&
+              rawLiveness.missingParents.length > 0
+            ) {
+              const rawRecords = docOnlyInverse.toJSON().records;
+
+              if (
+                rawLiveness.appliedSteps.length === 0 &&
+                !rawRecords &&
+                filteredRecordSteps.length === 0
+              ) {
+                skippedOps.push(rec.entry.id);
+                continue;
+              }
+              if (rawLiveness.appliedSteps.length > 0 || rawRecords) {
+                const survivingChange = buildV4Change(
+                  rawLiveness.appliedSteps,
+                  rawRecords
+                );
+                const reRebased = rebaseOver(
+                  [bridgeChange],
+                  survivingChange,
+                  rec.afterDoc,
+                  {
+                    ...SYNC_REBASE,
+                    ...(gridSpec ? { gridSpec } : {}),
+                    isSetValued,
+                  }
+                );
+
+                if (reRebased.kind !== 'rebased') {
+                  return Object.freeze({
+                    missingParents: rawLiveness.missingParents,
+                    reason: 'rebase-conflict',
+                    status: 'blocked',
+                  });
+                }
+                candidateDocPart = reRebased.change;
+              } else {
+                candidateDocPart = DocumentChange.empty;
+              }
+            } else {
+              return Object.freeze({
+                missingParents: [],
+                reason: 'rebase-conflict',
+                status: 'blocked',
+              });
+            }
+          } else {
+            candidateDocPart = rebased.change;
+          }
+        }
+
+        const candidateChange = buildV4Change(
+          [
+            ...(getV4Steps(candidateDocPart) ?? []).filter(
+              (s) => s.op !== 'patch_record'
+            ),
+            ...filteredRecordSteps,
+          ],
+          candidateDocPart.toJSON().records
+        );
+
+        const candidateSteps = getV4Steps(candidateChange) ?? [];
+        const deduped = deduplicateRestoredSteps(workingDoc, candidateSteps);
+
+        if (!deduped.ok) {
+          return Object.freeze({
+            missingParents: deduped.conflictingIds,
+            reason: deduped.reason,
+            status: 'blocked',
+          });
+        }
+
+        const liveness = evaluateStepLiveness(
+          workingDoc,
+          deduped.steps,
+          missingParentPolicy
+        );
+
+        if (!liveness.ok) {
+          return Object.freeze({
+            missingParents: liveness.missingParents,
+            reason: liveness.reason,
+            status: 'blocked',
+          });
+        }
+
+        const candidateRecords = candidateChange.toJSON().records;
+
+        if (liveness.appliedSteps.length === 0 && !candidateRecords) {
+          skippedOps.push(rec.entry.id);
+          continue;
+        }
+
+        const stepChange = buildV4Change(
+          liveness.appliedSteps,
+          candidateRecords
+        );
+
+        if (stepChange.empty) {
+          skippedOps.push(rec.entry.id);
+          continue;
+        }
+
+        try {
+          const nextWorking = stepChange.apply(workingDoc);
+
+          validateDocument(nextWorking as EditorDocumentValue);
+          workingDoc = nextWorking;
+          for (const rs of getV4RecordSteps(stepChange)) {
+            appliedRecordSteps.push(rs);
+          }
+          revertedOps.push(rec.entry.id);
+        } catch {
+          return Object.freeze({
+            missingParents: liveness.missingParents,
+            reason:
+              missingParentPolicy === 'skip'
+                ? 'invalid-after-skip'
+                : 'deleted-parent',
+            status: 'blocked',
+          });
+        }
+      }
+
+      const docOnlySteps = extractV4Between(currentDocument, workingDoc, {
+        isSetValued,
+      }).filter((s) => s.op !== 'patch_record');
+      const netPlainRecords = diffPlainRecords(
+        currentDocument,
+        workingDoc,
+        mutableRecordSets
+      );
+      const netSteps = [...docOnlySteps, ...appliedRecordSteps];
+      const netChange =
+        netSteps.length > 0 || netPlainRecords !== undefined
+          ? buildV4Change(netSteps, netPlainRecords)
+          : documentChangeBetween(currentDocument, workingDoc, {
+              isSetValued,
+            });
+
+      if (netChange.empty) {
+        return Object.freeze({ status: 'empty' });
+      }
+
+      const normalizedReverted = normalizeFrontiers(revertedOps);
+      const normalizedSkipped = normalizeFrontiers(skippedOps);
+
+      if (revertOptions.dryRun === true) {
+        return Object.freeze({
+          change: netChange,
+          document: cloneJson(workingDoc) as EditorDocumentValue,
+          frontiers: currentFrontiers,
+          revertedOps: normalizedReverted,
+          skippedOps: normalizedSkipped,
+          status: 'preview',
+        });
+      }
+
+      const entry = commitInternal(netChange, {
+        ...(revertOptions.revertAuthor !== undefined
+          ? { author: revertOptions.revertAuthor }
+          : {}),
+        origin: revertOptions.revertOrigin ?? 'undo',
+        reverts: normalizedReverted,
+        ...(revertOptions.timestamp !== undefined
+          ? { timestamp: revertOptions.timestamp }
+          : {}),
+        ...(revertOptions.txId !== undefined
+          ? { txId: revertOptions.txId }
+          : {}),
+      });
+
+      return Object.freeze({
+        change: netChange,
+        document: cloneJson(currentDocument),
+        entry,
+        frontiers: currentFrontiers,
+        revertedOps: normalizedReverted,
+        skippedOps: normalizedSkipped,
+        status: 'applied',
+      });
+    },
     compact: async (compactOptions = {}) => {
       assertAlive();
       if (!storage) {
@@ -2104,13 +3572,27 @@ export const createLocalOplog = (
             targetFrontiers.map(formatOpId),
             readyEntries
           );
+          const materializedAtRoot = materializeSubset(ancMap);
+          let nextFloor = shallowLamportFloorState;
 
-          baseDocument = cloneJson(materializeSubset(ancMap).document);
+          for (const ancEntry of ancMap.values()) {
+            if (ancEntry.lamport > nextFloor) {
+              nextFloor = ancEntry.lamport;
+            }
+          }
+
+          baseDocument = cloneJson(materializedAtRoot.document);
           for (const ancKey of ancMap.keys()) {
             readyEntries.delete(ancKey);
           }
           shallowRootState = targetFrontiers;
           shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
+          shallowLamportFloorState = nextFloor;
+          shallowRecordCrdtState =
+            mutableRecordSets.size > 0
+              ? cloneJson(materializedAtRoot.recordCrdt)
+              : null;
+          if (nextFloor > maxLamport) maxLamport = nextFloor;
           rebuildMaterializedState();
         }
       }

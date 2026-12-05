@@ -58,7 +58,7 @@ import {
   proposedSurvivalOf,
 } from './proposed';
 import { type SpareSite, storesSpares } from './reserves';
-import { slotFate } from './resolve';
+import { collectOrderedPrefixContractions, slotFate } from './resolve';
 
 type Mark = Readonly<{
   at: number;
@@ -468,22 +468,23 @@ export const completeProposed = (
         occupant?: (slot: number, candidate: Descendant) => PrefixOccupantFate
       ) => completeChildrenAt(input.editor, site, children, root, occupant);
       const beforeNodes = before as readonly Descendant[];
-      // A start child joins an earlier one when a pending join folds it into
-      // live text or the change joins it away outright, as recording a
-      // Backspace that withdraws the writer's own split does.
-      const foldedStart = new Set(
-        before.filter((_, at) => {
-          const item = moved[at];
-
-          return item
-            ? keptJoins.has(item.node)
-            : item === null &&
-                joinedAway(
-                  beforeIndex,
-                  rootChange,
-                  getDefined(beforeEntries[at]).path
-                );
-        })
+      const prefixSlots = content.prefix?.length ?? 0;
+      const contracted = collectOrderedPrefixContractions(
+        beforeNodes,
+        prefixSlots,
+        {
+          isJoinedAwayAt: (at) =>
+            joinedAway(
+              beforeIndex,
+              rootChange,
+              getDefined(beforeEntries[at]).path
+            ),
+          isKeptJoin: (node) => keptJoins.has(node),
+          isMarkedDeleteNow: (item) =>
+            markedNow(item as (typeof moved)[number] & object, 'delete'),
+          isOwnMark: isOwn,
+          moved,
+        }
       );
       // Editing keeps a candidate that is no later start child as its own.
       const occupant = (slot: number, candidate: Descendant) =>
@@ -492,7 +493,7 @@ export const completeProposed = (
           slot,
           candidate,
           (node) => !beforeNodes.includes(node as Descendant, slot + 1),
-          (node) => foldedStart.has(node as JsonNode)
+          (node) => contracted.has(node as Descendant)
         );
       const completion = complete(inputs, occupant);
 

@@ -572,17 +572,59 @@ export type EditorEffectHistoryReplayContext<TValue = unknown> = Readonly<{
   firstWrite: Promise<EditorEffectHistoryReplayResult<TValue>> | null;
 }>;
 
+/** Policy when a selective or peer undo targets an element whose parent was deleted. */
+export type HistoryMissingParentPolicy = 'block' | 'skip';
+
+/** Scope filter selecting matching entries in a single-editor or workspace history ledger. */
+export type HistoryScopeFilter = Readonly<{
+  authors?: readonly string[];
+  ignoredOrigins?: readonly string[];
+  origins?: readonly string[];
+}>;
+
+/** Options for scoped `editor.api.history.undo` / `redo` calls. */
+export type HistoryReplayOptions = HistoryScopeFilter &
+  Readonly<{
+    onMissingParent?: HistoryMissingParentPolicy;
+  }>;
+
+/** Discriminated selector for one-shot `editor.api.history.revert`. */
+export type HistoryRevertTarget =
+  | Readonly<{ author: string; kind: 'author' }>
+  | Readonly<{ kind: 'origin'; origin: string }>
+  | Readonly<{ kind: 'stepIds'; stepIds: readonly string[] }>
+  | Readonly<{ kind: 'txId'; txId: string }>;
+
+/** Options for `editor.api.history.revert` and `WorkspaceUndoManager.revert`. */
+export type HistoryRevertOptions = Readonly<{
+  onMissingParent?: HistoryMissingParentPolicy;
+  revertAuthor?: string;
+  revertOrigin?: string;
+}>;
+
+/** Lightweight public summary of one recorded history batch. */
+export type HistoryEntrySummary = Readonly<{
+  author?: string;
+  id: string;
+  origin?: string;
+  timestamp?: number;
+  txId?: string;
+}>;
+
 /** Final outcome of a replay that waited on its effect owner or failed. */
 export type HistorySettlement =
-  | Readonly<{ status: 'applied' }>
-  | Readonly<{ reason: string; status: 'blocked' }>
+  | Readonly<{ status: 'applied'; truncated?: boolean }>
+  | Readonly<{
+      missingParents?: readonly string[];
+      reason: string;
+      status: 'blocked';
+    }>
   | Readonly<{ status: 'failed' }>;
 
-/** Outcome of an undo or redo that has finished. */
+/** Outcome of an undo, redo, or revert that has finished. */
 export type HistoryOutcome =
   | HistorySettlement
-  | Readonly<{ status: 'busy' | 'empty' }>
-  | Readonly<{ conflicts: readonly string[]; status: 'blocked' }>;
+  | Readonly<{ status: 'busy' | 'empty' }>;
 
 /**
  * Result of one undo or redo call. A document batch has already applied or
@@ -628,10 +670,15 @@ export type HistoryApi = {
     value: NoInfer<TValue>,
     options?: HistoryRecordOptions<NoInfer<TValue>>
   ) => HistoryRecordResult;
-  /** Replay the current redo batch as one complete editor update. */
-  redo: () => HistoryResult;
-  /** Replay the current undo batch as one complete editor update. */
-  undo: () => HistoryResult;
+  /** Replay the current redo batch (or newest matching scoped batch) as one complete editor update. */
+  redo: (options?: HistoryReplayOptions) => HistoryResult;
+  /** Surgically revert all matching entries in one atomic commit without unwinding unrelated work. */
+  revert: (
+    target: HistoryRevertTarget,
+    options?: HistoryRevertOptions
+  ) => HistoryResult;
+  /** Replay the current undo batch (or newest matching scoped batch) as one complete editor update. */
+  undo: (options?: HistoryReplayOptions) => HistoryResult;
 };
 
 export type StateFieldInitial<TValue> = TValue | (() => TValue);
@@ -1115,8 +1162,12 @@ export type EditorUpdateTagInput = EditorUpdateTag | readonly EditorUpdateTag[];
 
 /** Semantic policy applied to one editor update. */
 export type EditorUpdatePolicy = Readonly<{
+  /** Optional author attribution carried on the commit and recorded into history. */
+  author?: string;
   /** History behavior. Requires an installed History plugin. */
   history?: 'isolate' | 'merge' | 'new-batch' | 'skip';
+  /** Optional origin label for undo scoping, trigger loop fencing, and replay. */
+  origin?: string;
   /** Tags applied in input order before the semantic history mode. */
   tags?: EditorUpdateTagInput;
 }>;
@@ -4490,12 +4541,14 @@ export type EditorTransactionChanged = {
 export type EditorCommit<V extends Value = Value> = Readonly<{
   annotations: Readonly<Record<string, unknown>>;
   after: EditorSnapshot<V>;
+  author?: string;
   before: EditorSnapshot<V>;
   changed: EditorCommitChanged;
   changes: DocumentChange;
   inverseChanges: DocumentChange;
   dirtyStateKeys: readonly string[];
   effects: readonly EditorEffect[];
+  origin?: string;
   previousVersion: number;
   selectionAfter: Selection;
   /** Named selection root, or `undefined` for the primary document. */

@@ -1,7 +1,11 @@
-import { isEditorBranch } from '../core/branch';
+import {
+  isEditorBranch,
+  runWithInternalBranchMergePolicy,
+} from '../core/branch';
 import {
   DocumentChange,
   documentChangeBetween,
+  isInternalDocumentChangeNoop,
   isInternalRecordsOnlyChange,
   rebaseDocumentChange,
 } from '../core/change/document-change';
@@ -17,6 +21,7 @@ import {
   setEditorRuntime,
 } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens';
+import { getOwnerStore } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
 import {
@@ -111,6 +116,15 @@ import type {
   WorkspaceWireServerMessage,
 } from './types';
 import {
+  registerWorkspaceUndoHost,
+  type WorkspaceInternalMergeOptions,
+  type WorkspaceRecordedCohort,
+  type WorkspaceRecordedCreatedDoc,
+  type WorkspaceRecordedDeletedDoc,
+  type WorkspaceRecordedModifiedDoc,
+  type WorkspaceUndoTrackPredicate,
+} from './undo-host';
+import {
   formatDocUrl,
   isValidDocId,
   parseDocId,
@@ -186,9 +200,12 @@ const CREATE_DOC_ALLOWED_KEYS = new Set(['id', 'initialValue', 'summary']);
 const OPEN_DOC_ALLOWED_KEYS = new Set(['lens', 'resolve', 'signal']);
 const SHAPE_SPEC_ALLOWED_KEYS = new Set(['where']);
 const MERGE_ALLOWED_KEYS = new Set([
+  'author',
   'dryRun',
+  'origin',
   'resolutions',
   'strategy',
+  'txid',
   'validate',
 ]);
 const REBASE_ALLOWED_KEYS = new Set(['dryRun', 'resolutions', 'strategy']);
@@ -250,6 +267,7 @@ type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
   generation: number;
   grantGeneration: number;
   handle: DocHandle<TEditor>;
+  incarnation: number;
   transportBlocked?: boolean;
   id: DocId;
   lens?: EditorLens;
@@ -488,6 +506,32 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         : Math.max(1, Math.floor(options.maxOpenDocs));
 
   let idSeq = 0;
+  let nextDocIncarnation = 0;
+  const mintDocIncarnation = (): number => {
+    nextDocIncarnation += 1;
+
+    return nextDocIncarnation;
+  };
+  let cohortTxSeq = 0;
+  const mintCohortTxId = (): string => {
+    cohortTxSeq += 1;
+
+    return `wtx-${cohortTxSeq}`;
+  };
+  const cohortListeners = new Set<(cohort: WorkspaceRecordedCohort) => void>();
+  const undoTrackers = new Set<WorkspaceUndoTrackPredicate>();
+  const isTrackedByUndoManager = (
+    author: string | undefined,
+    origin: string | undefined,
+    docIds: readonly DocId[]
+  ): boolean => {
+    for (const pred of undoTrackers) {
+      if (pred({ author, docIds, origin })) return true;
+    }
+
+    return false;
+  };
+  let activeInternalMerge: WorkspaceInternalMergeOptions | null = null;
   const tabIdPrefix = durable
     ? (() => {
         const bytes = new Uint8Array(4);
@@ -662,7 +706,11 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const enqueuePersistenceCohort = (
     upsertIds: Iterable<DocId>,
     deleteIds: readonly DocId[],
-    expectedDocHashes?: ReadonlyMap<DocId, string>
+    expectedDocHashes?: ReadonlyMap<DocId, string>,
+    captureDeletes?: ReadonlyMap<
+      DocId,
+      (doc: EditorDocumentValue | null) => void
+    >
   ): void => {
     if (!persistence) return;
     const seen = new Set<DocId>();
@@ -696,6 +744,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
     persistence.enqueueCohort(
       {
+        ...(captureDeletes && captureDeletes.size > 0
+          ? { captureDeletes }
+          : {}),
         deletes: deleteIds,
         nextIdSeq: idSeq,
         upserts: cohortUpserts,
@@ -723,10 +774,17 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   const commitWorkspaceState = (params: {
     added?: readonly DocId[];
+    author?: string;
+    captureDeletes?: ReadonlyMap<
+      DocId,
+      (doc: EditorDocumentValue | null) => void
+    >;
+    origin?: string;
     persistDocs?: readonly DocId[];
     removed?: readonly DocId[];
     revoked?: readonly DocId[];
     skipPersistence?: boolean;
+    txid?: string;
     updated?: readonly DocId[];
   }): PreparedWorkspaceDispatch | null => {
     const added = Object.freeze([...(params.added ?? [])]);
@@ -764,7 +822,12 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     const indexListeners = indexRuntime.applyGraphDelta(delta);
 
     if (!params.skipPersistence) {
-      enqueuePersistenceCohort([...added, ...updated, ...persistDocs], deletes);
+      enqueuePersistenceCohort(
+        [...added, ...updated, ...persistDocs],
+        deletes,
+        undefined,
+        params.captureDeletes
+      );
     }
     const updatedShapeSubs: InternalShapeSub[] = [];
 
@@ -803,10 +866,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     workspaceRevision += 1;
     const commit: WorkspaceCommit = Object.freeze({
       added,
+      ...(params.author !== undefined ? { author: params.author } : {}),
       changed: Object.freeze([...changedSet]),
+      ...(params.origin !== undefined ? { origin: params.origin } : {}),
       removed,
       revoked,
       revision: workspaceRevision,
+      ...(params.txid !== undefined ? { txid: params.txid } : {}),
       updated,
     });
 
@@ -838,15 +904,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   };
 
   const prepareWorkspaceDelta = (
-    entries: readonly WorkspaceDocDelta[]
+    entries: readonly WorkspaceDocDelta[],
+    meta?: Readonly<{ author?: string; origin?: string; txid?: string }>
   ): WorkspaceDelta | null => {
     if (entries.length === 0) return null;
     deltaSeq += 1;
 
     return Object.freeze({
+      ...(meta?.author !== undefined ? { author: meta.author } : {}),
       deltaSeq,
       entries: Object.freeze([...entries]),
       grantGeneration: latestGrantGeneration,
+      ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
+      ...(meta?.txid !== undefined ? { txid: meta.txid } : {}),
     });
   };
 
@@ -950,7 +1020,10 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     entry.stopEditorSub = null;
     const oldEditor = entry.editor;
 
-    if (!transportConn && (!persistence || entry.dirty)) {
+    if (
+      !transportConn &&
+      (!persistence || entry.dirty || cohortListeners.size > 0)
+    ) {
       entry.evictedDocument = cloneJson(
         (oldEditor as unknown as Editor).read.persisted()
       );
@@ -1143,6 +1216,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     schemaContextByDoc.set(entry.id, extractSchemaContextFromEditor(editor));
     entry.status = 'ready';
     entry.generation += 1;
+    if (entry.incarnation === 0) {
+      entry.incarnation = mintDocIncarnation();
+    }
     if (optionsParam.serverVersion !== undefined) {
       entry.serverVersion = optionsParam.serverVersion;
     }
@@ -1308,6 +1384,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       grantGeneration: latestGrantGeneration,
       handle: null as unknown as DocHandle<TEditor>,
       id,
+      incarnation: 0,
       listeners: new Set(),
       pendingWaiters: [],
       retainCount: 0,
@@ -3153,7 +3230,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
         const runPhase1Prepare = ():
           | Readonly<{
-              dirtyForks: ForkRecord[];
+              dirtyForks: Array<
+                Readonly<{ change: DocumentChange; fork: ForkRecord }>
+              >;
               preCommitRevisions: Map<DocId, string>;
               status: 'ready';
             }>
@@ -3212,7 +3291,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             }
           }
 
-          const dirtyForks: ForkRecord[] = [];
+          const dirtyForks: Array<
+            Readonly<{ change: DocumentChange; fork: ForkRecord }>
+          > = [];
           const preCommitRevisions = new Map<DocId, string>();
 
           for (const [docId, fork] of forks) {
@@ -3266,7 +3347,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 status: 'early',
               };
             } else if (dryResult.status === 'merged') {
-              dirtyForks.push(fork);
+              dirtyForks.push({ change: dryResult.change, fork });
             }
           }
 
@@ -3322,7 +3403,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const createdIds = Object.freeze([...created.keys()]);
         const deletedIds = Object.freeze([...deleted.keys()]);
         const modifiedIds = Object.freeze(
-          dirtyForks.map((fork) => fork.handleEntry.id)
+          dirtyForks.map(({ fork }) => fork.handleEntry.id)
         );
 
         if (mergeOpts?.dryRun) {
@@ -3375,7 +3456,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         }
 
         // Re-verify revisions immediately prior to entering commit lock.
-        for (const fork of dirtyForks) {
+        for (const { fork } of dirtyForks) {
           const { id } = fork.handleEntry;
 
           if (
@@ -3401,8 +3482,72 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           }
         }
 
+        // Preflight every dirty fork on a detached branch clone using the
+        // live-rebased dry-run change before mutating ANY live editor so a
+        // later doc's guard/correction refusal emits zero speculative commits
+        // or deltas and leaves all staged work intact for retry.
+        if (dirtyForks.length > 1) {
+          for (const { change: rebasedChange, fork } of dirtyForks) {
+            const docId = fork.handleEntry.id;
+            const liveEditor = fork.baseEditorRef as unknown as Editor;
+
+            if (rebasedChange.empty) continue;
+            const probe = liveEditor.branch();
+            let probeError: unknown = null;
+            let probeBlockedMessage: string | null = null;
+
+            try {
+              const revBefore = probe.read.revision();
+              const noopBefore = isInternalDocumentChangeNoop(
+                rebasedChange,
+                probe.read.value()
+              );
+
+              probe.update((tx) => {
+                tx.changes.apply(rebasedChange);
+              });
+              if (!noopBefore && probe.read.revision() === revBefore) {
+                probeBlockedMessage = `Live merge preflight for "${docId}" was blocked.`;
+              }
+            } catch (error) {
+              probeError = error;
+            } finally {
+              probe.destroy();
+            }
+            if (probeError !== null || probeBlockedMessage !== null) {
+              for (const item of preparedCreates) {
+                try {
+                  (item.liveEditor as unknown as Editor).destroy();
+                } catch {
+                  // Ignore teardown errors during preflight abort.
+                }
+              }
+
+              return Object.freeze({
+                docId,
+                message:
+                  probeBlockedMessage ??
+                  (probeError instanceof Error
+                    ? probeError.message
+                    : `Live merge preflight for "${docId}" failed.`),
+                reason: 'refused',
+                status: 'blocked',
+              });
+            }
+          }
+        }
+
+        const mergeAuthor = mergeOpts?.author;
+        const mergeOrigin = mergeOpts?.origin;
+        const mergeTxId = mergeOpts?.txid ?? mintCohortTxId();
+        const internalMerge = activeInternalMerge;
+        const hasCohortListeners = cohortListeners.size > 0;
+        const allTouchedDocIds = [...modifiedIds, ...createdIds, ...deletedIds];
+        const skipPerDocHistory =
+          internalMerge?.skipPerDocHistory === true ||
+          isTrackedByUndoManager(mergeAuthor, mergeOrigin, allTouchedDocIds);
         const targetEditors = dirtyForks.map(
-          (fork) => fork.baseEditorRef as unknown as Editor
+          ({ fork }) => fork.baseEditorRef as unknown as Editor
         );
         const wireDocs: Array<{ change: DocumentChange; docId: DocId }> = [];
         const wireCreates: WorkspaceSubmitCreateEntry[] = [];
@@ -3412,6 +3557,28 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const updatedSummaries: DocId[] = [];
         const removedSummaries: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
+        const recordedModified: WorkspaceRecordedModifiedDoc[] = [];
+        const recordedCreated: WorkspaceRecordedCreatedDoc[] = [];
+        const recordedDeleted: WorkspaceRecordedDeletedDoc[] = [];
+        const appliedForks: Array<{
+          beforeDoc: EditorDocumentValue;
+          entry: InternalHandle<TEditor>;
+          liveEditor: Editor;
+          prevBranchTail: ReturnType<typeof getOwnerStore>['branchTail'];
+          prevBranchTailNext:
+            | NonNullable<
+                ReturnType<typeof getOwnerStore>['branchTail']
+              >['next']
+            | undefined;
+          prevSkipNextCommitCount: number;
+          prevSummary: DocSummary | null;
+        }> = [];
+        const deferredBranchFinalizers: Array<() => void> = [];
+        const captureDeletes = new Map<
+          DocId,
+          (doc: EditorDocumentValue | null) => void
+        >();
+        let forkBlockedResult: WorkspaceBranchMergeResult | null = null;
         let preparedDispatch: PreparedWorkspaceDispatch | null = null;
         let preparedDelta: WorkspaceDelta | null = null;
         let syncRefusal: Extract<
@@ -3429,30 +3596,85 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         };
 
         try {
-          runWithCohortObserverGuard(targetEditors, () => {
+          runWithCohortObserverGuard(targetEditors, (cancelCohortObservers) => {
             committing = true;
             try {
               const branchDeltaEntries: WorkspaceDocDelta[] = [];
 
-              for (const fork of dirtyForks) {
+              for (const { fork } of dirtyForks) {
                 const docId = fork.handleEntry.id;
                 const liveEditor = fork.baseEditorRef as unknown as Editor;
+                const liveOwner = getEditorRuntimeOwner(liveEditor);
+                const liveStore = getOwnerStore(liveOwner);
+                const prevBranchTail = liveStore.branchTail;
+                const prevBranchTailNext = prevBranchTail?.next;
+                const prevSkipNextCommitCount =
+                  fork.handleEntry.skipNextCommitCount;
                 const revBefore = liveEditor.read.revision();
-                const beforeRecords = getValueRecords(liveEditor.read.value());
-                const res = fork.branch.merge({
-                  resolutions: mergeOpts?.resolutions?.[docId],
-                  strategy,
-                });
+                const liveBeforeValue = liveEditor.read.value();
+                const beforeDoc = hasCohortListeners
+                  ? cloneJson(liveBeforeValue)
+                  : liveBeforeValue;
+                const beforeRecords = getValueRecords(liveBeforeValue);
+                const prevSummary = fork.handleEntry.summary;
+                const res = runWithInternalBranchMergePolicy(
+                  liveOwner,
+                  {
+                    author: mergeAuthor,
+                    deferredFinalizers: deferredBranchFinalizers,
+                    historySkip: skipPerDocHistory,
+                    origin: mergeOrigin,
+                  },
+                  () =>
+                    fork.branch.merge({
+                      resolutions: mergeOpts?.resolutions?.[docId],
+                      strategy,
+                    })
+                );
 
                 if (res.status !== 'merged') {
+                  forkBlockedResult = Object.freeze({
+                    docId,
+                    message:
+                      res.status === 'blocked'
+                        ? res.message
+                        : `Prepared branch merge for "${docId}" unexpectedly returned "${res.status}".`,
+                    reason: res.status === 'blocked' ? res.reason : 'refused',
+                    status: 'blocked',
+                  });
                   throw new WorkspaceError(
                     'committing',
                     `Prepared branch merge for "${docId}" unexpectedly returned "${res.status}".`,
                     { docId }
                   );
                 }
+                appliedForks.push({
+                  beforeDoc,
+                  entry: fork.handleEntry,
+                  liveEditor,
+                  prevBranchTail,
+                  prevBranchTailNext,
+                  prevSkipNextCommitCount,
+                  prevSummary,
+                });
                 if (liveEditor.read.revision() !== revBefore) {
                   fork.handleEntry.skipNextCommitCount += 1;
+                }
+                const liveAfterValue = liveEditor.read.value();
+
+                if (hasCohortListeners && !res.change.empty) {
+                  const afterDoc = cloneJson(liveAfterValue);
+
+                  recordedModified.push(
+                    Object.freeze({
+                      afterDoc,
+                      beforeDoc,
+                      change: res.change,
+                      docId,
+                      incarnation: fork.handleEntry.incarnation,
+                      inverse: res.change.invert(beforeDoc),
+                    })
+                  );
                 }
                 const updatedSummary = computeSummaryFromEditor(
                   fork.handleEntry,
@@ -3471,7 +3693,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                   !res.change.empty && !isInternalRecordsOnlyChange(res.change);
                 const recordDelta = extractPublicRecordDelta(
                   beforeRecords,
-                  getValueRecords(liveEditor.read.value())
+                  getValueRecords(liveAfterValue)
                 );
 
                 if (
@@ -3495,14 +3717,30 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 }
               }
 
+              // All dirty forks committed cleanly; now advance their branch bases.
+              for (const finalize of deferredBranchFinalizers) {
+                finalize();
+              }
+
               for (const item of preparedCreates) {
                 const entry = ensureHandleEntry(item.docId);
 
+                entry.incarnation = mintDocIncarnation();
                 entry.baseSummaryMeta = item.baseSummaryMeta;
                 bindHydratedEditor(entry, item.liveEditor, {
                   emitCommit: false,
                   notify: false,
                 });
+                recordedCreated.push(
+                  Object.freeze({
+                    afterDoc: cloneJson(item.stagedValue),
+                    ...(item.baseSummaryMeta !== undefined
+                      ? { baseSummaryMeta: item.baseSummaryMeta }
+                      : {}),
+                    docId: item.docId,
+                    incarnation: entry.incarnation,
+                  })
+                );
                 touchedHandles.push(entry);
                 addedSummaries.push(item.docId);
                 if (entry.summary) {
@@ -3533,6 +3771,44 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 const entry = handles.get(docId);
 
                 if (entry) {
+                  const deletedBeforeDoc =
+                    entry.editor !== null
+                      ? cloneJson(
+                          (entry.editor as unknown as Editor).read.value()
+                        )
+                      : entry.evictedDocument
+                        ? cloneJson(entry.evictedDocument.document)
+                        : null;
+                  let beforeDocPromise:
+                    | Promise<EditorDocumentValue | null>
+                    | undefined;
+
+                  if (
+                    deletedBeforeDoc === null &&
+                    hasCohortListeners &&
+                    persistence &&
+                    transportConn === null
+                  ) {
+                    beforeDocPromise = new Promise<EditorDocumentValue | null>(
+                      (resolve) => {
+                        captureDeletes.set(docId, resolve);
+                      }
+                    );
+                  }
+
+                  recordedDeleted.push(
+                    Object.freeze({
+                      ...(entry.baseSummaryMeta !== undefined
+                        ? { baseSummaryMeta: entry.baseSummaryMeta }
+                        : {}),
+                      beforeDoc: deletedBeforeDoc,
+                      ...(beforeDocPromise !== undefined
+                        ? { beforeDocPromise }
+                        : {}),
+                      docId,
+                      incarnation: entry.incarnation,
+                    })
+                  );
                   deleteWasReady.set(docId, entry.status === 'ready');
                   if (entry.editor !== null) {
                     entry.stopEditorSub?.();
@@ -3578,12 +3854,76 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
               // Publish graph, indexes, and revision BEFORE per-editor commit observers drain.
               preparedDispatch = commitWorkspaceState({
                 added: addedSummaries,
+                author: mergeAuthor,
+                ...(captureDeletes.size > 0 ? { captureDeletes } : {}),
+                origin: mergeOrigin,
                 persistDocs: [...createdIds, ...modifiedIds],
                 removed: removedSummaries,
                 skipPersistence: transportConn !== null,
+                txid: mergeTxId,
                 updated: updatedSummaries,
               });
-              preparedDelta = prepareWorkspaceDelta(branchDeltaEntries);
+              preparedDelta = prepareWorkspaceDelta(branchDeltaEntries, {
+                author: mergeAuthor,
+                origin: mergeOrigin,
+                txid: mergeTxId,
+              });
+            } catch (commitError) {
+              // Roll back any live editors already mutated earlier in this cohort,
+              // restore their branch lineage tails, and cancel queued commit observers
+              // so zero speculative commits or deltas leak and staged work stays intact.
+              for (let i = appliedForks.length - 1; i >= 0; i -= 1) {
+                const applied = appliedForks[i];
+                const appliedOwner = getEditorRuntimeOwner(applied.liveEditor);
+
+                try {
+                  const rollbackIsSetValued = schemaSetValuedResolver(
+                    getCompiledEditorSchema(appliedOwner)
+                  );
+                  const rollbackChange = documentChangeBetween(
+                    applied.liveEditor.read.value(),
+                    applied.beforeDoc,
+                    { isSetValued: rollbackIsSetValued }
+                  );
+
+                  if (!rollbackChange.empty) {
+                    getEditorRuntime(applied.liveEditor).update(
+                      (tx) => {
+                        tx.changes.apply(rollbackChange);
+                      },
+                      {
+                        ignoreGuardRefusals: true,
+                        skipCorrections: true,
+                        tags: ['history-skip'],
+                      }
+                    );
+                  }
+                } catch {
+                  // Best-effort rollback on catastrophic failure.
+                }
+                const appliedStore = getOwnerStore(appliedOwner);
+
+                if (applied.prevBranchTail) {
+                  applied.prevBranchTail.next =
+                    applied.prevBranchTailNext ?? null;
+                }
+                appliedStore.branchTail = applied.prevBranchTail;
+                applied.entry.skipNextCommitCount =
+                  applied.prevSkipNextCommitCount;
+                applied.entry.summary = applied.prevSummary;
+                updateHandleSnapshotOnly(applied.entry);
+              }
+              cancelCohortObservers();
+              for (const item of preparedCreates) {
+                try {
+                  (item.liveEditor as unknown as Editor).destroy();
+                } catch {
+                  // Ignore teardown errors during rollback.
+                }
+              }
+              dispatched = true;
+              if (forkBlockedResult !== null) return;
+              throw commitError;
             } finally {
               committing = false;
             }
@@ -3624,6 +3964,10 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           dispatchOnce();
         }
 
+        if (forkBlockedResult !== null) {
+          return forkBlockedResult;
+        }
+
         if (syncRefusal !== null) {
           const refused: Extract<
             WorkspaceSubmitReceipt,
@@ -3636,6 +3980,30 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             reason: 'remote-refused',
             status: 'blocked',
           });
+        }
+
+        if (
+          cohortListeners.size > 0 &&
+          (recordedModified.length > 0 ||
+            recordedCreated.length > 0 ||
+            recordedDeleted.length > 0)
+        ) {
+          const recordedCohort: WorkspaceRecordedCohort = Object.freeze({
+            ...(mergeAuthor !== undefined ? { author: mergeAuthor } : {}),
+            created: Object.freeze(recordedCreated),
+            deleted: Object.freeze(recordedDeleted),
+            modified: Object.freeze(recordedModified),
+            ...(mergeOrigin !== undefined ? { origin: mergeOrigin } : {}),
+            ...(internalMerge?.replayToken !== undefined
+              ? { replayToken: internalMerge.replayToken }
+              : {}),
+            timestamp: Date.now(),
+            txid: mergeTxId,
+          });
+
+          for (const listener of [...cohortListeners]) {
+            listener(recordedCohort);
+          }
         }
 
         return Object.freeze({
@@ -3846,6 +4214,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       const entry = ensureHandleEntry(id);
 
+      entry.incarnation = mintDocIncarnation();
       entry.baseSummaryMeta = createOpts?.summary;
       const initialSummary = createOpts?.summary
         ? normalizeDocSummary(id, createOpts.summary, 1)
@@ -4767,6 +5136,42 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       const entry = ensureHandleEntry(id);
 
       entry.transportBlocked = blocked;
+    },
+  });
+
+  registerWorkspaceUndoHost(frozenWorkspace, {
+    getIncarnation: (docId) => handles.get(docId)?.incarnation ?? 0,
+    hasDoc: (docId) => {
+      const entry = handles.get(docId);
+
+      return Boolean(
+        entry && (graph.hasSummary(docId) || entry.status === 'ready')
+      );
+    },
+    isAlive: () => !destroyed,
+    mergeWithInternalOptions: (branch, mergeOptions, internalOptions) => {
+      const prev = activeInternalMerge;
+
+      activeInternalMerge = internalOptions;
+      try {
+        return branch.merge(mergeOptions);
+      } finally {
+        activeInternalMerge = prev;
+      }
+    },
+    registerTracker: (predicate) => {
+      undoTrackers.add(predicate);
+
+      return () => {
+        undoTrackers.delete(predicate);
+      };
+    },
+    subscribeCohorts: (listener) => {
+      cohortListeners.add(listener);
+
+      return () => {
+        cohortListeners.delete(listener);
+      };
     },
   });
 

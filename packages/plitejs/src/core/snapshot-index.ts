@@ -1693,7 +1693,8 @@ const mapChangedNodeKeys = (
   binding: NodeKeyBinding,
   available: KeyAvailability,
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  isKeyLiveInOtherRoot?: (key: NodeKey) => boolean
 ) => {
   const publishNodeKeys = binding !== 'inherited';
   const sourcePaths = new Map<string, Path>();
@@ -1861,25 +1862,35 @@ const mapChangedNodeKeys = (
             ? segment.after.node(survivingPath)
             : null;
 
-          if (
+          const collidesInSameRoot =
             survivingPath &&
             pathKey(survivingPath) !== pathKey(targetPath) &&
             survivingNode &&
-            getNodeKeyForNode(survivingNode, editor, lane) === nodeKey
-          ) {
-            // A skipped edit can revive the deleted object before its inverse
-            // insertion is replayed. The live continuation owns the old key;
-            // the duplicate restored by history receives a fresh identity.
-            claim(nodeKey, survivingPath);
+            getNodeKeyForNode(survivingNode, editor, lane) === nodeKey;
+          const collidesInOtherRoot =
+            !sourcePath && isKeyLiveInOtherRoot?.(nodeKey) === true;
+
+          if (collidesInSameRoot || collidesInOtherRoot) {
+            // A skipped edit can revive the deleted object (in the same root or
+            // a sibling root) before its inverse insertion is replayed. The live
+            // continuation owns the old key; the duplicate restored by history
+            // receives a fresh identity without mutating a shared node's WeakMap.
+            if (collidesInSameRoot && survivingPath) {
+              claim(nodeKey, survivingPath);
+            }
             if (publishNodeKeys) {
-              claim(
-                assignFreshNodeKey(
-                  segment.after.node(targetPath),
-                  editor,
-                  lane
-                ),
-                targetPath
-              );
+              const targetNode = segment.after.node(targetPath);
+
+              if (getOwnNodeKeyForLane(targetNode, editor, lane) === nodeKey) {
+                const freshKey = allocateNodeKey(editor);
+                const targetKey = pathKey(targetPath);
+
+                usedNodeKeys.add(freshKey);
+                usedTargetPaths.add(targetKey);
+                assignments.set(targetKey, freshKey);
+              } else {
+                claim(assignFreshNodeKey(targetNode, editor, lane), targetPath);
+              }
             }
           } else {
             claim(nodeKey, targetPath);
@@ -1901,7 +1912,13 @@ const mapChangedNodeKeys = (
       lane
     );
 
-    if (nodeKey) claim(nodeKey, targetPath);
+    if (
+      nodeKey &&
+      (index.pathOf(nodeKey) != null ||
+        isKeyLiveInOtherRoot?.(nodeKey) !== true)
+    ) {
+      claim(nodeKey, targetPath);
+    }
   }
 
   // Exact subtree relocations own their source identities before positional
@@ -2301,9 +2318,20 @@ export const mapSnapshotIndexThroughChange = (
   discardedNodeKeys: ReadonlySet<NodeKey> = new Set(),
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   binding: NodeKeyBinding = 'publish',
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  isKeyLiveInOtherRoot?: (key: NodeKey) => boolean
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
+  let crossRootCollided = false;
+  const checkOtherRoot = isKeyLiveInOtherRoot
+    ? (key: NodeKey) => {
+        const hit = isKeyLiveInOtherRoot(key);
+
+        if (hit) crossRootCollided = true;
+
+        return hit;
+      }
+    : undefined;
   const repeatable =
     discardedNodeKeys.size === 0 && (runtimeCandidates?.length ?? 0) === 0;
   const known = repeatable
@@ -2435,7 +2463,8 @@ export const mapSnapshotIndexThroughChange = (
           binding,
           available,
           runtimeCandidates,
-          lane
+          lane,
+          checkOtherRoot
         )
     );
     const { usedNodeKeys } = claimed;
@@ -2455,6 +2484,7 @@ export const mapSnapshotIndexThroughChange = (
     const usable = (nodeKey: NodeKey | null | undefined): nodeKey is NodeKey =>
       !!nodeKey &&
       !discardedNodeKeys.has(nodeKey) &&
+      (source.pathOf(nodeKey) != null || checkOtherRoot?.(nodeKey) !== true) &&
       builder.cellOfKey(nodeKey) === undefined;
     const keyOf: KeyOf = (node, path) => {
       countCoreWork('identityClaimsExamined');
@@ -2628,7 +2658,7 @@ export const mapSnapshotIndexThroughChange = (
 
   const mapped = versionOf(builder.finish(), editor, after);
 
-  if (repeatable) {
+  if (repeatable && !crossRootCollided) {
     let byChange = MAPPED.get(index);
 
     if (!byChange) {

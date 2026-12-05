@@ -1,5 +1,6 @@
 import { getDefined } from '../../../internal/get-defined';
 import { readNamedRootChildren } from '../../../internal/root-location';
+import { canonicalJsonString } from '../../canonical-digest';
 import {
   deriveValue,
   getValueRecords,
@@ -1349,6 +1350,23 @@ export const transformV4StepPair = (
   b: V4Step,
   options?: V4RebaseOptions
 ): V4PairTransform => {
+  if (
+    options?.deduplicateEqualRestores &&
+    a.op === 'insert_node' &&
+    b.op === 'insert_node' &&
+    isElementNode(a.node) &&
+    isElementNode(b.node) &&
+    typeof a.node.id === 'string' &&
+    a.node.id.length > 0 &&
+    a.node.id === b.node.id
+  ) {
+    if (canonicalJsonString(a.node) === canonicalJsonString(b.node)) {
+      return { aPrime: [], bOutcome: 'satisfied', bPrime: [], ok: true };
+    }
+
+    return { ok: false, reason: 'root-content-diverged' };
+  }
+
   if (stepsCreateCollidingElementId(a, b)) {
     return { ok: false, reason: 'move-conflict' };
   }

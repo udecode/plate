@@ -48,7 +48,7 @@ const withIdAt = (
   return { ...node, children };
 };
 
-const isFillElementId = (id: string) => /^fill\.\d+$/.test(id);
+export const isFillElementId = (id: string) => /^fill\.\d+$/.test(id);
 
 export type ElementIdLoadMode = 'fill' | 'mint';
 

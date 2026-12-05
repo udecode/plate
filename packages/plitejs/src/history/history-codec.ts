@@ -89,11 +89,13 @@ import {
 } from './history-state';
 import {
   copyBatchMeta,
+  historyAttributionOf,
   historyCarriedOf,
   historyRestOf,
   historyStepOf,
   historyUnsettleOf,
   knownHistoryStepId,
+  withHistoryAttribution,
   withHistoryCarried,
   withHistoryRest,
   withHistoryStep,
@@ -105,12 +107,16 @@ import {
 } from './history-v4-adapters';
 
 export type HistoryBatchJSON = Readonly<{
+  author?: string;
   change: ReturnType<DocumentChange['toJSON']>;
   effects: readonly SerializedEditorEffect[];
+  origin?: string;
   selectionAfter: ReturnType<typeof encodeEditorSelection>;
   selectionAfterRoot?: string;
   selectionBefore: ReturnType<typeof encodeEditorSelection>;
   selectionBeforeRoot?: string;
+  timestamp?: number;
+  txId?: string;
   unsettle?: ReturnType<DocumentChange['toJSON']>;
   rest?: ReturnType<DocumentChange['toJSON']>;
   record?: Readonly<Record<string, RootFactsJson>> | null;
@@ -240,10 +246,21 @@ const encodeStep = (
   batch: Batch,
   fallback?: Batch | null,
   base?: EditorDocumentValue
-): HistoryBatchJSON => ({
-  ...encodeBatch(editor, batch, fallback, base),
-  id: historyBatchStepId(batch),
-});
+): HistoryBatchJSON => {
+  const attribution = historyAttributionOf(batch);
+
+  return {
+    ...encodeBatch(editor, batch, fallback, base),
+    ...(attribution?.author !== undefined
+      ? { author: attribution.author }
+      : {}),
+    id: historyBatchStepId(batch),
+    ...(attribution?.origin !== undefined
+      ? { origin: attribution.origin }
+      : {}),
+    ...(attribution?.txId !== undefined ? { txId: attribution.txId } : {}),
+  };
+};
 
 const isPosition = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -1107,6 +1124,12 @@ const decodeBatch = <V extends Value>(
     (input.rest !== undefined && input.unsettle === undefined) ||
     (input.id !== undefined &&
       (nested || typeof input.id !== 'string' || input.id.length === 0)) ||
+    (input.author !== undefined && typeof input.author !== 'string') ||
+    (input.origin !== undefined && typeof input.origin !== 'string') ||
+    (input.txId !== undefined && typeof input.txId !== 'string') ||
+    (input.timestamp !== undefined &&
+      (typeof input.timestamp !== 'number' ||
+        !Number.isFinite(input.timestamp))) ||
     !Array.isArray(input.effects) ||
     !Object.hasOwn(input, 'change') ||
     !Object.hasOwn(input, 'selectionAfter') ||
@@ -1203,9 +1226,24 @@ const decodeBatch = <V extends Value>(
     carried
   );
 
-  const recorded = withHistoryStepId(
-    withHistoryFacts(batch, decodeRecord(input)),
-    typeof input.id === 'string' ? input.id : undefined
+  const recorded = withHistoryAttribution(
+    withHistoryStepId(
+      withHistoryFacts(batch, decodeRecord(input)),
+      typeof input.id === 'string' ? input.id : undefined
+    ),
+    input.author !== undefined ||
+      input.origin !== undefined ||
+      input.txId !== undefined ||
+      input.timestamp !== undefined
+      ? {
+          ...(typeof input.author === 'string' ? { author: input.author } : {}),
+          ...(typeof input.origin === 'string' ? { origin: input.origin } : {}),
+          ...(typeof input.timestamp === 'number'
+            ? { timestamp: input.timestamp }
+            : {}),
+          ...(typeof input.txId === 'string' ? { txId: input.txId } : {}),
+        }
+      : undefined
   );
 
   const result =
@@ -1371,8 +1409,10 @@ const normalizeRestoredBatch = <V extends Value>(
 
   const step = historyStepOf(batch);
   const stepId = step ? knownHistoryStepId(step) : undefined;
+  const attribution = historyAttributionOf(batch);
 
   if (stepId !== undefined) withHistoryStepId(next, stepId);
+  if (attribution !== undefined) withHistoryAttribution(next, attribution);
   const facts = historyFactsOf(batch);
 
   if (facts) withHistoryFacts(next, facts);

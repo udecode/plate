@@ -3213,7 +3213,12 @@ export const createEditorViewRuntime = <
           transaction: EditorUpdateTransaction<V, any>,
           context: EditorUpdateContext<Editor<V>>
         ) => ReturnType<typeof fn>,
-        { outcome, tags: policy.tags }
+        {
+          author: policy.author,
+          origin: policy.origin,
+          outcome,
+          tags: policy.tags,
+        }
       );
     },
     {

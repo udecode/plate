@@ -2296,8 +2296,43 @@ const recordSteps = (
       ? null
       : 'invalid';
 
-  for (const { changes, step } of stepChanges) {
+  const hasMultiStepJoinAndRemove =
+    stepChanges.some(({ step }) => step.origin === 'merge') &&
+    stepChanges.some(
+      ({ step }) => step.origin === 'remove-node' || step.origin === 'replace'
+    );
+  const slottedRootCache = new Map<string, boolean>();
+  const rootHasPrefixSlots = (root: string): boolean => {
+    const cached = slottedRootCache.get(root);
+
+    if (cached !== undefined) return cached;
+
+    let result = input.slotted(null, root);
+
+    if (!result && input.schema) {
+      for (const type of Object.keys(input.schema.elements)) {
+        if (input.slotted(type, root)) {
+          result = true;
+          break;
+        }
+      }
+    }
+    slottedRootCache.set(root, result);
+
+    return result;
+  };
+
+  for (let stepIndex = 0; stepIndex < stepChanges.length; stepIndex += 1) {
+    const { changes, step } = stepChanges[stepIndex];
+
     for (const [root, rootChange, retypedStarts, recordsAlone] of changes) {
+      const stepMarkOf: MarkOf =
+        hasMultiStepJoinAndRemove && rootHasPrefixSlots(root)
+          ? <K extends NonFormatMarkKind>(kind: K) =>
+              (kind === 'delete' || kind === 'join'
+                ? { ...base, kind, seq: stepIndex }
+                : { ...base, kind }) as MarkForKind<K>
+          : markOf;
       const fold = foldOf(root);
 
       // The review draft runs its own canonical pass, so canonical
@@ -2505,7 +2540,7 @@ const recordSteps = (
               input.splitKeepsIn(source, continuation, place, root),
             joinCompares: input.joinCompares,
             leftward: fold.leftward,
-            markOf,
+            markOf: stepMarkOf,
             moveRole: sub.role,
             oneText: input.oneText ?? (() => false),
             origin: step.origin,
@@ -4901,7 +4936,7 @@ class RootRecorder {
         return markOf('unwrap');
       }
 
-      const { at, author, change, inc } = markOf('join');
+      const { at, author, change, inc, seq } = markOf('join');
 
       return {
         at,
@@ -4910,6 +4945,7 @@ class RootRecorder {
         ...(inc === undefined ? {} : { inc }),
         key: this.options.createTagId(),
         kind: 'join',
+        ...(seq === undefined ? {} : { seq }),
       };
     };
 

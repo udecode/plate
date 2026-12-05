@@ -547,3 +547,40 @@ editor.update((tx) => {
 ```
 
 Undo then restores the document content without resurrecting preview UI.
+
+## Scoped undo, revert, and multi-document cohorts
+
+Attach `author` and `origin` to `editor.update(...)` to separate undo scopes inside one editor. Consecutive edits merge only when both `(author, origin)` match, and new edits clear only redo entries from the same scope.
+
+```typescript
+import { createEditor, HistoryPlugin } from "platejs";
+
+const editor = createEditor({
+  plugins: [
+    HistoryPlugin.configure({
+      initialState: { ignoredOrigins: ["autosave"] },
+    }),
+  ],
+});
+
+editor.update({ author: "alice", origin: "user" }).text.insert("Hello");
+editor.update({ author: "agent-b", origin: "ai" }).text.insert(" world");
+
+editor.api.history.undo({ authors: ["alice"], onMissingParent: "block" });
+editor.api.history.revert({ kind: "author", author: "agent-b" });
+```
+
+Pass `onMissingParent: "block"` (default) to keep a blocked entry in the stack and inspect `missingParents` when a concurrent edit deleted a target container, or pass `"skip"` to drop orphaned steps and apply surviving steps.
+
+For atomic undo, redo, and selective revert across multiple workspace documents, attach `createWorkspaceUndoManager` from `platejs/workspace`:
+
+```typescript
+import { createWorkspaceUndoManager } from "platejs/workspace";
+
+const undoManager = createWorkspaceUndoManager(workspace, {
+  ignoredOrigins: ["background-sync"],
+});
+
+await undoManager.undo();
+await undoManager.revert({ kind: "author", author: "agent-b" });
+```

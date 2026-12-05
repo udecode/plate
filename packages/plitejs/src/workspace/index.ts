@@ -137,10 +137,16 @@ export type {
   WorkspaceSubmitDocEntry,
   WorkspaceSubmitReceipt,
   WorkspaceTransport,
+  WorkspaceUndoEntrySummary,
+  WorkspaceUndoManager,
+  WorkspaceUndoManagerOptions,
+  WorkspaceUndoResult,
+  WorkspaceUndoRevertTarget,
   WorkspaceUnresolvedLink,
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
 } from './types';
+export { createWorkspaceUndoManager } from './undo-manager';
 export {
   formatDocUrl,
   isDocUrl,

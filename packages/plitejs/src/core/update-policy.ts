@@ -60,6 +60,8 @@ const historyPolicyTags = {
 >;
 
 export type CompiledEditorUpdatePolicy = Readonly<{
+  author?: string;
+  origin?: string;
   tags: readonly EditorUpdateTag[];
 }>;
 
@@ -72,9 +74,11 @@ export type UpdateOutcome = {
 };
 
 export type InternalEditorUpdateOptions = {
+  author?: string;
   ignoreGuardRefusals?: boolean;
   onAdmission?: (admission: AdmittedRepair | null) => void;
   onRefusal?: (refusal: unknown) => void;
+  origin?: string;
   outcome?: UpdateOutcome;
   placement?: ViewPresentation;
   skipCorrections?: boolean;
@@ -133,7 +137,11 @@ export const compileEditorUpdatePolicy = (
     tags.push(historyTag);
   }
 
-  return Object.freeze({ tags: reduceEditorUpdateTags(tags) });
+  return Object.freeze({
+    ...(policy.author !== undefined ? { author: policy.author } : {}),
+    ...(policy.origin !== undefined ? { origin: policy.origin } : {}),
+    tags: reduceEditorUpdateTags(tags),
+  });
 };
 
 export const EMPTY_EDITOR_UPDATE_POLICY = compileEditorUpdatePolicy();

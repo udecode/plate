@@ -14,10 +14,15 @@ import {
   type RootKey,
   type EditorUpdateTransaction,
   type HistoryApi,
+  type HistoryEntrySummary,
   type HistoryOutcome,
   type HistoryRecordOptions,
   type HistoryRecordResult,
+  type HistoryReplayOptions,
   type HistoryResult,
+  type HistoryRevertOptions,
+  type HistoryRevertTarget,
+  type HistoryScopeFilter,
   type HistorySettlement,
   type Selection,
   SelectionApi,
@@ -62,6 +67,7 @@ import {
   flipFacts,
   UNKNOWN_FACTS,
 } from '../core/change/record';
+import { extractV4Between } from '../core/change/v4/extract';
 import {
   getEditorCommitAdmission,
   getEditorCommitCarriedRuns,
@@ -126,6 +132,7 @@ import {
   getStateFieldRuntime,
 } from '../core/state-handles';
 import { invertEffect, createEditorEffect } from '../core/transaction-values';
+import { lookupElementId } from '../core/unique-directory';
 import {
   HISTORY_ABSORB_DELETED_TAG,
   type InternalEditorUpdateOptions,
@@ -186,6 +193,23 @@ import {
   shouldRestoreHistoricSelection,
 } from './history-selection';
 import {
+  buildInitialSelectiveForwards,
+  cancelSelectiveForwardDiamond,
+  matchesRevertTarget,
+  rebaseSalvagedRefusalChange,
+  rebaseSelectiveEntryToHead,
+  type SelectiveForwardStep,
+} from './history-selective';
+import {
+  completeSelectiveHistoryAction,
+  completeSelectiveHistoryRevert,
+  isHistoryDepthEvicted,
+  listHistoryEntries,
+  replaceHistoryHead,
+  resolveHistoryStackEntries,
+  writeHistory,
+} from './history-selective-state';
+import {
   beginHistoryReplay,
   captureHistoryState,
   clearHistoryState,
@@ -208,7 +232,6 @@ import {
   queuePendingHistoryReplayMapping,
   queueHistoryMapping,
   readPendingHistoryReplay,
-  replaceHistoryHead,
   replaceHistoryState,
   replaceUndoStep,
   restoreHistoryState,
@@ -217,12 +240,16 @@ import {
   withPublishedHistoryState,
   withHistoryFacts,
   withHistoryProgram,
-  writeHistory,
 } from './history-state';
 import {
   historyCarriedOf,
+  historyRefusalOf,
   historyRestOf,
+  type HistoryStepAttribution,
   historyUnsettleOf,
+  matchesHistoryScopeFilter,
+  sameHistoryMergeScope,
+  stepAttributionOf,
   withHistoryCarried,
   withHistoryRest,
   withHistoryUnsettle,
@@ -273,10 +300,15 @@ const failInvariant = (message: string): never => {
 };
 
 export type HistoryStateApi<V extends Value = Value> = (() => History<V>) & {
-  /** Return whether the redo branch has a surviving mapped batch. */
-  hasRedo: () => boolean;
-  /** Return whether the undo branch has a surviving mapped batch. */
-  hasUndo: () => boolean;
+  /** Return newest-first metadata summaries for the requested branch and scope filter. */
+  entries: (
+    branch?: 'redo' | 'undo',
+    filter?: HistoryScopeFilter
+  ) => readonly HistoryEntrySummary[];
+  /** Return whether the redo branch has a surviving mapped batch matching `filter`. */
+  hasRedo: (filter?: HistoryScopeFilter) => boolean;
+  /** Return whether the undo branch has a surviving mapped batch matching `filter`. */
+  hasUndo: (filter?: HistoryScopeFilter) => boolean;
   /** Return the replay currently waiting for its session owner. */
   pending: () => HistoryAction | null;
 };
@@ -303,10 +335,14 @@ export type HistoryTxApi<V extends Value = Value> = {
 export type HistoryOptions<TEnabled extends boolean | undefined = undefined> = {
   /** Disable history for an editor that installs history through a preset. */
   enabled?: TEnabled;
+  /** Origins excluded from recording (still mapped through surviving entries). */
+  ignoredOrigins?: readonly string[];
   /** Maximum number of undo and redo batches retained per branch. */
   maxDepth?: number;
   /** Idle time in milliseconds before an automatic edit starts a new batch. */
   newBatchDelay?: number;
+  /** When set, only commits whose `origin` is listed are recorded into history. */
+  trackedOrigins?: readonly string[];
 };
 
 export type HistoryPluginTypes<V extends Value = Value> = {
@@ -520,10 +556,63 @@ const defineHistoryToken = <TToken>(key: string) => {
   };
 };
 
+type SelectiveHistoryActionToken = Readonly<{
+  batch: Batch;
+  direction: HistoryAction;
+  identity: object;
+  index: number;
+  request: number;
+}>;
+
+type SelectiveHistoryRevertToken = Readonly<{
+  indices: ReadonlySet<number>;
+  request: number;
+  revertAttribution?: HistoryStepAttribution;
+  selectionAfter: Selection;
+  selectionAfterRoot?: string;
+  selectionBefore: Selection;
+  selectionBeforeRoot?: string;
+}>;
+
 const historyRecord = defineHistoryToken<HistoryRecordToken>('history.record');
 const historyFirstWrite = defineHistoryToken<FirstWriteSettlement>(
   'history.first-write'
 );
+const historySelectiveAction = defineHistoryToken<SelectiveHistoryActionToken>(
+  'history.selective-action'
+);
+const historySelectiveRevert = defineHistoryToken<SelectiveHistoryRevertToken>(
+  'history.selective-revert'
+);
+
+const isOriginTracked = (
+  origin: string | undefined,
+  options: Pick<HistoryOptions, 'ignoredOrigins' | 'trackedOrigins'>
+): boolean => {
+  if (
+    options.trackedOrigins !== undefined &&
+    (origin === undefined || !options.trackedOrigins.includes(origin))
+  ) {
+    return false;
+  }
+  if (
+    options.ignoredOrigins !== undefined &&
+    origin !== undefined &&
+    options.ignoredOrigins.includes(origin)
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const hasScopeFilter = (filter: HistoryScopeFilter | undefined): boolean =>
+  Boolean(
+    filter &&
+    (filter.authors !== undefined ||
+      filter.origins !== undefined ||
+      filter.ignoredOrigins !== undefined)
+  );
 
 const ON_COMMIT_PUBLISHED = new WeakMap<EditorCommit, () => void>();
 
@@ -1423,6 +1512,94 @@ const createHistoryPlugin = <
       return undefined;
     }
 
+    const selectiveAction = historySelectiveAction.of(commit);
+
+    if (selectiveAction) {
+      runtime.lastAutomaticGroupTime = undefined;
+      const source = selectiveAction.direction === 'undo' ? 'undos' : 'redos';
+      const destination =
+        selectiveAction.direction === 'undo' ? 'redos' : 'undos';
+      const oppositeBatch: Batch | null =
+        inverse.empty && effects.length === 0
+          ? null
+          : {
+              ...selectiveAction.batch,
+              change: inverse,
+              effects: effects.toReversed().map(invertEffect),
+            };
+
+      recordLocalHistoryRecordWriteIds(editor, changes);
+      completeSelectiveHistoryAction(
+        editor,
+        source,
+        destination,
+        selectiveAction.index,
+        selectiveAction.identity,
+        oppositeBatch,
+        after,
+        { after, before, change: changes }
+      );
+      COMMIT_STEPS.set(commit, {
+        how: selectiveAction.direction,
+        identity: selectiveAction.identity,
+      });
+
+      return Object.freeze({
+        receipt: Object.freeze({
+          group: selectiveAction.identity,
+          kind: 'document' as const,
+          selection: readHistoricSelection(
+            editor,
+            selectiveAction.batch,
+            selectiveAction.direction === 'undo' ? 'before' : 'after'
+          ),
+          version: commit.version,
+        }),
+        request: selectiveAction.request,
+      });
+    }
+
+    const selectiveRevert = historySelectiveRevert.of(commit);
+
+    if (selectiveRevert) {
+      runtime.lastAutomaticGroupTime = undefined;
+      const oppositeBatch: Batch | null =
+        inverse.empty && effects.length === 0
+          ? null
+          : {
+              change: inverse,
+              effects: effects.toReversed().map(invertEffect),
+              selectionAfter: selectiveRevert.selectionAfter,
+              ...(selectiveRevert.selectionAfterRoot
+                ? { selectionAfterRoot: selectiveRevert.selectionAfterRoot }
+                : {}),
+              selectionBefore: selectiveRevert.selectionBefore,
+              ...(selectiveRevert.selectionBeforeRoot
+                ? { selectionBeforeRoot: selectiveRevert.selectionBeforeRoot }
+                : {}),
+            };
+
+      recordLocalHistoryRecordWriteIds(editor, changes);
+      completeSelectiveHistoryRevert(
+        editor,
+        selectiveRevert.indices,
+        oppositeBatch,
+        selectiveRevert.revertAttribution,
+        after,
+        { after, before, change: changes }
+      );
+
+      return Object.freeze({
+        receipt: Object.freeze({
+          group: {},
+          kind: 'document' as const,
+          selection: null,
+          version: commit.version,
+        }),
+        request: selectiveRevert.request,
+      });
+    }
+
     if (action) {
       runtime.lastAutomaticGroupTime = undefined;
       if (!replayRequest) {
@@ -1545,7 +1722,10 @@ const createHistoryPlugin = <
       });
     }
 
+    const originTracked = isOriginTracked(commit.origin, options);
+
     if (
+      !originTracked ||
       !shouldSaveCommit(
         editor,
         before,
@@ -1569,12 +1749,17 @@ const createHistoryPlugin = <
         }
         if (!changes.empty || supersededEffectKeys) {
           const otherWriter = commit.tags.includes('collaboration');
+          const isRestore =
+            commit.origin === 'history-undo' ||
+            commit.origin === 'history-revert' ||
+            commit.tags.includes('history-restore');
 
           queueHistoryMapping(editor, changes, after, {
             absorbDeleted:
               !otherWriter && commit.tags.includes(HISTORY_ABSORB_DELETED_TAG),
             before,
             facts,
+            isRestore,
             otherWriter,
             supersededEffectKeys,
           });
@@ -1720,9 +1905,25 @@ const createHistoryPlugin = <
       prepared.group.native.composition ===
         lastEntry?.group?.native?.composition
     );
+    const commitTxId =
+      typeof commit.annotations.txId === 'string'
+        ? commit.annotations.txId
+        : typeof commit.annotations.txid === 'string'
+          ? commit.annotations.txid
+          : undefined;
+    const commitAttribution: HistoryStepAttribution = Object.freeze({
+      ...(commit.author !== undefined ? { author: commit.author } : {}),
+      ...(commit.origin !== undefined ? { origin: commit.origin } : {}),
+      timestamp: Date.now(),
+      ...(commitTxId !== undefined ? { txId: commitTxId } : {}),
+    });
     const merge =
       !pendingReplayEdited &&
       lastEntry != null &&
+      sameHistoryMergeScope(
+        commitAttribution,
+        stepAttributionOf(lastEntry.identity)
+      ) &&
       !lastEntry.group?.closed &&
       !historyUnsettleOf(lastEntry.batch) &&
       !historyCarriedOf(lastEntry.batch) &&
@@ -1831,6 +2032,7 @@ const createHistoryPlugin = <
 
       replaceHistoryHead(editor, joined, after, {
         anchorCeiling: lastEntry.anchorCeiling,
+        attribution: commitAttribution,
         carets: mergeHistoryCarets(
           editor,
           {
@@ -1866,6 +2068,7 @@ const createHistoryPlugin = <
         !!captureHistoryState(editor)?.redos;
       const identity = writeHistory(editor, preparedBatch, after, {
         anchorCeiling: anchorCapture?.anchorCeiling ?? 0,
+        attribution: commitAttribution,
         carets,
         clearRedos: !freezes,
         commit: { after, before, change: changes },
@@ -1939,7 +2142,10 @@ const createHistoryPlugin = <
               }
               failedAt = 'commit';
             },
-            { speculative: trial }
+            {
+              origin: direction === 'undo' ? 'history-undo' : 'history-redo',
+              speculative: trial,
+            }
           );
         };
 
@@ -2271,6 +2477,30 @@ const createHistoryPlugin = <
 
         if (!entry) return EMPTY_HISTORY_RESULT;
 
+        const preservedRefusal = historyRefusalOf(entry.batch);
+
+        if (preservedRefusal) {
+          if (preservedRefusal.reason === 'root-content-diverged') {
+            return Object.freeze({
+              reason: preservedRefusal.reason,
+              status: 'blocked',
+            });
+          }
+          const stillMissing = preservedRefusal.missingParents.filter(
+            (id) => lookupElementId(owner, id) === null
+          );
+
+          if (stillMissing.length > 0) {
+            return Object.freeze({
+              missingParents: Object.freeze(stillMissing),
+              reason: preservedRefusal.reason,
+              status: 'blocked',
+            });
+          }
+
+          return replaySelective(direction, { onMissingParent: 'block' });
+        }
+
         if (lensSession) {
           if (
             entry.batch.effects.length > 0 &&
@@ -2320,11 +2550,551 @@ const createHistoryPlugin = <
         }
       };
 
+      const replaySelective = (
+        direction: HistoryAction,
+        replayOptions: HistoryReplayOptions
+      ): HistoryResult => {
+        const owner = getEditorRuntimeOwner(editor);
+
+        if (editor !== owner && editor.read.view.isReadOnly()) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        }
+        if (isProposeOnlyView(editor)) {
+          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+        }
+        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+          throw new Error(
+            'History replay cannot run inside editor.update or a transaction spec.'
+          );
+        }
+        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (direction === 'redo' && isRedoFrozen(editor)) {
+          return resolveFrozenRedo(editor)
+            ? BUSY_HISTORY_RESULT
+            : EMPTY_HISTORY_RESULT;
+        }
+
+        const stack = direction === 'undo' ? 'undos' : 'redos';
+        const { entries } = resolveHistoryStackEntries(editor, stack);
+        const targetIndex = entries.findIndex((entry) =>
+          matchesHistoryScopeFilter(
+            stepAttributionOf(entry.identity),
+            replayOptions
+          )
+        );
+
+        if (targetIndex === -1) return EMPTY_HISTORY_RESULT;
+
+        const targetEntry = entries[targetIndex];
+        const hasSessionEffect = targetEntry.batch.effects.some(
+          (effect) =>
+            typeof getEffectTypeRuntime(effect.type).history === 'object'
+        );
+
+        const preservedRefusal = historyRefusalOf(targetEntry.batch);
+
+        if (targetIndex === 0) {
+          if (
+            hasSessionEffect ||
+            (replayOptions.onMissingParent === undefined && !preservedRefusal)
+          ) {
+            return replay(direction);
+          }
+        } else if (hasSessionEffect) {
+          return Object.freeze({
+            reason: 'session-effect-unsupported',
+            status: 'blocked',
+          });
+        }
+
+        const mode = replayOptions.onMissingParent ?? 'block';
+        const stillMissing = preservedRefusal
+          ? preservedRefusal.missingParents.filter(
+              (id) => lookupElementId(owner, id) === null
+            )
+          : [];
+
+        if (preservedRefusal?.reason === 'root-content-diverged') {
+          return Object.freeze({
+            reason: preservedRefusal.reason,
+            status: 'blocked',
+          });
+        }
+        if (preservedRefusal && stillMissing.length > 0 && mode === 'block') {
+          return Object.freeze({
+            missingParents: Object.freeze(stillMissing),
+            reason: preservedRefusal.reason,
+            status: 'blocked',
+          });
+        }
+
+        const currentDoc = getEditorDocumentValue(owner);
+        const schema = historyReplaySchemaOf(editor);
+        const rebased =
+          preservedRefusal && stillMissing.length > 0
+            ? targetEntry.batch.change.empty
+              ? {
+                  change: DocumentChange.empty,
+                  missingParents: stillMissing,
+                  ok: true as const,
+                }
+              : (() => {
+                  const res = rebaseSelectiveEntryToHead(
+                    entries,
+                    targetIndex,
+                    currentDoc,
+                    schema.isSetValued,
+                    mode
+                  );
+
+                  return res.ok
+                    ? {
+                        ...res,
+                        missingParents: [
+                          ...new Set([...stillMissing, ...res.missingParents]),
+                        ],
+                      }
+                    : res;
+                })()
+            : preservedRefusal &&
+                stillMissing.length === 0 &&
+                preservedRefusal.salvagedBase &&
+                preservedRefusal.salvagedChange
+              ? rebaseSalvagedRefusalChange(
+                  preservedRefusal.salvagedBase,
+                  preservedRefusal.salvagedChange,
+                  currentDoc,
+                  schema.isSetValued,
+                  mode
+                )
+              : rebaseSelectiveEntryToHead(
+                  entries,
+                  targetIndex,
+                  currentDoc,
+                  schema.isSetValued,
+                  mode
+                );
+
+        if (!rebased.ok) {
+          return Object.freeze({
+            ...(rebased.missingParents.length > 0 &&
+            rebased.reason !== 'root-content-diverged'
+              ? { missingParents: Object.freeze([...rebased.missingParents]) }
+              : {}),
+            reason: rebased.reason,
+            status: 'blocked',
+          });
+        }
+
+        const appliedChange = keptHistoryChange(editor, rebased.change);
+        let candidateDoc: EditorDocumentValue;
+
+        try {
+          candidateDoc = appliedChange.empty
+            ? currentDoc
+            : appliedChange.apply(currentDoc);
+          const schemaRead: typeof editor.read.schema = editor.read.schema;
+
+          schemaRead.assertDocument(candidateDoc);
+        } catch {
+          if (mode === 'skip' && rebased.missingParents.length > 0) {
+            return Object.freeze({
+              missingParents: Object.freeze([...rebased.missingParents]),
+              reason: 'invalid-after-skip',
+              status: 'blocked',
+            });
+          }
+
+          return FAILED_HISTORY_RESULT;
+        }
+
+        const lensSession = getViewLensSession(editor);
+
+        if (lensSession) {
+          if (
+            targetEntry.batch.effects.length > 0 &&
+            lensSession.getStateFieldsPolicy() !== 'passthrough'
+          ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          const currentSession = getEditorSessionRecords(owner);
+
+          if (
+            !lensSession.isCanonicalChangeConfined(
+              currentDoc,
+              candidateDoc,
+              currentSession,
+              currentSession,
+              appliedChange
+            )
+          ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+        }
+
+        const request = nextHistoryReplayRequest;
+
+        nextHistoryReplayRequest += 1;
+        const root = getEditorUpdateRoot(editor);
+        const rebasedBatch: Batch = {
+          ...targetEntry.batch,
+          change: appliedChange,
+        };
+        const token: SelectiveHistoryActionToken = {
+          batch: rebasedBatch,
+          direction,
+          identity: targetEntry.identity,
+          index: targetIndex,
+          request,
+        };
+
+        let blocked: HistoryOutcome | null;
+
+        try {
+          blocked = historySelectiveAction.with(token, (id) =>
+            blockedOf(
+              editor,
+              (tx) => {
+                runHistoricUpdate(editor, root, tx, rebasedBatch, () => {
+                  if (!appliedChange.empty) {
+                    applyDocumentChange(owner, appliedChange);
+                  }
+                  for (const effect of rebasedBatch.effects) {
+                    emitAnyEditorEffect(owner, effect.type, effect.value);
+                  }
+                });
+                tx.annotations.set(historySelectiveAction.annotation, id);
+              },
+              {
+                origin: direction === 'undo' ? 'history-undo' : 'history-redo',
+              }
+            )
+          );
+        } catch (error) {
+          runtime.preparedReplays.delete(request);
+          reportFailedHistoryReplay(editor, direction, error);
+          return FAILED_HISTORY_RESULT;
+        }
+
+        if (blocked) {
+          runtime.preparedReplays.delete(request);
+          return blocked;
+        }
+
+        const receipt = runtime.preparedReplays.get(request);
+
+        runtime.preparedReplays.delete(request);
+        const result = Object.freeze({
+          status: 'applied',
+        }) satisfies HistoryOutcome;
+
+        if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
+
+        return result;
+      };
+
+      const revertEntries = (
+        target: HistoryRevertTarget,
+        revertOptions: HistoryRevertOptions = {}
+      ): HistoryResult => {
+        const owner = getEditorRuntimeOwner(editor);
+
+        if (editor !== owner && editor.read.view.isReadOnly()) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        }
+        if (isProposeOnlyView(editor)) {
+          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+        }
+        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+          throw new Error(
+            'History revert cannot run inside editor.update or a transaction spec.'
+          );
+        }
+        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+
+        const { entries } = resolveHistoryStackEntries(editor, 'undos');
+        const matchedIndices: number[] = [];
+
+        for (let i = 0; i < entries.length; i += 1) {
+          if (matchesRevertTarget(entries[i], target)) {
+            matchedIndices.push(i);
+          }
+        }
+
+        if (matchedIndices.length === 0) return EMPTY_HISTORY_RESULT;
+
+        for (const index of matchedIndices) {
+          if (
+            entries[index].batch.effects.some(
+              (effect) =>
+                typeof getEffectTypeRuntime(effect.type).history === 'object'
+            )
+          ) {
+            return Object.freeze({
+              reason: 'session-effect-unsupported',
+              status: 'blocked',
+            });
+          }
+        }
+
+        const mode = revertOptions.onMissingParent ?? 'block';
+        const currentDoc = getEditorDocumentValue(owner);
+        const schema = historyReplaySchemaOf(editor);
+        let simDoc = currentDoc;
+        let netChange = DocumentChange.empty;
+        const maxMatchedIndex = matchedIndices.at(-1) ?? 0;
+        const effectiveForwards = buildInitialSelectiveForwards(
+          entries,
+          maxMatchedIndex,
+          schema.isSetValued
+        );
+
+        if (effectiveForwards === null) {
+          return Object.freeze({ reason: 'rebase-failed', status: 'blocked' });
+        }
+
+        const extraForward: SelectiveForwardStep[] = [];
+        const allMissing = new Set<string>();
+        const collectedEffects: Array<Batch['effects'][number]> = [];
+
+        for (const index of matchedIndices) {
+          const entry = entries[index];
+          const preservedRefusal = historyRefusalOf(entry.batch);
+          const stillMissing = preservedRefusal
+            ? preservedRefusal.missingParents.filter(
+                (id) => lookupElementId(owner, id) === null
+              )
+            : [];
+
+          if (preservedRefusal?.reason === 'root-content-diverged') {
+            return Object.freeze({
+              reason: preservedRefusal.reason,
+              status: 'blocked',
+            });
+          }
+          if (preservedRefusal && stillMissing.length > 0) {
+            if (mode === 'block') {
+              return Object.freeze({
+                missingParents: Object.freeze(stillMissing),
+                reason: preservedRefusal.reason,
+                status: 'blocked',
+              });
+            }
+            for (const missing of stillMissing) {
+              allMissing.add(missing);
+            }
+            if (entry.batch.change.empty) {
+              continue;
+            }
+          }
+
+          const rebased =
+            preservedRefusal &&
+            stillMissing.length === 0 &&
+            preservedRefusal.salvagedBase &&
+            preservedRefusal.salvagedChange
+              ? rebaseSalvagedRefusalChange(
+                  preservedRefusal.salvagedBase,
+                  preservedRefusal.salvagedChange,
+                  simDoc,
+                  schema.isSetValued,
+                  mode
+                )
+              : rebaseSelectiveEntryToHead(
+                  entries,
+                  index,
+                  simDoc,
+                  schema.isSetValued,
+                  mode,
+                  extraForward,
+                  effectiveForwards
+                );
+
+          if (!rebased.ok) {
+            return Object.freeze({
+              ...(rebased.missingParents.length > 0 &&
+              rebased.reason !== 'root-content-diverged'
+                ? {
+                    missingParents: Object.freeze([...rebased.missingParents]),
+                  }
+                : {}),
+              reason: rebased.reason,
+              status: 'blocked',
+            });
+          }
+
+          for (const missing of rebased.missingParents) allMissing.add(missing);
+          for (const effect of entry.batch.effects) {
+            collectedEffects.push(effect);
+          }
+
+          const stepChange = keptHistoryChange(editor, rebased.change);
+          const nextSimDoc = stepChange.empty
+            ? simDoc
+            : (stepChange.apply(simDoc) as EditorDocumentValue);
+          const diamondCancelled =
+            rebased.missingParents.length === 0 &&
+            stillMissing.length === 0 &&
+            cancelSelectiveForwardDiamond(
+              effectiveForwards,
+              extraForward,
+              index,
+              entry,
+              nextSimDoc,
+              schema.isSetValued
+            );
+
+          if (!stepChange.empty) {
+            if (!diamondCancelled) {
+              const extraSteps = extractV4Between(simDoc, nextSimDoc, {
+                isSetValued: schema.isSetValued,
+              });
+
+              extraForward.push({
+                after: nextSimDoc,
+                base: simDoc,
+                steps: extraSteps,
+              });
+            }
+            netChange = netChange.empty
+              ? stepChange
+              : netChange.compose(stepChange, currentDoc);
+            simDoc = nextSimDoc;
+          }
+        }
+
+        try {
+          const schemaRead: typeof editor.read.schema = editor.read.schema;
+
+          schemaRead.assertDocument(simDoc);
+        } catch {
+          if (mode === 'skip' && allMissing.size > 0) {
+            return Object.freeze({
+              missingParents: Object.freeze([...allMissing]),
+              reason: 'invalid-after-skip',
+              status: 'blocked',
+            });
+          }
+
+          return FAILED_HISTORY_RESULT;
+        }
+
+        const lensSession = getViewLensSession(editor);
+
+        if (lensSession) {
+          const currentSession = getEditorSessionRecords(owner);
+
+          if (
+            !lensSession.isCanonicalChangeConfined(
+              currentDoc,
+              simDoc,
+              currentSession,
+              currentSession,
+              netChange
+            )
+          ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+        }
+
+        const request = nextHistoryReplayRequest;
+
+        nextHistoryReplayRequest += 1;
+        const root = getEditorUpdateRoot(editor);
+        const revertOrigin = revertOptions.revertOrigin ?? 'history-revert';
+        const revertAttribution: HistoryStepAttribution = Object.freeze({
+          ...(revertOptions.revertAuthor !== undefined
+            ? { author: revertOptions.revertAuthor }
+            : {}),
+          origin: revertOrigin,
+          timestamp: Date.now(),
+        });
+        const selBefore = cloneSelection(getSelection(owner));
+        const token: SelectiveHistoryRevertToken = {
+          indices: new Set(matchedIndices),
+          request,
+          revertAttribution,
+          selectionAfter: selBefore,
+          selectionBefore: selBefore,
+        };
+        const truncated = isHistoryDepthEvicted(editor);
+
+        let blocked: HistoryOutcome | null;
+
+        try {
+          blocked = historySelectiveRevert.with(token, (id) =>
+            blockedOf(
+              editor,
+              (tx) => {
+                runHistoricUpdate(
+                  editor,
+                  root,
+                  tx,
+                  {
+                    change: netChange,
+                    effects: collectedEffects,
+                    selectionAfter: selBefore,
+                    selectionAfterRoot: root,
+                    selectionBefore: selBefore,
+                    selectionBeforeRoot: root,
+                  },
+                  () => {
+                    if (!netChange.empty) {
+                      applyDocumentChange(owner, netChange);
+                    }
+                    for (const effect of collectedEffects) {
+                      emitAnyEditorEffect(owner, effect.type, effect.value);
+                    }
+                  }
+                );
+                tx.annotations.set(historySelectiveRevert.annotation, id);
+              },
+              {
+                ...(revertOptions.revertAuthor !== undefined
+                  ? { author: revertOptions.revertAuthor }
+                  : {}),
+                origin: revertOrigin,
+              }
+            )
+          );
+        } catch (error) {
+          runtime.preparedReplays.delete(request);
+          reportFailedHistoryReplay(editor, 'undo', error);
+          return FAILED_HISTORY_RESULT;
+        }
+
+        if (blocked) {
+          runtime.preparedReplays.delete(request);
+          return blocked;
+        }
+
+        const receipt = runtime.preparedReplays.get(request);
+
+        runtime.preparedReplays.delete(request);
+        const result = Object.freeze({
+          status: 'applied',
+          ...(truncated ? { truncated: true } : {}),
+        }) satisfies HistoryOutcome;
+
+        if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
+
+        return result;
+      };
+
       return {
         record: (effect, value, recordOptions) =>
           recordHistoryStep(editor, effect, value, recordOptions),
-        redo: () => replay('redo'),
-        undo: () => replay('undo'),
+        redo: (replayOptions) =>
+          hasScopeFilter(replayOptions) ||
+          replayOptions?.onMissingParent !== undefined
+            ? replaySelective('redo', replayOptions ?? {})
+            : replay('redo'),
+        revert: (target, revertOptions) => revertEntries(target, revertOptions),
+        undo: (replayOptions) =>
+          hasScopeFilter(replayOptions) ||
+          replayOptions?.onMissingParent !== undefined
+            ? replaySelective('undo', replayOptions ?? {})
+            : replay('undo'),
       } satisfies HistoryApi;
     },
     enabled: options.enabled as TEnabled,
@@ -2371,15 +3141,34 @@ const createHistoryPlugin = <
               undos: Object.freeze([]),
             }),
           {
-            hasRedo: () =>
-              withPublishedHistoryState(
-                owner,
-                () => !isRedoFrozen(owner) && isHeadEntryConfined('redos')
-              ),
-            hasUndo: () =>
+            entries: (
+              branch: 'redo' | 'undo' = 'undo',
+              filter?: HistoryScopeFilter
+            ) =>
               withPublishedHistoryState(owner, () =>
-                isHeadEntryConfined('undos')
+                listHistoryEntries(
+                  owner,
+                  branch === 'redo' ? 'redos' : 'undos',
+                  filter
+                )
               ),
+            hasRedo: (filter?: HistoryScopeFilter) =>
+              withPublishedHistoryState(owner, () => {
+                if (isRedoFrozen(owner)) return false;
+                if (hasScopeFilter(filter)) {
+                  return listHistoryEntries(owner, 'redos', filter).length > 0;
+                }
+
+                return isHeadEntryConfined('redos');
+              }),
+            hasUndo: (filter?: HistoryScopeFilter) =>
+              withPublishedHistoryState(owner, () => {
+                if (hasScopeFilter(filter)) {
+                  return listHistoryEntries(owner, 'undos', filter).length > 0;
+                }
+
+                return isHeadEntryConfined('undos');
+              }),
             pending: () =>
               withPublishedHistoryState(
                 owner,
@@ -2390,18 +3179,34 @@ const createHistoryPlugin = <
       }
 
       return Object.assign(() => readHistory(editor), {
-        hasRedo: () =>
-          withPublishedHistoryState(
-            editor,
-            () =>
-              !isRedoFrozen(editor) &&
-              peekHistoryEntry(editor, 'redos') !== undefined
+        entries: (
+          branch: 'redo' | 'undo' = 'undo',
+          filter?: HistoryScopeFilter
+        ) =>
+          withPublishedHistoryState(editor, () =>
+            listHistoryEntries(
+              editor,
+              branch === 'redo' ? 'redos' : 'undos',
+              filter
+            )
           ),
-        hasUndo: () =>
-          withPublishedHistoryState(
-            editor,
-            () => peekHistoryEntry(editor, 'undos') !== undefined
-          ),
+        hasRedo: (filter?: HistoryScopeFilter) =>
+          withPublishedHistoryState(editor, () => {
+            if (isRedoFrozen(editor)) return false;
+            if (hasScopeFilter(filter)) {
+              return listHistoryEntries(editor, 'redos', filter).length > 0;
+            }
+
+            return peekHistoryEntry(editor, 'redos') !== undefined;
+          }),
+        hasUndo: (filter?: HistoryScopeFilter) =>
+          withPublishedHistoryState(editor, () => {
+            if (hasScopeFilter(filter)) {
+              return listHistoryEntries(editor, 'undos', filter).length > 0;
+            }
+
+            return peekHistoryEntry(editor, 'undos') !== undefined;
+          }),
         pending: () =>
           withPublishedHistoryState(
             editor,

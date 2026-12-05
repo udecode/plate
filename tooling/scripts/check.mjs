@@ -1315,6 +1315,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'causal-undo-replay-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:causal-undo-replay-invariants',
+    light: 'pnpm check:causal-undo-replay-invariants --light',
+    invariant:
+      'Canonical document digest parity, 3-peer LocalOplog Eg-walker replay with descendant remints and shallow #1 record convergence, overlapping peer delete dedup (t_7bdd9081), scoped HistoryPlugin and parent-liveness refusals, cross-root NodeKey uniqueness (t_35e88697), ordered prefix review-tree parity, and atomic cross-doc WorkspaceUndoManager rollback and incarnation fencing hold across seeded runs.',
+    fix: 'Fix packages/plitejs/src/core/canonical-digest.ts, core/causal/, sync/local/, history/, authored/, or workspace/; debug with pnpm check:causal-undo-replay-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/causal-undo-replay-invariants.ts',
+      'packages/plitejs/src/core/canonical-digest.ts',
+      'packages/plitejs/src/core/causal/',
+      'packages/plitejs/src/core/content-completion.ts',
+      'packages/plitejs/src/sync/local/',
+      'packages/plitejs/src/history/',
+      'packages/plitejs/src/workspace/undo-manager.ts',
+      'packages/plitejs/src/workspace/undo-host.ts',
+      'packages/plitejs/src/workspace/workspace.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'local-sync-invariants',
     cores: 2,
     private: true,

@@ -1,3 +1,4 @@
+import { canonicalJsonString as coreCanonicalJsonString } from '../../core/canonical-digest';
 import { isPlainObject } from '../wire/json';
 import {
   formatOpId,
@@ -115,45 +116,14 @@ const toCryptoBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
 
 /** Canonical deterministic JSON serialization with sorted keys. */
 export const canonicalJsonString = (value: unknown): string => {
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'string'
-  ) {
-    return JSON.stringify(value);
+  try {
+    return coreCanonicalJsonString(value);
+  } catch (error) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      error instanceof Error ? error.message : String(error)
+    );
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new LocalSyncError(
-        'invalid-payload',
-        'Canonical JSON cannot encode non-finite numbers.'
-      );
-    }
-
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJsonString(item)).join(',')}]`;
-  }
-  if (typeof value === 'object') {
-    const record = value as Readonly<Record<string, unknown>>;
-    const keys = Object.keys(record).sort();
-    const parts: string[] = [];
-
-    for (const key of keys) {
-      const v = record[key];
-
-      if (v === undefined) continue;
-      parts.push(`${JSON.stringify(key)}:${canonicalJsonString(v)}`);
-    }
-
-    return `{${parts.join(',')}}`;
-  }
-
-  throw new LocalSyncError(
-    'invalid-payload',
-    `Unsupported canonical JSON value type: ${typeof value}`
-  );
 };
 
 /** Length-prefixed injective UTF-8 encoding preventing cross-field concatenation collisions. */

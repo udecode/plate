@@ -356,6 +356,8 @@ export type TransactionSnapshot = {
   selectionRoot: string;
   settlement?: EditorCommitSettlement;
   settlementSplit?: SettlementSplit;
+  author?: string;
+  origin?: string;
   skipCorrections: boolean;
   stagedSharedFields: Map<string, StagedSharedField>;
   stagedSpeculativeActions?: unknown[];

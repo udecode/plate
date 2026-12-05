@@ -957,7 +957,8 @@ export const tryV4HistoryRebase = (
   isSetValued: DocumentSetPropertyResolver,
   exact = false,
   canRemoveEmptyParent = false,
-  absorbDeleted = false
+  absorbDeleted = false,
+  deduplicateEqualRestores = false
 ): V4HistoryRebaseResult | null =>
   (absorbDeleted
     ? tryV4AbsorbDeletedRebase(base, edit, editAfter, step)
@@ -978,7 +979,8 @@ export const tryV4HistoryRebase = (
     stepAfter,
     isSetValued,
     exact,
-    canRemoveEmptyParent
+    canRemoveEmptyParent,
+    deduplicateEqualRestores
   );
 
 export const remintForeignRestoredV4Change = (

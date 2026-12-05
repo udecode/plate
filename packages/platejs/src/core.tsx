@@ -21,6 +21,8 @@ export {
   TextApi,
   applyRecordCrdtOp,
   authoredVeto,
+  canonicalDocumentDigest,
+  canonicalJsonString,
   compareFractionalKeys,
   compareRecordStamp,
   composeLenses,

@@ -1,0 +1,1445 @@
+import {
+  DocumentChange,
+  type EditorDocumentValue,
+  type HistoryMissingParentPolicy,
+  type HistoryRevertTarget,
+  type Value,
+} from '..';
+import { canonicalJsonString } from '../core/canonical-digest';
+import {
+  deduplicateRestoredSteps,
+  evaluateStepLiveness,
+} from '../core/causal/step-closure';
+import {
+  bindV4DocumentChange,
+  createV4DocumentChange,
+  documentChangeBetween,
+  getInternalDocumentChangeRecords,
+  getV4Steps,
+  isInternalTextOnlyDocumentChange,
+  peekAttachedV4Steps,
+  peekBoundDocumentChangeEntries,
+} from '../core/change/document-change';
+import type { DocumentIndex } from '../core/change/document-index';
+import { visitRootNames } from '../core/change/lazy-root';
+import type {
+  DocumentSetPropertyResolver,
+  RootChange,
+} from '../core/change/root-change';
+import {
+  isElementNode,
+  isTextNode,
+  type JsonEditorValue,
+  type JsonElementNode,
+  type JsonNode,
+  peekPreparedTokenSliceTokens,
+  PreparedTokenSlice,
+} from '../core/change/tokens';
+import { applyV4Steps } from '../core/change/v4/apply';
+import { extractV4Between } from '../core/change/v4/extract';
+import { rebaseV4Changes } from '../core/change/v4/rebase';
+import type { V4Step } from '../core/change/v4/types';
+import { isFillElementId } from '../core/element-id';
+import { readNamedRootChildren } from '../internal/root-location';
+import type { Batch } from './history';
+import {
+  type HistoryDeleteBoundary,
+  type HistoryEntryRefusal,
+  historyStepId,
+  stepAttributionOf,
+} from './history-step-id';
+
+const extractElementPlainText = (node: JsonElementNode): string => {
+  let out = '';
+
+  for (const child of node.children) {
+    if (isTextNode(child)) {
+      out += child.text;
+    } else if (isElementNode(child)) {
+      out += '\uFFFC';
+    }
+  }
+
+  return out;
+};
+
+const findElementById = (
+  doc: JsonEditorValue,
+  targetId: string
+): JsonElementNode | null => {
+  const walk = (nodes: readonly JsonNode[]): JsonElementNode | null => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.id === targetId) return node;
+      const nested = walk(node.children);
+
+      if (nested) return nested;
+    }
+
+    return null;
+  };
+
+  const inMain = walk(doc.children);
+
+  if (inMain) return inMain;
+  if (doc.roots) {
+    for (const root of visitRootNames(doc.roots)) {
+      const children = readNamedRootChildren(doc.roots, root);
+
+      if (!children) continue;
+      const found = walk(children);
+
+      if (found) return found;
+    }
+  }
+
+  return null;
+};
+
+export const extractDeleteBoundaries = (
+  base: JsonEditorValue,
+  change: DocumentChange,
+  isSetValued: DocumentSetPropertyResolver
+): readonly HistoryDeleteBoundary[] | undefined => {
+  if (change.empty || !isInternalTextOnlyDocumentChange(change)) {
+    return undefined;
+  }
+
+  let steps: readonly V4Step[];
+
+  try {
+    steps = extractV4Between(base, change.apply(base), { isSetValued });
+  } catch {
+    return undefined;
+  }
+  if (steps.length === 0 || !steps.every((step) => step.op === 'insert_text')) {
+    return undefined;
+  }
+
+  const boundaries: HistoryDeleteBoundary[] = [];
+
+  for (const step of steps) {
+    if (step.op === 'insert_text' && step.text.length > 0) {
+      boundaries.push(
+        Object.freeze({
+          adjacentAfter: '',
+          adjacentBefore: '',
+          offset: step.offset,
+          target: step.target,
+          text: step.text,
+        })
+      );
+    }
+  }
+
+  return boundaries.length > 0 ? Object.freeze(boundaries) : undefined;
+};
+
+export const advanceDeleteBoundaries = (
+  boundaries: readonly HistoryDeleteBoundary[] | undefined,
+  base: JsonEditorValue,
+  edit: DocumentChange,
+  editAfter: JsonEditorValue,
+  isSetValued: DocumentSetPropertyResolver
+): readonly HistoryDeleteBoundary[] | undefined => {
+  if (!boundaries || boundaries.length === 0 || edit.empty) {
+    return boundaries;
+  }
+
+  let editSteps: readonly V4Step[];
+
+  try {
+    editSteps = extractV4Between(base, editAfter, { isSetValued });
+  } catch {
+    return boundaries;
+  }
+  if (editSteps.length === 0) return boundaries;
+
+  const next = boundaries.map((b) => ({
+    ...b,
+    peerDeletesAtJunction: b.peerDeletesAtJunction
+      ? [...b.peerDeletesAtJunction]
+      : [],
+  }));
+  let currentDoc = base;
+
+  for (const step of editSteps) {
+    if (step.op === 'delete_text') {
+      const elem = findElementById(currentDoc, step.target);
+      const deletedText = elem
+        ? extractElementPlainText(elem).slice(
+            step.offset,
+            step.offset + step.length
+          )
+        : '';
+      const delEnd = step.offset + step.length;
+
+      for (const b of next) {
+        if (b.target !== step.target) continue;
+        if (delEnd === b.offset) {
+          b.adjacentBefore = deletedText + b.adjacentBefore;
+          b.offset = step.offset;
+          if (deletedText.length > 0) b.peerDeletesAtJunction.push(deletedText);
+        } else if (step.offset === b.offset) {
+          b.adjacentAfter += deletedText;
+          if (deletedText.length > 0) b.peerDeletesAtJunction.push(deletedText);
+        } else if (delEnd < b.offset) {
+          b.offset -= step.length;
+        } else if (step.offset < b.offset && delEnd > b.offset) {
+          const leftLen = b.offset - step.offset;
+          const leftDel = deletedText.slice(0, leftLen);
+          const rightDel = deletedText.slice(leftLen);
+
+          b.adjacentBefore = leftDel + b.adjacentBefore;
+          b.adjacentAfter += rightDel;
+          b.offset = step.offset;
+          if (deletedText.length > 0) b.peerDeletesAtJunction.push(deletedText);
+        }
+      }
+      try {
+        currentDoc = applyV4Steps(currentDoc, [step]);
+      } catch {
+        break;
+      }
+    } else if (step.op === 'insert_text') {
+      for (const b of next) {
+        if (b.target !== step.target) continue;
+        if (step.offset < b.offset) {
+          b.offset += step.text.length;
+        } else if (step.offset === b.offset) {
+          b.junctionSpan = (b.junctionSpan ?? 0) + step.text.length;
+        } else if (step.offset <= b.offset + (b.junctionSpan ?? 0)) {
+          b.junctionSpan = (b.junctionSpan ?? 0) + step.text.length;
+        }
+      }
+      try {
+        currentDoc = applyV4Steps(currentDoc, [step]);
+      } catch {
+        break;
+      }
+    }
+  }
+
+  return Object.freeze(
+    next.map((b) =>
+      Object.freeze({
+        ...b,
+        ...(b.peerDeletesAtJunction.length > 0
+          ? { peerDeletesAtJunction: Object.freeze(b.peerDeletesAtJunction) }
+          : { peerDeletesAtJunction: undefined }),
+      })
+    )
+  );
+};
+
+const longestSuffixPrefixOverlap = (left: string, right: string): number => {
+  const max = Math.min(left.length, right.length);
+
+  for (let len = max; len >= 1; len -= 1) {
+    if (left.endsWith(right.slice(0, len))) return len;
+  }
+
+  return 0;
+};
+
+export type PeerTextRestoreDedupResult = Readonly<{
+  a: DocumentChange;
+  b: DocumentChange;
+  boundaries: readonly HistoryDeleteBoundary[] | undefined;
+}>;
+
+/**
+ * Deduplicates overlapping peer text-delete restores without dropping genuine
+ * concurrent inserts from a third peer (such as a teammate retyping identical
+ * text when `isRestore` is false and no adjacent peer deletion matches).
+ */
+export const tryDeduplicatePeerTextRestore = (
+  base: JsonEditorValue,
+  edit: DocumentChange,
+  editAfter: JsonEditorValue,
+  step: DocumentChange,
+  stepAfter: JsonEditorValue,
+  boundaries: readonly HistoryDeleteBoundary[] | undefined,
+  isRestore: boolean,
+  otherWriter: boolean,
+  isSetValued: DocumentSetPropertyResolver
+): PeerTextRestoreDedupResult | null => {
+  if (!boundaries || boundaries.length === 0) return null;
+  if (!isRestore && !otherWriter) return null;
+  if (
+    !isInternalTextOnlyDocumentChange(edit) ||
+    !isInternalTextOnlyDocumentChange(step)
+  ) {
+    return null;
+  }
+
+  let editSteps: readonly V4Step[];
+  let stepSteps: readonly V4Step[];
+
+  try {
+    editSteps = extractV4Between(base, editAfter, { isSetValued });
+    stepSteps = extractV4Between(base, stepAfter, { isSetValued });
+  } catch {
+    return null;
+  }
+
+  if (editSteps.length === 0 || stepSteps.length === 0) {
+    return null;
+  }
+  if (!editSteps.every((s) => s.op === 'insert_text')) return null;
+  if (!stepSteps.every((s) => s.op === 'insert_text')) return null;
+
+  const nextStepSteps: V4Step[] = [];
+  const nextBoundaries: HistoryDeleteBoundary[] = [];
+  let dedupedAny = false;
+  const boundaryByTargetAndText = new Map<string, HistoryDeleteBoundary>();
+  const boundaryByTarget = new Map<string, HistoryDeleteBoundary>();
+
+  for (const item of boundaries) {
+    const exactKey = `${item.target}\0${item.text}`;
+
+    if (!boundaryByTargetAndText.has(exactKey)) {
+      boundaryByTargetAndText.set(exactKey, item);
+    }
+    if (!boundaryByTarget.has(item.target)) {
+      boundaryByTarget.set(item.target, item);
+    }
+  }
+
+  const editByTarget = new Map<
+    string,
+    Extract<V4Step, { op: 'insert_text' }>
+  >();
+
+  for (const editStep of editSteps) {
+    if (editStep.op === 'insert_text' && !editByTarget.has(editStep.target)) {
+      editByTarget.set(editStep.target, editStep);
+    }
+  }
+
+  for (const stepInsert of stepSteps) {
+    if (stepInsert.op !== 'insert_text') {
+      nextStepSteps.push(stepInsert);
+      continue;
+    }
+
+    const boundary =
+      boundaryByTargetAndText.get(`${stepInsert.target}\0${stepInsert.text}`) ??
+      boundaryByTarget.get(stepInsert.target);
+    const matchingEdit = editByTarget.get(stepInsert.target);
+
+    if (!boundary || !matchingEdit) {
+      nextStepSteps.push(stepInsert);
+      if (boundary) nextBoundaries.push(boundary);
+      continue;
+    }
+
+    const editText = matchingEdit.text;
+    const myText = stepInsert.text;
+    const adjBefore = boundary.adjacentBefore;
+    const adjAfter = boundary.adjacentAfter;
+    let handled = false;
+
+    // Case 1: Proven adjacent deletion match (both sides deleted overlapping spans)
+    if (
+      adjBefore.length > 0 &&
+      adjAfter.length > 0 &&
+      editText === adjBefore + myText + adjAfter
+    ) {
+      dedupedAny = true;
+      handled = true;
+    }
+    if (!handled && adjBefore.length > 0 && editText.startsWith(adjBefore)) {
+      const overlap = editText.slice(adjBefore.length);
+
+      if (overlap.length > 0 && myText.startsWith(overlap)) {
+        const remainder = myText.slice(overlap.length);
+
+        dedupedAny = true;
+        handled = true;
+        if (remainder.length > 0) {
+          const nextOffset = matchingEdit.offset + editText.length;
+
+          nextStepSteps.push({
+            ...stepInsert,
+            offset: nextOffset,
+            text: remainder,
+          });
+          nextBoundaries.push(
+            Object.freeze({
+              adjacentAfter: adjAfter,
+              adjacentBefore: '',
+              offset: nextOffset,
+              target: stepInsert.target,
+              text: remainder,
+            })
+          );
+        }
+      }
+    }
+    if (!handled && adjAfter.length > 0 && editText.endsWith(adjAfter)) {
+      const overlap = editText.slice(0, editText.length - adjAfter.length);
+
+      if (overlap.length > 0 && myText.endsWith(overlap)) {
+        const remainder = myText.slice(0, myText.length - overlap.length);
+
+        dedupedAny = true;
+        handled = true;
+        if (remainder.length > 0) {
+          const nextOffset = matchingEdit.offset;
+
+          nextStepSteps.push({
+            ...stepInsert,
+            offset: nextOffset,
+            text: remainder,
+          });
+          nextBoundaries.push(
+            Object.freeze({
+              adjacentAfter: '',
+              adjacentBefore: adjBefore,
+              offset: nextOffset,
+              target: stepInsert.target,
+              text: remainder,
+            })
+          );
+        }
+      }
+    }
+
+    // Case 2: Explicit peer restore (`origin: 'history-undo' | 'history-revert'`)
+    // Handles identical-range deletes and strictly contained deletes where
+    // `adjacentBefore` and `adjacentAfter` are both empty. Both overlapping
+    // deletes collapse to the same junction interval `[offset, offset + junctionSpan]`,
+    // which rejects disjoint deletes of identical text elsewhere in the block.
+    // Skip when the peer deleted that exact text at our junction (e.g. adjacent
+    // duplicate words/chars): the peer is restoring its own delete, not ours.
+    const junctionStart = boundary.offset;
+    const junctionEnd = boundary.offset + (boundary.junctionSpan ?? 0);
+    const peerDeletedSameAtJunction =
+      boundary.peerDeletesAtJunction?.includes(editText) === true;
+
+    if (
+      !handled &&
+      isRestore &&
+      !peerDeletedSameAtJunction &&
+      matchingEdit.offset >= junctionStart &&
+      matchingEdit.offset <= junctionEnd
+    ) {
+      if (editText === myText) {
+        dedupedAny = true;
+        handled = true;
+      } else if (myText.includes(editText) && editText.length > 0) {
+        const idx = myText.indexOf(editText);
+        const prefix = myText.slice(0, idx);
+        const suffix = myText.slice(idx + editText.length);
+
+        dedupedAny = true;
+        handled = true;
+        let suffixOffset = matchingEdit.offset + editText.length;
+
+        if (prefix.length > 0) {
+          nextStepSteps.push({
+            ...stepInsert,
+            offset: matchingEdit.offset,
+            text: prefix,
+          });
+          nextBoundaries.push(
+            Object.freeze({
+              adjacentAfter: '',
+              adjacentBefore: adjBefore,
+              offset: matchingEdit.offset,
+              target: stepInsert.target,
+              text: prefix,
+            })
+          );
+          suffixOffset += prefix.length;
+        }
+        if (suffix.length > 0) {
+          nextStepSteps.push({
+            ...stepInsert,
+            offset: suffixOffset,
+            text: suffix,
+          });
+          nextBoundaries.push(
+            Object.freeze({
+              adjacentAfter: adjAfter,
+              adjacentBefore: '',
+              offset: suffixOffset,
+              target: stepInsert.target,
+              text: suffix,
+            })
+          );
+        }
+      } else if (editText.includes(myText) && myText.length > 0) {
+        dedupedAny = true;
+        handled = true;
+      } else {
+        const rightOverlap = longestSuffixPrefixOverlap(editText, myText);
+        const leftOverlap = longestSuffixPrefixOverlap(myText, editText);
+
+        if (rightOverlap > 0 && rightOverlap >= leftOverlap) {
+          const remainder = myText.slice(rightOverlap);
+
+          dedupedAny = true;
+          handled = true;
+          if (remainder.length > 0) {
+            const nextOffset = matchingEdit.offset + editText.length;
+
+            nextStepSteps.push({
+              ...stepInsert,
+              offset: nextOffset,
+              text: remainder,
+            });
+            nextBoundaries.push(
+              Object.freeze({
+                adjacentAfter: adjAfter,
+                adjacentBefore: '',
+                offset: nextOffset,
+                target: stepInsert.target,
+                text: remainder,
+              })
+            );
+          }
+        } else if (leftOverlap > 0) {
+          const remainder = myText.slice(0, myText.length - leftOverlap);
+
+          dedupedAny = true;
+          handled = true;
+          if (remainder.length > 0) {
+            nextStepSteps.push({
+              ...stepInsert,
+              offset: matchingEdit.offset,
+              text: remainder,
+            });
+            nextBoundaries.push(
+              Object.freeze({
+                adjacentAfter: '',
+                adjacentBefore: adjBefore,
+                offset: matchingEdit.offset,
+                target: stepInsert.target,
+                text: remainder,
+              })
+            );
+          }
+        }
+      }
+    }
+
+    if (!handled) {
+      nextStepSteps.push(stepInsert);
+      nextBoundaries.push(boundary);
+    }
+  }
+
+  if (!dedupedAny) return null;
+
+  try {
+    const b =
+      nextStepSteps.length === 0
+        ? DocumentChange.empty
+        : bindV4DocumentChange(
+            createV4DocumentChange(nextStepSteps, {
+              records: getInternalDocumentChangeRecords(step),
+            }),
+            editAfter
+          );
+    const mergedAfter = b.empty ? editAfter : b.apply(editAfter);
+    const a = documentChangeBetween(stepAfter, mergedAfter, { isSetValued });
+
+    return {
+      a,
+      b,
+      boundaries:
+        nextBoundaries.length > 0 ? Object.freeze(nextBoundaries) : undefined,
+    };
+  } catch {
+    return null;
+  }
+};
+
+export type SelectiveEntryLike<V extends Value = Value> = Readonly<{
+  base: EditorDocumentValue<V>;
+  batch: Batch<V>;
+  identity: object;
+  replay: Readonly<{
+    change: DocumentChange;
+    record: () => Readonly<{ after: EditorDocumentValue<V> }>;
+  }>;
+}>;
+
+export const matchesRevertTarget = <V extends Value>(
+  entry: SelectiveEntryLike<V>,
+  target: HistoryRevertTarget
+): boolean => {
+  const attr = stepAttributionOf(entry.identity);
+
+  switch (target.kind) {
+    case 'author': {
+      return attr?.author === target.author;
+    }
+    case 'origin': {
+      return attr?.origin === target.origin;
+    }
+    case 'txId': {
+      return attr?.txId === target.txId;
+    }
+    case 'stepIds': {
+      return target.stepIds.includes(historyStepId(entry.identity));
+    }
+    default: {
+      return false;
+    }
+  }
+};
+
+export type SelectiveRebaseOutcome =
+  | Readonly<{
+      change: DocumentChange;
+      missingParents: readonly string[];
+      ok: true;
+    }>
+  | Readonly<{
+      missingParents: readonly string[];
+      ok: false;
+      reason: 'deleted-parent' | 'root-content-diverged' | 'rebase-failed';
+    }>;
+
+const stepsOfChange = (
+  base: JsonEditorValue,
+  change: DocumentChange,
+  isSetValued: DocumentSetPropertyResolver
+): readonly V4Step[] | null => {
+  if (change.empty) return [];
+  const attached = getV4Steps(change);
+
+  if (attached) return attached;
+  try {
+    return extractV4Between(base, change.apply(base), { isSetValued });
+  } catch {
+    return null;
+  }
+};
+
+const rebaseStepsOverForward = (
+  stepBase: JsonEditorValue,
+  forwardAfter: JsonEditorValue,
+  forwardSteps: readonly V4Step[],
+  candidateSteps: readonly V4Step[],
+  mode: HistoryMissingParentPolicy
+):
+  | Readonly<{
+      missingParents: readonly string[];
+      ok: true;
+      steps: readonly V4Step[];
+    }>
+  | Readonly<{
+      missingParents: readonly string[];
+      ok: false;
+      reason: 'deleted-parent' | 'root-content-diverged' | 'rebase-failed';
+    }> => {
+  if (candidateSteps.length === 0) {
+    return { missingParents: [], ok: true, steps: [] };
+  }
+  if (forwardSteps.length === 0) {
+    return { missingParents: [], ok: true, steps: candidateSteps };
+  }
+
+  const res = rebaseV4Changes(stepBase, forwardSteps, candidateSteps, {
+    computeAfter: false,
+    deduplicateEqualRestores: true,
+    formatConflictWinner: 'a',
+    insertTieBreak: 'b',
+  });
+
+  if (res.ok) {
+    return { missingParents: [], ok: true, steps: res.bPrime };
+  }
+
+  if (res.reason === 'root-content-diverged') {
+    return {
+      missingParents: [],
+      ok: false,
+      reason: 'root-content-diverged',
+    };
+  }
+
+  if (res.reason === 'target-deleted' || res.reason === 'root-conflict') {
+    const liveness = evaluateStepLiveness(forwardAfter, candidateSteps, mode);
+
+    if (!liveness.ok) {
+      return {
+        missingParents: liveness.missingParents,
+        ok: false,
+        reason: 'deleted-parent',
+      };
+    }
+
+    if (liveness.appliedSteps.length === 0) {
+      return {
+        missingParents: liveness.missingParents,
+        ok: true,
+        steps: [],
+      };
+    }
+
+    // Rebase the surviving live subset across `forwardSteps` so offsets stay exact.
+    const retry = rebaseV4Changes(
+      stepBase,
+      forwardSteps,
+      liveness.appliedSteps,
+      {
+        computeAfter: false,
+        deduplicateEqualRestores: true,
+        formatConflictWinner: 'a',
+        insertTieBreak: 'b',
+      }
+    );
+
+    if (retry.ok) {
+      return {
+        missingParents: liveness.missingParents,
+        ok: true,
+        steps: retry.bPrime,
+      };
+    }
+
+    // Fall back to step-by-step rebase for the surviving subset so independent
+    // steps on other blocks still land cleanly when one step collides.
+    const out: V4Step[] = [];
+    const missing = new Set<string>(liveness.missingParents);
+
+    for (const single of liveness.appliedSteps) {
+      const singleRes = rebaseV4Changes(stepBase, forwardSteps, [single], {
+        computeAfter: false,
+        deduplicateEqualRestores: true,
+        formatConflictWinner: 'a',
+        insertTieBreak: 'b',
+      });
+
+      if (singleRes.ok) {
+        out.push(...singleRes.bPrime);
+      } else if (
+        singleRes.reason === 'target-deleted' ||
+        singleRes.reason === 'root-conflict'
+      ) {
+        const singleLive = evaluateStepLiveness(forwardAfter, [single], 'skip');
+
+        if (singleLive.ok) {
+          for (const m of singleLive.missingParents) missing.add(m);
+        }
+      } else {
+        return {
+          missingParents: [...missing],
+          ok: false,
+          reason:
+            singleRes.reason === 'root-content-diverged'
+              ? 'root-content-diverged'
+              : 'rebase-failed',
+        };
+      }
+    }
+
+    return { missingParents: [...missing], ok: true, steps: out };
+  }
+
+  return {
+    missingParents: [],
+    ok: false,
+    reason: 'rebase-failed',
+  };
+};
+
+export const detectDeletedParentRefusal = (
+  beforeDoc: JsonEditorValue,
+  change: DocumentChange,
+  afterDoc: JsonEditorValue,
+  mappedChange: DocumentChange,
+  isSetValued: DocumentSetPropertyResolver,
+  isRestore = false
+): Readonly<{
+  missingParents: readonly string[];
+  reason: 'deleted-parent' | 'root-content-diverged';
+}> | null => {
+  if (change.empty || isInternalTextOnlyDocumentChange(change)) {
+    return null;
+  }
+  let steps: readonly V4Step[];
+
+  try {
+    steps = extractV4Between(beforeDoc, change.apply(beforeDoc), {
+      isSetValued,
+    });
+  } catch {
+    return null;
+  }
+  if (steps.length === 0) return null;
+
+  if (isRestore) {
+    const dedup = deduplicateRestoredSteps(afterDoc, steps);
+
+    if (!dedup.ok) {
+      return Object.freeze({
+        missingParents: Object.freeze([]),
+        reason: 'root-content-diverged',
+      });
+    }
+  }
+
+  const parentInserts = steps.filter(
+    (s) => s.op === 'insert_node' && 'id' in s.to
+  );
+
+  if (parentInserts.length === 0) return null;
+
+  let droppedParentInserts = parentInserts;
+
+  if (!mappedChange.empty) {
+    let mappedSteps: readonly V4Step[];
+
+    try {
+      mappedSteps = extractV4Between(afterDoc, mappedChange.apply(afterDoc), {
+        isSetValued,
+      });
+    } catch {
+      return null;
+    }
+
+    const survivingIds = new Set<string>();
+
+    for (const ms of mappedSteps) {
+      if (
+        ms.op === 'insert_node' &&
+        isElementNode(ms.node) &&
+        typeof ms.node.id === 'string' &&
+        ms.node.id.length > 0
+      ) {
+        survivingIds.add(ms.node.id);
+      }
+    }
+
+    droppedParentInserts = parentInserts.filter(
+      (s) =>
+        !(
+          s.op === 'insert_node' &&
+          isElementNode(s.node) &&
+          typeof s.node.id === 'string' &&
+          survivingIds.has(s.node.id)
+        )
+    );
+    if (droppedParentInserts.length === 0) return null;
+  }
+
+  const liveness = evaluateStepLiveness(
+    afterDoc,
+    droppedParentInserts,
+    'block'
+  );
+
+  if (!liveness.ok && liveness.missingParents.length > 0) {
+    return Object.freeze({
+      missingParents: liveness.missingParents,
+      reason: 'deleted-parent',
+    });
+  }
+
+  return null;
+};
+
+export const mapSelectiveHistoryMapping = <
+  V extends Value,
+  R extends Readonly<{
+    change: DocumentChange;
+    direction: 'redo' | 'undo';
+    record: () => Readonly<{ after: EditorDocumentValue<V> }>;
+  }>,
+  K,
+>(
+  params: Readonly<{
+    batchBase: EditorDocumentValue<V>;
+    batchEffectsCount: number;
+    currentBoundaries: readonly HistoryDeleteBoundary[] | undefined;
+    isRestore: boolean;
+    isSetValued: DocumentSetPropertyResolver;
+    mapDefault: () => Readonly<{
+      keptWrap: K | null;
+      projected: boolean;
+      readBack: boolean;
+      replay: R;
+      rest: DocumentChange;
+    }>;
+    mappingAfter: EditorDocumentValue<V>;
+    mappingChange: DocumentChange;
+    nextBase: EditorDocumentValue<V>;
+    otherWriter: boolean;
+    previousRefusal: HistoryEntryRefusal | undefined;
+    recordDedupReplay: (
+      after: EditorDocumentValue<V>,
+      change: DocumentChange,
+      dedupedAfter: EditorDocumentValue<V>
+    ) => R;
+    replayChange: DocumentChange;
+    replayDirection: 'redo' | 'undo';
+  }>
+): Readonly<{
+  mapped: Readonly<{
+    keptWrap: K | null;
+    projected: boolean;
+    readBack: boolean;
+    replay: R;
+    rest: DocumentChange;
+  }>;
+  nextBoundaries: readonly HistoryDeleteBoundary[] | undefined;
+  nextRefusal: HistoryEntryRefusal | undefined;
+}> => {
+  const {
+    batchBase,
+    batchEffectsCount,
+    currentBoundaries,
+    isRestore,
+    isSetValued,
+    mapDefault,
+    mappingAfter,
+    mappingChange,
+    nextBase,
+    otherWriter,
+    previousRefusal,
+    recordDedupReplay,
+    replayChange,
+    replayDirection,
+  } = params;
+  let nextBoundaries = currentBoundaries;
+  const deduped =
+    replayDirection === 'undo' && currentBoundaries
+      ? tryDeduplicatePeerTextRestore(
+          batchBase,
+          mappingChange,
+          mappingAfter,
+          replayChange,
+          nextBase,
+          currentBoundaries,
+          isRestore,
+          otherWriter,
+          isSetValued
+        )
+      : null;
+
+  let mapped: Readonly<{
+    keptWrap: K | null;
+    projected: boolean;
+    readBack: boolean;
+    replay: R;
+    rest: DocumentChange;
+  }>;
+
+  if (deduped) {
+    nextBoundaries = deduped.boundaries;
+    const dedupedAfter = deduped.b.empty
+      ? mappingAfter
+      : deduped.b.apply(mappingAfter);
+
+    mapped = {
+      keptWrap: null,
+      projected: false,
+      readBack: false,
+      replay: recordDedupReplay(mappingAfter, deduped.b, dedupedAfter),
+      rest: deduped.a,
+    };
+  } else {
+    if (replayDirection === 'undo' && currentBoundaries && !isRestore) {
+      nextBoundaries = advanceDeleteBoundaries(
+        currentBoundaries,
+        batchBase,
+        mappingChange,
+        mappingAfter,
+        isSetValued
+      );
+    }
+    mapped = mapDefault();
+  }
+
+  let nextRefusal: HistoryEntryRefusal | undefined = previousRefusal;
+
+  if (
+    !deduped &&
+    !replayChange.empty &&
+    batchEffectsCount === 0 &&
+    !isInternalTextOnlyDocumentChange(mappingChange)
+  ) {
+    const detected = detectDeletedParentRefusal(
+      batchBase,
+      replayChange,
+      mappingAfter,
+      mapped.replay.change,
+      isSetValued,
+      isRestore && replayDirection === 'undo'
+    );
+
+    if (detected) {
+      if (!nextRefusal) {
+        nextRefusal = Object.freeze({
+          missingParents: detected.missingParents,
+          reason: detected.reason,
+          salvagedBase: batchBase,
+          salvagedChange: replayChange,
+        });
+      } else {
+        const merged = [
+          ...new Set([
+            ...nextRefusal.missingParents,
+            ...detected.missingParents,
+          ]),
+        ];
+
+        if (merged.length > nextRefusal.missingParents.length) {
+          nextRefusal = Object.freeze({
+            ...nextRefusal,
+            missingParents: Object.freeze(merged),
+          });
+        }
+      }
+    }
+  }
+
+  return { mapped, nextBoundaries, nextRefusal };
+};
+
+export const checkRestoredBlockDivergence = (
+  findLiveById: (id: string) => Readonly<{
+    node: JsonElementNode;
+    path: readonly number[];
+    root: string;
+  }> | null,
+  getRootIndex: (root: string) => DocumentIndex,
+  change: DocumentChange
+): readonly string[] | null => {
+  if (change.empty) return null;
+  // Inspect only already-bound root changes or already-attached V4 steps
+  // without forcing lazy/carried materialization on large documents.
+  const insertedNodes: JsonElementNode[] = [];
+  const removedStepIds = new Set<string>();
+  const attachedSteps = peekAttachedV4Steps(change);
+  let boundMap: Map<string, RootChange> | null = null;
+
+  if (attachedSteps) {
+    for (const step of attachedSteps) {
+      if (step.op === 'remove_node') {
+        removedStepIds.add(step.id);
+      } else if (
+        step.op === 'insert_node' &&
+        isElementNode(step.node) &&
+        typeof step.node.id === 'string' &&
+        step.node.id.length > 0
+      ) {
+        insertedNodes.push(step.node);
+      }
+    }
+  } else {
+    const boundEntries = peekBoundDocumentChangeEntries(change);
+
+    if (!boundEntries) return null;
+    boundMap = new Map(boundEntries);
+    for (const [, rootChange] of boundEntries) {
+      for (const slice of rootChange.data) {
+        if (!(slice instanceof PreparedTokenSlice)) continue;
+        const tokens = peekPreparedTokenSliceTokens(slice);
+
+        if (!tokens) continue;
+        for (const tok of tokens) {
+          if (
+            tok.kind === 'open' &&
+            typeof tok.props.id === 'string' &&
+            tok.props.id.length > 0 &&
+            tok.sourceNode &&
+            isElementNode(tok.sourceNode)
+          ) {
+            insertedNodes.push(tok.sourceNode);
+          }
+        }
+      }
+    }
+  }
+  if (insertedNodes.length === 0) return null;
+
+  const conflicting: string[] = [];
+
+  for (const node of insertedNodes) {
+    const id = node.id as string;
+
+    // Positional fill.N placeholders are not durable cross-peer identities.
+    if (isFillElementId(id)) continue;
+    const live = findLiveById(id);
+
+    if (!live) continue;
+    // A change that deletes the live element (or its root/ancestor) before
+    // inserting it is moving or rewriting the live block, not restoring a
+    // deleted block whose ID was already resurrected by a peer.
+    if (change.deleteRoots.has(live.root)) continue;
+    if (attachedSteps) {
+      if (removedStepIds.has(id)) continue;
+      const rootIndex = getRootIndex(live.root);
+      let ancestorRemoved = false;
+
+      for (let depth = 1; depth < live.path.length; depth++) {
+        const anc = rootIndex.find(live.path.slice(0, depth));
+
+        if (
+          anc &&
+          isElementNode(anc) &&
+          typeof anc.id === 'string' &&
+          removedStepIds.has(anc.id)
+        ) {
+          ancestorRemoved = true;
+          break;
+        }
+      }
+      if (ancestorRemoved) continue;
+    } else if (boundMap) {
+      const liveRootChange = boundMap.get(live.root);
+
+      if (liveRootChange) {
+        const { from } = getRootIndex(live.root).nodeRange(live.path);
+        let removedByChange = false;
+
+        liveRootChange.iterChangedRanges((fromBefore, toBefore) => {
+          if (fromBefore < toBefore && fromBefore <= from && from < toBefore) {
+            removedByChange = true;
+          }
+        });
+        if (removedByChange) continue;
+      }
+    }
+
+    if (canonicalJsonString(live.node) !== canonicalJsonString(node)) {
+      conflicting.push(id);
+    }
+  }
+
+  return conflicting.length > 0 ? Object.freeze(conflicting) : null;
+};
+
+export type SelectiveForwardStep<V extends Value = Value> = Readonly<{
+  after: EditorDocumentValue<V>;
+  base: EditorDocumentValue<V>;
+  steps: readonly V4Step[];
+}>;
+
+export const buildInitialSelectiveForwards = <V extends Value>(
+  entries: ReadonlyArray<SelectiveEntryLike<V>>,
+  maxIndex: number,
+  isSetValued: DocumentSetPropertyResolver
+): Array<SelectiveForwardStep<V> | null> | null => {
+  const forwards: Array<SelectiveForwardStep<V> | null> = [];
+  const limit = Math.min(maxIndex, entries.length - 1);
+
+  for (let j = 0; j <= limit; j += 1) {
+    const entry = entries[j];
+    const stepBase = entry.replay.record().after;
+    const forwardAfter = entry.base;
+    let forwardChange: DocumentChange;
+
+    try {
+      forwardChange = entry.batch.change.invert(entry.base);
+    } catch {
+      forwardChange = documentChangeBetween(stepBase, forwardAfter, {
+        isSetValued,
+      });
+    }
+    const forwardSteps = stepsOfChange(stepBase, forwardChange, isSetValued);
+
+    if (forwardSteps === null) return null;
+    forwards.push({
+      after: forwardAfter,
+      base: stepBase,
+      steps: forwardSteps,
+    });
+  }
+
+  return forwards;
+};
+
+/**
+ * Cancels a reverted entry at `matchedIndex` out of the forward chain using an
+ * OT diamond across `matchedIndex - 1 .. 0` and any `extraForwards`, keeping
+ * every newer entry in exact pre-reverted coordinates. Returns `false` without
+ * mutating when any diamond step cannot commute cleanly to `expectedSimDoc`.
+ */
+export const cancelSelectiveForwardDiamond = <V extends Value>(
+  effectiveForwards: Array<SelectiveForwardStep<V> | null>,
+  extraForwards: Array<SelectiveForwardStep<V>>,
+  matchedIndex: number,
+  entry: SelectiveEntryLike<V>,
+  expectedSimDoc: EditorDocumentValue<V>,
+  isSetValued: DocumentSetPropertyResolver
+): boolean => {
+  const initialCancelSteps = stepsOfChange(
+    entry.base,
+    entry.batch.change,
+    isSetValued
+  );
+
+  if (initialCancelSteps === null) return false;
+
+  let cancelAfter: EditorDocumentValue<V> = entry.replay.record().after;
+  let cancelSteps: readonly V4Step[] = initialCancelSteps;
+
+  const updatedForwards = new Map<number, SelectiveForwardStep<V>>();
+  const updatedExtras: Array<SelectiveForwardStep<V>> = [];
+
+  const stepDiamond = (
+    fwd: SelectiveForwardStep<V>
+  ): SelectiveForwardStep<V> | null => {
+    const res = rebaseV4Changes(fwd.base, fwd.steps, cancelSteps, {
+      deduplicateEqualRestores: true,
+      formatConflictWinner: 'a',
+      insertTieBreak: 'b',
+    });
+
+    if (!res.ok) return null;
+
+    const nextAfter = res.after as EditorDocumentValue<V>;
+    const nextFwd: SelectiveForwardStep<V> = {
+      after: nextAfter,
+      base: cancelAfter,
+      steps: res.aPrime,
+    };
+
+    cancelAfter = nextAfter;
+    cancelSteps = res.bPrime;
+
+    return nextFwd;
+  };
+
+  for (let k = matchedIndex - 1; k >= 0; k -= 1) {
+    const fwd = effectiveForwards[k];
+
+    if (!fwd) continue;
+    const nextFwd = stepDiamond(fwd);
+
+    if (!nextFwd) return false;
+    updatedForwards.set(k, nextFwd);
+  }
+
+  for (const extra of extraForwards) {
+    const nextExtra = stepDiamond(extra);
+
+    if (!nextExtra) return false;
+    updatedExtras.push(nextExtra);
+  }
+
+  if (
+    canonicalJsonString(cancelAfter) !== canonicalJsonString(expectedSimDoc)
+  ) {
+    return false;
+  }
+
+  effectiveForwards[matchedIndex] = null;
+  for (const [k, nextFwd] of updatedForwards) {
+    effectiveForwards[k] = nextFwd;
+  }
+  extraForwards.splice(0, extraForwards.length, ...updatedExtras);
+
+  return true;
+};
+
+export const rebaseSalvagedRefusalChange = <V extends Value>(
+  salvagedBase: EditorDocumentValue<V>,
+  salvagedChange: DocumentChange,
+  currentDoc: EditorDocumentValue<V>,
+  isSetValued: DocumentSetPropertyResolver,
+  mode: HistoryMissingParentPolicy
+): SelectiveRebaseOutcome => {
+  const initialSteps = stepsOfChange(salvagedBase, salvagedChange, isSetValued);
+
+  if (initialSteps === null) {
+    return { missingParents: [], ok: false, reason: 'rebase-failed' };
+  }
+
+  const dedup = deduplicateRestoredSteps(currentDoc, initialSteps);
+
+  if (!dedup.ok) {
+    return {
+      missingParents: dedup.conflictingIds,
+      ok: false,
+      reason: 'root-content-diverged',
+    };
+  }
+
+  const liveness = evaluateStepLiveness(currentDoc, dedup.steps, mode);
+
+  if (!liveness.ok) {
+    return {
+      missingParents: liveness.missingParents,
+      ok: false,
+      reason: 'deleted-parent',
+    };
+  }
+
+  if (liveness.appliedSteps.length === 0) {
+    return {
+      change: DocumentChange.empty,
+      missingParents: [...liveness.missingParents],
+      ok: true,
+    };
+  }
+
+  try {
+    const change = bindV4DocumentChange(
+      createV4DocumentChange(liveness.appliedSteps, {
+        records: getInternalDocumentChangeRecords(salvagedChange),
+      }),
+      currentDoc
+    );
+
+    return {
+      change,
+      missingParents: [...liveness.missingParents],
+      ok: true,
+    };
+  } catch {
+    return {
+      missingParents: [...liveness.missingParents],
+      ok: false,
+      reason: 'rebase-failed',
+    };
+  }
+};
+
+/**
+ * Rebases an interior (or head) history entry at `targetIndex` forward across
+ * newer entries `targetIndex - 1 .. 0` (plus any extra intervening changes
+ * already planned in a multi-entry revert) onto `currentDoc`.
+ */
+export const rebaseSelectiveEntryToHead = <V extends Value>(
+  entries: ReadonlyArray<SelectiveEntryLike<V>>,
+  targetIndex: number,
+  currentDoc: EditorDocumentValue<V>,
+  isSetValued: DocumentSetPropertyResolver,
+  mode: HistoryMissingParentPolicy,
+  extraForwardChanges: ReadonlyArray<SelectiveForwardStep<V>> = [],
+  effectiveForwards?: ReadonlyArray<SelectiveForwardStep<V> | null>
+): SelectiveRebaseOutcome => {
+  const entry = entries[targetIndex];
+  const initialSteps = stepsOfChange(
+    entry.base,
+    entry.batch.change,
+    isSetValued
+  );
+
+  if (initialSteps === null) {
+    return { missingParents: [], ok: false, reason: 'rebase-failed' };
+  }
+
+  let steps: readonly V4Step[] = initialSteps;
+  const allMissing = new Set<string>();
+
+  for (let j = targetIndex - 1; j >= 0; j -= 1) {
+    let stepBase: EditorDocumentValue<V>;
+    let forwardAfter: EditorDocumentValue<V>;
+    let forwardSteps: readonly V4Step[] | null;
+
+    if (effectiveForwards) {
+      const fwd = effectiveForwards[j];
+
+      if (!fwd) continue;
+      stepBase = fwd.base;
+      forwardAfter = fwd.after;
+      forwardSteps = fwd.steps;
+    } else {
+      const newer = entries[j];
+
+      stepBase = newer.replay.record().after;
+      forwardAfter = newer.base;
+      let forwardChange: DocumentChange;
+
+      try {
+        forwardChange = newer.batch.change.invert(newer.base);
+      } catch {
+        forwardChange = documentChangeBetween(stepBase, forwardAfter, {
+          isSetValued,
+        });
+      }
+      forwardSteps = stepsOfChange(stepBase, forwardChange, isSetValued);
+    }
+
+    if (forwardSteps === null) {
+      return { missingParents: [], ok: false, reason: 'rebase-failed' };
+    }
+
+    const rebased = rebaseStepsOverForward(
+      stepBase,
+      forwardAfter,
+      forwardSteps,
+      steps,
+      mode
+    );
+
+    if (!rebased.ok) return rebased;
+    for (const m of rebased.missingParents) allMissing.add(m);
+    ({ steps } = rebased);
+  }
+
+  for (const extra of extraForwardChanges) {
+    const rebased = rebaseStepsOverForward(
+      extra.base,
+      extra.after,
+      extra.steps,
+      steps,
+      mode
+    );
+
+    if (!rebased.ok) return rebased;
+    for (const m of rebased.missingParents) allMissing.add(m);
+    ({ steps } = rebased);
+  }
+
+  const dedup = deduplicateRestoredSteps(currentDoc, steps);
+
+  if (!dedup.ok) {
+    return {
+      missingParents: dedup.conflictingIds,
+      ok: false,
+      reason: 'root-content-diverged',
+    };
+  }
+
+  const liveness = evaluateStepLiveness(currentDoc, dedup.steps, mode);
+
+  if (!liveness.ok) {
+    return {
+      missingParents: liveness.missingParents,
+      ok: false,
+      reason: 'deleted-parent',
+    };
+  }
+
+  for (const m of liveness.missingParents) allMissing.add(m);
+
+  if (liveness.appliedSteps.length === 0) {
+    return {
+      change: DocumentChange.empty,
+      missingParents: [...allMissing],
+      ok: true,
+    };
+  }
+
+  try {
+    const change = bindV4DocumentChange(
+      createV4DocumentChange(liveness.appliedSteps, {
+        records: getInternalDocumentChangeRecords(entry.batch.change),
+      }),
+      currentDoc
+    );
+
+    return {
+      change,
+      missingParents: [...allMissing],
+      ok: true,
+    };
+  } catch {
+    return {
+      missingParents: [...allMissing],
+      ok: false,
+      reason: 'rebase-failed',
+    };
+  }
+};

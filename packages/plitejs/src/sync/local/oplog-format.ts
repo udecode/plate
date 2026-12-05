@@ -2,6 +2,7 @@ import {
   DocumentChange,
   type DocumentChangeJson,
 } from '../../core/change/document-change';
+import type { RecordCrdtState } from '../../core/record-crdt';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import { isPlainObject } from '../wire/json';
 import { sha256HexSync, sha256Sync } from '../wire/sha256';
@@ -19,8 +20,11 @@ import { LocalSyncError } from './errors';
 export { sha256HexSync, sha256Sync };
 
 // ASCII "PLOP" magic prefix + version(1) + kind(1) + sha256(32).
+// Version 2 authenticates optional entry attribution (`author`, `origin`, `txId`, `reverts`)
+// and shallow-checkpoint causal floor + mutable record CRDT state while decoding both v1 and v2.
 const PLOP_MAGIC = new Uint8Array([0x50, 0x4c, 0x4f, 0x50]);
-const PLOP_VERSION = 1;
+const PLOP_VERSION = 2;
+const MIN_PLOP_VERSION = 1;
 const HEADER_BYTES = 4 + 1 + 1 + 32;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -47,16 +51,20 @@ const BYTE_TO_KIND: Readonly<Record<number, OplogWireKind>> = {
 
 /** One causal operation entry stored inside `LocalOplog`. */
 export type OplogEntry = Readonly<{
+  author?: string;
   change: DocumentChangeJson;
   contentHash: string;
   deps: Frontiers;
   id: OpId;
   lamport: number;
+  origin?: string;
+  reverts?: readonly OpId[];
   timestamp?: number;
+  txId?: string;
   writerDeviceId?: string;
 }>;
 
-/** Decoded body of one checksummed `PLOP` v1 binary export. */
+/** Decoded body of one checksummed `PLOP` binary export (v1 or v2). */
 export type OplogWirePayload = Readonly<{
   baseDocument?: EditorDocumentValue;
   baseHash?: string;
@@ -66,6 +74,8 @@ export type OplogWirePayload = Readonly<{
   pending?: readonly OplogEntry[];
   schema: string;
   shallowBaseVv?: VersionVector;
+  shallowLamportFloor?: number;
+  shallowRecordCrdt?: RecordCrdtState;
   shallowRoot?: Frontiers;
 }>;
 
@@ -79,11 +89,17 @@ export const computeOplogEntryHash = (
 ): string =>
   sha256HexSync(
     canonicalJsonString({
+      ...(entry.author !== undefined ? { author: entry.author } : {}),
       change: entry.change,
       deps: entry.deps,
       id: entry.id,
       lamport: entry.lamport,
+      ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+      ...(entry.reverts !== undefined && entry.reverts.length > 0
+        ? { reverts: normalizeFrontiers(entry.reverts) }
+        : {}),
       ...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
+      ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
       ...(entry.writerDeviceId !== undefined
         ? { writerDeviceId: entry.writerDeviceId }
         : {}),
@@ -116,6 +132,63 @@ export const encodeOplogPayload = async (
   return out;
 };
 
+const isValidRecordStampOrNull = (value: unknown): boolean =>
+  value === null || typeof value === 'string';
+
+const isValidRecordCrdtFieldCell = (value: unknown): boolean => {
+  if (!isPlainObject(value)) return false;
+  if (
+    value.scalar !== undefined &&
+    (!isPlainObject(value.scalar) || typeof value.scalar.stamp !== 'string')
+  ) {
+    return false;
+  }
+  if (
+    value.setResetStamp !== undefined &&
+    !isValidRecordStampOrNull(value.setResetStamp)
+  ) {
+    return false;
+  }
+  if (value.members !== undefined) {
+    if (!isPlainObject(value.members)) return false;
+    for (const member of Object.values(value.members)) {
+      if (
+        !isPlainObject(member) ||
+        !isValidRecordStampOrNull(member.addStamp) ||
+        !isValidRecordStampOrNull(member.removeStamp) ||
+        !Object.hasOwn(member, 'value')
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+const isValidRecordCrdtState = (value: unknown): value is RecordCrdtState => {
+  if (!isPlainObject(value)) return false;
+  for (const recordMap of Object.values(value)) {
+    if (!isPlainObject(recordMap)) return false;
+    for (const entry of Object.values(recordMap)) {
+      if (
+        !isPlainObject(entry) ||
+        !isValidRecordStampOrNull(entry.dropStamp) ||
+        !isValidRecordStampOrNull(entry.putStamp) ||
+        !isValidRecordStampOrNull(entry.resetStamp) ||
+        !isPlainObject(entry.fields)
+      ) {
+        return false;
+      }
+      for (const cell of Object.values(entry.fields)) {
+        if (!isValidRecordCrdtFieldCell(cell)) return false;
+      }
+    }
+  }
+
+  return true;
+};
+
 const parseWireEntry = (raw: unknown): OplogEntry | null => {
   if (!isPlainObject(raw)) return null;
   if (!isValidOpId(raw.id)) return null;
@@ -146,6 +219,24 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
   ) {
     return null;
   }
+  if (raw.author !== undefined && typeof raw.author !== 'string') {
+    return null;
+  }
+  if (raw.origin !== undefined && typeof raw.origin !== 'string') {
+    return null;
+  }
+  if (raw.txId !== undefined && typeof raw.txId !== 'string') {
+    return null;
+  }
+  let reverts: readonly OpId[] | undefined;
+
+  if (raw.reverts !== undefined) {
+    if (!Array.isArray(raw.reverts) || raw.reverts.length === 0) return null;
+    for (const revId of raw.reverts) {
+      if (!isValidOpId(revId)) return null;
+    }
+    reverts = normalizeFrontiers(raw.reverts as readonly OpId[]);
+  }
 
   try {
     const deps = normalizeFrontiers(raw.deps as readonly OpId[]);
@@ -154,12 +245,16 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
     DocumentChange.fromJSON(changeJson);
 
     return Object.freeze({
+      ...(raw.author !== undefined ? { author: raw.author } : {}),
       change: changeJson,
       contentHash: raw.contentHash,
       deps,
       id: Object.freeze({ counter: raw.id.counter, peer: raw.id.peer }),
       lamport: raw.lamport,
+      ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
+      ...(reverts !== undefined ? { reverts } : {}),
       ...(raw.timestamp !== undefined ? { timestamp: raw.timestamp } : {}),
+      ...(raw.txId !== undefined ? { txId: raw.txId } : {}),
       ...(raw.writerDeviceId !== undefined
         ? { writerDeviceId: raw.writerDeviceId }
         : {}),
@@ -193,7 +288,7 @@ export const decodeOplogPayload = async (
       });
     }
   }
-  if (bytes[4] !== PLOP_VERSION) {
+  if (bytes[4] < MIN_PLOP_VERSION || bytes[4] > PLOP_VERSION) {
     return Object.freeze({
       message: `Unsupported oplog format version ${bytes[4]}.`,
       ok: false,
@@ -260,11 +355,15 @@ export const decodeOplogPayload = async (
       });
     }
     const verifiedHash = computeOplogEntryHash({
+      ...(entry.author !== undefined ? { author: entry.author } : {}),
       change: entry.change,
       deps: entry.deps,
       id: entry.id,
       lamport: entry.lamport,
+      ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+      ...(entry.reverts !== undefined ? { reverts: entry.reverts } : {}),
       ...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
+      ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
       ...(entry.writerDeviceId !== undefined
         ? { writerDeviceId: entry.writerDeviceId }
         : {}),
@@ -300,13 +399,17 @@ export const decodeOplogPayload = async (
         });
       }
       const verifiedPendingHash = computeOplogEntryHash({
+        ...(entry.author !== undefined ? { author: entry.author } : {}),
         change: entry.change,
         deps: entry.deps,
         id: entry.id,
         lamport: entry.lamport,
+        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+        ...(entry.reverts !== undefined ? { reverts: entry.reverts } : {}),
         ...(entry.timestamp !== undefined
           ? { timestamp: entry.timestamp }
           : {}),
+        ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
         ...(entry.writerDeviceId !== undefined
           ? { writerDeviceId: entry.writerDeviceId }
           : {}),
@@ -371,6 +474,34 @@ export const decodeOplogPayload = async (
     );
   }
 
+  let shallowLamportFloor: number | undefined;
+
+  if (parsed.shallowLamportFloor !== undefined) {
+    if (
+      typeof parsed.shallowLamportFloor !== 'number' ||
+      !Number.isSafeInteger(parsed.shallowLamportFloor) ||
+      parsed.shallowLamportFloor < 0
+    ) {
+      return Object.freeze({
+        message: 'Malformed shallowLamportFloor in oplog payload.',
+        ok: false,
+      });
+    }
+    ({ shallowLamportFloor } = parsed);
+  }
+
+  let shallowRecordCrdt: RecordCrdtState | undefined;
+
+  if (parsed.shallowRecordCrdt !== undefined) {
+    if (!isValidRecordCrdtState(parsed.shallowRecordCrdt)) {
+      return Object.freeze({
+        message: 'Malformed shallowRecordCrdt in oplog payload.',
+        ok: false,
+      });
+    }
+    ({ shallowRecordCrdt } = parsed);
+  }
+
   if (
     parsed.baseDocument !== undefined &&
     (!isPlainObject(parsed.baseDocument) ||
@@ -406,6 +537,8 @@ export const decodeOplogPayload = async (
       ...(pending !== undefined ? { pending } : {}),
       schema: parsed.schema,
       ...(shallowBaseVv !== undefined ? { shallowBaseVv } : {}),
+      ...(shallowLamportFloor !== undefined ? { shallowLamportFloor } : {}),
+      ...(shallowRecordCrdt !== undefined ? { shallowRecordCrdt } : {}),
       ...(shallowRoot !== undefined ? { shallowRoot } : {}),
     }),
   });

@@ -137,36 +137,47 @@ Schema identity is always derived or named; `null` is invalid in memory and in h
 
 Read the current undo and redo stacks. The same group is available as `state.history` inside `editor.read((state) => ...)`.
 
-#### `editor.read.history.hasUndo(): boolean`
+#### `editor.read.history.hasUndo(filter?): boolean`
 
-Return whether the undo branch has a surviving mapped batch.
+Return whether the undo branch has a surviving mapped batch matching optional `filter` (`authors`, `origins`, `ignoredOrigins`).
 
-#### `editor.read.history.hasRedo(): boolean`
+#### `editor.read.history.hasRedo(filter?): boolean`
 
-Return whether the redo branch has a surviving mapped batch. It returns `false` while a first write holds the redo, which `redos` still lists.
+Return whether the redo branch has a surviving mapped batch matching optional `filter`. It returns `false` while a first write holds the redo, which `redos` still lists.
+
+#### `editor.read.history.entries(branch?, filter?): readonly HistoryEntrySummary[]`
+
+Return newest-first entry metadata (`id`, `author`, `origin`, `txId`, `timestamp`) for `"undo"` (default) or `"redo"`, filtered by optional `filter`.
 
 #### `editor.read.history.pending(): "undo" | "redo" | null`
 
 Return the replay direction currently waiting for a live-session owner. Pending state belongs to this editor's runtime. It is absent from History JSON, snapshots, and collaboration.
 
-#### `editor.api.history.undo(): HistoryResult`
+#### `editor.api.history.undo(options?): HistoryResult`
 
-Claim and replay the current undo batch.
+Claim and replay the newest undo batch matching optional `options` (`authors`, `origins`, `ignoredOrigins`, `onMissingParent`).
 
-#### `editor.api.history.redo(): HistoryResult`
+#### `editor.api.history.redo(options?): HistoryResult`
 
-Claim and replay the current redo batch.
+Claim and replay the newest redo batch matching optional `options`.
+
+#### `editor.api.history.revert(target, options?): HistoryResult`
+
+Atomically revert every surviving undo batch matching `target` (`{ kind: "author", author }`, `{ kind: "origin", origin }`, `{ kind: "txId", txId }`, or `{ kind: "entryIds", entryIds }`) in one editor update, respecting `onMissingParent` (`"block"` by default, or `"skip"`).
 
 ```typescript
 type HistorySettlement =
   | Readonly<{ status: "applied" }>
-  | Readonly<{ reason: string; status: "blocked" }>
+  | Readonly<{
+      missingParents?: readonly string[];
+      reason: string;
+      status: "blocked";
+    }>
   | Readonly<{ status: "failed" }>;
 
 type HistoryResult =
   | HistorySettlement
   | Readonly<{ status: "busy" | "empty" }>
-  | Readonly<{ conflicts: readonly string[]; status: "blocked" }>
   | Readonly<{ settled: Promise<HistorySettlement>; status: "pending" }>;
 ```
 

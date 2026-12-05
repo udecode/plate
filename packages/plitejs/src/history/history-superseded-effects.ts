@@ -8,6 +8,8 @@ export type SupersededPendingMapping<V extends Value> = Readonly<{
   absorbDeleted?: true;
   after: EditorDocumentValue<V>;
   change: DocumentChange;
+  isRestore?: true;
+  otherWriter?: true;
   textOnly: boolean;
   anchors?: true;
   crossing?: ChangeFacts;
@@ -84,11 +86,19 @@ export const appendPendingMapping = <V extends Value>(
     });
   }
 
-  if (!carries && previous?.entry.textOnly && entry.textOnly) {
+  if (
+    !carries &&
+    previous?.entry.textOnly &&
+    entry.textOnly &&
+    !previous.entry.isRestore &&
+    !entry.isRestore &&
+    previous.entry.otherWriter === entry.otherWriter
+  ) {
     return Object.freeze({
       entry: Object.freeze({
         after: entry.after,
         change: previous.entry.change.compose(entry.change),
+        ...(entry.otherWriter ? { otherWriter: true as const } : {}),
         textOnly: true,
       }),
       previous: previous.previous,
@@ -164,16 +174,19 @@ export const buildPropagatedMapping = <V extends Value>(
   change: DocumentChange,
   source: Pick<
     SupersededPendingMapping<V>,
-    'absorbDeleted' | 'supersededEffectKeys'
+    'absorbDeleted' | 'isRestore' | 'otherWriter' | 'supersededEffectKeys'
   >
 ): SupersededPendingMapping<V> | null => {
-  const { absorbDeleted, supersededEffectKeys } = source;
+  const { absorbDeleted, isRestore, otherWriter, supersededEffectKeys } =
+    source;
   if (change.empty && !supersededEffectKeys) return null;
 
   return {
     ...(absorbDeleted ? { absorbDeleted } : {}),
     after,
     change,
+    ...(isRestore ? { isRestore } : {}),
+    ...(otherWriter ? { otherWriter } : {}),
     textOnly: false,
     ...(supersededEffectKeys ? { supersededEffectKeys } : {}),
   };
@@ -185,6 +198,8 @@ export const buildQueuedHistoryMapping = <V extends Value>(
   skipped: Readonly<{
     absorbDeleted?: boolean;
     facts: ChangeFacts;
+    isRestore?: boolean;
+    otherWriter?: boolean;
     supersededEffectKeys?: ReadonlySet<string>;
   }>,
   textOnly: boolean
@@ -199,8 +214,14 @@ export const buildQueuedHistoryMapping = <V extends Value>(
     after,
     ...(change.empty ? {} : { anchors: true as const }),
     change,
+    ...(skipped.isRestore ? { isRestore: true as const } : {}),
+    ...(skipped.otherWriter ? { otherWriter: true as const } : {}),
     ...(supersededEffectKeys ? { supersededEffectKeys } : {}),
-    textOnly: !supersededEffectKeys && !skipped.absorbDeleted && textOnly,
+    textOnly:
+      !supersededEffectKeys &&
+      !skipped.absorbDeleted &&
+      !skipped.isRestore &&
+      textOnly,
   });
 };
 

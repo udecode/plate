@@ -34,6 +34,12 @@ export type MarkBase = Readonly<{
    * `<change>@<at>`; a change id proposed again after its decision gets one.
    */
   inc?: string;
+  /**
+   * Optional within-transaction ordinal stamped when a multi-step transaction
+   * records structural join/delete marks whose relative order governs prefix
+   * slot contractions.
+   */
+  seq?: number;
 }>;
 
 /** The context a node rests on: the pending insertions it sits inside. */
@@ -298,20 +304,35 @@ const CUT_FIELDS: ReadonlySet<string> = new Set([
   'side',
 ]);
 
-export const heldOf = ({ at, author, change, inc }: MarkBase): HeldDeletion =>
-  inc === undefined
-    ? { at, author, change, kind: 'held' }
-    : { at, author, change, inc, kind: 'held' };
+export const heldOf = ({
+  at,
+  author,
+  change,
+  inc,
+  seq,
+}: MarkBase): HeldDeletion => ({
+  at,
+  author,
+  change,
+  ...(inc === undefined ? {} : { inc }),
+  kind: 'held',
+  ...(seq === undefined ? {} : { seq }),
+});
 
 export const deletionOf = ({
   at,
   author,
   change,
   inc,
-}: HeldDeletion): AuthoredMark =>
-  inc === undefined
-    ? { at, author, change, kind: 'delete' }
-    : { at, author, change, inc, kind: 'delete' };
+  seq,
+}: HeldDeletion): AuthoredMark => ({
+  at,
+  author,
+  change,
+  ...(inc === undefined ? {} : { inc }),
+  kind: 'delete',
+  ...(seq === undefined ? {} : { seq }),
+});
 
 export const joinedOf = ({
   at,
@@ -319,6 +340,7 @@ export const joinedOf = ({
   change,
   inc,
   key,
+  seq,
 }: MarkBase & Readonly<{ key?: string }>): AuthoredMark => ({
   at,
   author,
@@ -326,6 +348,7 @@ export const joinedOf = ({
   ...(inc === undefined ? {} : { inc }),
   ...(key === undefined ? {} : { key }),
   kind: 'joined',
+  ...(seq === undefined ? {} : { seq }),
 });
 
 const isRestsOn = (value: unknown): value is RestsOn =>
@@ -532,7 +555,7 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
       : null;
   }
 
-  const { at, author, change, inc, kind } = value;
+  const { at, author, change, inc, kind, seq } = value;
 
   if (
     typeof change !== 'string' ||
@@ -542,6 +565,8 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
     typeof at !== 'number' ||
     !Number.isFinite(at) ||
     (inc !== undefined && (typeof inc !== 'string' || inc.length === 0)) ||
+    (seq !== undefined &&
+      (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)) ||
     typeof kind !== 'string' ||
     (kind !== 'held' &&
       kind !== 'reserve' &&
@@ -597,6 +622,7 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
   return Object.keys(value).length ===
     4 +
       (inc === undefined ? 0 : 1) +
+      (seq === undefined ? 0 : 1) +
       (follows === undefined ? 0 : 1) +
       (gave === undefined ? 0 : 1) +
       (key === undefined ? 0 : 1)

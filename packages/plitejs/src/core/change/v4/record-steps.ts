@@ -637,12 +637,15 @@ export const applyV4RecordSteps = (
   return next;
 };
 
+const sanitizeRecordWriteId = (raw: string): string =>
+  raw.includes('\u0000') ? raw.replaceAll('\u0000', ':') : raw;
+
 const fallbackInverseWriteId = (
   afterWriteId: string | null,
   beforeWriteId: string | null,
   stepWriteId: string
 ): string => {
-  const base = `${afterWriteId ?? stepWriteId}:inv`;
+  const base = sanitizeRecordWriteId(`${afterWriteId ?? stepWriteId}:inv`);
 
   if (base !== afterWriteId && base !== beforeWriteId) return base;
 

@@ -48,7 +48,6 @@ import {
   createOrigin,
   type HistoryCommitSlice,
   type HistoryReplayOrigin,
-  mergeOrigin,
   rebuildOriginOverAbove,
   stepBranchTracks as stepTracks,
 } from './history-origin';
@@ -63,6 +62,7 @@ import {
   type HistoryReplay,
   type ReplayRules,
 } from './history-replay';
+import { mapSelectiveHistoryMapping } from './history-selective';
 import {
   claimTimeIndex,
   mapSessionReplayEffects,
@@ -78,9 +78,11 @@ import {
   copyBatchMeta,
   historyBatchStepId,
   historyCarriedOf,
+  historyDeleteBoundariesOf,
   historyFactsOf,
   historyFallbackOf,
   historyProgramOf,
+  historyRefusalOf,
   historyRestOf,
   historyStepId,
   historyStepOf,
@@ -88,9 +90,11 @@ import {
   knownHistoryStepId,
   omitPrimarySelectionRoot,
   withHistoryBatchParts,
+  withHistoryDeleteBoundaries,
   withHistoryFacts,
   withHistoryFallback,
   withHistoryProgram,
+  withHistoryRefusal,
   withHistoryStep,
   withHistoryStepId,
 } from './history-step-id';
@@ -187,7 +191,7 @@ type KeptWrapRedo<V extends Value> = Readonly<{
   wrap: KeptWrap;
 }>;
 
-type ResolvedHistoryEntry<V extends Value> = Readonly<{
+export type ResolvedHistoryEntry<V extends Value> = Readonly<{
   anchorCeiling: number;
   base: EditorDocumentValue<V>;
   batch: Batch<V>;
@@ -344,18 +348,24 @@ const branch = <V extends Value>(
   return Object.freeze({
     anchorCeiling,
     base,
-    batch: withHistoryStep(
-      withHistoryBatchParts(
-        withHistoryFacts(
-          withHistoryProgram(
-            freezeBatch({ ...batch, change: replay.change }),
-            replay.program
+    batch: withHistoryRefusal(
+      withHistoryDeleteBoundaries(
+        withHistoryStep(
+          withHistoryBatchParts(
+            withHistoryFacts(
+              withHistoryProgram(
+                freezeBatch({ ...batch, change: replay.change }),
+                replay.program
+              ),
+              replay.change === batch.change ? historyFactsOf(batch) : undefined
+            ),
+            { carried, rest: restChange, unsettle: unsettleChange }
           ),
-          replay.change === batch.change ? historyFactsOf(batch) : undefined
+          identity
         ),
-        { carried, rest: restChange, unsettle: unsettleChange }
+        historyDeleteBoundariesOf(batch)
       ),
-      identity
+      historyRefusalOf(batch)
     ),
     carets,
     carries: replay.carried !== undefined || (next?.carries ?? false),
@@ -545,17 +555,31 @@ const mapHead = <V extends Value>(
       mappedDocument = true;
     }
 
-    const mapped = mapHistoryReplay(
-      historyReplaySchemaOf(editor),
-      replay,
+    const replaySchema = historyReplaySchemaOf(editor);
+    const { mapped, nextBoundaries, nextRefusal } = mapSelectiveHistoryMapping({
       batchBase,
-      mapping,
-      {
-        anchor: anchor && mapping.anchors === true,
-        canRemoveEmptyParent: next === null,
-        readBack: reads,
-      }
-    );
+      batchEffectsCount: batchValue.effects.length,
+      currentBoundaries: historyDeleteBoundariesOf(batchValue),
+      isRestore: mapping.isRestore === true,
+      isSetValued: replaySchema.isSetValued,
+      mapDefault: () =>
+        mapHistoryReplay(replaySchema, replay, batchBase, mapping, {
+          anchor: anchor && mapping.anchors === true,
+          canRemoveEmptyParent: next === null,
+          readBack: reads,
+        }),
+      mappingAfter: mapping.after,
+      mappingChange: mapping.change,
+      nextBase,
+      otherWriter: mapping.otherWriter === true,
+      previousRefusal: historyRefusalOf(batchValue),
+      recordDedupReplay: (after, change, dedupedAfter) =>
+        recordHistoryReplay(replaySchema, after, change, replay.direction, {
+          after: dedupedAfter,
+        }),
+      replayChange: replay.change,
+      replayDirection: replay.direction,
+    });
 
     batchFacts = undefined;
     keptWrap ??= mapped.keptWrap;
@@ -601,29 +625,35 @@ const mapHead = <V extends Value>(
         ? unsettle
         : undefined;
 
-    batchValue = withHistoryBatchParts(
-      freezeBatch<V>({
-        ...batchValue,
-        change: replay.change,
-        effects: mapBatchEffects(batchValue.effects, mapping),
-        selectionAfter: mapHistorySelection(
-          editor,
-          batchValue.selectionAfter,
-          sides.after.change,
-          sides.after.before,
-          sides.after.after,
-          batchValue.selectionAfterRoot ?? MAIN_ROOT_KEY
+    batchValue = withHistoryRefusal(
+      withHistoryDeleteBoundaries(
+        withHistoryBatchParts(
+          freezeBatch<V>({
+            ...batchValue,
+            change: replay.change,
+            effects: mapBatchEffects(batchValue.effects, mapping),
+            selectionAfter: mapHistorySelection(
+              editor,
+              batchValue.selectionAfter,
+              sides.after.change,
+              sides.after.before,
+              sides.after.after,
+              batchValue.selectionAfterRoot ?? MAIN_ROOT_KEY
+            ),
+            selectionBefore: mapHistorySelection(
+              editor,
+              batchValue.selectionBefore,
+              sides.before.change,
+              sides.before.before,
+              sides.before.after,
+              batchValue.selectionBeforeRoot ?? MAIN_ROOT_KEY
+            ),
+          }),
+          { carried: replay.carried, rest: parts?.rest, unsettle: nextUnsettle }
         ),
-        selectionBefore: mapHistorySelection(
-          editor,
-          batchValue.selectionBefore,
-          sides.before.change,
-          sides.before.before,
-          sides.before.after,
-          batchValue.selectionBeforeRoot ?? MAIN_ROOT_KEY
-        ),
-      }),
-      { carried: replay.carried, rest: parts?.rest, unsettle: nextUnsettle }
+        nextBoundaries
+      ),
+      nextRefusal
     );
     const propagated = buildPropagatedMapping(
       mappedNextBase,
@@ -643,7 +673,10 @@ const mapHead = <V extends Value>(
   const later = entries.slice(count);
   const wasEmpty = value.batch.change.empty && value.batch.effects.length === 0;
   const empty =
-    !wasEmpty && batchValue.change.empty && batchValue.effects.length === 0;
+    !wasEmpty &&
+    batchValue.change.empty &&
+    batchValue.effects.length === 0 &&
+    historyRefusalOf(batchValue) === undefined;
 
   if (empty) {
     for (const mapping of later) next = addMapping(next, mapping);
@@ -1541,7 +1574,13 @@ export const configureHistoryState = <V extends Value>(
 
   if (store.maxDepth === maxDepth && !schemaChanged) return false;
 
+  const evictedDepth =
+    !schemaChanged &&
+    ((store.undos?.depth ?? 0) > maxDepth ||
+      (store.redos?.depth ?? 0) > maxDepth);
+
   publish(editor, store, {
+    ...(evictedDepth ? { evictedDepth: true } : {}),
     maxDepth,
     redos: schemaChanged ? null : clipBranch(store.redos, maxDepth),
     schema,
@@ -1828,122 +1867,22 @@ export const attachKeptHistoryRedo = <V extends Value>(
   };
 };
 
-export const writeHistory = <V extends Value>(
-  editor: Editor<V>,
-  batchValue: Batch<V>,
-  current: EditorDocumentValue<V>,
-  options: Readonly<{
-    anchorCeiling?: number;
-    carets?: HistoryCarets | null;
-    clearRedos?: boolean;
-    commit?: HistoryCommitSlice<V>;
-    group?: HistoryBatchGroup | null;
-    recovery?: AnchorHistoryRecovery | null;
-    restores?: EditorDocumentValue<V>;
-  }> = {}
-) => {
-  const store = getStore(editor);
-  const identity = {};
-  const walkedUndos = options.commit
-    ? stepBranchTracks(store.undos, options.commit, false)
-    : store.undos;
-  const walkedRedos =
-    options.commit && !options.clearRedos
-      ? stepBranchTracks(store.redos, options.commit, false)
-      : store.redos;
-  const origin = createOrigin(
-    editor,
-    current,
-    batchValue.change,
-    options.commit,
-    options.restores
-  );
-
-  publish(editor, store, {
-    redos: options.clearRedos ? null : walkedRedos,
-    undos: pushBranch(
-      walkedUndos,
-      batchValue,
-      current,
-      recordHistoryReplay(
-        historyReplaySchemaOf(editor),
-        current,
-        batchValue.change,
-        'undo',
-        { ...replayedOf(batchValue), after: options.restores }
-      ),
-      store.maxDepth,
-      options.group ?? null,
-      options.recovery ?? null,
-      options.anchorCeiling ?? 0,
-      identity,
-      options.carets ?? null,
-      origin
-    ),
-  });
-
-  return identity;
-};
-
-export const replaceHistoryHead = <V extends Value>(
-  editor: Editor<V>,
-  batchValue: Batch<V>,
-  current: EditorDocumentValue<V>,
-  options: Readonly<{
-    anchorCeiling?: number;
-    carets?: HistoryCarets | null;
-    clearRedos?: boolean;
-    commit?: HistoryCommitSlice<V>;
-    group?: HistoryBatchGroup | null;
-    recovery?: AnchorHistoryRecovery | null;
-    restores?: EditorDocumentValue<V>;
-  }> = {}
-) => {
-  const store = getStore(editor);
-  const drops: DropSink = [];
-  const resolved = resolveTop(editor, drops, store.undos);
-
-  if (!resolved) throw new Error('Missing undos history batch.');
-
-  const walkedNext = options.commit
-    ? stepBranchTracks(resolved.next, options.commit, false)
-    : resolved.next;
-  const walkedRedos =
-    options.commit && !options.clearRedos
-      ? stepBranchTracks(store.redos, options.commit, false)
-      : store.redos;
-  const mergedOrigin = mergeOrigin(
-    editor,
-    resolved.origin,
-    current,
-    batchValue.change,
-    options.restores
-  );
-
-  publish(editor, withDrops(store, drops), {
-    redos: options.clearRedos ? null : walkedRedos,
-    undos: branch(
-      batchValue,
-      current,
-      recordHistoryReplay(
-        historyReplaySchemaOf(editor),
-        current,
-        batchValue.change,
-        'undo',
-        { ...replayedOf(batchValue), after: options.restores }
-      ),
-      walkedNext,
-      null,
-      options.group ?? null,
-      options.recovery ?? null,
-      options.anchorCeiling ?? resolved.anchorCeiling,
-      resolved.identity,
-      options.carets ?? null,
-      null,
-      mergedOrigin
-    ),
-  });
-};
+export const historySelectiveOps = <V extends Value>() => ({
+  addMapping: addMapping<V>,
+  branch: branch<V>,
+  captureHistoryState,
+  clipBranch: clipBranch<V>,
+  getStore: getStore<V>,
+  isTextOnlyMapping,
+  mappedOnto: mappedOnto<V>,
+  publish: publish<V>,
+  pushBranch: pushBranch<V>,
+  replayedOf: replayedOf<V>,
+  resolveAll: resolveAll<V>,
+  resolveTop: resolveTop<V>,
+  stepBranchTracks: stepBranchTracks<V>,
+  withDrops,
+});
 
 export const resolveDownTo = <V extends Value>(
   editor: Editor<V>,
@@ -2223,6 +2162,7 @@ export const queueHistoryMapping = <V extends Value>(
     absorbDeleted?: boolean;
     before: EditorDocumentValue<V>;
     facts: ChangeFacts;
+    isRestore?: boolean;
     otherWriter?: boolean;
     supersededEffectKeys?: ReadonlySet<string>;
   }>
@@ -2273,6 +2213,7 @@ export const replaceHistoryState = <V extends Value>(
   const store = getStore(editor);
   const next = Object.freeze({
     ...store,
+    evictedDepth: false,
     redoFreeze: null,
     redos: fromBatches(editor, 'redo', value.redos, current, store.maxDepth),
     revision: store.revision + 1,

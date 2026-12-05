@@ -1435,6 +1435,35 @@ export function* getInternalDocumentChangeEntries(
 }
 
 /**
+ * Inspect already-bound root changes without forcing lazy/carried root
+ * materialization (O(1) on deferred changes).
+ *
+ * @internal
+ */
+export const peekBoundDocumentChangeEntries = (
+  change: DocumentChange
+): ReadonlyArray<readonly [string, RootChange]> | null => {
+  const { projection } = requireDocumentChangeState(change);
+
+  if (!projection) return null;
+  const out: Array<readonly [string, RootChange]> = [];
+
+  if (projection.primary) out.push(['main', projection.primary]);
+  for (const entry of projection.roots) out.push(entry);
+
+  return out;
+};
+
+/**
+ * Inspect already-attached V4 steps without forcing lazy compilation.
+ *
+ * @internal
+ */
+export const peekAttachedV4Steps = (
+  change: DocumentChange
+): readonly V4Step[] | null => requireDocumentChangeState(change).steps;
+
+/**
  * Iterate classifications through the private primary-root sentinel.
  *
  * @yields {readonly [string, DocumentChangeRootClassification]} The root identifier and its classification.
@@ -3897,10 +3926,34 @@ const hasHistoryRootLifecycleConflict = (
     ...getInternalDocumentChangeRootKeys(step),
   ]);
 
-  for (const root of [...edit.createRoots, ...edit.deleteRoots]) {
+  for (const root of edit.createRoots) {
+    if (
+      stepRoots.has(root) &&
+      !(
+        step.createRoots.has(root) &&
+        !edit.deleteRoots.has(root) &&
+        !step.deleteRoots.has(root)
+      )
+    ) {
+      return true;
+    }
+  }
+  for (const root of edit.deleteRoots) {
     if (stepRoots.has(root)) return true;
   }
-  for (const root of [...step.createRoots, ...step.deleteRoots]) {
+  for (const root of step.createRoots) {
+    if (
+      editRoots.has(root) &&
+      !(
+        edit.createRoots.has(root) &&
+        !edit.deleteRoots.has(root) &&
+        !step.deleteRoots.has(root)
+      )
+    ) {
+      return true;
+    }
+  }
+  for (const root of step.deleteRoots) {
     if (editRoots.has(root)) return true;
   }
 
@@ -3916,9 +3969,19 @@ export const resolveV4HistoryDocumentChange = (
   stepAfter: JsonEditorValue,
   isSetValued: DocumentSetPropertyResolver,
   exact = false,
-  canRemoveEmptyParent = false
+  canRemoveEmptyParent = false,
+  deduplicateEqualRestores = false
 ): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
   if (hasHistoryRootLifecycleConflict(edit, step)) return null;
+
+  for (const root of edit.createRoots) {
+    if (
+      step.createRoots.has(root) &&
+      !jsonEqual(valueRoot(editAfter, root), valueRoot(stepAfter, root))
+    ) {
+      return null;
+    }
+  }
 
   const hasExternalStepOrder = hasInternalDocumentChangeStepFirstAt(edit);
 
@@ -3979,6 +4042,7 @@ export const resolveV4HistoryDocumentChange = (
   const resolved = resolveV4HistorySteps({
     base,
     canRemoveEmptyParent,
+    deduplicateEqualRestores,
     editAfter,
     editDocSteps,
     editRegSteps,

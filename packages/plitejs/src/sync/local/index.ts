@@ -55,17 +55,27 @@ export {
 } from './crypto';
 export { LocalSyncError, type LocalSyncErrorCode } from './errors';
 export {
+  type BlameSpan,
+  type BlockBlame,
   type ColdMergeStrategy,
   createLocalOplog,
   type CreateLocalOplogOptions,
   type LocalE2eeConfig,
   type LocalOplog,
+  type OplogBlameResult,
+  type OplogCheckoutResult,
+  type OplogCommitOptions,
   type OplogCompactOptions,
   type OplogCompactResult,
+  type OplogDiffResult,
+  type OplogEntryFilter,
   type OplogExportMode,
   type OplogImportOptions,
   type OplogImportResult,
   type OplogLoadResult,
+  type OplogRevertOptions,
+  type OplogRevertResult,
+  type OplogRevertTarget,
 } from './oplog';
 export type { OplogEntry } from './oplog-format';
 export {

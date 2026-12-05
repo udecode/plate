@@ -1,5 +1,6 @@
 import { getDefined } from '../../internal/get-defined';
 import type { CompositionStamp } from '../composition-stamp';
+import type { OrderedPrefixEvent } from '../content-completion';
 import { getValueRecords, type RecordStore } from '../record-store';
 import { countCoreWork } from '../work';
 import {
@@ -64,6 +65,7 @@ import {
 } from './record';
 import {
   keptRunsOf,
+  mapRootChangePositionBackward,
   RootChange,
   type DocumentSetPropertyResolver,
   insertNodeChange,
@@ -217,6 +219,10 @@ export type DocumentChangeConstructionPolicy = (
       steps: readonly DraftStep[];
       view: boolean;
     }>;
+    orderedPrefixEvents?: ReadonlyMap<
+      string,
+      ReadonlyArray<OrderedPrefixEvent<JsonNode>>
+    >;
     sinceValidated?: SinceValidated;
   }>,
   preparation?: object
@@ -427,6 +433,7 @@ export type DraftStep = Readonly<{
 
 type DraftValidationCursor = {
   canonical: boolean;
+  orderedPrefixEvents: Map<string, Array<OrderedPrefixEvent<JsonNode>>>;
   pendingSinceValidated: DocumentChange[];
   sinceValidated: SinceValidated | null;
   validationPending: boolean;
@@ -462,6 +469,10 @@ export type DraftCheckpoint = Readonly<{
     stepCount: number;
     validationCursor: Readonly<{
       canonical: boolean;
+      orderedPrefixEvents: ReadonlyMap<
+        string,
+        ReadonlyArray<OrderedPrefixEvent<JsonNode>>
+      >;
       sinceValidated: SinceValidated | null;
       validationPending: boolean;
     }>;
@@ -517,6 +528,7 @@ export class ChangeDraft {
     stepCount: 0,
     validationCursor: {
       canonical: true,
+      orderedPrefixEvents: new Map(),
       pendingSinceValidated: [],
       sinceValidated: null,
       validationPending: false,
@@ -864,6 +876,12 @@ export class ChangeDraft {
         stepCount,
         validationCursor: {
           canonical: validationCursor.canonical,
+          orderedPrefixEvents: new Map(
+            [...validationCursor.orderedPrefixEvents].map(([root, list]) => [
+              root,
+              [...list],
+            ])
+          ),
           sinceValidated: this.getSinceValidated(),
           validationPending: validationCursor.validationPending,
         },
@@ -896,6 +914,11 @@ export class ChangeDraft {
       stepCount: checkpoint.cursor.stepCount,
       validationCursor: {
         canonical: checkpoint.cursor.validationCursor.canonical,
+        orderedPrefixEvents: new Map(
+          [...checkpoint.cursor.validationCursor.orderedPrefixEvents].map(
+            ([root, list]) => [root, [...list]]
+          )
+        ),
         pendingSinceValidated: [],
         sinceValidated: checkpoint.cursor.validationCursor.sinceValidated,
         validationPending: checkpoint.cursor.validationCursor.validationPending,
@@ -1973,9 +1996,20 @@ export class ChangeDraft {
         this.cursor.projectionMark.spanStart
       );
       const sinceValidated = this.getSinceValidated();
-      const input = sinceValidated
-        ? { ...this.validationInput(), sinceValidated }
-        : this.validationInput();
+      const orderedPrefixEvents =
+        validationCursor.orderedPrefixEvents.size > 0
+          ? new Map(
+              [...validationCursor.orderedPrefixEvents].map(([root, list]) => [
+                root,
+                Object.freeze([...list]),
+              ])
+            )
+          : undefined;
+      const input = {
+        ...this.validationInput(),
+        ...(orderedPrefixEvents ? { orderedPrefixEvents } : {}),
+        ...(sinceValidated ? { sinceValidated } : {}),
+      };
 
       constructionChange = this.construct(
         this.tracksPlaces
@@ -2241,6 +2275,7 @@ export class ChangeDraft {
     const { validationCursor } = this.cursor;
 
     validationCursor.canonical = true;
+    validationCursor.orderedPrefixEvents.clear();
     validationCursor.pendingSinceValidated = [];
     validationCursor.sinceValidated = this.getAccumulated().empty
       ? null
@@ -2249,6 +2284,56 @@ export class ChangeDraft {
           change: DocumentChange.empty,
           indexedBefore: new Map(this.indexes),
         });
+  }
+
+  private recordPrefixEvent(
+    root: string,
+    kind: 'join' | 'remove',
+    document: DocumentIndex,
+    path: readonly number[]
+  ) {
+    let node: JsonNode = document.node(path);
+    const sinceValidated = this.getSinceValidated();
+    const priorChange = sinceValidated
+      ? sinceValidated.change
+      : this.getAccumulated();
+
+    if (!priorChange.empty) {
+      const rootChange = getInternalDocumentRootChange(priorChange, root);
+
+      if (rootChange && !rootChange.empty) {
+        const { from } = document.nodeRange(path);
+        const origFrom = mapRootChangePositionBackward(
+          rootChange,
+          from,
+          1,
+          'around'
+        );
+
+        if (origFrom !== null) {
+          const priorBase = sinceValidated
+            ? sinceValidated.before
+            : this.source;
+          const beforeIndex =
+            (sinceValidated
+              ? sinceValidated.indexedBefore.get(root)
+              : this.sourceIndexes.get(root)) ??
+            valueRootIndex(priorBase, root);
+          const original = beforeIndex.nodeStartingAt(origFrom);
+
+          if (original) node = beforeIndex.node(original.path);
+        }
+      }
+    }
+
+    const { orderedPrefixEvents } = this.cursor.validationCursor;
+    let list = orderedPrefixEvents.get(root);
+
+    if (!list) {
+      list = [];
+      orderedPrefixEvents.set(root, list);
+    }
+    list.push(Object.freeze({ kind, node }));
   }
 
   private composeSinceValidated(change: DocumentChange) {
@@ -2382,6 +2467,7 @@ export class ChangeDraft {
         : [];
 
     this.v4Recorder.recordMergeNode(document, root, path);
+    this.recordPrefixEvent(root, 'join', document, path);
 
     return this.applyRoot(
       root,
@@ -2435,6 +2521,7 @@ export class ChangeDraft {
     const document = this.getIndex(root);
 
     this.v4Recorder.recordRemoveNode(document, root, path);
+    this.recordPrefixEvent(root, 'remove', document, path);
 
     return this.applyRoot(
       root,
@@ -2487,6 +2574,16 @@ export class ChangeDraft {
       removeCount,
       children
     );
+    if (removeCount > 0 && children.length === 0) {
+      for (let i = 0; i < removeCount; i += 1) {
+        const childPath = [...path, index + i];
+        const found = document.find(childPath);
+
+        if (found) {
+          this.recordPrefixEvent(root, 'remove', document, childPath);
+        }
+      }
+    }
 
     return this.applyRoot(
       root,

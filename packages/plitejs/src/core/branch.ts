@@ -482,6 +482,38 @@ const withExplicitRecords = <V extends Value>(
  *
  * @internal
  */
+export type InternalBranchMergeUpdatePolicy = Readonly<{
+  author?: string;
+  deferredFinalizers?: Array<() => void>;
+  historySkip?: boolean;
+  origin?: string;
+}>;
+
+const PENDING_BRANCH_MERGE_POLICY = new WeakMap<
+  Editor,
+  InternalBranchMergeUpdatePolicy
+>();
+
+/** @internal */
+export const runWithInternalBranchMergePolicy = <T>(
+  parentOwner: Editor,
+  policy: InternalBranchMergeUpdatePolicy,
+  fn: () => T
+): T => {
+  const previous = PENDING_BRANCH_MERGE_POLICY.get(parentOwner);
+
+  PENDING_BRANCH_MERGE_POLICY.set(parentOwner, policy);
+  try {
+    return fn();
+  } finally {
+    if (previous) {
+      PENDING_BRANCH_MERGE_POLICY.set(parentOwner, previous);
+    } else {
+      PENDING_BRANCH_MERGE_POLICY.delete(parentOwner);
+    }
+  }
+};
+
 export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   sourceEditor: TEditor,
   options?: EditorBranchOptions<ValueOf<TEditor>> | EditorBranchOptions,
@@ -1434,14 +1466,24 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       let applyError: unknown;
       let threw = false;
 
+      const internalPolicy = PENDING_BRANCH_MERGE_POLICY.get(parentOwner);
+      const mergeTags: ReadonlyArray<'history-isolate' | 'history-skip'> =
+        internalPolicy?.historySkip ? ['history-skip'] : ['history-isolate'];
+
       try {
         getEditorRuntime(rawTarget).update(
           (tx) => {
             tx.changes.apply(changeToApply);
           },
           {
+            ...(internalPolicy?.author !== undefined
+              ? { author: internalPolicy.author }
+              : {}),
+            ...(internalPolicy?.origin !== undefined
+              ? { origin: internalPolicy.origin }
+              : {}),
             speculative: trial,
-            tags: ['history-isolate'],
+            tags: mergeTags,
           }
         );
       } catch (error) {
@@ -1546,53 +1588,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       const currentBranchDoc = getEditorDocumentValue(branchEditor);
       const alignedLanded = withLocalMeta(landedDoc, currentBranchDoc);
 
-      if (reentrantWrites.length === 0) {
-        withOmittedRequiredRecordFields(isFieldOmittedByLens, () => {
-          syncBranchDocument(branchHead, landedDoc, undefined, true, () => {
-            base = alignedLanded;
-            if (published?.commitNode) {
-              baseCommitNode = published.commitNode;
-              detached = false;
-            } else if (!detached) {
-              baseCommitNode = nextBaseCommitNode;
-            }
-            baseEpoch += 1;
-            localHead = null;
-          });
-        });
-      } else {
-        const preReentrantBaseAligned = withLocalMeta(landedDoc, branchHead);
-
-        if (jsonEqual(branchHead, preReentrantBaseAligned)) {
-          // Fast-forward: branchEditor already held landedDoc when the
-          // re-entrant parent observer wrote to branchEditor.
-          base = alignedLanded;
-          if (published?.commitNode) {
-            baseCommitNode = published.commitNode;
-            detached = false;
-          } else if (!detached) {
-            baseCommitNode = nextBaseCommitNode;
-          }
-          baseEpoch += 1;
-          let nextLocalHead: LocalBranchCommitNode | null = null;
-
-          for (const ch of reentrantWrites) {
-            nextLocalHead = Object.freeze({
-              change: ch,
-              prev: nextLocalHead,
-            });
-          }
-          localHead = nextLocalHead;
-        } else {
-          // Non-fast-forward with re-entrant branch writes during parent
-          // observers: sync branchEditor to landedDoc then replay the
-          // re-entrant changes so neither side's edits are lost.
-          syncBranchDocument(
-            currentBranchDoc,
-            landedDoc,
-            undefined,
-            true,
-            () => {
+      const finalizeBranchBase = () => {
+        if (reentrantWrites.length === 0) {
+          withOmittedRequiredRecordFields(isFieldOmittedByLens, () => {
+            syncBranchDocument(branchHead, landedDoc, undefined, true, () => {
               base = alignedLanded;
               if (published?.commitNode) {
                 baseCommitNode = published.commitNode;
@@ -1602,17 +1601,68 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
               }
               baseEpoch += 1;
               localHead = null;
+            });
+          });
+        } else {
+          const preReentrantBaseAligned = withLocalMeta(landedDoc, branchHead);
+
+          if (jsonEqual(branchHead, preReentrantBaseAligned)) {
+            // Fast-forward: branchEditor already held landedDoc when the
+            // re-entrant parent observer wrote to branchEditor.
+            base = alignedLanded;
+            if (published?.commitNode) {
+              baseCommitNode = published.commitNode;
+              detached = false;
+            } else if (!detached) {
+              baseCommitNode = nextBaseCommitNode;
             }
-          );
-          for (const ch of reentrantWrites) {
-            getEditorRuntime(branchEditor).update(
-              (tx) => {
-                tx.changes.apply(ch);
-              },
-              { tags: ['history-isolate'] }
+            baseEpoch += 1;
+            let nextLocalHead: LocalBranchCommitNode | null = null;
+
+            for (const ch of reentrantWrites) {
+              nextLocalHead = Object.freeze({
+                change: ch,
+                prev: nextLocalHead,
+              });
+            }
+            localHead = nextLocalHead;
+          } else {
+            // Non-fast-forward with re-entrant branch writes during parent
+            // observers: sync branchEditor to landedDoc then replay the
+            // re-entrant changes so neither side's edits are lost.
+            syncBranchDocument(
+              currentBranchDoc,
+              landedDoc,
+              undefined,
+              true,
+              () => {
+                base = alignedLanded;
+                if (published?.commitNode) {
+                  baseCommitNode = published.commitNode;
+                  detached = false;
+                } else if (!detached) {
+                  baseCommitNode = nextBaseCommitNode;
+                }
+                baseEpoch += 1;
+                localHead = null;
+              }
             );
+            for (const ch of reentrantWrites) {
+              getEditorRuntime(branchEditor).update(
+                (tx) => {
+                  tx.changes.apply(ch);
+                },
+                { tags: ['history-isolate'] }
+              );
+            }
           }
         }
+      };
+
+      if (internalPolicy?.deferredFinalizers) {
+        internalPolicy.deferredFinalizers.push(finalizeBranchBase);
+      } else {
+        finalizeBranchBase();
       }
 
       if (threw && applyError !== undefined) {

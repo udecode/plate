@@ -22,6 +22,7 @@ export type HistoryStoreBase<
   PendingReplay,
 > = Readonly<{
   crossingDrops: number;
+  evictedDepth: boolean;
   forgottenStepIds: ReadonlySet<string>;
   maxDepth: number;
   pendingReplay: PendingReplay | null;
@@ -211,6 +212,7 @@ const createStore = <
   editor: Editor<V>
 ): HistoryStoreBase<V, Branch, PendingReplay> => ({
   crossingDrops: 0,
+  evictedDepth: false,
   forgottenStepIds: NO_FORGOTTEN,
   maxDepth: 100,
   pendingReplay: null,

@@ -5689,6 +5689,7 @@ const tryHistoryEscalationRebase = (
 export type V4HistoryStepResolveInput = Readonly<{
   base: JsonEditorValue;
   canRemoveEmptyParent: boolean;
+  deduplicateEqualRestores?: boolean;
   editAfter: JsonEditorValue;
   editDocSteps: readonly V4Step[];
   editRegSteps: ReadonlyArray<import('./types').V4RecordStep>;
@@ -5734,6 +5735,7 @@ export const resolveV4HistoryStepsInternal = (
   const {
     base,
     canRemoveEmptyParent,
+    deduplicateEqualRestores = false,
     editAfter,
     editDocSteps,
     editRegSteps,
@@ -5878,6 +5880,7 @@ export const resolveV4HistoryStepsInternal = (
       try {
         docRebase = rebaseV4Changes(base, filteredEditDoc, effectiveStepDoc, {
           computeAfter: false,
+          deduplicateEqualRestores,
           formatConflictWinner: 'a',
           insertTieBreak: exact ? 'a' : 'b',
         });

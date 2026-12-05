@@ -17,6 +17,7 @@ export type V4EscalationReason =
   | 'move-conflict'
   | 'not-adjacent'
   | 'root-conflict'
+  | 'root-content-diverged'
   | 'target-deleted';
 
 export type V4StepOutcome = 'applied' | 'satisfied';
@@ -41,6 +42,7 @@ export type V4TextStep = Extract<
 export type V4RebaseOptions = Readonly<{
   canRemoveEmptyParent?: boolean;
   computeAfter?: boolean;
+  deduplicateEqualRestores?: boolean;
   formatConflictWinner?: 'a' | 'b';
   gridSpec?: GridSchemaSpec | null;
   insertTieBreak?: 'a' | 'b';

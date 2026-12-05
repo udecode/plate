@@ -937,6 +937,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:canonicalDocumentDigest": {
+          "aliases": [],
+          "documentation": "Computes the deterministic synchronous lowercase 64-char hex FIPS 180-4\nSHA-256 digest of a document (`EditorDocumentValue` or `JsonEditorValue`).\n\nIncludes `children`, non-empty named `roots`, non-empty `records` (including\nlive `VALUE_RECORDS`), and non-empty persisted `meta`, while stripping\nruntime `NodeKey` and lazy-root internals so live snapshots and plain JSON\nclones hash identically.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "canonicalDocumentDigest",
+          "runtime": true,
+          "signature": "canonicalDocumentDigest: (document: EditorDocumentValue | JsonEditorValue) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:canonicalJsonString": {
+          "aliases": [],
+          "documentation": "Deterministic UTF-16 key-sorted canonical JSON serialization.\n\nRejects non-finite numbers, sparse array holes, `undefined` array elements,\ntop-level `undefined`, non-plain objects (such as `Date` or `Map`), and\ncircular references (while allowing DAG-shared immutable subtrees).",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "canonicalJsonString",
+          "runtime": true,
+          "signature": "canonicalJsonString: (value: unknown) => string",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:CapturedFormat": {
           "aliases": [],
           "documentation": "The look `read.capture` took from a range, for `update.apply`. It is\nopaque: pass it back, never read it.",
@@ -2500,7 +2522,7 @@
           "kind": "type",
           "name": "EditorCommit",
           "runtime": false,
-          "signature": "type EditorCommit<V extends Value = Value> = Readonly<{\n  annotations: Readonly<Record<string, unknown>>;\n  after: EditorSnapshot<V>;\n  before: EditorSnapshot<V>;\n  changed: EditorCommitChanged;\n  changes: DocumentChange;\n  inverseChanges: DocumentChange;\n  dirtyStateKeys: readonly string[];\n  effects: readonly EditorEffect[];\n  previousVersion: number;\n  selectionAfter: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionAfterRoot: NamedRootKey | undefined;\n  selectionBefore: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionBeforeRoot: NamedRootKey | undefined;\n  selectionChanged: boolean;\n  tags: readonly EditorUpdateTag[];\n  version: number;\n}>;",
+          "signature": "type EditorCommit<V extends Value = Value> = Readonly<{\n  annotations: Readonly<Record<string, unknown>>;\n  after: EditorSnapshot<V>;\n  author?: string;\n  before: EditorSnapshot<V>;\n  changed: EditorCommitChanged;\n  changes: DocumentChange;\n  inverseChanges: DocumentChange;\n  dirtyStateKeys: readonly string[];\n  effects: readonly EditorEffect[];\n  origin?: string;\n  previousVersion: number;\n  selectionAfter: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionAfterRoot: NamedRootKey | undefined;\n  selectionBefore: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionBeforeRoot: NamedRootKey | undefined;\n  selectionChanged: boolean;\n  tags: readonly EditorUpdateTag[];\n  version: number;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -4531,7 +4553,7 @@
           "kind": "type",
           "name": "EditorUpdatePolicy",
           "runtime": false,
-          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
+          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** Optional author attribution carried on the commit and recorded into history. */\n  author?: string;\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Optional origin label for undo scoping, trigger loop fencing, and replay. */\n  origin?: string;\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -5103,7 +5125,7 @@
           "kind": "type",
           "name": "HistoryApi",
           "runtime": false,
-          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
+          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch (or newest matching scoped batch) as one complete editor update. */\n  redo: (options?: HistoryReplayOptions) => HistoryResult;\n  /** Surgically revert all matching entries in one atomic commit without unwinding unrelated work. */\n  revert: (target: HistoryRevertTarget, options?: HistoryRevertOptions) => HistoryResult;\n  /** Replay the current undo batch (or newest matching scoped batch) as one complete editor update. */\n  undo: (options?: HistoryReplayOptions) => HistoryResult;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -5118,14 +5140,36 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:HistoryEntrySummary": {
+          "aliases": [],
+          "documentation": "Lightweight public summary of one recorded history batch.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryEntrySummary",
+          "runtime": false,
+          "signature": "type HistoryEntrySummary = Readonly<{\n  author?: string;\n  id: string;\n  origin?: string;\n  timestamp?: number;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:HistoryMissingParentPolicy": {
+          "aliases": [],
+          "documentation": "Policy when a selective or peer undo targets an element whose parent was deleted.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryMissingParentPolicy",
+          "runtime": false,
+          "signature": "type HistoryMissingParentPolicy = 'block' | 'skip';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:HistoryOutcome": {
           "aliases": [],
-          "documentation": "Outcome of an undo or redo that has finished.",
+          "documentation": "Outcome of an undo, redo, or revert that has finished.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "HistoryOutcome",
           "runtime": false,
-          "signature": "type HistoryOutcome = HistorySettlement | Readonly<{\n  status: 'busy' | 'empty';\n}> | Readonly<{\n  conflicts: readonly string[];\n  status: 'blocked';\n}>;",
+          "signature": "type HistoryOutcome = HistorySettlement | Readonly<{\n  status: 'busy' | 'empty';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -5175,6 +5219,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:HistoryReplayOptions": {
+          "aliases": [],
+          "documentation": "Options for scoped `editor.api.history.undo` / `redo` calls.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryReplayOptions",
+          "runtime": false,
+          "signature": "type HistoryReplayOptions = HistoryScopeFilter & Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:HistoryResult": {
           "aliases": [],
           "documentation": "Result of one undo or redo call. A document batch has already applied or\nfailed when the call returns; only a batch whose effect owner is still\nworking returns `pending`.",
@@ -5186,6 +5241,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:HistoryRevertOptions": {
+          "aliases": [],
+          "documentation": "Options for `editor.api.history.revert` and `WorkspaceUndoManager.revert`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryRevertOptions",
+          "runtime": false,
+          "signature": "type HistoryRevertOptions = Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n  revertAuthor?: string;\n  revertOrigin?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:HistoryRevertTarget": {
+          "aliases": [],
+          "documentation": "Discriminated selector for one-shot `editor.api.history.revert`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryRevertTarget",
+          "runtime": false,
+          "signature": "type HistoryRevertTarget = Readonly<{\n  author: string;\n  kind: 'author';\n}> | Readonly<{\n  kind: 'origin';\n  origin: string;\n}> | Readonly<{\n  kind: 'stepIds';\n  stepIds: readonly string[];\n}> | Readonly<{\n  kind: 'txId';\n  txId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:HistoryScopeFilter": {
+          "aliases": [],
+          "documentation": "Scope filter selecting matching entries in a single-editor or workspace history ledger.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "HistoryScopeFilter",
+          "runtime": false,
+          "signature": "type HistoryScopeFilter = Readonly<{\n  authors?: readonly string[];\n  ignoredOrigins?: readonly string[];\n  origins?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:HistorySettlement": {
           "aliases": [],
           "documentation": "Final outcome of a replay that waited on its effect owner or failed.",
@@ -5193,7 +5281,7 @@
           "kind": "type",
           "name": "HistorySettlement",
           "runtime": false,
-          "signature": "type HistorySettlement = Readonly<{\n  status: 'applied';\n}> | Readonly<{\n  reason: string;\n  status: 'blocked';\n}> | Readonly<{\n  status: 'failed';\n}>;",
+          "signature": "type HistorySettlement = Readonly<{\n  status: 'applied';\n  truncated?: boolean;\n}> | Readonly<{\n  missingParents?: readonly string[];\n  reason: string;\n  status: 'blocked';\n}> | Readonly<{\n  status: 'failed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -8932,13 +9020,15 @@
           ]
         },
         "platejs:schema": {
-          "aliases": [],
+          "aliases": [
+            "schema$1"
+          ],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema: SchemaDefinitionApi",
+          "signature": "schema$1: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },
@@ -15978,7 +16068,7 @@
           "kind": "type",
           "name": "HistoryStateApi",
           "runtime": false,
-          "signature": "type HistoryStateApi<V extends Value = Value> = (() => History<V>) & {\n  /** Return whether the redo branch has a surviving mapped batch. */\n  hasRedo: () => boolean;\n  /** Return whether the undo branch has a surviving mapped batch. */\n  hasUndo: () => boolean;\n  /** Return the replay currently waiting for its session owner. */\n  pending: () => HistoryAction | null;\n};",
+          "signature": "type HistoryStateApi<V extends Value = Value> = (() => History<V>) & {\n  /** Return newest-first metadata summaries for the requested branch and scope filter. */\n  entries: (branch?: 'redo' | 'undo', filter?: HistoryScopeFilter) => readonly HistoryEntrySummary[];\n  /** Return whether the redo branch has a surviving mapped batch matching `filter`. */\n  hasRedo: (filter?: HistoryScopeFilter) => boolean;\n  /** Return whether the undo branch has a surviving mapped batch matching `filter`. */\n  hasUndo: (filter?: HistoryScopeFilter) => boolean;\n  /** Return the replay currently waiting for its session owner. */\n  pending: () => HistoryAction | null;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -19669,6 +19759,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:canonicalDocumentDigest": {
+          "aliases": [],
+          "documentation": "Computes the deterministic synchronous lowercase 64-char hex FIPS 180-4\nSHA-256 digest of a document (`EditorDocumentValue` or `JsonEditorValue`).\n\nIncludes `children`, non-empty named `roots`, non-empty `records` (including\nlive `VALUE_RECORDS`), and non-empty persisted `meta`, while stripping\nruntime `NodeKey` and lazy-root internals so live snapshots and plain JSON\nclones hash identically.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "canonicalDocumentDigest",
+          "runtime": true,
+          "signature": "canonicalDocumentDigest: (document: EditorDocumentValue | JsonEditorValue) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:canonicalJsonString": {
+          "aliases": [],
+          "documentation": "Deterministic UTF-16 key-sorted canonical JSON serialization.\n\nRejects non-finite numbers, sparse array holes, `undefined` array elements,\ntop-level `undefined`, non-plain objects (such as `Date` or `Map`), and\ncircular references (while allowing DAG-shared immutable subtrees).",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "canonicalJsonString",
+          "runtime": true,
+          "signature": "canonicalJsonString: (value: unknown) => string",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:CapturedFormat": {
           "aliases": [],
           "documentation": "The look `read.capture` took from a range, for `update.apply`. It is\nopaque: pass it back, never read it.",
@@ -21537,7 +21649,7 @@
           "kind": "type",
           "name": "EditorCommit",
           "runtime": false,
-          "signature": "type EditorCommit<V extends Value = Value> = Readonly<{\n  annotations: Readonly<Record<string, unknown>>;\n  after: EditorSnapshot<V>;\n  before: EditorSnapshot<V>;\n  changed: EditorCommitChanged;\n  changes: DocumentChange;\n  inverseChanges: DocumentChange;\n  dirtyStateKeys: readonly string[];\n  effects: readonly EditorEffect[];\n  previousVersion: number;\n  selectionAfter: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionAfterRoot: NamedRootKey | undefined;\n  selectionBefore: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionBeforeRoot: NamedRootKey | undefined;\n  selectionChanged: boolean;\n  tags: readonly EditorUpdateTag[];\n  version: number;\n}>;",
+          "signature": "type EditorCommit<V extends Value = Value> = Readonly<{\n  annotations: Readonly<Record<string, unknown>>;\n  after: EditorSnapshot<V>;\n  author?: string;\n  before: EditorSnapshot<V>;\n  changed: EditorCommitChanged;\n  changes: DocumentChange;\n  inverseChanges: DocumentChange;\n  dirtyStateKeys: readonly string[];\n  effects: readonly EditorEffect[];\n  origin?: string;\n  previousVersion: number;\n  selectionAfter: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionAfterRoot: NamedRootKey | undefined;\n  selectionBefore: Selection;\n  /** Named selection root, or `undefined` for the primary document. */\n  selectionBeforeRoot: NamedRootKey | undefined;\n  selectionChanged: boolean;\n  tags: readonly EditorUpdateTag[];\n  version: number;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -23787,7 +23899,7 @@
           "kind": "type",
           "name": "EditorUpdatePolicy",
           "runtime": false,
-          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
+          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** Optional author attribution carried on the commit and recorded into history. */\n  author?: string;\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Optional origin label for undo scoping, trigger loop fencing, and replay. */\n  origin?: string;\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -24578,7 +24690,7 @@
           "kind": "type",
           "name": "HistoryApi",
           "runtime": false,
-          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
+          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch (or newest matching scoped batch) as one complete editor update. */\n  redo: (options?: HistoryReplayOptions) => HistoryResult;\n  /** Surgically revert all matching entries in one atomic commit without unwinding unrelated work. */\n  revert: (target: HistoryRevertTarget, options?: HistoryRevertOptions) => HistoryResult;\n  /** Replay the current undo batch (or newest matching scoped batch) as one complete editor update. */\n  undo: (options?: HistoryReplayOptions) => HistoryResult;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -24593,14 +24705,36 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:HistoryEntrySummary": {
+          "aliases": [],
+          "documentation": "Lightweight public summary of one recorded history batch.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryEntrySummary",
+          "runtime": false,
+          "signature": "type HistoryEntrySummary = Readonly<{\n  author?: string;\n  id: string;\n  origin?: string;\n  timestamp?: number;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:HistoryMissingParentPolicy": {
+          "aliases": [],
+          "documentation": "Policy when a selective or peer undo targets an element whose parent was deleted.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryMissingParentPolicy",
+          "runtime": false,
+          "signature": "type HistoryMissingParentPolicy = 'block' | 'skip';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:HistoryOutcome": {
           "aliases": [],
-          "documentation": "Outcome of an undo or redo that has finished.",
+          "documentation": "Outcome of an undo, redo, or revert that has finished.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "HistoryOutcome",
           "runtime": false,
-          "signature": "type HistoryOutcome = HistorySettlement | Readonly<{\n  status: 'busy' | 'empty';\n}> | Readonly<{\n  conflicts: readonly string[];\n  status: 'blocked';\n}>;",
+          "signature": "type HistoryOutcome = HistorySettlement | Readonly<{\n  status: 'busy' | 'empty';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -24650,6 +24784,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:HistoryReplayOptions": {
+          "aliases": [],
+          "documentation": "Options for scoped `editor.api.history.undo` / `redo` calls.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryReplayOptions",
+          "runtime": false,
+          "signature": "type HistoryReplayOptions = HistoryScopeFilter & Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:HistoryResult": {
           "aliases": [],
           "documentation": "Result of one undo or redo call. A document batch has already applied or\nfailed when the call returns; only a batch whose effect owner is still\nworking returns `pending`.",
@@ -24661,6 +24806,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:HistoryRevertOptions": {
+          "aliases": [],
+          "documentation": "Options for `editor.api.history.revert` and `WorkspaceUndoManager.revert`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryRevertOptions",
+          "runtime": false,
+          "signature": "type HistoryRevertOptions = Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n  revertAuthor?: string;\n  revertOrigin?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:HistoryRevertTarget": {
+          "aliases": [],
+          "documentation": "Discriminated selector for one-shot `editor.api.history.revert`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryRevertTarget",
+          "runtime": false,
+          "signature": "type HistoryRevertTarget = Readonly<{\n  author: string;\n  kind: 'author';\n}> | Readonly<{\n  kind: 'origin';\n  origin: string;\n}> | Readonly<{\n  kind: 'stepIds';\n  stepIds: readonly string[];\n}> | Readonly<{\n  kind: 'txId';\n  txId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:HistoryScopeFilter": {
+          "aliases": [],
+          "documentation": "Scope filter selecting matching entries in a single-editor or workspace history ledger.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "HistoryScopeFilter",
+          "runtime": false,
+          "signature": "type HistoryScopeFilter = Readonly<{\n  authors?: readonly string[];\n  ignoredOrigins?: readonly string[];\n  origins?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:HistorySettlement": {
           "aliases": [],
           "documentation": "Final outcome of a replay that waited on its effect owner or failed.",
@@ -24668,7 +24846,7 @@
           "kind": "type",
           "name": "HistorySettlement",
           "runtime": false,
-          "signature": "type HistorySettlement = Readonly<{\n  status: 'applied';\n}> | Readonly<{\n  reason: string;\n  status: 'blocked';\n}> | Readonly<{\n  status: 'failed';\n}>;",
+          "signature": "type HistorySettlement = Readonly<{\n  status: 'applied';\n  truncated?: boolean;\n}> | Readonly<{\n  missingParents?: readonly string[];\n  reason: string;\n  status: 'blocked';\n}> | Readonly<{\n  status: 'failed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28990,13 +29168,15 @@
           ]
         },
         "platejs/react:schema": {
-          "aliases": [],
+          "aliases": [
+            "schema$1"
+          ],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema: SchemaDefinitionApi",
+          "signature": "schema$1: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },
@@ -33192,6 +33372,17 @@
             "TEditor extends AnyEditor = Editor<V, TPlugins>"
           ]
         },
+        "platejs/sync/local:BlameSpan": {
+          "aliases": [],
+          "documentation": "Attributed UTF-16 text span inside a block returned by `LocalOplog.blame`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "BlameSpan",
+          "runtime": false,
+          "signature": "type BlameSpan = BlameTextSpan<OpId>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:BlindRelay": {
           "aliases": [],
           "documentation": "Content-blind zero-knowledge relay authority (Automerge Keyhive `relay` tier).\nVerifies hash-chained `KeyEpochRecord` admin signatures, writer membership/role,\nstale-epoch write policy, and envelope Ed25519 signatures without ever holding a DEK\nor reading plaintext document content.\n\nThreat-model note: provides document-content confidentiality and cryptographic write\nauthenticity; by construction the relay observes routing and epoch metadata\n(`spaceId`, `docId`, `epochId`, `members`/`roles`, `writerDeviceId`, envelope byte size).",
@@ -33266,6 +33457,17 @@
           "name": "BlindRelayTransport",
           "runtime": false,
           "signature": "type BlindRelayTransport = Readonly<{\n  listEnvelopes: (options?: Readonly<{\n    cursor?: string;\n    limit?: number;\n  }>) => Promise<BlindRelayEnvelopePage>;\n  listEpochs: () => Promise<readonly KeyEpochRecord[]>;\n  publishEnvelope: (envelope: EncryptedEnvelope) => Promise<BlindRelayPublishResult>;\n  publishEpoch: (record: KeyEpochRecord) => Promise<BlindRelayEpochResult>;\n  subscribe: (listener: (event: BlindRelayEvent) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:BlockBlame": {
+          "aliases": [],
+          "documentation": "Attributed block entry returned by `LocalOplog.blame`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "BlockBlame",
+          "runtime": false,
+          "signature": "type BlockBlame = BlameBlockEntry<OpId>;",
           "source": null,
           "typeParameters": []
         },
@@ -33634,12 +33836,12 @@
         },
         "platejs/sync/local:LocalOplog": {
           "aliases": [],
-          "documentation": "Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, cold merge, and E2EE.",
+          "documentation": "Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, checkout/diff/blame/revert, cold merge, and E2EE.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "LocalOplog",
           "runtime": false,
-          "signature": "type LocalOplog = Readonly<{\n  commit: (change: DocumentChange | DocumentChangeJson, options?: Readonly<{\n    timestamp?: number;\n  }>) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    remote: EditorDocumentValue;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
+          "signature": "type LocalOplog = Readonly<{\n  blame: (frontiers?: Frontiers) => OplogBlameResult;\n  checkout: (frontiers: Frontiers) => OplogCheckoutResult;\n  commit: (change: DocumentChange | DocumentChangeJson, options?: OplogCommitOptions) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    remote: EditorDocumentValue;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  revert: (target: OplogRevertTarget, options?: OplogRevertOptions) => OplogRevertResult;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -33808,6 +34010,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:OplogBlameResult": {
+          "aliases": [],
+          "documentation": "Discriminated result of `LocalOplog.blame`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogBlameResult",
+          "runtime": false,
+          "signature": "type OplogBlameResult = Readonly<{\n  blocks: readonly BlockBlame[];\n  frontiers: Frontiers;\n  status: 'ok';\n}> | Readonly<{\n  missing: Frontiers;\n  status: 'missing-frontiers';\n}> | Readonly<{\n  shallowRoot: Frontiers;\n  status: 'before-shallow-root';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogCheckoutResult": {
+          "aliases": [],
+          "documentation": "Discriminated result of `LocalOplog.checkout`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogCheckoutResult",
+          "runtime": false,
+          "signature": "type OplogCheckoutResult = Readonly<{\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  status: 'ok';\n  versionVector: VersionVector;\n}> | Readonly<{\n  missing: Frontiers;\n  status: 'missing-frontiers';\n}> | Readonly<{\n  shallowRoot: Frontiers;\n  status: 'before-shallow-root';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogCommitOptions": {
+          "aliases": [],
+          "documentation": "Options for `LocalOplog.commit`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogCommitOptions",
+          "runtime": false,
+          "signature": "type OplogCommitOptions = Readonly<{\n  author?: string;\n  origin?: string;\n  reverts?: readonly OpId[];\n  timestamp?: number;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:OplogCompactOptions": {
           "aliases": [],
           "documentation": "Options for `LocalOplog.compact`.",
@@ -33830,6 +34065,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:OplogDiffResult": {
+          "aliases": [],
+          "documentation": "Discriminated result of `LocalOplog.diff`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogDiffResult",
+          "runtime": false,
+          "signature": "type OplogDiffResult = Readonly<{\n  added: readonly OplogEntry[];\n  change: DocumentChange;\n  commonFrontiers: Frontiers;\n  fromDocument: EditorDocumentValue;\n  removed: readonly OplogEntry[];\n  status: 'ok';\n  toDocument: EditorDocumentValue;\n}> | Readonly<{\n  missing: Frontiers;\n  status: 'missing-frontiers';\n}> | Readonly<{\n  shallowRoot: Frontiers;\n  status: 'before-shallow-root';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:OplogEntry": {
           "aliases": [],
           "documentation": "One causal operation entry stored inside `LocalOplog`.",
@@ -33837,7 +34083,18 @@
           "kind": "type",
           "name": "OplogEntry",
           "runtime": false,
-          "signature": "type OplogEntry = Readonly<{\n  change: DocumentChangeJson;\n  contentHash: string;\n  deps: Frontiers;\n  id: OpId;\n  lamport: number;\n  timestamp?: number;\n  writerDeviceId?: string;\n}>;",
+          "signature": "type OplogEntry = Readonly<{\n  author?: string;\n  change: DocumentChangeJson;\n  contentHash: string;\n  deps: Frontiers;\n  id: OpId;\n  lamport: number;\n  origin?: string;\n  reverts?: readonly OpId[];\n  timestamp?: number;\n  txId?: string;\n  writerDeviceId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogEntryFilter": {
+          "aliases": [],
+          "documentation": "Filter for `LocalOplog.entries`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogEntryFilter",
+          "runtime": false,
+          "signature": "type OplogEntryFilter = Readonly<{\n  author?: string;\n  origin?: string;\n  txId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -33882,6 +34139,39 @@
           "name": "OplogLoadResult",
           "runtime": false,
           "signature": "type OplogLoadResult = Readonly<{\n  appliedCount: number;\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  pendingCount: number;\n  status: 'empty' | 'loaded';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  missingDeps: Frontiers;\n  pendingCount: number;\n  status: 'pending';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  mergeBase: EditorDocumentValue;\n  pendingCount: number;\n  remoteDocument: EditorDocumentValue;\n  status: 'conflict';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  missingFrontiers: Frontiers;\n  shallowRoot: Frontiers;\n  status: 'shallow-root-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}> | Readonly<{\n  actualSchema: string;\n  expectedSchema: string;\n  status: 'schema-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}> | Readonly<{\n  conflictingEpochIds: readonly KeyEpochId[];\n  status: 'epoch-fork';\n  unreadable: readonly UnreadableEnvelope[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogRevertOptions": {
+          "aliases": [],
+          "documentation": "Options for `LocalOplog.revert`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogRevertOptions",
+          "runtime": false,
+          "signature": "type OplogRevertOptions = Readonly<{\n  dryRun?: boolean;\n  onMissingParent?: HistoryMissingParentPolicy;\n  revertAuthor?: string;\n  revertOrigin?: string;\n  timestamp?: number;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogRevertResult": {
+          "aliases": [],
+          "documentation": "Discriminated result of `LocalOplog.revert`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogRevertResult",
+          "runtime": false,
+          "signature": "type OplogRevertResult = Readonly<{\n  change: DocumentChange;\n  document: EditorDocumentValue;\n  entry: OplogEntry;\n  frontiers: Frontiers;\n  revertedOps: readonly OpId[];\n  skippedOps: readonly OpId[];\n  status: 'applied';\n}> | Readonly<{\n  change: DocumentChange;\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  revertedOps: readonly OpId[];\n  skippedOps: readonly OpId[];\n  status: 'preview';\n}> | Readonly<{\n  missingParents: readonly string[];\n  reason: string;\n  status: 'blocked';\n}> | Readonly<{\n  shallowRoot: Frontiers;\n  status: 'before-shallow-root';\n}> | Readonly<{\n  missing: Frontiers;\n  status: 'missing-frontiers';\n}> | Readonly<{\n  status: 'empty';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:OplogRevertTarget": {
+          "aliases": [],
+          "documentation": "Discriminated selector for causal selective `LocalOplog.revert`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "OplogRevertTarget",
+          "runtime": false,
+          "signature": "type OplogRevertTarget = Readonly<{\n  author: string;\n  kind: 'author';\n}> | Readonly<{\n  kind: 'opIds';\n  opIds: readonly OpId[];\n}> | Readonly<{\n  kind: 'origin';\n  origin: string;\n}> | Readonly<{\n  kind: 'spans';\n  spans: readonly OpSpan[];\n}> | Readonly<{\n  kind: 'txId';\n  txId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -36874,6 +37164,17 @@
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
         },
+        "platejs/workspace:createWorkspaceUndoManager": {
+          "aliases": [],
+          "documentation": "Creates a cross-document atomic undo, redo, and selective revert manager\nover a `#6 Workspace`. Captures multi-document `WorkspaceBranch.merge()` and\n`workspace.transaction()` cohorts, suppresses duplicate per-document\n`HistoryPlugin` recording for tracked cohorts, fences doc IDs by monotonic\nincarnation, hydrates evicted docs during replay, and settles every replay\natomically via `WorkspaceBranch`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "createWorkspaceUndoManager",
+          "runtime": true,
+          "signature": "createWorkspaceUndoManager: <TEditor extends EditorRuntimeCarrier = AnyEditor>(workspace: Workspace<TEditor>, options?: WorkspaceUndoManagerOptions) => WorkspaceUndoManager",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:DEFAULT_CLOUD_SAFE_POLICY": {
           "aliases": [],
           "documentation": "Default fail-closed `CloudSafePolicy` covering Reflect Open and Obsidian conventions.",
@@ -37742,7 +38043,7 @@
           "kind": "type",
           "name": "WorkspaceBranchMergeOptions",
           "runtime": false,
-          "signature": "type WorkspaceBranchMergeOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Validate and compute the merge outcome without mutating live workspace state. */\n  dryRun?: boolean;\n  /** Per-document conflict overrides keyed by `docId` then `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, Readonly<Record<string, EditorBranchConflictChoice>>>>;\n  /** Default conflict resolution strategy (`'abort'`, `'branch'`, or `'parent'`). */\n  strategy?: EditorBranchConflictStrategy;\n  /** Cross-document invariant check run against the prepared staged workspace before commit. */\n  validate?: (staged: WorkspaceBranch<TEditor>) => Readonly<{\n    message?: string;\n    ok: boolean;\n  }>;\n}>;",
+          "signature": "type WorkspaceBranchMergeOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Optional author attribution stamped on this cohort commit and its member edits. */\n  author?: string;\n  /** Validate and compute the merge outcome without mutating live workspace state. */\n  dryRun?: boolean;\n  /** Optional origin label stamped on this cohort commit and its member edits. */\n  origin?: string;\n  /** Per-document conflict overrides keyed by `docId` then `EditorBranchConflict.id`. */\n  resolutions?: Readonly<Record<string, Readonly<Record<string, EditorBranchConflictChoice>>>>;\n  /** Default conflict resolution strategy (`'abort'`, `'branch'`, or `'parent'`). */\n  strategy?: EditorBranchConflictStrategy;\n  /** Optional caller-provided transaction ID stamped on this cohort commit. */\n  txid?: string;\n  /** Cross-document invariant check run against the prepared staged workspace before commit. */\n  validate?: (staged: WorkspaceBranch<TEditor>) => Readonly<{\n    message?: string;\n    ok: boolean;\n  }>;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
@@ -37878,7 +38179,7 @@
           "kind": "type",
           "name": "WorkspaceCommit",
           "runtime": false,
-          "signature": "type WorkspaceCommit = Readonly<{\n  added: readonly DocId[];\n  changed: readonly DocId[];\n  removed: readonly DocId[];\n  revoked: readonly DocId[];\n  revision: number;\n  updated: readonly DocId[];\n}>;",
+          "signature": "type WorkspaceCommit = Readonly<{\n  added: readonly DocId[];\n  author?: string;\n  changed: readonly DocId[];\n  origin?: string;\n  removed: readonly DocId[];\n  revoked: readonly DocId[];\n  revision: number;\n  txid?: string;\n  updated: readonly DocId[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -37911,7 +38212,7 @@
           "kind": "type",
           "name": "WorkspaceDelta",
           "runtime": false,
-          "signature": "type WorkspaceDelta = Readonly<{\n  deltaSeq: number;\n  entries: readonly WorkspaceDocDelta[];\n  grantGeneration: number;\n}>;",
+          "signature": "type WorkspaceDelta = Readonly<{\n  author?: string;\n  deltaSeq: number;\n  entries: readonly WorkspaceDocDelta[];\n  grantGeneration: number;\n  origin?: string;\n  txid?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38227,6 +38528,61 @@
           "name": "WorkspaceTransport",
           "runtime": false,
           "signature": "type WorkspaceTransport = Readonly<{\n  connect: (handlers: Readonly<{\n    onClose: (reason?: string) => void;\n    onMessage: (message: WorkspaceWireServerMessage) => void;\n  }>) => Readonly<{\n    close: () => void;\n    send: (message: WorkspaceWireClientMessage) => void;\n  }>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUndoEntrySummary": {
+          "aliases": [],
+          "documentation": "Metadata summary for one cross-document cohort entry in `WorkspaceUndoManager`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUndoEntrySummary",
+          "runtime": false,
+          "signature": "type WorkspaceUndoEntrySummary = Readonly<{\n  author?: string;\n  createdDocs: readonly DocId[];\n  deletedDocs: readonly DocId[];\n  docIds: readonly DocId[];\n  id: string;\n  origin?: string;\n  timestamp: number;\n  txid?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUndoManager": {
+          "aliases": [],
+          "documentation": "Atomic cross-document undo, redo, and selective revert manager over a `Workspace`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUndoManager",
+          "runtime": false,
+          "signature": "type WorkspaceUndoManager = Readonly<{\n  canRedo: (filter?: HistoryScopeFilter) => boolean;\n  canUndo: (filter?: HistoryScopeFilter) => boolean;\n  clear: () => void;\n  destroy: () => void;\n  entries: (branch?: 'redo' | 'undo', filter?: HistoryScopeFilter) => readonly WorkspaceUndoEntrySummary[];\n  redo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;\n  revert: (target: WorkspaceUndoRevertTarget, options?: HistoryRevertOptions) => Promise<WorkspaceUndoResult>;\n  subscribe: (listener: () => void) => () => void;\n  undo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUndoManagerOptions": {
+          "aliases": [],
+          "documentation": "Options configuring a cross-document `WorkspaceUndoManager`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUndoManagerOptions",
+          "runtime": false,
+          "signature": "type WorkspaceUndoManagerOptions = Readonly<{\n  ignoredOrigins?: readonly string[];\n  maxDepth?: number;\n  onMissingParent?: HistoryMissingParentPolicy;\n  trackedAuthors?: readonly string[];\n  trackedDocs?: readonly DocId[];\n  trackedOrigins?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUndoResult": {
+          "aliases": [],
+          "documentation": "Outcome returned by `WorkspaceUndoManager` `undo`, `redo`, and `revert`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUndoResult",
+          "runtime": false,
+          "signature": "type WorkspaceUndoResult = Readonly<{\n  docIds: readonly DocId[];\n  entryId: string;\n  status: 'applied';\n  txid: string;\n}> | Readonly<{\n  blockedDocs: ReadonlyArray<Readonly<{\n    docId: DocId;\n    missingParents?: readonly string[];\n    reason: string;\n  }>>;\n  status: 'blocked';\n}> | Readonly<{\n  status: 'busy' | 'empty';\n}> | Readonly<{\n  status: 'failed';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceUndoRevertTarget": {
+          "aliases": [],
+          "documentation": "Target selector for `WorkspaceUndoManager.revert()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceUndoRevertTarget",
+          "runtime": false,
+          "signature": "type WorkspaceUndoRevertTarget = Readonly<{\n  author: string;\n  kind: 'author';\n}> | Readonly<{\n  entryIds: readonly string[];\n  kind: 'entryIds';\n}> | Readonly<{\n  kind: 'origin';\n  origin: string;\n}> | Readonly<{\n  kind: 'txid';\n  txid: string;\n}>;",
           "source": null,
           "typeParameters": []
         },

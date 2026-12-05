@@ -4,9 +4,11 @@ import type { NodeList } from '../../core/change/document-index';
 import type { JsonRecord } from '../../core/change/json';
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
-import type {
-  ConstructionSlot,
-  PrefixOccupantFate,
+import {
+  computeOrderedPrefixContractions,
+  type ConstructionSlot,
+  type OrderedPrefixEvent,
+  type PrefixOccupantFate,
 } from '../../core/content-completion';
 import { elementSplitOutput } from '../../core/default-storage';
 import { ownedRootsOf } from '../../core/element-owned-root-index';
@@ -493,7 +495,12 @@ const deletesBeforeJoin = (
 
 type OrderStamp =
   | Readonly<{ kind: 'before' }>
-  | Readonly<{ key: string; kind: 'event' | 'legacy'; rank: number }>;
+  | Readonly<{
+      key: string;
+      kind: 'event' | 'legacy';
+      rank: number;
+      seq: number;
+    }>;
 
 const BEFORE_ALL: OrderStamp = Object.freeze({ kind: 'before' });
 
@@ -503,6 +510,7 @@ const compareOrderStamp = (left: OrderStamp, right: OrderStamp): number => {
   if (right.kind === 'before') return 1;
   if (left.kind !== right.kind) return left.kind === 'legacy' ? -1 : 1;
   if (left.rank !== right.rank) return left.rank - right.rank;
+  if (left.seq !== right.seq) return left.seq - right.seq;
   if (left.key === right.key) return 0;
 
   return left.key < right.key ? -1 : 1;
@@ -511,10 +519,11 @@ const compareOrderStamp = (left: OrderStamp, right: OrderStamp): number => {
 const orderStampOf = (mark: AuthoredMark, facts: ReviewFacts): OrderStamp => {
   const key = incarnationOf(mark);
   const event = facts.eventOf(key);
+  const seq = 'seq' in mark && typeof mark.seq === 'number' ? mark.seq : -1;
 
   return event
-    ? { key: event.id, kind: 'event', rank: event.lamport }
-    : { key, kind: 'legacy', rank: mark.at };
+    ? { key: event.id, kind: 'event', rank: event.lamport, seq }
+    : { key, kind: 'legacy', rank: mark.at, seq };
 };
 
 const earliestOrderStamp = (
@@ -575,29 +584,32 @@ const contractedStart = <N>(
   joinedAt: (node: N) => OrderStamp | null,
   removedAt: (node: N) => OrderStamp | null
 ): ReadonlySet<N> => {
-  const contracted = new Set<N>();
-  const stamps: OrderStamp[] = [];
+  const events: Array<
+    OrderedPrefixEvent<N> & { index: number; stamp: OrderStamp }
+  > = [];
 
   for (const [index, node] of start.entries()) {
     const joined = joinedAt(node);
-    const removed = joined === null ? removedAt(node) : null;
 
     if (joined !== null) {
-      contracted.add(node);
-      stamps.push(joined);
-    } else if (
-      removed !== null &&
-      index -
-        stamps.filter((stamp) => compareOrderStamp(stamp, removed) < 0)
-          .length >=
-        slots
-    ) {
-      contracted.add(node);
-      stamps.push(removed);
+      events.push({ index, kind: 'join', node, stamp: joined });
+      continue;
+    }
+
+    const removed = removedAt(node);
+
+    if (removed !== null) {
+      events.push({ index, kind: 'remove', node, stamp: removed });
     }
   }
 
-  return contracted;
+  events.sort((a, b) => {
+    const cmp = compareOrderStamp(a.stamp, b.stamp);
+
+    return cmp !== 0 ? cmp : a.index - b.index;
+  });
+
+  return computeOrderedPrefixContractions(start, slots, events);
 };
 
 export const slotDecidingInsertions = <N>(
@@ -4791,4 +4803,77 @@ export const projectAuthoredFragment = (
 
     return resolution.resolvedOf(node);
   });
+};
+
+export const collectOrderedPrefixContractions = <N>(
+  beforeNodes: readonly N[],
+  prefixSlots: number,
+  options: Readonly<{
+    isJoinedAwayAt: (at: number) => boolean;
+    isKeptJoin: (node: JsonNode) => boolean;
+    isMarkedDeleteNow: (item: Readonly<{ node: JsonNode }>) => boolean;
+    isOwnMark: (mark: AuthoredMark) => boolean;
+    moved: ReadonlyArray<Readonly<{ node: JsonNode }> | null | undefined>;
+  }>
+): ReadonlySet<N> => {
+  const ownMarkSeq = (node: JsonNode, kind: 'delete' | 'join'): number => {
+    let best = Number.POSITIVE_INFINITY;
+
+    for (const mark of readAuthoredMarks(node)) {
+      if (mark.kind === kind && options.isOwnMark(mark)) {
+        const candidate = mark.seq ?? Number.MAX_SAFE_INTEGER;
+
+        if (candidate < best) best = candidate;
+      }
+    }
+
+    return best;
+  };
+  const orderedEvents: Array<
+    OrderedPrefixEvent<N> & { index: number; seq: number }
+  > = [];
+
+  for (let at = 0; at < beforeNodes.length; at += 1) {
+    const item = options.moved[at];
+    const node = beforeNodes[at];
+
+    if (item && options.isKeptJoin(item.node)) {
+      orderedEvents.push({
+        index: at,
+        kind: 'join',
+        node,
+        seq: ownMarkSeq(item.node, 'join'),
+      });
+    } else if (item === null && options.isJoinedAwayAt(at)) {
+      orderedEvents.push({
+        index: at,
+        kind: 'join',
+        node,
+        seq: -1,
+      });
+    } else if (item && options.isMarkedDeleteNow(item)) {
+      orderedEvents.push({
+        index: at,
+        kind: 'remove',
+        node,
+        seq: ownMarkSeq(item.node, 'delete'),
+      });
+    } else if (item === null) {
+      orderedEvents.push({
+        index: at,
+        kind: 'remove',
+        node,
+        seq: -1,
+      });
+    }
+  }
+  orderedEvents.sort((a, b) =>
+    a.seq !== b.seq ? a.seq - b.seq : a.index - b.index
+  );
+
+  return computeOrderedPrefixContractions(
+    beforeNodes,
+    prefixSlots,
+    orderedEvents
+  );
 };

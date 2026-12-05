@@ -36,17 +36,23 @@ import {
   reconcileChildrenStep,
   type SectionData,
 } from './change/root-change';
-import type { JsonEditorValue, PreparedTokenSlice } from './change/tokens';
+import type {
+  JsonEditorValue,
+  JsonNode,
+  PreparedTokenSlice,
+} from './change/tokens';
 import {
   admitsEmptyText,
   canonicalizeContentChildren,
   canonicalizeInlineChildren,
+  computeOrderedPrefixContractions,
   type ConstructionTake,
   type ContentCompletion,
   type ContentCompletionSchema,
   completeContent,
   contentKindOf,
   holdsContent,
+  type OrderedPrefixEvent,
   type PrefixOccupantFate,
 } from './content-completion';
 import {
@@ -83,6 +89,7 @@ type CanonicalizeOptions = Readonly<{
     document: DocumentIndex;
   }>;
   document?: import('../interfaces/editor').EditorDocumentValue;
+  orderedPrefixEvents?: ReadonlyArray<OrderedPrefixEvent<JsonNode>>;
   preserveInlineSpacersAdjacentTo?: ReadonlySet<Descendant>;
   rebuilt?: Map<Descendant, Descendant>;
   report?: RepresentationRepairSink;
@@ -1623,6 +1630,8 @@ const replaceCanonicalChildWindow = (
           : null
       : null;
   let positionAfterJoins: ((child: Descendant) => number) | undefined;
+  let orderedContracted: ReadonlySet<Descendant> | undefined;
+  const prefixSlotCount = contentSpec.prefix?.length ?? 0;
   const completion = {
     content: contentSpec,
     dropsFromEmptyText,
@@ -1642,6 +1651,62 @@ const replaceCanonicalChildWindow = (
                 return 'kept';
               }
               if (!displacedDocument || !displacedChange) return 'displaced';
+
+              const rawEvents = options.orderedPrefixEvents;
+
+              if (rawEvents && rawEvents.length > 0 && prefixSlotCount > 0) {
+                if (orderedContracted === undefined) {
+                  const prevArray = Array.from(
+                    { length: previousChildren.length },
+                    (_, i) => getDefined(previousChildren.at(i))
+                  );
+                  const prevSet = new Set<unknown>(prevArray);
+                  const relevant: Array<OrderedPrefixEvent<Descendant>> = [];
+                  const seen = new Set<unknown>();
+
+                  for (const ev of rawEvents) {
+                    if (prevSet.has(ev.node)) {
+                      relevant.push(ev as OrderedPrefixEvent<Descendant>);
+                      seen.add(ev.node);
+                    }
+                  }
+                  for (let i = 0; i < prevArray.length; i += 1) {
+                    const prevNode = prevArray[i];
+
+                    if (
+                      !seen.has(prevNode) &&
+                      joinedAway(displacedDocument, displacedChange, [
+                        ...path,
+                        i,
+                      ])
+                    ) {
+                      relevant.push({ kind: 'join', node: prevNode });
+                    }
+                  }
+                  orderedContracted = computeOrderedPrefixContractions(
+                    prevArray,
+                    prefixSlotCount,
+                    relevant
+                  );
+                }
+
+                let at = -1;
+                let contractedBefore = 0;
+
+                for (let i = 0; i < previousChildren.length; i += 1) {
+                  const prevNode = getDefined(previousChildren.at(i));
+
+                  if (prevNode === child && i > slot) {
+                    at = i;
+                    break;
+                  }
+                  if (orderedContracted.has(prevNode)) contractedBefore += 1;
+                }
+
+                return at !== -1 && at - contractedBefore <= slot
+                  ? 'joined'
+                  : 'displaced';
+              }
 
               positionAfterJoins ??= positionsAfterJoins(
                 previousChildren,
@@ -1782,6 +1847,10 @@ export const constructCanonicalDocumentChange = (
     fitPreparation?: object;
     indexedAfter?: ReadonlyMap<string, DocumentIndex>;
     indexedBefore?: ReadonlyMap<string, DocumentIndex>;
+    orderedPrefixEvents?: ReadonlyMap<
+      string,
+      ReadonlyArray<OrderedPrefixEvent<JsonNode>>
+    >;
     preserveInlineSpacersAdjacentTo?: (
       root: string
     ) => ReadonlySet<Descendant> | undefined;
@@ -2040,6 +2109,7 @@ export const constructCanonicalDocumentChange = (
             carried: carriedFor(root),
             displacement: options.displacement,
             document: after as EditorDocumentValue,
+            orderedPrefixEvents: options.orderedPrefixEvents?.get(root),
             preserveInlineSpacersAdjacentTo: protectedInlineSpacersFor(root),
             displacedFrom,
           }

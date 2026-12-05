@@ -1,4 +1,10 @@
-import { type DocumentChange, SelectionApi, type Value } from '..';
+import {
+  type DocumentChange,
+  type EditorDocumentValue,
+  type HistoryScopeFilter,
+  SelectionApi,
+  type Value,
+} from '..';
 import type { CarriedRun } from '../core/change/carried-run';
 import type { CarryProgram } from '../core/change/carry-program';
 import type { ChangeFacts } from '../core/change/record';
@@ -6,6 +12,30 @@ import { MAIN_ROOT_KEY } from '../core/public-root';
 import { isDocumentRootKey } from '../internal/root-location';
 import type { Batch } from './history';
 import type { FirstWrite } from './history-first-write';
+
+export type HistoryStepAttribution = Readonly<{
+  author?: string;
+  origin?: string;
+  timestamp?: number;
+  txId?: string;
+}>;
+
+export type HistoryDeleteBoundary = Readonly<{
+  adjacentAfter: string;
+  adjacentBefore: string;
+  junctionSpan?: number;
+  offset: number;
+  peerDeletesAtJunction?: readonly string[];
+  target: string;
+  text: string;
+}>;
+
+export type HistoryEntryRefusal = Readonly<{
+  missingParents: readonly string[];
+  reason: 'deleted-parent' | 'root-content-diverged';
+  salvagedBase?: EditorDocumentValue;
+  salvagedChange?: DocumentChange;
+}>;
 
 export const cloneFrozen = <T>(value: T): T => {
   const clone = structuredClone(value);
@@ -51,6 +81,7 @@ export const additionalRoot = (root: string | undefined) =>
   root && isDocumentRootKey(root) && root !== MAIN_ROOT_KEY ? root : undefined;
 
 type StepIdentityMeta = {
+  attribution?: HistoryStepAttribution;
   firstWrite?: FirstWrite;
   id?: string;
 };
@@ -59,10 +90,12 @@ type BatchFallback = Batch | null | (() => Batch | null);
 
 type BatchMeta = {
   carried?: readonly CarriedRun[];
+  deleteBoundaries?: readonly HistoryDeleteBoundary[];
   facts?: ChangeFacts;
   fallback?: BatchFallback;
   identity?: object;
   program?: CarryProgram;
+  refusal?: HistoryEntryRefusal;
   rest?: DocumentChange;
   unsettle?: DocumentChange;
 };
@@ -298,4 +331,144 @@ export const copyBatchMeta = <B extends Batch>(source: Batch, target: B): B => {
   if (meta) BATCH_META.set(target, { ...meta });
 
   return target;
+};
+
+export const stepAttributionOf = (
+  step: object | undefined
+): HistoryStepAttribution | undefined =>
+  step ? STEP_IDENTITY_META.get(step)?.attribution : undefined;
+
+export const setStepAttribution = (
+  step: object,
+  attribution: HistoryStepAttribution | undefined
+) => {
+  if (
+    !attribution ||
+    (attribution.author === undefined &&
+      attribution.origin === undefined &&
+      attribution.txId === undefined &&
+      attribution.timestamp === undefined)
+  ) {
+    const meta = STEP_IDENTITY_META.get(step);
+
+    if (meta) delete meta.attribution;
+    return;
+  }
+
+  ensureStepIdentityMeta(step).attribution = Object.freeze({
+    ...(attribution.author !== undefined ? { author: attribution.author } : {}),
+    ...(attribution.origin !== undefined ? { origin: attribution.origin } : {}),
+    ...(attribution.timestamp !== undefined
+      ? { timestamp: attribution.timestamp }
+      : {}),
+    ...(attribution.txId !== undefined ? { txId: attribution.txId } : {}),
+  });
+};
+
+export const historyAttributionOf = (
+  batch: Batch
+): HistoryStepAttribution | undefined =>
+  stepAttributionOf(historyStepOf(batch));
+
+export const withHistoryAttribution = <B extends Batch>(
+  batch: B,
+  attribution: HistoryStepAttribution | undefined
+): B => {
+  if (!attribution) return batch;
+  let step = historyStepOf(batch);
+
+  if (!step) {
+    step = {};
+    withHistoryStep(batch, step);
+  }
+  setStepAttribution(step, attribution);
+
+  return batch;
+};
+
+export const matchesHistoryScopeFilter = (
+  attribution: HistoryStepAttribution | undefined,
+  filter: HistoryScopeFilter | undefined
+): boolean => {
+  if (!filter) return true;
+  if (
+    filter.authors !== undefined &&
+    (attribution?.author === undefined ||
+      !filter.authors.includes(attribution.author))
+  ) {
+    return false;
+  }
+  if (
+    filter.origins !== undefined &&
+    (attribution?.origin === undefined ||
+      !filter.origins.includes(attribution.origin))
+  ) {
+    return false;
+  }
+  if (
+    filter.ignoredOrigins !== undefined &&
+    attribution?.origin !== undefined &&
+    filter.ignoredOrigins.includes(attribution.origin)
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+export const sameHistoryMergeScope = (
+  a: HistoryStepAttribution | undefined,
+  b: HistoryStepAttribution | undefined
+): boolean => a?.author === b?.author && a?.origin === b?.origin;
+
+export const historyDeleteBoundariesOf = (
+  batch: Batch
+): readonly HistoryDeleteBoundary[] | undefined =>
+  BATCH_META.get(batch)?.deleteBoundaries;
+
+export const withHistoryDeleteBoundaries = <B extends Batch>(
+  batch: B,
+  boundaries: readonly HistoryDeleteBoundary[] | undefined
+): B => {
+  if (!boundaries || boundaries.length === 0) {
+    const meta = BATCH_META.get(batch);
+
+    if (meta) delete meta.deleteBoundaries;
+    return batch;
+  }
+
+  ensureBatchMeta(batch).deleteBoundaries = Object.freeze(
+    boundaries.map((item) => Object.freeze({ ...item }))
+  );
+
+  return batch;
+};
+
+export const historyRefusalOf = (
+  batch: Batch
+): HistoryEntryRefusal | undefined => BATCH_META.get(batch)?.refusal;
+
+export const withHistoryRefusal = <B extends Batch>(
+  batch: B,
+  refusal: HistoryEntryRefusal | undefined
+): B => {
+  if (!refusal) {
+    const meta = BATCH_META.get(batch);
+
+    if (meta) delete meta.refusal;
+    return batch;
+  }
+
+  ensureBatchMeta(batch).refusal = Object.freeze({
+    missingParents: Object.freeze([...refusal.missingParents]),
+    reason: refusal.reason,
+    ...(refusal.salvagedBase !== undefined
+      ? { salvagedBase: refusal.salvagedBase }
+      : {}),
+    ...(refusal.salvagedChange !== undefined
+      ? { salvagedChange: refusal.salvagedChange }
+      : {}),
+  });
+
+  return batch;
 };

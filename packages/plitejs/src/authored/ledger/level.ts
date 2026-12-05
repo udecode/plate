@@ -18,7 +18,7 @@ import { countCoreWork } from '../../core/work';
 import { getDefined } from '../../internal/get-defined';
 import type { AuthoredFormatProjection } from '../format';
 import { tokenLength } from '../tree/alignment';
-import { readMembers } from '../tree/marks';
+import { readAuthoredMarks, readMembers } from '../tree/marks';
 import { isTextBlock } from '../tree/resolve';
 import { type BlockLine, type Span, spansOf } from './links';
 import { ContainerPlaces, placesOf } from './places';
@@ -523,10 +523,21 @@ const ownFields = ({ children: _children, ...own }: JsonNode) => own;
 export const keepsOwn = (left: JsonNode, right: JsonNode) =>
   left.type === right.type && jsonEqual(ownFields(left), ownFields(right));
 
+const mergesWithPreviousBlock = (
+  node: JsonNode,
+  mode: AuthoredFormatProjection
+) =>
+  readAuthoredMarks(node).some((mark) =>
+    mode === 'proposed'
+      ? mark.kind === 'join'
+      : mark.kind === 'split' && mark.cut === undefined
+  );
+
 // How many stored blocks the root's head holds: through its first `prefix`
 // blocks no insertion holds, which a decision weighs for the prefix slots,
-// and its first `prefix` blocks that keep a line, so the head's own output
-// fills the slots as the whole root's would.
+// and its first `prefix` blocks that keep a distinct output line (excluding
+// blocks that merge into an earlier kept block in `mode`), so the head's own
+// output fills the slots as the whole root's would.
 const headLength = (
   stored: DocumentIndex,
   context: RunContext,
@@ -538,11 +549,17 @@ const headLength = (
   let rank = 0;
 
   for (; rank < stored.size && (held < prefix || kept < prefix); rank += 1) {
-    const facts = blockFactsOf(getDefined(stored.child(rank)));
+    const child = getDefined(stored.child(rank));
+    const facts = blockFactsOf(child);
 
     countLedgerWork('visitedNodes');
     if (!facts.inserted) held += 1;
-    if (facts.keepsLine[mode]) kept += 1;
+    if (
+      facts.keepsLine[mode] &&
+      (kept === 0 || !mergesWithPreviousBlock(child, mode))
+    ) {
+      kept += 1;
+    }
   }
 
   return rank;

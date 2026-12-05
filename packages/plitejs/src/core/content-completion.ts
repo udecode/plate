@@ -378,6 +378,61 @@ export const canonicalizeContentChildren = (
 
 export type PrefixOccupantFate = 'displaced' | 'joined' | 'kept';
 
+export type OrderedPrefixEvent<N = unknown> = Readonly<{
+  kind: 'join' | 'remove';
+  node: N;
+}>;
+
+/**
+ * Computes which start occupants at one container level contract (leaving no
+ * vacated prefix slot behind) given the exact chronological sequence of `join`
+ * and `remove` events:
+ *
+ * - A `join` always contracts its node, shifting later start occupants left.
+ * - A `remove` contracts its node only when its live position at the moment of
+ *   removal (`startIndex - earlierContractionsBefore`) is `>= slots` (strictly
+ *   past the prefix slots). A removal from inside the prefix vacates its slot.
+ */
+export const computeOrderedPrefixContractions = <N>(
+  start: readonly N[],
+  slots: number,
+  events: ReadonlyArray<OrderedPrefixEvent<N>>
+): ReadonlySet<N> => {
+  if (events.length === 0) return new Set();
+
+  const indexOf = new Map<N, number>();
+
+  for (let i = 0; i < start.length; i += 1) {
+    indexOf.set(start[i], i);
+  }
+
+  const contracted = new Set<N>();
+  const contractedIndices: number[] = [];
+
+  for (const event of events) {
+    const startIndex = indexOf.get(event.node);
+
+    if (startIndex === undefined || contracted.has(event.node)) continue;
+
+    if (event.kind === 'join') {
+      contracted.add(event.node);
+      contractedIndices.push(startIndex);
+    } else {
+      let shiftedBefore = 0;
+
+      for (const prev of contractedIndices) {
+        if (prev < startIndex) shiftedBefore += 1;
+      }
+      if (startIndex - shiftedBefore >= slots) {
+        contracted.add(event.node);
+        contractedIndices.push(startIndex);
+      }
+    }
+  }
+
+  return contracted;
+};
+
 type CompletionInput = Readonly<{
   children: NodeList<Descendant>;
   content: CompiledSchemaContentProgram;

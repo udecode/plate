@@ -370,6 +370,7 @@ import {
   assertRootDirectory,
   EMPTY_RUNTIME_INDEX,
   hasRegisteredSnapshotIndex,
+  indexSurelyHoldsNodeKey,
   mapSnapshotIndexThroughChange,
   type NodeKeyBinding,
   publishSnapshotIndex,
@@ -1216,7 +1217,7 @@ export const runWithObserverDrainGuard = (editor: Editor, fn: () => void) => {
  */
 export const runWithCohortObserverGuard = <T>(
   editors: readonly Editor[],
-  fn: () => T
+  fn: (cancelPending: () => void) => T
 ): T => {
   const uniqueOwners: Editor[] = [];
   const seen = new Set<Editor>();
@@ -1231,6 +1232,7 @@ export const runWithCohortObserverGuard = <T>(
   }
 
   const entered: Editor[] = [];
+  const queueStartLengths: number[] = [];
 
   for (const owner of uniqueOwners) {
     const store = getOwnerStore(owner);
@@ -1241,15 +1243,27 @@ export const runWithCohortObserverGuard = <T>(
     ) {
       store.commits.drainingObservers = true;
       entered.push(owner);
+      queueStartLengths.push(store.commits.observerQueue.length);
     }
   }
+
+  const cancelPending = () => {
+    for (let i = 0; i < entered.length; i += 1) {
+      const store = getOwnerStore(entered[i]);
+      const startLen = queueStartLengths[i];
+
+      for (let j = startLen; j < store.commits.observerQueue.length; j += 1) {
+        store.commits.observerQueue[j].cancelled = true;
+      }
+    }
+  };
 
   let fnThrew = false;
   let pendingDrainError: Readonly<{ value: unknown }> | null = null;
   let result: T;
 
   try {
-    result = fn();
+    result = fn(cancelPending);
   } catch (error) {
     fnThrew = true;
     throw error;
@@ -2356,10 +2370,12 @@ export const updateEditor = <
           getTransactionRunnerHost().getUpdateContext(editor)
         ),
       {
+        author: options.author,
         authority: 'update',
         ignoreGuardRefusals: options.ignoreGuardRefusals,
         onAdmission: options.onAdmission,
         onRefusal: options.onRefusal,
+        origin: options.origin,
         outcome: options.outcome,
         placement: options.placement,
         skipCorrections: options.skipCorrections,
@@ -3847,6 +3863,7 @@ export const createEditorDocumentChangeBuilder = (
         change,
         indexedAfter,
         indexedBefore,
+        orderedPrefixEvents,
         sinceValidated,
       },
       preparation
@@ -3859,6 +3876,7 @@ export const createEditorDocumentChangeBuilder = (
         fitPreparation: preparation,
         indexedAfter,
         indexedBefore,
+        orderedPrefixEvents,
         preserveInlineSpacersAdjacentTo: (root) =>
           getProtectedInlineSpacerNodes(editor, after, root),
         sinceValidated,
@@ -4220,10 +4238,18 @@ const inheritDocumentChangeStepNodeKeys = (
   const owner = getEditorRuntimeOwner(editor);
   const publishNodeKeys = getTransactionSpecContext(editor)?.kind !== 'spec';
   const indexes = new Map<string, StepNodeKeys>();
+  const changedEntries = [...getInternalDocumentChangeEntries(step.change)];
+  const changedByRoot = new Map(changedEntries);
+  const changedRoots = new Set(changedEntries.map(([r]) => r));
+  const afterNamedRoots = step.after.roots
+    ? [...visitRootNames(step.after.roots)]
+    : [];
+  const hasMultipleRoots = afterNamedRoots.length > 0;
+  let unchangedRootIndexesCache: Map<string, SnapshotIndex> | null = null;
+  const inProgressRoots = new Set<string>();
+  const deferredSettles = new Map<string, () => SnapshotIndex>();
 
-  for (const [root, rootChange] of getInternalDocumentChangeEntries(
-    step.change
-  )) {
+  const buildRootMapper = (root: string, rootChange: RootChange) => {
     const before =
       step.indexedBefore.get(root) ?? valueRootIndex(step.before, root);
     const after =
@@ -4250,61 +4276,70 @@ const inheritDocumentChangeStepNodeKeys = (
           )
       ));
     const mapIndex = () => {
-      const source = getSourceIndex();
-      const classification = getInternalDocumentChangeClassification(
-        step.change,
-        root
-      );
-      const property = indexedPropertyChange(
-        owner,
-        before,
-        after,
-        classification
-      );
-      const pathStable =
-        publishNodeKeys &&
-        classification &&
-        !classification.structure &&
-        property !== 'restamp' &&
-        snapshot.discardedNodeKeys.size === 0;
+      inProgressRoots.add(root);
+      try {
+        const source = getSourceIndex();
+        const classification = getInternalDocumentChangeClassification(
+          step.change,
+          root
+        );
+        const property = indexedPropertyChange(
+          owner,
+          before,
+          after,
+          classification
+        );
+        const pathStable =
+          publishNodeKeys &&
+          classification &&
+          !classification.structure &&
+          property !== 'restamp' &&
+          snapshot.discardedNodeKeys.size === 0;
 
-      return profileCoreDuration('transaction-runtime-map-index', () =>
-        pathStable
-          ? advancePathStableSnapshotIndex(
-              before,
-              after,
-              rootChange,
-              source,
-              owner,
-              step.runtimeCandidates.get(root),
-              'publish',
-              property === 'reroot',
-              lane
-            )
-          : mapSnapshotIndexThroughChange(
-              before,
-              after,
-              rootChange,
-              source,
-              owner,
-              snapshot.discardedNodeKeys,
-              step.runtimeCandidates.get(root),
-              publishNodeKeys ? 'publish' : 'inherited',
-              lane
-            )
-      );
+        return profileCoreDuration('transaction-runtime-map-index', () =>
+          pathStable
+            ? advancePathStableSnapshotIndex(
+                before,
+                after,
+                rootChange,
+                source,
+                owner,
+                step.runtimeCandidates.get(root),
+                'publish',
+                property === 'reroot',
+                lane
+              )
+            : mapSnapshotIndexThroughChange(
+                before,
+                after,
+                rootChange,
+                source,
+                owner,
+                snapshot.discardedNodeKeys,
+                step.runtimeCandidates.get(root),
+                publishNodeKeys ? 'publish' : 'inherited',
+                lane,
+                makeIsKeyLiveInOtherRoot(root, lane)
+              )
+        );
+      } finally {
+        inProgressRoots.delete(root);
+      }
     };
 
-    if (options.defer) {
-      let mappedIndex: SnapshotIndex | undefined;
-      const settle = () => (mappedIndex ??= mapIndex());
+    return { baseIndex, currentIndex, getSourceIndex, mapIndex };
+  };
 
-      snapshot.rootIndexes.delete(root);
-      snapshot.baseRuntimeIndexes.set(root, settle);
-      deferNodeKeys(owner, options.defer, root, settle);
-      continue;
-    }
+  const ensureMappedChangedRoot = (root: string): StepNodeKeys | null => {
+    const existing = indexes.get(root);
 
+    if (existing) return existing;
+    if (inProgressRoots.has(root)) return null;
+    const rootChange = changedByRoot.get(root);
+
+    if (!rootChange) return null;
+    const { baseIndex, currentIndex, getSourceIndex, mapIndex } =
+      buildRootMapper(root, rootChange);
     const mappedIndex = mapIndex();
     const resolvedSourceIndex = getSourceIndex();
 
@@ -4316,10 +4351,96 @@ const inheritDocumentChangeStepNodeKeys = (
       root,
       step.change.deleteRoots.has(root) ? EMPTY_RUNTIME_INDEX : mappedIndex
     );
-    indexes.set(
-      root,
-      Object.freeze({ after: mappedIndex, before: resolvedSourceIndex })
-    );
+    const pair = Object.freeze({
+      after: mappedIndex,
+      before: resolvedSourceIndex,
+    });
+
+    indexes.set(root, pair);
+
+    return pair;
+  };
+
+  const makeIsKeyLiveInOtherRoot = (
+    currentRoot: string,
+    lane: ProjectionLane
+  ): ((key: NodeKey) => boolean) | undefined => {
+    if (!hasMultipleRoots) return undefined;
+
+    return (key: NodeKey) => {
+      for (const [mappedRoot, pair] of indexes) {
+        if (
+          mappedRoot !== currentRoot &&
+          indexSurelyHoldsNodeKey(owner, pair.after, key)
+        ) {
+          return true;
+        }
+      }
+      for (const [otherRoot] of changedEntries) {
+        if (
+          otherRoot === currentRoot ||
+          indexes.has(otherRoot) ||
+          inProgressRoots.has(otherRoot)
+        ) {
+          continue;
+        }
+        const otherIndex = options.defer
+          ? deferredSettles.get(otherRoot)?.()
+          : ensureMappedChangedRoot(otherRoot)?.after;
+
+        if (otherIndex && indexSurelyHoldsNodeKey(owner, otherIndex, key)) {
+          return true;
+        }
+      }
+      if (!unchangedRootIndexesCache) {
+        unchangedRootIndexesCache = new Map();
+        const allAfterRoots = [MAIN_ROOT_KEY, ...afterNamedRoots];
+
+        for (const otherRoot of allAfterRoots) {
+          if (changedRoots.has(otherRoot)) continue;
+          const otherIndex =
+            snapshot.rootIndexes.get(otherRoot) ??
+            snapshot.baseRuntimeIndexes.get(otherRoot)?.() ??
+            (otherRoot === snapshot.childrenRoot
+              ? snapshot.previousSnapshot?.index
+              : undefined) ??
+            snapshotIndexOf(
+              owner,
+              getDocumentRootChildren(step.after, otherRoot),
+              lane
+            );
+
+          unchangedRootIndexesCache.set(otherRoot, otherIndex);
+        }
+      }
+      for (const [otherRoot, otherIndex] of unchangedRootIndexesCache) {
+        if (
+          otherRoot !== currentRoot &&
+          indexSurelyHoldsNodeKey(owner, otherIndex, key)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+  };
+
+  if (options.defer) {
+    for (const [root, rootChange] of changedEntries) {
+      const { mapIndex } = buildRootMapper(root, rootChange);
+      let mappedIndex: SnapshotIndex | undefined;
+      const settle = () => (mappedIndex ??= mapIndex());
+
+      deferredSettles.set(root, settle);
+      snapshot.rootIndexes.delete(root);
+      snapshot.baseRuntimeIndexes.set(root, settle);
+      deferNodeKeys(owner, options.defer, root, settle);
+    }
+  } else {
+    for (const [root] of changedEntries) {
+      ensureMappedChangedRoot(root);
+    }
   }
   for (const root of step.change.deleteRoots) {
     snapshot.deletedRoots.add(root);
@@ -5531,10 +5652,12 @@ export const runEditorTransaction = <R>(
   editor: Editor,
   fn: (transaction: EditorTransaction) => R,
   options: {
+    author?: string;
     authority?: TransactionAuthority;
     ignoreGuardRefusals?: boolean;
     onAdmission?: (admission: AdmittedRepair | null) => void;
     onRefusal?: (refusal: unknown) => void;
+    origin?: string;
     outcome?: UpdateOutcome;
     placement?: ViewPresentation;
     skipCorrections?: boolean;
@@ -5563,10 +5686,12 @@ const runEditorTransactionBody = <R>(
   store: ReturnType<typeof getOwnerStore>,
   fn: (transaction: EditorTransaction) => R,
   options: {
+    author?: string;
     authority?: TransactionAuthority;
     ignoreGuardRefusals?: boolean;
     onAdmission?: (admission: AdmittedRepair | null) => void;
     onRefusal?: (refusal: unknown) => void;
+    origin?: string;
     outcome?: UpdateOutcome;
     placement?: ViewPresentation;
     skipCorrections?: boolean;
@@ -5626,6 +5751,11 @@ const runEditorTransactionBody = <R>(
     assertSynchronousTransactionAuthorResult(answer);
 
     const snapshot = getTransactionSnapshot(editor);
+
+    if (snapshot) {
+      if (options.author !== undefined) snapshot.author = options.author;
+      if (options.origin !== undefined) snapshot.origin = options.origin;
+    }
     const keepReplacementAnnotation =
       snapshot?.annotations.get(documentReplacement.key)?.value === true;
 
@@ -6050,6 +6180,9 @@ const runEditorTransactionBody = <R>(
                       entry.value,
                     ])
                   ),
+                  ...(snapshot.author !== undefined
+                    ? { author: snapshot.author }
+                    : {}),
                   before: beforeSnapshot,
                   afterIndexAt: (root) =>
                     Object.hasOwn(afterValue.roots ?? {}, root)
@@ -6074,6 +6207,9 @@ const runEditorTransactionBody = <R>(
                   effects: [...snapshot.effects],
                   editor,
                   groupingIntent: snapshot.groupingIntent ?? null,
+                  ...(snapshot.origin !== undefined
+                    ? { origin: snapshot.origin }
+                    : {}),
                   recreatedRoots:
                     recreatedRoots && recreatedRoots.size > 0
                       ? recreatedRoots
@@ -6817,6 +6953,7 @@ const buildDryRunCommit = (
       annotations: Object.fromEntries(
         [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
       ),
+      ...(snapshot.author !== undefined ? { author: snapshot.author } : {}),
       before: beforeSnapshot,
       beforeIndexAt,
       beforeValue,
@@ -6826,6 +6963,7 @@ const buildDryRunCommit = (
       editor: owner,
       effects: [...snapshot.effects],
       groupingIntent: null,
+      ...(snapshot.origin !== undefined ? { origin: snapshot.origin } : {}),
       recreatedRoots:
         recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
       replace: snapshot.reason === 'replace',

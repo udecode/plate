@@ -66,6 +66,10 @@ export type {
   RangeAnchorAssociation,
   ReadonlyAnchor,
 } from './core/anchor';
+export {
+  canonicalDocumentDigest,
+  canonicalJsonString,
+} from './core/canonical-digest';
 export { DocumentChange } from './core/document-change';
 export type { JsonEditorValue, JsonNode } from './core/document-change';
 export { definePluginCompartment } from './core/plugin-compartment';
@@ -363,10 +367,16 @@ export type {
   EditorEffectHistoryReplayContext,
   EditorEffectHistoryReplayResult,
   HistoryApi,
+  HistoryEntrySummary,
+  HistoryMissingParentPolicy,
   HistoryOutcome,
   HistoryRecordOptions,
   HistoryRecordResult,
+  HistoryReplayOptions,
   HistoryResult,
+  HistoryRevertOptions,
+  HistoryRevertTarget,
+  HistoryScopeFilter,
   HistorySettlement,
   EditorNodeUnsetOptions,
   EditorRootEntry,

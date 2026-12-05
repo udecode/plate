@@ -69,6 +69,10 @@ export type StoredCohortUpsert = Readonly<{
 }>;
 
 type StoredCohortBatch = Readonly<{
+  captureDeletes?: ReadonlyMap<
+    DocId,
+    (doc: PersistedDocument['document'] | null) => void
+  >;
   deletes: readonly DocId[];
   nextIdSeq: number;
   upserts: readonly StoredCohortUpsert[];
@@ -849,11 +853,9 @@ export const createWorkspacePersistenceRuntime = (
     return true;
   };
 
-  const loadDocWithRef = async (
+  const loadDocWithRefUnlocked = async (
     docId: DocId
   ): Promise<LoadedPersistedCohortDoc | null> => {
-    await queue;
-
     for (let attempt = 0; attempt < MAX_LOAD_DOC_RETRIES; attempt += 1) {
       const latest = await loadCommittedWorkspaceCohort(storage, namespace);
       const ref = latest.docs.get(docId);
@@ -928,10 +930,21 @@ export const createWorkspacePersistenceRuntime = (
     );
   };
 
+  const loadDocWithRef = async (
+    docId: DocId
+  ): Promise<LoadedPersistedCohortDoc | null> => {
+    await queue;
+
+    return loadDocWithRefUnlocked(docId);
+  };
+
   return Object.freeze({
     enqueueCohort: (batch, onSettled) => {
       if (batch.upserts.length === 0 && batch.deletes.length === 0) return;
 
+      const captureDeletes = batch.captureDeletes
+        ? new Map(batch.captureDeletes)
+        : undefined;
       const snapshotBatch: StoredCohortBatch = {
         deletes: [...batch.deletes],
         nextIdSeq: batch.nextIdSeq,
@@ -958,6 +971,19 @@ export const createWorkspacePersistenceRuntime = (
       bumpPending(touchedIds, 1);
 
       queue = queue.then(async () => {
+        if (captureDeletes && captureDeletes.size > 0) {
+          for (const [docId, resolveDoc] of captureDeletes) {
+            try {
+              const loaded = await loadDocWithRefUnlocked(docId);
+
+              resolveDoc(loaded ? cloneJson(loaded.envelope.document) : null);
+            } catch {
+              resolveDoc(null);
+            }
+          }
+          captureDeletes.clear();
+        }
+
         const prerequisitesOk = await retryOverlappingFailed(touchedSet);
 
         if (!prerequisitesOk) {

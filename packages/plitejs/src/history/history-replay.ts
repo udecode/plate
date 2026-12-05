@@ -782,6 +782,7 @@ type HistoryMapping<T extends JsonEditorValue> = Readonly<{
   absorbDeleted?: true;
   after: T;
   change: DocumentChange;
+  isRestore?: true;
   textOnly: boolean;
 }>;
 
@@ -1028,7 +1029,8 @@ const mapOneReplay = <T extends JsonEditorValue>(
           schema.isSetValued,
           false,
           rules.canRemoveEmptyParent === true,
-          mapping.absorbDeleted && replay.direction === 'undo'
+          mapping.absorbDeleted && replay.direction === 'undo',
+          mapping.isRestore === true && replay.direction === 'undo'
         )
       : null;
 

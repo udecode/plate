@@ -784,7 +784,12 @@ const createEditorImplementation = <
   const can = createEditorCanApi<V, TPlugins>((fn) => runEditorCan(editor, fn));
   const update = createEditorUpdateApi<V, TPlugins>(
     (fn, policy, outcome) =>
-      updateEditor(editor, fn, { outcome, tags: policy.tags }),
+      updateEditor(editor, fn, {
+        author: policy.author,
+        origin: policy.origin,
+        outcome,
+        tags: policy.tags,
+      }),
     {
       caller: () => editor,
       hasTxGroup: (groupName) =>

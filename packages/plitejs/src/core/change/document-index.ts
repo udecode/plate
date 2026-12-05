@@ -86,6 +86,37 @@ export const decodeNodes = (
   let index = 0;
   let position = 0;
   const claimedSources = new WeakSet<object>();
+  let unpreparedSources: WeakSet<object> | null = null;
+  let hasPreparedToken = false;
+
+  for (const tok of tokens) {
+    if (tok.kind === 'open' && tok[PREPARED_SOURCE_TOKEN] !== undefined) {
+      hasPreparedToken = true;
+      break;
+    }
+  }
+  if (hasPreparedToken) {
+    const unprepared = new WeakSet<object>();
+
+    unpreparedSources = unprepared;
+    const markUnprepared = (node: JsonNode): void => {
+      unprepared.add(node);
+      if (isElementNode(node)) {
+        for (const child of node.children) markUnprepared(child);
+      }
+    };
+
+    for (const tok of tokens) {
+      if (
+        tok.kind === 'open' &&
+        tok[PREPARED_SOURCE_TOKEN] === undefined &&
+        tok.sourceNode
+      ) {
+        markUnprepared(tok.sourceNode);
+      }
+    }
+  }
+
   const claimSource = (node: JsonNode, prepared: boolean) => {
     const nodes: JsonNode[] = [];
     const local = new WeakSet<object>();
@@ -93,7 +124,9 @@ export const decodeNodes = (
       if (
         local.has(current) ||
         claimedSources.has(current) ||
-        (prepared && CLAIMED_PREPARED_SOURCES.has(current))
+        (prepared &&
+          (CLAIMED_PREPARED_SOURCES.has(current) ||
+            unpreparedSources?.has(current) === true))
       ) {
         return false;
       }

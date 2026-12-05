@@ -12,6 +12,10 @@ import type {
   Editor,
   EditorDocumentValue,
   EditorView,
+  HistoryMissingParentPolicy,
+  HistoryReplayOptions,
+  HistoryRevertOptions,
+  HistoryScopeFilter,
   PersistedDocument,
   PluginsOf,
   ValueOf,
@@ -558,14 +562,20 @@ export type WorkspaceBranchBlockedReason =
 export type WorkspaceBranchMergeOptions<
   TEditor extends EditorRuntimeCarrier = Editor,
 > = Readonly<{
+  /** Optional author attribution stamped on this cohort commit and its member edits. */
+  author?: string;
   /** Validate and compute the merge outcome without mutating live workspace state. */
   dryRun?: boolean;
+  /** Optional origin label stamped on this cohort commit and its member edits. */
+  origin?: string;
   /** Per-document conflict overrides keyed by `docId` then `EditorBranchConflict.id`. */
   resolutions?: Readonly<
     Record<string, Readonly<Record<string, EditorBranchConflictChoice>>>
   >;
   /** Default conflict resolution strategy (`'abort'`, `'branch'`, or `'parent'`). */
   strategy?: EditorBranchConflictStrategy;
+  /** Optional caller-provided transaction ID stamped on this cohort commit. */
+  txid?: string;
   /** Cross-document invariant check run against the prepared staged workspace before commit. */
   validate?: (
     staged: WorkspaceBranch<TEditor>
@@ -695,10 +705,13 @@ export type WorkspaceBranch<TEditor extends EditorRuntimeCarrier = Editor> =
 /** Atomic delta emitted to `workspace.subscribe` listeners after each consistency barrier. */
 export type WorkspaceCommit = Readonly<{
   added: readonly DocId[];
+  author?: string;
   changed: readonly DocId[];
+  origin?: string;
   removed: readonly DocId[];
   revoked: readonly DocId[];
   revision: number;
+  txid?: string;
   updated: readonly DocId[];
 }>;
 
@@ -753,9 +766,12 @@ export type WorkspaceDocDelta =
  * without waking `workspace.subscribe()` or breaking `#2` Salsa early cutoff.
  */
 export type WorkspaceDelta = Readonly<{
+  author?: string;
   deltaSeq: number;
   entries: readonly WorkspaceDocDelta[];
   grantGeneration: number;
+  origin?: string;
+  txid?: string;
 }>;
 
 /** Options for hydrating a document (and optionally its linked neighbors) via `workspace.open()`. */
@@ -890,3 +906,72 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
       options?: WorkspaceBranchMergeOptions<TEditor>
     ) => TResult;
   }>;
+
+/** Options configuring a cross-document `WorkspaceUndoManager`. */
+export type WorkspaceUndoManagerOptions = Readonly<{
+  ignoredOrigins?: readonly string[];
+  maxDepth?: number;
+  onMissingParent?: HistoryMissingParentPolicy;
+  trackedAuthors?: readonly string[];
+  trackedDocs?: readonly DocId[];
+  trackedOrigins?: readonly string[];
+}>;
+
+/** Metadata summary for one cross-document cohort entry in `WorkspaceUndoManager`. */
+export type WorkspaceUndoEntrySummary = Readonly<{
+  author?: string;
+  createdDocs: readonly DocId[];
+  deletedDocs: readonly DocId[];
+  docIds: readonly DocId[];
+  id: string;
+  origin?: string;
+  timestamp: number;
+  txid?: string;
+}>;
+
+/** Target selector for `WorkspaceUndoManager.revert()`. */
+export type WorkspaceUndoRevertTarget =
+  | Readonly<{ author: string; kind: 'author' }>
+  | Readonly<{ entryIds: readonly string[]; kind: 'entryIds' }>
+  | Readonly<{ kind: 'origin'; origin: string }>
+  | Readonly<{ kind: 'txid'; txid: string }>;
+
+/** Outcome returned by `WorkspaceUndoManager` `undo`, `redo`, and `revert`. */
+export type WorkspaceUndoResult =
+  | Readonly<{
+      docIds: readonly DocId[];
+      entryId: string;
+      status: 'applied';
+      txid: string;
+    }>
+  | Readonly<{
+      blockedDocs: ReadonlyArray<
+        Readonly<{
+          docId: DocId;
+          missingParents?: readonly string[];
+          reason: string;
+        }>
+      >;
+      status: 'blocked';
+    }>
+  | Readonly<{ status: 'busy' | 'empty' }>
+  | Readonly<{ status: 'failed' }>;
+
+/** Atomic cross-document undo, redo, and selective revert manager over a `Workspace`. */
+export type WorkspaceUndoManager = Readonly<{
+  canRedo: (filter?: HistoryScopeFilter) => boolean;
+  canUndo: (filter?: HistoryScopeFilter) => boolean;
+  clear: () => void;
+  destroy: () => void;
+  entries: (
+    branch?: 'redo' | 'undo',
+    filter?: HistoryScopeFilter
+  ) => readonly WorkspaceUndoEntrySummary[];
+  redo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;
+  revert: (
+    target: WorkspaceUndoRevertTarget,
+    options?: HistoryRevertOptions
+  ) => Promise<WorkspaceUndoResult>;
+  subscribe: (listener: () => void) => () => void;
+  undo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;
+}>;

@@ -4594,6 +4594,9 @@ export class LensSession {
         },
         afterValue: afterSnap.document as unknown as EditorDocumentValue<V>,
         annotations: {},
+        ...(sourceCommit.author !== undefined
+          ? { author: sourceCommit.author }
+          : {}),
         before: beforeSnapshot,
         beforeIndexAt: (root) => {
           const children = rootChildrenOfDoc(beforeSnap.document, root);
@@ -4611,6 +4614,9 @@ export class LensSession {
             : sourceCommit.dirtyStateKeys,
         editor: this.owner,
         effects: [],
+        ...(sourceCommit.origin !== undefined
+          ? { origin: sourceCommit.origin }
+          : {}),
         schemas: {
           after: getCompiledEditorSchema(this.owner),
           before: getCompiledEditorSchema(this.owner),

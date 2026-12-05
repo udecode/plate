@@ -294,13 +294,23 @@ export const createEditorUpdateApi = <
   ): EditorUpdateMethods<V, TPlugins> => {
     assertUpdatePolicy(policy, apiOptions);
 
-    if (!policy.history && policy.tags === undefined) {
+    if (
+      !policy.history &&
+      policy.tags === undefined &&
+      policy.author === undefined &&
+      policy.origin === undefined
+    ) {
       emptyPolicyFacade ??= createFacade(EMPTY_EDITOR_UPDATE_POLICY, false);
 
       return emptyPolicyFacade;
     }
 
-    if (policy.history && policy.tags === undefined) {
+    if (
+      policy.history &&
+      policy.tags === undefined &&
+      policy.author === undefined &&
+      policy.origin === undefined
+    ) {
       const existing = historyFacades.get(policy.history);
 
       if (existing) {
