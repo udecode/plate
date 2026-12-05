@@ -953,7 +953,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "c9b4e56898eda219a3bd98610aafa17eef80476416b99c7493d91e5c45364cf1",
+  "generation": "1201a58bd8b6ac0064c22b8f9cb2c09040ea0257c6cf3b49f5ab07ad1cd44aec",
   "itemCount": 362,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -2128,7 +2128,7 @@
     "r/upload-r2.json": "8132af310fae3a87f2cf228511697766d5065eaf58b22bb175f302c4d32c821b",
     "r/upload-s3.json": "642c9439cdce1e1620a7675d64aaa54ecd6f378e687c44342a3d84387c5cb665",
     "r/upload.json": "f15c24fbb66610adf4d4b97c9b765d7781360aad10f62beb80e4c25a5946b42b",
-    "r/use-chat.json": "5c4cf9aaf20c85612add83c760e7d42ca8aa82ee7f17e921b83a3d43c08eaad3",
+    "r/use-chat.json": "129f8c1d684cf6cbba19d0bc126930247551eea34f63cc1d839c81caee86b0c1",
     "r/use-debounce.json": "c68743d21f04dbfcf206398dc954eea754ef13915f18578e0d672d6ab53be427",
     "r/use-floating-rect.json": "169f6c59918665f45164c3610c578f668e9d335da07c6999ad8e271673ae8aa5",
     "r/use-mobile.json": "745cc5a06fd09895fe461d2bc20c5def7339d5491f2f03ab627221723cbda629",

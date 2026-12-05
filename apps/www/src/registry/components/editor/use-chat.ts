@@ -45,13 +45,14 @@ import {
   isAIVisiblePath,
   serializeAIVisibleMarkdown,
 } from '@/registry/components/editor/ai-config';
+import { createCommentValue } from '@/registry/components/editor/comment';
+import type { UserProfile } from '@/registry/components/editor/user-directory';
+
 import {
   type InlineAIChat,
   InlineAIChatContext,
   type InlineAIIntent,
-} from '@/registry/components/editor/ai-toolbar-button';
-import { createCommentValue } from '@/registry/components/editor/comment';
-import type { UserProfile } from '@/registry/components/editor/user-directory';
+} from './ai-toolbar-button';
 
 export { type InlineAIChat, InlineAIChatContext, type InlineAIIntent };
 
