@@ -12,7 +12,7 @@ export type Block = {
   category: 'viral' | ProSliceCategory;
   description: string;
   docHref: string;
-  /** `tall` fits demos that stage a full phone frame in the preview. */
+  /** `tall` fits demos that stage a phone frame or a full paged document. */
   previewHeight?: 'tall';
   slug: string;
   tier: BlockTier;
@@ -90,7 +90,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'doc-share-demo': {
       description:
-        'Switch between Owner, Editor, Commenter, and Viewer roles with suggest-only locks, expiring guest share links, comment tasks, named version checkpoints, and two-doc compare.',
+        'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',
       title: 'Document share & review',
     },
     'supertags-demo': {
@@ -467,6 +467,16 @@ const MIT_BLOCKS: Block[] = [
     title: 'Mobile WebView bridge',
   },
   {
+    category: 'publishing',
+    description:
+      'A paged contract with per-section headers and footers, section breaks, a Pageless toggle, watermarks, legal line numbers, bookmarks, and inline captions with cross-references.',
+    docHref: '/docs/pagination',
+    previewHeight: 'tall',
+    slug: 'page-chrome-demo',
+    tier: 'MIT',
+    title: 'Page chrome & pagination',
+  },
+  {
     category: 'collaboration',
     description:
       'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
@@ -482,7 +492,8 @@ export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];
 // Slugs that open their category tab ahead of catalog order, so flagship demos
 // sit above the "Show more" fold.
 const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
-  collaboration: ['board-demo', 'local-sync-demo'],
+  collaboration: ['board-demo', 'doc-share-demo', 'local-sync-demo'],
+  publishing: ['page-chrome-demo'],
   workspace: [
     'agent-starter-demo',
     'inline-tabs-ai-block-demo',

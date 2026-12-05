@@ -1,11 +1,22 @@
 'use client';
 
-import { ArrowRightIcon, LayoutTemplateIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  LayoutTemplateIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { HomeTemplatesPreview } from '@/app/(app)/_components/home-templates-preview';
 import { Button } from '@/components/ui/button';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -14,6 +25,7 @@ import {
   BLOCK_TAB_LABELS,
   BLOCK_TABS,
   BLOCKS,
+  type Block,
   type BlockTab,
   getBlocksForTab,
   getBlockTemplate,
@@ -24,8 +36,14 @@ const INITIAL_VISIBLE = 5;
 
 const COPY = {
   cn: {
+    clear: '清除',
+    clearFilter: '清除筛选',
     earlyAccess: '加入抢先体验',
+    filter: '筛选区块',
+    filterPlaceholder: `筛选 ${BLOCKS.length} 个区块`,
     heading: '区块',
+    matches: () => '个区块匹配',
+    noMatches: (query: string) => `没有区块匹配 "${query}"。`,
     pricing: '定价',
     proDocs: 'Plate Pro 文档',
     showMore: (count: number) => `再显示 ${count} 个`,
@@ -38,8 +56,14 @@ const COPY = {
       '三个可直接克隆上线的完整应用模板：Potion、Paper 与 Plate Agent。',
   },
   en: {
+    clear: 'Clear',
+    clearFilter: 'Clear filter',
     earlyAccess: 'Join early access',
+    filter: 'Filter blocks',
+    filterPlaceholder: `Filter ${BLOCKS.length} blocks`,
     heading: 'Blocks',
+    matches: (count: number) => (count === 1 ? 'match for' : 'matches for'),
+    noMatches: (query: string) => `No blocks match "${query}".`,
     pricing: 'Pricing',
     proDocs: 'Plate Pro docs',
     showMore: (count: number) => `Show ${count} more`,
@@ -73,6 +97,35 @@ function getTemplateActions(
   ];
 }
 
+const SEARCH_INDEX = BLOCKS.map((block) => ({
+  block,
+  text: [
+    block.title,
+    block.description,
+    block.slug,
+    block.tier,
+    BLOCK_TAB_LABELS[block.category].en,
+    BLOCK_TAB_LABELS[block.category].cn,
+  ]
+    .join(' ')
+    .toLowerCase(),
+  title: block.title.toLowerCase(),
+}));
+
+function filterBlocks(query: string): Block[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+  return SEARCH_INDEX.filter((entry) =>
+    terms.every((term) => entry.text.includes(term))
+  )
+    .map((entry) => ({
+      block: entry.block,
+      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
+    }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.block);
+}
+
 type RailOverflow = 'both' | 'left' | 'none' | 'right';
 
 type HashTarget = { behavior: ScrollBehavior; slug: string };
@@ -92,7 +145,41 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
   const [tab, setTab] = React.useState<BlockTab>('featured');
   const [hashTarget, setHashTarget] = React.useState<HashTarget | null>(null);
   const [railOverflow, setRailOverflow] = React.useState<RailOverflow>('none');
+  const [query, setQuery] = React.useState('');
+  const deferredQuery = React.useDeferredValue(query);
+  // Clearing applies at once so hash and tab targets render in the same pass.
+  const filterQuery = query.trim() ? deferredQuery.trim() : '';
+  const filtering = filterQuery.length > 0;
   const railRef = React.useRef<HTMLDivElement>(null);
+  const navRef = React.useRef<HTMLElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  const selectTab = (value: BlockTab) => {
+    setQuery('');
+    setTab(value);
+  };
+
+  const clearQuery = () => {
+    setQuery('');
+    inputRef.current?.focus({ preventScroll: true });
+  };
+
+  // Results render at the top of the panel, so pull it under the sticky nav
+  // when the reader starts filtering from further down the page.
+  const changeQuery = (value: string) => {
+    const nav = navRef.current;
+    const panel = panelRef.current;
+
+    if (nav && panel) {
+      const offset =
+        panel.getBoundingClientRect().top - nav.getBoundingClientRect().bottom;
+
+      if (offset < 0) window.scrollBy({ top: offset });
+    }
+
+    setQuery(value);
+  };
 
   React.useEffect(() => {
     const rail = railRef.current;
@@ -138,6 +225,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
 
       if (!block) return;
 
+      setQuery('');
       setTab((current) =>
         getBlocksForTab(current).includes(block) ? current : block.category
       );
@@ -169,13 +257,13 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
           <p className="text-base text-pretty text-muted-foreground">
             {copy.subtitle}
           </p>
-          <div className="flex flex-wrap items-center gap-1 pt-1 sm:gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-x-1.5">
             <Button
               className="h-8 gap-1.5 px-2.5 shadow-none has-[>svg]:px-2.5 sm:px-3 sm:has-[>svg]:px-3"
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => setTab('templates')}
+              onClick={() => selectTab('templates')}
             >
               <LayoutTemplateIcon className="text-muted-foreground" />
               {copy.templates}
@@ -208,17 +296,18 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
         </header>
 
         <nav
+          ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6"
+          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6 md:flex-row md:items-center md:gap-3 md:pr-6"
         >
           <div
             ref={railRef}
-            className="no-scrollbar overflow-x-auto px-4 data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:px-6"
+            className="no-scrollbar min-w-0 overflow-x-auto px-4 data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1 md:pr-0 md:pl-6"
             data-overflow={railOverflow}
           >
             <div className="flex w-max items-center gap-5" role="tablist">
               {BLOCK_TABS.map((value) => {
-                const active = value === tab;
+                const active = !filtering && value === tab;
 
                 return (
                   <button
@@ -233,7 +322,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
                     data-state={active ? 'active' : 'inactive'}
                     role="tab"
                     type="button"
-                    onClick={() => setTab(value)}
+                    onClick={() => selectTab(value)}
                   >
                     {BLOCK_TAB_LABELS[value][locale]}
                     <span
@@ -251,10 +340,61 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
               })}
             </div>
           </div>
+          <div
+            className="order-first px-4 pt-2 md:order-none md:w-60 md:shrink-0 md:p-0"
+            role="search"
+          >
+            <InputGroup className="h-9 shadow-none md:h-8">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={inputRef}
+                aria-label={copy.filter}
+                autoComplete="off"
+                className="h-full text-base sm:text-sm [&::-webkit-search-cancel-button]:appearance-none"
+                enterKeyHint="search"
+                placeholder={copy.filterPlaceholder}
+                spellCheck={false}
+                type="search"
+                value={query}
+                onChange={(event) => changeQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && query) {
+                    event.preventDefault();
+                    setQuery('');
+                  }
+                }}
+              />
+              {query && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={copy.clearFilter}
+                    className="extend-touch-target"
+                    size="icon-xs"
+                    title={copy.clearFilter}
+                    onClick={clearQuery}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+          </div>
         </nav>
 
-        <div className="pt-6 pb-16 md:pb-24" role="tabpanel">
-          {tab === 'templates' ? (
+        <div
+          ref={panelRef}
+          className="pt-6 pb-16 md:pb-24"
+          role={filtering ? undefined : 'tabpanel'}
+        >
+          {filtering ? (
+            <FilteredBlocks
+              locale={locale}
+              query={filterQuery}
+              onClear={clearQuery}
+            />
+          ) : tab === 'templates' ? (
             <section className="flex flex-col gap-5">
               <p className="text-sm text-pretty text-muted-foreground">
                 {copy.templatesDescription}
@@ -277,6 +417,72 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
             />
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function FilteredBlocks({
+  locale,
+  query,
+  onClear,
+}: {
+  locale: BlocksLocale;
+  query: string;
+  onClear: () => void;
+}) {
+  const copy = COPY[locale];
+  const blocks = filterBlocks(query);
+
+  if (blocks.length === 0) {
+    return (
+      <div
+        className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center"
+        role="status"
+      >
+        <SearchIcon className="size-5 text-muted-foreground" />
+        <p className="max-w-full text-sm break-words text-muted-foreground">
+          {copy.noMatches(query)}
+        </p>
+        <Button
+          className="h-8 shadow-none"
+          size="sm"
+          type="button"
+          variant="outline"
+          onClick={onClear}
+        >
+          {copy.clearFilter}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div
+        className="-my-1 flex min-w-0 items-center justify-between gap-3"
+        role="status"
+      >
+        <p className="min-w-0 truncate text-sm text-muted-foreground">
+          <span className="font-medium text-foreground tabular-nums">
+            {blocks.length}
+          </span>{' '}
+          {copy.matches(blocks.length)} "{query}"
+        </p>
+        <Button
+          className="h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground"
+          size="sm"
+          type="button"
+          variant="ghost"
+          onClick={onClear}
+        >
+          {copy.clear}
+        </Button>
+      </div>
+      <div className="flex flex-col gap-14 md:gap-16">
+        {blocks.map((block) => (
+          <BlockPreviewFrame key={block.slug} block={block} locale={locale} />
+        ))}
       </div>
     </div>
   );

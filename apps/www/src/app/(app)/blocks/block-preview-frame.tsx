@@ -98,7 +98,7 @@ type SourceState =
 const SOURCE_TIMEOUT_MS = 15_000;
 
 const CANVAS_HEIGHTS = {
-  default: 'h-[520px] md:h-[620px]',
+  default: 'h-[520px] md:h-[640px]',
   tall: 'h-[660px] md:h-[780px]',
 } as const;
 
@@ -149,23 +149,25 @@ export function BlockPreviewFrame({
   return (
     <section
       aria-label={block.title}
-      className="flex min-w-0 scroll-mt-32 flex-col gap-3"
+      className="flex min-w-0 scroll-mt-40 flex-col gap-3 md:scroll-mt-32"
       data-slot="block-preview-frame"
       id={block.slug}
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 className="min-w-0 text-base font-semibold tracking-tight text-balance">
-            <a
-              className="underline-offset-4 hover:underline"
-              href={`#${block.slug}`}
-            >
-              {block.title}
-            </a>
-          </h3>
-          <LabelPill label={block.tier} />
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="min-w-0 text-base font-semibold tracking-tight text-balance break-words">
+              <a
+                className="underline-offset-4 hover:underline"
+                href={`#${block.slug}`}
+              >
+                {block.title}
+              </a>
+            </h3>
+            <LabelPill label={block.tier} />
+          </div>
           <Link
-            className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex shrink-0 items-center gap-0.5 pt-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
             href={hrefWithLocale(block.docHref, locale)}
           >
             {copy.docs}
@@ -177,7 +179,7 @@ export function BlockPreviewFrame({
         </p>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Tabs
           value={view}
           onValueChange={(value) => {
@@ -210,6 +212,7 @@ export function BlockPreviewFrame({
             >
               <ToggleGroupItem
                 aria-label={copy.desktop}
+                className="extend-touch-target"
                 title={copy.desktop}
                 value="desktop"
               >
@@ -217,6 +220,7 @@ export function BlockPreviewFrame({
               </ToggleGroupItem>
               <ToggleGroupItem
                 aria-label={copy.tablet}
+                className="extend-touch-target"
                 title={copy.tablet}
                 value="tablet"
               >
@@ -224,6 +228,7 @@ export function BlockPreviewFrame({
               </ToggleGroupItem>
               <ToggleGroupItem
                 aria-label={copy.mobile}
+                className="extend-touch-target"
                 title={copy.mobile}
                 value="mobile"
               >
@@ -236,7 +241,7 @@ export function BlockPreviewFrame({
             />
             <Button
               asChild
-              className="size-6 rounded-sm p-0"
+              className="extend-touch-target size-6 rounded-sm p-0"
               size="icon"
               title={copy.open}
               variant="ghost"
@@ -251,7 +256,7 @@ export function BlockPreviewFrame({
               </Link>
             </Button>
             <Button
-              className="size-6 rounded-sm p-0"
+              className="extend-touch-target size-6 rounded-sm p-0"
               size="icon"
               title={copy.refresh}
               type="button"
@@ -264,7 +269,7 @@ export function BlockPreviewFrame({
           </div>
 
           <Button
-            className="h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
+            className="extend-touch-target h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
             size="sm"
             title={getRegistryInstallCommand(block.slug)}
             type="button"
@@ -291,7 +296,7 @@ export function BlockPreviewFrame({
           className="absolute inset-0 rounded-xl bg-muted/30 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:16px_16px]"
         />
         <div
-          className="relative mx-auto h-full overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs transition-[max-width] duration-300 ease-out"
+          className="relative mx-auto h-full overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs"
           style={{ maxWidth: VIEWPORT_WIDTHS[viewport] }}
         >
           {nearViewport && (
@@ -490,7 +495,7 @@ function BlockSourceView({
             {fileName}
           </span>
           <Button
-            className="size-7 text-code-foreground shadow-none hover:bg-muted-foreground/15 hover:text-code-foreground"
+            className="extend-touch-target size-7 text-code-foreground shadow-none hover:bg-muted-foreground/15 hover:text-code-foreground"
             size="icon"
             title={copy.copyCode}
             type="button"
