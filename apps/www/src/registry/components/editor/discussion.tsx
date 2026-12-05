@@ -6,6 +6,7 @@ import {
   MessageSquareTextIcon,
   MessagesSquareIcon,
   PencilLineIcon,
+  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -82,7 +83,10 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import { useUser } from '@/registry/components/editor/user-directory';
+import {
+  isAIAuthorId,
+  useUser,
+} from '@/registry/components/editor/user-directory';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
@@ -370,6 +374,89 @@ export const compareDiscussionOrder = (
   }
 
   return left.createdAt.getTime() - right.createdAt.getTime();
+};
+
+const isPainted = ({ height, width }: DOMRect) => height > 0 || width > 0;
+
+/**
+ * How far below `origin` a margin card for `range` belongs: `anchorOffset`
+ * above the range's first painted line, or above its top-level block when the
+ * range paints nothing, such as text a block replaced. Never above `origin`;
+ * `null` when neither paints.
+ */
+export const resolveDiscussionAnchorTop = (
+  editor: RuntimeEditor,
+  range: Range,
+  origin: number,
+  anchorOffset = 16
+): number | null => {
+  const domRange = editor.api.dom.resolveDOMRange(range);
+  const rangeRect = domRange
+    ? (Array.from(domRange.getClientRects()).find(isPainted) ??
+      domRange.getBoundingClientRect())
+    : null;
+  const readBlockRect = () => {
+    const start = RangeApi.start(range);
+
+    if (start.root !== editor.read.view.root()) return null;
+
+    const key = editor.key([start.path[0]]);
+
+    return key
+      ? (editor.api.dom.resolveDOMNode(key)?.getBoundingClientRect() ?? null)
+      : null;
+  };
+  const rect = rangeRect && isPainted(rangeRect) ? rangeRect : readBlockRect();
+
+  if (!rect || !isPainted(rect)) return null;
+
+  return Math.max(rect.top - origin - anchorOffset, 0);
+};
+
+/** One margin card: its preferred top and its measured height. */
+export type DiscussionMarginPlacement = Readonly<{
+  anchor: number;
+  height: number;
+  id: string;
+}>;
+
+/**
+ * Places margin cards, given in document order, as close to their anchors as
+ * they fit. The active card keeps its anchor when it can; cards before it
+ * move up and cards after it move down only as far as an overlap needs. Cards
+ * never overlap, never start above 0, and stay in the order given, even when
+ * a later card's anchor is higher.
+ */
+export const layoutDiscussionMarginCards = (
+  placements: readonly DiscussionMarginPlacement[],
+  activeId: string | null,
+  cardGap = 10
+): ReadonlyMap<string, number> => {
+  const tops = placements.map(({ anchor }) => anchor);
+  const pushDown = (from: number) => {
+    for (let index = from + 1; index < placements.length; index++) {
+      const below = tops[index - 1] + placements[index - 1].height + cardGap;
+
+      tops[index] = Math.max(tops[index], below);
+    }
+  };
+  const pivot = Math.max(
+    placements.findIndex(({ id }) => id === activeId),
+    0
+  );
+
+  pushDown(pivot);
+  for (let index = pivot - 1; index >= 0; index--) {
+    const above = tops[index + 1] - placements[index].height - cardGap;
+
+    tops[index] = Math.min(tops[index], above);
+  }
+  if (tops.length > 0 && tops[0] < 0) {
+    tops[0] = 0;
+    pushDown(0);
+  }
+
+  return new Map(placements.map(({ id }, index) => [id, tops[index]]));
 };
 
 /** The document point a comment thread's live attachment starts at. */
@@ -1140,7 +1227,13 @@ export function SuggestionDiscussionCard({
       <header className="relative flex items-center pe-14">
         <Avatar className="size-5">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-          <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>
+          {isAIAuthorId(group.authorId) ? (
+            <AvatarFallback className="bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
+              <SparklesIcon className="size-3" />
+            </AvatarFallback>
+          ) : (
+            <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>
+          )}
         </Avatar>
         <span className="mx-2 text-sm leading-none font-semibold">
           {user?.name ?? group.authorId}
@@ -1182,7 +1275,7 @@ export function SuggestionDiscussionCard({
         ))}
         {reasons.length > 0 && (
           <div
-            className="flex flex-col gap-1 rounded-md border-s-2 border-primary/40 bg-muted/50 px-3 py-2 text-foreground"
+            className="flex flex-col gap-1 rounded-md border-s-2 border-amber-500/50 bg-muted/50 px-3 py-2 text-foreground dark:border-amber-400/50"
             data-slot="suggestion-reason"
           >
             {reasons.map((reason) => (

@@ -67,6 +67,20 @@ export function UserDirectoryProvider({
 export const useUserDirectory = (): UserDirectory =>
   React.useContext(UserDirectoryContext);
 
+// Readable names for the AI authors Plate's own features write as, so an app
+// that does not list them still shows a name instead of a raw id.
+const AI_AUTHORS: Readonly<Record<string, UserProfile>> = Object.freeze({
+  ai: { id: 'ai', name: 'AI' },
+  'agent:ai-block': { id: 'agent:ai-block', name: 'AI block' },
+  'ai:workspace': { id: 'ai:workspace', name: 'Workspace AI' },
+});
+
+/** Whether an author id names an AI agent rather than a person. */
+export const isAIAuthorId = (id: string | null | undefined) =>
+  !!id && (id === 'ai' || id.startsWith('ai:') || id.startsWith('agent:'));
+
 export const useUser = (
   id: string | null | undefined
-): UserProfile | undefined => useUserDirectory().getUser(id);
+): UserProfile | undefined =>
+  useUserDirectory().getUser(id) ??
+  (id && Object.hasOwn(AI_AUTHORS, id) ? AI_AUTHORS[id] : undefined);

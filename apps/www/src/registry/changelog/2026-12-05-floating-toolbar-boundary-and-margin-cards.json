@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-floating-toolbar-boundary-and-margin-cards.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep the floating toolbar inside the editor and margin cards in document order",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "user-directory",
+      "files": ["apps/www/src/registry/components/editor/user-directory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-floating-toolbar-editor-boundary-0fac3d07",
+      "kind": "fix",
+      "summary": "Keep the floating toolbar inside the editor container, so it no longer slides over a sidebar or drawer beside the editor, and place it again when that container resizes.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-discussion-margin-card-helpers-5b1e9a42",
+      "kind": "new",
+      "summary": "Add `resolveDiscussionAnchorTop` and `layoutDiscussionMarginCards` for margin card columns. Cards stay in document order, never overlap, and never start above the column, and text that paints nothing anchors on its block.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-ai-author-names-7c2d4e18",
+      "kind": "fix",
+      "summary": "Show `Workspace AI`, `AI block` and `AI` for their author ids when the user directory does not list them, with a sparkles mark beside AI authors.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["user-directory", "discussion", "suggestion-review-bar"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-ai-accent-tokens-3e9f6a51",
+      "kind": "fix",
+      "summary": "Replace purple and primary-tint accents with neutral and amber tokens that read in light and dark themes.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "ai-toolbar-button", "comment", "discussion"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

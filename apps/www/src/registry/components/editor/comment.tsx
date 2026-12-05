@@ -1137,7 +1137,7 @@ function CommentMessageRow({
                       className={cn(
                         'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-none transition-colors hover:bg-accent',
                         reacted
-                          ? 'border-primary/40 bg-primary/10 text-foreground'
+                          ? 'border-amber-500/40 bg-amber-500/10 text-foreground dark:border-amber-400/40 dark:bg-amber-400/15'
                           : 'border-border bg-muted/40 text-muted-foreground'
                       )}
                       data-ink-passthrough=""

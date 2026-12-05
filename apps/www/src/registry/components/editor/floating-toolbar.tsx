@@ -582,6 +582,24 @@ function TextFloatingToolbar({
   );
 }
 
+// The bar renders in the body, so only this box keeps it off a sidebar or
+// drawer beside the editor. The viewport still bounds it vertically.
+function readCanvasBoundary(canvas: HTMLElement) {
+  const view = canvas.ownerDocument.defaultView;
+
+  if (!view) return undefined;
+
+  const { left, right } = canvas.getBoundingClientRect();
+  const x = Math.max(0, left);
+
+  return {
+    height: view.innerHeight,
+    width: Math.max(0, Math.min(view.innerWidth, right) - x),
+    x,
+    y: 0,
+  };
+}
+
 function PositionedFloatingToolbar({
   barFocused,
   barRef,
@@ -602,6 +620,8 @@ function PositionedFloatingToolbar({
   const editor = useEditor();
   const editableRef = useEditableRef();
   const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
+  const [canvasEl, setCanvasEl] = React.useState<HTMLElement | null>(null);
+  const [canvasWidth, setCanvasWidth] = React.useState<number | null>(null);
   const geometry = useSelectionGeometry({ editableRef });
   const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
@@ -622,6 +642,15 @@ function PositionedFloatingToolbar({
     }
   }, [geometry, holdPosition]);
 
+  useIsomorphicLayoutEffect(() => {
+    const editable = editableRef.current;
+    const next =
+      editable?.closest<HTMLElement>('[data-slot="editor-container"]') ??
+      editable;
+
+    if (next !== canvasEl) setCanvasEl(next);
+  });
+
   const activeGeometry = geometry ?? (holdPosition ? heldGeometry : null);
   const floating = useFloatingRect(activeGeometry, {
     hideWhenClipped: !holdPosition,
@@ -629,12 +658,37 @@ function PositionedFloatingToolbar({
     middleware: [
       offset(8),
       flip({ fallbackPlacements: ['bottom'], padding: 12 }),
-      shift({ crossAxis: true, padding: 8 }),
+      shift(
+        () => ({
+          boundary: canvasEl ? readCanvasBoundary(canvasEl) : undefined,
+          crossAxis: true,
+          padding: 8,
+        }),
+        [canvasEl]
+      ),
     ],
     placement: 'top',
     strategy: 'fixed',
     onOpenChange,
   });
+  const { update } = floating;
+
+  // Opening or closing a sidebar or drawer resizes the canvas while the text
+  // stays put, so the bar is placed again inside the new canvas.
+  React.useEffect(() => {
+    const view = canvasEl?.ownerDocument.defaultView;
+
+    if (!canvasEl || !view?.ResizeObserver) return undefined;
+
+    const observer = new view.ResizeObserver(() => {
+      setCanvasWidth(readCanvasBoundary(canvasEl)?.width ?? null);
+      update();
+    });
+
+    observer.observe(canvasEl);
+
+    return () => observer.disconnect();
+  }, [canvasEl, update]);
   const dismiss = useDismiss(floating.context, {
     escapeKey: !ownedOverlayOpen,
     outsidePress: (event) => {
@@ -684,7 +738,13 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       data-slot="floating-toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
-      style={floating.style}
+      style={{
+        ...floating.style,
+        maxWidth:
+          canvasWidth === null
+            ? undefined
+            : `min(${Math.max(0, canvasWidth - 16)}px, calc(100vw - 1rem))`,
+      }}
       className="fixed z-50 no-scrollbar flex w-fit max-w-[calc(100vw-1rem)] animate-none items-center overflow-x-auto rounded-lg border border-border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md transition-none [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}

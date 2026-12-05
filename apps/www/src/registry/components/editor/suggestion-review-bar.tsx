@@ -6,6 +6,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { createEditorView, type Range, SelectionApi } from 'platejs';
@@ -46,7 +47,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
-import { useUser } from '@/registry/components/editor/user-directory';
+import {
+  isAIAuthorId,
+  useUser,
+} from '@/registry/components/editor/user-directory';
 
 const PREV_HUNK_KEYS = [
   'shift+f7',
@@ -380,6 +384,9 @@ function AuthorOption({ authorId }: { authorId: string }) {
 
   return (
     <SelectItem className="text-xs" value={`${AUTHOR_VALUE_PREFIX}${authorId}`}>
+      {isAIAuthorId(authorId) && (
+        <SparklesIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+      )}
       {user?.name ?? authorId}
     </SelectItem>
   );
@@ -389,8 +396,11 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
   const user = useUser(authorId);
 
   return (
-    <span className="truncate font-medium text-foreground">
-      {user?.name ?? authorId}
+    <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
+      {isAIAuthorId(authorId) && (
+        <SparklesIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+      )}
+      <span className="truncate">{user?.name ?? authorId}</span>
     </span>
   );
 }

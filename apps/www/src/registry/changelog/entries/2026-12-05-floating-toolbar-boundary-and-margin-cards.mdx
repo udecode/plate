@@ -1,0 +1,26 @@
+---
+id: 2026-12-05-floating-toolbar-boundary-and-margin-cards
+date: 2026-12-05
+status: draft
+kind: fix
+summary: 'Keep the floating toolbar inside the editor and margin cards in document order'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-floating-toolbar-editor-boundary-0fac3d07","kind":"fix","migrationNotes":[]} -->
+
+- **`floating-toolbar`**: Keep the floating toolbar inside the editor container, so it no longer slides over a sidebar or drawer beside the editor, and place it again when that container resizes.
+
+<!-- entry: {"id":"2026-12-05-discussion-margin-card-helpers-5b1e9a42","kind":"new","migrationNotes":[]} -->
+
+- **`discussion`**: Add `resolveDiscussionAnchorTop` and `layoutDiscussionMarginCards` for margin card columns. Cards stay in document order, never overlap, and never start above the column, and text that paints nothing anchors on its block.
+
+<!-- entry: {"id":"2026-12-05-ai-author-names-7c2d4e18","kind":"fix","migrationNotes":[]} -->
+
+- **`user-directory`**, **`discussion`**, **`suggestion-review-bar`**: Show `Workspace AI`, `AI block` and `AI` for their author ids when the user directory does not list them, with a sparkles mark beside AI authors.
+
+<!-- entry: {"id":"2026-12-05-ai-accent-tokens-3e9f6a51","kind":"fix","migrationNotes":[]} -->
+
+- **`ai-menu`**, **`ai-toolbar-button`**, **`comment`**, **`discussion`**: Replace purple and primary-tint accents with neutral and amber tokens that read in light and dark themes.

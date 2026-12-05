@@ -244,9 +244,9 @@ export function AIChatEditor({
           inertRemoteMedia
           presentation={previewPresentation}
           className={cn(
-            '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-purple-100 [&_[data-editor-string]]:bg-purple-50 [&_[data-editor-string]]:text-purple-800 dark:[&_[data-editor-string]]:border-b-purple-800 dark:[&_[data-editor-string]]:bg-purple-950/60 dark:[&_[data-editor-string]]:text-purple-200',
+            '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-amber-300 [&_[data-editor-string]]:bg-amber-500/10 [&_[data-editor-string]]:text-amber-950 dark:[&_[data-editor-string]]:border-b-amber-400/50 dark:[&_[data-editor-string]]:bg-amber-400/15 dark:[&_[data-editor-string]]:text-amber-100',
             streaming &&
-              '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-purple-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-purple-400'
+              '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-amber-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-amber-400'
           )}
         />
       ) : null,
@@ -264,7 +264,7 @@ export function AIChatEditor({
       <span
         data-editor-ai-end={endWithoutText ? '' : undefined}
         className={cn(
-          'size-3 rounded-full bg-purple-600 align-middle dark:bg-purple-400',
+          'size-3 rounded-full bg-amber-600 align-middle dark:bg-amber-400',
           endWithoutText ? 'inline-block' : 'hidden'
         )}
       />
@@ -627,7 +627,7 @@ export function AIMenu() {
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
           data-slot="ai-menu-status"
         >
-          <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
+          <SparklesIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
           <span className="grow">
             {chat.status === 'submitted'
               ? 'Thinking...'
@@ -653,7 +653,7 @@ export function AIMenu() {
           className="flex items-center gap-2 border-b px-3 py-1"
           data-slot="ai-menu-prompt"
         >
-          <SparklesIcon className="size-4 shrink-0 text-purple-600 dark:text-purple-400" />
+          <SparklesIcon className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <CommandPlainInput
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
@@ -714,7 +714,7 @@ export function AIMenu() {
           />
           {chat.demoMode && (
             <span
-              className="shrink-0 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300"
+              className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300"
               data-slot="ai-menu-demo-badge"
             >
               Demo
@@ -1218,10 +1218,10 @@ export function AILoadingBar() {
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
     >
-      <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
+      <SparklesIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
       <span>{writing ? 'Writing...' : 'Thinking...'}</span>
       {chat?.demoMode && (
-        <span className="rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300">
+        <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300">
           Demo
         </span>
       )}

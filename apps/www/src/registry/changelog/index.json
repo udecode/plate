@@ -255,6 +255,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+      "href": "/registry/changelog/2026-12-05-floating-toolbar-boundary-and-margin-cards.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep the floating toolbar inside the editor and margin cards in document order",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "floating-toolbar",
+        "discussion",
+        "user-directory",
+        "suggestion-review-bar",
+        "ai-menu",
+        "ai-toolbar-button",
+        "comment"
+      ],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-floating-toolbar-selection-card",
       "href": "/registry/changelog/2026-12-05-floating-toolbar-selection-card.json",
       "status": "draft",
