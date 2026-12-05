@@ -73,8 +73,9 @@ import {
 } from './ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
-const ReleaseIndex = dynamic(() =>
-  import('./release-index').then((module) => module.ReleaseIndex)
+const ReleaseIndex = dynamic(
+  () => import('./release-index').then((module) => module.ReleaseIndex),
+  { loading: () => null }
 );
 
 const DevelopmentOnly = ({ children }: { children: ReactNode }) => {

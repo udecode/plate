@@ -12,7 +12,7 @@ export function CodeTabs({ children }: React.ComponentProps<typeof Tabs>) {
 
   return (
     <Tabs
-      className="relative mt-6 w-full"
+      className="relative mt-6 w-full max-w-full min-w-0"
       value={installationType}
       onValueChange={(value) => {
         setConfig({ ...config, installationType: value as 'cli' | 'manual' });

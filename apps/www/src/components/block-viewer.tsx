@@ -22,6 +22,7 @@ import {
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
 import { Separator } from '@/components/ui/separator';
+import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { siteConfig } from '@/config/site';
@@ -101,6 +102,19 @@ export function useBlockViewer() {
   return context;
 }
 
+function BlockViewerCodeFallback({ inline }: { inline?: boolean }) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-[200px] items-center justify-center overflow-hidden bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden md:h-(--height)',
+        !inline && 'mr-[14px] rounded-xl border'
+      )}
+    >
+      <Spinner />
+    </div>
+  );
+}
+
 export function BlockViewerCodeSlot({
   inline,
   size,
@@ -114,7 +128,11 @@ export function BlockViewerCodeSlot({
     return null;
   }
 
-  return <LazyBlockViewerCode inline={inline} size={size} />;
+  return (
+    <React.Suspense fallback={<BlockViewerCodeFallback inline={inline} />}>
+      <LazyBlockViewerCode inline={inline} size={size} />
+    </React.Suspense>
+  );
 }
 
 export function BlockViewerProvider({

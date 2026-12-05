@@ -63,13 +63,13 @@ export function CodeBlockCommand({
   return (
     <div
       className={cn(
-        'relative mt-6 overflow-hidden rounded-lg bg-code text-code-foreground',
+        'relative mt-6 w-full min-w-0 max-w-full overflow-hidden rounded-lg bg-code text-code-foreground',
         className
       )}
       {...props}
     >
       <Tabs
-        className="gap-0"
+        className="min-w-0 gap-0"
         value={packageManager}
         onValueChange={(value) => {
           setConfig({
@@ -94,7 +94,7 @@ export function CodeBlockCommand({
             ))}
           </TabsList>
         </div>
-        <div className="no-scrollbar overflow-x-auto">
+        <div className="no-scrollbar min-w-0 overflow-x-auto">
           {Object.entries(tabs).map(([key, value]) => (
             <TabsContent key={key} className="mt-0 px-4 py-3.5" value={key}>
               <pre>
