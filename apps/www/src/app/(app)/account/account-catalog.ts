@@ -69,7 +69,8 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
       {
         id: 'scoped-writer-lens-sync-redaction',
-        title: 'Live suggest and edit redaction in shared rooms',
+        title:
+          'Single-room live suggest/edit wire redaction, sub-block text masking, presence masking & signed receipts',
       },
       { id: 'section-tab-redaction', title: 'Section and tab redaction' },
       { id: 'press-redaction', title: 'Published press redaction' },
@@ -82,7 +83,7 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       },
       {
         id: 'records-aggregate-oracle',
-        title: 'Small-group suppression in totals',
+        title: 'Aggregate oracle small-bucket suppression',
       },
       {
         id: 'table-portals-row-owner-acl',
@@ -106,15 +107,18 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       },
       {
         id: 'workspace-shape-and-e2ee-key-epoch',
-        title: 'Workspace access shapes, agent write sets & E2EE key rotation',
+        title:
+          'Workspace Shape ACL, agent branch write-set & Local E2EE key-epoch isolation',
       },
       {
         id: 'markdown-vault-cloudsafe-and-authority-lock',
-        title: 'Markdown vault privacy tags, folder locks & MCP limits',
+        title:
+          'Markdown vault CloudSafe frontmatter, folder authority locks, embed ACL & MCP capability firewall',
       },
       {
         id: 'e2ee-recovery-escrow-revocation-and-opacity',
-        title: 'E2EE trustee recovery, device revocation & sealed vault files',
+        title:
+          'Sovereign E2EE M-of-N trustee escrow, separation-of-duties revocation, append-only receipts & .platevault.enc ciphertext opacity',
       },
     ],
     id: 'read-isolation',
@@ -143,15 +147,18 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       },
       {
         id: 'agent-artifact-workspace-security',
-        title: 'Agent artifact section locks, policy caps & scoped shares',
+        title:
+          'Agent artifact section locks, Managed Policy caps, permission-scoped shares & signed receipts',
       },
       {
         id: 'mcp-apps-security',
-        title: 'MCP Apps CSP locks, pinned widgets & prompt isolation',
+        title:
+          'MCP Apps org no-loosening CSP, ui:// pinning, visibility firewall, open-link guard, prompt-delimiter isolation & signed receipts',
       },
       {
         id: 'artifact-ux-share-remix-security',
-        title: 'Artifact design locks & scoped Share/Remix forks',
+        title:
+          'Artifact design-token locks, permission-scoped Share/Remix forks & signed fork receipts',
       },
       {
         id: 'smart-chips-oauth-isolation',
@@ -159,7 +166,8 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       },
       {
         id: 'smart-chips-writeback-acl-and-pinning',
-        title: 'Smart chip write-back ACLs & Salesforce domain pinning',
+        title:
+          'Smart chip write-back ACLs, Salesforce My Domain pinning & signed append-only receipts',
       },
       { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
       {
@@ -173,28 +181,32 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       {
         id: 'workspace-branch-inbox-and-refactor-locks',
         title:
-          'Branch review inbox, refactor locks & scoped cross-doc comments',
+          'Workspace branch review inbox, refactor locks & permission-scoped cross-doc comments',
       },
       {
         id: 'workspace-query-fts-acl-and-cursor-isolation',
-        title: 'Workspace search ACLs, signed cursors & scoped totals',
+        title:
+          'Workspace query FTS5/JSON1 ACL, signed cursor isolation & permission-scoped aggregates',
       },
       {
         id: 'workspace-schemas-lock-redaction-and-formula-sandbox',
-        title: 'Workspace schema locks, field redaction & formula sandbox',
+        title:
+          'Workspace supertag schema locks, role-isolated field redaction, formula sandbox & signed append-only receipts',
       },
       {
         id: 'workspace-ai-agent-access-grant-and-scheduled-non-escalation',
-        title: 'Workspace AI agent access grants & scheduled-task limits',
+        title:
+          'Workspace AI Share-modal agent access grants, scheduled non-escalation, permission-scoped context/skills firewall & append-only receipts',
       },
       {
         id: 'ai-block-prompt-injection-and-cloudsafe-egress',
-        title: 'AI Block prompt-injection guard & private-data egress block',
+        title:
+          'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & append-only receipts',
       },
       {
         id: 'agent-memory-firewall-taint-isolation-incognito-gdpr',
         title:
-          'Agent memory poisoning guard, project isolation, Incognito & GDPR forget',
+          'Agent Memory taint-tracked anti-poisoning, Project/Tenant isolation, Incognito zero-persistence proof, CloudSafe/PII scrub & GDPR forget pam1. receipts',
       },
     ],
     id: 'agents',
@@ -228,7 +240,8 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       },
       {
         id: 'voice-compliance-consent-pii-and-zero-audio',
-        title: 'Voice consent gates, PII redaction & zero audio retention',
+        title:
+          'Voice compliance consent gates, pre-egress PII/speaker redaction, zero-audio purge & append-only provenance',
       },
     ],
     id: 'approvals',
@@ -245,48 +258,51 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
       { id: 'compliance-pdf', title: 'Compliance PDF export' },
       {
         id: 'raster-image-region-redaction',
-        title: 'Image region redaction',
+        title: 'Byte-stripped raster image-region redaction',
       },
       {
         id: 'typst-pdf-real-compilation',
-        title: 'Typst PDF/A compilation & metadata checks',
+        title: 'Real Typst PDF/A compilation & XMP/Info inspection',
       },
       {
         id: 'workspace-migration-quarantine-dlp-and-cloudsafe',
-        title: 'Workspace import quarantine & automatic DLP tagging',
+        title:
+          'Workspace migration ZIP/XXE/SSRF/XSS/CSV quarantine, DLP-to-CloudSafe auto-tagging & append-only receipts',
       },
       {
         id: 'enrichment-firewall-and-linked-view-redaction',
-        title: 'AI Autofill column scoping, spend caps & redacted linked views',
+        title:
+          'AI Autofill column-ACL prompt scoping, pre-egress PII/CloudSafe scrub, atomic spend caps, Linked-View redacted projection & signed receipts',
       },
       {
         id: 'workspace-blobs-acl-quarantine-and-worm-gc',
-        title: 'Workspace file ACLs, upload quarantine & audit-safe cleanup',
+        title:
+          'Workspace blobs tenant-ACL, deduplication isolation, upload quarantine, E2EE ciphertext opacity & audit-safe GC',
       },
       {
         id: 'doc-share-commenter-fence-link-expiry-and-export-gate',
         title:
-          'Role-scoped share links, suggest-only commenters & export blocks',
+          'Role-scoped share links, Commenter suggest-only fence, live link revocation eviction, server export blocks & permission-scoped version/compare ACLs',
       },
       {
         id: 'print-chrome-classification-watermark-and-line-seal',
         title:
-          'Print classification banners, locked line numbers & viewer watermarks',
+          'Print Chrome classification anti-strip, first-page/odd-even/root-redirection locks, locked legal line numbers, server viewer watermarks, redacted caption/cross-ref consistency & append-only receipts',
       },
       {
         id: 'format-transfer-canary-bleed-and-org-block-lock',
         title:
-          'Style-only format transfer, org block approval locks & signed receipts',
+          'Structural-only style blueprint isolation, exemplar canary-bleed firewall, org building-block & dropdown preset separation-of-duties locks, chip admission integrity & signed WORM receipts',
       },
       {
         id: 'doc-audio-redaction-cache-cloudsafe-and-receipt',
         title:
-          'Document audio redaction before speech, tab ACLs & cache isolation',
+          'Document Audio pre-TTS redaction & room-aware tab ACLs, live-reprojected cache anti-poisoning, CloudSafe egress block, onAdmit audio-button locks & append-only pda1. receipts',
       },
       {
         id: 'agent-automations-firewall',
         title:
-          'Unattended automations: Always Ask pauses, policy locks & run-time ACL checks',
+          'Unattended Agent Automations firewall: mandatory Always Ask pause with single-use pat1. resume tokens, non-loosening Org Managed Policy, fire-time ACL & connector scope recheck, skill instruction-drift lock, secret-in-arguments refusal, compact suggest-only onAdmit gate & chained WORM audit',
       },
     ],
     id: 'publishing',
@@ -339,7 +355,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/agent-skills-tasks-demo',
     description:
-      'Self-hosted Cloudflare Worker for user-authored agent skills, scheduled tasks, Always Ask pause and resume, an encrypted connector vault for GitHub, Slack, and MCP, and Business policy hooks that fail closed.',
+      'Self-hosted Cloudflare Worker + D1 + Cron Triggers runtime for user-authored agent skills, scheduled tasks, durable Always Ask pause/resume continuation tokens, AES-256-GCM AAD-bound connector vault (GitHub, Slack, MCP HTTP), and fail-closed Business policy.agentAutomations guard hooks.',
     docHref: '/docs/pro/slices/agent-automations',
     files: [
       '@lib/agent-automations/agent-automation-engine.ts',
@@ -347,7 +363,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/agent-automations/agent-automations-worker.ts',
       '@lib/agent-automations/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + Cron Triggers',
+    infra: 'Cloudflare Workers + D1 + Cron Triggers (zero platejs runtime)',
     name: 'agent-automations',
     registryDependencies: [
       '@plate/agent-automation-engine',
@@ -361,7 +377,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/agent-projects-memory-demo',
     description:
-      'Self-hosted Cloudflare Worker with D1 or Postgres storage for project instructions and files, searchable memory with source citations, Incognito sessions that store nothing, memory import, and thread branch checkpoints.',
+      'Zero-platejs Cloudflare Worker + D1/Postgres persistence for Project instructions & files, standalone active-only FTS5 persistent memory with provenance citations, Incognito zero-persistence sessions, external memory import, and thread branch checkpoints.',
     docHref: '/docs/pro/slices/agent-memory',
     files: [
       '@lib/agent-memory/agent-memory-engine.ts',
@@ -369,7 +385,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/agent-memory/agent-memory-worker.ts',
       '@lib/agent-memory/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 or Postgres',
+    infra: 'Cloudflare Workers + D1 or Postgres (zero platejs runtime)',
     name: 'agent-memory',
     registryDependencies: [
       '@plate/agent-memory-engine',
@@ -383,7 +399,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/agent-starter-demo',
     description:
-      'Production Next.js 16 + AI SDK v7 agent workspace starter with D1 or Postgres persistence, Upstash rate limiting, fail-closed auth, real-time sync tokens, multi-question human approvals, and an upgrade generator.',
+      'Production Next.js 16 + AI SDK v7 + @shadcn/react agent workspace starter: atomic D1/Postgres persistence, Upstash rate limiting, fail-closed auth, collab-do sync tokens, multi-question HITL, and upgrade generator.',
     docHref: '/docs/pro/slices/agent-starter',
     files: [
       '@lib/agent-starter/agent-starter-engine.ts',
@@ -404,7 +420,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/chat-doc-artifact-demo',
     description:
-      'Standalone Cloudflare Worker and D1 store for live Plate agent artifacts, per-turn checkpoints, safe rewind, and versioned share links.',
+      'Standalone Cloudflare Worker (zero editor runtime) and atomic D1 persistence for live Plate agent artifacts, per-turn immutable checkpoints, version-checked rewind, and SHA-256-hashed versioned share links.',
     docHref: '/docs/pro/slices/agent-workspace',
     files: [
       '@lib/agent-workspace/agent-workspace-engine.ts',
@@ -421,7 +437,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/approvals-demo',
     description:
-      'Approvals that keep locked content intact, CODEOWNERS quorum sign-offs, a scheduled freshness check, and a D1 Worker handler.',
+      'Lock-invariant Plate AST approvals, CODEOWNERS quorum sign-offs, Verified freshness Cron, and D1 Worker handler.',
     docHref: '/docs/pro/slices/approvals',
     files: [
       '@lib/approvals/approval-engine.ts',
@@ -439,7 +455,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/board-demo',
     description:
-      'Visual canvas workspace with seven shape types, bounded spatial agent tools, per-viewer overlay sync, and a chat-to-canvas D1 Worker.',
+      'Visual canvas workspace with BaseBoardPlugin, seven shape plugins, confined spatial agent tools, per-viewer overlay sync, and multimodal chat-canvas D1 Worker.',
     docHref: '/docs/pro/slices/board-workspace',
     files: [
       '@lib/board/agent-canvas-engine.ts',
@@ -459,7 +475,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/branch-review-inbox-demo',
     description:
-      'Cloudflare Worker and D1 store for a multi-doc branch review inbox, cross-doc comment triage, an MCP coding-agent loop, and hook snippets for Claude Code, Cursor, and T3 Code.',
+      'Durable Cloudflare Worker and version-checked D1 multi-doc branch review inbox, cross-doc comment triage, MCP 2025-11-25 coding-agent loop, and Claude Code / Cursor / T3 Code hook snippets.',
     docHref: '/docs/pro/slices/branch-review',
     files: [
       '@lib/branch-review/branch-inbox-engine.ts',
@@ -468,7 +484,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/branch-review/branch-review-mcp.ts',
       '@lib/branch-review/README.md',
     ],
-    infra: 'Cloudflare Workers + D1',
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
     name: 'branch-review',
     registryDependencies: [
       '@plate/branch-inbox-engine',
@@ -516,7 +532,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'collaboration',
     description:
-      'Hibernatable Cloudflare Durable Object document room with SQLite storage, debounced D1 projection, signed tokens, and an MCP endpoint.',
+      'Hibernatable Cloudflare Durable Object DocumentRoom with SQLite storage, debounced D1 projection, signed tokens, and MCP endpoint.',
     docHref: '/docs/pro/slices/collab-do',
     files: [
       '@lib/sync/document-room.ts',
@@ -558,7 +574,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/records-demo',
     description:
-      'Table, board, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map views with an exact-decimal formula engine, AI Autofill, multi-source linked views, auto-ID sequences, sandboxed chart and map endpoints, and D1 or Postgres handlers.',
+      'Structured table/board/timeline/calendar/gallery/pivot/chart/dashboard/feed/map contracts, exact-decimal calculated ledger engine, reactive AI Autofill & multi-source Linked Views Worker, atomic auto-ID sequences, CSP-sandboxed SVG chart/map endpoints, and D1/Postgres handlers.',
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/database-block.ts',
@@ -578,7 +594,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'publishing',
     demoHref: '/blocks/deck-demo',
     description:
-      'Turns Plate documents into slides with 4 themes, standalone HTML decks, 16:9 PDF handouts, and a presenter sync room.',
+      'Plate AST slide projector, 4 themes, standalone CSP HTML decks, 16:9 Chromium PDF/handouts, and DO presenter sync room.',
     docHref: '/docs/pro/slices/deck',
     files: [
       '@lib/deck/deck-projection.ts',
@@ -614,7 +630,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'publishing',
     demoHref: '/blocks/doc-audio-demo',
     description:
-      'Self-hosted Cloudflare Worker that turns documents into narrated audio and 2-speaker Audio Overviews, with paragraph-synced captions, range streaming, bring-your-own TTS keys, and Business policy hooks that fail closed.',
+      'Self-hosted Cloudflare Worker + D1/R2 lease-fenced content-addressed TTS and 2-speaker Audio Overview generator with escaped WebVTT paragraph sync, Bearer HTTP Range streaming, SSRF-hardened BYOK adapters, and fail-closed Business policy.docAudio guard hooks.',
     docHref: '/docs/pro/slices/doc-audio',
     files: [
       '@lib/doc-audio/doc-audio-engine.ts',
@@ -622,7 +638,8 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/doc-audio/doc-audio-worker.ts',
       '@lib/doc-audio/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + private R2 + BYOK TTS',
+    infra:
+      'Cloudflare Workers + D1 + private R2 + BYOK TTS (zero platejs runtime)',
     name: 'doc-audio',
     registryDependencies: [
       '@plate/doc-audio-engine',
@@ -636,7 +653,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/doc-share-demo',
     description:
-      'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, server-enforced export blocks, comment tasks, named version history, two-doc compare, and a client for Paper and Potion.',
+      'Self-hosted Cloudflare D1 and Durable Object room-token Worker for Viewer/Commenter/Editor membership, expiring 256-bit guest share links with atomic redemptions, server-enforced export blocks, comment tasks, named version history, permission-scoped two-doc compare, and a generic Paper/Potion client.',
     docHref: '/docs/pro/slices/doc-share',
     files: [
       '@lib/doc-share/doc-share-engine.ts',
@@ -644,7 +661,8 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/doc-share/doc-share-worker.ts',
       '@lib/doc-share/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + Durable Object room tokens',
+    infra:
+      'Cloudflare Workers + D1 + Durable Object room tokens (zero platejs runtime)',
     name: 'doc-share',
     registryDependencies: [
       '@plate/doc-share-engine',
@@ -658,7 +676,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'publishing',
     description:
-      'Publishes workspaces as /llms.txt, Markdown, print-styled HTML, Typst, and PDF with captions, cross-references, and line numbers, rendered by Cloudflare Browser Rendering, self-hosted Gotenberg, or Typst WASM.',
+      'Agent-ready /llms.txt and .md workspace publisher with Accept negotiation, CSS @page print styles, multi-section Page Chrome HTML, Typst, and PDF export routes with captions, cross-references, and line-number seals, hardened self-hosted Gotenberg v9 Docker support, and Typst WASM font-pinned PDF Worker.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
       '@lib/press/page-chrome-engine.ts',
@@ -700,7 +718,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/local-sync-demo',
     description:
-      'Self-hosted zero-knowledge backup Worker for encrypted vault archives, QR device pairing, M-of-N trustee recovery, and an offline recovery CLI.',
+      'Self-hosted zero-knowledge Cloudflare D1/R2 blind-snapshot backup Worker for .platevault.enc archives, blinded SAS/QR pairing rendezvous mailboxes, M-of-N trustee-wrapped escrow custody, and zero-dependency offline recovery CLI.',
     docHref: '/docs/pro/slices/e2ee-vault',
     files: [
       '@lib/e2ee-vault/e2ee-vault-engine.ts',
@@ -762,7 +780,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/format-blocks-demo',
     description:
-      'Self-hosted Cloudflare Worker for org Building Blocks with two-person approval, org status dropdown presets, Match doc format and Match writing style with your own AI key, leak scanning on style examples, and a Paper-ready client.',
+      'Standalone Cloudflare Worker and D1 CAS store for org Building Blocks with SoD approval, org Dropdown status presets, structural-only StyleBlueprint extraction, BYOK Match doc format / Match writing style transfer with exemplar canary-bleed scanning, and a Paper-ready client.',
     docHref: '/docs/pro/slices/format-blocks',
     files: [
       '@lib/format-blocks/format-blocks-engine.ts',
@@ -770,7 +788,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/format-blocks/format-blocks-worker.ts',
       '@lib/format-blocks/README.md',
     ],
-    infra: 'Cloudflare Workers + D1',
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
     name: 'format-blocks',
     registryDependencies: [
       '@plate/dropdown-chip',
@@ -824,7 +842,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/ink-demo',
     description:
-      'End-to-end handwriting annotation and server-side AI review loop that pairs Plate ink with sync-server agents.',
+      'End-to-end handwriting annotation and server-side AI review loop combining BaseInkPlugin with sync server agents.',
     docHref: '/docs/pro/slices/ink-loop',
     files: [
       '@lib/ink/ink-review-agent.ts',
@@ -846,7 +864,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/live-block-demo',
     description:
-      '47 curated Plate-styled components, a zero-JS server renderer, a Worker for streamed specs, vision, and explainer packs, conflict-safe actions, and Records, Board, and MCP bindings.',
+      '47 curated Plate-styled vertical catalog components, zero-JS RSC static renderer, standalone SpecStream, vision, and Explainer Pack Worker, If-Match optimistic-lock actions, and Records/Board/MCP bindings.',
     docHref: '/docs/pro/slices/live-blocks',
     files: [
       '@lib/live-blocks/live-blocks-catalog.ts',
@@ -868,7 +886,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/mcp-app-artifact-demo',
     description:
-      'Standalone Cloudflare Worker that sandboxes MCP Apps widgets on a separate origin, with signed launch tokens, compiled Content-Security-Policy headers, and theme sync.',
+      'Standalone Cloudflare Worker cross-origin Sandbox Proxy for SEP-1865 MCP Apps ui:// widgets with HMAC launch-token binding, HTTP Content-Security-Policy compilation, and HostContext theme sync.',
     docHref: '/docs/pro/slices/mcp-apps',
     files: [
       '@lib/mcp-apps/artifact-sandbox-engine.ts',
@@ -885,7 +903,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/meeting-to-spec-demo',
     description:
-      'Botless browser and Electron audio capture, a D1 or in-memory session store, a Cloudflare Worker that never retains audio, and grounded EmailPress and Deck follow-ups.',
+      'Botless browser/Electron audio and energy-VAD capture adapters, version-checked D1/Memory session store, fail-closed standalone Cloudflare Worker with crash-safe zero-retention R2 audio discard, and grounded EmailPress and Deck follow-up packs.',
     docHref: '/docs/pro/slices/meeting-docs',
     files: [
       '@lib/meeting-docs/meeting-docs-engine.ts',
@@ -972,7 +990,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'governance',
     demoHref: '/blocks/procedure-demo',
     description:
-      'Procedure template compiler with revision pinning, enforced stop steps, field branching, and run tools for people and agents.',
+      'Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, and human+agent run tools.',
     docHref: '/docs/pro/slices/procedures',
     files: [
       '@lib/procedures/procedure-blueprint.ts',
@@ -989,7 +1007,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/smart-chip-demo',
     description:
-      'Smart-chip URL and field engine, GitHub, Linear, and HubSpot OAuth connectors with verified webhooks, and per-viewer Worker handlers.',
+      'Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot OAuth connectors with raw-byte webhook HMAC verification, and per-viewer Worker handlers.',
     docHref: '/docs/pro/slices/smart-chips',
     files: [
       '@lib/smart-chips/smart-chip-engine.ts',
@@ -1007,7 +1025,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/reference-demo',
     description:
-      'D1 backlink index, a transclusion resolver that stops on cycles, and a workspace citation drift scanner.',
+      'Location-only D1 backlink index with epoch guards, cycle-bounded transclusion resolver, and workspace citation drift scanner.',
     docHref: '/docs/pro/slices/sources',
     files: [
       '@lib/sources/shared.ts',
@@ -1026,7 +1044,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/synced-block-demo',
     description:
-      'Two-way synced-block and Loop component engine, shared-root Plate plugin, D1 hub with conflict-safe revisions, voting, and Durable Object fan-out.',
+      'Two-way synced-block and Loop component engine, shared-root Plate plugin, D1 hub with CAS revisions, voting, and DO fanout.',
     docHref: '/docs/pro/slices/synced-block',
     files: [
       '@lib/synced-block/synced-block-engine.ts',
@@ -1061,7 +1079,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/vault-bridge-workbench-demo',
     description:
-      '16-tool multi-vault MCP server, ACP client bridge, cross-vault memory search with privacy tags, hardened Node and browser file adapters, automatic Git snapshots, and a D1 Worker.',
+      '16-tool multi-vault MCP server, ACP client bridge, CloudSafe FTS5/BM25 cross-vault memory router, hardened Node/OPFS FS adapters, AutoGit snapshots, and D1 Worker.',
     docHref: '/docs/pro/slices/vault-mcp',
     files: [
       '@lib/vault-mcp/vault-fs-adapters.ts',
@@ -1081,7 +1099,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/workspace-ai-chat-demo',
     description:
-      'Standalone Cloudflare Worker for scheduled AI tasks with daily caps, AI Block refresh proposals and approvals, pages and workspace skills as instructions, per-page agent access from the Share modal, and SSRF-safe bring-your-own LLM calls.',
+      'Standalone Cloudflare Worker (zero editor runtime), D1/Cron atomic daily-cap and lease-fenced scheduled AI tasks, scheduled AI Block refresh proposals and approval engine, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access ACLs, SSRF-hardened BYOK LLM egress, and generic Potion client helpers.',
     docHref: '/docs/pro/slices/workspace-ai',
     files: [
       '@lib/workspace-ai/workspace-ai-engine.ts',
@@ -1090,7 +1108,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/workspace-ai/workspace-ai-worker.ts',
       '@lib/workspace-ai/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + Cron Trigger',
+    infra: 'Cloudflare Workers + D1 + Cron Trigger (zero platejs runtime)',
     name: 'workspace-ai',
     registryDependencies: [
       '@plate/workspace-ai-engine',
@@ -1104,7 +1122,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/workspace-migrator-demo',
     description:
-      'Standalone Cloudflare Worker that imports from Notion, Confluence, GitBook, and Mintlify in batches, re-hosts assets in R2, and quarantines risky files for Business.',
+      'Standalone Cloudflare Worker (zero editor runtime), D1 fenced-lease job store + R2 artifact storage, Notion 2025-09-03 / Confluence v2 / GitBook / Mintlify API batch connectors, SSRF-checked R2 asset re-hosting, and Business CloudSafe quarantine guard.',
     docHref: '/docs/pro/slices/workspace-migrator',
     files: [
       '@lib/workspace-migrator/workspace-migrator-engine.ts',
@@ -1113,7 +1131,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/workspace-migrator/workspace-migrator-worker.ts',
       '@lib/workspace-migrator/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + R2',
+    infra: 'Cloudflare Workers + D1 + R2 (zero platejs runtime)',
     name: 'workspace-migrator',
     registryDependencies: [
       '@plate/workspace-migrator-engine',
@@ -1126,7 +1144,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/supertags-demo',
     description:
-      'Standalone Cloudflare Worker and D1 store for typed workspace records, JSON queries with cursor pagination, bounded formulas, and button actions ready for Business guards.',
+      'Standalone Cloudflare Worker (zero editor runtime), single-row atomic D1/Memory store with tags_json, SQLite/D1 JSON1 query and keyset cursor pagination, bounded /= formulas, and Business-guard-ready /button actions.',
     docHref: '/docs/pro/slices/workspace-types',
     files: [
       '@lib/workspace-types/supertags-engine.ts',
@@ -1135,7 +1153,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@lib/workspace-types/workspace-types-worker.ts',
       '@lib/workspace-types/README.md',
     ],
-    infra: 'Cloudflare Workers + D1',
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
     name: 'workspace-types',
     registryDependencies: ['@plate/supertags-engine', '@plate/supertags'],
     relatedPluginHref: '/docs/records',
@@ -1177,7 +1195,7 @@ export const PRO_SKILLS: readonly SkillCatalogItem[] = [
 export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   {
     description:
-      'Unified server security policy kernel: wire-level redaction, multi-root tab and synced-block ACLs, propose-only agent sandboxes, mutation budgets, revision-pinned approvals, and append-only SHA-256 audit chains.',
+      'Unified server security policy kernel: wire-level redaction, multi-root tab and synced-block ACLs, propose-only agent sandboxes, mutation budgets, revision-pinned approvals, and SHA-256 WORM audit chains.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',
@@ -1191,7 +1209,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   },
   {
     description:
-      'Zero-network Compliance PDF worker: irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst rendering, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
+      'Zero-network Compliance PDF worker: irreversible AST redaction, SSRF-hardened media inlining, offline Chromium/Typst rendering, forensic watermarks, metadata scrub, and signed SHA-256 attestation.',
     docHref: '/docs/business/compliance-pdf',
     files: [
       'src/server/plate-security/compliance-pdf/index.ts',

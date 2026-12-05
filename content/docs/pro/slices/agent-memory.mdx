@@ -1,22 +1,23 @@
 ---
 title: Agent Memory
-description: Give agents project instructions, files, and persistent memory on your own Cloudflare Worker with D1 or Postgres, plus Incognito chats and thread branches.
+description: Run a self-hosted Cloudflare Worker with D1 or Postgres storage for Project instructions and files, FTS5 persistent memory with provenance citations, Incognito zero-persistence turns, and thread branch checkpoints.
 ---
 
 <ComponentPreview
   name="agent-projects-memory-demo"
-  caption="Switch projects, confirm or forget memories with their sources, chat in Incognito, and fork a thread from any artifact checkpoint."
+  caption="Switch Projects with scoped instructions and files, confirm or forget memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints."
 />
 
 <ProSliceInfo name="agent-memory" />
 
 ## What it solves
 
-- Stores project instructions, pinned files, searchable memories, and thread branches on your own Cloudflare Worker with D1 or Postgres.
-- Isolates every tenant, owner, and project, and runs Incognito chats without reading or writing any stored data.
-- Imports memory from ChatGPT, Claude, or Markdown notes, routes agent memory edits through human confirmation, and supports GDPR forget.
-- Pairs with the MIT project workspace, memory panel, and thread branch components, the `plate-deploy-cloudflare` deploy skill, and the `@plate-pro/playwright-suite` proof suite.
-- With Plate Business, adds memory-poisoning guards, project and tenant isolation proofs, private-data scrubbing, and signed append-only receipts, verified by `plate verify --suite agent-memory`.
+- Runs a zero-editor-runtime Cloudflare Worker (`createAgentMemoryWorker`) over tenant-scoped D1 (`createD1AgentMemoryStore` with standalone active-only FTS5 triggers) or Postgres (`createPostgresAgentMemoryStore` with an immutable `'simple'` `tsvector` GIN index) storage.
+- Scopes Project instructions, pinned files, active memories, and thread branches strictly by `(tenantId, ownerId, projectId)` with fail-closed bearer authentication, strict `Origin` allowlists, streaming `256 KiB` body caps, and plaintext-free idempotency replay.
+- Short-circuits project-less Incognito turns (`incognito: true`) before storage reads, writes, idempotency lookups, or reranker hooks, returning a constant empty memory digest (`EMPTY_MEMORY_DIGEST_SHA256`) with zero persistence.
+- Supports structured memory import from ChatGPT, Claude, or Markdown notes, server-derived write channels that route agent edits through human-confirmed proposal rows, and salted two-phase GDPR forget.
+- Pairs directly with the MIT `ProjectWorkspaceShell`, `MemoryPanel`, `ThreadBranchTree`, and `AgentMemorySummaryStatic` components, `deploy-agent-memory-worker.mjs` in `plate-deploy-cloudflare` (`v1.42.0+`), and `agent-memory-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Wires into `@plate-business/security-kernel` and `plate verify --suite agent-memory` CI for taint-tracked anti-poisoning, Project and Tenant isolation, Incognito zero-persistence proofs, `CloudSafe` scrubbing, and signed append-only receipts.
 
 ## Quickstart
 
