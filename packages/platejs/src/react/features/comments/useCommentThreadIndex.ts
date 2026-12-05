@@ -374,8 +374,34 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
     }
 
     const next = compute();
-    const entry =
-      cached && sameThreadIndex(cached.entry, next) ? cached.entry : next;
+    const entry = cached
+      ? sameThreadIndex(cached.entry, next)
+        ? cached.entry
+        : {
+            index: Object.freeze({
+              areaBlockIndexOf: next.index.areaBlockIndexOf,
+              blockThreads: sameStringMap(
+                cached.entry.index.blockThreads,
+                next.index.blockThreads
+              )
+                ? cached.entry.index.blockThreads
+                : next.index.blockThreads,
+              groupThreads: sameStringMap(
+                cached.entry.index.groupThreads,
+                next.index.groupThreads
+              )
+                ? cached.entry.index.groupThreads
+                : next.index.groupThreads,
+              threadBlocks: sameStringMap(
+                cached.entry.index.threadBlocks,
+                next.index.threadBlocks
+              )
+                ? cached.entry.index.threadBlocks
+                : next.index.threadBlocks,
+            }),
+            places: next.places,
+          }
+      : next;
 
     cacheRef.current = { compute, entry, version: versionRef.current };
 

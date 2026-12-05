@@ -18,7 +18,11 @@ import {
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import type { CommentThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import {
+  CommentsPlugin,
+  useCommentThread,
+  usePendingComment,
+} from 'platejs/comments/react';
 import {
   type Editor,
   EditorProvider,
@@ -38,11 +42,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {
-  CommentThreadCard,
-  useCommentThread,
-  usePendingComment,
-} from '@/registry/components/editor/comment';
+import { CommentThreadCard } from '@/registry/components/editor/comment';
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';

@@ -14605,6 +14605,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments/react:useActiveCommentIds": {
+          "aliases": [],
+          "documentation": "Active unresolved comment thread IDs for the mounted editor view's\npresentation. Returns an empty array in document views or when\n`BaseCommentsPlugin` is not installed.",
+          "entrypoint": "platejs/comments/react",
+          "kind": "const",
+          "name": "useActiveCommentIds",
+          "runtime": true,
+          "signature": "useActiveCommentIds: () => readonly string[]",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments/react:useCommentThread": {
+          "aliases": [],
+          "documentation": "Immutable comment thread record by ID shared across the editor, or\n`undefined` when missing or when `BaseCommentsPlugin` is not installed.",
+          "entrypoint": "platejs/comments/react",
+          "kind": "const",
+          "name": "useCommentThread",
+          "runtime": true,
+          "signature": "useCommentThread: (id: string) => CommentThread | undefined",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments/react:useCommentThreadIndex": {
           "aliases": [],
           "documentation": "Index unresolved comment threads for the mounted editor area, scoped to the\nview's `(presentation, areaRoot, standaloneRoots)`. Nested content roots\nwithout standalone editing areas roll up onto their owning block in this\narea; standalone roots stay isolated to their own area.",
@@ -14613,6 +14635,28 @@
           "name": "useCommentThreadIndex",
           "runtime": true,
           "signature": "useCommentThreadIndex: () => CommentThreadIndex",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments/react:useOpenCommentThreadIds": {
+          "aliases": [],
+          "documentation": "All unresolved comment thread IDs shared across the editor regardless of\ncurrent-view coverage or attachment. Returns an empty array when\n`BaseCommentsPlugin` is not installed.",
+          "entrypoint": "platejs/comments/react",
+          "kind": "const",
+          "name": "useOpenCommentThreadIds",
+          "runtime": true,
+          "signature": "useOpenCommentThreadIds: () => readonly string[]",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments/react:usePendingComment": {
+          "aliases": [],
+          "documentation": "Pending comment composer shared by the editor owner, masked to `null` in\ndocument views, propose-only views, or when `BaseCommentsPlugin` is not\ninstalled.",
+          "entrypoint": "platejs/comments/react",
+          "kind": "const",
+          "name": "usePendingComment",
+          "runtime": true,
+          "signature": "usePendingComment: () => PendingComment | null",
           "source": null,
           "typeParameters": []
         },

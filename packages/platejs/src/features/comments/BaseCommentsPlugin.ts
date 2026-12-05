@@ -692,8 +692,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   >();
   let anchorIds = new Map<ReadonlyAnchor<AnchorValue>, string>();
   let sourceOrder = new Map<string, number>();
-  let composer: { anchor: Anchor<Range>; excerpt: string; id: string } | null =
-    null;
+  let composer: {
+    activateHandoff?: () => void;
+    anchor: Anchor<Range>;
+    excerpt: string;
+    id: string;
+  } | null = null;
   let snapshot: CommentsSnapshot = Object.freeze({
     issues: Object.freeze([]),
     pending: null,
@@ -1993,7 +1997,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     thread: CommentThread | null,
     anchor?: Anchor<Range>,
     afterWrite?: () => void,
-    encodedAnchor?: CommentAnchor | null
+    encodedAnchor?: CommentAnchor | null,
+    activateHandoff?: () => void
   ) => {
     const previous = threads.get(id);
     const previousAnchor = anchors.get(id);
@@ -2035,6 +2040,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     releaseIfUnheld(id, previousOrphan);
     releaseIfUnheld(id, retiredComposer?.anchor);
+    if (handoff && activateHandoff && thread && !thread.resolution) {
+      runEditorObserver(editor, 'after-commit', activateHandoff, 'comments');
+    }
     if (afterWrite) {
       runEditorObserver(editor, 'after-commit', afterWrite, 'comments');
     }
@@ -2461,6 +2469,19 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     if (retiredComposer) {
       releaseIfUnheld(retiredComposer.id, retiredComposer.anchor);
+      const retiredThread = threads.get(retiredComposer.id);
+      if (
+        retiredThread &&
+        !retiredThread.resolution &&
+        retiredComposer.activateHandoff
+      ) {
+        runEditorObserver(
+          editor,
+          'after-commit',
+          retiredComposer.activateHandoff,
+          'comments'
+        );
+      }
     }
     for (const id of idsToPrune) {
       const finalThread = threads.get(id);
@@ -2582,6 +2603,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     actorId: string,
     anchor?: Anchor<Range>,
     {
+      activateHandoff,
       afterWrite,
       allowEmpty = false,
       fallbackEncodedAnchor = null,
@@ -2589,6 +2611,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       isCurrent = () => true,
       signal,
     }: {
+      activateHandoff?: () => void;
       afterWrite?: (canonical: CommentThread | null) => void;
       allowEmpty?: boolean;
       fallbackEncodedAnchor?: CommentAnchor | null;
@@ -2792,7 +2815,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             runAfterWrite && afterWrite
               ? () => afterWrite(echoThread)
               : undefined,
-            nextEncoded
+            nextEncoded,
+            runAfterWrite ? activateHandoff : undefined
           );
           return { status: 'applied', value: undefined };
         }
@@ -3047,7 +3071,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         !abortedAfterCommit && afterWrite
           ? () => afterWrite(canonical)
           : undefined,
-        resolvedCommitAnchor.nextEncoded
+        resolvedCommitAnchor.nextEncoded,
+        !abortedAfterCommit ? activateHandoff : undefined
       );
       return { status: 'applied', value: undefined };
     } finally {
@@ -3549,6 +3574,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
         const { anchor, thread } = prepared;
         const actorId = readEditorAuthor(commandEditor);
+        const activateHandoff = claimed
+          ? () => {
+              if (input.signal?.aborted) return;
+              setActiveFor(commandEditor, [thread.id], viewStore);
+            }
+          : undefined;
         hold(anchor);
         try {
           return await enqueue(
@@ -3557,47 +3588,57 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               if (threads.has(thread.id)) {
                 return { reason: 'duplicate-id', status: 'invalid' };
               }
-              const result = await commitMutation(
-                thread.id,
-                'createThread',
-                thread,
-                actorId,
-                anchor,
-                {
-                  afterWrite: (canonical) => {
-                    if (!canonical || input.signal?.aborted) return;
-                    if (commandEditor.read.view.isReadOnly()) return;
-                    const skipHistory =
-                      input.history === 'skip' ||
-                      isProposeOnlyView(commandEditor);
+              if (claimed && activateHandoff && composer === claimed) {
+                claimed.activateHandoff = activateHandoff;
+              }
+              try {
+                const result = await commitMutation(
+                  thread.id,
+                  'createThread',
+                  thread,
+                  actorId,
+                  anchor,
+                  {
+                    activateHandoff,
+                    afterWrite: (canonical) => {
+                      if (!canonical || input.signal?.aborted) return;
+                      if (commandEditor.read.view.isReadOnly()) return;
+                      const skipHistory =
+                        input.history === 'skip' ||
+                        isProposeOnlyView(commandEditor);
 
-                    if (skipHistory) return;
+                      if (skipHistory) return;
 
-                    const history = commandEditor.plugin(HistoryPlugin);
-                    if (!history.installed) return;
-                    const step = {
-                      anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
-                      attachment: anchor
-                        ? captureHistoryAnchor(editor, anchor)
-                        : null,
-                      messageId: canonical.messages[0].id,
-                      previous: null,
-                      value: canonical,
-                    };
+                      const history = commandEditor.plugin(HistoryPlugin);
+                      if (!history.installed) return;
+                      const step = {
+                        anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
+                        attachment: anchor
+                          ? captureHistoryAnchor(editor, anchor)
+                          : null,
+                        messageId: canonical.messages[0].id,
+                        previous: null,
+                        value: canonical,
+                      };
 
-                    recordEditorHistoryEffect(
-                      commandEditor,
-                      commentCreationHistoryEffect,
-                      step,
-                      () => {}
-                    );
-                  },
-                  signal: input.signal,
+                      recordEditorHistoryEffect(
+                        commandEditor,
+                        commentCreationHistoryEffect,
+                        step,
+                        () => {}
+                      );
+                    },
+                    signal: input.signal,
+                  }
+                );
+                return result.status === 'applied'
+                  ? { status: 'applied', value: thread.id }
+                  : result;
+              } finally {
+                if (claimed && claimed.activateHandoff === activateHandoff) {
+                  claimed.activateHandoff = undefined;
                 }
-              );
-              return result.status === 'applied'
-                ? { status: 'applied', value: thread.id }
-                : result;
+              }
             },
             input.signal
           );

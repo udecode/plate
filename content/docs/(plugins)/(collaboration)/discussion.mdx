@@ -17,7 +17,7 @@ Discussion is copied UI that opens a block's comments and authored changes in on
 | Owner | Responsibility |
 | --- | --- |
 | `platejs/authored` and `platejs/authored/react` | Store proposed edits and their identities in the document, emit semantic change attributes, group changes into review cards, decide them, and provide exact-view activation and card hooks |
-| `platejs/comments` and `platejs/comments/react` | Own comment records, quote-verified anchors, actions, decoration, activation, change-target attachment resolution, and `useCommentThreadIndex` |
+| `platejs/comments` and `platejs/comments/react` | Own comment records, quote-verified anchors, actions, decoration, activation, change-target attachment resolution, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
 | Copied `user-directory` item | Provide `UserDirectoryProvider`, `useUser`, and `useUserDirectory` for author names and avatars |
 | Copied `suggestion` item | Configure `AuthoredReactPlugin`'s content attributes and compose `SuggestionKit` |
 | Copied `discussion` item | Join authored changes to optional comment threads, then render block triggers, cards, and Floating Discussion |
@@ -134,7 +134,7 @@ Use `action: 'reject'` to reject the card. Keep a card open for `stale` or `bloc
 
 ## Floating Discussion
 
-A block trigger opens every unresolved comment and pending suggestion currently attached to that block. Clicking inline comment text opens the records at that point. Clicking an authored-change marker activates its card in the mounted suggestion view. These live entry points open the same copied popover and cards.
+A block trigger opens every unresolved comment and pending suggestion currently attached to that block. Clicking inline comment text opens the records at that point. Clicking an authored-change marker activates its card in the mounted suggestion view. These live entry points open the same copied popover and cards. On wide desktop layouts, creating a comment anchors in the right margin and stays mounted in that margin when submitted into the active thread card.
 
 While the text the popover points at is scrolled out of the editor's visible part, the popover stays open but hidden, and clicks reach the text under it. It shows again once that text scrolls back. It stays shown while focus is on a field, a button or a menu inside it, and while a pointer press inside it lasts, so a click on its send button still sends. It also stays shown while a new comment waits for its box to take focus. If a scroll area inside the document, such as a wide table or code block, scrolls the text out of view, the popover stays shown. The copied `useVisibleAnchor` hook does this with `useEditableClip`.
 

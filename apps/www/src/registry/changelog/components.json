@@ -132,6 +132,7 @@
     ],
     "comment": [
       "2026-12-05-comment-composer-card",
+      "2026-12-05-comments-hooks-and-margin-continuity",
       "2026-12-05-fix-comment-submit-focus-handoff",
       "2026-12-05-fix-light-surface-primary-contrast",
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
@@ -177,6 +178,7 @@
     ],
     "discussion": [
       "2026-12-05-comment-composer-card",
+      "2026-12-05-comments-hooks-and-margin-continuity",
       "2026-12-05-fix-comment-submit-focus-handoff",
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
       "2026-12-05-margin-comments-and-toc-rail",
@@ -234,6 +236,28 @@
       "2026-12-03-suggestions-review-craft",
       "2026-12-01-suggestion-review-bar",
       "2026-12-01-ui-menu-parity-print-and-deps"
+    ],
+    "floating-popover": [
+      "2026-12-05-comments-hooks-and-margin-continuity",
+      "2026-12-03-suggestions-review-craft",
+      "2026-12-02-ui-print-sync-realm-hardening",
+      "2026-12-01-footnote-accessibility-and-popover-state",
+      "2026-11-30-lint-toolbar-coordination",
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-29-ui-floating-popover-and-toolbar-touch",
+      "2026-11-28-floating-discussion-block-switch-and-width",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-26-floating-popover-escape",
+      "2026-11-19-popovers-hide-with-text",
+      "2026-11-18-radix-ui-package",
+      "2026-11-17-cn-package",
+      "2026-11-10-discussion-safari-taps",
+      "2026-11-07-toolbar-overlays-close-on-scroll",
+      "2026-09-18-fix-comment-popover-scroll",
+      "2026-09-07-provider-lifetimes",
+      "2026-09-05-fix-ref-cleanup",
+      "2026-08-31-inline-component-props",
+      "2026-08-25-base-first-registry"
     ],
     "database": [
       "2026-12-05-database-registry-extraction",
@@ -1542,27 +1566,6 @@
       "2026-08-30-fix-annotation-hover-scroll",
       "2026-08-17-flat-editor-registry",
       "2026-04-29-codex-fix-discussion-suggestion-regressions"
-    ],
-    "floating-popover": [
-      "2026-12-03-suggestions-review-craft",
-      "2026-12-02-ui-print-sync-realm-hardening",
-      "2026-12-01-footnote-accessibility-and-popover-state",
-      "2026-11-30-lint-toolbar-coordination",
-      "2026-11-30-menu-focus-and-overlay-portals",
-      "2026-11-29-ui-floating-popover-and-toolbar-touch",
-      "2026-11-28-floating-discussion-block-switch-and-width",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-26-floating-popover-escape",
-      "2026-11-19-popovers-hide-with-text",
-      "2026-11-18-radix-ui-package",
-      "2026-11-17-cn-package",
-      "2026-11-10-discussion-safari-taps",
-      "2026-11-07-toolbar-overlays-close-on-scroll",
-      "2026-09-18-fix-comment-popover-scroll",
-      "2026-09-07-provider-lifetimes",
-      "2026-09-05-fix-ref-cleanup",
-      "2026-08-31-inline-component-props",
-      "2026-08-25-base-first-registry"
     ],
     "suggestion-demo": [
       "2026-12-03-suggestions-review-craft",

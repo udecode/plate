@@ -426,7 +426,7 @@ comments.applyRemote({
 | Owner | Responsibility |
 | --- | --- |
 | `platejs/comments` | Own records, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
-| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, and `useCommentThreadIndex` |
+| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
 | Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
 | Your application | Store thread rows, save `anchors()` with each document revision, broadcast incremental remote updates, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
@@ -490,7 +490,7 @@ Review every report row, then save `migrated.output` together with the non-null 
 ### Plugins
 
 - `BaseCommentsPlugin`, `encodeCommentAnchor`, and `fitCommentBody` from `platejs/comments` own headless data, quote-verified anchors, comment-body schema fitting, versioned remote reconciliation, and unified range and change attachment resolution.
-- `CommentsPlugin` and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions and an area-scoped thread index (`blockThreads`, `groupThreads`, and `threadBlocks`).
+- `CommentsPlugin`, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions, subscription hooks for active/pending/open threads, and an area-scoped thread index (`blockThreads`, `groupThreads`, and `threadBlocks`).
 
 ### Data and anchors
 
@@ -520,7 +520,7 @@ Review every report row, then save `migrated.output` together with the non-null 
 | `api.begin(range?)` | Capture input in the calling view (including read-only and preview views); a caret expands to its text block |
 | `api.pendingRange()` | Read the pending input's mapped range in the calling view |
 | `api.cancel()` | Close the pending composer and release its range. A `create` already sent from it still finishes |
-| `api.create(body, options?)` | Publish the pending thread (`operation: 'createThread'`); await `CommentMutationResult<string>` |
+| `api.create(body, options?)` | Publish the pending thread (`operation: 'createThread'`), atomically retiring `pending` and activating the new thread in the calling view presentation; await `CommentMutationResult<string>` |
 | `api.createThread(input)` | Publish a range, element, or authored-change thread; await `CommentMutationResult<string>` |
 | `api.reply(id, body, options?)` | Append a message to an unresolved thread; `{ data, signal }` sets app data and cancellation |
 | `api.edit(id, messageId, body, options?)` | Edit a message under adapter authorization |
@@ -606,13 +606,13 @@ export type CommentMutationResult<T = undefined> =
 
 When `status` is `'invalid'`, `reason` identifies which validation check failed (for example `'element-not-found'`, `'quote-not-found'`, `'ambiguous-quote'`, `'thread-resolved'`, or `'empty-body'`). Calls against a destroyed editor return `{ status: 'stale' }`.
 
-Await the result before clearing input or updating selection:
+Await the result before clearing input or updating selection. `create` activates the committed thread in the calling view presentation atomically when it retires the pending composer:
 
 ```ts
 const result = await comments.create(body);
 
 if (result.status === "applied") {
-  comments.setActive([result.value]);
+  clearDraft();
 }
 ```
 
@@ -630,7 +630,7 @@ A listener runs after its action's outcome is decided, except a `subscribeAnchor
 
 ### Copied UI
 
-`CommentKit` from the copied `comment` item configures highlight styling, and `useActiveCommentIds()` reads the mounted view's `activeIds()`. `DiscussionKit` adds block buttons and the floating thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
+`CommentKit` from the copied `comment` item configures highlight styling. Import `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, and `useOpenCommentThreadIds` from `platejs/comments/react` to read presentation-scoped active threads, pending input, individual threads, and open thread IDs. `DiscussionKit` adds block buttons and the floating thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
 
 ### `CommentComposer`
 

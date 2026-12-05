@@ -43,7 +43,9 @@ import type { CommentAttachment } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
+  useActiveCommentIds,
   useCommentThreadIndex,
+  usePendingComment,
 } from 'platejs/comments/react';
 import { isLockRefusal } from 'platejs/lock';
 import {
@@ -55,6 +57,7 @@ import {
   useEditorRootAreas,
   useEditorRootElement,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   useModelEditor,
   usePath,
 } from 'platejs/react';
@@ -75,8 +78,7 @@ import {
   CommentKit,
   CommentThreadCard,
   formatCommentDate,
-  useActiveCommentIds,
-  usePendingComment,
+  isFocusLostOrOnAncestor,
 } from '@/registry/components/editor/comment';
 import {
   FloatingPopover,
@@ -323,7 +325,6 @@ type DiscussionTarget = Readonly<{
 
 type DiscussionSnapshot = Readonly<{
   lastTrigger: NodeKey | null;
-  revision: number;
   target: DiscussionTarget | null;
 }>;
 
@@ -345,7 +346,6 @@ const EMPTY_BLOCK_SNAPSHOT: DiscussionBlockSnapshot = Object.freeze({
 });
 const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
   lastTrigger: null,
-  revision: 0,
   target: null,
 });
 const DISCUSSION_PAGE_SIZE = 20;
@@ -518,10 +518,7 @@ const createDiscussionStore = () => {
   const blockTriggerElements = new Set<HTMLElement>();
   const blockSnapshots = new Map<NodeKey, DiscussionBlockSnapshot>();
   const threadListeners = new Set<() => void>();
-  let areaBlockIndexOf: (point: Point) => number | undefined = () => undefined;
-  let commentBlocks = new Map<NodeKey, readonly CommentItem[]>();
-  let commentsById = new Map<string, CommentItem>();
-  let notifyQueued = false;
+  let blockCounts = new Map<NodeKey, number>();
   let prepareSelection: (() => boolean | void) | null = null;
   let suggestionThreads = NO_THREADS;
   let snapshot = EMPTY_DISCUSSION_SNAPSHOT;
@@ -533,19 +530,9 @@ const createDiscussionStore = () => {
       });
     });
   };
-  const notify = () => {
-    if (notifyQueued) return;
-    notifyQueued = true;
-    queueMicrotask(() => {
-      notifyQueued = false;
-      listeners.forEach((listener) => {
-        listener();
-      });
-    });
-  };
   const readBlockSnapshot = (blockKey: NodeKey): DiscussionBlockSnapshot => {
     const active = snapshot.target?.blockKey === blockKey;
-    const comments = commentBlocks.get(blockKey)?.length ?? 0;
+    const comments = blockCounts.get(blockKey) ?? 0;
 
     return active || comments > 0 ? { active, comments } : EMPTY_BLOCK_SNAPSHOT;
   };
@@ -578,7 +565,6 @@ const createDiscussionStore = () => {
   };
 
   return {
-    areaBlockIndexOf: (point: Point) => areaBlockIndexOf(point),
     clearTarget() {
       publishTarget(null);
     },
@@ -602,12 +588,6 @@ const createDiscussionStore = () => {
       );
 
       return Boolean(trigger && blockTriggerElements.has(trigger));
-    },
-    getComment(id: string) {
-      return commentsById.get(id) ?? null;
-    },
-    getComments(blockKey: NodeKey) {
-      return commentBlocks.get(blockKey) ?? [];
     },
     getSnapshot: () => snapshot,
     getThreads: () => suggestionThreads,
@@ -655,44 +635,21 @@ const createDiscussionStore = () => {
         blockTriggers.delete(key);
       }
     },
-    syncIndex(
-      index: CommentThreadIndex,
-      getCreatedAt: (id: string) => Date | null
-    ) {
-      ({ areaBlockIndexOf } = index);
-      const previousKeys = new Set(commentBlocks.keys());
-      const nextBlocks = new Map<NodeKey, CommentItem[]>();
-      const nextById = new Map<string, CommentItem>();
+    syncIndex(index: CommentThreadIndex) {
+      const previousKeys = new Set(blockCounts.keys());
+      const nextCounts = new Map<NodeKey, number>();
 
-      index.threadBlocks.forEach((blockKeys, id) => {
-        const createdAt = getCreatedAt(id);
-        if (!createdAt) return;
-        const item: CommentItem = {
-          blockKeys,
-          createdAt,
-          id,
-          kind: 'comment',
-        };
-
-        nextById.set(id, item);
-        blockKeys.forEach((blockKey) => {
-          const block = nextBlocks.get(blockKey);
-
-          if (block) block.push(item);
-          else nextBlocks.set(blockKey, [item]);
+      index.blockThreads.forEach((ids, blockKey) => {
+        if (ids.length > 0) nextCounts.set(blockKey, ids.length);
+      });
+      blockCounts = nextCounts;
+      if (suggestionThreads !== index.groupThreads) {
+        suggestionThreads = index.groupThreads;
+        threadListeners.forEach((listener) => {
+          listener();
         });
-      });
-      commentsById = nextById;
-      commentBlocks = nextBlocks;
-      suggestionThreads = index.groupThreads;
-      threadListeners.forEach((listener) => {
-        listener();
-      });
-      publishBlockSnapshots(
-        new Set([...previousKeys, ...commentBlocks.keys()])
-      );
-      snapshot = { ...snapshot, revision: snapshot.revision + 1 };
-      notify();
+      }
+      publishBlockSnapshots(new Set([...previousKeys, ...blockCounts.keys()]));
     },
   };
 };
@@ -700,6 +657,8 @@ const createDiscussionStore = () => {
 type DiscussionStore = ReturnType<typeof createDiscussionStore>;
 
 const DiscussionContext = React.createContext<DiscussionStore | null>(null);
+const CommentThreadIndexContext =
+  React.createContext<CommentThreadIndex | null>(null);
 
 const SuggestionsInstalledContext = React.createContext(false);
 
@@ -709,6 +668,14 @@ const useDiscussionStore = () => {
   if (!store) throw new Error('Discussion requires DiscussionSlots.');
 
   return store;
+};
+
+const useDiscussionThreadIndex = () => {
+  const index = React.useContext(CommentThreadIndexContext);
+
+  if (!index) throw new Error('Discussion requires DiscussionSlots.');
+
+  return index;
 };
 
 const readAuthoredViewMode = (editor: RuntimeEditor) => {
@@ -723,26 +690,18 @@ const readAuthoredViewMode = (editor: RuntimeEditor) => {
 };
 
 const useDiscussionController = () => {
-  const editor = useEditor();
   const threadIndex = useCommentThreadIndex();
   const [store] = React.useState(createDiscussionStore);
 
-  React.useLayoutEffect(() => {
-    const portal = editor.plugin(CommentsPlugin);
-    const comments = portal.installed ? portal.api : null;
+  useIsomorphicLayoutEffect(() => {
+    store.syncIndex(threadIndex);
+  }, [store, threadIndex]);
 
-    store.syncIndex(threadIndex, (id) => {
-      const thread = comments?.getThread(id);
-
-      return thread ? new Date(thread.createdAt) : null;
-    });
-  }, [editor, store, threadIndex]);
-
-  return store;
+  return { store, threadIndex };
 };
 
 function DiscussionRoot({ children }: WrapRootProps) {
-  const store = useDiscussionController();
+  const { store, threadIndex } = useDiscussionController();
   const suggestions = useEditorSelector(
     (current) => current.plugin(AuthoredReactPlugin).installed,
     { dependsOn: 'configuration' }
@@ -750,9 +709,11 @@ function DiscussionRoot({ children }: WrapRootProps) {
 
   return (
     <DiscussionContext value={store}>
-      <SuggestionsInstalledContext value={suggestions}>
-        {children}
-      </SuggestionsInstalledContext>
+      <CommentThreadIndexContext value={threadIndex}>
+        <SuggestionsInstalledContext value={suggestions}>
+          {children}
+        </SuggestionsInstalledContext>
+      </CommentThreadIndexContext>
     </DiscussionContext>
   );
 }
@@ -1382,12 +1343,16 @@ function NewComment({
   focusEditor,
   onCreated,
   onInteractionChange,
+  onSubmitFailed,
+  onSubmitStart,
   pendingRoot,
 }: {
   autoFocus: boolean;
   focusEditor: () => void;
-  onCreated?: (threadId: string) => void;
+  onCreated?: (threadId: string, token: number) => void;
   onInteractionChange?: (blocked: boolean) => void;
+  onSubmitFailed?: (token: number) => void;
+  onSubmitStart?: () => number;
   pendingRoot: NamedRootKey | undefined;
 }) {
   const editor = useEditor();
@@ -1408,19 +1373,27 @@ function NewComment({
       ariaLabel="New comment"
       autoFocus={autoFocus}
       onCancel={() => {
+        onSubmitFailed?.(-1);
         comments.cancel();
         focusEditor();
       }}
       className="px-3 py-2"
       onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
-        const result = await comments.create(body);
+        const token = onSubmitStart?.() ?? 0;
+        try {
+          const result = await comments.create(body);
 
-        if (result.status === 'applied') {
-          editor.plugin(CommentsPlugin).api.setActive([result.value]);
-          onCreated?.(result.value);
+          if (result.status === 'applied') {
+            onCreated?.(result.value, token);
+          } else {
+            onSubmitFailed?.(token);
+          }
+          return result;
+        } catch (error) {
+          onSubmitFailed?.(token);
+          throw error;
         }
-        return result;
       }}
       placeholder="Write a comment..."
       variant="inline"
@@ -1573,41 +1546,80 @@ const DiscussionBlockSlot: RenderNodeWrapperDescriptor<typeof CommentsPlugin> =
     match: ({ renderPath }) => renderPath.length === 1,
   };
 
-// Room for the text column beside a 284px margin, with the column centered
-// when the page is wide enough.
-const PENDING_MARGIN_STYLE = `
-[data-document-surface]:has([data-discussion-root][data-pending-margin="true"]) > [data-node-selection-start],
-*:has(> [data-discussion-root][data-pending-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-discussion-popover] *),
-*:has(> [data-discussion-root][data-pending-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-discussion-popover] *),
-*:has(> [data-discussion-root][data-pending-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]) {
+const DISCUSSION_MARGIN_STYLE = `
+[data-document-surface]:not([data-editor-paged]):has([data-discussion-root][data-discussion-margin-reserve="true"]) > [data-node-selection-start],
+*:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) [data-editor="true"][data-variant="default"]:not([data-discussion-popover] *):not([data-editor-paged] *),
+*:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) [data-editor="true"][data-variant="demo"]:not([data-discussion-popover] *):not([data-editor-paged] *),
+*:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-variant="select"]):not([data-variant="ai"]):not([data-variant="aiChat"]):not([data-variant="none"]):not([data-editor-paged] *) {
   padding-inline-start: max(64px, calc(100% - 700px - max(284px, calc(50% - 350px)))) !important;
   padding-inline-end: max(284px, calc(50% - 350px)) !important;
 }`;
 
 /**
- * Whether a new comment's composer opens in the right margin beside its text,
- * as on wide desktop pages, instead of in a popover below the text.
+ * Whether an inline comment composer (and its immediately posted thread card)
+ * opens in the right margin beside its text on wide desktop pages, instead of
+ * in a popover below the text. Uses existing right padding with zero layout
+ * shift when available, reserving margin only on wide default or demo editors.
  */
-const useMarginComposer = (
+const useMarginAnchor = (
   editableRef: EditableSiblingProps['editableRef'],
   enabled: boolean
 ) => {
-  const [fits, setFits] = React.useState(false);
+  const [state, setState] = React.useState<{
+    margin: boolean;
+    reserve: boolean;
+  }>({ margin: false, reserve: false });
+  const reservingRef = React.useRef(false);
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const editable = editableRef.current;
     const view = editable?.ownerDocument.defaultView;
 
-    if (!enabled || !editable || !view) return undefined;
-
-    const measure = () =>
-      setFits(
-        view.innerWidth >= 1200 &&
-          editable.dataset.variant !== 'fullWidth' &&
-          (Number.parseFloat(view.getComputedStyle(editable).paddingRight) >=
-            268 ||
-            editable.clientWidth >= 900)
+    if (!enabled || !editable || !view) {
+      reservingRef.current = false;
+      setState((previous) =>
+        previous.margin || previous.reserve
+          ? { margin: false, reserve: false }
+          : previous
       );
+      return undefined;
+    }
+
+    const measure = () => {
+      const { variant } = editable.dataset;
+      const blockedVariant =
+        variant !== undefined && variant !== 'default' && variant !== 'demo';
+      const isPaged = Boolean(editable.closest('[data-editor-paged]'));
+      if (view.innerWidth < 1200 || blockedVariant || isPaged) {
+        reservingRef.current = false;
+        setState((previous) =>
+          previous.margin || previous.reserve
+            ? { margin: false, reserve: false }
+            : previous
+        );
+        return;
+      }
+
+      const isReservingDom = Boolean(
+        editable.parentElement?.querySelector(
+          ':scope > [data-discussion-margin-reserve="true"]'
+        )
+      );
+      const naturalPadding =
+        !reservingRef.current &&
+        !isReservingDom &&
+        Number.parseFloat(view.getComputedStyle(editable).paddingRight) >= 268;
+      const canReserve = !naturalPadding && editable.clientWidth >= 900;
+      const nextMargin = naturalPadding || canReserve;
+      const nextReserve = canReserve;
+
+      reservingRef.current = nextReserve;
+      setState((previous) =>
+        previous.margin === nextMargin && previous.reserve === nextReserve
+          ? previous
+          : { margin: nextMargin, reserve: nextReserve }
+      );
+    };
     const observer = new view.ResizeObserver(measure);
 
     observer.observe(editable);
@@ -1620,7 +1632,7 @@ const useMarginComposer = (
     };
   }, [editableRef, enabled]);
 
-  return enabled && fits;
+  return enabled ? state : { margin: false, reserve: false };
 };
 
 function DiscussionPopover({
@@ -1648,6 +1660,7 @@ function DiscussionPopover({
   );
   const rootElement = useEditorRootElement(editor);
   const store = useDiscussionStore();
+  const threadIndex = useDiscussionThreadIndex();
   const popoverRef = React.useRef<HTMLDivElement>(null);
   const { api: comments } = presentationView.plugin(CommentsPlugin);
   const rawPending = usePendingComment();
@@ -1662,11 +1675,7 @@ function DiscussionPopover({
   const activeCommentIds = isPrimaryForRoot ? rawActiveCommentIds : NO_IDS;
   const suggestions = React.useContext(SuggestionsInstalledContext);
   const targetKey = snapshot.target?.blockKey ?? null;
-  const threads = React.useSyncExternalStore(
-    store.subscribeThreads,
-    store.getThreads,
-    store.getThreads
-  );
+  const threads = threadIndex.groupThreads;
   // An edit before a change can move its range and keep its revision, so the
   // anchor reads each range through its own selector.
   const commentAnchor = useEditorSelector(
@@ -1679,7 +1688,7 @@ function DiscussionPopover({
         const attachment = comments.attachment(id);
         if (attachment?.type === 'range' && attachment.status === 'attached') {
           if (
-            store.areaBlockIndexOf(RangeApi.start(attachment.range)) !==
+            threadIndex.areaBlockIndexOf(RangeApi.start(attachment.range)) !==
             undefined
           ) {
             return { changeId: null, range: attachment.range };
@@ -1693,7 +1702,7 @@ function DiscussionPopover({
         ) {
           for (const location of attachment.locations) {
             if (
-              store.areaBlockIndexOf(RangeApi.start(location.range)) !==
+              threadIndex.areaBlockIndexOf(RangeApi.start(location.range)) !==
               undefined
             ) {
               return {
@@ -1712,7 +1721,8 @@ function DiscussionPopover({
             if (
               activeChange?.ranges.some(
                 (range) =>
-                  store.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+                  threadIndex.areaBlockIndexOf(RangeApi.start(range)) !==
+                  undefined
               )
             ) {
               return {
@@ -1751,7 +1761,7 @@ function DiscussionPopover({
 
         if (
           !range ||
-          store.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+          threadIndex.areaBlockIndexOf(RangeApi.start(range)) !== undefined
         ) {
           return [activeGroup];
         }
@@ -1791,33 +1801,19 @@ function DiscussionPopover({
     }
   );
   const activeItems: DiscussionItem[] = React.useMemo(() => {
-    void snapshot.revision;
     const activeOrder = new Map(
       activeCommentIds.map((id, index) => [id, index])
     );
 
     return [
-      ...activeCommentIds.flatMap((id) => {
-        const item = store.getComment(id);
-        if (item) return [item];
-
-        // Resolve newly created active threads before the layout effect syncs
-        // the index so the popover hands off without an unmount frame.
-        const thread = comments.getThread(id);
-        const attachment = thread ? comments.attachment(id) : null;
-
-        if (
-          !thread ||
-          attachment?.type !== 'range' ||
-          attachment.status !== 'attached' ||
-          store.areaBlockIndexOf(RangeApi.start(attachment.range)) === undefined
-        ) {
-          return [];
-        }
+      ...activeCommentIds.flatMap((id): readonly CommentItem[] => {
+        const blockKeys = threadIndex.threadBlocks.get(id);
+        const thread = blockKeys ? comments.getThread(id) : undefined;
+        if (!blockKeys || !thread) return [];
 
         return [
           {
-            blockKeys: [],
+            blockKeys,
             createdAt: new Date(thread.createdAt),
             id,
             kind: 'comment' as const,
@@ -1834,12 +1830,15 @@ function DiscussionPopover({
     activeCommentIds,
     activeGroups,
     comments,
-    snapshot.revision,
-    store,
+    threadIndex.threadBlocks,
     threads,
   ]);
+  const targetOrderRevision = useEditorSelector(
+    (current) => (targetKey ? current.read.revision() : null),
+    { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
   const targetItems = React.useMemo(() => {
-    void snapshot.revision;
+    void targetOrderRevision;
     if (!targetKey) return [];
 
     const authored = presentationView.plugin(AuthoredPlugin);
@@ -1856,8 +1855,25 @@ function DiscussionPopover({
       return range ? RangeApi.start(range) : null;
     };
 
+    const blockThreadIds = threadIndex.blockThreads.get(targetKey) ?? NO_IDS;
+    const blockComments = blockThreadIds.flatMap(
+      (id): readonly CommentItem[] => {
+        const thread = comments.getThread(id);
+        if (!thread) return [];
+
+        return [
+          {
+            blockKeys: threadIndex.threadBlocks.get(id) ?? [],
+            createdAt: new Date(thread.createdAt),
+            id,
+            kind: 'comment' as const,
+          },
+        ];
+      }
+    );
+
     return [
-      ...store.getComments(targetKey),
+      ...blockComments,
       ...targetGroups.map((group) => suggestionItemOf(threads, group)),
     ]
       .map((item) => ({
@@ -1870,10 +1886,11 @@ function DiscussionPopover({
   }, [
     comments,
     presentationView,
-    snapshot.revision,
-    store,
     targetGroups,
     targetKey,
+    targetOrderRevision,
+    threadIndex.blockThreads,
+    threadIndex.threadBlocks,
     threads,
   ]);
   const pendingRange = useEditorSelector(
@@ -1883,7 +1900,7 @@ function DiscussionPopover({
       const range = comments.pendingRange();
 
       return range &&
-        store.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+        threadIndex.areaBlockIndexOf(RangeApi.start(range)) !== undefined
         ? range
         : null;
     },
@@ -1893,7 +1910,26 @@ function DiscussionPopover({
     }
   );
   const pending = pendingRange ? rawPending : null;
-  const marginComposer = useMarginComposer(editableRef, Boolean(pending));
+  const pendingMountId = pending ? getPendingMountId(pending) : null;
+  const submitTokenRef = React.useRef(0);
+  const [submitHandoff, setSubmitHandoff] = React.useState<{
+    focusPending: boolean;
+    keepMargin: boolean;
+    knownThreadIds: ReadonlySet<string>;
+    pending: NonNullable<typeof pending>;
+    threadId: string | null;
+    token: number;
+  } | null>(null);
+  const activeHandoffThreadId =
+    !pending && submitHandoff
+      ? submitHandoff.threadId !== null
+        ? activeCommentIds.includes(submitHandoff.threadId)
+          ? submitHandoff.threadId
+          : null
+        : (activeCommentIds.find(
+            (id) => !submitHandoff.knownThreadIds.has(id)
+          ) ?? null)
+      : null;
   const target = !pending && activeItems.length === 0 ? snapshot.target : null;
   const [pagination, setPagination] = React.useState<{
     count: number;
@@ -1936,13 +1972,22 @@ function DiscussionPopover({
 
   // Editing and Proposed can give a block one key, and a pressed block
   // belongs to the view it was pressed in.
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     store.forgetTrigger();
   }, [store, view]);
 
   const anchorRange = previewHidesRange
     ? null
     : (pendingRange ?? commentAnchor?.range ?? activeSuggestionRange ?? null);
+  const wantsMargin =
+    anchorRange !== null &&
+    RangeApi.start(anchorRange).root === viewRoot &&
+    (Boolean(pending) ||
+      (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null));
+  const { margin: marginAnchor, reserve: reserveMargin } = useMarginAnchor(
+    editableRef,
+    wantsMargin
+  );
   const focusEditor = React.useCallback(() => {
     const selection = model.read.selection();
     const root = selection ? RangeApi.start(selection).root : undefined;
@@ -1959,7 +2004,7 @@ function DiscussionPopover({
     (current) => {
       if (!anchorRange) return null;
 
-      const index = store.areaBlockIndexOf(RangeApi.start(anchorRange));
+      const index = threadIndex.areaBlockIndexOf(RangeApi.start(anchorRange));
 
       return index === undefined ? null : current.key([index]);
     },
@@ -2017,10 +2062,11 @@ function DiscussionPopover({
       return rangeRect ? [rangeRect] : [];
     };
 
-    if (!marginComposer) return measureRange;
+    if (!marginAnchor) return measureRange;
 
-    // A zero-width box at the margin's left edge, level with the text's first
-    // line, so the composer opens to its right.
+    // Project every text line to the margin's left edge without pre-clip
+    // shifting or clamping, so `useVisibleAnchor` clips scrolled ranges
+    // accurately before Floating UI applies `alignOffset`.
     return () => {
       const editable = editableRef.current;
       const rects = measureRange();
@@ -2031,25 +2077,24 @@ function DiscussionPopover({
       const contentRight =
         editableRect.right -
         Number.parseFloat(getComputedStyle(editable).paddingRight);
-      const firstLine = rects.reduce((first, rect) =>
-        rect.top < first.top ? rect : first
-      );
 
-      return [
-        DOMRectReadOnly.fromRect({
-          height: Math.max(24, firstLine.height),
-          width: 0,
-          x: contentRight + 16,
-          y: Math.max(editableRect.top, firstLine.top - 12),
-        }),
-      ];
+      return rects
+        .toSorted((left, right) => left.top - right.top)
+        .map((rect) =>
+          DOMRectReadOnly.fromRect({
+            height: rect.height,
+            width: 0,
+            x: contentRight + 16,
+            y: rect.top,
+          })
+        );
     };
   }, [
     anchorBlockKey,
     anchorRange,
     editableRef,
     editor,
-    marginComposer,
+    marginAnchor,
     nestedView,
     store,
     targetElement,
@@ -2082,44 +2127,81 @@ function DiscussionPopover({
   );
   const openRef = React.useRef(open);
   const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
-  const [placedPending, setPlacedPending] =
-    React.useState<typeof pending>(null);
-  const [focusThreadId, setFocusThreadId] = React.useState<string | null>(null);
+  const [placedAnchor, setPlacedAnchor] = React.useState<object | null>(null);
   const handledFocusThreadRef = React.useRef<string | null>(null);
   const autoFocusThreadId =
-    !pending && focusThreadId && activeCommentIds.includes(focusThreadId)
-      ? focusThreadId
+    !pending &&
+    submitHandoff?.focusPending &&
+    activeHandoffThreadId !== null &&
+    activeItems.some(
+      (item) => item.kind === 'comment' && item.id === activeHandoffThreadId
+    )
+      ? activeHandoffThreadId
       : null;
-  const popoverContentKey = pending
-    ? `pending-${getPendingMountId(pending)}`
-    : 'discussion';
 
   React.useEffect(() => {
+    const targetThreadId = submitHandoff?.focusPending
+      ? submitHandoff.threadId
+      : null;
+
     if (
-      !focusThreadId ||
+      !targetThreadId ||
       pending ||
-      activeCommentIds.includes(focusThreadId) ||
-      handledFocusThreadRef.current === focusThreadId
+      activeItems.some(
+        (item) => item.kind === 'comment' && item.id === targetThreadId
+      ) ||
+      handledFocusThreadRef.current === targetThreadId
     ) {
       return;
     }
 
-    handledFocusThreadRef.current = focusThreadId;
-    const doc = editableRef.current?.ownerDocument;
-    const active = doc?.activeElement;
-    if (
-      !active ||
-      active === doc?.body ||
-      active === doc?.documentElement ||
-      !active.isConnected
-    ) {
+    handledFocusThreadRef.current = targetThreadId;
+    const doc = editableRef.current?.ownerDocument ?? document;
+    const active = doc.activeElement;
+    if (isFocusLostOrOnAncestor(popoverRef.current, active)) {
       focusEditor();
     }
-  }, [activeCommentIds, editableRef, focusEditor, focusThreadId, pending]);
+  }, [activeItems, editableRef, focusEditor, pending, submitHandoff]);
 
   React.useEffect(() => {
-    blockedInteractionsRef.current.delete('pending');
-  }, [pending]);
+    const clearIfEnded = () => {
+      setSubmitHandoff((current) => {
+        if (!current) return null;
+
+        const livePending = comments.getSnapshot().pending;
+        if (livePending) {
+          return livePending === current.pending ? current : null;
+        }
+
+        const liveActiveIds = comments.activeIds();
+        if (current.threadId !== null) {
+          return liveActiveIds.includes(current.threadId) ? current : null;
+        }
+
+        const createdId =
+          liveActiveIds.find((id) => !current.knownThreadIds.has(id)) ?? null;
+
+        return createdId !== null ? { ...current, threadId: createdId } : null;
+      });
+    };
+    const unsubActive = comments.subscribeActive(clearIfEnded);
+    const unsubSnapshot = comments.subscribeSnapshot(clearIfEnded);
+
+    return () => {
+      unsubActive();
+      unsubSnapshot();
+    };
+  }, [comments]);
+
+  const pendingMountIdRef = React.useRef(pendingMountId);
+  useIsomorphicLayoutEffect(() => {
+    pendingMountIdRef.current = pendingMountId;
+    for (const key of [...blockedInteractionsRef.current]) {
+      if (key.startsWith('pending:') && key !== `pending:${pendingMountId}`) {
+        blockedInteractionsRef.current.delete(key);
+      }
+    }
+  }, [pendingMountId]);
 
   const setInteractionBlocked = React.useCallback(
     (key: string, blocked: boolean) => {
@@ -2129,14 +2211,7 @@ function DiscussionPopover({
     []
   );
 
-  const handlePendingInteraction = React.useCallback(
-    (blocked: boolean) => {
-      setInteractionBlocked('pending', blocked);
-    },
-    [setInteractionBlocked]
-  );
-
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     openRef.current = open;
   }, [open]);
 
@@ -2152,7 +2227,8 @@ function DiscussionPopover({
   React.useEffect(() => {
     store.setPrepareSelection(() => {
       if (blockedInteractionsRef.current.size > 0) return false;
-      setFocusThreadId(null);
+      setSubmitHandoff(null);
+      setPlacedAnchor(null);
       if (pending) comments.cancel();
       if (activeItems.length > 0) comments.setActive([]);
       setActiveSuggestionId?.(null);
@@ -2170,12 +2246,13 @@ function DiscussionPopover({
 
   return (
     <div
+      data-discussion-margin={marginAnchor || undefined}
+      data-discussion-margin-reserve={reserveMargin || undefined}
       data-discussion-root=""
-      data-pending-margin={marginComposer || undefined}
     >
-      {marginComposer && (
-        <style href="discussion-pending-margin" precedence="default">
-          {PENDING_MARGIN_STYLE}
+      {reserveMargin && (
+        <style href="discussion-margin" precedence="default">
+          {DISCUSSION_MARGIN_STYLE}
         </style>
       )}
       <FloatingPopover
@@ -2187,7 +2264,8 @@ function DiscussionPopover({
           if (nextOpen) return;
           if (blockedInteractionsRef.current.size > 0) return;
 
-          setFocusThreadId(null);
+          setSubmitHandoff(null);
+          setPlacedAnchor(null);
           store.clearTarget();
           if (pending) comments.cancel();
           if (activeItems.length > 0) {
@@ -2198,13 +2276,13 @@ function DiscussionPopover({
       >
         {anchorElement && <FloatingPopoverAnchor element={anchorElement} />}
         <FloatingPopoverContent
-          align={marginComposer ? 'start' : 'center'}
+          align={marginAnchor ? 'start' : 'center'}
+          alignOffset={marginAnchor ? -12 : undefined}
           anchorHidden={hidden}
-          key={popoverContentKey}
           aria-label={pending ? 'New comment' : 'Discussion items'}
           className={cn(
             'max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
-            marginComposer
+            marginAnchor
               ? 'w-[264px] max-w-[288px] min-w-[248px] border-border bg-popover shadow-md ring-1 ring-ring/15'
               : 'w-[380px] max-w-[calc(100vw-24px)] min-w-[130px]'
           )}
@@ -2214,12 +2292,12 @@ function DiscussionPopover({
           tabIndex={-1}
           onFinalFocus={(event) => {
             event.preventDefault();
-            const document = editableRef.current?.ownerDocument;
-            const active = document?.activeElement;
+            const doc = editableRef.current?.ownerDocument;
+            const active = doc?.activeElement;
             if (
               !openRef.current &&
               (!active ||
-                active === document?.body ||
+                active === doc?.body ||
                 popoverRef.current?.contains(active))
             ) {
               focusEditor();
@@ -2230,7 +2308,11 @@ function DiscussionPopover({
 
             focusedControlRef.current = onControl ? event.target : null;
             if (onControl && pending) releasedPendingRef.current = pending;
-            if (onControl && !pending && focusThreadId) setFocusThreadId(null);
+            if (onControl && !pending && submitHandoff?.focusPending) {
+              setSubmitHandoff((previous) =>
+                previous ? { ...previous, focusPending: false } : null
+              );
+            }
           }}
           onInitialFocus={(event) => event.preventDefault()}
           onPointerDown={(event) => {
@@ -2249,17 +2331,61 @@ function DiscussionPopover({
             }
           }}
           onPlaced={() => {
-            if (pending) setPlacedPending(pending);
+            setPlacedAnchor(anchorElement);
           }}
-          side={marginComposer ? 'right' : 'bottom'}
-          sideOffset={marginComposer ? 0 : undefined}
+          side={marginAnchor ? 'right' : 'bottom'}
+          sideOffset={marginAnchor ? 0 : undefined}
         >
-          {pending ? (
+          {pending && pendingMountId !== null ? (
             <NewComment
-              autoFocus={placedPending === pending}
+              autoFocus={placedAnchor === anchorElement}
               focusEditor={focusEditor}
-              onCreated={setFocusThreadId}
-              onInteractionChange={handlePendingInteraction}
+              key={pendingMountId}
+              onCreated={(threadId, token) => {
+                setSubmitHandoff((previous) => {
+                  if (!previous || previous.token !== token) return previous;
+                  if (!comments.activeIds().includes(threadId)) return null;
+                  return {
+                    ...previous,
+                    threadId,
+                  };
+                });
+              }}
+              onInteractionChange={(blocked) => {
+                const key = `pending:${pendingMountId}`;
+                setInteractionBlocked(
+                  key,
+                  blocked && pendingMountIdRef.current === pendingMountId
+                );
+              }}
+              onSubmitFailed={(token) => {
+                setSubmitHandoff((previous) => {
+                  if (!previous) return null;
+                  if (token === -1) return null;
+                  if (previous.token !== token) return previous;
+                  // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
+                  if (
+                    previous.threadId !== null &&
+                    comments.activeIds().includes(previous.threadId)
+                  ) {
+                    return previous;
+                  }
+                  return null;
+                });
+              }}
+              onSubmitStart={() => {
+                submitTokenRef.current += 1;
+                const token = submitTokenRef.current;
+                setSubmitHandoff({
+                  focusPending: true,
+                  keepMargin: marginAnchor,
+                  knownThreadIds: new Set(comments.getSnapshot().threadIds),
+                  pending,
+                  threadId: null,
+                  token,
+                });
+                return token;
+              }}
               pendingRoot={
                 pendingRange ? RangeApi.start(pendingRange).root : undefined
               }

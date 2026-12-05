@@ -3320,6 +3320,11 @@
             "type": "string"
           },
           {
+            "name": "focusRef",
+            "required": false,
+            "type": "React.RefObject<(() => void) | null>"
+          },
+          {
             "name": "initialBody",
             "required": false,
             "type": "Value"

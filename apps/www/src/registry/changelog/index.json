@@ -79,6 +79,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-comments-hooks-and-margin-continuity",
+      "href": "/registry/changelog/2026-12-05-comments-hooks-and-margin-continuity.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep comment popovers anchored across submit and import comment hooks from platejs/comments/react",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["comment", "discussion", "floating-popover"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-database-registry-extraction",
       "href": "/registry/changelog/2026-12-05-database-registry-extraction.json",
       "status": "draft",

@@ -783,6 +783,19 @@ export function FloatingPopoverTrigger({
   });
 }
 
+const anchorTokens = new WeakMap<object, number>();
+let nextAnchorToken = 1;
+
+const getAnchorToken = (target: object): number => {
+  let token = anchorTokens.get(target);
+  if (token === undefined) {
+    nextAnchorToken += 1;
+    token = nextAnchorToken;
+    anchorTokens.set(target, token);
+  }
+  return token;
+};
+
 export function FloatingPopoverContent({
   align = 'center',
   alignOffset,
@@ -822,36 +835,51 @@ export function FloatingPopoverContent({
     reactTreeHandlers,
     setFloatingElement,
   } = useFloatingPopoverContext();
-  const placedAnchorRef = React.useRef<FloatingAnchorTarget>(null);
+  const expectedAnchorToken = anchor ? getAnchorToken(anchor) : null;
+  const placedTokenRef = React.useRef<number | null>(null);
   const onPlacedRef = React.useRef(onPlaced);
-  const { floatingStyles, isPositioned, placement, refs } = useFloating({
-    middleware: [
-      offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
-      shift({
-        boundary: boundary ?? undefined,
-        crossAxis: false,
-        limiter: limitShift(),
-        padding: 8,
-      }),
-      flip(boundary ? { boundary } : undefined),
-      size({
-        apply: ({ availableHeight, elements, rects }) => {
-          elements.floating.style.setProperty(
-            '--floating-popover-anchor-width',
-            `${rects.reference.width}px`
-          );
-          elements.floating.style.setProperty(
-            '--floating-popover-available-height',
-            `${availableHeight}px`
-          );
+  const { floatingStyles, isPositioned, middlewareData, placement, refs } =
+    useFloating({
+      middleware: [
+        offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
+        shift({
+          boundary: boundary ?? undefined,
+          crossAxis: false,
+          limiter: limitShift(),
+          padding: 8,
+        }),
+        flip(boundary ? { boundary } : undefined),
+        size({
+          apply: ({ availableHeight, elements, rects }) => {
+            elements.floating.style.setProperty(
+              '--floating-popover-anchor-width',
+              `${rects.reference.width}px`
+            );
+            elements.floating.style.setProperty(
+              '--floating-popover-available-height',
+              `${availableHeight}px`
+            );
+          },
+        }),
+        {
+          fn: ({ elements }) => {
+            const refEl = elements.reference;
+            const token =
+              anchorTokens.get(refEl) ??
+              ('contextElement' in refEl && refEl.contextElement
+                ? (anchorTokens.get(refEl.contextElement) ?? null)
+                : null);
+
+            return { data: { token } };
+          },
+          name: 'placedAnchor',
         },
-      }),
-    ],
-    open: open && !!anchor,
-    placement: align === 'center' ? side : `${side}-${align}`,
-    strategy: 'fixed',
-    whileElementsMounted: autoUpdate,
-  });
+      ],
+      open: open && !!anchor,
+      placement: align === 'center' ? side : `${side}-${align}`,
+      strategy: 'fixed',
+      whileElementsMounted: autoUpdate,
+    });
   const [placedSide, placedAlign = 'center'] = placement.split('-');
   const floatingRef = useComposedRef(refs.setFloating);
   const contentRef = useComposedRef(ref, setFloatingElement);
@@ -869,16 +897,26 @@ export function FloatingPopoverContent({
     refs.setPositionReference(anchor);
   }, [anchor, refs]);
 
+  const measuredToken =
+    (middlewareData.placedAnchor as { token?: number | null } | undefined)
+      ?.token ?? null;
+
   React.useEffect(() => {
-    if (!anchor || !open) {
-      placedAnchorRef.current = null;
+    if (expectedAnchorToken === null || !open) {
+      placedTokenRef.current = null;
       return;
     }
-    if (!isPositioned || placedAnchorRef.current === anchor) return;
+    if (
+      !isPositioned ||
+      measuredToken !== expectedAnchorToken ||
+      placedTokenRef.current === expectedAnchorToken
+    ) {
+      return;
+    }
 
-    placedAnchorRef.current = anchor;
+    placedTokenRef.current = expectedAnchorToken;
     onPlacedRef.current?.();
-  }, [anchor, isPositioned, open]);
+  }, [expectedAnchorToken, isPositioned, measuredToken, open]);
 
   const [hostRoot, setHostRoot] = React.useState<HTMLElement | undefined>(
     undefined

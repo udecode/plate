@@ -3,4 +3,5 @@
  */
 
 export * from './CommentsPlugin';
+export * from './useCommentHooks';
 export * from './useCommentThreadIndex';

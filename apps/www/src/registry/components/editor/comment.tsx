@@ -34,12 +34,13 @@ import {
   type CommentMutationResult,
   fitCommentBody,
 } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
 import {
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
+  useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -78,8 +79,6 @@ const getCommentText = (body: Value) =>
   body.map((node) => NodeApi.string(node)).join('\n');
 const normalizeBody = (body: Value) =>
   getCommentText(body).trim() ? cloneCommentValue(body) : null;
-
-const EMPTY_COMMENT_IDS = Object.freeze([]) as readonly string[];
 
 const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
   'ambiguous-quote': 'The quoted text appears more than once.',
@@ -132,75 +131,13 @@ function CommentError({ message }: { message: string }) {
   );
 }
 
-export const useActiveCommentIds = () => {
-  const portal = useEditor().plugin(CommentsPlugin);
-  const comments = portal.installed ? portal.api : null;
-  const subscribe = React.useCallback(
-    (listener: () => void) => comments?.subscribeActive(listener) ?? (() => {}),
-    [comments]
-  );
-
-  return React.useSyncExternalStore(
-    subscribe,
-    () => comments?.activeIds() ?? EMPTY_COMMENT_IDS,
-    () => comments?.activeIds() ?? EMPTY_COMMENT_IDS
-  );
-};
-
-export const usePendingComment = () => {
-  const portal = useEditor().plugin(CommentsPlugin);
-  const comments = portal.installed ? portal.api : null;
-  const subscribe = React.useCallback(
-    (listener: () => void) =>
-      comments?.subscribeSnapshot(listener) ?? (() => {}),
-    [comments]
-  );
-
-  return React.useSyncExternalStore(
-    subscribe,
-    () => comments?.getSnapshot().pending ?? null,
-    () => comments?.getSnapshot().pending ?? null
-  );
-};
-
-export const useCommentThread = (id: string) => {
-  const portal = useEditor().plugin(CommentsPlugin);
-  const comments = portal.installed ? portal.api : null;
-  const subscribe = React.useCallback(
-    (listener: () => void) =>
-      comments?.subscribeThread(id, listener) ?? (() => {}),
-    [comments, id]
-  );
-
-  return React.useSyncExternalStore(
-    subscribe,
-    () => comments?.getThread(id),
-    () => comments?.getThread(id)
-  );
-};
-
-export const useVisibleCommentThreadIds = () => {
-  const portal = useEditor().plugin(CommentsPlugin);
-  const comments = portal.installed ? portal.api : null;
-  const subscribe = React.useCallback(
-    (listener: () => void) =>
-      comments?.subscribeSnapshot(listener) ?? (() => {}),
-    [comments]
-  );
-
-  return React.useSyncExternalStore(
-    subscribe,
-    () => comments?.getSnapshot().visibleThreadIds ?? EMPTY_COMMENT_IDS,
-    () => comments?.getSnapshot().visibleThreadIds ?? EMPTY_COMMENT_IDS
-  );
-};
-
 export function CommentComposer(props: {
   ariaLabel: string;
   onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
+  focusRef?: React.RefObject<(() => void) | null>;
   initialBody?: Value;
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
@@ -211,26 +148,55 @@ export function CommentComposer(props: {
   return <CommentInput {...props} showAvatar />;
 }
 
+export const isFocusLostOrOnAncestor = (
+  container: HTMLElement | null,
+  active: Element | null
+) => {
+  const doc = container?.ownerDocument ?? document;
+
+  return (
+    !active ||
+    active === doc.body ||
+    active === doc.documentElement ||
+    !active.isConnected ||
+    (container !== null &&
+      active !== container &&
+      container.ownerDocument === active.ownerDocument &&
+      active.contains(container))
+  );
+};
+
 const shouldRestoreComposerFocus = (
   form: HTMLFormElement | null,
   active: Element | null
 ) =>
-  !active ||
-  active === document.body ||
-  active === document.documentElement ||
-  !active.isConnected ||
-  (form !== null && (form.contains(active) || active.contains(form)));
+  isFocusLostOrOnAncestor(form, active) ||
+  Boolean(form && active && form.contains(active));
 
 function CommentFocusRestorer({
+  focusRef,
   formRef,
   restoreTick,
 }: {
+  focusRef?: React.RefObject<(() => void) | null>;
   formRef: React.RefObject<HTMLFormElement | null>;
   restoreTick: number;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const handledTickRef = React.useRef(0);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!focusRef) return undefined;
+    focusRef.current = () => {
+      if (!editor.read.view.isReadOnly()) {
+        editor.api.dom.focus();
+      }
+    };
+    return () => {
+      focusRef.current = null;
+    };
+  }, [editor, focusRef]);
 
   React.useEffect(() => {
     if (readOnly || restoreTick === handledTickRef.current) return;
@@ -248,6 +214,7 @@ function CommentInput({
   ariaLabel,
   autoFocus = false,
   className,
+  focusRef,
   initialBody,
   onAttach,
   onCancel,
@@ -264,6 +231,7 @@ function CommentInput({
   showAvatar: boolean;
   autoFocus?: boolean;
   className?: string;
+  focusRef?: React.RefObject<(() => void) | null>;
   initialBody?: Value;
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
@@ -292,12 +260,32 @@ function CommentInput({
   const [saving, setSaving] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
   const submitting = React.useRef(false);
+  const resetting = React.useRef(false);
   const dirtyRef = React.useRef(false);
+  const unmountedRef = React.useRef(false);
+  const interactionChangeRef = React.useRef(onInteractionChange);
   const formRef = React.useRef<HTMLFormElement>(null);
   const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
 
+  React.useEffect(() => {
+    interactionChangeRef.current = onInteractionChange;
+  }, [onInteractionChange]);
+
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      interactionChangeRef.current?.(false);
+    };
+  }, []);
+
+  const reportInteraction = React.useCallback((blocked: boolean) => {
+    if (unmountedRef.current) return;
+    interactionChangeRef.current?.(blocked);
+  }, []);
+
   const cancel = () => {
-    onInteractionChange?.(false);
+    reportInteraction(false);
     onCancel?.();
   };
   const insertText = (text: string) => {
@@ -336,7 +324,7 @@ function CommentInput({
     submitting.current = true;
     setSaving(true);
     setFailure(null);
-    onInteractionChange?.(true);
+    reportInteraction(true);
     let applied = false;
     try {
       const saved = await onSubmit(nextBody);
@@ -344,22 +332,29 @@ function CommentInput({
         setFailure(describeCommentFailure(saved));
         return;
       }
-      commentEditor.update({ history: 'skip' }).value.replace({
-        children: createCommentValue(),
-        selection: null,
-      });
       applied = true;
       dirtyRef.current = false;
       setCanSubmit(false);
+      if (!unmountedRef.current) {
+        resetting.current = true;
+        try {
+          commentEditor.update({ history: 'skip' }).value.replace({
+            children: createCommentValue(),
+            selection: null,
+          });
+        } finally {
+          resetting.current = false;
+        }
+      }
     } catch (error) {
       setFailure(describeCommentError(error));
     } finally {
       submitting.current = false;
       setSaving(false);
-      if (shouldRestoreFocus) {
+      if (shouldRestoreFocus && !unmountedRef.current) {
         setFocusRestoreTick((tick) => tick + 1);
       }
-      onInteractionChange?.(
+      reportInteraction(
         applied
           ? false
           : Boolean(normalizeBody(commentEditor.read.value().children))
@@ -444,13 +439,15 @@ function CommentInput({
           editor={commentEditor}
           readOnly={saving}
           onValueChange={({ value }) => {
+            if (resetting.current || unmountedRef.current) return;
             dirtyRef.current = true;
             const nextCanSubmit = Boolean(normalizeBody(value.children));
             setCanSubmit(nextCanSubmit);
-            onInteractionChange?.(nextCanSubmit || saving);
+            reportInteraction(nextCanSubmit || submitting.current);
           }}
         >
           <CommentFocusRestorer
+            focusRef={focusRef}
             formRef={formRef}
             restoreTick={focusRestoreTick}
           />
@@ -665,6 +662,7 @@ export function CommentThreadCard({
   const comments = commentsPortal.installed ? commentsPortal.api : null;
   const thread = useCommentThread(id);
   const articleRef = React.useRef<HTMLElement>(null);
+  const replyFocusRef = React.useRef<(() => void) | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
   const interactionsRef = React.useRef<ReadonlySet<string>>(new Set());
@@ -673,30 +671,34 @@ export function CommentThreadCard({
     () => new Set()
   );
   const interactionChangeRef = React.useRef(onInteractionChange);
+  const handledAutoFocusRef = React.useRef(false);
   React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
   }, [onInteractionChange]);
   React.useEffect(() => {
-    if (!autoFocusReply || !comments || !thread) return;
+    if (!autoFocusReply) {
+      handledAutoFocusRef.current = false;
+      return;
+    }
+    if (handledAutoFocusRef.current || !comments || !thread) return;
 
-    const active = document.activeElement;
-    if (
-      !active ||
-      active === document.body ||
-      active === document.documentElement ||
-      !active.isConnected
-    ) {
-      const article = articleRef.current;
-      const fallback =
-        article?.querySelector<HTMLElement>('[contenteditable="true"]') ??
-        article?.querySelector<HTMLElement>(
+    handledAutoFocusRef.current = true;
+    const article = articleRef.current;
+    const doc = article?.ownerDocument ?? document;
+    const active = doc.activeElement;
+    if (isFocusLostOrOnAncestor(article, active)) {
+      if (replyFocusRef.current) {
+        replyFocusRef.current();
+      } else {
+        const target = article?.querySelector<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         );
 
-      if (fallback) {
-        fallback.focus({ preventScroll: true });
-      } else {
-        editor.api.dom.focus();
+        if (target) {
+          target.focus({ preventScroll: true });
+        } else {
+          editor.api.dom.focus();
+        }
       }
     }
   }, [autoFocusReply, comments, editor, thread]);
@@ -784,7 +786,8 @@ export function CommentThreadCard({
         <div className="mt-2 border-t border-border/60 pt-2">
           <CommentComposer
             ariaLabel="Reply to thread"
-            autoFocus={autoFocusReply || replyVersion > 0}
+            autoFocus={replyVersion > 0}
+            focusRef={replyFocusRef}
             key={replyVersion}
             onCancel={() => {
               setReplyInteraction(false);

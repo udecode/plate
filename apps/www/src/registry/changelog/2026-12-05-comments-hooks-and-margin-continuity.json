@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-comments-hooks-and-margin-continuity",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-comments-hooks-and-margin-continuity.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep comment popovers anchored across submit and import comment hooks from platejs/comments/react",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-comment-keep-popovers-anchored-across-51b7892d",
+      "kind": "fix",
+      "summary": "Keep comment popovers mounted and right-margin anchored across submit, remove copied comment store hooks in favor of `platejs/comments/react`, and re-report `onPlaced` only after positioning each anchor.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment", "discussion", "floating-popover"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-comments-hooks-and-margin-continuity",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
