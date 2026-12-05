@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-fix-ink-focus-dock-and-recovery",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-fix-ink-focus-dock-and-recovery.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix InkDock narrow-viewport fit, Draw focus, and ink-demo saved state recovery",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "draw-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/draw-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-demo",
+      "files": [
+        "apps/www/src/registry/examples/ink-demo.tsx",
+        "apps/www/src/registry/examples/values/ink-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-ink-dock-fix-inkdock-narrow-viewport-85fa8ac4",
+      "kind": "fix",
+      "summary": "Fix InkDock narrow-viewport fit, Draw focus, and ink-demo saved state recovery",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock", "draw-toolbar-button", "ink-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-fix-ink-focus-dock-and-recovery",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

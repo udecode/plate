@@ -219,6 +219,7 @@ function DrawToolbarButtonInner() {
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
+  const lastPointerTypeRef = React.useRef('');
   const on = tool !== null && !hidden;
 
   return (
@@ -227,6 +228,9 @@ function DrawToolbarButtonInner() {
       disabled={disabled}
       onClick={() => {
         const ink = editor.plugin(InkPlugin).api;
+        const isTouch = lastPointerTypeRef.current === 'touch';
+
+        lastPointerTypeRef.current = '';
 
         if (on) {
           ink.setTool(null);
@@ -237,7 +241,16 @@ function DrawToolbarButtonInner() {
         const latest = getInkBrushPrefs(editor);
 
         if (hidden) ink.setHidden(false);
-        ink.setTool(toolForInkKind(latest, latest.lastKind));
+        if (
+          ink.setTool(toolForInkKind(latest, latest.lastKind)) &&
+          !isTouch &&
+          !editor.api.dom.isFocused()
+        ) {
+          editor.api.dom.focus();
+        }
+      }}
+      onPointerDown={(event) => {
+        lastPointerTypeRef.current = event.pointerType;
       }}
       pressed={on}
       tooltip="Draw"

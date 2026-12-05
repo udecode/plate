@@ -1,4 +1,5 @@
 import { simulatedPressure } from '../../../internal/penStroke.internal';
+import type { Editor } from '../../core';
 
 /**
  * The layer's `touch-action`: a finger still pans the page natively while the
@@ -109,4 +110,17 @@ export const dispatchInkPassthrough = (
   }
 
   return true;
+};
+
+/**
+ * Focus the view's editable after an ink gesture when it does not already hold
+ * focus so keyboard undo and typing work without clicking through the capture
+ * overlay.
+ */
+export const focusInkView = (view: Editor, layer: HTMLElement) => {
+  const editable = view.api.dom.editable();
+
+  if (editable && !editable.contains(layer.ownerDocument.activeElement)) {
+    editable.focus({ preventScroll: true });
+  }
 };

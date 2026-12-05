@@ -360,6 +360,35 @@ function SwatchRow({
   ));
 }
 
+function CustomColorInput({
+  brush,
+  className,
+  colors,
+  onPick,
+}: {
+  brush: InkBrush;
+  className?: string;
+  colors: typeof INK_HIGHLIGHT_COLORS | typeof INK_PEN_COLORS;
+  onPick: (color: string) => void;
+}) {
+  return (
+    <input
+      aria-label="Custom color"
+      className={cn(
+        'size-5 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-[conic-gradient(#f43f5e,#f59e0b,#22c55e,#06b6d4,#6366f1,#d946ef,#f43f5e)] p-0 data-[custom=true]:ring-2 data-[custom=true]:ring-foreground/80 data-[custom=true]:ring-offset-2 data-[custom=true]:ring-offset-background [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-2 [&::-moz-color-swatch]:border-background [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-2 [&::-webkit-color-swatch]:border-background [&::-webkit-color-swatch-wrapper]:p-[3px]',
+        className
+      )}
+      data-custom={
+        colors.some((swatch) => swatch.value === brush.color) ? 'false' : 'true'
+      }
+      onInput={(event) => onPick(event.currentTarget.value)}
+      title="Custom color"
+      type="color"
+      value={colorInputValue(brush.color)}
+    />
+  );
+}
+
 /**
  * The floating ink dock at the bottom of a view: Pen, Highlighter, Eraser and
  * Lasso with remembered brushes, color swatches, a width flyout, lasso actions,
@@ -708,10 +737,10 @@ export function InkDock() {
 
   return (
     <div
-      className="pointer-events-none sticky top-[calc(100%-1rem)] bottom-4 z-50 flex h-0 items-end justify-center overflow-visible px-4 max-sm:pe-16"
+      className="pointer-events-none sticky top-[calc(100%-1rem)] bottom-4 z-50 flex h-0 items-end justify-center overflow-visible px-2 sm:px-4"
       data-ink-ui=""
     >
-      <div className="relative flex max-w-full flex-col items-center gap-2">
+      <div className="relative flex max-w-full min-w-0 flex-col items-center gap-2">
         {showLasso && (
           <div
             className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl border bg-background/95 p-1 ps-2.5 shadow-md backdrop-blur-md"
@@ -782,7 +811,7 @@ export function InkDock() {
         {showTools && (
           <Toolbar
             aria-label="Ink tools"
-            className="pointer-events-auto max-w-full gap-1 rounded-2xl border bg-background/95 px-2 py-1.5 shadow-lg backdrop-blur-md"
+            className="pointer-events-auto max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-2xl border bg-background/95 px-1.5 py-1 shadow-lg backdrop-blur-md sm:gap-1 sm:px-2 sm:py-1.5"
             data-ink-dock=""
             data-state={collapsed ? 'collapsed' : 'expanded'}
             ref={setPill}
@@ -803,8 +832,8 @@ export function InkDock() {
                   <ToolbarButton
                     className={
                       item.kind === 'lasso'
-                        ? 'size-8 p-0 aria-pressed:bg-muted max-sm:size-9 [&_svg]:size-5!'
-                        : 'size-8 items-end overflow-hidden p-0 aria-pressed:bg-muted max-sm:size-9 [&_svg]:size-7! [&_svg]:translate-y-1.5 [&_svg]:transition-transform aria-pressed:[&_svg]:translate-y-0'
+                        ? 'size-8 p-0 aria-pressed:bg-muted [&_svg]:size-5!'
+                        : 'size-8 items-end overflow-hidden p-0 aria-pressed:bg-muted [&_svg]:size-7! [&_svg]:translate-y-1.5 [&_svg]:transition-transform aria-pressed:[&_svg]:translate-y-0'
                     }
                     key={item.kind}
                     onClick={(event) => setKind(item.kind, event.detail === 0)}
@@ -815,13 +844,24 @@ export function InkDock() {
                   </ToolbarButton>
                 ))}
 
-                <div aria-hidden className="mx-0.5 h-5 w-px bg-border" />
-                <div className="flex items-center justify-between gap-1.5 sm:w-[13.5rem]">
+                <div
+                  aria-hidden
+                  className={cn(
+                    'h-5 w-px shrink-0 bg-border sm:mx-0.5',
+                    activeKind === 'lasso' && 'hidden sm:block'
+                  )}
+                />
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-1.5 sm:w-[13.5rem]',
+                    activeKind === 'lasso' && 'hidden sm:flex'
+                  )}
+                >
                   {activeBrush ? (
-                    <div className="flex items-center gap-1.5 px-1">
+                    <div className="hidden items-center gap-1.5 px-1 sm:flex">
                       <div
                         aria-label="Colors"
-                        className="hidden items-center gap-1.5 sm:flex"
+                        className="flex items-center gap-1.5"
                         role="group"
                       >
                         <SwatchRow
@@ -830,22 +870,10 @@ export function InkDock() {
                           onPick={(color) => setBrush({ color })}
                         />
                       </div>
-                      <input
-                        aria-label="Custom color"
-                        className="size-5 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-[conic-gradient(#f43f5e,#f59e0b,#22c55e,#06b6d4,#6366f1,#d946ef,#f43f5e)] p-0 data-[custom=true]:ring-2 data-[custom=true]:ring-foreground/80 data-[custom=true]:ring-offset-2 data-[custom=true]:ring-offset-background [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-2 [&::-moz-color-swatch]:border-background [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-2 [&::-webkit-color-swatch]:border-background [&::-webkit-color-swatch-wrapper]:p-[3px]"
-                        data-custom={
-                          colors.some(
-                            (swatch) => swatch.value === activeBrush.color
-                          )
-                            ? 'false'
-                            : 'true'
-                        }
-                        onInput={(event) =>
-                          setBrush({ color: event.currentTarget.value })
-                        }
-                        title="Custom color"
-                        type="color"
-                        value={colorInputValue(activeBrush.color)}
+                      <CustomColorInput
+                        brush={activeBrush}
+                        colors={colors}
+                        onPick={(color) => setBrush({ color })}
                       />
                     </div>
                   ) : (
@@ -858,7 +886,7 @@ export function InkDock() {
                   {activeKind !== 'lasso' && (
                     <ToolbarButton
                       aria-expanded={showFlyout}
-                      className="size-8 p-0 max-sm:size-9 [&_svg]:size-5!"
+                      className="size-8 p-0 [&_svg]:size-5!"
                       onClick={(event) => {
                         if (showFlyout) closeFlyout('pick');
                         else openFlyout(event.detail === 0);
@@ -878,11 +906,14 @@ export function InkDock() {
               </>
             )}
 
-            <div aria-hidden className="mx-0.5 h-5 w-px bg-border" />
+            <div
+              aria-hidden
+              className="h-5 w-px shrink-0 bg-border sm:mx-0.5"
+            />
             {hasDigitized && (
               <ToolbarButton
                 aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
-                className="h-8 gap-1 px-2"
+                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
                 data-digitized-mode={digitizedMode}
                 data-slot="ink-dim-toggle"
                 onClick={handleCycleDigitizedMode}
@@ -904,7 +935,7 @@ export function InkDock() {
             {hasApproveHandler && (
               <ToolbarButton
                 aria-label="Approve answers"
-                className="h-8 gap-1 px-2"
+                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
                 data-slot="ink-approve-button"
                 disabled={!canEdit}
                 onClick={handleApprove}
@@ -921,7 +952,7 @@ export function InkDock() {
                 aria-label={
                   sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
                 }
-                className="h-8 gap-1 px-2"
+                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
                 data-slot="ink-send-button"
                 data-state={sentFlash ? 'sent' : undefined}
                 disabled={!canEdit || ownLiveCount === 0}
@@ -947,8 +978,17 @@ export function InkDock() {
               </ToolbarButton>
             )}
             <ToolbarButton
-              className="h-8 gap-1 px-2"
-              onClick={() => editor.plugin(InkPlugin).api.setTool(null)}
+              className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+              onClick={(event) => {
+                const focusFromDock =
+                  event.detail === 0 ||
+                  !!pill?.contains(document.activeElement);
+
+                editor.plugin(InkPlugin).api.setTool(null);
+                if (focusFromDock && !editor.api.dom.isFocused()) {
+                  editor.api.dom.focus();
+                }
+              }}
               tooltip="Done"
             >
               <CheckIcon />
@@ -1022,10 +1062,16 @@ export function InkDock() {
                 {activeBrush && (
                   <div
                     aria-label="Colors"
-                    className="flex items-center gap-2.5 px-1 pb-0.5 sm:hidden"
+                    className="flex items-center gap-2 px-1 pb-0.5 sm:hidden"
                     role="group"
                   >
                     <SwatchRow
+                      brush={activeBrush}
+                      className="size-7"
+                      colors={colors}
+                      onPick={(color) => setBrush({ color })}
+                    />
+                    <CustomColorInput
                       brush={activeBrush}
                       className="size-7"
                       colors={colors}

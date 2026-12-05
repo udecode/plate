@@ -26,6 +26,7 @@ import {
 import { type Editor, HistoryPlugin } from '../../core';
 import {
   dispatchInkPassthrough,
+  focusInkView,
   inkDraws,
   inkPressure,
   inkSamplesOf,
@@ -934,6 +935,9 @@ export const attachInkCapture = ({
     } finally {
       contact = null;
       draw();
+    }
+    if (event.pointerType !== 'touch') {
+      focusInkView(view, layer);
     }
   };
   const onPointerCancel = (event: PointerEvent) => {

@@ -223,6 +223,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-fix-ink-focus-dock-and-recovery",
+      "href": "/registry/changelog/2026-12-05-fix-ink-focus-dock-and-recovery.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix InkDock narrow-viewport fit, Draw focus, and ink-demo saved state recovery",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink-dock", "draw-toolbar-button", "ink-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-fix-light-surface-primary-contrast",
       "href": "/registry/changelog/2026-12-05-fix-light-surface-primary-contrast.json",
       "status": "draft",

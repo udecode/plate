@@ -10,6 +10,7 @@ import {
 import { CommentsPlugin } from 'platejs/comments/react';
 import { InkPlugin } from 'platejs/ink/react';
 import {
+  createEditor,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -56,6 +57,7 @@ import {
   parseSavedInkDemo,
   playInkMarkup,
   readSavedInkDemo,
+  resolveSavedInkDemo,
   type SavedInkDemoState,
   saveInkDemo,
   USERS,
@@ -88,6 +90,15 @@ export default function InkDemo() {
   );
 }
 
+const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
+  ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
+  ...DiscussionKit,
+  CommentsPlugin.configure({
+    initialState: { initialComments: comments },
+  }),
+  ...InkKit,
+];
+
 function InkDemoEditor({
   initialState,
   onReset,
@@ -95,16 +106,20 @@ function InkDemoEditor({
   initialState: SavedInkDemoState;
   onReset: () => void;
 }) {
+  const safeState = React.useMemo(
+    () =>
+      resolveSavedInkDemo(initialState, (state) =>
+        createEditor({
+          initialValue: state.document,
+          plugins: createInkDemoPlugins(state.comments),
+          userId: 'alice',
+        })
+      ),
+    [initialState]
+  );
   const editor = useCreateEditor({
-    initialValue: initialState.document,
-    plugins: [
-      ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
-      ...DiscussionKit,
-      CommentsPlugin.configure({
-        initialState: { initialComments: initialState.comments },
-      }),
-      ...InkKit,
-    ],
+    initialValue: safeState.document,
+    plugins: createInkDemoPlugins(safeState.comments),
     userId: 'alice',
   });
   const persist = React.useCallback(() => {

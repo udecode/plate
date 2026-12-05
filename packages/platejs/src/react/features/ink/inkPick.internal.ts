@@ -8,6 +8,7 @@ import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import type { Editor } from '../../core';
 import {
   dispatchInkPassthrough,
+  focusInkView,
   inkDraws,
   inkSamplesOf,
   isStylusEraser,
@@ -432,11 +433,7 @@ export const attachInkPick = ({
       lasso(current, pointOf(event));
       end();
       pick(current.loop);
-      const editable = view.api.dom.editable();
-
-      if (editable && !editable.contains(layer.ownerDocument.activeElement)) {
-        editable.focus({ preventScroll: true });
-      }
+      focusInkView(view, layer);
 
       return;
     }
@@ -464,6 +461,9 @@ export const attachInkPick = ({
       editor.update((tx) => {
         tx.plugin(BaseInkPlugin).remove(toRemove);
       });
+    }
+    if (event.pointerType !== 'touch') {
+      focusInkView(view, layer);
     }
   };
   const onPointerCancel = (event: PointerEvent) => {

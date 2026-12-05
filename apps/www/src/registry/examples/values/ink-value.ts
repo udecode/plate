@@ -63,6 +63,31 @@ export const INITIAL_INK_DEMO_STATE: SavedInkDemoState = {
   ] as Value,
 };
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isBlockNode = (value: unknown): value is Value[number] =>
+  isPlainRecord(value) &&
+  typeof value.type === 'string' &&
+  Array.isArray(value.children);
+
+const sanitizeSavedDocument = (value: unknown): InitialValue | null => {
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every(isBlockNode) ? value : null;
+  }
+  if (!isPlainRecord(value) || !Array.isArray(value.children)) return null;
+  if (value.children.length === 0 || !value.children.every(isBlockNode)) {
+    return null;
+  }
+  if (value.records === undefined) return value as InitialValue;
+  if (!isPlainRecord(value.records)) return null;
+  if (!('ink-gone' in value.records)) return value as InitialValue;
+
+  const { 'ink-gone': _dropped, ...records } = value.records;
+
+  return { ...value, records } as InitialValue;
+};
+
 /** Raw saved draft, stable across renders for `useSyncExternalStore`. */
 export const readSavedInkDemo = () => localStorage.getItem(VALUE_KEY);
 
@@ -70,9 +95,12 @@ export const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
   try {
     const saved = JSON.parse(raw ?? '{}') as Partial<SavedInkDemoState> | null;
     const { comments, document } = saved ?? {};
+    const safeDocument = sanitizeSavedDocument(document);
 
-    return document && Array.isArray(comments?.threads) && comments.anchors
-      ? { comments, document }
+    return safeDocument &&
+      Array.isArray(comments?.threads) &&
+      isPlainRecord(comments.anchors)
+      ? { comments, document: safeDocument }
       : INITIAL_INK_DEMO_STATE;
   } catch {
     return INITIAL_INK_DEMO_STATE;
@@ -83,6 +111,27 @@ export const saveInkDemo = (state: SavedInkDemoState) =>
   localStorage.setItem(VALUE_KEY, JSON.stringify(state));
 
 export const clearSavedInkDemo = () => localStorage.removeItem(VALUE_KEY);
+
+export const resolveSavedInkDemo = (
+  candidate: SavedInkDemoState,
+  validate: (state: SavedInkDemoState) => { destroy: () => void }
+): SavedInkDemoState => {
+  if (candidate === INITIAL_INK_DEMO_STATE) return candidate;
+
+  let probe: { destroy: () => void } | null = null;
+
+  try {
+    probe = validate(candidate);
+
+    return candidate;
+  } catch {
+    clearSavedInkDemo();
+
+    return INITIAL_INK_DEMO_STATE;
+  } finally {
+    probe?.destroy();
+  }
+};
 
 const PEN_POINTER = {
   bubbles: true,

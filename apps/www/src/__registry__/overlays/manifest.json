@@ -932,7 +932,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "67ca24eabb57a3e77821aa92b691580652df1b326675cf342dfcd409f5dfe133",
+  "generation": "76a985d899f32889305bec2f646f28b4eeaaa1f8120b395697acf3a45a922daa",
   "itemCount": 370,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1875,7 +1875,7 @@
     "r/docx-export.json": "711e3960501ee6b5edc03855732631cd1726b38538d370513e241f3253945309",
     "r/docx-source.json": "93b450e2aa86f989e98b7ea3e7d8fd00ae99b2a75e9246c7342578d846a6721f",
     "r/docx.json": "16c40f27427910ed17df894a759474adcbb986213330ee2a69ab34fbe2f47176",
-    "r/draw-toolbar-button.json": "7b29d4bf8b480cce7a376f562ad205344b464b40c1f1d69d0ceeeb2397381839",
+    "r/draw-toolbar-button.json": "d9db5c42d1e98da30664875bf0fa3b3e3e2d1cdf73a0fbab36399606c362bacf",
     "r/dropdown-chip-static.json": "69356073b9031ef411b484c6a786a9648873372999b2c642a205ab186c0441dc",
     "r/dropdown-chip.json": "a146deaa44bf563a3f9edbecbd55619f3ebfc6b3f32f57714e6b715094a3a145",
     "r/e2ee-room-console.json": "3049b191e83ac386f4533fda526ffbf4ca163566ffd8c0dee0ba6eaa6beb1f70",
@@ -1941,7 +1941,7 @@
     "r/indent-toolbar-button.json": "6a1313ffebbcf8b716d176d4ecf4667561d8ff7b28cc4c84faff71ac56385b93",
     "r/indent.json": "c1ae4680a71460285ee056a66b63d2583fa2a0cf8eaf79e026332b4f0fd960be",
     "r/inert-remote-media.json": "bfce1f6c98a32eab9aea3782d874f56597daf027ccd26713775bb501bd8a7f5c",
-    "r/ink-dock.json": "59aa6776426885be96a655bac86f80d25600531bea4671a080899a5ee5f767e5",
+    "r/ink-dock.json": "45c1ea49bcf87b8a238864fc265dfcafcf4d6bcc62422c8707aedcf46a390d79",
     "r/ink-gestures.json": "6c09a33a1c4480df284ac19d1ac02600b71298eda544d30723f8cf1f85a6a1d8",
     "r/ink-steer-chat.json": "3e75075e6d568bb278d191c489731569fa2d0df586f05a365cd3154bfb174175",
     "r/ink-switch-toolbar-button.json": "a25481b878822416437176d1d70fc07ac89f177e5288743cf35dbbe4c8cb62f1",
