@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-block-handle-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-block-handle-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Block menus: leading icons, block type header, page footer, copy block link, Suggest edits, and compact drags",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-block-handle-menu",
+      "kind": "behavior",
+      "summary": "The handle menu names the selected block type above its items and shows the selected blocks' word and character counts below them, with who last edited the page and when through the new `BlockMenuMetadataProvider`. Add `Copy link to block` (`copyBlockLink`, bound to ⌘⌃L / Ctrl+Alt+L) and bind Duplicate to `mod+d` while blocks are selected. Pointing at or focusing a handle, or opening its menu, outlines its block. Tables, media and other blocks taller than 140px drag as a compact card. The menu opens without animation, is 256px wide, and scrolls inside the viewport on phones.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-block-handle-menu",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-block-handle-menu-2",
+      "kind": "behavior",
+      "summary": "Give every row a leading icon, add `Copy link to block` and `Suggest edits` (shown where the user can propose changes), group rows with separators, and render the same header and footer in the context menu. Menus and submenus open without animation.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-menu"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-block-handle-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

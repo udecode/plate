@@ -4381,6 +4381,7 @@
       "title": "Block Menu",
       "description": "A context menu for block-level operations.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",
@@ -5373,12 +5374,15 @@
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
-        "platejs"
+        "platejs",
+        "sonner"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/editor-tooltip.json",
-        "https://platejs.org/r/plate-ui.json"
+        "https://platejs.org/r/plate-ui.json",
+        "https://platejs.org/r/use-shortcut-props.json",
+        "avatar"
       ],
       "files": [
         {

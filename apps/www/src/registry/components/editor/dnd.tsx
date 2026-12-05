@@ -7,6 +7,7 @@ import {
   Columns2Icon,
   CopyIcon,
   GripVertical,
+  Link2Icon,
   LockIcon,
   LockOpenIcon,
   PlusIcon,
@@ -17,8 +18,10 @@ import {
   type Element,
   ElementApi,
   type NodeKey,
+  NodeApi,
   PathApi,
   SelectionApi,
+  TextApi,
 } from 'platejs';
 import type { DOMDropEdge } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -36,7 +39,9 @@ import {
 import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 
+import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,12 +56,145 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
+import {
+  type ShortcutKeys,
+  useFormatShortcut,
+} from '@/registry/hooks/use-shortcut-props';
 
 const MAX_DRAG_PREVIEWS = 3;
 
+// Taller drags show a compact card, so the drop line stays visible.
+const COMPACT_DRAG_HEIGHT = 140;
+
+const COMPACT_DRAG_TYPES = new Set([
+  'aiBlock',
+  'audio',
+  'board',
+  'callout',
+  'codeBlock',
+  'columnGroup',
+  'database',
+  'details',
+  'file',
+  'image',
+  'mediaEmbed',
+  'syncedBlock',
+  'table',
+  'video',
+]);
+
+const BLOCK_TYPE_LABELS: Record<string, string> = {
+  aiBlock: 'AI block',
+  codeBlock: 'Code block',
+  columnGroup: 'Columns',
+  details: 'Toggle',
+  horizontalRule: 'Divider',
+  mediaEmbed: 'Embed',
+  paragraph: 'Text',
+  syncedBlock: 'Synced block',
+  toc: 'Table of contents',
+};
+
+const LIST_TYPE_LABELS: Record<string, string> = {
+  bulleted: 'Bulleted list',
+  numbered: 'Numbered list',
+  task: 'To-do list',
+};
+
+/** A block's type as the block menu names it, such as `Heading 2`. */
+export const formatBlockTypeLabel = (element: Element) => {
+  const { level, listType, type } = element;
+
+  if (typeof listType === 'string' && LIST_TYPE_LABELS[listType]) {
+    return LIST_TYPE_LABELS[listType];
+  }
+  if (type === 'heading' && typeof level === 'number') {
+    return `Heading ${level}`;
+  }
+
+  const words = type
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase();
+
+  return (
+    BLOCK_TYPE_LABELS[type] ?? words.charAt(0).toUpperCase() + words.slice(1)
+  );
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const createGlyph = (document: Document, paths: readonly string[]) => {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+
+  svg.setAttribute('class', 'shrink-0 text-muted-foreground');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+
+  return svg;
+};
+
+// Nested blocks, such as table cells, read as separate words.
+const readSnippet = (element: Element): string =>
+  element.children.some((child) => TextApi.isText(child))
+    ? NodeApi.string(element)
+    : element.children
+        .map((child) => (ElementApi.isElement(child) ? readSnippet(child) : ''))
+        .filter(Boolean)
+        .join(' ');
+
+const createCompactDragCard = (
+  document: Document,
+  { label, snippet }: { label: string; snippet: string }
+) => {
+  const card = document.createElement('div');
+  const title = document.createElement('div');
+  const text = document.createElement('span');
+
+  card.className =
+    'flex max-w-[260px] flex-col gap-0.5 rounded-lg border border-border/80 bg-popover px-3 py-2 text-popover-foreground shadow-md';
+  card.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+  card.inert = true;
+  card.setAttribute('aria-hidden', 'true');
+  card.setAttribute('data-compact-drag-preview', '');
+  title.className = 'flex min-w-0 items-center gap-2 font-medium text-sm';
+  text.className = 'min-w-0 truncate';
+  text.textContent = label;
+  title.append(
+    createGlyph(document, ['M17 6H3', 'M21 12H3', 'M15 18H3']),
+    text
+  );
+  card.append(title);
+
+  if (snippet) {
+    const line = document.createElement('div');
+
+    line.className = 'min-w-0 truncate text-muted-foreground text-xs';
+    line.textContent = snippet;
+    card.append(line);
+  }
+
+  return card;
+};
+
 /**
  * Start a native block drag from a handle and use the dragged blocks as the
- * drag image, held at the pointer's offset from the first block.
+ * drag image, held at the pointer's offset from the first block. Tall or heavy
+ * blocks, such as tables and media, drag as a compact card instead.
  */
 export const startBlockDrag = (
   editor: Editor,
@@ -72,6 +210,34 @@ export const startBlockDrag = (
   }
 
   const document = event.currentTarget.ownerDocument;
+  const setImage = (image: HTMLElement, x: number, y: number) => {
+    document.body.append(image);
+    event.dataTransfer.setDragImage(image, x, y);
+    // The browser snapshots the image during dragstart.
+    requestAnimationFrame(() => image.remove());
+  };
+  const setCompactImage = () =>
+    setImage(
+      createCompactDragCard(document, {
+        label:
+          drag.previews.length > 1
+            ? `${drag.previews.length} blocks`
+            : formatBlockTypeLabel(element),
+        snippet: readSnippet(element).replace(/\s+/g, ' ').trim(),
+      }),
+      16,
+      16
+    );
+
+  if (
+    editor.read.schema.isVoid(element) ||
+    COMPACT_DRAG_TYPES.has(element.type)
+  ) {
+    setCompactImage();
+
+    return;
+  }
+
   const rect = editor.api.dom.resolveDOMNode(element)?.getBoundingClientRect();
   const image = document.createElement('div');
 
@@ -89,9 +255,15 @@ export const startBlockDrag = (
   }
 
   document.body.append(image);
-  event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
-  // The browser snapshots the image during dragstart.
-  requestAnimationFrame(() => image.remove());
+
+  if (image.getBoundingClientRect().height > COMPACT_DRAG_HEIGHT) {
+    image.remove();
+    setCompactImage();
+
+    return;
+  }
+
+  setImage(image, drag.origin.x, drag.origin.y);
 };
 
 /** The side of the editor pane an external drag can drop on. */
@@ -141,9 +313,14 @@ type ActiveEdgeDrop = { label: string; rect: DropRect; side: ExternalDropEdge };
 type DndState = {
   activeEdgeDrop: ActiveEdgeDrop | null;
   externalDrop: ExternalDropHandler | null;
+  getBlockUrl: ((blockId: string) => string | null) | null;
 };
 
-const dndInitialState: DndState = { activeEdgeDrop: null, externalDrop: null };
+const dndInitialState: DndState = {
+  activeEdgeDrop: null,
+  externalDrop: null,
+  getBlockUrl: null,
+};
 
 type PointerDrag = Pick<
   React.DragEvent,
@@ -325,27 +502,12 @@ export const setExternalDragGhost = (
     emoji.textContent = glyph;
     ghost.append(emoji);
   } else {
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    const page = document.createElementNS(svgNS, 'path');
-    const fold = document.createElementNS(svgNS, 'path');
-
-    svg.setAttribute('class', 'shrink-0 text-muted-foreground');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('height', '14');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', '14');
-    page.setAttribute(
-      'd',
-      'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'
+    ghost.append(
+      createGlyph(document, [
+        'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
+        'M14 2v6h6M8 13h8M8 17h5',
+      ])
     );
-    fold.setAttribute('d', 'M14 2v6h6M8 13h8M8 17h5');
-    svg.append(page, fold);
-    ghost.append(svg);
   }
 
   const text = document.createElement('span');
@@ -396,10 +558,215 @@ export function DndExternalDropProvider({
 type HandleAction = {
   disabled?: boolean;
   icon: React.ReactNode;
+  /** A bound hotkey, printed for the current platform. */
+  keys?: ShortcutKeys;
   label: string;
   run: () => void;
   shortcut?: string;
 };
+
+/** The block link hotkey, as each platform prints it. */
+export const BLOCK_LINK_KEYS = {
+  apple: 'meta+ctrl+l',
+  other: 'ctrl+alt+l',
+} as const;
+
+export const DUPLICATE_BLOCK_KEYS = 'mod+d';
+
+/**
+ * Optional page facts for the block menus. The app knows who edited the page
+ * and how its blocks are linked; the editor does not.
+ */
+export type BlockMenuMetadata = {
+  editedAt?: Date | number | string | null;
+  editedBy?: { avatarUrl?: string | null; name: string } | null;
+  /** The URL that opens the page at a block. Returns null when it has none. */
+  getBlockUrl?: (blockId: string) => string | null;
+};
+
+const BlockMenuMetadataContext = React.createContext<BlockMenuMetadata | null>(
+  null
+);
+
+/** Provides page facts to the block menus of the editor around it. */
+export function BlockMenuMetadataProvider({
+  children,
+  value,
+}: {
+  children: React.ReactNode;
+  value: BlockMenuMetadata;
+}) {
+  const editor = useEditor();
+  const { getBlockUrl } = value;
+
+  // The copy link shortcut runs outside React, so it reads the plugin store.
+  React.useEffect(() => {
+    const dnd = editor.plugin(DndPlugin);
+
+    if (!dnd.installed) return undefined;
+    dnd.store.set({ getBlockUrl: getBlockUrl ?? null });
+
+    return () => {
+      dnd.store.set({ getBlockUrl: null });
+    };
+  }, [editor, getBlockUrl]);
+
+  return (
+    <BlockMenuMetadataContext value={value}>
+      {children}
+    </BlockMenuMetadataContext>
+  );
+}
+
+export function useBlockMenuMetadata() {
+  return React.useContext(BlockMenuMetadataContext);
+}
+
+/** Copies a URL that opens the page at `element`, and toasts the result. */
+export const copyBlockLink = async (editor: Editor, element: Element) => {
+  const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+  const blockId = element.id || editor.key(element);
+  const dnd = editor.plugin(DndPlugin);
+  const getBlockUrl = dnd.installed ? dnd.store.get('getBlockUrl') : null;
+  let url: string | null = null;
+
+  if (blockId && getBlockUrl) url = getBlockUrl(blockId);
+  else if (blockId && win) {
+    const { origin, pathname, search } = win.location;
+
+    url = `${origin}${pathname}${search}#${encodeURIComponent(blockId)}`;
+  }
+
+  const copied =
+    url !== null &&
+    (await win?.navigator.clipboard?.writeText(url).then(
+      () => true,
+      () => false
+    ));
+
+  if (copied) toast.success('Block link copied');
+  else toast.error('Could not copy block link');
+
+  return copied;
+};
+
+// The blocks a block menu acts on: the selected nodes, or the blocks a text
+// selection touches.
+const readMenuBlocks = (editor: Editor) => {
+  if (editor.read.selection.nodeMode()) return editor.read.selection.nodes();
+  if (!editor.read.selection()) return [];
+
+  return editor.read.nodes.blocks({ mode: 'highest' });
+};
+
+/** The selected block's type above the menu items, such as `Heading 1`. */
+export function BlockMenuHeader() {
+  const query = useBlockMenuQuery();
+  const label = useEditorSelector((editor) => {
+    const blocks = readMenuBlocks(editor);
+    const node = blocks[0]?.[0];
+
+    if (blocks.length > 1) return `${blocks.length} blocks`;
+
+    return ElementApi.isElement(node) ? formatBlockTypeLabel(node) : null;
+  });
+
+  if (query || !label) return null;
+
+  return (
+    <div
+      className="truncate px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground select-none"
+      data-slot="block-menu-header"
+    >
+      {label}
+    </div>
+  );
+}
+
+const countLabel = (count: number, noun: string) =>
+  `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
+
+const startOfDay = (date: Date) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+const formatEditedAt = (value: Date | number | string) => {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  const days = Math.round(
+    (startOfDay(new Date()) - startOfDay(date)) / 86_400_000
+  );
+  const time = date.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (days === 0) return `Today at ${time}`;
+  if (days === 1) return `Yesterday at ${time}`;
+
+  return date.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
+/**
+ * Who last edited the page, when, and the selected blocks' word and character
+ * counts, below the menu items.
+ */
+export function BlockMenuFooter() {
+  const query = useBlockMenuQuery();
+  const metadata = useBlockMenuMetadata();
+  const counts = useEditorSelector((editor) => {
+    let characters = 0;
+    let words = 0;
+
+    for (const [node] of readMenuBlocks(editor)) {
+      const text = NodeApi.string(node);
+
+      characters += text.length;
+      words += text.match(/\S+/g)?.length ?? 0;
+    }
+
+    return `${countLabel(words, 'word')}, ${countLabel(characters, 'character')}`;
+  });
+
+  if (query) return null;
+
+  const editedBy = metadata?.editedBy;
+  const editedAt = metadata?.editedAt
+    ? formatEditedAt(metadata.editedAt)
+    : null;
+
+  return (
+    <div
+      className="-mx-1 mt-1 flex shrink-0 flex-col gap-0.5 border-t border-border/60 px-3 pt-1.5 pb-1 text-xs text-muted-foreground tabular-nums select-none"
+      data-slot="block-menu-footer"
+    >
+      {editedBy ? (
+        <>
+          <p className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0">Last edited by </span>
+            {editedBy.avatarUrl && (
+              <Avatar className="size-4 shrink-0">
+                <AvatarImage alt="" src={editedBy.avatarUrl} />
+              </Avatar>
+            )}
+            <span className="truncate font-medium text-foreground/80">
+              {editedBy.name}
+            </span>
+          </p>
+          {editedAt && <p>{editedAt}</p>}
+        </>
+      ) : (
+        editedAt && <p>Last edited {editedAt}</p>
+      )}
+      <p>{counts}</p>
+    </div>
+  );
+}
 
 /**
  * Extra items for the block handle menu, placed among its core actions.
@@ -443,7 +810,13 @@ const firstMenuItem = (from: HTMLElement) =>
  * A search field over a block menu's items. Items call `useBlockMenuMatch` to
  * hide themselves; Enter runs the first match.
  */
-export function BlockMenuSearch({ children }: { children: React.ReactNode }) {
+export function BlockMenuSearch({
+  children,
+  footer,
+}: {
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
   const [query, setQuery] = React.useState('');
   const inputRef = React.useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
@@ -458,11 +831,11 @@ export function BlockMenuSearch({ children }: { children: React.ReactNode }) {
 
   return (
     <BlockMenuQueryContext value={normalizedQuery}>
-      <div className="px-1 pt-0.5 pb-1" data-slot="block-menu-search">
+      <div className="shrink-0 px-1 pt-0.5 pb-1" data-slot="block-menu-search">
         <input
           ref={inputRef}
           aria-label="Search actions"
-          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 [@media(pointer:coarse)]:text-base"
           placeholder="Search actions..."
           type="text"
           value={query}
@@ -481,39 +854,44 @@ export function BlockMenuSearch({ children }: { children: React.ReactNode }) {
           }}
         />
       </div>
-      <div data-slot="block-menu-list">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        data-slot="block-menu-list"
+      >
         {children}
         <p className="hidden px-2 py-1.5 text-sm text-muted-foreground [[data-slot=block-menu-list]:not(:has([role^=menuitem]))>&]:block">
           No actions
         </p>
       </div>
+      {footer}
     </BlockMenuQueryContext>
   );
 }
 
 function HandleActionItem({
-  action: { disabled, icon, label, run, shortcut },
+  action: { disabled, icon, keys, label, run, shortcut },
 }: {
   action: HandleAction;
 }) {
   const editor = useEditor();
-
+  const hotkey = useFormatShortcut()(keys);
   const visible = useBlockMenuMatch(label);
 
   if (!visible) return null;
 
+  const hint = hotkey?.label ?? shortcut;
+
   return (
     <DropdownMenuItem
+      aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
       disabled={disabled}
       finalFocus={() => editor.api.dom.focus()}
       onSelect={run}
     >
       {icon}
       {label}
-      {shortcut && (
-        <DropdownMenuShortcut aria-hidden="true">
-          {shortcut}
-        </DropdownMenuShortcut>
+      {hint && (
+        <DropdownMenuShortcut aria-hidden="true">{hint}</DropdownMenuShortcut>
       )}
     </DropdownMenuItem>
   );
@@ -534,6 +912,7 @@ export function HandleActionsMenu({
   actions = NO_ACTIONS,
   children,
   className,
+  footer,
   onOpenChange,
   open,
   rtl,
@@ -543,6 +922,7 @@ export function HandleActionsMenu({
   actions?: readonly HandleAction[];
   children?: React.ReactNode;
   className?: string;
+  footer?: React.ReactNode;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   rtl: boolean;
@@ -567,7 +947,7 @@ export function HandleActionsMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="w-[248px] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role^=menuitem]]:h-[30px] [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
         side={rtl ? 'right' : 'left'}
         onFinalFocus={(event) => {
@@ -575,7 +955,7 @@ export function HandleActionsMenu({
           editor.api.dom.focus();
         }}
       >
-        <BlockMenuSearch>
+        <BlockMenuSearch footer={footer}>
           <HandleActionItems actions={actions} />
           {children}
         </BlockMenuSearch>
@@ -1013,6 +1393,9 @@ function Draggable(props: RenderNodeWrapperProps) {
       ref={draggableRef}
       className={cn(
         'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
+        // Pointing at a handle, focusing it or opening its menu outlines the
+        // block it acts on, through CSS alone so hover re-renders nothing.
+        '[&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:bg-editor-primary/3 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-editor-primary/40',
         // A table keeps its handle while the pointer is anywhere inside it, so
         // the handles of its cell blocks do not make it flicker. Its row
         // control column stacks above this gutter, and isolate keeps that
@@ -1026,6 +1409,7 @@ function Draggable(props: RenderNodeWrapperProps) {
           !isTable &&
           'not-data-hovered:[&>.editor-gutterLeft]:hidden'
       )}
+      data-actions-open={actionsOpen ? '' : undefined}
       data-locked={ownLocked ? 'true' : undefined}
       onPointerLeave={(event) => {
         const draggable = event.currentTarget;
@@ -1102,17 +1486,28 @@ function Draggable(props: RenderNodeWrapperProps) {
           {menu && (
             <HandleActionsMenu
               className="start-0 top-(--editor-gutter-top) h-6 w-4.5"
+              footer={<BlockMenuFooter />}
               open={actionsOpen}
               rtl={menu.rtl}
               triggerRef={handleRef}
               onOpenChange={setActionsOpen}
             >
+              <BlockMenuHeader />
               {menuExtension?.start}
               <HandleActionItems
                 actions={[
                   {
+                    icon: <Link2Icon />,
+                    keys: BLOCK_LINK_KEYS,
+                    label: 'Copy link to block',
+                    run: () => {
+                      void copyBlockLink(editor, element);
+                    },
+                  },
+                  {
                     disabled: !menu.canDuplicate,
                     icon: <CopyIcon />,
+                    keys: DUPLICATE_BLOCK_KEYS,
                     label: 'Duplicate',
                     run: () => {
                       const at = blockSelection();
@@ -1157,6 +1552,7 @@ function Draggable(props: RenderNodeWrapperProps) {
                 ]}
               />
               {menuExtension?.end}
+              <BlockMenuSeparator />
               <HandleActionItems
                 actions={[
                   {
@@ -1451,6 +1847,31 @@ export const DndPlugin = definePlugin('dnd', {
     },
   },
   shortcuts: {
+    copyBlockLink: {
+      keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
+      handler: ({ editor }) => {
+        const block = readMenuBlocks(editor)[0]?.[0];
+
+        if (!ElementApi.isElement(block)) return false;
+
+        void copyBlockLink(editor, block);
+
+        return true;
+      },
+    },
+    // Only a block selection, so mod+d over text keeps the browser's own use.
+    duplicateBlock: {
+      keys: DUPLICATE_BLOCK_KEYS,
+      handler: ({ editor }) => {
+        if (editor.read.selection.nodeMode() !== 'block') return false;
+
+        editor.update((tx) => {
+          tx.blocks.duplicate();
+        });
+
+        return true;
+      },
+    },
     moveBlockDown: {
       keys: 'mod+shift+arrowdown',
       handler: ({ editor }) =>

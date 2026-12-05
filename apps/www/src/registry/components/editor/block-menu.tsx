@@ -1,5 +1,26 @@
 'use client';
 
+import { cn } from 'cn';
+import {
+  AlignLeftIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CopyIcon,
+  IndentIcon,
+  Link2Icon,
+  ListOrderedIcon,
+  LockIcon,
+  LockOpenIcon,
+  MessageSquareIcon,
+  OutdentIcon,
+  PaletteIcon,
+  PencilLineIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  ScissorsIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import {
   BaseBlockquotePlugin,
   BaseHeadingPlugin,
@@ -9,6 +30,8 @@ import {
   ElementApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
+import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
@@ -21,6 +44,7 @@ import {
   useEditorSelector,
   useSelectionFragmentProp,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import {
@@ -31,6 +55,7 @@ import {
   ContextMenuItem,
   ContextMenuRadioGroup,
   ContextMenuRadioItem,
+  ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
   ContextMenuSubContent,
@@ -38,11 +63,18 @@ import {
   ContextMenuTrigger,
 } from '@/registry/components/editor/context-menu';
 import {
+  BLOCK_LINK_KEYS,
   type BlockHandleMenuExtension,
   BlockHandleMenuContext,
+  BlockMenuFooter,
+  BlockMenuHeader,
   BlockMenuSearch,
   BlockMenuSeparator,
+  copyBlockLink,
+  DndPlugin,
+  DUPLICATE_BLOCK_KEYS,
   useBlockMenuMatch,
+  useBlockMenuQuery,
 } from '@/registry/components/editor/dnd';
 import {
   DropdownMenuCheckboxItem,
@@ -74,6 +106,9 @@ import {
   setLeafFormat,
   toggleBlockquote,
 } from '@/registry/lib/turn-into-block';
+
+const subContentClassName =
+  'animate-none! transition-none! data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
 
 const alignItems = [
   { label: 'Default', value: 'default' },
@@ -245,6 +280,7 @@ type MenuParts = {
     disabled?: boolean;
     value: string;
   }>;
+  Separator: React.ComponentType;
   Shortcut: React.ComponentType<{ children: React.ReactNode }>;
   Sub: React.ComponentType<{ children: React.ReactNode }>;
   SubContent: React.ComponentType<{
@@ -257,12 +293,17 @@ type MenuParts = {
   }>;
 };
 
+function ContextMenuBlockSeparator() {
+  return useBlockMenuQuery() ? null : <ContextMenuSeparator />;
+}
+
 const contextMenuParts: MenuParts = {
   CheckboxItem: ContextMenuCheckboxItem,
   Group: ContextMenuGroup,
   Item: ContextMenuItem,
   RadioGroup: ContextMenuRadioGroup,
   RadioItem: ContextMenuRadioItem,
+  Separator: ContextMenuBlockSeparator,
   Shortcut: ContextMenuShortcut,
   Sub: ContextMenuSub,
   SubContent: ContextMenuSubContent,
@@ -275,6 +316,7 @@ const dropdownMenuParts: MenuParts = {
   Item: DropdownMenuItem,
   RadioGroup: DropdownMenuRadioGroup,
   RadioItem: DropdownMenuRadioItem,
+  Separator: BlockMenuSeparator,
   Shortcut: DropdownMenuShortcut,
   Sub: DropdownMenuSub,
   SubContent: DropdownMenuSubContent,
@@ -384,8 +426,11 @@ function TurnIntoItems({
 
   return (
     <Sub>
-      <SubTrigger disabled={!state.editable}>Turn into</SubTrigger>
-      <SubContent className="w-48">
+      <SubTrigger disabled={!state.editable}>
+        <RefreshCwIcon />
+        Turn into
+      </SubTrigger>
+      <SubContent className={cn('w-48', subContentClassName)}>
         <TurnIntoSubContent parts={parts} state={state} />
       </SubContent>
     </Sub>
@@ -461,8 +506,16 @@ function ColorItems({
 
   return (
     <Sub>
-      <SubTrigger disabled={!state.editable}>Color</SubTrigger>
-      <SubContent className="max-h-[340px] w-[228px] overflow-y-auto">
+      <SubTrigger disabled={!state.editable}>
+        <PaletteIcon />
+        Color
+      </SubTrigger>
+      <SubContent
+        className={cn(
+          'max-h-[340px] w-[228px] overflow-y-auto',
+          subContentClassName
+        )}
+      >
         {textInstalled && (
           <>
             <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
@@ -502,8 +555,59 @@ function ColorItems({
   );
 }
 
+// Mirrors the suggestion toolbar button: hidden where the user cannot propose.
+function SuggestEditsItem({ Item }: { Item: MenuParts['Item'] }) {
+  const editor = useEditor();
+  const guard = useEditorActionGuard();
+  const readOnly = useEditorReadOnly();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const view = useEditorSelector(
+    (current) => current.plugin(AuthoredPlugin).read.view(),
+    { dependsOn: 'authored' }
+  );
+  const viewing = useEditorSelector(
+    (current) => current.read.view.isViewing(),
+    { dependsOn: 'readOnly' }
+  );
+  const visible = useBlockMenuMatch(
+    'Suggest edits',
+    'Suggesting',
+    'Stop suggesting'
+  );
+  const syncReadOnly =
+    syncApi !== null &&
+    (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
+
+  if (!visible || readOnly || viewing || syncReadOnly || !('intent' in view)) {
+    return null;
+  }
+
+  const isSuggesting = view.intent === 'propose';
+  const lockedSuggesting =
+    syncApi !== null && syncStatus.access === 'suggest' && isSuggesting;
+
+  return (
+    <Item
+      disabled={lockedSuggesting}
+      finalFocus={() => {
+        editor.api.dom.focus();
+
+        if (guard && !guard('suggestion')) return;
+
+        editor
+          .plugin(AuthoredPlugin)
+          .api.setView({ intent: isSuggesting ? 'edit' : 'propose' });
+      }}
+    >
+      <PencilLineIcon />
+      {isSuggesting ? 'Stop suggesting' : 'Suggest edits'}
+    </Item>
+  );
+}
+
 function ActionItems({
-  parts: { Item, Shortcut },
+  parts: { Item, Separator, Shortcut },
   state,
 }: {
   parts: MenuParts;
@@ -514,6 +618,7 @@ function ActionItems({
   const formatShortcut = useFormatShortcut();
   const comments = editor.plugin(CommentsPlugin);
   const ai = editor.plugin(AIPlugin);
+  const authoredInstalled = editor.plugin(AuthoredReactPlugin).installed;
   const commentShortcut = formatShortcut(
     comments.installed ? comments.shortcuts.comment?.keys : undefined
   );
@@ -523,6 +628,9 @@ function ActionItems({
 
   return (
     <>
+      {(comments.installed || authoredInstalled || ai.installed) && (
+        <Separator />
+      )}
       {comments.installed && (
         <MenuMatch terms={['Comment']}>
           <Item
@@ -536,6 +644,7 @@ function ActionItems({
               editor.plugin(CommentsPlugin).api.begin();
             }}
           >
+            <MessageSquareIcon />
             Comment
             {commentShortcut && (
               <Shortcut aria-hidden="true">{commentShortcut.label}</Shortcut>
@@ -543,6 +652,7 @@ function ActionItems({
           </Item>
         </MenuMatch>
       )}
+      {authoredInstalled && <SuggestEditsItem Item={Item} />}
       {ai.installed && (
         <MenuMatch terms={['Ask AI']}>
           <Item
@@ -564,6 +674,7 @@ function ActionItems({
               current.api.show();
             }}
           >
+            <SparklesIcon />
             Ask AI
             {aiShortcut && (
               <Shortcut aria-hidden="true">{aiShortcut.label}</Shortcut>
@@ -597,8 +708,11 @@ function FormatItems({
       {state.alignInstalled && (
         <MenuMatch terms={['Align', ...alignItems.map((item) => item.label)]}>
           <Sub>
-            <SubTrigger disabled={!state.editable}>Align</SubTrigger>
-            <SubContent className="w-48">
+            <SubTrigger disabled={!state.editable}>
+              <AlignLeftIcon />
+              Align
+            </SubTrigger>
+            <SubContent className={cn('w-48', subContentClassName)}>
               <RadioGroup
                 value={
                   alignItems.find((item) => item.value === state.alignValue)
@@ -653,6 +767,7 @@ function FormatItems({
                 indent.update.increase();
               }}
             >
+              <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
               Indent
             </Item>
           </MenuMatch>
@@ -673,6 +788,7 @@ function FormatItems({
                 indent.update.decrease();
               }}
             >
+              <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />
               Outdent
             </Item>
           </MenuMatch>
@@ -692,6 +808,7 @@ function FormatItems({
                 list.update.restart();
               }}
             >
+              <RotateCcwIcon />
               Restart numbering
             </Item>
           </MenuMatch>
@@ -706,6 +823,7 @@ function FormatItems({
                 list.update.continue();
               }}
             >
+              <ListOrderedIcon />
               Continue numbering
             </Item>
           </MenuMatch>
@@ -731,6 +849,7 @@ function MoveItems({ editable }: { editable: boolean }) {
             editor.api.transfer.move({ announce: 'Moved up', to: 'previous' });
           }}
         >
+          <ArrowUpIcon />
           Move up
         </ContextMenuItem>
       </MenuMatch>
@@ -741,6 +860,7 @@ function MoveItems({ editable }: { editable: boolean }) {
             editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
           }}
         >
+          <ArrowDownIcon />
           Move down
         </ContextMenuItem>
       </MenuMatch>
@@ -755,10 +875,13 @@ function BlockHandleMenuStart() {
   const state = useBlockMenuState();
 
   return (
-    <DropdownMenuGroup>
-      <TurnIntoItems parts={dropdownMenuParts} state={state} />
-      <ColorItems parts={dropdownMenuParts} state={state} />
-    </DropdownMenuGroup>
+    <>
+      <DropdownMenuGroup>
+        <TurnIntoItems parts={dropdownMenuParts} state={state} />
+        <ColorItems parts={dropdownMenuParts} state={state} />
+      </DropdownMenuGroup>
+      <BlockMenuSeparator />
+    </>
   );
 }
 
@@ -916,7 +1039,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
-        className="w-[248px] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
@@ -971,16 +1094,50 @@ function BlockContextMenuItems() {
   );
   const { canToggle, isSelectionAllLocked, isSelectionOwnLocked } =
     selectionLock;
+  const formatShortcut = useFormatShortcut();
+  // The hotkeys are DndPlugin's, so they show only where it binds them.
+  const dndInstalled = editor.plugin(DndPlugin).installed;
+  const linkShortcut = formatShortcut(
+    dndInstalled ? BLOCK_LINK_KEYS : undefined
+  );
+  const duplicateShortcut = formatShortcut(
+    dndInstalled ? DUPLICATE_BLOCK_KEYS : undefined
+  );
+
   return (
-    <BlockMenuSearch>
+    <BlockMenuSearch footer={<BlockMenuFooter />}>
+      <BlockMenuHeader />
       <ContextMenuGroup>
         <TurnIntoItems parts={contextMenuParts} state={state} />
         <ColorItems parts={contextMenuParts} state={state} />
       </ContextMenuGroup>
+      <ContextMenuBlockSeparator />
 
       <ContextMenuGroup>
+        <MenuMatch terms={['Copy link to block']}>
+          <ContextMenuItem
+            aria-keyshortcuts={linkShortcut?.ariaKeyShortcuts}
+            disabled={!hasSelection}
+            onSelect={() => {
+              const block = readBlocks(editor)[0]?.[0];
+
+              if (ElementApi.isElement(block)) {
+                void copyBlockLink(editor, block);
+              }
+            }}
+          >
+            <Link2Icon />
+            Copy link to block
+            {linkShortcut && (
+              <ContextMenuShortcut aria-hidden="true">
+                {linkShortcut.label}
+              </ContextMenuShortcut>
+            )}
+          </ContextMenuItem>
+        </MenuMatch>
         <MenuMatch terms={['Duplicate']}>
           <ContextMenuItem
+            aria-keyshortcuts={duplicateShortcut?.ariaKeyShortcuts}
             disabled={!can.duplicate}
             onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
@@ -990,7 +1147,13 @@ function BlockContextMenuItems() {
               });
             }}
           >
+            <CopyIcon />
             Duplicate
+            {duplicateShortcut && (
+              <ContextMenuShortcut aria-hidden="true">
+                {duplicateShortcut.label}
+              </ContextMenuShortcut>
+            )}
           </ContextMenuItem>
         </MenuMatch>
         <MenuMatch terms={['Delete']}>
@@ -1002,15 +1165,24 @@ function BlockContextMenuItems() {
               editor.update.nodes.remove();
             }}
           >
+            <Trash2Icon />
             Delete
             <ContextMenuShortcut aria-hidden="true">Del</ContextMenuShortcut>
           </ContextMenuItem>
         </MenuMatch>
-        <ActionItems parts={contextMenuParts} state={state} />
+      </ContextMenuGroup>
+
+      <ActionItems parts={contextMenuParts} state={state} />
+      <ContextMenuBlockSeparator />
+      <ContextMenuGroup>
         <MoveItems editable={editable} />
       </ContextMenuGroup>
 
+      {(state.indentInstalled ||
+        state.alignInstalled ||
+        state.numberedActive) && <ContextMenuBlockSeparator />}
       <FormatItems parts={contextMenuParts} state={state} />
+      <ContextMenuBlockSeparator />
 
       <ContextMenuGroup>
         <MenuMatch terms={['Cut']}>
@@ -1024,6 +1196,7 @@ function BlockContextMenuItems() {
               });
             }}
           >
+            <ScissorsIcon />
             Cut
           </ContextMenuItem>
         </MenuMatch>
@@ -1046,6 +1219,7 @@ function BlockContextMenuItems() {
                 });
               }}
             >
+              {isSelectionOwnLocked ? <LockOpenIcon /> : <LockIcon />}
               {isSelectionOwnLocked
                 ? 'Unlock block'
                 : isSelectionAllLocked

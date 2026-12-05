@@ -1,5 +1,5 @@
 {
-  "generation": "da82c8c245a9a1fa4b188a640e99f5223a857d01b8c08b297391af7e80f74329",
+  "generation": "a2ab10bca1040f550d5d84ed2ac02b54a715efda6a1023069663207b6c4f0474",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4472,7 +4472,9 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -5485,12 +5487,15 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "sonner"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/editor-tooltip",
-            "@plate/plate-ui"
+            "@plate/plate-ui",
+            "@plate/use-shortcut-props",
+            "avatar"
           ]
         },
         {
@@ -19553,7 +19558,9 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -20566,12 +20573,15 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "sonner"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/editor-tooltip",
-            "@plate/plate-ui"
+            "@plate/plate-ui",
+            "@plate/use-shortcut-props",
+            "avatar"
           ]
         },
         {
@@ -34632,7 +34642,9 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -35645,12 +35657,15 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "sonner"
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/editor-tooltip",
-            "@plate/plate-ui"
+            "@plate/plate-ui",
+            "@plate/use-shortcut-props",
+            "avatar"
           ]
         },
         {

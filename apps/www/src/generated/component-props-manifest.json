@@ -3571,8 +3571,26 @@
     ],
     "dnd": [
       {
+        "name": "BlockMenuMetadataProvider",
+        "props": [
+          {
+            "name": "value",
+            "required": true,
+            "type": "BlockMenuMetadata"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "description": "Provides page facts to the block menus of the editor around it."
+      },
+      {
         "name": "BlockMenuSearch",
-        "props": [],
+        "props": [
+          {
+            "name": "footer",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
         "source": "apps/www/src/registry/components/editor/dnd.tsx",
         "dataAttributes": [
           {
@@ -3637,6 +3655,11 @@
             "name": "className",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "footer",
+            "required": false,
+            "type": "React.ReactNode"
           },
           {
             "name": "style",
