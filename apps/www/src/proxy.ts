@@ -66,12 +66,27 @@ export function getMarkdownRewrite(pathname: string) {
 }
 
 export function proxy(request: NextRequest) {
-  const pathname = getMarkdownRewrite(request.nextUrl.pathname);
+  const { pathname: requestPathname } = request.nextUrl;
+
+  if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
+    const response = NextResponse.next();
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return response;
+  }
+
+  if (requestPathname === '/og.png') {
+    const url = request.nextUrl.clone();
+    url.pathname = '/og';
+
+    return NextResponse.rewrite(url);
+  }
+
+  const pathname = getMarkdownRewrite(requestPathname);
 
   if (
     !pathname ||
-    pathname === request.nextUrl.pathname ||
-    (!request.nextUrl.pathname.endsWith('.md') &&
+    pathname === requestPathname ||
+    (!requestPathname.endsWith('.md') &&
       !prefersMarkdown(request.headers.get('accept')))
   ) {
     return NextResponse.next();
@@ -85,6 +100,9 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    '/dev',
+    '/dev/:path*',
+    '/og.png',
     '/docs',
     '/docs.md',
     '/docs/:path*',

@@ -1,5 +1,7 @@
 import { ImageResponse } from 'next/og';
 
+import { siteConfig } from '@/config/site';
+
 async function loadAssets(): Promise<
   Array<{ data: Buffer; name: string; style: 'normal'; weight: 400 | 600 }>
 > {
@@ -67,12 +69,14 @@ function getDescriptionTypography(length: number) {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const title = truncateText(
-    normalizeText(searchParams.get('title')) || 'Plate',
-    110
-  );
+  const rawTitle = normalizeText(searchParams.get('title'));
+  const title = truncateText(rawTitle || siteConfig.name, 110);
   const rawDescription = normalizeText(searchParams.get('description'));
-  const description = rawDescription ? truncateText(rawDescription, 215) : '';
+  const description = rawDescription
+    ? truncateText(rawDescription, 215)
+    : rawTitle
+      ? ''
+      : truncateText(siteConfig.description, 215);
 
   const titleTypography = getTitleTypography(title.length);
   const descriptionTypography = getDescriptionTypography(description.length);
