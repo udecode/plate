@@ -48,7 +48,7 @@ export const TEST_SLOW_SHARDS = Object.freeze([
   }),
   Object.freeze({
     areas: ['tooling', 'apps/plite'],
-    cores: 4,
+    cores: 8,
     holds: [],
     id: 'tooling-core',
     matches: (file) =>
