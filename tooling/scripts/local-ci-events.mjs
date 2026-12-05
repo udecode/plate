@@ -179,7 +179,7 @@ export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
 export const startsBrokenStreak = (events) =>
   events.findLast(isRunEvent)?.kind !== 'broken';
 
-export const TRIAGE_DRIFT_COOLDOWN_MS = 2 * 3_600_000;
+export const TRIAGE_DRIFT_COOLDOWN_MS = 12 * 3_600_000;
 
 export const shouldEmitTriageEvent = (
   events,
