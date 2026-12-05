@@ -302,13 +302,19 @@ function MountedFontColorToolbarButton({
 /**
  * One menu for text and background color, with named swatches instead of a
  * custom picker. Renders nothing when neither color plugin is installed.
+ * `swatch` renders a boxed "A" tile showing the current colors and opens the
+ * menu without animation.
  */
 export function TextColorToolbarButton({
   children,
+  className,
   tooltip = 'Text color',
+  variant = 'default',
 }: {
-  children: React.ReactNode;
+  children?: React.ReactNode;
+  className?: string;
   tooltip?: string;
+  variant?: 'default' | 'swatch';
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -358,32 +364,56 @@ export function TextColorToolbarButton({
   return (
     <DropdownMenu modal={false} onOpenChange={setOpen} open={open}>
       <DropdownMenuTrigger>
-        <ToolbarButton
-          className="gap-0.5 px-1.5"
-          disabled={readOnly}
-          pressed={open}
-          tooltip={tooltip}
-          isDropdown
-        >
-          <span className="relative inline-flex">
-            {children}
-            {(current.text || current.background) && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full"
-                data-slot="color-indicator"
-                style={{
-                  backgroundColor: current.text ?? current.background,
-                }}
-              />
-            )}
-          </span>
-        </ToolbarButton>
+        {variant === 'swatch' ? (
+          <ToolbarButton
+            className={className}
+            data-slot="text-color-swatch"
+            disabled={readOnly}
+            pressed={open}
+            tooltip={tooltip}
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-[18px] items-center justify-center rounded-[5px] border border-foreground/20 text-xs leading-none font-semibold"
+              style={{
+                backgroundColor: current.background,
+                color: current.text,
+              }}
+            >
+              A
+            </span>
+          </ToolbarButton>
+        ) : (
+          <ToolbarButton
+            className={cn('gap-0.5 px-1.5', className)}
+            disabled={readOnly}
+            pressed={open}
+            tooltip={tooltip}
+            isDropdown
+          >
+            <span className="relative inline-flex">
+              {children}
+              {(current.text || current.background) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full"
+                  data-slot="color-indicator"
+                  style={{
+                    backgroundColor: current.text ?? current.background,
+                  }}
+                />
+              )}
+            </span>
+          </ToolbarButton>
+        )}
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
         align="start"
-        className="ignore-click-outside/toolbar max-h-[340px] w-[228px] overflow-y-auto rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+        className={cn(
+          variant === 'swatch' && 'animate-none! transition-none!',
+          'ignore-click-outside/toolbar max-h-[340px] w-[228px] overflow-y-auto rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
+        )}
         data-editor-keep-selection-visible=""
         data-slot="text-color-menu"
         onFinalFocus={(event) => {

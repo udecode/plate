@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-floating-toolbar-selection-card",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-floating-toolbar-selection-card.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Render the desktop floating toolbar as a vertical selection card",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "more-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/more-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-floating-toolbar-render-desktop-vertical-selection-6ff1356b",
+      "kind": "behavior",
+      "summary": "On desktop, opens below the selection (`bottom-start`) as a rounded card with no open animation, and provides `useFloatingToolbarSurface()` (`'card'` or `'keyboard'`) to its children. The touch keyboard dock is unchanged.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-selection-card",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-floating-toolbar-selection-card-2",
+      "kind": "behavior",
+      "summary": "In the desktop card, renders a turn-into row, two 5-icon formatting rows (text color, bold, italic, underline, clear formatting; link, strikethrough, code, inline equation, more), a Comment / reaction / Suggest row, `Quick actions` AI presets, and an `Edit with AI` footer. Controls whose plugin is missing are left out. The touch dock keeps the horizontal strip. Now depends on `use-chat` to submit the AI presets.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar-buttons"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-selection-card",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-floating-toolbar-selection-card-3",
+      "kind": "behavior",
+      "summary": "Adds `variant=\"card\"`, a full-width row with the block icon, label, and a chevron that opens the menu to the right.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["turn-into-toolbar-button"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-selection-card",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-floating-toolbar-selection-card-4",
+      "kind": "behavior",
+      "summary": "`TextColorToolbarButton` adds `variant=\"swatch\"` (a boxed \"A\" showing the current colors) and `className`; `children` is now optional.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-color-toolbar-button"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-selection-card",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-floating-toolbar-selection-card-5",
+      "kind": "behavior",
+      "summary": "Accept `className`; `CommentToolbarButton` also accepts `children`, and `MoreToolbarButton` accepts `variant=\"card\"` to open its menu without animation.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment-toolbar-button",
+        "suggestion-toolbar-button",
+        "more-toolbar-button"
+      ],
+      "source": {
+        "line": 18,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-floating-toolbar-selection-card",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

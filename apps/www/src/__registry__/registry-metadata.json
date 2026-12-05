@@ -1,5 +1,5 @@
 {
-  "generation": "a9f3044952be492f4f09ede17d60bf7548916a897b117a4697faf717bd537737",
+  "generation": "8f26636c9b95a1f0cad513c0b68673a729d987e65cc2dd77f44dc772fe412ec8",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2221,6 +2221,7 @@
           "title": "More Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -2378,6 +2379,7 @@
           "title": "Turn Into Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -5756,14 +5758,21 @@
           "type": "registry:component",
           "description": "Default formatting buttons and kit for the floating toolbar.",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-toolbar-button",
+            "@plate/clear-formatting-toolbar-button",
+            "@plate/comment",
             "@plate/comment-toolbar-button",
             "@plate/editor",
+            "@plate/editor-dropdown-menu",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
             "@plate/font-color-toolbar-button",
@@ -9042,6 +9051,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/ai-config",
+            "@plate/ai-toolbar-button",
             "@plate/comment",
             "@plate/user-directory"
           ]
@@ -17291,6 +17301,7 @@
           "title": "More Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -17448,6 +17459,7 @@
           "title": "Turn Into Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -20823,14 +20835,21 @@
           "type": "registry:component",
           "description": "Default formatting buttons and kit for the floating toolbar.",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-toolbar-button",
+            "@plate/clear-formatting-toolbar-button",
+            "@plate/comment",
             "@plate/comment-toolbar-button",
             "@plate/editor",
+            "@plate/editor-dropdown-menu",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
             "@plate/font-color-toolbar-button",
@@ -24109,6 +24128,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/ai-config",
+            "@plate/ai-toolbar-button",
             "@plate/comment",
             "@plate/user-directory"
           ]
@@ -32358,6 +32378,7 @@
           "title": "More Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -32515,6 +32536,7 @@
           "title": "Turn Into Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -35888,14 +35910,21 @@
           "type": "registry:component",
           "description": "Default formatting buttons and kit for the floating toolbar.",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-toolbar-button",
+            "@plate/clear-formatting-toolbar-button",
+            "@plate/comment",
             "@plate/comment-toolbar-button",
             "@plate/editor",
+            "@plate/editor-dropdown-menu",
             "@plate/equation-toolbar-button",
             "@plate/floating-toolbar",
             "@plate/font-color-toolbar-button",
@@ -39174,6 +39203,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/ai-config",
+            "@plate/ai-toolbar-button",
             "@plate/comment",
             "@plate/user-directory"
           ]

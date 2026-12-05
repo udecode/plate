@@ -120,7 +120,14 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
     : undefined;
 };
 
-export function CommentToolbarButton() {
+/** Starts a comment on the selection; renders the comment icon when given no children. */
+export function CommentToolbarButton({
+  children,
+  className,
+}: {
+  children?: React.ReactNode;
+  className?: string;
+}) {
   const editor = useEditor();
   const comments = editor.plugin(CommentsPlugin);
   const guard = useEditorActionGuard();
@@ -145,6 +152,7 @@ export function CommentToolbarButton() {
     <ToolbarButton
       tooltip="Comment"
       {...shortcutProps}
+      className={className}
       disabled={!hasSelection || (syncReadOnly && !guard)}
       onClick={() => {
         if (guard && !guard('comment')) return;
@@ -152,7 +160,7 @@ export function CommentToolbarButton() {
       }}
       data-editor-prevent-overlay
     >
-      <MessageSquareTextIcon />
+      {children ?? <MessageSquareTextIcon />}
     </ToolbarButton>
   );
 }

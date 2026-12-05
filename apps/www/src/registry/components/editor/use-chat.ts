@@ -45,17 +45,21 @@ import {
   isAIVisiblePath,
   serializeAIVisibleMarkdown,
 } from '@/registry/components/editor/ai-config';
+import {
+  type InlineAIChat,
+  InlineAIChatContext,
+  type InlineAIIntent,
+} from '@/registry/components/editor/ai-toolbar-button';
 import { createCommentValue } from '@/registry/components/editor/comment';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
+
+export { type InlineAIChat, InlineAIChatContext, type InlineAIIntent };
 
 export const aiUser: UserProfile = {
   id: 'ai',
   name: 'AI',
   avatarUrl: 'https://api.dicebear.com/9.x/bottts/svg?seed=ai',
 };
-
-/** What one inline Ask AI request does with the document. */
-export type InlineAIIntent = 'comment' | 'edit' | 'generate' | 'table';
 
 type BlockRef = { markdown: string; ref: string };
 
@@ -141,37 +145,6 @@ type InlineAIRequest =
       ok: true;
       tableCells?: readonly AILockedBlockRef[];
     }>;
-
-/** The inline Ask AI controller that `AIKit` provides to its menu. */
-export type InlineAIChat = Readonly<{
-  /** `true` when an `InlineAITransportProvider` marks the transport as a demo. */
-  demoMode: boolean;
-  /** The intent of the latest request, or `null` before the first one. */
-  intent: InlineAIIntent | null;
-  /** `submitted` until the first chunk arrives, then `streaming`. */
-  status: ChatStatus;
-  /** The latest error or refusal, shown in the menu. */
-  error: string | null;
-  /** Discards the latest output and sends its prompt again. */
-  reload: () => boolean;
-  /** Stops the request and closes the menu. */
-  reset: () => void;
-  /** Stops the request and keeps what already landed for review. */
-  stop: () => void;
-  /**
-   * Sends `prompt` about the current selection; `false` when refused. While a
-   * draft is in review, `prompt` refines that draft instead of starting over.
-   */
-  submit: (
-    prompt: string,
-    options?: Readonly<{ editor?: Editor; intent?: InlineAIIntent }>
-  ) => boolean;
-}>;
-
-/** Provided by `AIKit` around each editor root. */
-export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
-  null
-);
 
 const isBusy = (status: ChatStatus) =>
   status === 'submitted' || status === 'streaming';

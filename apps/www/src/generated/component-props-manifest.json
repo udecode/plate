@@ -3266,6 +3266,25 @@
         ]
       }
     ],
+    "comment-toolbar-button": [
+      {
+        "name": "CommentToolbarButton",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/comment-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-prevent-overlay"
+          }
+        ],
+        "description": "Starts a comment on the selection; renders the comment icon when given no children."
+      }
+    ],
     "cursor-chat": [
       {
         "name": "BoardCursorChatSurface",
@@ -5208,10 +5227,21 @@
         "name": "TextColorToolbarButton",
         "props": [
           {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
             "name": "tooltip",
             "required": false,
             "type": "string",
             "default": "'Text color'"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'default' | 'swatch'",
+            "default": "'default'"
           }
         ],
         "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx",
@@ -5223,11 +5253,12 @@
             "name": "data-slot",
             "values": [
               "color-indicator",
-              "text-color-menu"
+              "text-color-menu",
+              "text-color-swatch"
             ]
           }
         ],
-        "description": "One menu for text and background color, with named swatches instead of a custom picker. Renders nothing when neither color plugin is installed."
+        "description": "One menu for text and background color, with named swatches instead of a custom picker. Renders nothing when neither color plugin is installed. `swatch` renders a boxed \"A\" tile showing the current colors and opens the menu without animation."
       }
     ],
     "footnote": [
@@ -6333,6 +6364,25 @@
         ],
         "source": "apps/www/src/registry/components/editor/mobile-diff.tsx",
         "description": "One-thumb mobile swipe review deck bound to live `AuthoredPlugin` suggestion groups. Swipe right to accept, swipe left to reject, or tap the thumb-zone buttons; locks horizontal drag cleanly against Safari vertical scrolling."
+      }
+    ],
+    "more-toolbar-button": [
+      {
+        "name": "MoreToolbarButton",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'card' | 'default'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/more-toolbar-button.tsx",
+        "description": "`card` opens the menu without animation."
       }
     ],
     "page-ai-menu": [
@@ -9191,6 +9241,19 @@
         "description": "Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`), Accept/Reject and advance (`Mod+Shift+Y` / `Mod+Shift+U` and `Mod+Alt+Y/N`), author filtering, related-change resolution, undoable bulk decisions, and a `Markup | Final | Original` view toggle."
       }
     ],
+    "suggestion-toolbar-button": [
+      {
+        "name": "SuggestionToolbarButton",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/suggestion-toolbar-button.tsx"
+      }
+    ],
     "supertags": [
       {
         "name": "ActionButtonElement",
@@ -10072,6 +10135,32 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/toolbar-overlay.tsx"
+      }
+    ],
+    "turn-into-toolbar-button": [
+      {
+        "name": "TurnIntoToolbarButton",
+        "props": [
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'card' | 'default'",
+            "default": "'default'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "turn-into-card-trigger"
+            ]
+          }
+        ],
+        "description": "`card` renders a full-width row with the current block's icon, label, and a trailing chevron, and opens the menu to the side without animation."
       }
     ],
     "upload": [

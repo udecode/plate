@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   CheckIcon,
   KeyboardIcon,
@@ -28,21 +29,32 @@ import {
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
-export function MoreToolbarButton() {
+/** `card` opens the menu without animation. */
+export function MoreToolbarButton(props: {
+  className?: string;
+  variant?: 'card' | 'default';
+}) {
   const editor = useOptionalEditor();
 
   if (!editor) {
     return (
-      <ToolbarButton tooltip="More formatting" disabled>
+      <ToolbarButton
+        className={props.className}
+        tooltip="More formatting"
+        disabled
+      >
         <MoreHorizontalIcon />
       </ToolbarButton>
     );
   }
 
-  return <MountedMoreToolbarButton />;
+  return <MountedMoreToolbarButton {...props} />;
 }
 
-function MountedMoreToolbarButton() {
+function MountedMoreToolbarButton({
+  className,
+  variant = 'default',
+}: React.ComponentProps<typeof MoreToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
@@ -83,6 +95,7 @@ function MountedMoreToolbarButton() {
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
         <ToolbarButton
+          className={className}
           disabled={!kbdEnabled && !scriptEnabled}
           pressed={open}
           tooltip="More formatting"
@@ -92,7 +105,10 @@ function MountedMoreToolbarButton() {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        className="ignore-click-outside/toolbar flex min-w-[180px] flex-col overflow-y-auto"
+        className={cn(
+          variant === 'card' && 'animate-none! transition-none!',
+          'ignore-click-outside/toolbar flex min-w-[180px] flex-col overflow-y-auto'
+        )}
         align="start"
         onFinalFocus={(event) => {
           event.preventDefault();

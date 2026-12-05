@@ -10,7 +10,7 @@ import * as React from 'react';
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
-export function SuggestionToolbarButton() {
+export function SuggestionToolbarButton({ className }: { className?: string }) {
   const installed = useEditorSelector(
     (editor) => editor.plugin(AuthoredReactPlugin).installed,
     { dependsOn: 'configuration' }
@@ -18,10 +18,10 @@ export function SuggestionToolbarButton() {
 
   if (!installed) return null;
 
-  return <SuggestionToolbarButtonContent />;
+  return <SuggestionToolbarButtonContent className={className} />;
 }
 
-function SuggestionToolbarButtonContent() {
+function SuggestionToolbarButtonContent({ className }: { className?: string }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const syncApi = useSyncApi(editor);
@@ -48,6 +48,7 @@ function SuggestionToolbarButtonContent() {
 
   return (
     <ToolbarButton
+      className={className}
       disabled={lockedSuggesting}
       pressed={isSuggesting}
       onClick={() => {

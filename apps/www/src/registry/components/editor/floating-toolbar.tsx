@@ -29,6 +29,16 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
+export type FloatingToolbarSurface = 'card' | 'keyboard';
+
+const FloatingToolbarSurfaceContext =
+  React.createContext<FloatingToolbarSurface | null>(null);
+
+/** Which surface hosts the floating toolbar content, or null outside one. */
+export function useFloatingToolbarSurface() {
+  return React.use(FloatingToolbarSurfaceContext);
+}
+
 export function FloatingToolbar({
   children,
   showInReadOnly = false,
@@ -338,7 +348,9 @@ function KeyboardToolbar({
       style={{ top: viewportBottom }}
       className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
     >
-      {children}
+      <FloatingToolbarSurfaceContext value="keyboard">
+        {children}
+      </FloatingToolbarSurfaceContext>
     </Toolbar>,
     ownerDoc.body
   );
@@ -624,19 +636,14 @@ function PositionedFloatingToolbar({
     hideWhenClipped: !holdPosition,
     open: true,
     middleware: [
-      offset(12),
+      offset(8),
       flip({
-        fallbackPlacements: [
-          'top-start',
-          'top-end',
-          'bottom-start',
-          'bottom-end',
-        ],
+        fallbackPlacements: ['top-start', 'bottom-end', 'top-end'],
         padding: 12,
       }),
       shift({ padding: 8 }),
     ],
-    placement: 'top',
+    placement: 'bottom-start',
     onOpenChange,
   });
   const dismiss = useDismiss(floating.context, {
@@ -685,9 +692,11 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-[10px] border border-border/80 bg-popover p-1 whitespace-nowrap opacity-100 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] [scrollbar-width:none] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden [&::-webkit-scrollbar]:hidden"
+      className="absolute z-50 w-fit max-w-[calc(100vw-1rem)] animate-none rounded-[14px] border border-border/80 bg-popover p-1.5 opacity-100 shadow-[0_12px_32px_-8px_rgba(15,15,15,0.16),0_2px_6px_-1px_rgba(15,15,15,0.06)] transition-none dark:shadow-[0_14px_36px_-6px_rgba(0,0,0,0.6),0_0_0_1px_rgba(0,0,0,0.3)] print:hidden"
     >
-      {children}
+      <FloatingToolbarSurfaceContext value="card">
+        {children}
+      </FloatingToolbarSurfaceContext>
     </Toolbar>
   );
 }

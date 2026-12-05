@@ -3,12 +3,48 @@
 import { cn } from 'cn';
 import { SparklesIcon } from 'lucide-react';
 import { AIPlugin } from 'platejs/ai/react';
-import { useEditor, useEditorReadOnly } from 'platejs/react';
+import { type Editor, useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
+
+/** What one inline Ask AI request does with the document. */
+export type InlineAIIntent = 'comment' | 'edit' | 'generate' | 'table';
+
+export type InlineAIChatStatus = 'error' | 'ready' | 'streaming' | 'submitted';
+
+/** The inline Ask AI controller that `AIKit` provides to its menu. */
+export type InlineAIChat = Readonly<{
+  /** `true` when an `InlineAITransportProvider` marks the transport as a demo. */
+  demoMode: boolean;
+  /** The intent of the latest request, or `null` before the first one. */
+  intent: InlineAIIntent | null;
+  /** `submitted` until the first chunk arrives, then `streaming`. */
+  status: InlineAIChatStatus;
+  /** The latest error or refusal, shown in the menu. */
+  error: string | null;
+  /** Discards the latest output and sends its prompt again. */
+  reload: () => boolean;
+  /** Stops the request and closes the menu. */
+  reset: () => void;
+  /** Stops the request and keeps what already landed for review. */
+  stop: () => void;
+  /**
+   * Sends `prompt` about the current selection; `false` when refused. While a
+   * draft is in review, `prompt` refines that draft instead of starting over.
+   */
+  submit: (
+    prompt: string,
+    options?: Readonly<{ editor?: Editor; intent?: InlineAIIntent }>
+  ) => boolean;
+}>;
+
+/** Provided by `AIKit` around each editor root. */
+export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
+  null
+);
 
 /** Opens inline Ask AI; renders a sparkle and "Ask AI" when given no children. */
 export function AIToolbarButton({

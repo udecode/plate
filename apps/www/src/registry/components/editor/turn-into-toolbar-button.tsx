@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   ChevronRightIcon,
   Columns2Icon,
@@ -17,6 +18,7 @@ import {
   PilcrowIcon,
   QuoteIcon,
   SquareIcon,
+  TypeIcon,
 } from 'lucide-react';
 import {
   BaseBlockquotePlugin,
@@ -375,7 +377,27 @@ function TurnIntoLeafItem({
   );
 }
 
-export function TurnIntoToolbarButton() {
+const getTurnIntoIcon = (value: LeafFormat | undefined, code: boolean) => {
+  if (code) return <FileCodeIcon />;
+  if (value && value in HEADING_ICONS) {
+    return HEADING_ICONS[value as keyof typeof HEADING_ICONS];
+  }
+  if (value && value in LIST_ICONS) {
+    return LIST_ICONS[value as keyof typeof LIST_ICONS];
+  }
+
+  return <TypeIcon />;
+};
+
+/**
+ * `card` renders a full-width row with the current block's icon, label, and a
+ * trailing chevron, and opens the menu to the side without animation.
+ */
+export function TurnIntoToolbarButton({
+  variant = 'default',
+}: {
+  variant?: 'card' | 'default';
+}) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
@@ -398,10 +420,9 @@ export function TurnIntoToolbarButton() {
   const details = editor.plugin(BaseDetailsPlugin);
   const code = editor.plugin(BaseCodeBlockPlugin);
   const columns = editor.plugin(BaseColumnGroupPlugin);
-  const triggerLabel =
-    code.installed && structural.code.active
-      ? 'Code'
-      : getTurnIntoLabel(leafValue);
+  const codeActive = code.installed && structural.code.active;
+  const triggerLabel = codeActive ? 'Code' : getTurnIntoLabel(leafValue);
+  const card = variant === 'card';
   const leafItems: LeafItem[] = [
     {
       icon: <PilcrowIcon />,
@@ -557,20 +578,41 @@ export function TurnIntoToolbarButton() {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton
-          aria-label={`Turn into: ${triggerLabel}`}
-          className="w-auto min-w-0 gap-1 px-2"
-          disabled={readOnly || !hasSelection}
-          pressed={open}
-          tooltip="Turn into"
-          isDropdown
-        >
-          {triggerLabel}
-        </ToolbarButton>
+        {card ? (
+          <ToolbarButton
+            aria-label={`Turn into: ${triggerLabel}`}
+            className="h-7 w-full min-w-0 justify-start gap-2 rounded-md px-2 text-[13px] font-normal [&_svg:not([class*=size-])]:size-3.5"
+            data-slot="turn-into-card-trigger"
+            disabled={readOnly || !hasSelection}
+            pressed={open}
+          >
+            <span className="flex shrink-0 text-foreground/80">
+              {getTurnIntoIcon(leafValue, codeActive)}
+            </span>
+            <span className="truncate">{triggerLabel}</span>
+            <ChevronRightIcon className="ms-auto text-muted-foreground [&:dir(rtl)]:rotate-180" />
+          </ToolbarButton>
+        ) : (
+          <ToolbarButton
+            aria-label={`Turn into: ${triggerLabel}`}
+            className="w-auto min-w-0 gap-1 px-2"
+            disabled={readOnly || !hasSelection}
+            pressed={open}
+            tooltip="Turn into"
+            isDropdown
+          >
+            {triggerLabel}
+          </ToolbarButton>
+        )}
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        className="ignore-click-outside/toolbar w-[204px] min-w-0 rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4"
+        side={card ? 'right' : undefined}
+        sideOffset={card ? 10 : undefined}
+        className={cn(
+          card && 'animate-none! transition-none!',
+          'ignore-click-outside/toolbar w-[204px] min-w-0 rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
+        )}
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
