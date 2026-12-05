@@ -1918,9 +1918,10 @@ export const createWriter = ({
 
         if (admittedKept.length > 0) {
           save({ drop: admittedKept });
-          if (version === null || receipt.version > version) {
-            link?.rejoin();
-          }
+        }
+        if (version === null || receipt.version > version) {
+          joined = false;
+          link?.rejoin();
         }
       }
 
