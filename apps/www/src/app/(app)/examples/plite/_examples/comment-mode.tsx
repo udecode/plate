@@ -220,6 +220,22 @@ const initialValue: Value = [
   },
 ];
 
+const findSeedCommentRange = (editor: CommentEditor): Range | null => {
+  for (const [node, path] of editor.read.nodes.entries({
+    at: [],
+    match: TextApi.isText,
+  })) {
+    if (node.text.length > 0) {
+      return {
+        anchor: { offset: 0, path },
+        focus: { offset: Math.min(24, node.text.length), path },
+      };
+    }
+  }
+
+  return null;
+};
+
 const isCollapsed = (range: Range | null) =>
   !range ||
   (range.anchor.path.join('.') === range.focus.path.join('.') &&
@@ -474,6 +490,10 @@ const CommentModePane = ({
     { dependsOn: ['selection', 'document'] }
   );
   const selection = ownsSelection ? modelSelection : null;
+  const canSeedComment = useEditorSelector(
+    (current) => findSeedCommentRange(current) !== null,
+    { dependsOn: 'document' }
+  );
   const resolvedComments = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -532,10 +552,13 @@ const CommentModePane = ({
   };
 
   const seedComment = () => {
-    createComment({
-      anchor: { path: [0, 0], offset: 0 },
-      focus: { path: [0, 0], offset: 24 },
-    });
+    const range = findSeedCommentRange(editor);
+
+    if (!range) {
+      return;
+    }
+
+    createComment(range);
   };
 
   const removeComment = (id: string) => {
@@ -632,7 +655,12 @@ const CommentModePane = ({
         >
           Add comment on selection
         </Button>
-        <Button onClick={seedComment} type="button" variant="outline">
+        <Button
+          disabled={!canSeedComment}
+          onClick={seedComment}
+          type="button"
+          variant="outline"
+        >
           Seed example comment
         </Button>
         <Button
