@@ -21,6 +21,7 @@ npx shadcn@latest add @plate/basic-nodes @plate/table
 10. For document read-aloud, Audio Overviews, and voice typing, install `@plate/doc-audio` and mount `DocAudioKit` and `AudioButtonKit` (live demo at `/blocks/doc-audio-demo`).
 11. For agent projects, persistent memory, and thread branches, install `@plate/agent-memory` (live demo at `/blocks/agent-projects-memory-demo`, docs at `/docs/agent-memory`).
 12. For agent skills, scheduled tasks, and tool approvals, install `@plate/agent-automations` (live demo at `/blocks/agent-skills-tasks-demo`, docs at `/docs/agent-automations`).
+13. For inline and full-page structured databases with table and board views, filtering, sorting, column calculations, keyboard grid navigation, clipboard paste, and pluggable persistence or AI autofill, install `@plate/database` (`DatabaseKit`, `DatabaseElement`, `DatabaseTable`, `DatabaseBoard`, `DatabaseRowProperties`) and `@plate/database-static` (`BaseDatabaseKit`, `createDatabaseElementStatic`) backed by `platejs/database` and `platejs/database/react` (`DatabasePlugin`, `createMemoryDatabaseStore`, `createMemoryDatabaseHook`, `useDatabaseView`). Pair with `@plate-pro/database-block` for formulas, timeline/calendar/gallery/pivot/chart views, portals, CSV/XLSX import/export, and Cloudflare D1/Worker persistence.
 
 ## Syncing copied files without losing local edits
 

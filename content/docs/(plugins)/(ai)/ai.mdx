@@ -14,7 +14,7 @@ docs:
 
 - **Inline Ask AI** (`AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar`) with detached Markdown draft previews for generation and minimal-diff suggestions for selection and multi-cell table edits.
 - **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
-- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) in `platejs/ai` with zero AI SDK or React dependencies.
+- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) and **transport-agnostic workspace protocol** (`serializeAIWorkspaceContext`, `resolveAIContextRecords`, `getAIEditPatchSchema`, `parseAIEditPatches`, `applyAIEditPatches`, `createAIEditPatchSession`) in `platejs/ai` with zero AI SDK or React dependencies.
 - **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
 - **Refreshable AI blocks and page AI chrome** (`AIBlockKit`, `AiBlockStaticKit`, `PageAiMenu`) for saved block prompts that refresh into tracked `AuthoredPlugin` suggestions and `CloudSafe`-gated Markdown copy/AI actions.
 - **Safety boundaries** including recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
@@ -367,6 +367,77 @@ const readResult = await serverAgent.execute('editor_read', { limit: 10 });
 ```
 
 Browser-side agents sharing a human collaborator's sync session use `SyncGrant.delegatedActors` on the server grant (a string actor ID defaults to `'suggest'`, or `{ access: 'edit', actor }` allows delegated direct edits) and `delegatedActors` on `SyncPlugin.create(...)`. Because comments live in application tables outside the sync room, `createSyncServerAgent` exposes the document tools without comment tools; wire server-side comment writes through your application comment API beside document sync.
+
+### Workspace context and edit-patch protocol
+
+When an app drives AI over a custom HTTP route, structured output response, or companion drawer without a live `editor_*` tool-calling loop, use the transport-agnostic workspace protocol in `platejs/ai`. It shares the same visibility filter, `AuthoredPlugin` proposed projection, and revision checks as `editor_read` and `editor_edit` while staying independent of any model SDK or schema library.
+
+Serialize visible blocks and AST-extracted record references on the client, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), request structured patches with `getAIEditPatchSchema`, validate untrusted model output with `parseAIEditPatches`, and either apply atomically with `applyAIEditPatches` or stage live non-mutating previews with `createAIEditPatchSession`:
+
+```ts
+import {
+  type AIContextRecordProvider,
+  createAIEditPatchSession,
+  getAIEditPatchSchema,
+  parseAIEditPatches,
+  resolveAIContextRecords,
+  serializeAIWorkspaceContext,
+} from 'platejs/ai';
+
+const databaseProvider: AIContextRecordProvider = {
+  extract: ({ blockId, node }) =>
+    node.type === 'database' && typeof node.databaseId === 'string'
+      ? { blockId, id: node.databaseId, kind: 'database' }
+      : null,
+  kind: 'database',
+  resolve: async (refs) =>
+    refs.map((ref) => ({
+      blockId: ref.blockId,
+      id: ref.id,
+      kind: 'database',
+      markdown: loadDatabaseMarkdownForUser(ref.id),
+    })),
+};
+
+const snapshot = serializeAIWorkspaceContext(editor, {
+  filter: ({ block }) => block.type !== 'secretNote',
+  includeSelection: true,
+  recordProviders: [databaseProvider],
+});
+
+const records = await resolveAIContextRecords(
+  snapshot.recordRefs,
+  [databaseProvider],
+  { maxRecords: 20 }
+);
+
+const patchSchema = getAIEditPatchSchema();
+const rawOutput = await callModelWithSchema({ patchSchema, records, snapshot });
+const parsed = parseAIEditPatches(rawOutput);
+
+if (parsed.ok) {
+  const session = createAIEditPatchSession(editor, {
+    authorId: 'ai',
+    filter: ({ block }) => block.type !== 'secretNote',
+  });
+
+  const staged = session.stage(parsed.patches);
+
+  if (staged.status === 'staged') {
+    const receipt = session.commit({ reason: 'Apply workspace AI edits' });
+    void receipt;
+  }
+
+  session.dispose();
+}
+```
+
+Key protocol guarantees:
+
+- **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the visibility-pruned, proposed-projected element and `editor.read` rather than the mutable `Editor`, so hidden blocks never leak record references.
+- **Zero-dependency strict validation:** `parseAIEditPatches` accepts an array of patches, `{ patches }`, `{ edits }`, or a single patch object with `blockId`, enforces the 50-patch batch cap, rejects unexpected keys, and strips nullish optional fields emitted by structured-output models while failing closed on missing required fields.
+- **Safe delivery defaults:** `applyAIEditPatches` and `session.commit()` default to `delivery: 'suggest'` (tracked `AuthoredPlugin` suggestions) and return `code: 'denied'` if `delivery: 'direct'` is requested without `access: 'edit'`.
+- **Conflict-aware speculative staging:** `createAIEditPatchSession` opens one `SpeculativeLane` per targeted block without writing canonical mutations or sync outbox entries. If a user or remote peer edits or removes a targeted block before `commit()`, the affected preview and session transition to `'stale'` and `commit()` returns `code: 'stale'`.
 
 ### React hooks for agents, presence, and WebMCP
 
@@ -865,6 +936,17 @@ Headless exports from `platejs/ai` for client-side selection serialization aroun
 - `hasEditableAISelection(editor, refs?)`: Returns `true` when at least one visible, writable block or table cell is selected.
 - `serializeAIEditContext(editor, { filter, lockedBlocks? })`: Returns `{ lockedContext, markdown, refs }` for multi-block edits.
 - `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
+
+### Workspace context and patch protocol
+
+Headless exports from `platejs/ai` for transport-agnostic context serialization, record hydration, and block-addressed edit patches:
+
+- `serializeAIWorkspaceContext(editor, options: SerializeAIWorkspaceContextOptions): AIWorkspaceContext` serializes visibility-pruned blocks (`filter`, optional `blockIds`, `blocks`, `cursor`, `includeSelection`, `limit`, `maxChars`, `offset`, `outline`, `recordProviders`) into `{ blocks, more, nextCursor, recordRefs, revision, selection, truncated }`.
+- `resolveAIContextRecords(refs, providers, options?: ResolveAIContextRecordsOptions): Promise<readonly AIContextRecord[]>` deduplicates `AIContextRecordRef` entries, matches each `provider.kind`, enforces `maxRecords` (default `50`), and honors `signal?: AbortSignal`.
+- `getAIEditPatchSchema(options?: { blocks? }): Readonly<Record<string, unknown>>` returns the JSON Schema (`{ patches, reason? }`, `minItems: 1`, `maxItems: 50`, `additionalProperties: false`) aligned with `editor_edit`.
+- `parseAIEditPatches(input, blocks?): ParseAIEditPatchesResult` parses untrusted model output into frozen `AIEditPatch[]` (`replace`, `insert_before`, `insert_after`, `delete`, text diff, or registered custom `block` adapter payloads) with zero external schema dependencies.
+- `applyAIEditPatches(editor, patches, options: ApplyAIEditPatchesOptions): EditorWriteReceipt` validates and commits a patch batch atomically (`authorId` and `filter` required; `access` and `delivery` default to `'suggest'`).
+- `createAIEditPatchSession(editor, options: CreateAIEditPatchSessionOptions): AIEditPatchSession` creates a stateful staging session (`stage`, `commit`, `discard`, `dispose`, `getSnapshot`, `subscribe`) backed by ephemeral `SpeculativeLane` previews that transition to `'stale'` on concurrent edits to targeted blocks.
 
 ## Customization
 
