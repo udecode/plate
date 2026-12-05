@@ -146,7 +146,9 @@ function moveFocusByArrow(event: KeyboardEvent<HTMLElement>) {
 export function selectedOptions(property: SelectProperty, row: DatabaseRow) {
   const view = readCell(property, row.cells[property.id]);
 
-  if (view.type === 'select') return view.value ? [view.value] : [];
+  if (view.type === 'select' || view.type === 'status') {
+    return view.value ? [view.value] : [];
+  }
 
   return view.type === 'multi-select' ? view.value : [];
 }
@@ -246,7 +248,10 @@ function SelectPicker({
   return (
     <>
       <input
-        className={cn(inputClassName, 'border-b border-border px-2 py-1.5')}
+        className={cn(
+          inputClassName,
+          'border-b border-border px-2 py-1.5 pointer-coarse:text-base'
+        )}
         maxLength={MAX_NAME_LENGTH}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
@@ -435,7 +440,7 @@ export function SelectCell({
       <FloatingPopoverTrigger>
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-          className="flex min-h-6 w-full flex-wrap gap-1 text-left"
+          className="flex min-h-6 w-full flex-wrap items-center gap-1 text-left"
           tabIndex={triggerTabIndex}
           type="button"
         >

@@ -187,6 +187,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-fix-database-status-list-calendar",
+      "href": "/registry/changelog/2026-12-05-fix-database-status-list-calendar.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix Status pills in database Table view, wide-row List metadata clipping, and Calendar overflow spacing",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["database"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-fix-light-surface-primary-contrast",
       "href": "/registry/changelog/2026-12-05-fix-light-surface-primary-contrast.json",
       "status": "draft",

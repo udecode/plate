@@ -235,6 +235,7 @@
     "database": [
       "2026-12-05-database-registry-extraction",
       "2026-12-05-database-views-calculate-autofill",
+      "2026-12-05-fix-database-status-list-calendar",
       "2026-12-05-fix-light-surface-primary-contrast"
     ],
     "database-static": ["2026-12-05-database-registry-extraction"],

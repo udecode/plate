@@ -44,11 +44,11 @@ function ListRow({
 
   return (
     <li
-      className="relative flex min-w-0 items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-accent/60 has-focus-visible:bg-accent/60"
+      className="relative flex min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 transition-colors duration-100 hover:bg-accent/60 has-focus-visible:bg-accent/60 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
       data-list-row=""
       data-row-id={row.id}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+      <div className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-sm">
         <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
           {row.icon ?? <FileTextIcon className="size-4" />}
         </span>
@@ -63,7 +63,7 @@ function ListRow({
         />
       </div>
       {shown.length > 0 && (
-        <div className="relative z-10 hidden max-w-[68%] min-w-0 shrink items-center justify-end gap-2 overflow-hidden text-xs sm:flex">
+        <div className="relative z-10 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs sm:max-w-[68%] sm:justify-end sm:pl-0">
           {shown.map((property) => {
             const isFreeText =
               property.type === 'text' || property.type === 'url';
@@ -72,8 +72,8 @@ function ListRow({
               <span
                 className={
                   isFreeText
-                    ? 'max-w-44 min-w-0 shrink truncate whitespace-nowrap text-muted-foreground [&>*]:block [&>*]:truncate'
-                    : 'flex shrink-0 items-center gap-1 whitespace-nowrap [&_.flex-wrap]:flex-nowrap'
+                    ? 'max-w-44 min-w-0 truncate whitespace-nowrap text-muted-foreground [&>*]:block [&>*]:truncate'
+                    : 'flex max-w-full min-w-0 shrink-0 items-center gap-1 whitespace-nowrap [&_.flex-wrap]:flex-nowrap'
                 }
                 key={property.id}
                 title={property.name}

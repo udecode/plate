@@ -267,7 +267,7 @@ export function DatabaseCalendar({
                         className="rounded px-1 text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
                         type="button"
                       >
-                        +{events.length - MAX_CHIPS} more
+                        {`+${events.length - MAX_CHIPS} more`}
                       </button>
                     </PopoverTrigger>
                     <PopoverContent
