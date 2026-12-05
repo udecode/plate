@@ -55,7 +55,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        'col-start-2 grid min-w-0 grid-cols-[minmax(0,1fr)] justify-items-start gap-1 text-muted-foreground text-sm [&_p]:leading-relaxed',
+        'col-start-2 grid min-w-0 grid-cols-[minmax(0,1fr)] justify-items-start gap-1 text-muted-foreground text-sm *:max-w-full [&_p]:leading-relaxed [&>div]:justify-self-stretch',
         className
       )}
       {...props}

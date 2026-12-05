@@ -78,11 +78,11 @@ export function CodeBlockCommand({
           });
         }}
       >
-        <div className="flex items-center gap-2 border-b border-border/50 px-3 py-1">
-          <div className="flex size-4 items-center justify-center rounded-[1px] bg-foreground opacity-70">
+        <div className="flex items-center gap-2 border-b border-border/50 py-1 pr-10 pl-3">
+          <div className="flex size-4 shrink-0 items-center justify-center rounded-[1px] bg-foreground opacity-70 max-sm:hidden">
             <TerminalIcon className="size-3 text-code" />
           </div>
-          <TabsList className="rounded-none bg-transparent p-0">
+          <TabsList className="no-scrollbar min-w-0 justify-start overflow-x-auto rounded-none bg-transparent p-0">
             {Object.entries(tabs).map(([key]) => (
               <TabsTrigger
                 key={key}
@@ -96,7 +96,11 @@ export function CodeBlockCommand({
         </div>
         <div className="no-scrollbar min-w-0 overflow-x-auto">
           {Object.entries(tabs).map(([key, value]) => (
-            <TabsContent key={key} className="mt-0 px-4 py-3.5" value={key}>
+            <TabsContent
+              key={key}
+              className="mt-0 w-max min-w-full px-4 py-3.5"
+              value={key}
+            >
               <pre>
                 <code
                   className="relative font-mono text-sm leading-none"
