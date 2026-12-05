@@ -24,6 +24,7 @@ import {
   resolveCollapsedDeleteAtomicTarget,
   snapSelectionOutOfAtomicRanges,
 } from '../src/react/editable/atomic-range-navigation';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -59,6 +60,86 @@ const requireKey = (editor: ReturnType<typeof createEditor>, path: Path) => {
 };
 
 let casesRun = 0;
+
+const witnesses = {
+  atomicCasesVerified: 0,
+  foldCasesVerified: 0,
+  inlineCasesVerified: 0,
+  nestedFoldSuppressed: 0,
+  overlappingAtomicMerged: 0,
+  rejectedOverlapReplaces: 0,
+  sawContinuationReplace: 0,
+  sawNestedAllFoldRefused: false,
+  sawO1Budget: false,
+  sawReservedAttrFaulted: false,
+  sawReverseDepInvalidated: false,
+  sawScale2000: false,
+  touchingBoundariesPreserved: 0,
+};
+
+let lastInlineSample: {
+  expectedKeys: Set<string>;
+  observedPrimaryKeys: Set<string>;
+  seed: number;
+} | null = null;
+let lastFoldSample: {
+  blockCount: number;
+  foldedRootIndices: Set<number>;
+  seed: number;
+} | null = null;
+let lastAtomicSample: {
+  intervals: ReturnType<
+    ReturnType<typeof createPliteDecorationManager>['getAtomicIntervals']
+  >;
+  seed: number;
+} | null = null;
+
+const assertInlineReplaceParity = (
+  observedPrimaryKeys: ReadonlySet<string>,
+  expectedKeys: ReadonlySet<string>,
+  seed: number
+) => {
+  if (
+    observedPrimaryKeys.size !== expectedKeys.size ||
+    [...observedPrimaryKeys].some((key) => !expectedKeys.has(key))
+  ) {
+    throw new Error(
+      `inline-replace-oracle: Seed ${seed}: primary replace keys diverged from whole-range oracle`
+    );
+  }
+};
+
+const assertBlockFoldCaretHost = (
+  foldedRootIndices: ReadonlySet<number>,
+  blockCount: number,
+  seed: number
+) => {
+  if (foldedRootIndices.size >= blockCount) {
+    throw new Error(
+      `block-fold-caret-host: Seed ${seed}: all ${blockCount} root blocks folded (0 caret hosts left)`
+    );
+  }
+};
+
+const assertRangeOutsideAtomic = (
+  range: { anchor: Point; focus: Point },
+  intervals: ReturnType<
+    ReturnType<typeof createPliteDecorationManager>['getAtomicIntervals']
+  >,
+  seed: number,
+  phase: 'expanded' | 'snapped'
+) => {
+  if (findStrictlyContainingAtomicInterval(range.anchor, intervals) !== null) {
+    throw new Error(
+      `atomic-interior-endpoint: Seed ${seed}: ${phase} anchor landed strictly inside an atomic interval`
+    );
+  }
+  if (findStrictlyContainingAtomicInterval(range.focus, intervals) !== null) {
+    throw new Error(
+      `atomic-interior-endpoint: Seed ${seed}: ${phase} focus landed strictly inside an atomic interval`
+    );
+  }
+};
 
 const runCase = (name: string, fn: () => void) => {
   if (selectedCase && !name.includes(selectedCase)) return;
@@ -222,11 +303,19 @@ const runInlineReplaceArbitration = (seed: number) => {
         `Seed ${seed}: orphan continuation ${contKey} without primary slice`
       );
     }
-    assert.deepEqual(
-      observedPrimaryKeys,
+    assertInlineReplaceParity(observedPrimaryKeys, expectedKeys, seed);
+    witnesses.inlineCasesVerified += 1;
+    if (observedContinuationKeys.size > 0) {
+      witnesses.sawContinuationReplace += 1;
+    }
+    if (candidateReplaces.length > expectedAccepted.length) {
+      witnesses.rejectedOverlapReplaces += 1;
+    }
+    lastInlineSample = {
       expectedKeys,
-      `Seed ${seed}: primary replace keys diverged from whole-range oracle`
-    );
+      observedPrimaryKeys,
+      seed,
+    };
 
     // 4. Every accepted inline replace produces a matching atomic interval.
     const atomicIntervals = manager.getAtomicIntervals();
@@ -321,10 +410,9 @@ const runBlockFoldArbitration = (seed: number) => {
     }
 
     // Invariant: at least 1 root block always remains visible for caret hosting.
-    assert.ok(
-      foldedRootIndices.size < blockCount,
-      `Seed ${seed}: all ${blockCount} root blocks folded (0 caret hosts left)`
-    );
+    assertBlockFoldCaretHost(foldedRootIndices, blockCount, seed);
+    witnesses.foldCasesVerified += 1;
+    lastFoldSample = { blockCount, foldedRootIndices, seed };
 
     // Invariant: if parent block [1] is folded, nested fold inside [1] is suppressed.
     if (children[1]?.type === 'blockquote' && foldedRootIndices.has(1)) {
@@ -336,6 +424,7 @@ const runBlockFoldArbitration = (seed: number) => {
         0,
         `Seed ${seed}: nested fold inside folded parent [1] was not suppressed`
       );
+      witnesses.nestedFoldSuppressed += 1;
     }
   } finally {
     manager.destroy();
@@ -420,6 +509,7 @@ const runAtomicIntervalsCheck = (seed: number) => {
       null,
       `Seed ${seed}: touching boundary offset ${mid} was wrongly coalesced`
     );
+    witnesses.touchingBoundariesPreserved += 1;
 
     // Strictly overlapping [overlapStart, overlapMid+1) and [overlapMid, overlapEnd) MUST merge.
     if (overlapEnd > overlapMid + 1) {
@@ -430,6 +520,7 @@ const runAtomicIntervalsCheck = (seed: number) => {
         ),
         `Seed ${seed}: strictly overlapping atomic intervals failed to merge`
       );
+      witnesses.overlappingAtomicMerged += 1;
     }
 
     // Backspace at endB must target ONLY [mid, endB), never [startA, endB).
@@ -456,16 +547,7 @@ const runAtomicIntervalsCheck = (seed: number) => {
         };
         const snapped = snapSelectionOutOfAtomicRanges(range, intervals);
 
-        assert.equal(
-          findStrictlyContainingAtomicInterval(snapped.anchor, intervals),
-          null,
-          `Seed ${seed}: snapped anchor landed strictly inside an atomic interval`
-        );
-        assert.equal(
-          findStrictlyContainingAtomicInterval(snapped.focus, intervals),
-          null,
-          `Seed ${seed}: snapped focus landed strictly inside an atomic interval`
-        );
+        assertRangeOutsideAtomic(snapped, intervals, seed, 'snapped');
         assert.deepEqual(
           snapSelectionOutOfAtomicRanges(snapped, intervals),
           snapped,
@@ -474,16 +556,7 @@ const runAtomicIntervalsCheck = (seed: number) => {
 
         const expanded = expandAtomicRangeForEdit(range, intervals);
 
-        assert.equal(
-          findStrictlyContainingAtomicInterval(expanded.anchor, intervals),
-          null,
-          `Seed ${seed}: expanded anchor landed strictly inside an atomic interval`
-        );
-        assert.equal(
-          findStrictlyContainingAtomicInterval(expanded.focus, intervals),
-          null,
-          `Seed ${seed}: expanded focus landed strictly inside an atomic interval`
-        );
+        assertRangeOutsideAtomic(expanded, intervals, seed, 'expanded');
         assert.deepEqual(
           expandAtomicRangeForEdit(expanded, intervals),
           expanded,
@@ -491,6 +564,8 @@ const runAtomicIntervalsCheck = (seed: number) => {
         );
       }
     }
+    witnesses.atomicCasesVerified += 1;
+    lastAtomicSample = { intervals, seed };
   } finally {
     manager.destroy();
   }
@@ -576,6 +651,7 @@ runCase('curated:incremental-o1-work-and-invalidation', () => {
 
     assert.equal(foldsAfterInsert.length, 1);
     assert.equal(foldsAfterInsert[0].fromIndex, 51);
+    witnesses.sawO1Budget = true;
   } finally {
     manager.destroy();
   }
@@ -616,6 +692,7 @@ runCase('curated:reserved-host-attributes-rejected', () => {
         .length,
       0
     );
+    witnesses.sawReservedAttrFaulted = true;
   } finally {
     console.error = prevError;
     manager.destroy();
@@ -672,6 +749,7 @@ runCase('curated:cross-entry-reverse-dependency-invalidation', () => {
       manager.getTextStructuralSnapshot(secondKey).replaces[0]?.end,
       6
     );
+    witnesses.sawReverseDepInvalidated = true;
   } finally {
     manager.destroy();
   }
@@ -712,6 +790,7 @@ runCase('curated:nested-all-fold-refused', () => {
       0,
       'Expected nested fold hiding every text host in the document to be refused'
     );
+    witnesses.sawNestedAllFoldRefused = true;
   } finally {
     manager.destroy();
   }
@@ -838,6 +917,7 @@ runCase('curated:scale-2000-replaces-linear-arbitration', () => {
       0,
       'Expected zero structural re-arbitration notifications on unrelated plain edit'
     );
+    witnesses.sawScale2000 = true;
   } finally {
     manager.destroy();
   }
@@ -866,6 +946,97 @@ for (const seed of foldSeeds) {
 }
 for (const seed of atomicSeeds) {
   runCase(`atomic-intervals-seed:${seed}`, () => runAtomicIntervalsCheck(seed));
+}
+
+if (!selectedCase && selectedSeed === null) {
+  assertReached(
+    'decoration:inline-replace-boundaries',
+    witnesses.inlineCasesVerified === inlineSeeds.length &&
+      witnesses.sawContinuationReplace > 0 &&
+      witnesses.rejectedOverlapReplaces > 0 &&
+      lastInlineSample !== null,
+    `verified=${witnesses.inlineCasesVerified}/${inlineSeeds.length}, continuations=${witnesses.sawContinuationReplace}, rejectedOverlaps=${witnesses.rejectedOverlapReplaces}`
+  );
+  assertReached(
+    'decoration:block-fold-boundaries',
+    witnesses.foldCasesVerified === foldSeeds.length &&
+      witnesses.nestedFoldSuppressed > 0 &&
+      lastFoldSample !== null,
+    `verified=${witnesses.foldCasesVerified}/${foldSeeds.length}, nestedSuppressed=${witnesses.nestedFoldSuppressed}`
+  );
+  assertReached(
+    'decoration:atomic-interval-boundaries',
+    witnesses.atomicCasesVerified === atomicSeeds.length &&
+      witnesses.touchingBoundariesPreserved === atomicSeeds.length &&
+      witnesses.overlappingAtomicMerged > 0 &&
+      lastAtomicSample !== null,
+    `verified=${witnesses.atomicCasesVerified}/${atomicSeeds.length}, touching=${witnesses.touchingBoundariesPreserved}, merged=${witnesses.overlappingAtomicMerged}`
+  );
+  assertReached(
+    'decoration:curated-invariants',
+    witnesses.sawO1Budget &&
+      witnesses.sawReservedAttrFaulted &&
+      witnesses.sawReverseDepInvalidated &&
+      witnesses.sawNestedAllFoldRefused &&
+      witnesses.sawScale2000
+  );
+
+  if (lastInlineSample) {
+    const sample = lastInlineSample;
+    assertCalibration(
+      'decoration:inline-replace-oracle',
+      'inline-replace-oracle',
+      () => {
+        assertInlineReplaceParity(
+          new Set([...sample.observedPrimaryKeys, 'leaked-rejected-replace']),
+          sample.expectedKeys,
+          sample.seed
+        );
+      }
+    );
+  }
+  if (lastFoldSample) {
+    const sample = lastFoldSample;
+    assertCalibration(
+      'decoration:block-fold-caret-host',
+      'block-fold-caret-host',
+      () => {
+        const allFolded = new Set(sample.foldedRootIndices);
+
+        for (let i = 0; i < sample.blockCount; i += 1) {
+          allFolded.add(i);
+        }
+        assertBlockFoldCaretHost(allFolded, sample.blockCount, sample.seed);
+      }
+    );
+  }
+  if (lastAtomicSample) {
+    const sample = lastAtomicSample;
+    const firstInterval = sample.intervals.find(
+      (interval) =>
+        PathApi.equals(interval.start.path, interval.end.path) &&
+        interval.end.offset - interval.start.offset >= 2
+    );
+
+    assert.ok(firstInterval, 'Expected atomic interval with interior point');
+    const interiorPoint: Point = {
+      offset: firstInterval.start.offset + 1,
+      path: firstInterval.start.path,
+    };
+
+    assertCalibration(
+      'decoration:atomic-interior-endpoint',
+      'atomic-interior-endpoint',
+      () => {
+        assertRangeOutsideAtomic(
+          { anchor: interiorPoint, focus: interiorPoint },
+          sample.intervals,
+          sample.seed,
+          'snapped'
+        );
+      }
+    );
+  }
 }
 
 console.log(

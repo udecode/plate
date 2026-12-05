@@ -2,6 +2,10 @@
 import fc from 'fast-check';
 import remarkGfm from 'remark-gfm';
 
+import {
+  assertCalibration,
+  assertReached,
+} from '../../plitejs/scripts/oracle-assertions';
 import { documentChangeBetween } from '../../plitejs/src/core/change/document-change';
 import {
   BaseParagraphPlugin,
@@ -99,6 +103,24 @@ const createBridgeEditor = (
 
 // 1. Native wikilink / embed / CommonMark non-interference property check
 const checkWikilinkDialectInvariants = (): void => {
+  const assertWikilinkRoundTrip = (
+    parsedDoc: unknown,
+    reparsedDoc: unknown,
+    label: string
+  ): void => {
+    if (JSON.stringify(reparsedDoc) !== JSON.stringify(parsedDoc)) {
+      throw new Error(`wikilink-roundtrip: drift for ${label}`);
+    }
+  };
+
+  let wikilinkRuns = 0;
+  let sawEmbed = false;
+  let sawBlockAnchor = false;
+  let sawHeadingAnchor = false;
+  let sawAlias = false;
+  let lastParsedDoc: EditorDocumentValue | null = null;
+  let lastReparsedDoc: EditorDocumentValue | null = null;
+
   const safeToken = fc
     .string({ maxLength: 16, minLength: 1 })
     .filter(
@@ -158,10 +180,18 @@ const checkWikilinkDialectInvariants = (): void => {
         );
         if (!reparsed.ok) return;
 
-        assert(
-          JSON.stringify(reparsed.document) === JSON.stringify(parsed.document),
-          `Wikilink round-trip drift for ${md} -> ${serialized.data}`
+        assertWikilinkRoundTrip(
+          parsed.document,
+          reparsed.document,
+          `${md} -> ${serialized.data}`
         );
+        wikilinkRuns += 1;
+        if (embed) sawEmbed = true;
+        if (anchor?.kind === 'block') sawBlockAnchor = true;
+        if (anchor?.kind === 'heading') sawHeadingAnchor = true;
+        if (alias) sawAlias = true;
+        lastParsedDoc = parsed.document;
+        lastReparsedDoc = reparsed.document;
       }
     ),
     { numRuns: isLight ? 25 : 80, seed: SEED }
@@ -172,20 +202,100 @@ const checkWikilinkDialectInvariants = (): void => {
     'Keep [[nested]](https://example.com) and ![[img]](https://example.com/x.png).\n',
     { plugins: BRIDGE_PLUGINS }
   );
+  let sawCommonMarkPreserved = false;
 
   assert(cm.ok, 'CommonMark nested bracket link failed to parse');
   if (cm.ok) {
     const p = cm.document.children[0] as { children: Array<{ type?: string }> };
 
+    sawCommonMarkPreserved = !p.children.some((n) => n.type === 'reference');
     assert(
-      !p.children.some((n) => n.type === 'reference'),
+      sawCommonMarkPreserved,
       'Wikilink tokenizer stole CommonMark [[label]](url) syntax'
+    );
+  }
+
+  assertReached(
+    'wikilink-dialect:all-forms',
+    wikilinkRuns > 0 &&
+      sawEmbed &&
+      sawBlockAnchor &&
+      sawHeadingAnchor &&
+      sawAlias &&
+      sawCommonMarkPreserved,
+    `runs=${wikilinkRuns}, embed=${sawEmbed}, block=${sawBlockAnchor}, heading=${sawHeadingAnchor}, alias=${sawAlias}`
+  );
+  if (lastParsedDoc && lastReparsedDoc) {
+    const base = lastParsedDoc;
+    const corrupted = structuredClone(lastReparsedDoc);
+
+    corrupted.children.push({
+      children: [{ text: 'corrupted-wikilink-drift' }],
+      type: 'paragraph',
+    });
+    assertCalibration(
+      'wikilink-dialect:roundtrip',
+      'wikilink-roundtrip',
+      () => {
+        assertWikilinkRoundTrip(base, corrupted, 'calibration');
+      }
     );
   }
 };
 
 // 2. Span-preserving untouched-byte + runtime re-parse fallback check
 const checkSpanPreservationInvariants = (): void => {
+  const assertSpanPreservation = (
+    text: string,
+    a: string,
+    bEdited: string,
+    useCrlf: boolean
+  ): void => {
+    if (!text.includes('# preserved comment')) {
+      throw new Error(
+        'span-preservation: untouched YAML frontmatter comment was lost'
+      );
+    }
+    if (!text.includes('<!-- keep comment -->')) {
+      throw new Error(
+        'span-preservation: untouched HTML comment trivia was lost'
+      );
+    }
+    if (!text.includes(`First *${a}* block.`)) {
+      throw new Error(
+        'span-preservation: untouched block 0 formatting was altered'
+      );
+    }
+    if (!text.includes(`Second ${bEdited} edited.`)) {
+      throw new Error('span-preservation: edited block 1 missing from output');
+    }
+    if (useCrlf && !text.includes('\r\n')) {
+      throw new Error('span-preservation: CRLF line ending was lost');
+    }
+    if (
+      !(
+        text.indexOf(`First *${a}* block.`) <
+          text.indexOf('<!-- keep comment -->') &&
+        text.indexOf('<!-- keep comment -->') <
+          text.indexOf(`Second ${bEdited} edited.`)
+      )
+    ) {
+      throw new Error(
+        'span-preservation: inter-block HTML comment moved out of place'
+      );
+    }
+  };
+
+  let spanRuns = 0;
+  let sawCrlf = false;
+  let sawLf = false;
+  let lastSpanSample: {
+    a: string;
+    bEdited: string;
+    text: string;
+    useCrlf: boolean;
+  } | null = null;
+
   const safeWord = fc
     .string({ maxLength: 14, minLength: 2 })
     .filter((s) => /^[A-Za-z0-9]+$/.test(s));
@@ -262,41 +372,86 @@ const checkSpanPreservationInvariants = (): void => {
 
         assert(out.ok, 'serializeMarkdownPreservingSpans failed');
         if (!out.ok) return;
-        assert(
-          out.text.includes('# preserved comment'),
-          'Untouched YAML frontmatter comment was lost'
-        );
-        assert(
-          out.text.includes('<!-- keep comment -->'),
-          'Untouched HTML comment trivia was lost'
-        );
-        assert(
-          out.text.includes(`First *${a}* block.`),
-          'Untouched block 0 formatting was altered'
-        );
-        assert(
-          out.text.includes(`Second ${bEdited} edited.`),
-          'Edited block 1 missing from output'
-        );
+        assertSpanPreservation(out.text, a, bEdited, useCrlf);
+        spanRuns += 1;
         if (useCrlf) {
-          assert(out.text.includes('\r\n'), 'CRLF line ending was lost');
+          sawCrlf = true;
+        } else {
+          sawLf = true;
         }
-        assert(
-          out.text.indexOf(`First *${a}* block.`) <
-            out.text.indexOf('<!-- keep comment -->') &&
-            out.text.indexOf('<!-- keep comment -->') <
-              out.text.indexOf(`Second ${bEdited} edited.`),
-          'Inter-block HTML comment moved out of place'
-        );
+        lastSpanSample = { a, bEdited, text: out.text, useCrlf };
       }
     ),
     { numRuns: isLight ? 15 : 50, seed: SEED + 1 }
   );
+
+  assertReached(
+    'span-preservation:lf-and-crlf',
+    spanRuns > 0 && sawCrlf && sawLf && lastSpanSample !== null,
+    `runs=${spanRuns}, crlf=${sawCrlf}, lf=${sawLf}`
+  );
+  if (lastSpanSample) {
+    const sample = lastSpanSample;
+    assertCalibration(
+      'span-preservation:drops-comment',
+      'span-preservation',
+      () => {
+        assertSpanPreservation(
+          sample.text.replace('<!-- keep comment -->', ''),
+          sample.a,
+          sample.bEdited,
+          sample.useCrlf
+        );
+      }
+    );
+  }
 };
 
 // 3. 3-way disk-vs-CRDT convergence, root/meta survival, echo drop, conflict-file, and #7 LocalOplog
 const checkThreeWayBridgeInvariants = async (): Promise<void> => {
   const runs = isLight ? 8 : 24;
+  let threeWayVerified = 0;
+  let sawEchoDropped = 0;
+  let sawCloudSafeBlocked = 0;
+  let lastThreeWaySample: {
+    finalDoc: EditorDocumentValue;
+    oplogDoc: EditorDocumentValue;
+    runIndex: number;
+  } | null = null;
+
+  const assertThreeWayConvergence = (
+    finalDoc: EditorDocumentValue,
+    oplogDoc: EditorDocumentValue,
+    runIndex: number
+  ): void => {
+    if (
+      !Array.isArray(finalDoc.roots?.sidecar) ||
+      finalDoc.roots.sidecar.length !== 1
+    ) {
+      throw new Error(
+        'three-way-convergence: non-Markdown named root was wiped by Markdown reconcile'
+      );
+    }
+    const finalTexts = finalDoc.children
+      .map((b) => JSON.stringify(b))
+      .join('\n');
+
+    if (!finalTexts.includes(`Alpha DISK ${runIndex}`)) {
+      throw new Error(
+        'three-way-convergence: disk edit to Alpha was lost in 3-way merge'
+      );
+    }
+    if (!finalTexts.includes(`Gamma CRDT ${runIndex}`)) {
+      throw new Error(
+        'three-way-convergence: CRDT edit to Gamma was lost in 3-way merge'
+      );
+    }
+    if (!JSON.stringify(oplogDoc).includes(`Alpha DISK ${runIndex}`)) {
+      throw new Error(
+        'three-way-convergence: merged disk edit was not committed back to LocalOplog'
+      );
+    }
+  };
 
   for (let i = 0; i < runs; i += 1) {
     const fs = memoryFileSystemAdapter({
@@ -361,6 +516,7 @@ const checkThreeWayBridgeInvariants = async (): Promise<void> => {
         !echo.metrics.written,
       'Self-write echo was not suppressed cleanly'
     );
+    sawEchoDropped += 1;
 
     // Concurrent disjoint edits: CRDT edits Gamma + adds named root; Disk edits Alpha + frontmatter.
     const live = await workspace.readDocument(imp.docId);
@@ -430,27 +586,12 @@ const checkThreeWayBridgeInvariants = async (): Promise<void> => {
           typeof (finalDoc.children[0] as { id?: string }).id === 'string',
         'Top-level element ID missing after merge'
       );
-      assert(
-        Array.isArray(finalDoc.roots?.sidecar) &&
-          finalDoc.roots.sidecar.length === 1,
-        'Non-Markdown named root was wiped by Markdown reconcile'
-      );
-      const finalTexts = finalDoc.children
-        .map((b) => JSON.stringify(b))
-        .join('\n');
+      const oplogAfter = oplog.document();
 
-      assert(
-        finalTexts.includes(`Alpha DISK ${i}`),
-        'Disk edit to Alpha was lost in 3-way merge'
-      );
-      assert(
-        finalTexts.includes(`Gamma CRDT ${i}`),
-        'CRDT edit to Gamma was lost in 3-way merge'
-      );
-      assert(
-        JSON.stringify(oplog.document()).includes(`Alpha DISK ${i}`),
-        'Merged disk edit was not committed back to LocalOplog'
-      );
+      assertThreeWayConvergence(finalDoc, oplogAfter, i);
+      threeWayVerified += 1;
+      lastThreeWaySample = { finalDoc, oplogDoc: oplogAfter, runIndex: i };
+
       // Frontmatter private: true must block CloudSafe fail-closed!
       const cs = await bridge.checkCloudSafe({ docId: imp.docId });
 
@@ -458,10 +599,37 @@ const checkThreeWayBridgeInvariants = async (): Promise<void> => {
         !cs.ok && cs.reason === 'frontmatter-private',
         'External frontmatter private: true failed to block CloudSafe'
       );
+      sawCloudSafeBlocked += 1;
     }
 
     await bridge.destroy();
     workspace.destroy();
+  }
+
+  assertReached(
+    'three-way-bridge:all-runs-converged',
+    threeWayVerified === runs &&
+      sawEchoDropped === runs &&
+      sawCloudSafeBlocked === runs &&
+      lastThreeWaySample !== null,
+    `verified=${threeWayVerified}/${runs}, echoDropped=${sawEchoDropped}, cloudSafeBlocked=${sawCloudSafeBlocked}`
+  );
+  if (lastThreeWaySample) {
+    const sample = lastThreeWaySample;
+    const corruptedDoc = structuredClone(sample.finalDoc);
+
+    delete corruptedDoc.roots;
+    assertCalibration(
+      'three-way-bridge:named-root-wiped',
+      'three-way-convergence',
+      () => {
+        assertThreeWayConvergence(
+          corruptedDoc,
+          sample.oplogDoc,
+          sample.runIndex
+        );
+      }
+    );
   }
 };
 
@@ -536,15 +704,22 @@ const checkAuthorityAndCloudSafeInvariants = async (): Promise<void> => {
     '---\ntitle: x\n...\nprivate: true\n---\n',
   ];
 
+  let hostileBlockedCount = 0;
+
   for (const hostile of hostileInputs) {
+    const res = inspectFrontmatterCloudSafe(hostile);
+
     assert(
-      !inspectFrontmatterCloudSafe(hostile).ok,
+      !res.ok,
       `CloudSafe failed open on hostile input: ${JSON.stringify(hostile)}`
     );
+    if (!res.ok) hostileBlockedCount += 1;
   }
 
+  const invalidUtf8 = parseStrictFrontmatter(new Uint8Array([0xff, 0xfe]));
+
   assert(
-    parseStrictFrontmatter(new Uint8Array([0xff, 0xfe])).status === 'malformed',
+    invalidUtf8.status === 'malformed',
     'Invalid UTF-8 bytes did not fail closed'
   );
 
@@ -552,6 +727,7 @@ const checkAuthorityAndCloudSafeInvariants = async (): Promise<void> => {
     fs,
     normalizeVaultPath('notes/ok.md') as VaultPath
   );
+  let sawForgedReceiptRejected = false;
 
   assert(receiptRes.ok, 'Valid public file failed CloudSafe');
   if (receiptRes.ok) {
@@ -565,14 +741,14 @@ const checkAuthorityAndCloudSafeInvariants = async (): Promise<void> => {
       !isCloudSafeReceipt(spreadForged),
       'Spread-cloned CloudSafeReceipt was accepted'
     );
-    let threw = false;
-
-    try {
-      assertCloudSafeReceipt(spreadForged);
-    } catch {
-      threw = true;
-    }
-    assert(threw, 'assertCloudSafeReceipt did not throw on forged receipt');
+    assertCalibration(
+      'authority-cloud-safe:forged-receipt',
+      'CloudSafe violation',
+      () => {
+        assertCloudSafeReceipt(spreadForged);
+      }
+    );
+    sawForgedReceiptRejected = !isCloudSafeReceipt(spreadForged);
   }
 
   // Rebind ambiguous duplicate reduction detection.
@@ -592,6 +768,19 @@ const checkAuthorityAndCloudSafeInvariants = async (): Promise<void> => {
   assert(
     amb.ambiguousBaseIds.length === 2,
     'Ambiguous duplicate paragraph reduction not flagged'
+  );
+
+  assertReached(
+    'authority-and-cloud-safe:fail-closed-boundaries',
+    !b.ok &&
+      b.conflict.kind === 'already-locked' &&
+      bVerified.ok &&
+      !onCorrupt.ok &&
+      hostileBlockedCount === hostileInputs.length &&
+      invalidUtf8.status === 'malformed' &&
+      sawForgedReceiptRejected &&
+      amb.ambiguousBaseIds.length === 2,
+    `hostileBlocked=${hostileBlockedCount}/${hostileInputs.length}, forgedRejected=${sawForgedReceiptRejected}, ambiguous=${amb.ambiguousBaseIds.length}`
   );
 };
 

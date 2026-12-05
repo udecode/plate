@@ -19,6 +19,7 @@ import {
   type SqliteStatement,
   type SqliteValue,
 } from '../src/workspace/query/index';
+import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
 const seedArg = process.argv.find((arg) => arg.startsWith('--seed='));
@@ -223,7 +224,43 @@ async function verifyDifferentialShapeFilterEquivalence(): Promise<void> {
     seed: seed + 1,
   });
 
+  const assertDifferentialIdsEqual = (
+    expected: readonly DocId[],
+    actual: readonly DocId[],
+    withGc: boolean,
+    filterIndex: number,
+    filter: ShapeFilter
+  ): void => {
+    if (
+      expected.length !== actual.length ||
+      expected.some((id, idx) => id !== actual[idx])
+    ) {
+      throw new Error(
+        `shape-filter-differential: mismatch (withGc=${withGc}, filter#${filterIndex}): ${JSON.stringify(filter)}\nexpected=${JSON.stringify(expected)}\nactual=${JSON.stringify(actual)}`
+      );
+    }
+  };
+
+  let totalComparisons = 0;
+  let sawNonEmptyMatch = 0;
+  let sawPartialMatch = 0;
+  let sawEmptyMatch = 0;
+  let sawWithGc = false;
+  let sawWithoutGc = false;
+  let calibrationSample: {
+    actual: readonly DocId[];
+    expected: readonly DocId[];
+    filter: ShapeFilter;
+    filterIndex: number;
+    withGc: boolean;
+  } | null = null;
+
   for (const withGc of [false, true]) {
+    if (withGc) {
+      sawWithGc = true;
+    } else {
+      sawWithoutGc = true;
+    }
     const db = new Database(':memory:');
     const store = await createWorkspaceQueryStore({
       driver: createBunBatchDriver(db),
@@ -262,18 +299,55 @@ async function verifyDifferentialShapeFilterEquivalence(): Promise<void> {
       const page = await store.queryDocs({ limit: 500, where: filter });
       const actual = page.items.map((d) => d.id).sort();
 
-      if (
-        expected.length !== actual.length ||
-        expected.some((id, idx) => id !== actual[idx])
-      ) {
-        throw new Error(
-          `Differential mismatch (withGc=${withGc}, filter#${i}): ${JSON.stringify(filter)}\nexpected=${JSON.stringify(expected)}\nactual=${JSON.stringify(actual)}`
-        );
+      assertDifferentialIdsEqual(expected, actual, withGc, i, filter);
+      totalComparisons += 1;
+      if (actual.length === 0) {
+        sawEmptyMatch += 1;
+      } else {
+        sawNonEmptyMatch += 1;
+        if (actual.length < docs.length) {
+          sawPartialMatch += 1;
+        }
+        calibrationSample = {
+          actual,
+          expected,
+          filter,
+          filterIndex: i,
+          withGc,
+        };
       }
     }
 
     await store.close();
     db.close();
+  }
+
+  assertReached(
+    'workspace-query:differential-shape-filter',
+    totalComparisons === filterCount * 2 &&
+      sawWithGc &&
+      sawWithoutGc &&
+      sawNonEmptyMatch > 0 &&
+      sawPartialMatch > 0 &&
+      sawEmptyMatch > 0 &&
+      calibrationSample !== null,
+    `comparisons=${totalComparisons}/${filterCount * 2}, nonEmpty=${sawNonEmptyMatch}, partial=${sawPartialMatch}, empty=${sawEmptyMatch}`
+  );
+  if (calibrationSample) {
+    const sample = calibrationSample;
+    assertCalibration(
+      'workspace-query:shape-filter-differential',
+      'shape-filter-differential',
+      () => {
+        assertDifferentialIdsEqual(
+          sample.expected,
+          sample.actual.slice(1),
+          sample.withGc,
+          sample.filterIndex,
+          sample.filter
+        );
+      }
+    );
   }
 
   console.log(
@@ -356,13 +430,21 @@ async function verifyFts5SafetyAndIntegrity(): Promise<void> {
     { numRuns: fuzzCount, seed: seed + 2 }
   );
 
+  let ftsQueriesExecuted = 0;
+
   for (const raw of fuzzQueries) {
     compileFts5Query(raw);
     await store.searchDocs({ query: raw });
+    ftsQueriesExecuted += 1;
   }
 
   await store.close();
   db.close();
+  assertReached(
+    'workspace-query:fts5-fuzz-and-integrity',
+    ftsQueriesExecuted === fuzzCount && integrity.ok,
+    `queries=${ftsQueriesExecuted}/${fuzzCount}, integrity=${integrity.ok}`
+  );
   console.log(
     `[ok] FTS5 query fuzz (${fuzzCount} arbitrary inputs) + strict rank=1 integrity-check`
   );
@@ -450,21 +532,49 @@ async function verifyQueryPlansAndScale(): Promise<void> {
     )
     .all('tasks', 950) as ReadonlyArray<{ detail: string }>;
 
-  assert(
-    docPlan.some((row) =>
-      /USING (?:COVERING )?INDEX wq_idx_docs_gc_status/.test(row.detail)
-    ),
-    `Expected docs query to use wq_idx_docs_gc_status, got: ${JSON.stringify(docPlan)}`
-  );
-  assert(
-    recPlan.some((row) =>
-      /USING (?:COVERING )?INDEX wq_idx_records_gc_priority/.test(row.detail)
-    ),
-    `Expected records query to use wq_idx_records_gc_priority, got: ${JSON.stringify(recPlan)}`
-  );
-  assert(
-    !recPlan.some((row) => row.detail.includes('USE TEMP B-TREE FOR ORDER BY')),
-    `Expected zero temp B-tree sort on indexed records ORDER BY DESC, got: ${JSON.stringify(recPlan)}`
+  const assertIndexQueryPlan = (
+    observedDocPlan: ReadonlyArray<{ detail: string }>,
+    observedRecPlan: ReadonlyArray<{ detail: string }>
+  ): void => {
+    if (
+      !observedDocPlan.some((row) =>
+        /USING (?:COVERING )?INDEX wq_idx_docs_gc_status/.test(row.detail)
+      )
+    ) {
+      throw new Error(
+        `query-plan-index: expected docs query to use wq_idx_docs_gc_status, got: ${JSON.stringify(observedDocPlan)}`
+      );
+    }
+    if (
+      !observedRecPlan.some((row) =>
+        /USING (?:COVERING )?INDEX wq_idx_records_gc_priority/.test(row.detail)
+      )
+    ) {
+      throw new Error(
+        `query-plan-index: expected records query to use wq_idx_records_gc_priority, got: ${JSON.stringify(observedRecPlan)}`
+      );
+    }
+    if (
+      observedRecPlan.some((row) =>
+        row.detail.includes('USE TEMP B-TREE FOR ORDER BY')
+      )
+    ) {
+      throw new Error(
+        `query-plan-index: expected zero temp B-tree sort on indexed records ORDER BY DESC, got: ${JSON.stringify(observedRecPlan)}`
+      );
+    }
+  };
+
+  assertIndexQueryPlan(docPlan, recPlan);
+  assertCalibration(
+    'workspace-query:query-plan-index',
+    'query-plan-index',
+    () => {
+      assertIndexQueryPlan(docPlan, [
+        ...recPlan,
+        { detail: 'USE TEMP B-TREE FOR ORDER BY' },
+      ]);
+    }
   );
 
   // Measure cold-open (new WorkspaceQueryStore over existing populated SQLite DB)
@@ -565,6 +675,17 @@ async function verifyQueryPlansAndScale(): Promise<void> {
 
   await coldStore.close();
   db.close();
+
+  assertReached(
+    'workspace-query:scale-plans-fts-and-paging',
+    firstDocPage.items.length === 50 &&
+      ftsRes.items.length > 0 &&
+      recPage1.items.length === 50 &&
+      recPage2.items.length === 50 &&
+      agg.groups.length === 2 &&
+      integrity.ok,
+    `docs=${firstDocPage.items.length}, ftsHits=${ftsRes.items.length}, rec1=${recPage1.items.length}, rec2=${recPage2.items.length}, groups=${agg.groups.length}`
+  );
 
   console.log(
     `[ok] scale & EXPLAIN QUERY PLAN (${noteCount.toLocaleString()} notes, ${recordCount.toLocaleString()} records): build=${buildMs.toFixed(1)}ms coldOpen+query=${coldOpenPlusQueryMs.toFixed(1)}ms fts5=${ftsMs.toFixed(1)}ms rec2Pages=${recTwoPagesMs.toFixed(1)}ms agg=${aggMs.toFixed(1)}ms`

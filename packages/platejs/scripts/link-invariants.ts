@@ -30,6 +30,10 @@ import {
 } from 'platejs/reference';
 
 import {
+  assertCalibration,
+  assertReached,
+} from '../../plitejs/scripts/oracle-assertions';
+import {
   decideUrl,
   isScriptCapableUrl,
   isStoredUrl,
@@ -158,6 +162,42 @@ const runUrlPolicyFamily = (
     'slack',
   ] as const;
 
+  const assertUrlPolicyObservation = (
+    raw: string,
+    decision: ReturnType<typeof decideUrl>,
+    href: string | undefined
+  ): void => {
+    if (decision.ok !== (href !== undefined)) {
+      throw new Error(
+        `url-policy-parity: decideUrl (${decision.ok}) != getLinkHref (${href !== undefined}) for ${JSON.stringify(raw)}`
+      );
+    }
+    if (decision.ok && href !== decision.url) {
+      throw new Error(
+        `url-policy-parity: getLinkHref returned ${href} != decideUrl ${decision.url}`
+      );
+    }
+    if (decision.ok && isScriptCapableUrl(decision.url)) {
+      throw new Error(
+        `url-policy-script-floor: admitted script-capable URL ${JSON.stringify(decision.url)}`
+      );
+    }
+    if (decision.ok && !linkUrlValidation.validate(decision.url)) {
+      throw new Error(
+        `url-policy-validation: decideUrl admitted URL rejected by linkUrlValidation: ${JSON.stringify(decision.url)}`
+      );
+    }
+  };
+
+  let floorRejectedCount = 0;
+  let seedAdmittedCount = 0;
+  let seedRejectedCount = 0;
+  let lastAdmittedObservation: {
+    decision: ReturnType<typeof decideUrl>;
+    href: string | undefined;
+    raw: string;
+  } | null = null;
+
   if (shouldRunCase('url-policy:floor-curated', caseFilter)) {
     for (const payload of floorPayloads) {
       const decision = decideUrl('navigation', payload, {
@@ -176,6 +216,9 @@ const runUrlPolicyFamily = (
           'url-policy:floor-curated',
           `getLinkHref admitted floor/malformed URL ${JSON.stringify(payload)} -> ${href}`
         );
+      }
+      if (!decision.ok && href === undefined) {
+        floorRejectedCount += 1;
       }
 
       if (payload !== '' && linkUrlValidation.validate(payload)) {
@@ -311,9 +354,14 @@ const runUrlPolicyFamily = (
 
     const rng = makeRng(seed * 97 + 13);
     const scheme = pick(rng, schemePool);
-    const lead = pick(rng, noisePool);
-    const mid = rng() < 0.25 ? pick(rng, noisePool) : '';
-    const trail = pick(rng, noisePool);
+    const injectNoise = rng() < 0.5;
+    const lead = injectNoise
+      ? pick(rng, noisePool)
+      : pick(rng, ['', ' ', '  ']);
+    const mid = injectNoise && rng() < 0.4 ? pick(rng, noisePool) : '';
+    const trail = injectNoise
+      ? pick(rng, noisePool)
+      : pick(rng, ['', ' ', '  ']);
     const body = pick(rng, bodyPool);
     const raw =
       scheme === ''
@@ -328,25 +376,45 @@ const runUrlPolicyFamily = (
     const decision = decideUrl('navigation', raw, { allowedSchemes: schemes });
     const href = getLinkHref(raw, { allowedSchemes: schemes });
 
-    if (decision.ok !== (href !== undefined)) {
-      push(
-        caseId,
-        `decideUrl (${decision.ok}) != getLinkHref (${href !== undefined}) for ${JSON.stringify(raw)}`
-      );
+    if (decision.ok) {
+      seedAdmittedCount += 1;
+      lastAdmittedObservation = { decision, href, raw };
+    } else {
+      seedRejectedCount += 1;
     }
-    if (decision.ok && href !== decision.url) {
-      push(caseId, `getLinkHref returned ${href} != decideUrl ${decision.url}`);
+
+    try {
+      assertUrlPolicyObservation(raw, decision, href);
+    } catch (error) {
+      push(caseId, error instanceof Error ? error.message : String(error));
     }
-    if (decision.ok && isScriptCapableUrl(decision.url)) {
-      push(
-        caseId,
-        `admitted script-capable URL ${JSON.stringify(decision.url)}`
-      );
-    }
-    if (decision.ok && !linkUrlValidation.validate(decision.url)) {
-      push(
-        caseId,
-        `decideUrl admitted URL rejected by linkUrlValidation: ${JSON.stringify(decision.url)}`
+  }
+
+  if (caseFilter === null && seedFilter === null) {
+    assertReached(
+      'url-policy:floor-and-seeded-branches',
+      floorRejectedCount === floorPayloads.length &&
+        seedAdmittedCount > 0 &&
+        seedRejectedCount > 0 &&
+        lastAdmittedObservation !== null,
+      `floorRejected=${floorRejectedCount}/${floorPayloads.length}, admitted=${seedAdmittedCount}, rejected=${seedRejectedCount}`
+    );
+    const sample = lastAdmittedObservation;
+    if (sample) {
+      assertCalibration('url-policy:parity-drift', 'url-policy-parity', () => {
+        assertUrlPolicyObservation(sample.raw, sample.decision, undefined);
+      });
+      assertCalibration(
+        'url-policy:script-floor',
+        'url-policy-script-floor',
+        () => {
+          const scriptUrl = `${jsScheme}:alert(1)`;
+          assertUrlPolicyObservation(
+            scriptUrl,
+            { ok: true, url: scriptUrl },
+            scriptUrl
+          );
+        }
       );
     }
   }
@@ -753,7 +821,33 @@ const runReferenceCodecFamily = (
     'Line A\r\nLine B',
   ] as const;
 
+  const assertReferenceMetadataParity = (
+    expected: ReferenceInsertInput & { quote?: string },
+    got: ReturnType<typeof extractDocumentReferences>[number],
+    channel: 'html' | 'markdown',
+    via?: string
+  ): void => {
+    if (
+      got.ref !== expected.ref ||
+      got.blockId !== expected.blockId ||
+      got.root !== expected.root ||
+      got.alias !== expected.alias ||
+      got.label !== expected.label ||
+      got.revision !== expected.revision ||
+      got.quote !== expected.quote
+    ) {
+      throw new Error(
+        `reference-codec-parity:${channel}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}${via ? ` via ${via}` : ''}`
+      );
+    }
+  };
+
   const seedCount = light ? 16 : 64;
+  let codecSeedsVerified = 0;
+  let lastCodecObservation: {
+    expected: ReferenceInsertInput & { quote?: string };
+    got: ReturnType<typeof extractDocumentReferences>[number];
+  } | null = null;
 
   for (let seed = 1; seed <= seedCount; seed += 1) {
     if (seedFilter !== null && seed !== seedFilter) continue;
@@ -816,19 +910,11 @@ const runReferenceCodecFamily = (
       continue;
     }
     const mdGot = mdRefs[0];
-    if (
-      mdGot.ref !== input.ref ||
-      mdGot.blockId !== input.blockId ||
-      mdGot.root !== input.root ||
-      mdGot.alias !== input.alias ||
-      mdGot.label !== input.label ||
-      mdGot.revision !== input.revision ||
-      mdGot.quote !== expectedQuote
-    ) {
-      push(
-        caseId,
-        `Markdown round-trip mismatch: expected ${JSON.stringify({ ...input, quote: expectedQuote })}, got ${JSON.stringify(mdGot)} via ${mdRes.data}`
-      );
+    const expectedRef = { ...input, quote: expectedQuote };
+    try {
+      assertReferenceMetadataParity(expectedRef, mdGot, 'markdown', mdRes.data);
+    } catch (error) {
+      push(caseId, error instanceof Error ? error.message : String(error));
     }
 
     const htmlRes = serializeHtml(editor.read.value(), { plugins });
@@ -847,18 +933,33 @@ const runReferenceCodecFamily = (
       continue;
     }
     const htmlGot = htmlRefs[0];
-    if (
-      htmlGot.ref !== input.ref ||
-      htmlGot.blockId !== input.blockId ||
-      htmlGot.root !== input.root ||
-      htmlGot.alias !== input.alias ||
-      htmlGot.label !== input.label ||
-      htmlGot.revision !== input.revision ||
-      htmlGot.quote !== expectedQuote
-    ) {
-      push(
-        caseId,
-        `HTML round-trip mismatch: expected ${JSON.stringify({ ...input, quote: expectedQuote })}, got ${JSON.stringify(htmlGot)}`
+    try {
+      assertReferenceMetadataParity(expectedRef, htmlGot, 'html');
+      codecSeedsVerified += 1;
+      lastCodecObservation = { expected: expectedRef, got: mdGot };
+    } catch (error) {
+      push(caseId, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (caseFilter === null && seedFilter === null) {
+    assertReached(
+      'reference-codecs:roundtrip-seeds',
+      codecSeedsVerified === seedCount && lastCodecObservation !== null,
+      `verified=${codecSeedsVerified}/${seedCount}`
+    );
+    const sample = lastCodecObservation;
+    if (sample) {
+      assertCalibration(
+        'reference-codecs:metadata-parity',
+        'reference-codec-parity',
+        () => {
+          assertReferenceMetadataParity(
+            sample.expected,
+            { ...sample.got, ref: `${sample.got.ref}-corrupted` },
+            'markdown'
+          );
+        }
       );
     }
   }
@@ -1066,6 +1167,65 @@ const runReferenceDriftAndExtractionFamily = (
     'Approve only current revisions.',
   ] as const;
 
+  const assertReferenceDriftLaw = (
+    drift: ReturnType<typeof evaluateReferenceDrift>,
+    expected: {
+      hasLiveDuplicate: boolean;
+      mutatedText: boolean;
+      primaryIsDeleted: boolean;
+      targetRev: string;
+    }
+  ): void => {
+    if (expected.primaryIsDeleted) {
+      if (drift.status !== 'drifted' || drift.reason !== 'target-not-found') {
+        throw new Error(
+          `reference-drift-law: deleted primary block expected target-not-found, got ${JSON.stringify(drift)}`
+        );
+      }
+      if (expected.hasLiveDuplicate && drift.reanchoredBlockId !== 'b-dup') {
+        throw new Error(
+          `reference-drift-law: deleted primary with unique live duplicate expected reanchoredBlockId='b-dup', got ${JSON.stringify(drift)}`
+        );
+      }
+      if (!expected.hasLiveDuplicate && drift.reanchoredBlockId !== undefined) {
+        throw new Error(
+          `reference-drift-law: deleted primary without live duplicate returned reanchoredBlockId=${drift.reanchoredBlockId}`
+        );
+      }
+    } else if (expected.mutatedText) {
+      if (drift.status !== 'drifted' || drift.reason !== 'quote-changed') {
+        throw new Error(
+          `reference-drift-law: mutated primary expected quote-changed, got ${JSON.stringify(drift)}`
+        );
+      }
+    } else if (expected.targetRev !== 'v1') {
+      if (drift.status !== 'drifted' || drift.reason !== 'revision-changed') {
+        throw new Error(
+          `reference-drift-law: revision bump expected revision-changed, got ${JSON.stringify(drift)}`
+        );
+      }
+    } else if (drift.status !== 'current') {
+      throw new Error(
+        `reference-drift-law: unchanged primary expected current, got ${JSON.stringify(drift)}`
+      );
+    }
+  };
+
+  let sawDeletedReanchored = 0;
+  let sawQuoteChanged = 0;
+  let sawRevisionChanged = 0;
+  let sawCurrent = 0;
+  let sawPinConverged = 0;
+  let lastDriftedObservation: {
+    drift: ReturnType<typeof evaluateReferenceDrift>;
+    expected: {
+      hasLiveDuplicate: boolean;
+      mutatedText: boolean;
+      primaryIsDeleted: boolean;
+      targetRev: string;
+    };
+  } | null = null;
+
   for (let seed = 1; seed <= seedCount; seed += 1) {
     if (seedFilter !== null && seed !== seedFilter) continue;
     const caseId = `reference-drift:seed-${seed}`;
@@ -1195,51 +1355,31 @@ const runReferenceDriftAndExtractionFamily = (
     });
 
     const primaryIsDeleted = targetDeleted || containerDeleted;
+    const expectedDrift = {
+      hasLiveDuplicate,
+      mutatedText,
+      primaryIsDeleted,
+      targetRev,
+    };
 
-    if (primaryIsDeleted) {
-      if (drift.status !== 'drifted' || drift.reason !== 'target-not-found') {
-        push(
-          caseId,
-          `deleted primary block expected target-not-found, got ${JSON.stringify(drift)}`
-        );
-        continue;
-      }
-      if (hasLiveDuplicate && drift.reanchoredBlockId !== 'b-dup') {
-        push(
-          caseId,
-          `deleted primary with unique live duplicate expected reanchoredBlockId='b-dup', got ${JSON.stringify(drift)}`
-        );
-        continue;
-      }
-      if (!hasLiveDuplicate && drift.reanchoredBlockId !== undefined) {
-        push(
-          caseId,
-          `deleted primary without live duplicate returned reanchoredBlockId=${drift.reanchoredBlockId}`
-        );
-        continue;
-      }
-    } else if (mutatedText) {
-      if (drift.status !== 'drifted' || drift.reason !== 'quote-changed') {
-        push(
-          caseId,
-          `mutated primary expected quote-changed, got ${JSON.stringify(drift)}`
-        );
-        continue;
-      }
-    } else if (targetRev !== 'v1') {
-      if (drift.status !== 'drifted' || drift.reason !== 'revision-changed') {
-        push(
-          caseId,
-          `revision bump expected revision-changed, got ${JSON.stringify(drift)}`
-        );
-        continue;
-      }
-    } else if (drift.status !== 'current') {
-      push(
-        caseId,
-        `unchanged primary expected current, got ${JSON.stringify(drift)}`
-      );
+    try {
+      assertReferenceDriftLaw(drift, expectedDrift);
+    } catch (error) {
+      push(caseId, error instanceof Error ? error.message : String(error));
       continue;
+    }
+
+    if (primaryIsDeleted && hasLiveDuplicate) {
+      sawDeletedReanchored += 1;
+      lastDriftedObservation = { drift, expected: expectedDrift };
+    } else if (!primaryIsDeleted && mutatedText) {
+      sawQuoteChanged += 1;
+      lastDriftedObservation = { drift, expected: expectedDrift };
+    } else if (!primaryIsDeleted && targetRev !== 'v1') {
+      sawRevisionChanged += 1;
+      lastDriftedObservation = { drift, expected: expectedDrift };
+    } else if (!primaryIsDeleted) {
+      sawCurrent += 1;
     }
 
     // Pin-update convergence invariant: applying the UI's surgical pin patch
@@ -1283,8 +1423,36 @@ const runReferenceDriftAndExtractionFamily = (
             caseId,
             `Update pin patch did not converge to current: before=${JSON.stringify(drift)}, patched=${JSON.stringify(patched)}, after=${JSON.stringify(after)}`
           );
+        } else {
+          sawPinConverged += 1;
         }
       }
+    }
+  }
+
+  if (caseFilter === null && seedFilter === null) {
+    assertReached(
+      'reference-drift:all-outcomes-and-pin-convergence',
+      sawDeletedReanchored > 0 &&
+        sawQuoteChanged > 0 &&
+        sawRevisionChanged > 0 &&
+        sawCurrent > 0 &&
+        sawPinConverged > 0 &&
+        lastDriftedObservation !== null,
+      `reanchored=${sawDeletedReanchored}, quoteChanged=${sawQuoteChanged}, revChanged=${sawRevisionChanged}, current=${sawCurrent}, pinConverged=${sawPinConverged}`
+    );
+    const sample = lastDriftedObservation;
+    if (sample) {
+      assertCalibration(
+        'reference-drift:law-rejects-corrupted-current',
+        'reference-drift-law',
+        () => {
+          assertReferenceDriftLaw(
+            { ...sample.drift, status: 'current' },
+            sample.expected
+          );
+        }
+      );
     }
   }
 };

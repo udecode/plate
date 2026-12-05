@@ -305,6 +305,33 @@ const checkGraphOracleEquivalence = (): void => {
     n5: fc.subarray([...nodeNames], { maxLength: 3 }),
   });
 
+  const assertGraphOracleParity = (
+    sut: ReturnType<typeof validateTransclusionGraph>,
+    ref: ReturnType<typeof referenceValidateGraph>,
+    maxDepth: number
+  ): void => {
+    if (ref.hasCycle) {
+      if (
+        sut.ok ||
+        (sut.reason !== 'cycle' && sut.reason !== 'max-depth-exceeded')
+      ) {
+        throw new Error(
+          `graph-oracle-parity: cyclic graph accepted or wrong reason (${JSON.stringify(sut)})`
+        );
+      }
+    } else if (ref.maxObservedDepth > maxDepth) {
+      if (sut.ok || sut.reason !== 'max-depth-exceeded') {
+        throw new Error(
+          `graph-oracle-parity: depth-exceeded graph accepted or wrong reason (${JSON.stringify(sut)})`
+        );
+      }
+    } else if (!sut.ok || sut.maxObservedDepth !== ref.maxObservedDepth) {
+      throw new Error(
+        `graph-oracle-parity: valid graph mismatch (sut=${JSON.stringify(sut)}, refDepth=${ref.maxObservedDepth})`
+      );
+    }
+  };
+
   fc.assert(
     fc.property(graphArb, fc.integer({ max: 4, min: 1 }), (edges, maxDepth) => {
       const sut = validateTransclusionGraph(edges, { maxDepth });
@@ -312,22 +339,10 @@ const checkGraphOracleEquivalence = (): void => {
 
       if (ref.hasCycle) {
         sawCycle = true;
-        assert.equal(sut.ok, false);
-        if (!sut.ok) {
-          assert.ok(
-            sut.reason === 'cycle' || sut.reason === 'max-depth-exceeded'
-          );
-        }
       } else if (ref.maxObservedDepth > maxDepth) {
         sawDepthExceeded = true;
-        assert.equal(sut.ok, false);
-        if (!sut.ok) assert.equal(sut.reason, 'max-depth-exceeded');
-      } else {
-        assert.equal(sut.ok, true);
-        if (sut.ok) {
-          assert.equal(sut.maxObservedDepth, ref.maxObservedDepth);
-        }
       }
+      assertGraphOracleParity(sut, ref, maxDepth);
     }),
     { numRuns: isLight ? 80 : 300, seed: seed + 1 }
   );
@@ -338,11 +353,14 @@ const checkGraphOracleEquivalence = (): void => {
 
   assertCalibration(
     'graph-oracle:corrupted-cycle',
-    'Calibration must reject cyclic graph',
+    'graph-oracle-parity',
     () => {
-      const res = validateTransclusionGraph({ a: ['b'], b: ['a'] });
+      const cyclicEdges = { a: ['b'], b: ['a'] };
+      const sut = validateTransclusionGraph(cyclicEdges, { maxDepth: 2 });
+      const ref = referenceValidateGraph(cyclicEdges, 2);
 
-      assert.equal(res.ok, true, 'Calibration must reject cyclic graph');
+      assert.equal(sut.ok, false);
+      assertGraphOracleParity({ maxObservedDepth: 1, ok: true }, ref, 2);
     }
   );
 };
@@ -523,6 +541,7 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
   );
 
   // 2. Source-bound ID derivation prevents doc://a#same and doc://b#same collision
+  let sawSourceBoundAndUnavailable = false;
   const attA = controller.attach({
     blockId: 'same',
     scope: 'block',
@@ -586,6 +605,10 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
       tx.nodes.remove({ at: [0] });
     });
     assert.equal(controller.entries().get(attA.id)?.status, 'unavailable');
+    sawSourceBoundAndUnavailable =
+      !conflict.ok &&
+      conflict.reason === 'source-conflict' &&
+      controller.entries().get(attA.id)?.status === 'unavailable';
   }
 
   // 3. LRU eviction + edit in A + reopen B reconciles B from canonical state (no stale overwrite!)
@@ -605,14 +628,13 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
   await workspace.open(docB);
   const reopenedB = mustDefined(workspace.doc(docB).editor(), 'reopenedB');
 
-  assert.equal(
-    (
-      reopenedB.read.value().roots?.[sharedKey]?.[0] as {
-        children?: Array<{ text?: string }>;
-      }
-    )?.children?.[0]?.text,
-    'updated while B evicted'
-  );
+  const reopenedBText = (
+    reopenedB.read.value().roots?.[sharedKey]?.[0] as {
+      children?: Array<{ text?: string }>;
+    }
+  )?.children?.[0]?.text;
+
+  assert.equal(reopenedBText, 'updated while B evicted');
   assert.equal(
     (
       editorA.read.value().roots?.[sharedKey]?.[0] as {
@@ -630,14 +652,13 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
     ]);
   });
   // A did not throw and kept its pre-propose root intact
-  assert.equal(
-    (
-      editorA.read.value().roots?.[sharedKey]?.[0] as {
-        children?: Array<{ text?: string }>;
-      }
-    )?.children?.[0]?.text,
-    'updated while B evicted'
-  );
+  const editorATextDuringPropose = (
+    editorA.read.value().roots?.[sharedKey]?.[0] as {
+      children?: Array<{ text?: string }>;
+    }
+  )?.children?.[0]?.text;
+
+  assert.equal(editorATextDuringPropose, 'updated while B evicted');
   editorA.api.authored.setView({ intent: 'edit' });
 
   // 5. Recursive detachAll detaches nested portal inside blockquote in docB
@@ -646,14 +667,11 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
     true
   );
   controller.detachAll('shared-1');
-  assert.equal(
-    extractTransclusionIds(editorA.read.value()).includes('shared-1'),
-    false
-  );
-  assert.equal(
-    extractTransclusionIds(reopenedB.read.value()).includes('shared-1'),
-    false
-  );
+  const detachedAllClean =
+    !extractTransclusionIds(editorA.read.value()).includes('shared-1') &&
+    !extractTransclusionIds(reopenedB.read.value()).includes('shared-1');
+
+  assert.equal(detachedAllClean, true);
 
   // 6. Single-editor attach self-cycle refusal + detach in named root
   const okAttach = attachTransclusionPortal(editorC, {
@@ -677,10 +695,11 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
       },
     });
   });
-  assert.equal(
-    attachTransclusionPortal(editorC, { id: 'local-portal' }),
-    false
-  );
+  const selfCycleRefused = !attachTransclusionPortal(editorC, {
+    id: 'local-portal',
+  });
+
+  assert.equal(selfCycleRefused, true);
 
   // Detach primary portal
   const portalIndex = editorC.read
@@ -696,7 +715,9 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
     );
 
   assert.ok(portalIndex !== -1);
-  assert.equal(detachTransclusionPortal(editorC, [portalIndex]), true);
+  const localPortalDetached = detachTransclusionPortal(editorC, [portalIndex]);
+
+  assert.equal(localPortalDetached, true);
 
   // 7. Fail-closed 18-hop cycle guard with custom elementType
   const customType = 'custom_embed';
@@ -727,6 +748,8 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
     });
   }
 
+  let chainAttachedCount = 0;
+
   for (let i = 0; i < 18; i += 1) {
     const res = chainController.attach({
       blockId: `b${i + 1}`,
@@ -736,6 +759,7 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
     });
 
     assert.equal(res.ok, true);
+    if (res.ok) chainAttachedCount += 1;
   }
 
   // Closing the 19-node cycle (chain-18 -> chain-0) MUST fail closed as 'cycle'
@@ -754,7 +778,21 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
   chainController.dispose();
   chainWorkspace.destroy();
 
-  assertReached('live-transclusion:all-7-invariants', true);
+  assertReached(
+    'live-transclusion:all-7-invariants',
+    observedOrigins.includes(WORKSPACE_TRANSCLUSION_ORIGIN) &&
+      sawSourceBoundAndUnavailable &&
+      evicted &&
+      reopenedBText === 'updated while B evicted' &&
+      editorATextDuringPropose === 'updated while B evicted' &&
+      detachedAllClean &&
+      selfCycleRefused &&
+      localPortalDetached &&
+      chainAttachedCount === 18 &&
+      !closing.ok &&
+      closing.reason === 'cycle',
+    `origin=${observedOrigins.includes(WORKSPACE_TRANSCLUSION_ORIGIN)}, sourceBound=${sawSourceBoundAndUnavailable}, evicted=${evicted}, detachAll=${detachedAllClean}, selfCycle=${selfCycleRefused}, chain=${chainAttachedCount}`
+  );
 };
 
 const main = async (): Promise<void> => {

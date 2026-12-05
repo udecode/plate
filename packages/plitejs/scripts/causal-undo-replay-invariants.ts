@@ -289,7 +289,11 @@ const checkCanonicalDigestInvariants = () => {
 
   assertReached('canonical-digest-checked', checked === numRuns);
   assertCalibration('canonical-digest-parity', 'canonical-parity', () => {
-    assertCanonicalParity('{"b":1,"a":2}', '{"a":2,"b":1}', 'calibration');
+    assertCanonicalParity(
+      canonicalJsonString(metaDocA),
+      referenceCanonical(metaDocDiff),
+      'calibration'
+    );
   });
 };
 
@@ -498,6 +502,7 @@ const checkLocalOplogEgWalkerInvariants = async () => {
   // Seeded fast-check delivery permutations across colliding peers + record patches:
   const permRuns = isLight ? 12 : 36;
   const payloads = [bytesA, bytesB, bytesC];
+  let permVerified = 0;
 
   await fc.assert(
     fc.asyncProperty(
@@ -521,6 +526,7 @@ const checkLocalOplogEgWalkerInvariants = async () => {
           canonicalDocumentDigest(shallowRep.document()),
           `perm-converge-${order.join('')}`
         );
+        permVerified += 1;
         rep.destroy();
       }
     ),
@@ -557,9 +563,25 @@ const checkLocalOplogEgWalkerInvariants = async () => {
 
   assert.equal(tamperRes.status, 'invalid');
 
-  assertReached('local-oplog-egwalker-converged', true);
+  const convergedDoc = replica1.document();
+  const corruptedDoc = structuredClone(convergedDoc);
+
+  corruptedDoc.children.push(p('corrupted-drift', { id: 'drift-1' }));
+
+  assertReached(
+    'local-oplog-egwalker-converged',
+    permVerified === permRuns &&
+      texts.includes('from-A!') &&
+      texts.includes('from-B') &&
+      tamperRes.status === 'invalid',
+    `perms=${permVerified}/${permRuns}, tamper=${tamperRes.status}`
+  );
   assertCalibration('local-oplog-convergence', 'oplog-converge', () => {
-    assertDigestEqual('hash-a', 'hash-b', 'calibration');
+    assertDigestEqual(
+      canonicalDocumentDigest(convergedDoc),
+      canonicalDocumentDigest(corruptedDoc),
+      'calibration'
+    );
   });
 };
 
@@ -569,6 +591,8 @@ const checkOverlappingDeletesAndScopedHistory = () => {
   // Undoing both Peer A and Peer B restores every tombstoned character ONCE while preserving Peer C's insert!
   const numRuns = isLight ? 15 : 40;
   let verified = 0;
+  let lastActual = '';
+  let lastExpected = '';
 
   const assertOverlapOracle = (
     actual: string,
@@ -670,8 +694,11 @@ const checkOverlappingDeletesAndScopedHistory = () => {
         assert.equal(edA.api.history.undo().status, 'applied');
 
         const actual = textOfDoc(edA.read.children());
+        const expected = `Z${base}`;
 
-        assertOverlapOracle(actual, `Z${base}`, `mode-${mode}`);
+        assertOverlapOracle(actual, expected, `mode-${mode}`);
+        lastActual = actual;
+        lastExpected = expected;
         verified += 1;
       }
     ),
@@ -680,7 +707,9 @@ const checkOverlappingDeletesAndScopedHistory = () => {
 
   assertReached('overlapping-peer-deletes-verified', verified > 0);
   assertCalibration('overlapping-peer-deletes', 'overlap-delete', () => {
-    assertOverlapOracle('ZABBCDEF', 'ZABCDEF', 'calibration');
+    const duplicatedChar = `${lastActual.slice(0, 3)}${lastActual[2]}${lastActual.slice(3)}`;
+
+    assertOverlapOracle(duplicatedChar, lastExpected, 'calibration');
   });
 
   // Scoped HistoryPlugin + (author, origin) merge barrier + foreign redo preservation + parent-liveness
@@ -724,7 +753,14 @@ const checkOverlappingDeletesAndScopedHistory = () => {
   });
 
   assert.equal(skipped.status, 'applied');
-  assertReached('scoped-history-liveness', true);
+  assertReached(
+    'scoped-history-liveness',
+    blocked.status === 'blocked' &&
+      Boolean(blocked.missingParents?.includes('c1')) &&
+      skipped.status === 'applied' &&
+      !scoped.read.history.hasUndo({ authors: ['alice'] }),
+    `blocked=${blocked.status}, skipped=${skipped.status}`
+  );
 };
 
 const checkNodeKeyAndPrefixParity = () => {
@@ -769,6 +805,8 @@ const checkNodeKeyAndPrefixParity = () => {
   assert.equal(asideView.key([0]), asideOrigKey);
 
   // Ordered join/removal review-tree prefix parity (remove-then-join vs join-then-remove)
+  let prefixCasesVerified = 0;
+
   const checkPrefixOrder = (
     initial: readonly Element[],
     ops: (tx: Parameters<ReturnType<typeof createEditor>['update']>[0]) => void,
@@ -812,6 +850,7 @@ const checkNodeKeyAndPrefixParity = () => {
         `prefix-parity:${label}:accept: ${accShape} !== ${editShape}`
       );
     }
+    prefixCasesVerified += 1;
   };
 
   checkPrefixOrder(
@@ -841,9 +880,16 @@ const checkNodeKeyAndPrefixParity = () => {
     'join-then-remove'
   );
 
-  assertReached('nodekey-and-prefix-parity', true);
+  assertReached(
+    'nodekey-and-prefix-parity',
+    allKeys.length === 4 &&
+      ed.key(alphaOrig) === alphaOrigKey &&
+      asideView.key([0]) === asideOrigKey &&
+      prefixCasesVerified === 2,
+    `keys=${allKeys.length}, prefixCases=${prefixCasesVerified}`
+  );
   assertCalibration('nodekey-uniqueness', 'nodekey-unique', () => {
-    assertUniqueKeys(['k1', 'k1'], 'calibration');
+    assertUniqueKeys([...allKeys, allKeys[0]], 'calibration');
   });
 };
 
@@ -1023,18 +1069,34 @@ const checkWorkspaceUndoInvariants = async () => {
     '>> A0! +wbA\nA1'
   );
 
+  const docAUndoCountAfterDirectEdit =
+    mustHandleEditor(hA).read.history.entries('undo').length;
+
   undoMgr.destroy();
   const afterDestroyRes = await undoMgr.undo();
 
   assert.equal(afterDestroyRes.status, 'failed');
   ws.destroy();
 
-  assertReached('workspace-undo-invariants', true);
+  assertReached(
+    'workspace-undo-invariants',
+    undoCohortRes.status === 'applied' &&
+      redoCohortRes.status === 'applied' &&
+      mergeRes.status === 'blocked' &&
+      liveMergeRes.status === 'merged' &&
+      fenced.status === 'blocked' &&
+      fenced.blockedDocs[0]?.reason === 'incarnation-mismatch' &&
+      afterDestroyRes.status === 'failed',
+    `undo=${undoCohortRes.status}, merge=${mergeRes.status}, liveMerge=${liveMergeRes.status}, fenced=${fenced.status}`
+  );
   assertCalibration(
     'workspace-double-record',
     'workspace-double-record',
     () => {
-      assertZeroDoubleRecord(true, 'calibration');
+      assertZeroDoubleRecord(
+        docAUndoCountAfterDirectEdit > docAUndoCountBeforeCohort,
+        'calibration'
+      );
     }
   );
 };
