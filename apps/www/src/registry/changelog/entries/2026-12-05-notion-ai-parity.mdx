@@ -1,0 +1,17 @@
+---
+id: 2026-12-05-notion-ai-parity
+date: 2026-12-05
+status: draft
+kind: behavior
+summary: 'Inline Ask AI follow-up refinement, transport injection, grouped menu with tone and translate drill-ins, and a multi-thread workspace AI drawer with citations, trace, and @ page mentions'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-inline-ai-refine-transport-grouped-menu-workspace-ai-threads","kind":"behavior","migrationNotes":[]} -->
+
+- **`use-chat`**: Add `InlineAITransportProvider` (with `InlineAITransportConfig` and `InlineAIMessage`) to route inline Ask AI through a custom `ChatTransport`, and `chat.demoMode`. A prompt sent while a draft is in review now refines that draft (`ctx.previousDraft`) with the same intent; `reload()` reruns the same refinement.
+- **`ai-menu`**: Group commands under `Edit or review`, `Understand & generate`, `Draft with AI`, and `Review` headings, add `Change tone` and `Translate` drill-in menus, `Draft with page context`, `Summarize` on a selection, `Insert below` on every draft, a submit button, a `Demo` badge, and a follow-up prompt while reviewing.
+- **`ai-toolbar-button`**, **`floating-toolbar-buttons`**: `AIToolbarButton` renders a sparkle and "Ask AI" when given no children.
+- **`workspace-ai-drawer`**: Add chat threads with a switcher and new-chat button, a starter empty state, reply `citations` and `trace`, Copy and Insert into page actions, `@` page mentions in the composer, and the `open`, `onOpenChange`, `embedded`, `demoBadge`, and `onInsertText` props. Polish `AgentAccessSettingsPanel`.

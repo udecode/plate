@@ -4,6 +4,7 @@
   "title": "AI Toolbar Button",
   "description": "A toolbar button for accessing AI features.",
   "dependencies": [
+    "cn",
     "diff-match-patch-ts@^0.6.0",
     "platejs",
     "remark-parse@^11.0.0",
@@ -18,7 +19,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/ai-toolbar-button.tsx",
-      "content": "'use client';\n\nimport { AIPlugin } from 'platejs/ai/react';\nimport { useEditor, useEditorReadOnly } from 'platejs/react';\nimport * as React from 'react';\n\nimport { useEditorActionGuard } from '@/registry/components/editor/editor';\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\nimport { useShortcutProps } from '@/registry/hooks/use-shortcut-props';\n\nexport function AIToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const editor = useEditor();\n  const readOnly = useEditorReadOnly();\n  const ai = editor.plugin(AIPlugin);\n  const guard = useEditorActionGuard();\n  const shortcutProps = useShortcutProps(\n    props,\n    ai.installed ? ai.shortcuts.show?.keys : undefined\n  );\n\n  if (!ai.installed) return null;\n\n  return (\n    <ToolbarButton\n      {...props}\n      {...shortcutProps}\n      disabled={props.disabled || readOnly}\n      onClick={() => {\n        if (readOnly || (guard && !guard('ai'))) return;\n\n        ai.api.show();\n      }}\n    />\n  );\n}\n",
+      "content": "'use client';\n\nimport { cn } from 'cn';\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport { AIPlugin } from 'platejs/ai/react';\nimport { useEditor, useEditorReadOnly } from 'platejs/react';\nimport * as React from 'react';\n\nimport { useEditorActionGuard } from '@/registry/components/editor/editor';\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\nimport { useShortcutProps } from '@/registry/hooks/use-shortcut-props';\n\n/** Opens inline Ask AI; renders a sparkle and \"Ask AI\" when given no children. */\nexport function AIToolbarButton({\n  children,\n  className,\n  ...props\n}: React.ComponentProps<typeof ToolbarButton>) {\n  const editor = useEditor();\n  const readOnly = useEditorReadOnly();\n  const ai = editor.plugin(AIPlugin);\n  const guard = useEditorActionGuard();\n  const shortcutProps = useShortcutProps(\n    props,\n    ai.installed ? ai.shortcuts.show?.keys : undefined\n  );\n\n  if (!ai.installed) return null;\n\n  return (\n    <ToolbarButton\n      {...props}\n      {...shortcutProps}\n      className={cn(\n        '[&_svg]:text-purple-600 dark:[&_svg]:text-purple-400',\n        children === undefined && 'gap-1.5 px-2',\n        className\n      )}\n      data-slot=\"ai-toolbar-button\"\n      disabled={props.disabled || readOnly}\n      onClick={() => {\n        if (readOnly || (guard && !guard('ai'))) return;\n\n        ai.api.show();\n      }}\n    >\n      {children ?? (\n        <>\n          <IconPlaceholder lucide=\"SparklesIcon\" tabler=\"IconSparkles\" hugeicons=\"SparklesIcon\" phosphor=\"SparkleIcon\" remixicon=\"RiSparklingLine\" />\n          Ask AI\n        </>\n      )}\n    </ToolbarButton>\n  );\n}\n",
       "type": "registry:component",
       "target": "@components/editor/ai-toolbar-button.tsx"
     }

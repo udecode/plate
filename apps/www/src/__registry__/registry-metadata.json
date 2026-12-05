@@ -1,5 +1,5 @@
 {
-  "generation": "178eb788407f90a8446ec4847a53ba2e258307b938937b909250b7e43369cb0d",
+  "generation": "b457ffb54cfa36ceb50dd47e6a36ee6988b68ed7d03098695f768a77b00fe906",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -211,7 +211,9 @@
           "title": "AI Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -5768,7 +5770,6 @@
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
-            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -15045,7 +15046,9 @@
           "title": "AI Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -20599,7 +20602,6 @@
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
-            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -29876,7 +29878,9 @@
           "title": "AI Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -35428,7 +35432,6 @@
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
-            "@plate/plate-ui",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"

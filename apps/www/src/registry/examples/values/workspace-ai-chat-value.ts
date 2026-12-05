@@ -320,11 +320,26 @@ export function respondToWorkspaceAi({
     };
   }
 
+  const cited = [
+    pageId,
+    ...context.attachedPageIds.filter((id) => id !== pageId),
+  ].flatMap((id) => WORKSPACE_PAGES.find((item) => item.pageId === id) ?? []);
+
   return {
+    citations: cited.map((item) => ({
+      pageId: item.pageId,
+      title: item.title,
+    })),
     text: `${ANSWERS[pageId] ?? `${page.title} is attached.`}${
       extra > 0
         ? ` I also read ${extra} more page${extra === 1 ? '' : 's'}.`
         : ''
     }`,
+    trace: [
+      ...cited.map((item) => ({ label: `Read ${item.title}` })),
+      ...(context.instructionPageIds.length > 0
+        ? [{ label: 'Applied workspace instructions' }]
+        : []),
+    ],
   };
 }

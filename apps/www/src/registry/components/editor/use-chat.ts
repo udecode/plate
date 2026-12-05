@@ -73,10 +73,41 @@ type CommentChunk =
     }
   | { status: 'finished' };
 
-type InlineAIMessage = UIMessage<
+/** The message shape inline Ask AI streams; custom transports speak it too. */
+export type InlineAIMessage = UIMessage<
   unknown,
   { 'ai-intent': InlineAIIntent; comment: CommentChunk; table: TableChunk }
 >;
+
+/**
+ * Replaces the HTTP transport inline Ask AI uses, for example with a scripted
+ * demo stream or an in-process model.
+ */
+export type InlineAITransportConfig = Readonly<{
+  /** Marks the menu as a demo preview. */
+  demoMode?: boolean;
+  transport: ChatTransport<InlineAIMessage>;
+}>;
+
+export const InlineAITransportContext =
+  React.createContext<InlineAITransportConfig | null>(null);
+
+/** Routes inline Ask AI of every editor root below it through `transport`. */
+export function InlineAITransportProvider({
+  children,
+  demoMode = false,
+  transport,
+}: {
+  children: React.ReactNode;
+  demoMode?: boolean;
+  transport: ChatTransport<InlineAIMessage> | null;
+}) {
+  return React.createElement(
+    InlineAITransportContext,
+    { value: transport ? { demoMode, transport } : null },
+    children
+  );
+}
 
 type InlineAIRun = {
   comments: AbortController;
@@ -85,6 +116,8 @@ type InlineAIRun = {
   intent: InlineAIIntent;
   previewStarted: boolean;
   previewTimer: ReturnType<typeof setTimeout> | null;
+  /** The draft a follow-up refines; `reload` refines the same one again. */
+  previousDraft: string | null;
   prompt: string;
   text: string;
 };
@@ -97,6 +130,8 @@ type InlineAIRequest =
         intent: InlineAIIntent;
         lockedContext?: string;
         markdown?: string;
+        /** The reviewed draft a follow-up prompt refines. */
+        previousDraft?: string;
         prompt: string;
         selectionMarkdown?: string;
         tableCells?: BlockRef[];
@@ -109,6 +144,8 @@ type InlineAIRequest =
 
 /** The inline Ask AI controller that `AIKit` provides to its menu. */
 export type InlineAIChat = Readonly<{
+  /** `true` when an `InlineAITransportProvider` marks the transport as a demo. */
+  demoMode: boolean;
   /** The intent of the latest request, or `null` before the first one. */
   intent: InlineAIIntent | null;
   /** `submitted` until the first chunk arrives, then `streaming`. */
@@ -121,7 +158,10 @@ export type InlineAIChat = Readonly<{
   reset: () => void;
   /** Stops the request and keeps what already landed for review. */
   stop: () => void;
-  /** Sends `prompt` about the current selection; `false` when refused. */
+  /**
+   * Sends `prompt` about the current selection; `false` when refused. While a
+   * draft is in review, `prompt` refines that draft instead of starting over.
+   */
   submit: (
     prompt: string,
     options?: Readonly<{ editor?: Editor; intent?: InlineAIIntent }>
@@ -349,6 +389,14 @@ const buildInlineRequest = (
   }
 };
 
+/** Asks the model to rewrite its reviewed draft by a follow-up instruction. */
+const refinePrompt = (instruction: string, previousDraft: string) =>
+  [
+    'Refine your previous draft according to this follow-up instruction. Return the complete revised draft only, for the same selection and position.',
+    `<follow-up>\n${instruction}\n</follow-up>`,
+    `<previous-draft>\n${previousDraft}\n</previous-draft>`,
+  ].join('\n\n');
+
 const REFUSAL_MESSAGES: Record<string, string> = {
   'authored-not-installed': 'AI suggestions need the suggestion plugin.',
   'block-locked': 'The AI tried to change a locked block.',
@@ -503,12 +551,15 @@ export function useInlineAIChat(): InlineAIChat {
   const readOnly = useEditorReadOnly();
   const editorRef = React.useRef(editor);
   const runRef = React.useRef<InlineAIRun | null>(null);
+  const customTransport = React.use(InlineAITransportContext);
+  const customTransportRef = React.useRef(customTransport);
   const [intent, setIntent] = React.useState<InlineAIIntent | null>(null);
   const aiStatus = usePluginStore(AIPlugin, 'status');
   const sessionError = usePluginStore(AIPlugin, 'error');
 
   useIsomorphicLayoutEffect(() => {
     editorRef.current = editor;
+    customTransportRef.current = customTransport;
   });
 
   const [transport] = React.useState(() => {
@@ -529,11 +580,12 @@ export function useInlineAIChat(): InlineAIChat {
         body: { ...body, id, messageId, messages, trigger },
       }),
     });
+    const current = () => customTransportRef.current?.transport ?? http;
     const observed: ChatTransport<InlineAIMessage> = {
-      reconnectToStream: (options) => http.reconnectToStream(options),
+      reconnectToStream: (options) => current().reconnectToStream(options),
       sendMessages: async (options) => {
         const owner = runRef.current;
-        const stream = await http.sendMessages(options);
+        const stream = await current().sendMessages(options);
 
         return stream.pipeThrough(
           new TransformStream<UIMessageChunk, UIMessageChunk>({
@@ -689,9 +741,16 @@ export function useInlineAIChat(): InlineAIChat {
     };
   }, [editor]);
 
-  const submit: InlineAIChat['submit'] = (prompt, options) => {
+  const send = (
+    prompt: string,
+    options: Readonly<{
+      editor?: Editor;
+      intent?: InlineAIIntent;
+      previousDraft?: string | null;
+    }>
+  ) => {
     const text = prompt.trim();
-    const targetEditor = options?.editor ?? editor;
+    const targetEditor = options.editor ?? editor;
     const ai = targetEditor.plugin(AIPlugin);
 
     if (!text || !ai.installed || targetEditor.read.view.isReadOnly()) {
@@ -706,11 +765,36 @@ export function useInlineAIChat(): InlineAIChat {
       void chat.stop();
     }
 
+    let previousDraft = options.previousDraft ?? null;
+    let requestedIntent = options.intent;
+
     if (ai.store.get('status') === 'reviewing') {
+      // A follow-up while reviewing refines the draft. Read it before discard
+      // restores the selection the draft was anchored to.
+      if (
+        options.previousDraft === undefined &&
+        previous?.editor === targetEditor &&
+        previous.text.trim()
+      ) {
+        previousDraft = previous.text;
+        requestedIntent ??= previous.intent;
+      }
+
       ai.api.discard();
     }
 
-    const request = buildInlineRequest(targetEditor, text, options?.intent);
+    const built = buildInlineRequest(targetEditor, text, requestedIntent);
+    const request =
+      built.ok && previousDraft
+        ? {
+            ...built,
+            ctx: {
+              ...built.ctx,
+              previousDraft,
+              prompt: refinePrompt(text, previousDraft),
+            },
+          }
+        : built;
 
     if (!request.ok) {
       ai.api.setError(request.error);
@@ -725,6 +809,7 @@ export function useInlineAIChat(): InlineAIChat {
       intent: request.ctx.intent,
       previewStarted: false,
       previewTimer: null,
+      previousDraft,
       prompt: text,
       text: '',
     };
@@ -745,6 +830,9 @@ export function useInlineAIChat(): InlineAIChat {
 
     return true;
   };
+
+  const submit: InlineAIChat['submit'] = (prompt, options) =>
+    send(prompt, options ?? {});
 
   const stop = () => {
     const run = runRef.current;
@@ -771,6 +859,7 @@ export function useInlineAIChat(): InlineAIChat {
   };
 
   return {
+    demoMode: customTransport?.demoMode ?? false,
     error: sessionError,
     intent,
     reload: () => {
@@ -784,7 +873,11 @@ export function useInlineAIChat(): InlineAIChat {
         ai.api.discard();
       }
 
-      return submit(run.prompt, { editor: run.editor, intent: run.intent });
+      return send(run.prompt, {
+        editor: run.editor,
+        intent: run.intent,
+        previousDraft: run.previousDraft,
+      });
     },
     reset: () => {
       stop();

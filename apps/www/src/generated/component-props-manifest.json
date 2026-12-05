@@ -1327,6 +1327,25 @@
         "description": "Renders the streaming draft below its anchor block through the host editor with static presentation and inert remote media, so custom schema elements never throw and model-written URLs never load while streaming."
       }
     ],
+    "ai-toolbar-button": [
+      {
+        "name": "AIToolbarButton",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/ai-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "ai-toolbar-button"
+            ]
+          }
+        ],
+        "description": "Opens inline Ask AI; renders a sparkle and \"Ask AI\" when given no children.",
+        "extends": [
+          "React.ComponentProps<typeof ToolbarButton>"
+        ]
+      }
+    ],
     "approvals": [
       {
         "name": "ApprovalGovernancePanel",
@@ -10224,9 +10243,39 @@
             "default": "EMPTY_TASKS"
           },
           {
+            "name": "demoBadge",
+            "required": false,
+            "type": "string",
+            "description": "Small note under the composer, such as \"Demo preview\"."
+          },
+          {
+            "name": "embedded",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "Fills its container and drops the floating launcher."
+          },
+          {
+            "name": "onInsertText",
+            "required": false,
+            "type": "(text: string) => void",
+            "description": "Replaces the default \"Insert into page\", which adds paragraphs below the selection."
+          },
+          {
+            "name": "onOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          },
+          {
             "name": "onOpenPage",
             "required": false,
             "type": "(pageId: string) => void"
+          },
+          {
+            "name": "open",
+            "required": false,
+            "type": "boolean",
+            "description": "Controls whether the drawer is open; pair with `onOpenChange`."
           },
           {
             "name": "policy",
@@ -10241,6 +10290,15 @@
         ],
         "source": "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
         "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "workspace-ai-composer-card",
+              "workspace-ai-empty",
+              "workspace-ai-mention-menu",
+              "workspace-ai-thinking"
+            ]
+          },
           {
             "name": "data-state"
           },
@@ -10266,6 +10324,9 @@
             "name": "data-workspace-ai-context"
           },
           {
+            "name": "data-workspace-ai-demo-badge"
+          },
+          {
             "name": "data-workspace-ai-drawer"
           },
           {
@@ -10281,14 +10342,19 @@
             "name": "data-workspace-ai-link"
           },
           {
+            "name": "data-workspace-ai-mention-option"
+          },
+          {
             "name": "data-workspace-ai-message",
             "values": [
-              "ai",
               "user"
             ]
           },
           {
-            "name": "data-workspace-ai-outcome"
+            "name": "data-workspace-ai-new-chat"
+          },
+          {
+            "name": "data-workspace-ai-new-chat-option"
           },
           {
             "name": "data-workspace-ai-plan"
@@ -10306,6 +10372,9 @@
             "name": "data-workspace-ai-skill"
           },
           {
+            "name": "data-workspace-ai-starter"
+          },
+          {
             "name": "data-workspace-ai-tab"
           },
           {
@@ -10319,9 +10388,15 @@
           },
           {
             "name": "data-workspace-ai-thread"
+          },
+          {
+            "name": "data-workspace-ai-thread-option"
+          },
+          {
+            "name": "data-workspace-ai-thread-switcher"
           }
         ],
-        "description": "Docked workspace AI companion. The active-page chip follows document switches while the thread stays open; edits land as tracked suggestions or direct edits only as far as the effective approval mode allows."
+        "description": "Docked workspace AI companion. The active-page chip follows document switches while each chat thread stays open; edits land as tracked suggestions or direct edits only as far as the effective approval mode allows."
       },
       {
         "name": "WorkspaceSearchOrAsk",

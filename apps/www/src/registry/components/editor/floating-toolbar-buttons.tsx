@@ -7,7 +7,6 @@ import {
   ItalicIcon,
   StrikethroughIcon,
   UnderlineIcon,
-  WandSparklesIcon,
 } from 'lucide-react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
@@ -45,10 +44,7 @@ export function FloatingToolbarButtons() {
     <>
       {!readOnly && (
         <ToolbarGroup>
-          <AIToolbarButton className="gap-1.5 px-2" tooltip="AI commands">
-            <WandSparklesIcon className="text-editor-primary" />
-            Ask AI
-          </AIToolbarButton>
+          <AIToolbarButton tooltip="AI commands" />
         </ToolbarGroup>
       )}
 

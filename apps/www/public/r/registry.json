@@ -187,6 +187,7 @@
       "title": "AI Toolbar Button",
       "description": "A toolbar button for accessing AI features.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",
@@ -5665,7 +5666,6 @@
         "https://platejs.org/r/link-toolbar-button.json",
         "https://platejs.org/r/mark-toolbar-button.json",
         "https://platejs.org/r/more-toolbar-button.json",
-        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/suggestion-toolbar-button.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/turn-into-toolbar-button.json"

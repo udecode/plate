@@ -3,19 +3,25 @@
 import { cn } from 'cn';
 import {
   Album,
+  ArrowLeftIcon,
+  ArrowUpIcon,
   BadgeHelp,
   BookOpenCheck,
   Check,
+  ChevronRightIcon,
   CornerUpLeft,
   FeatherIcon,
+  FileTextIcon,
+  LanguagesIcon,
   ListEnd,
   ListMinus,
   ListPlus,
-  Loader2Icon,
-  PauseIcon,
+  MegaphoneIcon,
   PenLine,
   PencilLine,
   SmileIcon,
+  SparklesIcon,
+  SquareIcon,
   Wand,
   X,
 } from 'lucide-react';
@@ -267,6 +273,8 @@ const toAnchorElement = (dom: HTMLElement | null | undefined) =>
 const isChatBusy = (chat: InlineAIChat | null) =>
   chat?.status === 'submitted' || chat?.status === 'streaming';
 
+type AISubMenu = 'tone' | 'translate';
+
 export function AIMenu() {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
@@ -284,7 +292,21 @@ export function AIMenu() {
   const isFocusedLast = useFocusedLast();
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
+  const [subMenu, setSubMenu] = React.useState<AISubMenu | null>(null);
   const busy = status === 'streaming' || isChatBusy(chat);
+  const hasSuggestion = mode === 'suggestion' && changeId !== null;
+  const isSelecting = useEditorSelector((current) => {
+    const selection = current.read.selection();
+    const table = current.plugin(BaseTablePlugin);
+    const hasTableCells =
+      table.installed && (table.read.selection()?.cells?.length ?? 0) > 0;
+
+    return (
+      (!!selection && RangeApi.isExpanded(selection)) ||
+      current.read.selection.nodes().length > 0 ||
+      hasTableCells
+    );
+  });
   const anchorNode = useEditorSelector((current) => {
     if (!storeOpen) return null;
 
@@ -341,6 +363,7 @@ export function AIMenu() {
       node: anchorNode,
       open: storeOpen,
     });
+    if (!storeOpen) setSubMenu(null);
   }
 
   const anchorElement = anchor.element;
@@ -370,6 +393,7 @@ export function AIMenu() {
     allowPresetHighlightRef.current = true;
     lastMatchedValueRef.current = null;
     setInput('');
+    setSubMenu(null);
     editor.plugin(AIPlugin).api.hide();
   };
 
@@ -378,6 +402,7 @@ export function AIMenu() {
       allowPresetHighlightRef.current = true;
       lastMatchedValueRef.current = null;
       setInput('');
+      setSubMenu(null);
     }
   };
 
@@ -385,6 +410,9 @@ export function AIMenu() {
   // stream into threads, so the menu waits for them.
   if (!chat || !anchorElement) return null;
   if (busy && (mode === 'detached' || chat.intent === 'comment')) return null;
+
+  const reviewing = hasDraft || hasSuggestion;
+  const canSubmit = input.trim().length > 0;
 
   return (
     <FloatingPopover
@@ -412,11 +440,12 @@ export function AIMenu() {
       >
         <Command
           className={cn(
-            'w-full rounded-lg border shadow-md',
+            'w-full rounded-xl border border-border/80 bg-popover shadow-lg',
             !value &&
-              input.trim().length > 0 &&
+              canSubmit &&
               '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
           )}
+          data-state={busy ? 'busy' : reviewing ? 'reviewing' : 'idle'}
           query={input}
           value={value}
           onQueryChange={(next) => {
@@ -425,6 +454,7 @@ export function AIMenu() {
               allowPresetHighlightRef.current = false;
               lastMatchedValueRef.current = null;
               setValue(null);
+              setSubMenu(null);
             } else {
               allowPresetHighlightRef.current = true;
             }
@@ -463,84 +493,137 @@ export function AIMenu() {
           )}
 
           {busy ? (
-            <div className="flex grow items-center gap-2 p-2 text-sm text-muted-foreground select-none">
-              <Loader2Icon className="size-4 animate-spin" />
+            <div
+              className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
+              data-slot="ai-menu-status"
+            >
+              <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
               <span className="grow">
-                {chat.status === 'submitted' ? 'Thinking...' : 'Editing...'}
+                {chat.status === 'submitted'
+                  ? 'Thinking...'
+                  : chat.intent === 'generate'
+                    ? 'Writing...'
+                    : 'Editing...'}
               </span>
-              <Button onClick={() => chat.stop()} size="sm" variant="ghost">
-                <PauseIcon />
+              <Button
+                className="gap-1.5 text-xs"
+                onClick={() => chat.stop()}
+                size="sm"
+                variant="ghost"
+              >
+                <SquareIcon className="size-3 fill-current" />
                 Stop
+                <kbd className="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                  Esc
+                </kbd>
               </Button>
             </div>
           ) : (
-            <CommandPlainInput
-              className={cn(
-                'flex h-9 w-full min-w-0 rounded-none border-input bg-transparent px-3 py-1 text-base outline-none transition-[color,box-shadow] placeholder:text-muted-foreground md:text-sm dark:bg-input/30',
-                'aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40',
-                'border-b focus-visible:ring-transparent'
-              )}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.key === 'Process') {
-                  return;
-                }
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
-
-                  if (busy) chat.stop();
-                  else {
-                    close();
-                    editor.api.dom.focus();
+            <div
+              className="flex items-center gap-2 border-b px-3"
+              data-slot="ai-menu-prompt"
+            >
+              <SparklesIcon className="size-4 shrink-0 text-purple-600 dark:text-purple-400" />
+              <CommandPlainInput
+                className="h-11 min-w-0 flex-1 rounded-none bg-transparent px-0 py-2 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+                onKeyDown={(event) => {
+                  if (
+                    event.nativeEvent.isComposing ||
+                    event.key === 'Process'
+                  ) {
+                    return;
                   }
-
-                  return;
-                }
-                if (
-                  event.key === 'ArrowDown' ||
-                  event.key === 'ArrowUp' ||
-                  event.key === 'Home' ||
-                  event.key === 'End' ||
-                  (event.ctrlKey &&
-                    (event.key === 'n' ||
-                      event.key === 'p' ||
-                      event.key === 'j' ||
-                      event.key === 'k'))
-                ) {
-                  allowPresetHighlightRef.current = true;
-                  if (!value && lastMatchedValueRef.current) {
+                  if (event.key === 'Escape') {
                     event.preventDefault();
-                    setValue(lastMatchedValueRef.current);
-                  }
+                    event.stopPropagation();
 
-                  return;
+                    if (busy) chat.stop();
+                    else {
+                      close();
+                      editor.api.dom.focus();
+                    }
+
+                    return;
+                  }
+                  if (
+                    event.key === 'ArrowDown' ||
+                    event.key === 'ArrowUp' ||
+                    event.key === 'Home' ||
+                    event.key === 'End' ||
+                    (event.ctrlKey &&
+                      (event.key === 'n' ||
+                        event.key === 'p' ||
+                        event.key === 'j' ||
+                        event.key === 'k'))
+                  ) {
+                    allowPresetHighlightRef.current = true;
+                    if (!value && lastMatchedValueRef.current) {
+                      event.preventDefault();
+                      setValue(lastMatchedValueRef.current);
+                    }
+
+                    return;
+                  }
+                  if (isHotkey('backspace', event) && input.length === 0) {
+                    event.preventDefault();
+
+                    if (subMenu) {
+                      setSubMenu(null);
+                    } else {
+                      close();
+                      editor.api.dom.focus();
+                    }
+                  }
+                  if (isHotkey('enter', event) && !event.shiftKey && !value) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    submit(input);
+                  }
+                }}
+                placeholder={
+                  reviewing
+                    ? 'Ask AI to refine this draft...'
+                    : isSelecting
+                      ? 'Edit with AI...'
+                      : 'Ask AI anything...'
                 }
-                if (isHotkey('backspace', event) && input.length === 0) {
-                  event.preventDefault();
-                  close();
-                  editor.api.dom.focus();
-                }
-                if (isHotkey('enter', event) && !event.shiftKey && !value) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  submit(input);
-                }
-              }}
-              placeholder="Ask AI anything..."
-              data-editor-keep-selection-visible
-              autoFocus
-            />
+                data-editor-keep-selection-visible
+                autoFocus
+              />
+              {chat.demoMode && (
+                <span
+                  className="shrink-0 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300"
+                  data-slot="ai-menu-demo-badge"
+                >
+                  Demo
+                </span>
+              )}
+              <Button
+                aria-label="Submit"
+                className="size-7 shrink-0 rounded-full"
+                data-slot="ai-menu-submit"
+                disabled={!canSubmit}
+                onClick={() => submit(input)}
+                onMouseDown={(event) => event.preventDefault()}
+                size="icon-sm"
+              >
+                <ArrowUpIcon />
+              </Button>
+            </div>
           )}
 
           {!busy && (
-            <CommandList>
+            <CommandList className="max-h-[min(360px,50vh)]">
               <AIMenuItems
                 chat={chat}
                 hasDraft={hasDraft}
-                hasSuggestion={mode === 'suggestion' && changeId !== null}
-                inputEmpty={input.trim().length === 0}
+                hasSuggestion={hasSuggestion}
+                inputEmpty={!canSubmit}
+                isSelecting={isSelecting}
                 onSubmit={submit}
+                setSubMenu={setSubMenu}
                 setValue={setValue}
+                subMenu={subMenu}
               />
             </CommandList>
           )}
@@ -580,7 +663,10 @@ type AIMenuItem = Readonly<{
     | Readonly<{
         run: (ctx: Readonly<{ chat: InlineAIChat; editor: Editor }>) => void;
       }>
+    | Readonly<{ subMenu: AISubMenu }>
   );
+
+type AIMenuGroup = Readonly<{ heading: string; items: readonly AIMenuItem[] }>;
 
 const landed = (editor: Editor, result: AIDraftActionResult) => {
   if (result.status === 'applied') {
@@ -607,91 +693,166 @@ const commentItem: AIMenuItem = {
   value: 'comment',
 };
 
-const CURSOR_COMMANDS: readonly AIMenuItem[] = [
-  commentItem,
+const explainItem: AIMenuItem = {
+  icon: <BadgeHelp />,
+  intent: 'generate',
+  label: 'Explain',
+  prompt: 'Explain the <selection> in plain words.',
+  value: 'explain',
+};
+
+const CURSOR_GROUPS: readonly AIMenuGroup[] = [
   {
-    icon: <BookOpenCheck />,
-    intent: 'generate',
-    label: 'Generate Markdown sample',
-    prompt:
-      'Generate a short Markdown sample with a heading, a list, emphasis and a table.',
-    value: 'generateMarkdownSample',
+    heading: 'Draft with AI',
+    items: [
+      {
+        icon: <PenLine />,
+        intent: 'generate',
+        label: 'Continue writing',
+        prompt:
+          'Continue writing after the <selection> block with only one sentence. Do not repeat its text. If it is empty, start a new paragraph that fits the document.',
+        value: 'continueWrite',
+      },
+      {
+        icon: <FileTextIcon />,
+        intent: 'generate',
+        label: 'Draft with page context',
+        prompt:
+          'Draft the next section after the <selection> block, using the rest of the document for context. Match its voice and do not repeat existing text.',
+        value: 'draftWithPageContext',
+      },
+      {
+        icon: <Album />,
+        intent: 'generate',
+        label: 'Add a summary',
+        prompt: 'Summarize the document in a short paragraph.',
+        value: 'summarize',
+      },
+      explainItem,
+      {
+        icon: <BookOpenCheck />,
+        intent: 'generate',
+        label: 'Generate Markdown sample',
+        prompt:
+          'Generate a short Markdown sample with a heading, a list, emphasis and a table.',
+        value: 'generateMarkdownSample',
+      },
+    ],
+  },
+  { heading: 'Review', items: [commentItem] },
+];
+
+const editItem = (
+  value: string,
+  label: string,
+  icon: React.ReactNode,
+  prompt: string
+): AIMenuItem => ({ icon, intent: 'edit', label, prompt, value });
+
+const SELECTION_GROUPS: readonly AIMenuGroup[] = [
+  {
+    heading: 'Edit or review',
+    items: [
+      editItem(
+        'improveWriting',
+        'Improve writing',
+        <Wand />,
+        'Improve the writing for clarity and flow, without changing meaning or adding new information.'
+      ),
+      editItem(
+        'fixSpelling',
+        'Fix spelling & grammar',
+        <Check />,
+        'Fix spelling, grammar, and punctuation errors within each block only, without changing meaning, tone, or adding new information.'
+      ),
+      editItem(
+        'makeShorter',
+        'Make shorter',
+        <ListMinus />,
+        'Make the content shorter by reducing verbosity within each block only, without changing meaning or removing essential information.'
+      ),
+      editItem(
+        'makeLonger',
+        'Make longer',
+        <ListPlus />,
+        'Make the content longer by elaborating on existing ideas within each block only, without changing meaning or adding new information.'
+      ),
+      editItem(
+        'simplifyLanguage',
+        'Simplify language',
+        <FeatherIcon />,
+        'Simplify the language by using clearer and more straightforward wording within each block only, without changing meaning or adding new information.'
+      ),
+      {
+        icon: <MegaphoneIcon />,
+        label: 'Change tone',
+        subMenu: 'tone',
+        value: 'changeTone',
+      },
+      editItem(
+        'emojify',
+        'Emojify',
+        <SmileIcon />,
+        'Add a small number of contextually relevant emojis within each block only. You may insert emojis, but do not remove, replace, or rewrite existing text, and do not modify Markdown syntax, links, or line breaks.'
+      ),
+    ],
   },
   {
-    icon: <PenLine />,
-    intent: 'generate',
-    label: 'Continue writing',
-    prompt:
-      'Continue writing after the <selection> block with only one sentence. Do not repeat its text. If it is empty, start a new paragraph that fits the document.',
-    value: 'continueWrite',
-  },
-  {
-    icon: <Album />,
-    intent: 'generate',
-    label: 'Add a summary',
-    prompt: 'Summarize the document in a short paragraph.',
-    value: 'summarize',
-  },
-  {
-    icon: <BadgeHelp />,
-    intent: 'generate',
-    label: 'Explain',
-    prompt: 'Explain the <selection> block in plain words.',
-    value: 'explain',
+    heading: 'Understand & generate',
+    items: [
+      {
+        icon: <Album />,
+        intent: 'generate',
+        label: 'Summarize',
+        prompt: 'Summarize the <selection> in a short paragraph.',
+        value: 'summarizeSelection',
+      },
+      {
+        icon: <LanguagesIcon />,
+        label: 'Translate',
+        subMenu: 'translate',
+        value: 'translate',
+      },
+      explainItem,
+      commentItem,
+    ],
   },
 ];
 
-const SELECTION_COMMANDS: readonly AIMenuItem[] = [
-  {
-    icon: <Wand />,
-    intent: 'edit',
-    label: 'Improve writing',
-    prompt:
-      'Improve the writing for clarity and flow, without changing meaning or adding new information.',
-    value: 'improveWriting',
+const SUB_MENUS: Record<AISubMenu, AIMenuGroup> = {
+  tone: {
+    heading: 'Change tone',
+    items: (
+      [
+        'Professional',
+        'Casual',
+        'Straightforward',
+        'Confident',
+        'Friendly',
+      ] as const
+    ).map((tone) =>
+      editItem(
+        `tone${tone}`,
+        tone,
+        <MegaphoneIcon />,
+        `Rewrite the content in a ${tone.toLowerCase()} tone within each block only, without changing meaning or adding new information.`
+      )
+    ),
   },
-  commentItem,
-  {
-    icon: <SmileIcon />,
-    intent: 'edit',
-    label: 'Emojify',
-    prompt:
-      'Add a small number of contextually relevant emojis within each block only. You may insert emojis, but do not remove, replace, or rewrite existing text, and do not modify Markdown syntax, links, or line breaks.',
-    value: 'emojify',
+  translate: {
+    heading: 'Translate',
+    items: (
+      ['English', 'Spanish', 'French', 'German', 'Japanese', 'Chinese'] as const
+    ).map((language) =>
+      editItem(
+        `translate${language}`,
+        language,
+        <LanguagesIcon />,
+        `Translate the content into ${language} within each block only. Keep Markdown syntax, links, and line breaks unchanged.`
+      )
+    ),
   },
-  {
-    icon: <ListPlus />,
-    intent: 'edit',
-    label: 'Make longer',
-    prompt:
-      'Make the content longer by elaborating on existing ideas within each block only, without changing meaning or adding new information.',
-    value: 'makeLonger',
-  },
-  {
-    icon: <ListMinus />,
-    intent: 'edit',
-    label: 'Make shorter',
-    prompt:
-      'Make the content shorter by reducing verbosity within each block only, without changing meaning or removing essential information.',
-    value: 'makeShorter',
-  },
-  {
-    icon: <Check />,
-    intent: 'edit',
-    label: 'Fix spelling & grammar',
-    prompt:
-      'Fix spelling, grammar, and punctuation errors within each block only, without changing meaning, tone, or adding new information.',
-    value: 'fixSpelling',
-  },
-  {
-    icon: <FeatherIcon />,
-    intent: 'edit',
-    label: 'Simplify language',
-    prompt:
-      'Simplify the language by using clearer and more straightforward wording within each block only, without changing meaning or adding new information.',
-    value: 'simplifyLanguage',
-  },
-];
+};
 
 const tryAgainItem: AIMenuItem = {
   icon: <CornerUpLeft />,
@@ -700,6 +861,24 @@ const tryAgainItem: AIMenuItem = {
     chat.reload();
   },
   value: 'tryAgain',
+};
+
+const discardDraftItem: AIMenuItem = {
+  icon: <X />,
+  label: 'Discard',
+  run: ({ editor }) => {
+    editor.plugin(AIPlugin).api.hide();
+    editor.api.dom.focus();
+  },
+  value: 'discard',
+};
+
+const insertBelowItem: AIMenuItem = {
+  icon: <ListEnd />,
+  label: 'Insert below',
+  run: ({ editor }) =>
+    landed(editor, editor.plugin(AIPlugin).api.apply({ mode: 'insert-below' })),
+  value: 'insertBelow',
 };
 
 const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
@@ -721,16 +900,6 @@ const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
   tryAgainItem,
 ];
 
-const discardDraftItem: AIMenuItem = {
-  icon: <X />,
-  label: 'Discard',
-  run: ({ editor }) => {
-    editor.plugin(AIPlugin).api.hide();
-    editor.api.dom.focus();
-  },
-  value: 'discard',
-};
-
 const DRAFT_REVIEW: readonly AIMenuItem[] = [
   {
     icon: <Check />,
@@ -738,8 +907,8 @@ const DRAFT_REVIEW: readonly AIMenuItem[] = [
     run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.apply()),
     value: 'accept',
   },
-  discardDraftItem,
   tryAgainItem,
+  discardDraftItem,
 ];
 
 // An edit drafts instead of suggesting when the editor reviews no changes.
@@ -751,18 +920,9 @@ const EDIT_DRAFT_REVIEW: readonly AIMenuItem[] = [
       landed(editor, editor.plugin(AIPlugin).api.apply({ mode: 'replace' })),
     value: 'replace',
   },
-  {
-    icon: <ListEnd />,
-    label: 'Insert below',
-    run: ({ editor }) =>
-      landed(
-        editor,
-        editor.plugin(AIPlugin).api.apply({ mode: 'insert-below' })
-      ),
-    value: 'insertBelow',
-  },
-  discardDraftItem,
+  insertBelowItem,
   tryAgainItem,
+  discardDraftItem,
 ];
 
 function AIMenuItems({
@@ -770,64 +930,90 @@ function AIMenuItems({
   hasDraft,
   hasSuggestion,
   inputEmpty,
+  isSelecting,
   onSubmit,
+  setSubMenu,
   setValue,
+  subMenu,
 }: {
   chat: InlineAIChat;
   hasDraft: boolean;
   hasSuggestion: boolean;
   inputEmpty: boolean;
+  isSelecting: boolean;
   onSubmit: (prompt: string, intent: InlineAIIntent) => void;
+  setSubMenu: (subMenu: AISubMenu | null) => void;
   setValue: (value: string | null) => void;
+  subMenu: AISubMenu | null;
 }) {
   const editor = useEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
-  const isSelecting = useEditorSelector((current) => {
-    const selection = current.read.selection();
-    const table = current.plugin(BaseTablePlugin);
-    const hasTableCells =
-      table.installed && (table.read.selection()?.cells?.length ?? 0) > 0;
+  const reviewing = hasSuggestion || hasDraft;
+  const activeSubMenu = reviewing ? null : subMenu;
 
-    return (
-      (!!selection && RangeApi.isExpanded(selection)) ||
-      current.read.selection.nodes().length > 0 ||
-      hasTableCells
-    );
-  });
-
-  const items = hasSuggestion
-    ? SUGGESTION_REVIEW
+  const groups: readonly AIMenuGroup[] = hasSuggestion
+    ? [{ heading: 'Review', items: SUGGESTION_REVIEW }]
     : hasDraft
-      ? chat.intent === 'edit'
-        ? EDIT_DRAFT_REVIEW
-        : DRAFT_REVIEW
-      : (isSelecting ? SELECTION_COMMANDS : CURSOR_COMMANDS).filter(
-          (item) => commentsInstalled || item !== commentItem
-        );
-  const firstItemValue = items[0]?.value;
+      ? [
+          {
+            heading: 'Review',
+            items: chat.intent === 'edit' ? EDIT_DRAFT_REVIEW : DRAFT_REVIEW,
+          },
+        ]
+      : activeSubMenu
+        ? [SUB_MENUS[activeSubMenu]]
+        : (isSelecting ? SELECTION_GROUPS : CURSOR_GROUPS).flatMap((group) => {
+            const items = group.items.filter(
+              (item) => commentsInstalled || item !== commentItem
+            );
+
+            return items.length > 0 ? [{ ...group, items }] : [];
+          });
+  const firstItemValue = groups[0]?.items[0]?.value;
 
   React.useEffect(() => {
     if (inputEmpty && firstItemValue) setValue(firstItemValue);
   }, [firstItemValue, inputEmpty, setValue]);
 
   return (
-    <CommandGroup>
-      {items.map((item) => (
-        <CommandItem
-          key={item.value}
-          className="[&_svg]:text-muted-foreground"
-          label={item.label}
-          value={item.value}
-          onSelect={() => {
-            if ('run' in item) item.run({ chat, editor });
-            else onSubmit(item.prompt, item.intent);
-          }}
+    <>
+      {activeSubMenu && (
+        <button
+          className="flex w-full items-center gap-1.5 border-b px-3 py-2 text-start text-xs font-medium text-muted-foreground hover:text-foreground"
+          data-slot="ai-menu-back"
+          onClick={() => setSubMenu(null)}
+          onMouseDown={(event) => event.preventDefault()}
+          type="button"
         >
-          {item.icon}
-          <span>{item.label}</span>
-        </CommandItem>
+          <ArrowLeftIcon className="size-3.5" />
+          {SUB_MENUS[activeSubMenu].heading}
+        </button>
+      )}
+      {groups.map((group) => (
+        <CommandGroup
+          key={group.heading}
+          heading={activeSubMenu ? undefined : group.heading}
+        >
+          {group.items.map((item) => (
+            <CommandItem
+              key={`${group.heading}:${item.value}`}
+              className="h-8 [&_svg]:text-muted-foreground"
+              label={item.label}
+              value={item.value}
+              onSelect={() => {
+                if ('run' in item) item.run({ chat, editor });
+                else if ('subMenu' in item) setSubMenu(item.subMenu);
+                else onSubmit(item.prompt, item.intent);
+              }}
+            >
+              {item.icon}
+              <span className="grow">{item.label}</span>
+              {'subMenu' in item && <ChevronRightIcon className="size-3.5" />}
+            </CommandItem>
+          ))}
+        </CommandGroup>
       ))}
-    </CommandGroup>
+    </>
   );
 }
 
@@ -854,15 +1040,21 @@ export function AILoadingBar() {
 
   return (
     <div
-      className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-md border border-border bg-muted px-3 py-1.5 text-sm text-muted-foreground shadow-md"
+      className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit max-w-[calc(100vw-16px)] items-center gap-2 rounded-full border border-border/80 bg-popover py-1 ps-3 pe-1 text-sm text-muted-foreground shadow-lg"
       data-slot="ai-loading-bar"
+      data-state={writing ? 'writing' : 'thinking'}
     >
-      <span className="size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+      <SparklesIcon className="size-4 shrink-0 animate-pulse text-purple-600 dark:text-purple-400" />
       <span>{writing ? 'Writing...' : 'Thinking...'}</span>
+      {chat?.demoMode && (
+        <span className="rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300">
+          Demo
+        </span>
+      )}
       <Button
         size="sm"
         variant="ghost"
-        className="flex items-center gap-1 text-xs"
+        className="h-7 gap-1.5 rounded-full text-xs"
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.preventDefault();
@@ -871,9 +1063,9 @@ export function AILoadingBar() {
         }}
         onClick={stop}
       >
-        <PauseIcon className="size-4" />
+        <SquareIcon className="size-3 fill-current" />
         Stop
-        <kbd className="ms-1 rounded bg-border px-1 font-mono text-[10px] text-muted-foreground shadow-sm">
+        <kbd className="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
           Esc
         </kbd>
       </Button>

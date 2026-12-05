@@ -577,6 +577,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiKeyboardLine',
     tabler: 'IconKeyboard',
   },
+  Languages: {
+    hugeicons: 'TranslateIcon',
+    lucide: 'Languages',
+    phosphor: 'TranslateIcon',
+    remixicon: 'RiTranslate2',
+    tabler: 'IconLanguage',
+  },
   Lasso: {
     hugeicons: 'LassoIcon',
     lucide: 'Lasso',
@@ -695,6 +702,20 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'MapPinIcon',
     remixicon: 'RiMapPinLine',
     tabler: 'IconMapPin',
+  },
+  Megaphone: {
+    hugeicons: 'Megaphone01Icon',
+    lucide: 'Megaphone',
+    phosphor: 'MegaphoneIcon',
+    remixicon: 'RiMegaphoneLine',
+    tabler: 'IconSpeakerphone',
+  },
+  MessageSquare: {
+    hugeicons: 'Message01Icon',
+    lucide: 'MessageSquare',
+    phosphor: 'ChatIcon',
+    remixicon: 'RiMessage2Line',
+    tabler: 'IconMessage',
   },
   MessageSquareText: {
     hugeicons: 'Comment01Icon',
@@ -1003,6 +1024,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'StopCircleIcon',
     remixicon: 'RiStopCircleLine',
     tabler: 'IconPlayerStop',
+  },
+  SquarePen: {
+    hugeicons: 'NoteEditIcon',
+    lucide: 'SquarePen',
+    phosphor: 'NotePencilIcon',
+    remixicon: 'RiEditBoxLine',
+    tabler: 'IconEdit',
   },
   SquareSplitHorizontal: {
     hugeicons: 'Layout2ColumnIcon',
