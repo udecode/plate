@@ -258,9 +258,7 @@ export class ExternalTextRuntime {
   private readonly nativeClaims = new Map<NodeKey, Set<symbol>>();
   private decorations: PliteDecorationStore | null = null;
   private focused: Entry | null = null;
-  private tabbingBackward: Entry | null = null;
-  private backwardExitedToRoot: Entry | null = null;
-  private disposeBackwardExit: (() => void) | null = null;
+  private rootFocusHold: Entry | null = null;
   private readonly counters = {
     validationVisits: 0,
     callbackFailures: 0,
@@ -347,7 +345,7 @@ export class ExternalTextRuntime {
         'Each Editable permits only one external text projection per element.'
       );
     }
-    const root = host.closest('[data-editor="true"]');
+    const root = host.closest<HTMLElement>('[data-editor="true"]');
     if (!root) failTextProjectionConflict();
     const externalCount = this.externalElementClaims.get(elementKey)?.size ?? 0;
     const nativeCount = this.nativeClaims.get(binding.textKey)?.size ?? 0;
@@ -387,30 +385,8 @@ export class ExternalTextRuntime {
     entry.disposeHost = registerExternalTextHost(host, {
       root: () => this.runtime.rootElement,
       focus: () => this.focusChanged(entry, true),
-      blur: (relatedTarget) => {
-        if (
-          this.tabbingBackward === entry &&
-          relatedTarget === this.runtime.rootElement
-        ) {
-          const current = readExternalTextBinding(
-            this.runtime.editor,
-            entry.elementKey
-          );
-          if (
-            current &&
-            !this.placeOutside(entry, current, { direction: 'backward' })
-          ) {
-            this.holdRootAfterBackwardTab(entry);
-          }
-        }
-        this.tabbingBackward = null;
-        this.focusChanged(entry, false);
-      },
+      blur: () => this.focusChanged(entry, false),
       keyDown: (event, deliver) => {
-        this.tabbingBackward =
-          event.key === 'Tab' && event.shiftKey && !event.defaultPrevented
-            ? entry
-            : null;
         const native = event.nativeEvent;
         if (YIELDED_KEYS.get(native) !== entry) return;
         YIELDED_KEYS.delete(native);
@@ -493,6 +469,13 @@ export class ExternalTextRuntime {
 
   commit(commit: EditorCommit) {
     if (this.entries.size === 0) return;
+    if (
+      this.rootFocusHold &&
+      commit.changed.hasAny('selection') &&
+      !commit.tags.includes('remote')
+    ) {
+      this.rootFocusHold = null;
+    }
     const { editor } = this.runtime;
     const root = editor.read((state) => state.view.root());
     const affected = new Set<Entry>();
@@ -759,20 +742,38 @@ export class ExternalTextRuntime {
     return [...this.entries.values()].some((entry) => holdsFocusIn(entry.host));
   }
 
-  focusSelection({ allowFocus = true }: { allowFocus?: boolean } = {}) {
+  private selectedEntry() {
     const snapshot = getSnapshot(this.runtime.editor);
     if (
       !RangeApi.isRange(snapshot.selection) ||
       toInternalRoot(SelectionApi.root(snapshot.selection)) !==
         toInternalRoot(this.runtime.editor.read.view.root())
     ) {
-      return false;
+      return null;
     }
     const { anchor, focus } = snapshot.selection;
-    if (!PathApi.equals(anchor.path, focus.path)) return false;
+    if (!PathApi.equals(anchor.path, focus.path)) return null;
     const key = snapshot.index.keyAt(focus.path);
     const entry = key ? this.byText.get(key) : undefined;
-    if (!entry?.view || entry.invalid) return false;
+    return entry?.view && !entry.invalid ? entry : null;
+  }
+
+  holdRootFocus() {
+    this.rootFocusHold = this.selectedEntry();
+  }
+
+  clearRootFocusHold() {
+    this.rootFocusHold = null;
+  }
+
+  focusSelection({
+    allowFocus = true,
+    force = false,
+  }: { allowFocus?: boolean; force?: boolean } = {}) {
+    if (force) this.rootFocusHold = null;
+    const snapshot = getSnapshot(this.runtime.editor);
+    const entry = this.selectedEntry();
+    if (!entry) return false;
     // Focus can run from a commit listener before this view's source fence.
     if (entry.sourceVersion !== snapshot.version) this.refresh(entry);
     if (!entry.view || entry.invalid) return false;
@@ -782,8 +783,7 @@ export class ExternalTextRuntime {
     if (!containsShadowAware(entry.host, active)) {
       if (
         !allowFocus ||
-        (this.backwardExitedToRoot === entry &&
-          active === this.runtime.rootElement)
+        (this.rootFocusHold === entry && active === this.runtime.rootElement)
       ) {
         return true;
       }
@@ -799,7 +799,7 @@ export class ExternalTextRuntime {
   }
 
   destroy() {
-    this.clearBackwardExit();
+    this.rootFocusHold = null;
     for (const entry of [...this.entries.values()]) this.remove(entry);
   }
 
@@ -824,24 +824,6 @@ export class ExternalTextRuntime {
         : toInternalRoot(this.runtime.editor.read.view.root());
       this.runtime.resolveRootRuntime(targetRoot)?.focusTarget();
     });
-  }
-
-  private clearBackwardExit() {
-    this.backwardExitedToRoot = null;
-    this.disposeBackwardExit?.();
-    this.disposeBackwardExit = null;
-  }
-
-  private holdRootAfterBackwardTab(entry: Entry) {
-    this.clearBackwardExit();
-    const root = this.runtime.rootElement;
-    if (!root) return;
-    this.backwardExitedToRoot = entry;
-    const release = () => this.clearBackwardExit();
-    root.addEventListener('blur', release);
-    this.disposeBackwardExit = () => {
-      root.removeEventListener('blur', release);
-    };
   }
 
   private reportQueryError(cause: unknown) {
@@ -895,8 +877,9 @@ export class ExternalTextRuntime {
   }
 
   private focusModelSelection() {
+    this.rootFocusHold = null;
     this.runtime.rootElement?.focus({ preventScroll: true });
-    if (!this.focusSelection()) {
+    if (!this.focusSelection({ force: true })) {
       this.runtime.requestSelectionExportAfterDOMCommit();
     }
   }
@@ -1177,8 +1160,7 @@ export class ExternalTextRuntime {
     this.counters.canonicalCodeUnits -= entry.state.text.length;
     this.counters.destroyedViews += 1;
     if (this.focused === entry) this.focused = null;
-    if (this.tabbingBackward === entry) this.tabbingBackward = null;
-    if (this.backwardExitedToRoot === entry) this.clearBackwardExit();
+    if (this.rootFocusHold === entry) this.rootFocusHold = null;
     this.endComposition(entry);
     if (entry.disposeHost) this.call(entry, 'destroy', entry.disposeHost);
     if (entry.disposeCoverage) {
@@ -1193,7 +1175,7 @@ export class ExternalTextRuntime {
 
   private focusChanged(entry: Entry, focused: boolean) {
     if (!entry.active) return;
-    if (focused) this.clearBackwardExit();
+    if (focused) this.rootFocusHold = null;
     const previous = this.focused;
     this.focused = focused
       ? entry

@@ -226,6 +226,11 @@ export const useRuntimeFocusMouseEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (getEditableEventTarget(event) === event.currentTarget) {
+        findMountedEditableDOMRuntime(
+          event.currentTarget
+        )?.externalText.clearRootFocusHold();
+      }
       const { relatedTarget } = event;
       const movingWithinEditor =
         relatedTarget != null &&
@@ -389,6 +394,11 @@ export const useRuntimeFocusMouseEvents = ({
 
       if (handled) {
         clearControlFallbackBlur();
+        if (eventTarget === editorElement) {
+          findMountedEditableDOMRuntime(
+            editorElement
+          )?.externalText.holdRootFocus();
+        }
       }
 
       if (

@@ -211,7 +211,7 @@ const walkHistoryFocus = (
   if (focused === root && !handlerEdited) {
     markRootViewUsed(pane.editor);
     setSelectionAsView(pane.editor, selection);
-    if (!pane.externalText.focusSelection()) {
+    if (!pane.externalText.focusSelection({ force: true })) {
       pane.requestSelectionExportAfterDOMCommit();
     }
   }

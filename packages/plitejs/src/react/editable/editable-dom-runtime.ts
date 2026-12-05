@@ -1806,7 +1806,7 @@ export class EditableDOMRuntime {
       !shouldForceRenderAfterModelOwnedHistory(this.editorValue);
 
     if (!preserveExpandedViewSelection) {
-      if (this.externalText.focusSelection()) {
+      if (this.externalText.focusSelection({ force: true })) {
         markRootViewUsed(this.editorValue);
         return true;
       }
@@ -1841,7 +1841,10 @@ export class EditableDOMRuntime {
     if (getMutationVersion(owner) !== version) {
       return true;
     }
-    if (!preserveExpandedViewSelection && this.externalText.focusSelection()) {
+    if (
+      !preserveExpandedViewSelection &&
+      this.externalText.focusSelection({ force: true })
+    ) {
       return true;
     }
     if (!preserveExpandedViewSelection && focusedElementOnPage(root) !== root) {

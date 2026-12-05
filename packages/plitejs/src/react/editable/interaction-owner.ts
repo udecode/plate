@@ -38,14 +38,9 @@ import { getEditorRuntimeOwner, toInternalRoot } from './runtime-editor-api';
 type ExternalHostOwner = Readonly<{
   root: () => HTMLElement | null;
   focus: () => void;
-  blur: (relatedTarget: EventTarget | null) => void;
+  blur: () => void;
   keyDown: (
-    event: Readonly<{
-      defaultPrevented: boolean;
-      key: string;
-      nativeEvent: KeyboardEvent;
-      shiftKey: boolean;
-    }>,
+    event: Readonly<{ nativeEvent: KeyboardEvent }>,
     deliver: () => void
   ) => void;
 }>;
@@ -718,7 +713,7 @@ export const guardExternalTextEvents = <T extends object>(
             activate();
             route.focus();
           } else if (name === 'onBlurCapture') {
-            route.blur(event.relatedTarget ?? null);
+            route.blur();
           } else if (name === 'onMouseDownCapture' && !event.defaultPrevented) {
             activate();
           }
