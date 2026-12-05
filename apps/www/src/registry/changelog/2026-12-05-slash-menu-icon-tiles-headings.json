@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-slash-menu-icon-tiles-headings",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-slash-menu-icon-tiles-headings.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Slash menu: bordered icon tiles, Heading 5 and 6, and daily blocks first",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-inline-combobox-slash-menu-bordered-icon-3a218596",
+      "kind": "behavior",
+      "summary": "Style the popup, items, groups and empty state with plain Tailwind utilities instead of the `cn-command*` style markers. Every style now installs the same classes, without the conflicting padding and max-height pairs the markers added.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-slash-menu-icon-tiles-headings",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-slash-menu-icon-tiles-headings-2",
+      "kind": "behavior",
+      "summary": "Show each icon in a bordered 24px tile, add `Heading 5` and `Heading 6` to `Basic blocks` and `Turn into`, and list `Heading 4` to `Heading 6` and the toggle headings after the daily blocks. A heading's `#` shortcut now matches as a query (`/###`), toggle heading options no longer read their level twice to screen readers, and the menu grows to 36rem before it scrolls.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-slash-menu-icon-tiles-headings",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

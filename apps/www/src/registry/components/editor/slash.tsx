@@ -18,6 +18,8 @@ import {
   Heading2Icon,
   Heading3Icon,
   Heading4Icon,
+  Heading5Icon,
+  Heading6Icon,
   ImageIcon,
   LightbulbIcon,
   ListIcon,
@@ -244,7 +246,7 @@ const isTitle = (editor: Editor, tx: CanTransaction) => {
   );
 };
 
-type SlashHeadingLevel = 1 | 2 | 3 | 4;
+type SlashHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 const hasHeadingLevel = (editor: Editor, level: SlashHeadingLevel) => {
   const heading = editor.plugin(BaseHeadingPlugin);
@@ -347,6 +349,8 @@ const HEADING_ICONS: Record<SlashHeadingLevel, React.ReactNode> = {
   2: <Heading2Icon />,
   3: <Heading3Icon />,
   4: <Heading4Icon />,
+  5: <Heading5Icon />,
+  6: <Heading6Icon />,
 };
 
 const headingItem = (
@@ -355,7 +359,7 @@ const headingItem = (
 ): Item => ({
   icon: HEADING_ICONS[level],
   isAvailable: (editor) => hasHeadingLevel(editor, level),
-  keywords: [...keywords, `h${level}`],
+  keywords: [...keywords, `h${level}`, '#'.repeat(level)],
   label: `Heading ${level}`,
   shortcut: '#'.repeat(level),
   onSelect: (editor, tx) => upsertHeading(editor, tx, level),
@@ -363,7 +367,7 @@ const headingItem = (
 
 const ToggleHeadingIcon = ({ level }: { level: SlashHeadingLevel }) => (
   <span className="flex items-center text-xs leading-none font-semibold">
-    <ChevronRightIcon className="size-3! [&:dir(rtl)]:rotate-180" />
+    <ChevronRightIcon className="size-2.5! [&:dir(rtl)]:rotate-180" />
     {level}
   </span>
 );
@@ -474,7 +478,6 @@ const groups: Group[] = [
       headingItem(1, ['title']),
       headingItem(2, ['subtitle']),
       headingItem(3, ['subtitle']),
-      headingItem(4, ['subheading']),
       {
         icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
         isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
@@ -514,10 +517,6 @@ const groups: Group[] = [
         onSelect: (_editor, tx) =>
           tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
       },
-      toggleHeadingItem(1),
-      toggleHeadingItem(2),
-      toggleHeadingItem(3),
-      toggleHeadingItem(4),
       {
         icon: <Code2 />,
         isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
@@ -546,6 +545,13 @@ const groups: Group[] = [
         onSelect: (_editor, tx) =>
           tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
       },
+      headingItem(4, ['subheading']),
+      headingItem(5, ['subheading']),
+      headingItem(6, ['subheading']),
+      toggleHeadingItem(1),
+      toggleHeadingItem(2),
+      toggleHeadingItem(3),
+      toggleHeadingItem(4),
     ],
   },
   {
@@ -748,6 +754,20 @@ const groups: Group[] = [
         isInstalled: (editor) => hasHeadingLevel(editor, 4),
         keywords: ['turn h4', 'turn subheading'],
         target: 'Heading 4',
+      }),
+      turnIntoLeafItem({
+        format: 'heading-5',
+        icon: <Heading5Icon />,
+        isInstalled: (editor) => hasHeadingLevel(editor, 5),
+        keywords: ['turn h5', 'turn subheading'],
+        target: 'Heading 5',
+      }),
+      turnIntoLeafItem({
+        format: 'heading-6',
+        icon: <Heading6Icon />,
+        isInstalled: (editor) => hasHeadingLevel(editor, 6),
+        keywords: ['turn h6', 'turn subheading'],
+        target: 'Heading 6',
       }),
       turnIntoLeafItem({
         format: 'bulleted',
@@ -1294,7 +1314,7 @@ function SlashComboboxContentView({
 
   return (
     <InlineComboboxContent
-      className="w-[324px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
+      className="max-h-[min(36rem,var(--popover-available-height,36rem))] w-[324px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] ring-0 dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]"
       sideOffset={6}
       footer={
         <div
@@ -1343,7 +1363,7 @@ function SlashComboboxContentView({
               <InlineComboboxItem
                 key={label}
                 className={cn(
-                  'group/slash-item rounded-md [&_svg]:size-4 [&_svg]:stroke-[1.75]',
+                  "group/slash-item gap-2.5 rounded-md px-1.5 [&_svg:not([class*='size-'])]:size-3.5",
                   description ? 'h-auto py-1.5' : 'h-[30px] min-h-0 py-0'
                 )}
                 complete={!hasArgs}
@@ -1361,7 +1381,11 @@ function SlashComboboxContentView({
                 }}
                 onSelect={hasArgs ? undefined : (tx) => onSelect?.(editor, tx)}
               >
-                <div className="me-2 flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                <div
+                  aria-hidden="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground shadow-2xs group-data-[active-item=true]/slash-item:border-border group-data-[active-item=true]/slash-item:bg-background group-data-[active-item=true]/slash-item:text-foreground dark:bg-background/60 [&_svg]:stroke-[1.75]"
+                  data-slot="slash-item-icon"
+                >
                   {icon}
                 </div>
                 {description ? (

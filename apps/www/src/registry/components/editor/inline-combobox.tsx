@@ -946,7 +946,7 @@ const InlineComboboxContent = ({
           <div
             ref={setCardRef}
             className={cn(
-              'cn-command cn-menu-target cn-menu-translucent flex max-h-[min(25rem,var(--popover-available-height,25rem))] w-[300px] flex-col overflow-hidden p-0! shadow-md ring-1 ring-foreground/10',
+              'cn-menu-target cn-menu-translucent flex max-h-[min(25rem,var(--popover-available-height,25rem))] w-[300px] flex-col overflow-hidden rounded-xl bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10',
               className
             )}
             role="presentation"
@@ -961,7 +961,7 @@ const InlineComboboxContent = ({
               id={box.listboxId}
               ref={setListboxRef}
               aria-busy={loading || props['aria-busy'] || undefined}
-              className="cn-command-list max-h-none min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4"
+              className="no-scrollbar min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4 outline-none"
               data-loading={dataLoading}
               role="listbox"
               tabIndex={-1}
@@ -975,7 +975,7 @@ const InlineComboboxContent = ({
             ref={setListboxRef}
             aria-busy={loading || props['aria-busy'] || undefined}
             className={cn(
-              'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md ring-1 ring-foreground/10',
+              'cn-menu-target cn-menu-translucent no-scrollbar max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none',
               className
             )}
             data-loading={dataLoading}
@@ -994,7 +994,7 @@ const InlineComboboxContent = ({
 };
 
 const comboboxItemVariants = cva(
-  'cn-command-item mx-1 h-auto min-h-7 cursor-pointer py-1 text-foreground data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground'
+  "relative mx-1 flex h-auto min-h-7 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-hidden select-none data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground [&_svg:not([class*='size-'])]:size-4"
 );
 
 const InlineComboboxItem = ({
@@ -1077,7 +1077,13 @@ const InlineComboboxEmpty = ({
   if (itemCount > 0) return null;
 
   return (
-    <div className={cn('cn-command-empty', className)} {...props}>
+    <div
+      className={cn(
+        'py-6 text-center text-sm text-muted-foreground',
+        className
+      )}
+      {...props}
+    >
       {children}
     </div>
   );
@@ -1105,7 +1111,7 @@ function InlineComboboxGroup({
         {...props}
         aria-labelledby={hasLabel ? labelId : undefined}
         className={cn(
-          'cn-command-group hidden space-y-0.5 [[role=group]:has([role=option])~&]:border-t [&:has([role=option])]:block',
+          'hidden space-y-0.5 overflow-hidden p-1 text-foreground [&:has([role=option])]:block [[role=group]:has([role=option])~&]:border-t [[role=group]:has([role=option])~&]:border-border/70',
           className
         )}
         role="group"
@@ -1133,7 +1139,7 @@ function InlineComboboxGroupLabel({
       {...props}
       id={group?.labelId}
       className={cn(
-        'mt-1.5 mb-2 px-3 font-medium text-muted-foreground text-xs',
+        'mt-1 mb-1.5 px-2.5 text-xs font-medium text-muted-foreground',
         className
       )}
     />

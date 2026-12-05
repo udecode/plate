@@ -1,0 +1,15 @@
+---
+id: 2026-12-05-slash-menu-icon-tiles-headings
+date: 2026-12-05
+status: draft
+kind: behavior
+summary: 'Slash menu: bordered icon tiles, Heading 5 and 6, and daily blocks first'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-inline-combobox-slash-menu-bordered-icon-3a218596","kind":"behavior","migrationNotes":[]} -->
+
+- **`inline-combobox`**: Style the popup, items, groups and empty state with plain Tailwind utilities instead of the `cn-command*` style markers. Every style now installs the same classes, without the conflicting padding and max-height pairs the markers added.
+- **`slash`**: Show each icon in a bordered 24px tile, add `Heading 5` and `Heading 6` to `Basic blocks` and `Turn into`, and list `Heading 4` to `Heading 6` and the toggle headings after the daily blocks. A heading's `#` shortcut now matches as a query (`/###`), toggle heading options no longer read their level twice to screen readers, and the menu grows to 36rem before it scrolls.
