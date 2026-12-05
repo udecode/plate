@@ -9,9 +9,11 @@ import {
 } from 'date-fns';
 import {
   ArrowUpIcon,
+  AtSignIcon,
   CheckIcon,
   Loader2Icon,
   MoreHorizontalIcon,
+  PaperclipIcon,
   PencilIcon,
   RotateCcwIcon,
   SmilePlusIcon,
@@ -22,6 +24,7 @@ import {
   createEditor,
   type DecorationAttributes,
   NodeApi,
+  TextApi,
   type Value,
 } from 'platejs';
 import {
@@ -197,11 +200,13 @@ export function CommentComposer(props: {
   onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
   placeholder: string;
   autoFocus?: boolean;
-  cancelLabel?: string;
+  className?: string;
   initialBody?: Value;
+  onAttach?: (files: File[]) => void;
   onCancel?: () => void;
   onInteractionChange?: (blocked: boolean) => void;
-  showCancelWhenEmpty?: boolean;
+  /** `card` draws its own floating card; `inline` sits flush inside a host card. */
+  variant?: 'card' | 'inline';
 }) {
   return <CommentInput {...props} showAvatar />;
 }
@@ -240,30 +245,34 @@ function CommentFocusRestorer({
 function CommentInput({
   ariaLabel,
   autoFocus = false,
-  cancelLabel = 'Cancel comment',
+  className,
   initialBody,
+  onAttach,
   onCancel,
   onInteractionChange,
   onSubmit,
   placeholder,
   showAvatar,
-  showCancelWhenEmpty = false,
   skipUnchangedSubmit = false,
+  variant = 'card',
 }: {
   ariaLabel: string;
   onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
   placeholder: string;
   showAvatar: boolean;
   autoFocus?: boolean;
-  cancelLabel?: string;
+  className?: string;
   initialBody?: Value;
+  onAttach?: (files: File[]) => void;
   onCancel?: () => void;
   onInteractionChange?: (blocked: boolean) => void;
-  showCancelWhenEmpty?: boolean;
   skipUnchangedSubmit?: boolean;
+  variant?: 'card' | 'inline';
 }) {
   const hostEditor = useEditor();
   const currentUser = useUser(hostEditor.userId);
+  const userDirectory = useUserDirectory();
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const commentEditor = useCreateEditor(
     {
       plugins: BasicMarksKit,
@@ -289,6 +298,27 @@ function CommentInput({
     onInteractionChange?.(false);
     onCancel?.();
   };
+  const insertText = (text: string) => {
+    if (submitting.current) return;
+    commentEditor.update((tx) => {
+      // A composer opened by a button press has no caret yet; write at its end.
+      const { children } = commentEditor.read.value();
+      const lastBlock = children.length - 1;
+      if (!commentEditor.read.selection() && lastBlock >= 0) {
+        const [leaf, path] = NodeApi.last(children[lastBlock], []);
+        const end = {
+          offset: TextApi.isText(leaf) ? leaf.text.length : 0,
+          path: [lastBlock, ...path],
+        };
+        tx.selection.set({ anchor: end, focus: end });
+      }
+      tx.text.insert(text);
+    });
+    commentEditor.api.dom.focus();
+  };
+  const mentionUsers = Object.values(userDirectory.getUsers()).filter(
+    (user) => user.id !== hostEditor.userId
+  );
   const submit = async () => {
     if (submitting.current) return;
     if (skipUnchangedSubmit && !dirtyRef.current) {
@@ -336,26 +366,52 @@ function CommentInput({
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard shortcut container: Escape cancels from any control inside the composer, not only the editor.
     <form
       ref={formRef}
       aria-busy={saving}
-      className="flex w-full items-start gap-1 rounded-xl border border-border/80 bg-popover px-2 py-1.5 transition-colors focus-within:border-foreground/20"
+      className={cn(
+        'flex w-full items-center gap-2',
+        !showAvatar &&
+          'rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 transition-colors focus-within:border-foreground/20',
+        showAvatar &&
+          variant === 'card' &&
+          'rounded-xl border border-border/80 bg-popover px-3 py-2 shadow-xs transition-colors focus-within:border-foreground/20',
+        showAvatar && variant === 'inline' && 'bg-transparent',
+        className
+      )}
       data-editor-keep-selection-visible
+      data-slot="comment-composer"
+      data-variant={showAvatar ? variant : 'edit'}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          !onCancel ||
+          submitting.current ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        cancel();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
       {showAvatar && (
-        <div className="me-1 mt-2 shrink-0">
-          <Avatar className="size-5">
-            <AvatarImage alt={currentUser?.name} src={currentUser?.avatarUrl} />
-            <AvatarFallback>{currentUser?.name?.[0] ?? '?'}</AvatarFallback>
-          </Avatar>
-        </div>
+        <Avatar className="size-6 shrink-0 self-start">
+          <AvatarImage alt={currentUser?.name} src={currentUser?.avatarUrl} />
+          <AvatarFallback className="text-xs">
+            {currentUser?.name?.[0] ?? '?'}
+          </AvatarFallback>
+        </Avatar>
       )}
 
-      <div className="relative flex grow flex-col gap-2">
+      <div className="relative flex min-w-0 grow flex-col gap-1">
         <EditorRoot
           editor={commentEditor}
           readOnly={saving}
@@ -372,11 +428,12 @@ function CommentInput({
           />
           <EditorContainer variant="comment">
             <Editor
+              aria-keyshortcuts={onCancel ? 'Escape' : undefined}
               aria-label={ariaLabel}
               autoComplete="off"
               autoFocus={autoFocus}
               enterKeyHint="send"
-              className="min-h-[25px] min-w-0 grow basis-0 pt-0.5"
+              className="min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5"
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && onCancel && !submitting.current) {
                   event.preventDefault();
@@ -404,56 +461,125 @@ function CommentInput({
               <div className="flex shrink-0 items-center gap-1 self-end">
                 <Button
                   aria-label="Cancel comment"
-                  className="size-6"
+                  className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
                   data-ink-passthrough=""
                   disabled={saving}
                   onClick={cancel}
                   size="icon"
+                  title="Cancel (Esc)"
                   type="button"
                   variant="ghost"
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                    <XIcon className="size-3 stroke-[3px] text-muted-foreground" />
-                  </span>
+                  <XIcon className="size-3.5 stroke-[2.5]" />
                 </Button>
                 <Button
                   aria-label="Send comment"
-                  className="size-6"
+                  className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                   data-ink-passthrough=""
                   disabled={!canSubmit || saving}
                   size="icon"
                   type="submit"
                   variant="ghost"
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary">
-                    {saving ? (
-                      <Loader2Icon className="size-3 animate-spin stroke-[3px] text-primary-foreground" />
-                    ) : (
-                      <CheckIcon className="size-3 stroke-[3px] text-primary-foreground" />
-                    )}
-                  </span>
+                  {saving ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <CheckIcon className="size-3.5 stroke-[2.5]" />
+                  )}
                 </Button>
               </div>
             )}
 
             {showAvatar && (
-              <div className="flex shrink-0 items-center gap-1 self-end">
-                {(canSubmit || showCancelWhenEmpty) && onCancel && (
+              <div className="flex shrink-0 items-center gap-0.5 self-end">
+                <input
+                  aria-hidden="true"
+                  className="hidden"
+                  multiple
+                  onChange={(event) => {
+                    const files = [...(event.currentTarget.files ?? [])];
+                    event.currentTarget.value = '';
+                    if (files.length === 0) return;
+                    if (onAttach) onAttach(files);
+                    else {
+                      insertText(
+                        files.map((file) => `[${file.name}] `).join('')
+                      );
+                    }
+                  }}
+                  ref={fileInputRef}
+                  tabIndex={-1}
+                  type="file"
+                />
+                <Button
+                  aria-label="Attach file"
+                  className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                  data-ink-passthrough=""
+                  disabled={saving}
+                  onClick={() => fileInputRef.current?.click()}
+                  size="icon"
+                  title="Attach file"
+                  type="button"
+                  variant="ghost"
+                >
+                  <PaperclipIcon className="size-3.5" />
+                </Button>
+                {mentionUsers.length > 0 ? (
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger>
+                      <Button
+                        aria-label="Mention someone"
+                        className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                        data-ink-passthrough=""
+                        disabled={saving}
+                        size="icon"
+                        title="Mention someone"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <AtSignIcon className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuGroup>
+                        {mentionUsers.map((user) => (
+                          <DropdownMenuItem
+                            key={user.id}
+                            onClick={() => insertText(`@${user.name} `)}
+                          >
+                            <Avatar className="size-5">
+                              <AvatarImage
+                                alt={user.name}
+                                src={user.avatarUrl}
+                              />
+                              <AvatarFallback className="text-[10px]">
+                                {user.name[0] ?? '?'}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span className="truncate">{user.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
                   <Button
-                    aria-label={cancelLabel}
+                    aria-label="Mention someone"
+                    className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
                     data-ink-passthrough=""
                     disabled={saving}
-                    onClick={cancel}
-                    size="xs"
+                    onClick={() => insertText('@')}
+                    size="icon"
+                    title="Mention someone"
                     type="button"
                     variant="ghost"
                   >
-                    Cancel
+                    <AtSignIcon className="size-3.5" />
                   </Button>
                 )}
                 <Button
                   aria-label="Send comment"
-                  className="size-6 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                  className="extend-touch-target ms-0.5 size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                   data-ink-passthrough=""
                   disabled={!canSubmit || saving}
                   size="icon"
@@ -609,19 +735,21 @@ export function CommentThreadCard({
       ))}
 
       {showReply && (!thread.resolution || interactions.has('reply')) && (
-        <CommentComposer
-          ariaLabel="Reply to thread"
-          autoFocus={replyVersion > 0}
-          cancelLabel="Cancel reply"
-          key={replyVersion}
-          onCancel={() => {
-            setReplyInteraction(false);
-            setReplyVersion((version) => version + 1);
-          }}
-          onInteractionChange={setReplyInteraction}
-          onSubmit={(body) => comments.reply(id, body)}
-          placeholder="Reply..."
-        />
+        <div className="mt-2 border-t border-border/60 pt-2">
+          <CommentComposer
+            ariaLabel="Reply to thread"
+            autoFocus={replyVersion > 0}
+            key={replyVersion}
+            onCancel={() => {
+              setReplyInteraction(false);
+              setReplyVersion((version) => version + 1);
+            }}
+            onInteractionChange={setReplyInteraction}
+            onSubmit={(body) => comments.reply(id, body)}
+            placeholder="Write a reply..."
+            variant="inline"
+          />
+        </div>
       )}
     </article>
   );
@@ -756,7 +884,7 @@ function CommentMessageRow({
         <h4 className="mx-2 text-sm leading-none font-semibold">
           {user?.name ?? 'Unknown'}
         </h4>
-        <div className="text-xs leading-none text-muted-foreground/80">
+        <div className="text-xs leading-none text-muted-foreground/80 tabular-nums">
           <span className="me-1">
             {formatCommentDate(message.editedAt ?? message.createdAt)}
           </span>
@@ -797,7 +925,7 @@ function CommentMessageRow({
               <DropdownMenuTrigger>
                 <Button
                   aria-label="Add reaction"
-                  className="h-6 p-1 text-muted-foreground"
+                  className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
                   data-ink-passthrough=""
                   disabled={saving}
                   type="button"
@@ -842,7 +970,7 @@ function CommentMessageRow({
             {canResolve && (
               <Button
                 aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
-                className="h-6 p-1 text-muted-foreground"
+                className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
                 data-ink-passthrough=""
                 disabled={saving}
                 onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
@@ -866,7 +994,7 @@ function CommentMessageRow({
                 <DropdownMenuTrigger>
                   <Button
                     aria-label="More comment actions"
-                    className="h-6 p-1 text-muted-foreground"
+                    className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
                     data-ink-passthrough=""
                     disabled={saving}
                     type="button"
@@ -907,8 +1035,10 @@ function CommentMessageRow({
           {threadLength > 1 && (
             <div className="absolute start-3 top-[5px] h-full w-0.5 shrink-0 bg-muted" />
           )}
-          <div className="my-px w-0.5 shrink-0 bg-highlight" />
-          {excerpt && <div className="ms-2">{excerpt}</div>}
+          <div className="my-px w-[3px] shrink-0 rounded-full bg-amber-400/80 dark:bg-amber-400/60" />
+          {excerpt && (
+            <div className="ms-2 line-clamp-3 min-w-0">{excerpt}</div>
+          )}
         </div>
       )}
 

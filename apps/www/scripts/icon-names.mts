@@ -115,6 +115,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiUploadLine',
     tabler: 'IconArrowBarToUp',
   },
+  AtSign: {
+    hugeicons: 'AtIcon',
+    lucide: 'AtSignIcon',
+    phosphor: 'AtIcon',
+    remixicon: 'RiAtLine',
+    tabler: 'IconAt',
+  },
   AudioLines: {
     hugeicons: 'AudioWave01Icon',
     lucide: 'AudioLinesIcon',
@@ -793,6 +800,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'PaletteIcon',
     remixicon: 'RiPaletteLine',
     tabler: 'IconPalette',
+  },
+  Paperclip: {
+    hugeicons: 'PaperclipIcon',
+    lucide: 'PaperclipIcon',
+    phosphor: 'PaperclipIcon',
+    remixicon: 'RiAttachment2',
+    tabler: 'IconPaperclip',
   },
   Pause: {
     hugeicons: 'PauseIcon',

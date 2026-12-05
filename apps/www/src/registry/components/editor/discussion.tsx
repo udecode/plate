@@ -18,6 +18,7 @@ import {
   PathApi,
   PLUGINS,
   type Point,
+  PointApi,
   type Range,
   RangeApi,
   TextApi,
@@ -36,6 +37,7 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
+import type { CommentAttachment } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
@@ -344,10 +346,45 @@ const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
 const DISCUSSION_PAGE_SIZE = 20;
 const DISCUSSION_DOCUMENT_DEPENDENCIES = ['document', 'authored'] as const;
 
-const sortDiscussionItems = (items: readonly DiscussionItem[]) =>
-  items.toSorted(
-    (left, right) => left.createdAt.getTime() - right.createdAt.getTime()
-  );
+/** Where a discussion item starts in the document, or `null` when detached. */
+export type DiscussionOrderKey = Readonly<{
+  createdAt: Date;
+  start: Point | null;
+}>;
+
+/**
+ * Orders discussion items top to bottom by document position, oldest first
+ * at the same position, with detached items after every anchored one.
+ */
+export const compareDiscussionOrder = (
+  left: DiscussionOrderKey,
+  right: DiscussionOrderKey
+) => {
+  if (left.start && right.start) {
+    const order = PointApi.compare(left.start, right.start);
+
+    if (order !== 0) return order;
+  } else if (left.start || right.start) {
+    return left.start ? -1 : 1;
+  }
+
+  return left.createdAt.getTime() - right.createdAt.getTime();
+};
+
+/** The document point a comment thread's live attachment starts at. */
+export const commentAttachmentStart = (
+  attachment: CommentAttachment | null | undefined
+): Point | null => {
+  if (attachment?.type === 'range') {
+    return attachment.status === 'attached'
+      ? RangeApi.start(attachment.range)
+      : null;
+  }
+
+  const range = attachment?.locations[0]?.range ?? attachment?.ranges[0];
+
+  return range ? RangeApi.start(range) : null;
+};
 
 const NO_GROUPS: readonly AuthoredChangeGroup[] = Object.freeze([]);
 const NO_IDS: readonly string[] = Object.freeze([]);
@@ -860,7 +897,7 @@ const watchSuggestionThreads = (editor: RuntimeEditor) => {
   };
 };
 
-function SuggestionDiscussionCard({
+export function SuggestionDiscussionCard({
   createdAt,
   group,
   onDecisionApplied,
@@ -1207,7 +1244,7 @@ function SuggestionDiscussionCard({
       <CommentComposer
         ariaLabel="Comment on suggestion"
         autoFocus={composerVersion > 0}
-        cancelLabel="Cancel reply"
+        className="mt-2 border-t border-border/60 pt-2"
         key={composerVersion}
         onCancel={() => {
           setChildInteraction('composer', false);
@@ -1233,7 +1270,8 @@ function SuggestionDiscussionCard({
             },
           });
         }}
-        placeholder="Reply..."
+        placeholder="Write a reply..."
+        variant="inline"
       />
     </article>
   );
@@ -1271,6 +1309,7 @@ function NewComment({
         comments.cancel();
         focusEditor();
       }}
+      className="px-3 py-2"
       onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
         const result = await comments.create(body);
@@ -1280,8 +1319,8 @@ function NewComment({
         }
         return result;
       }}
-      placeholder="Add a comment"
-      showCancelWhenEmpty
+      placeholder="Write a comment..."
+      variant="inline"
     />
   );
 }
@@ -1376,11 +1415,11 @@ function DiscussionBlockContent({
   const totalCount = block.comments + cards + threads;
   const icon =
     hasComments && cards > 0 ? (
-      <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0" />
+      <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
     ) : cards > 0 ? (
-      <PencilLineIcon aria-hidden="true" className="size-4 shrink-0" />
+      <PencilLineIcon aria-hidden="true" className="size-3.5 shrink-0" />
     ) : (
-      <MessageSquareTextIcon aria-hidden="true" className="size-4 shrink-0" />
+      <MessageSquareTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
     );
   const itemLabel = totalCount === 1 ? 'item' : 'items';
 
@@ -1397,7 +1436,7 @@ function DiscussionBlockContent({
             aria-label={`${isActive ? 'Close' : 'Open'} ${
               totalCount
             } discussion ${itemLabel} for this block`}
-            className="ms-1 mt-1 flex h-6 gap-1 !px-1.5 py-0 text-muted-foreground/80 hover:text-muted-foreground/80 data-[active=true]:bg-muted"
+            className="ms-1 mt-0.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5! py-0 text-xs font-medium text-muted-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground"
             contentEditable={false}
             data-active={isActive}
             data-discussion-block-trigger
@@ -1415,7 +1454,7 @@ function DiscussionBlockContent({
             {icon}
             <span
               aria-hidden="true"
-              className="text-xs font-semibold after:content-[attr(data-count)]"
+              className="leading-none after:content-[attr(data-count)]"
               data-count={totalCount}
             />
           </Button>
@@ -1619,13 +1658,42 @@ function DiscussionPopover({
   }, [activeCommentIds, activeGroups, snapshot.revision, store, threads]);
   const targetItems = React.useMemo(() => {
     void snapshot.revision;
-    return targetKey
-      ? sortDiscussionItems([
-          ...store.getComments(targetKey),
-          ...targetGroups.map((group) => suggestionItemOf(threads, group)),
-        ])
-      : [];
-  }, [snapshot.revision, store, targetGroups, targetKey, threads]);
+    if (!targetKey) return [];
+
+    const authored = presentationView.plugin(AuthoredPlugin);
+    const startOf = (item: DiscussionItem) => {
+      if (item.kind === 'comment') {
+        return commentAttachmentStart(comments.attachment(item.id));
+      }
+
+      const range = authored.installed
+        ? authored.read.changes({ group: item.id, limit: 1 }).items[0]
+            ?.ranges[0]
+        : undefined;
+
+      return range ? RangeApi.start(range) : null;
+    };
+
+    return [
+      ...store.getComments(targetKey),
+      ...targetGroups.map((group) => suggestionItemOf(threads, group)),
+    ]
+      .map((item) => ({
+        createdAt: item.createdAt,
+        item,
+        start: startOf(item),
+      }))
+      .toSorted(compareDiscussionOrder)
+      .map(({ item }) => item);
+  }, [
+    comments,
+    presentationView,
+    snapshot.revision,
+    store,
+    targetGroups,
+    targetKey,
+    threads,
+  ]);
   const pendingRange = useEditorSelector(
     () => {
       if (!rawPending || !isPrimaryForRoot) return null;
@@ -1882,7 +1950,7 @@ function DiscussionPopover({
           anchorHidden={hidden}
           key={popoverContentKey}
           aria-label={pending ? 'New comment' : 'Discussion items'}
-          className="max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] w-[380px] max-w-[calc(100vw-24px)] min-w-[130px] gap-0 overflow-y-auto p-0 data-[state=closed]:opacity-0"
+          className="max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] w-[380px] max-w-[calc(100vw-24px)] min-w-[130px] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0"
           data-discussion-popover=""
           data-editor-keep-selection-visible
           ref={popoverRef}
@@ -1928,16 +1996,14 @@ function DiscussionPopover({
           side="bottom"
         >
           {pending ? (
-            <div className="p-4">
-              <NewComment
-                autoFocus={placedPending === pending}
-                focusEditor={focusEditor}
-                onInteractionChange={handlePendingInteraction}
-                pendingRoot={
-                  pendingRange ? RangeApi.start(pendingRange).root : undefined
-                }
-              />
-            </div>
+            <NewComment
+              autoFocus={placedPending === pending}
+              focusEditor={focusEditor}
+              onInteractionChange={handlePendingInteraction}
+              pendingRoot={
+                pendingRange ? RangeApi.start(pendingRange).root : undefined
+              }
+            />
           ) : (
             <>
               {shownItems.map((item, index) => (

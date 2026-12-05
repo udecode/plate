@@ -5005,7 +5005,6 @@
         "https://platejs.org/r/basic-marks-static.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/highlight-style.json",
         "https://platejs.org/r/user-directory.json",
         "avatar",
         "button"
@@ -6262,7 +6261,7 @@
         "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/user-directory.json",
         "button",
-        "native-select"
+        "select"
       ],
       "files": [
         {

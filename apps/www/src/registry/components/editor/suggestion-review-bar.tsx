@@ -39,9 +39,12 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
 import { useUser } from '@/registry/components/editor/user-directory';
 
@@ -367,13 +370,18 @@ function ReviewViewToggle({
   );
 }
 
+// Prefixed author values never collide with the all-authors value, and the
+// select never receives an empty string, which Radix reserves for clearing.
+const ALL_AUTHORS_VALUE = 'all';
+const AUTHOR_VALUE_PREFIX = 'author:';
+
 function AuthorOption({ authorId }: { authorId: string }) {
   const user = useUser(authorId);
 
   return (
-    <NativeSelectOption value={authorId}>
+    <SelectItem className="text-xs" value={`${AUTHOR_VALUE_PREFIX}${authorId}`}>
       {user?.name ?? authorId}
-    </NativeSelectOption>
+    </SelectItem>
   );
 }
 
@@ -968,27 +976,41 @@ function SuggestionReviewBarContent({
       )}
 
       {authors.length > 1 && (
-        <NativeSelect
-          aria-label="Filter suggestions by author"
-          className="h-7 py-0 text-xs"
-          onChange={(event) => {
-            const next = event.target.value || null;
-
-            setSelectedAuthor(next);
+        <Select
+          onValueChange={(value) => {
+            setSelectedAuthor(
+              typeof value === 'string' && value.startsWith(AUTHOR_VALUE_PREFIX)
+                ? value.slice(AUTHOR_VALUE_PREFIX.length)
+                : null
+            );
             setLastIndex(0);
             setOutcomeState(null);
             setActiveId(null);
           }}
-          size="sm"
-          value={authorFilter ?? ''}
+          value={
+            authorFilter
+              ? `${AUTHOR_VALUE_PREFIX}${authorFilter}`
+              : ALL_AUTHORS_VALUE
+          }
         >
-          <NativeSelectOption value="">
-            All authors ({allGroups.length})
-          </NativeSelectOption>
-          {authors.map((authorId) => (
-            <AuthorOption key={authorId} authorId={authorId} />
-          ))}
-        </NativeSelect>
+          <SelectTrigger
+            aria-label="Filter suggestions by author"
+            className="h-7 text-xs"
+            size="sm"
+          >
+            <SelectValue>
+              {filterName ?? `All authors (${allGroups.length})`}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent align="end">
+            <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
+              All authors ({allGroups.length})
+            </SelectItem>
+            {authors.map((authorId) => (
+              <AuthorOption key={authorId} authorId={authorId} />
+            ))}
+          </SelectContent>
+        </Select>
       )}
 
       <div className="flex items-center gap-1">

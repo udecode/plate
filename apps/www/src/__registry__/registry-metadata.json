@@ -1,5 +1,5 @@
 {
-  "generation": "8f26636c9b95a1f0cad513c0b68673a729d987e65cc2dd77f44dc772fe412ec8",
+  "generation": "77eba4737d0b5580bdcee8692b51fad59ea8d90784c066c71a9731470e984db9",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -5108,7 +5108,6 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
-            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -6379,7 +6378,7 @@
             "@plate/inline-tabs-static",
             "@plate/user-directory",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -20185,7 +20184,6 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
-            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -21456,7 +21454,7 @@
             "@plate/inline-tabs-static",
             "@plate/user-directory",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {
@@ -35260,7 +35258,6 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
-            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -36531,7 +36528,7 @@
             "@plate/inline-tabs-static",
             "@plate/user-directory",
             "button",
-            "native-select"
+            "select"
           ]
         },
         {

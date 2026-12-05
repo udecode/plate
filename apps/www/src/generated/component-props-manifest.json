@@ -3211,7 +3211,7 @@
             "type": "boolean"
           },
           {
-            "name": "cancelLabel",
+            "name": "className",
             "required": false,
             "type": "string"
           },
@@ -3219,6 +3219,11 @@
             "name": "initialBody",
             "required": false,
             "type": "Value"
+          },
+          {
+            "name": "onAttach",
+            "required": false,
+            "type": "(files: File[]) => void"
           },
           {
             "name": "onCancel",
@@ -3231,9 +3236,10 @@
             "type": "(blocked: boolean) => void"
           },
           {
-            "name": "showCancelWhenEmpty",
+            "name": "variant",
             "required": false,
-            "type": "boolean"
+            "type": "'card' | 'inline'",
+            "description": "`card` draws its own floating card; `inline` sits flush inside a host card."
           }
         ],
         "source": "apps/www/src/registry/components/editor/comment.tsx"
@@ -3513,6 +3519,53 @@
         "description": "Compares two documents (or renders a pre-computed `Comparison`) inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly, and pending authored suggestions on `before` and `after` are projected to their accepted state before diffing. The split view shows the original and modified documents side by side as the preview editor's accepted and proposed previews, each painting its side of every change, with paired top-level blocks aligned.",
         "extends": [
           "Readonly<{ /** Split view label of the modified document. */ afterLabel?: string; /** Split view label of the original document. */ beforeLabel?: string; className?: string; /** Controlled `Changes only` mode; pair it with `onCollapseUnchangedChange`. */ collapseUnchanged?: boolean; /** Unchanged top-level blocks kept visible around each change. Defaults to 1. */ contextBlocks?: number; /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */ defaultCollapseUnchanged?: boolean; defaultView?: 'split' | 'unified'; onCollapseUnchangedChange?: (collapsed: boolean) => void; onSelectionChange?: ( changeIds: readonly string[], comparison: Comparison ) => void; onViewChange?: (view: 'split' | 'unified') => void; /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */ plugins?: readonly PluginReference[]; schema?: CreateEditorOptions['schema']; showInspector?: boolean; userId?: string; /** Controlled view mode; pair it with `onViewChange`. */ view?: 'split' | 'unified'; }>"
+        ]
+      }
+    ],
+    "discussion": [
+      {
+        "name": "SuggestionDiscussionCard",
+        "props": [
+          {
+            "name": "createdAt",
+            "required": true,
+            "type": "Date"
+          },
+          {
+            "name": "group",
+            "required": true,
+            "type": "AuthoredChangeGroup"
+          },
+          {
+            "name": "onDecisionApplied",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "threadIds",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "onInteractionChange",
+            "required": false,
+            "type": "(blocked: boolean) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/discussion.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-passthrough"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "suggestion-reason"
+            ]
+          },
+          {
+            "name": "data-suggestion-review"
+          }
         ]
       }
     ],
