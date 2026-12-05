@@ -102,9 +102,10 @@ export const PaginationKit = [
       wrapContent: (props) => (
         <PaginationContent
           {...props}
-          renderFooter={({ page, pageCount }) => (
+          renderFooter={({ page, pageCount, sectionIndex, sectionPageIndex }) => (
             <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
-              Page {page.index + 1} of {pageCount}
+              Section {sectionIndex + 1} (p. {sectionPageIndex + 1}) - Page{' '}
+              {page.index + 1} of {pageCount}
             </div>
           )}
           renderPage={() => (
@@ -118,15 +119,54 @@ export const PaginationKit = [
 ```
 
 `renderPage`, `renderHeader`, and `renderFooter` receive
-`{ page, pageCount, settings }`. Page chrome renders in non-interactive overlay
-layers; the editor content stays in one continuous editable DOM tree.
+`PaginationRenderPageProps`:
+`{ page, pageCount, section, sectionIndex, sectionPageIndex, settings }`.
+`section` holds the active `PageSectionSettings` when sections are configured,
+`sectionIndex` is the 0-based section index, and `sectionPageIndex` is the
+0-based page index within that section. Page chrome renders in non-interactive
+overlay layers; the editor content stays in one continuous editable DOM tree.
+
+For a ready-made page-chrome suite with section break bars, running headers and
+footers, captions, cross-references, tables of captions, and print CSS, install
+the copied `@plate/page-chrome` registry components (live at
+[Page Chrome Demo](/blocks/page-chrome-demo)):
+
+```bash
+npx shadcn@latest add @plate/page-chrome @plate/page-chrome-static
+```
+
+Mount `PageChromeKit` from `@/components/editor/page-chrome` in interactive
+editors and `PageChromeStatic` from `@/components/editor/page-chrome-static`
+for zero-JS static or server-rendered page chrome.
 
 ## Page settings and persistence
 
-`PaginationPlugin` persists `page` (`preset` and `margins`) in a shared,
-undoable `layout.page` state field using `pageSettingsCodec` from
-`platejs/pagination`. Built-in presets are `"letter"` and `"a4"`; `margins`
-accepts a uniform pixel number or `{ top, right, bottom, left }`.
+`PaginationPlugin` persists `page` (`preset`, `margins`, `orientation`, and
+optional per-section `sections`) in a shared, undoable `layout.page` state
+field using `pageSettingsCodec` from `platejs/pagination`. Built-in presets are
+`"letter"` and `"a4"`; `margins` accepts a uniform pixel number or
+`{ top, right, bottom, left }`.
+
+Each entry in `page.sections` (`PageSectionSettings`) can override `orientation`
+(`"portrait"` or `"landscape"`), `margins`, `preset` or `size`, `columns`,
+`differentFirstPage`, `headerRoots`, `footerRoots`, `afterBlockIndex`, and
+`breakType` (`"nextPage"`, `"continuous"`, `"oddPage"`, or `"evenPage"`):
+
+```ts
+editor.plugin(PaginationPlugin).api.setPage({
+  margins: 72,
+  preset: 'letter',
+  sections: [
+    { orientation: 'portrait' },
+    {
+      afterBlockIndex: 4,
+      breakType: 'nextPage',
+      margins: { bottom: 56, left: 64, right: 64, top: 56 },
+      orientation: 'landscape',
+    },
+  ],
+});
+```
 
 - `editor.plugin(PaginationPlugin).api.setPage(page)` updates the shared
   `layout.page` state field (tracked by undo/redo).
@@ -147,6 +187,25 @@ start through a constructed `@media screen` stylesheet attached to the
 editable's document or shadow root (compatible with strict `style-src 'self'`
 CSP and native `@media print`).
 
+`PaginationContent` also honors three neutral paragraph-flow DOM attributes on
+top-level blocks (`=== "true"` on the block element or
+`[data-editor-node="element"]`):
+
+- `data-editor-page-break-before="true"` (`pageBreakBefore`): forces the block
+  onto the top of a new page.
+- `data-editor-keep-with-next="true"` (`keepWithNext`): keeps a heading,
+  caption, or lead-in paragraph attached to the following block across page
+  boundaries.
+- `data-editor-keep-lines-together="true"` (`keepLinesTogether`): keeps the
+  block's lines on one page instead of splitting them across pages when the
+  block fits on a single page.
+
+`PageChromeKit` includes `PageFlowPlugin` (`BasePageFlowPlugin` in
+`@/components/editor/page-chrome-plugin`), which stores `pageBreakBefore`,
+`keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties,
+emits these DOM attributes for `PaginationContent`, and round-trips them
+through HTML and DOCX.
+
 Tables split row by row across page breaks. Inside a custom table row component,
 call `useTableRowPageBreak(element)` from `platejs/pagination/react` to render a
 React-owned spacer `<tr>` before rows that begin on a new page. Plate UI's
@@ -166,16 +225,24 @@ measurement activates after hydration without swapping the editable DOM node.
 
 ### `platejs/pagination`
 
-- `pageSettingsCodec`: codec for persisting validated `PageSettings` values.
-- `PagePreset`, `PageMargins`, `PageSettings`, `PageSettingsJson`,
-  `PageSettingsSource`, `PageRect`, `PageLayoutPage`, `PageLayoutSnapshot`.
+- `BasePaginationPlugin`: headless pagination plugin registering `layout.page`
+  and `header:*` / `footer:*` roots for server and DOCX pipelines.
+- `PAGE_SETTINGS_FIELD_KEY`, `paginationPageField`, `pageSettingsCodec`: state
+  field and codec for persisting validated `PageSettings` values.
+- `PagePreset`, `PageOrientation`, `PageMargins`, `PageSectionBreak`,
+  `PageSectionSettings`, `PageColumns`, `PageStoryRoots`, `PageSizePx`,
+  `PageSettings`, `PageSettingsJson`, `PageSettingsSource`, `PageRect`,
+  `PageLayoutPage`, `PageLayoutSnapshot`.
 
 ### `platejs/pagination/react`
 
 - `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
   default `PaginationContent` wrapper.
 - `PaginationContent`: `slots.wrapContent` component accepting `renderPage`,
-  `renderHeader`, `renderFooter`, `page`, `className`, and `style`.
+  `renderHeader`, `renderFooter`, `page`, `matchRoot`, `enabled`, `className`,
+  and `style`.
+- `PaginationRenderPageProps`: render prop payload
+  `{ page, pageCount, section, sectionIndex, sectionPageIndex, settings }`.
 - `usePageLayout(editableRef?)`: subscribes to the host's committed
   `PageLayoutSnapshot` (or `null` when disabled).
 - `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
