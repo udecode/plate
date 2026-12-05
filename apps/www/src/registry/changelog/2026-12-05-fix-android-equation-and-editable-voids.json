@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-fix-android-equation-and-editable-voids",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-fix-android-equation-and-editable-voids.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Android inline equation duplicate first letter and Editable Voids repeated undo",
+  "targets": [
+    {
+      "name": "math",
+      "files": ["apps/www/src/registry/components/editor/math.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editable-voids-demo",
+      "files": [
+        "apps/www/src/registry/examples/editable-voids-demo.tsx",
+        "apps/www/src/registry/examples/values/editable-voids-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-math-fix-android-inline-equation-f9cb92af",
+      "kind": "fix",
+      "summary": "Mark inline equation wrappers non-editable so Android typing after closing the popover does not duplicate the first letter.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["math"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-fix-android-equation-and-editable-voids",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-editable-voids-demo-fix-android-undo-c2d9a1e4",
+      "kind": "fix",
+      "summary": "Prevent Android Gboard-intercepted `Control+Z` presses from recording forward deletions that restore undone text on subsequent undos.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editable-voids-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-fix-android-equation-and-editable-voids",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -238,6 +238,37 @@
       "2026-12-05-fix-light-surface-primary-contrast"
     ],
     "database-static": ["2026-12-05-database-registry-extraction"],
+    "math": [
+      "2026-12-05-fix-android-equation-and-editable-voids",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-29-math-live-preview-and-editing-ux",
+      "2026-11-27-math-inline-relative",
+      "2026-11-24-editor-primary-color",
+      "2026-11-24-install-plate-ui-color",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-22-fix-equation-undo-after-save",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-04-fix-popovers-sandboxed-frame",
+      "2026-10-19-math-inline-mode",
+      "2026-10-18-math-katex-import",
+      "2026-10-14-block-void-selection",
+      "2026-10-10-preserve-equation-text-selection",
+      "2026-09-07-equation-drafts",
+      "2026-08-31-fix-inline-equation-first-click",
+      "2026-08-29-fix-block-equation-layout",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-25-base-first-registry",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "editable-voids-demo": [
+      "2026-12-05-fix-android-equation-and-editable-voids",
+      "2026-10-11-fix-demo-values",
+      "2026-08-12-canonical-node-props"
+    ],
     "link": [
       "2026-12-05-fix-light-surface-primary-contrast",
       "2026-12-04-fix-ui-sdk-registry-types",
@@ -1961,31 +1992,6 @@
       "2026-12-01-export-clean-word-copy",
       "2026-11-29-ai-agent-and-webmcp"
     ],
-    "math": [
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-29-math-live-preview-and-editing-ux",
-      "2026-11-27-math-inline-relative",
-      "2026-11-24-editor-primary-color",
-      "2026-11-24-install-plate-ui-color",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-22-fix-equation-undo-after-save",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-04-fix-popovers-sandboxed-frame",
-      "2026-10-19-math-inline-mode",
-      "2026-10-18-math-katex-import",
-      "2026-10-14-block-void-selection",
-      "2026-10-10-preserve-equation-text-selection",
-      "2026-09-07-equation-drafts",
-      "2026-08-31-fix-inline-equation-first-click",
-      "2026-08-29-fix-block-equation-layout",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-25-base-first-registry",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
-    ],
     "reference-static": ["2026-12-01-reference-wikilinks-backlinks"],
     "table-static": [
       "2026-12-01-table-toolbar-and-static-guards",
@@ -2930,10 +2936,6 @@
       "2026-10-07-editor-user",
       "2026-09-18-comment-discovery",
       "2026-09-13-suggestion-examples"
-    ],
-    "editable-voids-demo": [
-      "2026-10-11-fix-demo-values",
-      "2026-08-12-canonical-node-props"
     ],
     "hundreds-editors-demo": [
       "2026-10-11-fix-demo-values",

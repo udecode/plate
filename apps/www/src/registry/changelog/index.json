@@ -151,6 +151,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-fix-android-equation-and-editable-voids",
+      "href": "/registry/changelog/2026-12-05-fix-android-equation-and-editable-voids.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix Android inline equation duplicate first letter and Editable Voids repeated undo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["math", "editable-voids-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-fix-comment-submit-focus-handoff",
       "href": "/registry/changelog/2026-12-05-fix-comment-submit-focus-handoff.json",
       "status": "draft",

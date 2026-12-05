@@ -1,0 +1,18 @@
+---
+id: 2026-12-05-fix-android-equation-and-editable-voids
+date: 2026-12-05
+status: draft
+kind: fix
+summary: 'Fix Android inline equation duplicate first letter and Editable Voids repeated undo'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-math-fix-android-inline-equation-f9cb92af","kind":"fix","migrationNotes":[]} -->
+
+- **`math`**: Mark inline equation wrappers non-editable so Android typing after closing the popover does not duplicate the first letter.
+
+<!-- entry: {"id":"2026-12-05-editable-voids-demo-fix-android-undo-c2d9a1e4","kind":"fix","migrationNotes":[]} -->
+
+- **`editable-voids-demo`**: Prevent Android Gboard-intercepted `Control+Z` presses from recording forward deletions that restore undone text on subsequent undos.

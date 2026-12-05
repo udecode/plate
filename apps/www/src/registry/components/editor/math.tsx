@@ -346,6 +346,7 @@ export function InlineEquationElement(
   return (
     <EditorElement
       {...props}
+      attributes={{ ...props.attributes, contentEditable: false }}
       className="mx-1 inline-block rounded-sm select-none"
     >
       <FloatingPopover
