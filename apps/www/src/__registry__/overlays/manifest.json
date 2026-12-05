@@ -932,7 +932,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "dd5b39f22853c6cb8b19d486dfe38e74d876405c6c7a228254833f09382a3c2e",
+  "generation": "431ea5a1243c831494b5edbb620863bd2bf5f864c0d07d0beea0b094adc34ac8",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1977,7 +1977,7 @@
     "r/markdown.json": "2587f2f0e49f7ac3524cf6148f6996664b15b48bcf1ae0354fe9e0ac96812932",
     "r/marker.json": "efdc3d2fe80d66b70412f15edf89a9974b2843c2d07e515f5c6d294480a53d17",
     "r/math-static.json": "c4813552bacea72c28e6ac488a92504319b185377ea5722e43c0201dd97fb3b0",
-    "r/math.json": "d28488acf245be682624b21ae12719704f67a74977d6179e719c0fcd79e8478b",
+    "r/math.json": "61dca5364866685a00e10aa2509517da45b507264bbf697560fd2dd23e0d8d79",
     "r/mcp-app-artifact-demo.json": "ab68100bd28beb63d63adaae5360dfba756b25551e7c293f5c391559d1e82339",
     "r/media-audio-static.json": "e7d77239127129e2c5e42dfe4fa86783f509739bb1f6a3a5126f0010c0f35a72",
     "r/media-audio.json": "63f6ea0c7c1cae22bc0f20b0a0540826ead5803b3e9c3c8f6db17e90dc44e596",

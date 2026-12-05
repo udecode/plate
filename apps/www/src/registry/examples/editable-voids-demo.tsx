@@ -2,6 +2,7 @@
 
 import { RangeApi } from 'platejs';
 import {
+  type Editor as PlateEditor,
   type EditorElementProps,
   definePlugin,
   EditorRoot,
@@ -45,9 +46,7 @@ function isOwnEditorEvent(event: {
 // IME undo stack is non-empty arrives as Unidentified(229) + deleteContentBackward
 // before keyup('z'). Recording those IME deletions as forward edits makes the
 // next real Ctrl+Z restore the undone text.
-function useAndroidCtrlZUndoGuard(
-  editor: ReturnType<typeof useCreateEditor<typeof EditorKit>>
-) {
+function useAndroidCtrlZUndoGuard(editor: PlateEditor) {
   const stateRef = React.useRef<{
     ctrlHeld: boolean;
     hadNativeCtrlKey: boolean;
