@@ -3432,6 +3432,487 @@
         ]
       }
     ],
+    "database": [
+      {
+        "name": "CellEditor",
+        "props": [
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit"
+          },
+          {
+            "name": "onEnd",
+            "required": true,
+            "type": "(end: EditEnd) => void"
+          },
+          {
+            "name": "property",
+            "required": true,
+            "type": "ValueProperty | { type: 'title' }"
+          },
+          {
+            "name": "row",
+            "required": true,
+            "type": "DatabaseRow"
+          },
+          {
+            "name": "text",
+            "required": true,
+            "type": "string | null"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx"
+      },
+      {
+        "name": "CellText",
+        "props": [
+          {
+            "name": "property",
+            "required": true,
+            "type": "ValueProperty"
+          },
+          {
+            "name": "row",
+            "required": true,
+            "type": "DatabaseRow"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-cell.tsx"
+      },
+      {
+        "name": "CommitInput",
+        "props": [
+          {
+            "name": "onCommit",
+            "required": true,
+            "type": "(value: string) => unknown"
+          },
+          {
+            "name": "value",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "keepDraftOnFailure",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "onDone",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-table.tsx",
+        "extends": [
+          "Omit< ComponentProps<'input'>, 'defaultValue' | 'onBlur' | 'onKeyDown' | 'value' >"
+        ]
+      },
+      {
+        "name": "DatabaseBoard",
+        "props": [
+          {
+            "name": "database",
+            "required": true,
+            "type": "DatabaseSnapshot"
+          },
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit | null"
+          },
+          {
+            "name": "groupBy",
+            "required": true,
+            "type": "BoardProperty"
+          },
+          {
+            "name": "hasActiveQuery",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onClearQuery",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onPinRows",
+            "required": true,
+            "type": "(rowIds: readonly string[]) => void"
+          },
+          {
+            "name": "openPage",
+            "required": true,
+            "type": "(pageId: string) => void"
+          },
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly DatabaseRow[]"
+          },
+          {
+            "name": "view",
+            "required": true,
+            "type": "DatabaseView"
+          },
+          {
+            "name": "pendingNewRowId",
+            "required": false,
+            "type": "string | null"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-column"
+          }
+        ]
+      },
+      {
+        "name": "DatabaseElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/database.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-boundary"
+          },
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof DatabasePlugin>"
+        ]
+      },
+      {
+        "name": "DatabaseFilterBar",
+        "props": [
+          {
+            "name": "collapsed",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "editingFilterId",
+            "required": true,
+            "type": "string | null"
+          },
+          {
+            "name": "onAddFilter",
+            "required": true,
+            "type": "(property: DatabaseProperties[number]) => void"
+          },
+          {
+            "name": "onEditingFilterChange",
+            "required": true,
+            "type": "(id: string | null) => void"
+          },
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          },
+          {
+            "name": "properties",
+            "required": true,
+            "type": "DatabaseProperties"
+          },
+          {
+            "name": "view",
+            "required": true,
+            "type": "DatabaseView"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-filter-bar"
+          },
+          {
+            "name": "data-database-sort-pill"
+          }
+        ]
+      },
+      {
+        "name": "DatabaseQueryToolbar",
+        "props": [
+          {
+            "name": "canEditProperties",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "filterBarOpen",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onAddFilter",
+            "required": true,
+            "type": "(property: DatabaseProperties[number]) => void"
+          },
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          },
+          {
+            "name": "onSearchChange",
+            "required": true,
+            "type": "(next: string) => void"
+          },
+          {
+            "name": "onToggleFilterBar",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "properties",
+            "required": true,
+            "type": "DatabaseProperties"
+          },
+          {
+            "name": "searchQuery",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "view",
+            "required": true,
+            "type": "DatabaseView"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onAddRow",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onPopoverOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-database-toolbar-new"
+          }
+        ]
+      },
+      {
+        "name": "DatabaseRowProperties",
+        "props": [
+          {
+            "name": "databaseId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "rowId",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-property"
+          },
+          {
+            "name": "data-row-properties"
+          }
+        ]
+      },
+      {
+        "name": "DatabaseTable",
+        "props": [
+          {
+            "name": "database",
+            "required": true,
+            "type": "DatabaseSnapshot"
+          },
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit | null"
+          },
+          {
+            "name": "hasActiveQuery",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "memory",
+            "required": true,
+            "type": "CursorMemory"
+          },
+          {
+            "name": "onClearQuery",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onPatchConfig",
+            "required": true,
+            "type": "(patch: ViewConfigPatch) => void"
+          },
+          {
+            "name": "onPinRows",
+            "required": true,
+            "type": "(rowIds: readonly string[]) => void"
+          },
+          {
+            "name": "openPage",
+            "required": true,
+            "type": "(pageId: string) => void"
+          },
+          {
+            "name": "rows",
+            "required": true,
+            "type": "readonly DatabaseRow[]"
+          },
+          {
+            "name": "view",
+            "required": true,
+            "type": "DatabaseView"
+          },
+          {
+            "name": "onFilterProperty",
+            "required": false,
+            "type": "(property: Property) => void"
+          },
+          {
+            "name": "onSortProperty",
+            "required": false,
+            "type": "(propertyId: string, direction: 'asc' | 'desc') => void"
+          },
+          {
+            "name": "pendingNewRowId",
+            "required": false,
+            "type": "string | null"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-bulk-bar"
+          },
+          {
+            "name": "data-column"
+          },
+          {
+            "name": "data-row"
+          },
+          {
+            "name": "data-select-all"
+          }
+        ]
+      },
+      {
+        "name": "DatabaseViewTabs",
+        "props": [
+          {
+            "name": "activeView",
+            "required": true,
+            "type": "DatabaseView"
+          },
+          {
+            "name": "database",
+            "required": true,
+            "type": "DatabaseSnapshot"
+          },
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit | null"
+          },
+          {
+            "name": "onSelectView",
+            "required": true,
+            "type": "(viewId: string) => void"
+          },
+          {
+            "name": "saving",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-toolbar.tsx"
+      },
+      {
+        "name": "OptionTag",
+        "props": [
+          {
+            "name": "option",
+            "required": true,
+            "type": "SelectOption"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-table.tsx"
+      },
+      {
+        "name": "SelectCell",
+        "props": [
+          {
+            "name": "edit",
+            "required": true,
+            "type": "DatabaseEdit"
+          },
+          {
+            "name": "onClose",
+            "required": true,
+            "type": "(end: EditEnd) => void"
+          },
+          {
+            "name": "onOpen",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "property",
+            "required": true,
+            "type": "SelectProperty"
+          },
+          {
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "returnFocus",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "row",
+            "required": true,
+            "type": "DatabaseRow"
+          },
+          {
+            "name": "triggerTabIndex",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/database-table.tsx"
+      }
+    ],
     "date": [
       {
         "name": "DateElement",

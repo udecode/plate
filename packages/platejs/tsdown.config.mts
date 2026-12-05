@@ -9,6 +9,7 @@ export const plateAdditionalEntries = [
   'src/features/board/index.ts',
   'src/features/callout/index.ts',
   'src/features/comments/index.ts',
+  'src/features/database/index.ts',
   'src/features/date/index.ts',
   'src/features/details/index.ts',
   'src/features/dnd/index.ts',
@@ -29,6 +30,7 @@ export const plateAdditionalEntries = [
   'src/react/features/callout/index.ts',
   'src/react/features/combobox/index.ts',
   'src/react/features/comments/index.ts',
+  'src/react/features/database/index.ts',
   'src/react/features/date/index.ts',
   'src/react/features/details/index.ts',
   'src/react/features/dnd/index.ts',
@@ -97,6 +99,10 @@ export default createPlatePackageConfig({
     {
       entry: 'dist/authored/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/features/database/index.js',
+      forbiddenPackages: ['ai', '@ai-sdk', 'react', 'react-dom', 'zod'],
     },
     {
       entry: 'dist/ai/index.js',

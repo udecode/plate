@@ -92,6 +92,16 @@
       "import": "./dist/compiler/index.js",
       "default": "./dist/compiler/index.js"
     },
+    "./database": {
+      "types": "./dist/features/database/index.d.ts",
+      "import": "./dist/features/database/index.js",
+      "default": "./dist/features/database/index.js"
+    },
+    "./database/react": {
+      "types": "./dist/react/features/database/index.d.ts",
+      "import": "./dist/react/features/database/index.js",
+      "default": "./dist/react/features/database/index.js"
+    },
     "./date": {
       "types": "./dist/features/date/index.d.ts",
       "import": "./dist/features/date/index.js",
@@ -445,6 +455,8 @@
     "lint:partition:comments-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs comments-react",
     "lint:partition:compiler": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs compiler",
     "lint:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs core",
+    "lint:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database",
+    "lint:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database-react",
     "lint:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date",
     "lint:partition:date-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date-react",
     "lint:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details",
@@ -534,6 +546,8 @@
     "test:partition:comments-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments-react",
     "test:partition:compiler": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs compiler",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
+    "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
+    "test:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-react",
     "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
     "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
     "test:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details-react",

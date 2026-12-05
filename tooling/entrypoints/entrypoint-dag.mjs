@@ -83,6 +83,7 @@ export const publicFeatureDependencies = Object.freeze({
   callout: [],
   column: [],
   comments: [],
+  database: [],
   date: [],
   details: ['standard/basic-nodes'],
   dnd: ['lock', 'table'],
@@ -105,6 +106,7 @@ export const publicFeatureReactEntrypoints = Object.freeze([
   'callout',
   'column',
   'comments',
+  'database',
   'date',
   'details',
   'dnd',
@@ -127,6 +129,7 @@ export const publicReactOnlyEntrypoints = Object.freeze([
 
 const standardReactDependencies = {
   board: ['dom', 'static'],
+  database: ['authored'],
   dnd: ['dom', 'table'],
   'format-painter': ['standard/basic-styles'],
   table: ['authored', 'dom'],
@@ -137,6 +140,7 @@ const standardReactPeerDependencies = {
   board: ['react', 'react-dom'],
   combobox: ['react'],
   comments: ['react'],
+  database: ['react'],
   'format-painter': ['react'],
   ink: ['react'],
   list: ['react'],

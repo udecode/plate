@@ -25,6 +25,7 @@
     "../src/react/features/callout/**/*",
     "../src/react/features/column/**/*",
     "../src/react/features/comments/**/*",
+    "../src/react/features/database/**/*",
     "../src/react/features/date/**/*",
     "../src/react/features/details/**/*",
     "../src/react/features/dnd/**/*",

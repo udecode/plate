@@ -90,6 +90,8 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'combobox-react',
       'comments',
       'comments-react',
+      'database',
+      'database-react',
       'date',
       'date-react',
       'details',

@@ -181,6 +181,8 @@
       "2026-12-01-suggestion-review-bar",
       "2026-12-01-ui-menu-parity-print-and-deps"
     ],
+    "database": ["2026-12-05-database-registry-extraction"],
+    "database-static": ["2026-12-05-database-registry-extraction"],
     "floating-toolbar": [
       "2026-12-05-floating-toolbar-selection-card",
       "2026-12-04-notion-grade-editor-menus",

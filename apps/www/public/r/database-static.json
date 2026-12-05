@@ -1,0 +1,17 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "database-static",
+  "dependencies": [
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/database-static.tsx",
+      "content": "import { BaseDatabasePlugin, buildDatabaseExportTable } from 'platejs/database';\nimport { EditorElement, type EditorElementProps } from 'platejs/static';\n\nexport const createDatabaseElementStatic = (\n  pageUrl?: (databaseId: string) => string\n) =>\n  function DatabaseElementStatic(\n    props: EditorElementProps<typeof BaseDatabasePlugin>\n  ) {\n    const { store } = props.editor.plugin(BaseDatabasePlugin);\n    const snapshot = store.get('exportSnapshots')?.[props.element.databaseId];\n    const resolveUrl =\n      pageUrl ??\n      ((databaseId: string) =>\n        `${store.get('exportBaseUrl') ?? ''}/${encodeURIComponent(databaseId)}`);\n\n    if (!snapshot) {\n      return (\n        <EditorElement {...props} className=\"my-2\">\n          <a className=\"underline\" href={resolveUrl(props.element.databaseId)}>\n            Database\n          </a>\n          {props.children}\n        </EditorElement>\n      );\n    }\n\n    const table = buildDatabaseExportTable(snapshot, props.element.viewId);\n\n    return (\n      <EditorElement {...props} className=\"my-4\">\n        <div className=\"mb-2 text-base font-semibold\">\n          <a className=\"underline\" href={resolveUrl(props.element.databaseId)}>\n            {table.title}\n          </a>\n        </div>\n        <table className=\"w-full border-collapse border border-border text-sm\">\n          <thead>\n            <tr>\n              {table.columns.map((column, index) => (\n                <th\n                  className=\"border border-border bg-muted/50 px-2 py-1 text-left font-medium\"\n                  key={`${column}-${index}`}\n                >\n                  {column}\n                </th>\n              ))}\n            </tr>\n          </thead>\n          <tbody>\n            {table.rows.map((cells, rowIndex) => (\n              <tr key={`${props.element.databaseId}-${rowIndex}`}>\n                {cells.map((cell, cellIndex) => (\n                  <td\n                    className=\"border border-border px-2 py-1\"\n                    key={`${rowIndex}-${cellIndex}`}\n                  >\n                    {cell}\n                  </td>\n                ))}\n              </tr>\n            ))}\n          </tbody>\n        </table>\n        {props.children}\n      </EditorElement>\n    );\n  };\n\nexport const BaseDatabaseKit = [\n  BaseDatabasePlugin.configure({\n    component: createDatabaseElementStatic(),\n  }),\n];\n",
+      "type": "registry:component",
+      "target": "@components/editor/database-static.tsx"
+    }
+  ],
+  "type": "registry:component"
+}

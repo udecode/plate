@@ -61,6 +61,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-database-registry-extraction",
+      "href": "/registry/changelog/2026-12-05-database-registry-extraction.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add database and database-static registry components backed by platejs/database",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["database", "database-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-dnd-core-extraction",
       "href": "/registry/changelog/2026-12-05-dnd-core-extraction.json",
       "status": "draft",

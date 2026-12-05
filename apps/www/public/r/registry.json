@@ -3853,6 +3853,21 @@
       "type": "registry:component"
     },
     {
+      "name": "database-static",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/database-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-static.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
       "name": "date-static",
       "dependencies": [
         "cn",
@@ -4432,6 +4447,62 @@
           "path": "src/registry/components/editor/block-placeholder.tsx",
           "type": "registry:component",
           "target": "@components/editor/block-placeholder.tsx"
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "database",
+      "title": "Database",
+      "description": "Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "sonner"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/floating-popover.json",
+        "https://platejs.org/r/plate-ui.json",
+        "checkbox",
+        "popover",
+        "select"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/database.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-table.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-table.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-toolbar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-toolbar.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-board.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-board.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-cell.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-cell.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/database-row-properties.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/database-row-properties.tsx"
         }
       ],
       "type": "registry:component"

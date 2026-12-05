@@ -60,6 +60,12 @@
         "../../packages/platejs/src/react/features/comments/index.ts"
       ],
       "platejs/compiler": ["../../packages/platejs/src/compiler/index.tsx"],
+      "platejs/database": [
+        "../../packages/platejs/src/features/database/index.ts"
+      ],
+      "platejs/database/react": [
+        "../../packages/platejs/src/react/features/database/index.ts"
+      ],
       "platejs/date": ["../../packages/platejs/src/features/date/index.ts"],
       "platejs/date/react": [
         "../../packages/platejs/src/react/features/date/index.ts"

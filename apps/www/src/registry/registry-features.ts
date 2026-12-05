@@ -71,6 +71,16 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/database-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'database-static',
+    type: 'registry:component',
+  },
+  {
+    files: [
+      {
         path: 'components/editor/date-static.tsx',
         type: 'registry:component',
       },
@@ -378,6 +388,43 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'block-placeholder',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Inline and full-page structured databases with table and board views, filtering, sorting, property schemas, clipboard grid, and pluggable persistence and AI autofill adapters.',
+    files: [
+      {
+        path: 'components/editor/database.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-table.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-toolbar.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-board.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-cell.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-row-properties.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'database',
+    title: 'Database',
     type: 'registry:component',
   },
   {

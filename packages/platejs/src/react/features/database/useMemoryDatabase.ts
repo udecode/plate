@@ -1,0 +1,163 @@
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+
+import {
+  createDatabaseHistory,
+  createDatabaseKey,
+  type DatabaseData,
+  type DatabaseEdit,
+  type DatabaseHistory,
+  type MemoryDatabaseStore,
+} from '../../../features/database';
+import { getEditorRuntimeOwner, useEditor } from '../../core';
+import { DatabasePlugin } from './DatabasePlugin';
+
+const histories = new WeakMap<
+  ReturnType<typeof getEditorRuntimeOwner>,
+  WeakMap<MemoryDatabaseStore, DatabaseHistory>
+>();
+
+const noop = () => {};
+
+/** Optional editor, role, and callbacks for `useMemoryDatabase` and `createMemoryDatabaseHook`. */
+export type UseMemoryDatabaseOptions = {
+  notify?: (message: string) => void;
+  openPage?: (pageId: string) => void;
+};
+
+function getOrCreateHistory(
+  owner: ReturnType<typeof getEditorRuntimeOwner>,
+  store: MemoryDatabaseStore,
+  notify: (message: string) => void
+): DatabaseHistory {
+  let byStore = histories.get(owner);
+  if (!byStore) {
+    byStore = new WeakMap();
+    histories.set(owner, byStore);
+  }
+  const existing = byStore.get(store);
+  if (existing) return existing;
+
+  const history = createDatabaseHistory({
+    apply: noop,
+    classifyError: store.classifyError,
+    isOnline: () => true,
+    notify,
+    queue: (_databaseId, task) => task(),
+    send: (request) => {
+      store.replay(request);
+
+      return Promise.resolve();
+    },
+  });
+  byStore.set(store, history);
+
+  return history;
+}
+
+/**
+ * SSR-safe React hook binding a `MemoryDatabaseStore` to `DatabasePlugin`,
+ * including full editor undo/redo history recording and replay.
+ */
+export function useMemoryDatabase(
+  store: MemoryDatabaseStore,
+  databaseId: string,
+  options?: UseMemoryDatabaseOptions
+): DatabaseData {
+  const editor = useEditor();
+  const owner = getEditorRuntimeOwner(editor);
+  const notify = options?.notify ?? noop;
+  const openPage = options?.openPage ?? noop;
+  const history = getOrCreateHistory(owner, store, notify);
+
+  const snapshot = useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot(databaseId),
+    () => store.getSnapshot(databaseId)
+  );
+
+  useEffect(() => {
+    if (!editor.plugin(DatabasePlugin).installed) return;
+
+    editor
+      .plugin(DatabasePlugin)
+      .store.set({ replayWrite: history.replayWrite });
+  }, [editor, history]);
+
+  const edit = useMemo<DatabaseEdit>(
+    () => ({
+      archiveRows: (rowIds) =>
+        Promise.resolve(store.archiveRows(databaseId, rowIds)),
+      changeSchema: (change) => {
+        try {
+          return store.changeSchema(databaseId, change);
+        } catch (error) {
+          if (error instanceof Error) notify(error.message);
+
+          return false;
+        }
+      },
+      createView: (input) =>
+        Promise.resolve(store.createView(databaseId, input)),
+      deleteView: (viewId) =>
+        Promise.resolve(store.deleteView(databaseId, viewId)),
+      duplicateRows: (rowIds) =>
+        Promise.resolve(store.duplicateRows(databaseId, rowIds)),
+      duplicateView: (viewId) =>
+        Promise.resolve(store.duplicateView(databaseId, viewId)),
+      reorderRows: (rowId, afterRowId) =>
+        store.reorderRows(databaseId, rowId, afterRowId),
+      reorderViews: (viewIds) => store.reorderViews(databaseId, viewIds),
+      setView: (viewId, patch) => store.setView(databaseId, viewId, patch),
+      write: (rows, additions) => {
+        const added = additions?.added ?? [];
+        if (rows.length + added.length === 0) return false;
+
+        try {
+          const result = store.write(databaseId, rows, additions);
+          history.record({
+            editor,
+            save: () => Promise.resolve(result),
+            step: {
+              added,
+              after: rows,
+              before: null,
+              databaseId,
+              target: 'after',
+              writeId: createDatabaseKey(),
+            },
+          });
+
+          return true;
+        } catch (error) {
+          if (error instanceof Error) notify(error.message);
+
+          return false;
+        }
+      },
+    }),
+    [databaseId, editor, history, notify, store]
+  );
+
+  if (!snapshot) return { status: 'missing' };
+
+  return {
+    database: snapshot,
+    edit: snapshot.role === 'owner' || snapshot.role === 'editor' ? edit : null,
+    openPage,
+    saving: false,
+    status: 'ready',
+  };
+}
+
+/**
+ * Create a stable `useDatabase` hook for `DatabasePlugin.configure({ initialState: { useDatabase } })`.
+ * Construct once per store (outside render) so mounted blocks keep a stable hook identity.
+ */
+export function createMemoryDatabaseHook(
+  store: MemoryDatabaseStore,
+  options?: UseMemoryDatabaseOptions
+): (databaseId: string) => DatabaseData {
+  return function useBoundMemoryDatabase(databaseId: string) {
+    return useMemoryDatabase(store, databaseId, options);
+  };
+}

@@ -115,6 +115,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiArrowUpLine',
     tabler: 'IconArrowUp',
   },
+  ArrowUpDown: {
+    hugeicons: 'ArrowUpDownIcon',
+    lucide: 'ArrowUpDownIcon',
+    phosphor: 'ArrowsDownUpIcon',
+    remixicon: 'RiArrowUpDownLine',
+    tabler: 'IconArrowsSort',
+  },
   ArrowUpToLine: {
     hugeicons: 'Upload04Icon',
     lucide: 'ArrowUpToLine',
@@ -226,6 +233,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ChecksIcon',
     remixicon: 'RiCheckDoubleLine',
     tabler: 'IconChecks',
+  },
+  CheckSquare: {
+    hugeicons: 'CheckmarkSquare02Icon',
+    lucide: 'CheckSquareIcon',
+    phosphor: 'CheckSquareIcon',
+    remixicon: 'RiCheckboxLine',
+    tabler: 'IconCheckbox',
   },
   ChevronDown: {
     hugeicons: 'ArrowDown01Icon',
@@ -619,6 +633,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiItalic',
     tabler: 'IconItalic',
   },
+  Kanban: {
+    hugeicons: 'KanbanIcon',
+    lucide: 'KanbanIcon',
+    phosphor: 'KanbanIcon',
+    remixicon: 'RiLayoutColumnLine',
+    tabler: 'IconLayoutKanban',
+  },
   Keyboard: {
     hugeicons: 'KeyboardIcon',
     lucide: 'KeyboardIcon',
@@ -688,6 +709,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'RowsPlusBottomIcon',
     remixicon: 'RiInsertRowBottom',
     tabler: 'IconRowInsertBottom',
+  },
+  ListFilter: {
+    hugeicons: 'FilterHorizontalIcon',
+    lucide: 'ListFilterIcon',
+    phosphor: 'FunnelSimpleIcon',
+    remixicon: 'RiFilter3Line',
+    tabler: 'IconFilter',
   },
   ListMinus: {
     hugeicons: 'PlayListMinusIcon',
@@ -1143,6 +1171,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ListBulletsIcon',
     remixicon: 'RiListIndefinite',
     tabler: 'IconListDetails',
+  },
+  Tags: {
+    hugeicons: 'TagsIcon',
+    lucide: 'TagsIcon',
+    phosphor: 'TagIcon',
+    remixicon: 'RiPriceTag3Line',
+    tabler: 'IconTags',
   },
   Text: {
     hugeicons: 'TextAlignLeftIcon',

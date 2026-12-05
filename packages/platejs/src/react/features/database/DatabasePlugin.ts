@@ -1,0 +1,41 @@
+import {
+  BaseDatabasePlugin,
+  type DatabaseData,
+} from '../../../features/database';
+import { toReactPlugin } from '../../core';
+
+const useNoDatabase: (databaseId: string) => DatabaseData = () => ({
+  status: 'missing',
+});
+
+/**
+ * React database block plugin adding the `useDatabase` data-source injection
+ * hook and keyboard `Enter` focus handoff onto `BaseDatabasePlugin`.
+ */
+export const DatabasePlugin = toReactPlugin(BaseDatabasePlugin).extend(
+  ({ schema: { type } }) => ({
+    initialState: {
+      entering: null as string | null,
+      useDatabase: useNoDatabase,
+    },
+    shortcuts: {
+      enter: {
+        handler: ({ editor }) => {
+          const entry = editor.read.nodes.block({
+            match: (node) => node.type === type,
+            voids: true,
+          });
+
+          if (!entry) return false;
+
+          editor
+            .plugin(DatabasePlugin)
+            .store.set({ entering: editor.key(entry[0]) });
+
+          return true;
+        },
+        keys: 'enter',
+      },
+    },
+  })
+);
