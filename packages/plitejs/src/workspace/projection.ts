@@ -202,8 +202,15 @@ const extractLinksFromDescendants = (
 
     const record = node as Readonly<Record<string, unknown>>;
     const blockId = typeof record.id === 'string' ? record.id : currentBlockId;
+    const hasChildRoots =
+      typeof record.childRoots === 'object' &&
+      record.childRoots !== null &&
+      !Array.isArray(record.childRoots) &&
+      Object.keys(record.childRoots).length > 0;
     const kind: WorkspaceLinkKind =
-      record.type === 'embed' || record.type === 'synced_block'
+      record.type === 'embed' ||
+      record.type === 'synced_block' ||
+      (hasChildRoots && typeof record.docUrl === 'string')
         ? 'embed'
         : 'link';
 

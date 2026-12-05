@@ -4,5 +4,6 @@ export {
   useWorkspaceGraph,
   useWorkspaceIndex,
   useWorkspaceShape,
+  useWorkspaceTransclusion,
   WorkspaceProvider,
 } from 'plitejs/workspace/react';

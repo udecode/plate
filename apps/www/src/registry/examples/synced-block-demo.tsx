@@ -268,7 +268,7 @@ export default function SyncedBlockDemo() {
                   key={id}
                   onFocusCapture={() => setFocusedDoc(id)}
                 >
-                  <EditorRoot editor={editor} onValueChange={state.refresh}>
+                  <EditorRoot editor={editor}>
                     <Toolbar className="justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-sm font-semibold">

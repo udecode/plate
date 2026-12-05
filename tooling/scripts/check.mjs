@@ -1371,6 +1371,24 @@ export const steps = [
     key: [],
   },
   {
+    name: 'workspace-transclusion-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:workspace-transclusion-invariants',
+    light: 'pnpm check:workspace-transclusion-invariants --light',
+    invariant:
+      'Transclusion ID grammar, document/slice root codecs, diamond-DAG cycle and depth oracle parity, unified flatten node budgets, origin-fenced automatic delta propagation with peer undo isolation, source-bound ID non-collision, LRU rehydration canonical reconciliation, write-authority guards, recursive detachAll, and fail-closed cycle refusal hold.',
+    fix: 'Fix packages/plitejs/src/workspace/{transclusion,workspace,projection}.ts; debug with pnpm check:workspace-transclusion-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/workspace-transclusion-invariants.ts',
+      'packages/plitejs/src/workspace/transclusion.ts',
+      'packages/plitejs/src/workspace/workspace.ts',
+      'packages/plitejs/src/workspace/projection.ts',
+      'packages/plitejs/src/workspace/react/index.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'scoped-lens-sync-invariants',
     cores: 2,
     private: true,

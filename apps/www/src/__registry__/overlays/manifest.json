@@ -953,7 +953,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "3eaee7fbf2614207b71397e623f50911d0e3fb021cae7a63e4fada83a8d2f873",
+  "generation": "9ec86d953ec3bec38607c41b34c16ca4720c4c440ca79e8eeb25f0a0ee2a1214",
   "itemCount": 367,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -2111,7 +2111,7 @@
     "r/supertags.json": "ff90f0844f010e8f09d43e96926cc78094d4565d828ee5944b66fd27dc15e631",
     "r/sync-review.json": "eea33bb8aa97e645f288c40866715aab413abcd2a2813119f3022be27c575aaf",
     "r/sync-status-indicator.json": "3af5f17f1174898e21dd101964a86d1422267a7db0b56e4676915ce8a3e3c3b6",
-    "r/synced-block.json": "77645d4922f362a38528a7e8cf8aa6564098de530f3ebaf8a4b34c43dd9a1fa0",
+    "r/synced-block.json": "27bf315eca3cc78433be839dc47f397f15736e852134c8f4528b42c2751b8e6e",
     "r/tabbable-demo.json": "e4493426ea81d6c82711ea1d905cda08bdf1955be86a45df790ea6ee66ef6f62",
     "r/tabbable.json": "d9cda4fa36b52ddfb03b0fc527d23fd460cba286534c9a508b6fcf2369fe833d",
     "r/table-io-demo.json": "c227a46ad48f77b80359fc78c0227ac8333c3d0fa4425734655904618248ce61",

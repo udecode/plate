@@ -30,7 +30,18 @@ import {
   usePath,
   usePluginStore,
 } from 'platejs/react';
-import type { DocId, Workspace } from 'platejs/workspace';
+import {
+  createWorkspaceTransclusion,
+  type DocId,
+  isValidTransclusionRole,
+  isValidTransclusionScope,
+  parseDocUrl,
+  parseTransclusionRootKey,
+  toTransclusionRootKey,
+  type TransclusionScope,
+  type Workspace,
+} from 'platejs/workspace';
+import { useWorkspaceTransclusion } from 'platejs/workspace/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -44,18 +55,12 @@ import {
   createVotingTableData,
   extractComponentStateFromRoot,
   isStatusTrackerData,
-  isValidSyncedTransclusionRole,
-  isValidSyncedTransclusionScope,
   isVotingTableData,
-  parseSyncedDocUrl,
-  parseSyncedRootKey,
   type StatusTrackerData,
   type StatusTrackerMutation,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
-  type SyncedTransclusionScope,
-  toSyncedRootKey,
   type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
@@ -64,7 +69,6 @@ import {
   attachSyncedBlockPortal,
   BaseSyncedBlockPlugin,
   BaseSyncedComponentStatePlugin,
-  bindWorkspaceSyncedTransclusion,
   convertUnlinkedMentionToLink,
   isEditorProposing,
   scanWorkspaceUnlinkedMentions,
@@ -366,10 +370,10 @@ function VotingTableCard({
       <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
           className={cn(
-            'h-full transition-[width]',
+            'h-full w-full origin-left transition-transform duration-200 ease-out motion-reduce:transition-none',
             summary.quorumReached ? 'bg-emerald-500' : 'bg-primary'
           )}
-          style={{ width: `${quorumPct}%` }}
+          style={{ transform: `scaleX(${quorumPct / 100})` }}
         />
       </div>
 
@@ -550,8 +554,8 @@ function StatusTrackerCard({
 
       <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
-          className="h-full bg-emerald-500 transition-[width]"
-          style={{ width: `${summary.completionPercent}%` }}
+          className="h-full w-full origin-left bg-emerald-500 transition-transform duration-200 ease-out motion-reduce:transition-none"
+          style={{ transform: `scaleX(${summary.completionPercent / 100})` }}
         />
       </div>
 
@@ -647,7 +651,9 @@ export function SyncedComponentStateElement(
   const rootStack = React.useContext(LiveRootStackContext);
   const currentRootKey = rootStack.at(-1);
   const syncedId =
-    currentRootKey !== undefined ? parseSyncedRootKey(currentRootKey) : null;
+    currentRootKey !== undefined
+      ? parseTransclusionRootKey(currentRootKey)
+      : null;
 
   const activeActor = workspace?.activeActor ?? 'alice';
   const canManageQuorum = workspace?.canManageQuorum ?? true;
@@ -713,7 +719,7 @@ export function SyncedComponentStateElement(
   );
 }
 
-const TRANSCLUSION_SCOPE_LABELS: Record<SyncedTransclusionScope, string> = {
+const TRANSCLUSION_SCOPE_LABELS: Record<TransclusionScope, string> = {
   block: 'Block',
   document: 'Document',
   section: 'Section',
@@ -748,33 +754,32 @@ export function SyncedBlockElement(
     [bodyKey, visitedRoots]
   );
   const syncedId =
-    typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
+    typeof bodyKey === 'string' ? parseTransclusionRootKey(bodyKey) : null;
   const entry = syncedId ? workspace?.entries.get(syncedId) : undefined;
 
-  const docUrl =
-    typeof elementRecord.docUrl === 'string' &&
-    parseSyncedDocUrl(elementRecord.docUrl)
-      ? elementRecord.docUrl
-      : undefined;
-  const parsedDocUrl = docUrl ? parseSyncedDocUrl(docUrl) : null;
-  const transclusionRole = isValidSyncedTransclusionRole(
+  const parsedDocUrl =
+    typeof elementRecord.docUrl === 'string'
+      ? parseDocUrl(elementRecord.docUrl)
+      : null;
+  const docUrl = parsedDocUrl ? (elementRecord.docUrl as string) : undefined;
+  const transclusionRole = isValidTransclusionRole(
     elementRecord.transclusionRole
   )
     ? elementRecord.transclusionRole
     : undefined;
-  const transclusionScope = isValidSyncedTransclusionScope(
+  const transclusionScope = isValidTransclusionScope(
     elementRecord.transclusionScope
   )
     ? elementRecord.transclusionScope
     : undefined;
   const sourceDocTitle =
     (parsedDocUrl && workspace?.workspace
-      ? workspace.workspace.doc(parsedDocUrl.docId as DocId).summary()?.title
+      ? workspace.workspace.doc(parsedDocUrl.id).summary()?.title
       : undefined) ??
     (typeof elementRecord.sourceTitle === 'string' &&
     elementRecord.sourceTitle.length > 0
       ? elementRecord.sourceTitle
-      : parsedDocUrl?.docId);
+      : parsedDocUrl?.id);
 
   const isGraphCycle = Boolean(
     workspace?.workspace &&
@@ -938,9 +943,7 @@ export function SyncedBlockElement(
                 <button
                   className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
                   data-slot="synced-transclusion-origin"
-                  onClick={() =>
-                    workspace?.onNavigateHost?.(parsedDocUrl.docId)
-                  }
+                  onClick={() => workspace?.onNavigateHost?.(parsedDocUrl.id)}
                   onPointerDown={(event) => event.preventDefault()}
                   title={`Open source document (${docUrl})`}
                   type="button"
@@ -1256,168 +1259,104 @@ export type WorkspaceSyncedTransclusionState = Readonly<{
   unsyncAll: (syncedId: string) => void;
 }>;
 
-type WorkspaceTransclusionSnapshot = Readonly<{
-  backlinkCount: number;
-  entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
-  mentions: readonly UnlinkedMentionCandidate[];
-}>;
-
-const buildWorkspaceTransclusionSnapshot = (
-  workspace: Workspace,
-  dismissedIds: ReadonlySet<string>,
-  revision: number
-): WorkspaceTransclusionSnapshot => {
-  const entries = new Map<string, SyncedBlockWorkspaceEntry>();
-  const hostsBySyncedId = new Map<string, SyncedBlockHostInfo[]>();
-
-  for (const summary of workspace.list()) {
-    const editor = workspace.doc(summary.id).editor();
-    if (!editor) continue;
-    const docVal = editor.read.value();
-    const roleById = new Map<string, boolean>();
-    for (const node of docVal.children) {
-      if (
-        typeof node === 'object' &&
-        node !== null &&
-        'type' in node &&
-        (node as Record<string, unknown>).type === 'synced_block'
-      ) {
-        const rec = node as Record<string, unknown>;
-        const bodyKey =
-          typeof rec.childRoots === 'object' && rec.childRoots !== null
-            ? (rec.childRoots as Record<string, unknown>).body
-            : undefined;
-        const sid =
-          typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
-        if (sid) {
-          roleById.set(sid, rec.transclusionRole === 'source');
-        }
-      }
-    }
-
-    for (const [rootKey, rootValue] of Object.entries(docVal.roots ?? {})) {
-      const sid = parseSyncedRootKey(rootKey);
-      if (!sid) continue;
-      const hosts = hostsBySyncedId.get(sid) ?? [];
-      hosts.push({
-        documentId: summary.id,
-        ...(roleById.get(sid) ? { isOriginal: true } : {}),
-        title: summary.title || summary.id,
-      });
-      hostsBySyncedId.set(sid, hosts);
-      if (!entries.has(sid)) {
-        entries.set(sid, {
-          content: rootValue,
-          hosts,
-          revision,
-          syncedId: sid,
-        });
-      }
-    }
-  }
-
-  for (const [sid, hosts] of hostsBySyncedId) {
-    const existing = entries.get(sid);
-    if (existing) {
-      entries.set(sid, { ...existing, hosts });
-    }
-  }
-
-  const allMentions = scanWorkspaceUnlinkedMentions(workspace);
-  const mentions = allMentions.filter((m) => !dismissedIds.has(m.id));
-  let backlinkCount = 0;
-  for (const summary of workspace.list()) {
-    backlinkCount += workspace.graph.backlinks(summary.id, {
-      kind: 'link',
-    }).length;
-  }
-
-  return { backlinkCount, entries, mentions };
-};
-
 /**
  * React controller binding a `platejs/workspace` instance to live two-way
- * synced transclusion and reactive unlinked-mention discovery.
+ * synced transclusion (backed by `createWorkspaceTransclusion` +
+ * `useWorkspaceTransclusion`) and reactive unlinked-mention discovery.
  */
 export function useWorkspaceSyncedTransclusion(
   workspace: Workspace,
   options?: Readonly<{ destroyOnUnmount?: boolean }>
 ): WorkspaceSyncedTransclusionState {
-  const dismissedRef = React.useRef<ReadonlySet<string>>(new Set());
-  const revisionRef = React.useRef(1);
-  const [snapshot, setSnapshot] = React.useState<WorkspaceTransclusionSnapshot>(
-    () => buildWorkspaceTransclusionSnapshot(workspace, new Set(), 1)
+  const [controller] = React.useState(() =>
+    createWorkspaceTransclusion(workspace)
   );
-  const controllerRef = React.useRef<ReturnType<
-    typeof bindWorkspaceSyncedTransclusion
-  > | null>(null);
+  const transclusionSnapshot = useWorkspaceTransclusion(controller);
+  const [dismissedIds, setDismissedIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [scanVersion, setScanVersion] = React.useState(0);
   const destroyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
   const destroyOnUnmount = options?.destroyOnUnmount ?? false;
-
-  const recompute = React.useCallback(() => {
-    revisionRef.current += 1;
-    setSnapshot(
-      buildWorkspaceTransclusionSnapshot(
-        workspace,
-        dismissedRef.current,
-        revisionRef.current
-      )
-    );
-  }, [workspace]);
 
   React.useEffect(() => {
     if (destroyTimerRef.current !== null) {
       clearTimeout(destroyTimerRef.current);
       destroyTimerRef.current = null;
     }
-    const controller = bindWorkspaceSyncedTransclusion(workspace);
-    controllerRef.current = controller;
-    const unsub = workspace.subscribe(() => {
-      recompute();
+    const unsubCommit = workspace.subscribe(() => {
+      setScanVersion((v) => v + 1);
+    });
+    const unsubDelta = workspace.subscribeDeltas(() => {
+      setScanVersion((v) => v + 1);
     });
     return () => {
-      unsub();
-      controller.dispose();
-      controllerRef.current = null;
+      unsubCommit();
+      unsubDelta();
       if (destroyOnUnmount) {
         destroyTimerRef.current = setTimeout(() => {
+          controller.dispose();
           workspace.destroy();
         }, 0);
       }
     };
-  }, [destroyOnUnmount, recompute, workspace]);
+  }, [controller, destroyOnUnmount, workspace]);
+
+  const entries = React.useMemo(() => {
+    const out = new Map<string, SyncedBlockWorkspaceEntry>();
+    for (const [id, entry] of transclusionSnapshot.entries) {
+      out.set(id, {
+        content: entry.content,
+        detached: entry.status === 'unavailable',
+        hosts: entry.hosts,
+        revision: entry.revision,
+        syncedId: id,
+      });
+    }
+    return out;
+  }, [transclusionSnapshot]);
+
+  const { backlinkCount, mentions } = React.useMemo(() => {
+    void scanVersion;
+    void transclusionSnapshot.revision;
+    const allMentions = scanWorkspaceUnlinkedMentions(workspace);
+    const filtered = allMentions.filter((m) => !dismissedIds.has(m.id));
+    let count = 0;
+    for (const summary of workspace.list()) {
+      count += workspace.graph.backlinks(summary.id, { kind: 'link' }).length;
+    }
+    return { backlinkCount: count, mentions: filtered };
+  }, [dismissedIds, scanVersion, transclusionSnapshot.revision, workspace]);
 
   const refresh = React.useCallback(() => {
     for (const summary of workspace.list()) {
-      controllerRef.current?.syncDoc(summary.id);
+      controller.syncDoc(summary.id);
     }
-    recompute();
-  }, [recompute, workspace]);
+    setScanVersion((v) => v + 1);
+  }, [controller, workspace]);
 
   const publishRoot = React.useCallback(
     (syncedId: string, content: Value, sourceDocId?: string) => {
       if (sourceDocId) {
-        controllerRef.current?.syncDoc(sourceDocId as DocId);
+        controller.syncRoot(sourceDocId as DocId, syncedId, content);
       } else {
         for (const summary of workspace.list()) {
-          controllerRef.current?.syncDoc(summary.id);
+          controller.syncDoc(summary.id);
         }
       }
-      void syncedId;
-      void content;
-      recompute();
+      setScanVersion((v) => v + 1);
     },
-    [recompute, workspace]
+    [controller, workspace]
   );
 
   const unsyncAll = React.useCallback(
     (syncedId: string) => {
-      controllerRef.current?.unsyncAll(syncedId);
-      recompute();
+      controller.detachAll(syncedId);
+      setScanVersion((v) => v + 1);
     },
-    [recompute]
+    [controller]
   );
 
   const convertMention = React.useCallback(
@@ -1426,28 +1365,24 @@ export function useWorkspaceSyncedTransclusion(
       if (!editor) return false;
       const ok = convertUnlinkedMentionToLink(editor, candidate);
       if (ok) {
-        controllerRef.current?.syncDoc(candidate.sourceDocId as DocId);
-        recompute();
+        controller.syncDoc(candidate.sourceDocId as DocId);
+        setScanVersion((v) => v + 1);
       }
       return ok;
     },
-    [recompute, workspace]
+    [controller, workspace]
   );
 
-  const dismissMention = React.useCallback(
-    (candidateId: string) => {
-      dismissedRef.current = new Set(dismissedRef.current).add(candidateId);
-      recompute();
-    },
-    [recompute]
-  );
+  const dismissMention = React.useCallback((candidateId: string) => {
+    setDismissedIds((prev) => new Set(prev).add(candidateId));
+  }, []);
 
   return {
-    backlinkCount: snapshot.backlinkCount,
+    backlinkCount,
     convertMention,
     dismissMention,
-    entries: snapshot.entries,
-    mentions: snapshot.mentions,
+    entries,
+    mentions,
     publishRoot,
     refresh,
     unsyncAll,
@@ -1667,7 +1602,7 @@ export function WorkspaceDocLinkElement(
 ) {
   const synced = useSyncedBlockWorkspace();
   const url = typeof props.element.url === 'string' ? props.element.url : '';
-  const parsed = parseSyncedDocUrl(url);
+  const parsed = parseDocUrl(url);
 
   return (
     <EditorElement
@@ -1675,11 +1610,11 @@ export function WorkspaceDocLinkElement(
       as="a"
       attributes={{
         ...props.attributes,
-        href: parsed ? `#${parsed.docId}` : url,
+        href: parsed ? `#${parsed.id}` : url,
         onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
           if (!parsed) return;
           event.preventDefault();
-          synced?.onNavigateHost?.(parsed.docId);
+          synced?.onNavigateHost?.(parsed.id);
         },
       }}
       className="cursor-pointer rounded-xs bg-primary/10 px-1 py-0.5 font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:bg-primary/15"
@@ -1689,4 +1624,4 @@ export function WorkspaceDocLinkElement(
   );
 }
 
-export { toSyncedRootKey };
+export { toTransclusionRootKey as toSyncedRootKey };

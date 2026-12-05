@@ -896,8 +896,11 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   const emitWorkspaceCommit = (params: {
     added?: readonly DocId[];
+    author?: string;
+    origin?: string;
     removed?: readonly DocId[];
     revoked?: readonly DocId[];
+    txid?: string;
     updated?: readonly DocId[];
   }): void => {
     dispatchWorkspaceCommit(commitWorkspaceState(params));
@@ -946,8 +949,11 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
   };
 
-  const emitWorkspaceDelta = (entries: readonly WorkspaceDocDelta[]): void => {
-    dispatchWorkspaceDelta(prepareWorkspaceDelta(entries));
+  const emitWorkspaceDelta = (
+    entries: readonly WorkspaceDocDelta[],
+    meta?: Readonly<{ author?: string; origin?: string; txid?: string }>
+  ): void => {
+    dispatchWorkspaceDelta(prepareWorkspaceDelta(entries, meta));
   };
 
   const clearShapeCoverage = (
@@ -1309,26 +1315,47 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           });
         }
 
+        const commitMeta =
+          commit.author !== undefined || commit.origin !== undefined
+            ? {
+                ...(commit.author !== undefined
+                  ? { author: commit.author }
+                  : {}),
+                ...(commit.origin !== undefined
+                  ? { origin: commit.origin }
+                  : {}),
+              }
+            : undefined;
+
+        let preparedCommit: PreparedWorkspaceDispatch | null = null;
+
         if (summaryChanged) {
           entry.summary = updatedSummary;
+          preparedCommit = commitWorkspaceState({
+            ...commitMeta,
+            updated: [entry.id],
+          });
+          notifyHandle(entry);
         }
 
         if (summaryChanged || bodyChanged || recordDelta.kind !== 'unchanged') {
-          emitWorkspaceDelta([
-            Object.freeze({
-              bodyChanged,
-              docId: entry.id,
-              kind: 'upsert' as const,
-              recordDelta,
-              summary: entry.summary ?? updatedSummary,
-              summaryChanged,
-            }),
-          ]);
+          emitWorkspaceDelta(
+            [
+              Object.freeze({
+                bodyChanged,
+                docId: entry.id,
+                kind: 'upsert' as const,
+                recordDelta,
+                summary: entry.summary ?? updatedSummary,
+                summaryChanged,
+              }),
+            ],
+            commitMeta
+          );
         }
 
-        if (summaryChanged) {
-          notifyHandle(entry);
-          emitWorkspaceCommit({ updated: [entry.id] });
+        if (preparedCommit) {
+          dispatchWorkspaceCommit(preparedCommit);
         } else if (!commit.changes.empty) {
           enqueuePersistenceCohort([entry.id], []);
         }

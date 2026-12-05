@@ -15,6 +15,10 @@ import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor } from '../../interfaces/editor';
 import { canonicalShapeKey } from '../shape-filter';
 import type {
+  WorkspaceTransclusionController,
+  WorkspaceTransclusionSnapshot,
+} from '../transclusion';
+import type {
   DocHandleSnapshot,
   DocId,
   DocUrl,
@@ -283,4 +287,21 @@ export const useWorkspaceShape = <
   const getServerSnapshot = useCallback(() => INITIAL_SHAPE_SNAPSHOT, []);
 
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+};
+
+/**
+ * Read-only React subscription to a `WorkspaceTransclusionController` snapshot
+ * backed by `useSyncExternalStore`. Own the controller once beside the
+ * `Workspace` so StrictMode double-renders never spawn duplicate writers.
+ */
+export const useWorkspaceTransclusion = (
+  controller: WorkspaceTransclusionController
+): WorkspaceTransclusionSnapshot => {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => controller.subscribe(onStoreChange),
+    [controller]
+  );
+  const getSnapshot = useCallback(() => controller.snapshot(), [controller]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };

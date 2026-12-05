@@ -1,17 +1,19 @@
 import { EditorElement, type EditorElementProps } from 'platejs/static';
+import {
+  isValidTransclusionRole,
+  isValidTransclusionScope,
+  parseDocUrl,
+  parseTransclusionRootKey,
+  type TransclusionScope,
+} from 'platejs/workspace';
 import * as React from 'react';
 
 import {
   isStatusTrackerData,
-  isValidSyncedTransclusionRole,
-  isValidSyncedTransclusionScope,
   isVotingTableData,
-  parseSyncedDocUrl,
-  parseSyncedRootKey,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
-  type SyncedTransclusionScope,
 } from './synced-block-engine';
 import {
   BaseSyncedBlockPlugin,
@@ -148,7 +150,7 @@ export function SyncedComponentStateElementStatic(
   );
 }
 
-const SCOPE_LABELS: Record<SyncedTransclusionScope, string> = {
+const SCOPE_LABELS: Record<TransclusionScope, string> = {
   block: 'Block',
   document: 'Document',
   section: 'Section',
@@ -166,22 +168,20 @@ export function SyncedBlockElementStatic(
     [bodyKey, visitedRoots]
   );
   const syncedId =
-    typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
-  const docUrl =
-    typeof record.docUrl === 'string' && parseSyncedDocUrl(record.docUrl)
-      ? record.docUrl
-      : undefined;
-  const parsedUrl = docUrl ? parseSyncedDocUrl(docUrl) : null;
-  const role = isValidSyncedTransclusionRole(record.transclusionRole)
+    typeof bodyKey === 'string' ? parseTransclusionRootKey(bodyKey) : null;
+  const parsedUrl =
+    typeof record.docUrl === 'string' ? parseDocUrl(record.docUrl) : null;
+  const docUrl = parsedUrl ? (record.docUrl as string) : undefined;
+  const role = isValidTransclusionRole(record.transclusionRole)
     ? record.transclusionRole
     : undefined;
-  const scope = isValidSyncedTransclusionScope(record.transclusionScope)
+  const scope = isValidTransclusionScope(record.transclusionScope)
     ? record.transclusionScope
     : undefined;
   const sourceTitle =
     typeof record.sourceTitle === 'string' && record.sourceTitle.length > 0
       ? record.sourceTitle
-      : parsedUrl?.docId;
+      : parsedUrl?.id;
 
   if (typeof bodyKey === 'string' && visitedRoots.includes(bodyKey)) {
     return (

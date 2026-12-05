@@ -37913,6 +37913,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:attachTransclusionPortal": {
+          "aliases": [],
+          "documentation": "Attaches a shared-subtree transclusion portal in one undoable transaction\nusing `tx.roots.create` (when absent) + `tx.nodes.insert`, keeping the\ncanonical root key intact across shared rooms.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "attachTransclusionPortal",
+          "runtime": true,
+          "signature": "declare function attachTransclusionPortal(editor: Editor, input: AttachTransclusionPortalInput): boolean;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:AttachTransclusionPortalInput": {
+          "aliases": [],
+          "documentation": "Input describing a single transclusion portal insertion for `attachTransclusionPortal`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "AttachTransclusionPortalInput",
+          "runtime": false,
+          "signature": "type AttachTransclusionPortalInput = Readonly<{\n  at?: readonly number[];\n  canMutate?: (editor: Editor) => boolean;\n  config?: TransclusionNodeConfig;\n  content?: readonly Descendant[];\n  docUrl?: string;\n  id: string;\n  sourceTitle?: string;\n  transclusionRole?: TransclusionRole;\n  transclusionScope?: TransclusionScope;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:AttachWorkspaceTransclusionInput": {
+          "aliases": [],
+          "documentation": "Input for creating a live cross-document transclusion via `WorkspaceTransclusionController.attach`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "AttachWorkspaceTransclusionInput",
+          "runtime": false,
+          "signature": "type AttachWorkspaceTransclusionInput = Readonly<{\n  at?: readonly number[];\n  blockId?: string;\n  id?: string;\n  maxDepth?: number;\n  scope?: TransclusionScope;\n  sourceDocId: DocId;\n  targetDocId: DocId;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:AttachWorkspaceTransclusionResult": {
+          "aliases": [],
+          "documentation": "Result union returned by `WorkspaceTransclusionController.attach`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "AttachWorkspaceTransclusionResult",
+          "runtime": false,
+          "signature": "type AttachWorkspaceTransclusionResult = Readonly<{\n  docUrl: DocUrl;\n  id: string;\n  ok: true;\n}> | Readonly<{\n  ok: false;\n  reason: 'cycle' | 'invalid-id' | 'max-depth-exceeded' | 'source-block-not-found' | 'source-conflict' | 'source-unavailable' | 'target-unavailable';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:BlockIdSpanMap": {
           "aliases": [],
           "documentation": "Rebuildable sidecar mapping canonical element `id` -> source UTF-16 span.",
@@ -38051,6 +38095,19 @@
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
         },
+        "platejs/workspace:createWorkspaceTransclusion": {
+          "aliases": [],
+          "documentation": "Creates a canonical live transclusion controller bound to a `Workspace`.\n\nMaintains authoritative shared-subtree revisions across hydrated documents,\nreconciles LRU-rehydrated handles from canonical state, purges cached bodies\non grant invalidation/revocation, stamps replica writes with\n`WORKSPACE_TRANSCLUSION_ORIGIN` + `history-skip`, respects read-only and\npropose-only write authority, and exposes a stable `snapshot()`/`subscribe()`\nstore for React consumers.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "createWorkspaceTransclusion",
+          "runtime": true,
+          "signature": "declare function createWorkspaceTransclusion<TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, options?: WorkspaceTransclusionOptions<TEditor>): WorkspaceTransclusionController;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
         "platejs/workspace:createWorkspaceUndoManager": {
           "aliases": [],
           "documentation": "Creates a cross-document atomic undo, redo, and selective revert manager\nover a `#6 Workspace`. Captures multi-document `WorkspaceBranch.merge()` and\n`workspace.transaction()` cohorts, suppresses duplicate per-document\n`HistoryPlugin` recording for tracked cohorts, fences doc IDs by monotonic\nincarnation, hydrates evicted docs during replay, and settles every replay\natomically via `WorkspaceBranch`.",
@@ -38070,6 +38127,83 @@
           "name": "DEFAULT_CLOUD_SAFE_POLICY",
           "runtime": true,
           "signature": "DEFAULT_CLOUD_SAFE_POLICY: Required<CloudSafePolicy>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_MAX_TRANSCLUSION_COMPONENTS": {
+          "aliases": [],
+          "documentation": "Default maximum connected-component size permitted during transclusion graph validation.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_MAX_TRANSCLUSION_COMPONENTS",
+          "runtime": true,
+          "signature": "DEFAULT_MAX_TRANSCLUSION_COMPONENTS = 128",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_MAX_TRANSCLUSION_DEPTH": {
+          "aliases": [],
+          "documentation": "Default maximum nesting depth permitted by transclusion graph validation and flattening.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_MAX_TRANSCLUSION_DEPTH",
+          "runtime": true,
+          "signature": "DEFAULT_MAX_TRANSCLUSION_DEPTH = 2",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_MAX_TRANSCLUSION_NODES": {
+          "aliases": [],
+          "documentation": "Default unified node budget enforced while flattening nested transclusions.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_MAX_TRANSCLUSION_NODES",
+          "runtime": true,
+          "signature": "DEFAULT_MAX_TRANSCLUSION_NODES = 10000",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_TRANSCLUSION_ELEMENT_TYPE": {
+          "aliases": [],
+          "documentation": "Default element type name for shared-subtree transclusion portals.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_TRANSCLUSION_ELEMENT_TYPE",
+          "runtime": true,
+          "signature": "DEFAULT_TRANSCLUSION_ELEMENT_TYPE: 'synced_block'",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_TRANSCLUSION_PARAGRAPH_TYPE": {
+          "aliases": [],
+          "documentation": "Default paragraph element type used when creating fallback blocks for transclusions.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_TRANSCLUSION_PARAGRAPH_TYPE",
+          "runtime": true,
+          "signature": "DEFAULT_TRANSCLUSION_PARAGRAPH_TYPE: 'paragraph'",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_TRANSCLUSION_ROOT_PREFIX": {
+          "aliases": [],
+          "documentation": "Default prefix for named roots backing shared-subtree transclusions.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_TRANSCLUSION_ROOT_PREFIX",
+          "runtime": true,
+          "signature": "DEFAULT_TRANSCLUSION_ROOT_PREFIX: 'synced:'",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DEFAULT_TRANSCLUSION_ROOT_SLOT": {
+          "aliases": [],
+          "documentation": "Default `childRoots` slot name pointing to a transclusion portal's shared body root.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "DEFAULT_TRANSCLUSION_ROOT_SLOT",
+          "runtime": true,
+          "signature": "DEFAULT_TRANSCLUSION_ROOT_SLOT: 'body'",
           "source": null,
           "typeParameters": []
         },
@@ -38096,6 +38230,28 @@
           "typeParameters": [
             "TValue"
           ]
+        },
+        "platejs/workspace:detachTransclusionPortal": {
+          "aliases": [],
+          "documentation": "Unwraps a single transclusion portal (in either the primary document or a\nnamed root) into independent local copies of its body blocks in one undoable\ntransaction.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "detachTransclusionPortal",
+          "runtime": true,
+          "signature": "declare function detachTransclusionPortal(editor: Editor, location: TransclusionLocation, options?: DetachTransclusionPortalOptions): boolean;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:DetachTransclusionPortalOptions": {
+          "aliases": [],
+          "documentation": "Options controlling single-portal unwrapping in `detachTransclusionPortal`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "DetachTransclusionPortalOptions",
+          "runtime": false,
+          "signature": "type DetachTransclusionPortalOptions = Readonly<{\n  canMutate?: (editor: Editor) => boolean;\n  config?: TransclusionNodeConfig;\n  paragraphType?: string;\n  transformBody?: (nodes: readonly Descendant[]) => readonly Descendant[];\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:DirectoryEntryHandleLike": {
           "aliases": [],
@@ -38277,6 +38433,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:extractTransclusionEdges": {
+          "aliases": [],
+          "documentation": "Extracts directed transclusion edges (`rootId -> referencedRootIds[]`) from a document's named roots.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "extractTransclusionEdges",
+          "runtime": true,
+          "signature": "declare function extractTransclusionEdges(stored: TransclusionDocumentInput, config?: TransclusionNodeConfig): Record<string, string[]>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:extractTransclusionIds": {
+          "aliases": [],
+          "documentation": "Extracts all unique transclusion IDs referenced anywhere in a document, persisted envelope, or node array.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "extractTransclusionIds",
+          "runtime": true,
+          "signature": "declare function extractTransclusionIds(stored: TransclusionDocumentInput, config?: TransclusionNodeConfig): string[];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:extractTransclusionIdsFromSlice": {
+          "aliases": [],
+          "documentation": "Extracts all unique transclusion IDs referenced in a `ContentSlice` (excluding bodies of transclusion roots).",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "extractTransclusionIdsFromSlice",
+          "runtime": true,
+          "signature": "declare function extractTransclusionIdsFromSlice(slice: ContentSlice, config?: TransclusionNodeConfig): string[];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:extractTransclusionSubgraph": {
+          "aliases": [],
+          "documentation": "Extracts the weakly connected component around `rootId` from a transclusion adjacency map.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "extractTransclusionSubgraph",
+          "runtime": true,
+          "signature": "declare function extractTransclusionSubgraph(edges: Readonly<Record<string, readonly string[]>>, rootId: string): Record<string, readonly string[]>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:FileBridgeRecord": {
           "aliases": [],
           "documentation": "Rebuildable per-file bridge checkpoint persisted in `StorageAdapter`.",
@@ -38340,6 +38540,39 @@
           "name": "FileSystemStat",
           "runtime": false,
           "signature": "type FileSystemStat = Readonly<{\n  kind: 'directory' | 'file';\n  mtimeMs: number;\n  size: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:flattenTransclusions": {
+          "aliases": [],
+          "documentation": "Recursively expands transclusion portals into a flat document under strict\ncycle, depth, and unified node-budget bounds.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "flattenTransclusions",
+          "runtime": true,
+          "signature": "declare function flattenTransclusions(document: TransclusionDocumentLike, resolveRoot: (id: string) => readonly unknown[] | null | undefined, options?: FlattenTransclusionsOptions): FlattenTransclusionsResult;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FlattenTransclusionsOptions": {
+          "aliases": [],
+          "documentation": "Options controlling bounded DFS expansion and fallback rendering in `flattenTransclusions`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FlattenTransclusionsOptions",
+          "runtime": false,
+          "signature": "type FlattenTransclusionsOptions = Readonly<{\n  config?: TransclusionNodeConfig;\n  cycleText?: (id: string) => string;\n  depthExceededText?: (id: string) => string;\n  maxDepth?: number;\n  maxTotalNodes?: number;\n  paragraphType?: string;\n  renderNode?: (node: Readonly<Record<string, unknown>>) => ReadonlyArray<Record<string, unknown>> | null;\n  unavailableText?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:FlattenTransclusionsResult": {
+          "aliases": [],
+          "documentation": "Flattened document output and diagnostic counters returned by `flattenTransclusions`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "FlattenTransclusionsResult",
+          "runtime": false,
+          "signature": "type FlattenTransclusionsResult = Readonly<{\n  children: ReadonlyArray<Record<string, unknown>>;\n  cyclesDetected: readonly string[];\n  depthExceeded: readonly string[];\n  expandedCount: number;\n  nodeLimitReached: boolean;\n  roots?: Readonly<Record<string, readonly unknown[]>>;\n  unavailableIds: readonly string[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38475,6 +38708,41 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:HARD_MAX_TRANSCLUSION_DEPTH": {
+          "aliases": [],
+          "documentation": "Hard upper bound on transclusion nesting depth enforced by validation and flattening.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "HARD_MAX_TRANSCLUSION_DEPTH",
+          "runtime": true,
+          "signature": "HARD_MAX_TRANSCLUSION_DEPTH = 8",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:hasTransclusionRoots": {
+          "aliases": [],
+          "documentation": "Returns true when a document or persisted envelope contains at least one transclusion root key.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "hasTransclusionRoots",
+          "runtime": true,
+          "signature": "declare function hasTransclusionRoots(persisted: EditorDocumentValue | PersistedDocument | TransclusionDocumentLike | null | undefined, config?: TransclusionNodeConfig): boolean;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:injectTransclusionRoots": {
+          "aliases": [],
+          "documentation": "Injects external transclusion root payloads for every referenced transclusion ID in a document or envelope.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "injectTransclusionRoots",
+          "runtime": true,
+          "signature": "declare function injectTransclusionRoots<T extends EditorDocumentValue | PersistedDocument | TransclusionDocumentLike>(persisted: T, rows: ReadonlyMap<string, readonly unknown[]>, config?: TransclusionNodeConfig): T;",
+          "source": null,
+          "typeParameters": [
+            "T extends EditorDocumentValue | PersistedDocument | TransclusionDocumentLike"
+          ]
+        },
         "platejs/workspace:inspectDocumentMetaCloudSafe": {
           "aliases": [],
           "documentation": "Evaluates live `document.meta['markdown.frontmatter']` fail-closed.",
@@ -38519,6 +38787,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:isTransclusionEditorMutable": {
+          "aliases": [],
+          "documentation": "Returns true when `editor` is permitted to perform direct structural\ntransclusion mutations (not read-only, not propose-only, not actively\nproposing authored suggestions, and allowed by optional `canMutate`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "isTransclusionEditorMutable",
+          "runtime": true,
+          "signature": "declare function isTransclusionEditorMutable(editor: Editor, canMutate?: (editor: Editor) => boolean): boolean;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isTransclusionRootKey": {
+          "aliases": [],
+          "documentation": "Type guard verifying whether `rootKey` is a canonical transclusion root key.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "isTransclusionRootKey",
+          "runtime": true,
+          "signature": "declare function isTransclusionRootKey(rootKey: string, config?: TransclusionNodeConfig): rootKey is TransclusionRootKey;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:isValidDocId": {
           "aliases": [],
           "documentation": "Type guard verifying that `value` is a valid canonical workspace `DocId`.",
@@ -38527,6 +38817,39 @@
           "name": "isValidDocId",
           "runtime": true,
           "signature": "isValidDocId: (value: unknown) => value is DocId",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isValidTransclusionId": {
+          "aliases": [],
+          "documentation": "Validates a canonical shared-subtree transclusion identifier (no colons or prototype keys).",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "isValidTransclusionId",
+          "runtime": true,
+          "signature": "declare function isValidTransclusionId(id: string): boolean;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isValidTransclusionRole": {
+          "aliases": [],
+          "documentation": "Validates whether a value is a supported `TransclusionRole`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "isValidTransclusionRole",
+          "runtime": true,
+          "signature": "declare function isValidTransclusionRole(value: unknown): value is TransclusionRole;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:isValidTransclusionScope": {
+          "aliases": [],
+          "documentation": "Validates whether a value is a supported `TransclusionScope`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "isValidTransclusionScope",
+          "runtime": true,
+          "signature": "declare function isValidTransclusionScope(value: unknown): value is TransclusionScope;",
           "source": null,
           "typeParameters": []
         },
@@ -38675,6 +38998,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:parseTransclusionRootKey": {
+          "aliases": [],
+          "documentation": "Parses a named root key into its canonical transclusion ID, or returns `null`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "parseTransclusionRootKey",
+          "runtime": true,
+          "signature": "declare function parseTransclusionRootKey(rootKey: string, config?: TransclusionNodeConfig): string | null;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:rebindDocumentIds": {
           "aliases": [],
           "documentation": "Full-tree recursive block and descendant element ID rebinding engine.\nPreserves stable element IDs and `listId`s across external Markdown edits so\n`extractV4Between` and `#3 computeThreeWayBranchMerge` produce surgical edits\ninstead of whole-document delete+insert churn.",
@@ -38705,6 +39039,17 @@
           "name": "RebindDocumentIdsResult",
           "runtime": false,
           "signature": "type RebindDocumentIdsResult = Readonly<{\n  /**\n   * Base block IDs whose survival was ambiguous (for example identical duplicate\n   * paragraphs reduced in count). If a concurrent CRDT edit touched any of these IDs,\n   * the 3-way reconciler escalates to a conflict instead of guessing.\n   */\n  ambiguousBaseIds: readonly string[];\n  blockIdSpanMap: BlockIdSpanMap;\n  deletedIds: readonly string[];\n  document: EditorDocumentValue;\n  preservedIds: readonly string[];\n  remintedIds: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:replaceTransclusionSliceRoots": {
+          "aliases": [],
+          "documentation": "Replaces referenced transclusion roots inside a `ContentSlice` with freshly resolved payloads.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "replaceTransclusionSliceRoots",
+          "runtime": true,
+          "signature": "declare function replaceTransclusionSliceRoots(slice: ContentSlice, rows: ReadonlyMap<string, readonly Descendant[]>, config?: TransclusionNodeConfig): ContentSlice;",
           "source": null,
           "typeParameters": []
         },
@@ -38787,6 +39132,19 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace:stripTransclusionRoots": {
+          "aliases": [],
+          "documentation": "Removes all transclusion roots from a document or persisted envelope while keeping other named roots intact.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "stripTransclusionRoots",
+          "runtime": true,
+          "signature": "declare function stripTransclusionRoots<T extends EditorDocumentValue | PersistedDocument | TransclusionDocumentLike>(persisted: T, config?: TransclusionNodeConfig): T;",
+          "source": null,
+          "typeParameters": [
+            "T extends EditorDocumentValue | PersistedDocument | TransclusionDocumentLike"
+          ]
+        },
         "platejs/workspace:TextSourceSpan": {
           "aliases": [],
           "documentation": "UTF-16 code-unit source offset range `[startOffset, endOffset)`.",
@@ -38795,6 +39153,151 @@
           "name": "TextSourceSpan",
           "runtime": false,
           "signature": "type TextSourceSpan = Readonly<{\n  endOffset: number;\n  startOffset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:toTransclusionRootKey": {
+          "aliases": [],
+          "documentation": "Builds a canonical named root key (`synced:<id>` by default) for a validated transclusion ID.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "toTransclusionRootKey",
+          "runtime": true,
+          "signature": "declare function toTransclusionRootKey(id: string): TransclusionRootKey;\ndeclare function toTransclusionRootKey(id: string, config: TransclusionNodeConfig | undefined): string;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionDocumentInput": {
+          "aliases": [],
+          "documentation": "Accepted document, persisted envelope, or node-array input for transclusion codec helpers.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionDocumentInput",
+          "runtime": false,
+          "signature": "type TransclusionDocumentInput = EditorDocumentValue | PersistedDocument | TransclusionDocumentLike | readonly unknown[] | null | undefined;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionDocumentLike": {
+          "aliases": [],
+          "documentation": "Structural document shape accepted by pure transclusion inspection and codec helpers.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionDocumentLike",
+          "runtime": false,
+          "signature": "type TransclusionDocumentLike = Readonly<{\n  children: readonly unknown[];\n  roots?: Readonly<Record<string, readonly unknown[]>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionGraphValidationOptions": {
+          "aliases": [],
+          "documentation": "Bounds configuring transclusion graph cycle, depth, and component-size validation.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionGraphValidationOptions",
+          "runtime": false,
+          "signature": "type TransclusionGraphValidationOptions = Readonly<{\n  maxComponents?: number;\n  maxDepth?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionGraphValidationResult": {
+          "aliases": [],
+          "documentation": "Validation outcome returned by `validateTransclusionGraph`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionGraphValidationResult",
+          "runtime": false,
+          "signature": "type TransclusionGraphValidationResult = Readonly<{\n  componentCount: number;\n  maxObservedDepth: number;\n  ok: true;\n}> | Readonly<{\n  cyclePath?: readonly string[];\n  depth?: number;\n  invalidId?: string;\n  maxComponents?: number;\n  maxDepth?: number;\n  ok: false;\n  path?: readonly string[];\n  reason: 'cycle' | 'invalid-id' | 'max-components-exceeded' | 'max-depth-exceeded';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionLocation": {
+          "aliases": [],
+          "documentation": "Block path or root-qualified location identifying a transclusion portal inside an editor.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionLocation",
+          "runtime": false,
+          "signature": "type TransclusionLocation = readonly number[] | Readonly<{\n  path: readonly number[];\n  root?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionNodeConfig": {
+          "aliases": [],
+          "documentation": "Schema-neutral configuration for shared-subtree transclusion elements and roots.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionNodeConfig",
+          "runtime": false,
+          "signature": "type TransclusionNodeConfig = Readonly<{\n  elementType?: string;\n  paragraphType?: string;\n  rootPrefix?: string;\n  rootSlot?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionRole": {
+          "aliases": [],
+          "documentation": "Role played by a transclusion portal (`source` owner or linked `embed` reference).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionRole",
+          "runtime": false,
+          "signature": "type TransclusionRole = 'embed' | 'source';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:TransclusionRootKey": {
+          "aliases": [],
+          "documentation": "Canonical named root key (`<prefix><id>`) identifying a shared transclusion body root.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionRootKey",
+          "runtime": false,
+          "signature": "type TransclusionRootKey<TPrefix extends string = typeof DEFAULT_TRANSCLUSION_ROOT_PREFIX> = `${TPrefix}${string}`;",
+          "source": null,
+          "typeParameters": [
+            "TPrefix extends string = typeof DEFAULT_TRANSCLUSION_ROOT_PREFIX"
+          ]
+        },
+        "platejs/workspace:TransclusionScope": {
+          "aliases": [],
+          "documentation": "Granularity of a cross-document transclusion target (`block`, `document`, or `section`).",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "TransclusionScope",
+          "runtime": false,
+          "signature": "type TransclusionScope = 'block' | 'document' | 'section';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:unwrapTransclusionsInSlice": {
+          "aliases": [],
+          "documentation": "Unwraps specified transclusion portal nodes inside a `ContentSlice` into local copies of their body blocks.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "unwrapTransclusionsInSlice",
+          "runtime": true,
+          "signature": "declare function unwrapTransclusionsInSlice(slice: ContentSlice, idsToUnwrap: ReadonlySet<string>, options?: UnwrapTransclusionsSliceOptions): ContentSlice;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:UnwrapTransclusionsSliceOptions": {
+          "aliases": [],
+          "documentation": "Options controlling how `unwrapTransclusionsInSlice` resolves and replaces portal bodies.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "UnwrapTransclusionsSliceOptions",
+          "runtime": false,
+          "signature": "type UnwrapTransclusionsSliceOptions = Readonly<{\n  config?: TransclusionNodeConfig;\n  fallbackRoot?: (rootKey: string) => readonly Descendant[] | undefined;\n  paragraphType?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:validateTransclusionGraph": {
+          "aliases": [],
+          "documentation": "Validates a directed transclusion graph, permitting diamond DAG reuse while\nrejecting cycles, invalid IDs, excessive nesting depth, and excessive component counts.",
+          "entrypoint": "platejs/workspace",
+          "kind": "function",
+          "name": "validateTransclusionGraph",
+          "runtime": true,
+          "signature": "declare function validateTransclusionGraph(edges: Readonly<Record<string, readonly string[]>>, options?: TransclusionGraphValidationOptions): TransclusionGraphValidationResult;",
           "source": null,
           "typeParameters": []
         },
@@ -38854,6 +39357,17 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
+        },
+        "platejs/workspace:WORKSPACE_TRANSCLUSION_ORIGIN": {
+          "aliases": [],
+          "documentation": "Commit origin stamped on replica writes emitted by `createWorkspaceTransclusion`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "WORKSPACE_TRANSCLUSION_ORIGIN",
+          "runtime": true,
+          "signature": "WORKSPACE_TRANSCLUSION_ORIGIN: 'workspace-transclusion'",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:WorkspaceAliasResolution": {
           "aliases": [],
@@ -39404,6 +39918,63 @@
           "name": "WorkspaceSubmitReceipt",
           "runtime": false,
           "signature": "type WorkspaceSubmitReceipt = Readonly<{\n  created: Readonly<Record<string, DocId>>;\n  docVersions: Readonly<Record<string, number>>;\n  grantGeneration: number;\n  status: 'accepted' | 'duplicate' | 'satisfied';\n  txid: string;\n}> | Readonly<{\n  docId?: DocId;\n  grantGeneration: number;\n  message: string;\n  reason: 'conflict' | 'doc-exists' | 'stale-base' | 'unauthorized' | 'validation-failed' | 'write-denied';\n  status: 'refused';\n  txid: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceTransclusionController": {
+          "aliases": [],
+          "documentation": "Live workspace controller synchronizing shared transclusion roots across hydrated documents.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransclusionController",
+          "runtime": false,
+          "signature": "type WorkspaceTransclusionController = Readonly<{\n  attach: (input: AttachWorkspaceTransclusionInput) => AttachWorkspaceTransclusionResult;\n  detachAll: (id: string) => void;\n  dispose: () => void;\n  entries: () => ReadonlyMap<string, WorkspaceTransclusionEntry>;\n  getHosts: (id: string) => readonly WorkspaceTransclusionHost[];\n  snapshot: () => WorkspaceTransclusionSnapshot;\n  subscribe: (listener: () => void) => () => void;\n  syncDoc: (docId: DocId) => void;\n  syncRoot: (sourceDocId: DocId, id: string, content: readonly Descendant[]) => readonly DocId[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceTransclusionEntry": {
+          "aliases": [],
+          "documentation": "Canonical state and active host list for one transclusion ID in a workspace.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransclusionEntry",
+          "runtime": false,
+          "signature": "type WorkspaceTransclusionEntry = Readonly<{\n  content: Value;\n  hosts: readonly WorkspaceTransclusionHost[];\n  id: string;\n  revision: number;\n  sourceUrl?: DocUrl;\n  status: 'ready' | 'unavailable';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceTransclusionHost": {
+          "aliases": [],
+          "documentation": "Summary of one hydrated workspace document hosting a shared transclusion portal.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransclusionHost",
+          "runtime": false,
+          "signature": "type WorkspaceTransclusionHost = Readonly<{\n  documentId: DocId;\n  isOriginal?: boolean;\n  title: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:WorkspaceTransclusionOptions": {
+          "aliases": [],
+          "documentation": "Options configuring a live `createWorkspaceTransclusion` controller.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransclusionOptions",
+          "runtime": false,
+          "signature": "type WorkspaceTransclusionOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  canMutate?: (editor: TEditor) => boolean;\n  config?: TransclusionNodeConfig;\n  maxCycleDepth?: number;\n  transformDetachedBody?: (nodes: readonly Descendant[]) => readonly Descendant[];\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier = Editor"
+          ]
+        },
+        "platejs/workspace:WorkspaceTransclusionSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot exposed by `WorkspaceTransclusionController.snapshot` for external stores.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "WorkspaceTransclusionSnapshot",
+          "runtime": false,
+          "signature": "type WorkspaceTransclusionSnapshot = Readonly<{\n  entries: ReadonlyMap<string, WorkspaceTransclusionEntry>;\n  revision: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -40661,6 +41232,17 @@
           "name": "useWorkspaceShape",
           "runtime": true,
           "signature": "useWorkspaceShape: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, spec: ShapeSpec) => WorkspaceShapeSnapshot",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useWorkspaceTransclusion": {
+          "aliases": [],
+          "documentation": "Read-only React subscription to a `WorkspaceTransclusionController` snapshot\nbacked by `useSyncExternalStore`. Own the controller once beside the\n`Workspace` so StrictMode double-renders never spawn duplicate writers.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useWorkspaceTransclusion",
+          "runtime": true,
+          "signature": "useWorkspaceTransclusion: (controller: WorkspaceTransclusionController) => WorkspaceTransclusionSnapshot",
           "source": null,
           "typeParameters": []
         },
