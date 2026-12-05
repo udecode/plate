@@ -1,5 +1,5 @@
 {
-  "generation": "550be7acfb8dbdbb70b9b7c8954b6812c3b55335133ae0165cd8a77c2b1a1af0",
+  "generation": "1cfa02792bfa31f3562b8d73b3c6e2cbd42ab748cfdcead7a9d6967a36bb4675",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -7550,6 +7550,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "button",
             "input"
           ]
@@ -22920,6 +22921,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "button",
             "input"
           ]
@@ -38288,6 +38290,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "button",
             "input"
           ]

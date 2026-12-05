@@ -41010,7 +41010,7 @@
           "kind": "const",
           "name": "BaseTocPlugin",
           "runtime": true,
-          "signature": "BaseTocPlugin: BasePlugin<Readonly<{\n  readonly read: {\n    readonly headings: () => Heading[];\n  };\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly element: {\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"toc\";\n  readonly formats: true;\n  readonly render: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "BaseTocPlugin: BasePlugin<Readonly<{\n  readonly read: {\n    readonly headings: () => Heading[];\n  };\n  readonly update: {\n    readonly insert: TxDeclaredMethod<(properties?: Readonly<Record<string, unknown>>, options?: BlockInsertOptions) => boolean>;\n    readonly upsert: TxDeclaredMethod<(properties?: Readonly<Record<string, unknown>>, options?: BlockUpsertOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly element: {\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"toc\";\n  readonly formats: true;\n  readonly render: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -41065,7 +41065,7 @@
           "kind": "const",
           "name": "TocPlugin",
           "runtime": true,
-          "signature": "TocPlugin: Plugin<Readonly<{\n  readonly read: {\n    readonly headings: () => Heading[];\n  };\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly element: {\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"toc\";\n  readonly formats: true;\n  readonly render: true;\n}>>",
+          "signature": "TocPlugin: Plugin<Readonly<{\n  readonly read: {\n    readonly headings: () => Heading[];\n  };\n  readonly update: {\n    readonly insert: TxDeclaredMethod<(properties?: Readonly<Record<string, unknown>>, options?: BlockInsertOptions) => boolean>;\n    readonly upsert: TxDeclaredMethod<(properties?: Readonly<Record<string, unknown>>, options?: BlockUpsertOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: never;\n  readonly schema: {\n    readonly element: {\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"toc\";\n  readonly formats: true;\n  readonly render: true;\n}>>",
           "source": null,
           "typeParameters": []
         },

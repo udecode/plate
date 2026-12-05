@@ -1,6 +1,12 @@
 {
   "schemaVersion": 1,
   "components": {
+    "document-tabs": [
+      "2026-12-06-fix-document-tabs-outline",
+      "2026-12-04-ui-async-resilience",
+      "2026-12-02-document-tabs",
+      "2026-12-02-polish-document-tabs-demo"
+    ],
     "agent-memory-engine": ["2026-12-05-agent-memory"],
     "agent-memory": [
       "2026-12-05-agent-memory",
@@ -1216,11 +1222,6 @@
       "2026-12-01-ui-menu-parity-print-and-deps",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-28-code-block-ui-split"
-    ],
-    "document-tabs": [
-      "2026-12-04-ui-async-resilience",
-      "2026-12-02-document-tabs",
-      "2026-12-02-polish-document-tabs-demo"
     ],
     "vault-bridge-workbench": ["2026-12-04-vault-bridge-workbench-and-demo"],
     "vault-bridge-workbench-demo": [

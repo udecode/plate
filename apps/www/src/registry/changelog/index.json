@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-06-fix-document-tabs-outline",
+      "href": "/registry/changelog/2026-12-06-fix-document-tabs-outline.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Scroll, flash, and highlight active headings when clicking Document Tabs sidebar outline items",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["document-tabs"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-agent-memory",
       "href": "/registry/changelog/2026-12-05-agent-memory.json",
       "status": "draft",

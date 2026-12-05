@@ -2,8 +2,10 @@ import {
   defineIndex,
   definePlugin,
   ElementApi,
+  locateAt,
   PLUGINS,
   TextApi,
+  txLocate,
   type DefinitionOf,
   type Descendant,
   type Editor,
@@ -13,7 +15,12 @@ import {
   type PluginFormatRegistry,
   type PluginFormatSchemaView,
 } from '../../../core';
+import { insertVoidBlockAndLandCaret } from '../../../internal/plugin/blockInsertion';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import type {
+  BlockInsertOptions,
+  BlockUpsertOptions,
+} from '../../../lib/editor/pluginRuntimeTypes';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
 
 const isTocHeadingLevel = (value: unknown): value is HeadingLevel =>
@@ -241,6 +248,38 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
       void: 'block',
     },
   },
+  update: ({ editor, tx, schema: { type } }) => ({
+    insert: txLocate(
+      locateAt(1, 'at', 'after', 'before'),
+      (
+        properties: Readonly<Record<string, unknown>> = {},
+        options?: BlockInsertOptions
+      ) =>
+        insertVoidBlockAndLandCaret({
+          editor,
+          mode: 'insert',
+          options,
+          properties,
+          tx,
+          type,
+        })
+    ),
+    upsert: txLocate(
+      locateAt(1, 'after', 'before'),
+      (
+        properties: Readonly<Record<string, unknown>> = {},
+        options?: BlockUpsertOptions
+      ) =>
+        insertVoidBlockAndLandCaret({
+          editor,
+          mode: 'upsert',
+          options,
+          properties,
+          tx,
+          type,
+        })
+    ),
+  }),
 }).extend(({ defineFormats, schema: { type } }) => ({
   formats: defineFormats({
     docx: {

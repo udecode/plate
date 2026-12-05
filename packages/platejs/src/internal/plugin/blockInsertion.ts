@@ -1,15 +1,19 @@
 import isEqual from 'lodash/isEqual.js';
 
 import {
+  ElementApi,
   getCompiledEditorSchemaFromApi,
   hasNonWritableAt,
   NodeApi,
+  PathApi,
   type Editor,
   type EditorCanTransaction,
+  type EditorTransactionSpecBuilder,
   type EditorUpdateTransaction,
   type Element,
   type NodeEntry,
   type NodeKey,
+  type Path,
 } from '../../facade';
 import type {
   BlockInsertOptions,
@@ -106,6 +110,112 @@ export const applyBlockInsertion = ({
     if (point) tx.selection.set(point);
   }
   onReuse?.(source[0], key);
+
+  return true;
+};
+
+export const hasLandedAfterVoidBlock = (
+  tx: EditorTransactionSpecBuilder,
+  voidPath: Path,
+  editor?: Editor
+) => {
+  const selection = tx.selection();
+  const next = selection && tx.nodes.block({ at: selection.focus });
+
+  return (
+    !!next &&
+    !tx.schema.isVoid(next[0]) &&
+    !tx.schema.isReadOnly(next[0]) &&
+    (!editor || !hasNonWritableAt(editor, tx.key(next[0]))) &&
+    PathApi.isCommon(PathApi.next(voidPath), next[1])
+  );
+};
+
+export const insertVoidBlockAndLandCaret = ({
+  editor,
+  mode,
+  options = {},
+  properties = {},
+  tx,
+  type,
+}: Readonly<{
+  editor: Editor;
+  mode: BlockInsertionMode;
+  options?: BlockInsertOptions | BlockUpsertOptions;
+  properties?: Readonly<Record<string, unknown>>;
+  tx: EditorUpdateTransaction;
+  type: string;
+}>): boolean => {
+  if (!hasInsertionTarget(tx, options)) {
+    return false;
+  }
+
+  const element = tx.schema.create(type, properties);
+  let insertedKeys: readonly NodeKey[] | undefined;
+  const inserted = applyBlockInsertion({
+    editor,
+    insert: (blockOptions) => {
+      insertedKeys = tx.blocks.insert(element, blockOptions);
+
+      return insertedKeys !== undefined;
+    },
+    matches: () => false,
+    mode,
+    options: { ...options, select: false },
+    tx,
+  });
+
+  if (!inserted) return false;
+  if (!options.select) return true;
+
+  const voidKey = insertedKeys?.[0];
+  const voidEntry = voidKey ? tx.nodes.get(voidKey) : undefined;
+
+  if (!voidEntry || !voidKey) return true;
+
+  const voidPath = voidEntry[1];
+  const nextEntry = tx.nodes.get(PathApi.next(voidPath));
+
+  if (
+    nextEntry &&
+    ElementApi.isElement(nextEntry[0]) &&
+    isReplaceableEmptyBlock(editor, tx, [nextEntry[0], nextEntry[1]])
+  ) {
+    const nextPoint = tx.points.start(tx.key(nextEntry[0]));
+
+    if (nextPoint) {
+      tx.selection.set(nextPoint);
+
+      return true;
+    }
+  }
+
+  const voidPoint = tx.points.start(voidKey);
+
+  if (voidPoint) {
+    const nextBefore = tx.nodes.get(PathApi.next(voidPath));
+    const nextBeforeKey =
+      nextBefore && ElementApi.isElement(nextBefore[0])
+        ? tx.key(nextBefore[0])
+        : undefined;
+
+    tx.selection.set(voidPoint);
+    tx.break.insert();
+
+    if (!hasLandedAfterVoidBlock(tx, voidPath, editor)) {
+      const nextAfter = tx.nodes.get(PathApi.next(voidPath));
+
+      if (
+        nextAfter &&
+        ElementApi.isElement(nextAfter[0]) &&
+        tx.key(nextAfter[0]) !== nextBeforeKey
+      ) {
+        tx.nodes.remove({ at: PathApi.next(voidPath) });
+      }
+
+      tx.selection.set(voidPoint);
+    }
+  }
 
   return true;
 };

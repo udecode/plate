@@ -3,14 +3,12 @@ import {
   defineInputRule,
   definePlugin,
   matchBlockStart,
-  type EditorUpdateTransaction,
   type InsertTextInputRuleReadContext,
   ElementApi,
   NodeApi,
   PathApi,
   PLUGINS,
   type Location,
-  type NodeKey,
   type NodeSelection,
   type Path,
   type StructuralRuleContext,
@@ -18,11 +16,9 @@ import {
   txLocate,
   locateAt,
 } from '../../../core';
-import { type Editor, hasNonWritableAt } from '../../../facade';
 import {
-  applyBlockInsertion,
-  hasInsertionTarget,
-  isReplaceableEmptyBlock,
+  hasLandedAfterVoidBlock,
+  insertVoidBlockAndLandCaret,
 } from '../../../internal/plugin/blockInsertion';
 import {
   getMarkdownParagraphType,
@@ -41,23 +37,6 @@ export type HorizontalRuleMarkdownVariant = '-' | '_' | '*';
 const thematicBreakDashRe = /^(--|—)$/;
 const DEFAULT_HORIZONTAL_RULE_VARIANTS: readonly HorizontalRuleMarkdownVariant[] =
   ['-', '_', '*'];
-
-const hasLandedAfterHorizontalRule = (
-  tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema' | 'selection'>,
-  hrPath: Path,
-  editor?: Editor
-) => {
-  const selection = tx.selection();
-  const next = selection && tx.nodes.block({ at: selection.focus });
-
-  return (
-    !!next &&
-    !tx.schema.isVoid(next[0]) &&
-    !tx.schema.isReadOnly(next[0]) &&
-    (!editor || !hasNonWritableAt(editor, tx.key(next[0]))) &&
-    PathApi.isCommon(PathApi.next(hrPath), next[1])
-  );
-};
 
 export const BlockquoteRules = {
   markdown: ({
@@ -159,7 +138,7 @@ export const HorizontalRuleRules = {
 
         tx.break.insert();
 
-        return hasLandedAfterHorizontalRule(
+        return hasLandedAfterVoidBlock(
           tx,
           match.path,
           resolveInputRuleEditor(editor)
@@ -412,101 +391,36 @@ export const BaseHorizontalRulePlugin = definePlugin(PLUGINS.horizontalRule, {
       },
     }),
   component: 'hr',
-  update: ({ editor, tx, schema: { type } }) => {
-    const insertDivider = (
-      mode: 'insert' | 'upsert',
-      properties: Readonly<Record<string, unknown>> = {},
-      options: BlockInsertOptions | BlockUpsertOptions = {}
-    ) => {
-      if (!hasInsertionTarget(tx, options)) {
-        return false;
-      }
-
-      const element = tx.schema.create(type, properties);
-      let insertedKeys: readonly NodeKey[] | undefined;
-      const inserted = applyBlockInsertion({
-        editor,
-        insert: (blockOptions) => {
-          insertedKeys = tx.blocks.insert(element, blockOptions);
-
-          return insertedKeys !== undefined;
-        },
-        matches: () => false,
-        mode,
-        options: { ...options, select: false },
-        tx,
-      });
-
-      if (!inserted) return false;
-      if (!options.select) return true;
-
-      const hrKey = insertedKeys?.[0];
-      const hrEntry = hrKey ? tx.nodes.get(hrKey) : undefined;
-
-      if (!hrEntry || !hrKey) return true;
-
-      const hrPath = hrEntry[1];
-      const nextEntry = tx.nodes.get(PathApi.next(hrPath));
-
-      if (
-        nextEntry &&
-        ElementApi.isElement(nextEntry[0]) &&
-        isReplaceableEmptyBlock(editor, tx, [nextEntry[0], nextEntry[1]])
-      ) {
-        const nextPoint = tx.points.start(tx.key(nextEntry[0]));
-
-        if (nextPoint) {
-          tx.selection.set(nextPoint);
-
-          return true;
-        }
-      }
-
-      const hrPoint = tx.points.start(hrKey);
-
-      if (hrPoint) {
-        const nextBefore = tx.nodes.get(PathApi.next(hrPath));
-        const nextBeforeKey =
-          nextBefore && ElementApi.isElement(nextBefore[0])
-            ? tx.key(nextBefore[0])
-            : undefined;
-
-        tx.selection.set(hrPoint);
-        tx.break.insert();
-
-        if (!hasLandedAfterHorizontalRule(tx, hrPath, editor)) {
-          const nextAfter = tx.nodes.get(PathApi.next(hrPath));
-
-          if (
-            nextAfter &&
-            ElementApi.isElement(nextAfter[0]) &&
-            tx.key(nextAfter[0]) !== nextBeforeKey
-          ) {
-            tx.nodes.remove({ at: PathApi.next(hrPath) });
-          }
-
-          tx.selection.set(hrPoint);
-        }
-      }
-
-      return true;
-    };
-
-    return {
-      insert: txLocate(
-        locateAt(1, 'at', 'after', 'before'),
-        (
-          properties: Readonly<Record<string, unknown>> = {},
-          options?: BlockInsertOptions
-        ) => insertDivider('insert', properties, options)
-      ),
-      upsert: txLocate(
-        locateAt(1, 'after', 'before'),
-        (
-          properties: Readonly<Record<string, unknown>> = {},
-          options?: BlockUpsertOptions
-        ) => insertDivider('upsert', properties, options)
-      ),
-    };
-  },
+  update: ({ editor, tx, schema: { type } }) => ({
+    insert: txLocate(
+      locateAt(1, 'at', 'after', 'before'),
+      (
+        properties: Readonly<Record<string, unknown>> = {},
+        options?: BlockInsertOptions
+      ) =>
+        insertVoidBlockAndLandCaret({
+          editor,
+          mode: 'insert',
+          options,
+          properties,
+          tx,
+          type,
+        })
+    ),
+    upsert: txLocate(
+      locateAt(1, 'after', 'before'),
+      (
+        properties: Readonly<Record<string, unknown>> = {},
+        options?: BlockUpsertOptions
+      ) =>
+        insertVoidBlockAndLandCaret({
+          editor,
+          mode: 'upsert',
+          options,
+          properties,
+          tx,
+          type,
+        })
+    ),
+  }),
 });

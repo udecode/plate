@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-document-tabs-outline",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-document-tabs-outline.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Scroll, flash, and highlight active headings when clicking Document Tabs sidebar outline items",
+  "targets": [
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-document-tabs-scroll-flash-highlight-active-1112242a",
+      "kind": "fix",
+      "summary": "Scroll, flash, and highlight active headings when clicking Document Tabs sidebar outline items",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-tabs"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-document-tabs-outline",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

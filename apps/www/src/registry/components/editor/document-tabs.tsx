@@ -16,11 +16,8 @@ import {
   SquareSplitHorizontal,
   Trash2Icon,
 } from 'lucide-react';
-import {
-  type EditorDocumentValue,
-  type Value,
-  createEditorView,
-} from 'platejs';
+import type { EditorDocumentValue, Value } from 'platejs';
+import { BaseDetailsPlugin } from 'platejs/details';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
   PaginationContent,
@@ -29,9 +26,11 @@ import {
 } from 'platejs/pagination/react';
 import {
   EditorContent,
+  NavigationFeedbackPlugin,
   type WrapContentProps,
   useEditorSelector,
   useModelEditor,
+  useRootEditor,
 } from 'platejs/react';
 import { BaseTocPlugin, type Heading, readTocHeadings } from 'platejs/toc';
 import * as React from 'react';
@@ -84,6 +83,7 @@ import {
 } from './document-tabs-plugin';
 
 const QUICK_EMOJIS = ['📄', '🧱', '📋', '🚀', '📊', '🔒', '🧪', '📌'] as const;
+const OUTLINE_TOP_OFFSET = 64;
 
 type DocumentTabsContextValue = Readonly<{
   activeTab: DocumentTabRecord | null;
@@ -450,18 +450,6 @@ export function DocumentTabsWorkspace({
     return extracted.flat[0]?.tabId ?? 'main';
   });
 
-  const [sidebarOpen, setSidebarOpen] = React.useState(true);
-  const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(
-    () => new Set()
-  );
-  const [showOutline, setShowOutline] = React.useState(true);
-  const [renamingId, setRenamingId] = React.useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = React.useState('');
-  const [statusMessage, setStatusMessage] = React.useState<{
-    error: boolean;
-    text: string;
-  } | null>(null);
-
   // Fall back to first visible tab whenever active tab is removed or redacted.
   const effectiveActiveTabId = extracted.byId.has(activeTabId)
     ? activeTabId
@@ -496,21 +484,47 @@ export function DocumentTabsWorkspace({
     };
   }, [extracted.byId, syncUrl]);
 
+  const [sidebarOpen, setSidebarOpen] = React.useState(true);
+  const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [showOutline, setShowOutline] = React.useState(true);
+
+  const contextValue = React.useMemo<DocumentTabsContextValue>(
+    () => ({
+      activeTab,
+      activeTabId: effectiveActiveTabId,
+      extracted,
+      selectTab,
+    }),
+    [activeTab, effectiveActiveTabId, extracted, selectTab]
+  );
+
+  const activeRoot =
+    activeTab && activeTab.rootKey !== 'main' ? activeTab.rootKey : undefined;
+  const activeEditor = useRootEditor(activeRoot);
+  const [renamingId, setRenamingId] = React.useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = React.useState('');
+  const [statusMessage, setStatusMessage] = React.useState<{
+    error: boolean;
+    text: string;
+  } | null>(null);
+  const [activeHeadingKey, setActiveHeadingKey] = React.useState<
+    Heading['key'] | null
+  >(null);
+  const pinnedHeadingRef = React.useRef<Heading['key'] | null>(null);
+
   const activeHeadings: readonly Heading[] = useEditorSelector(
-    (editor) => {
+    activeEditor,
+    (innerEditor) => {
       if (!activeTab) return [];
-      const view =
-        activeTab.rootKey === 'main'
-          ? editor
-          : createEditorView(editor, { root: activeTab.rootKey });
-      if (editor.plugin(BaseTocPlugin).installed) {
-        return view.read((state) => readTocHeadings({ editor: view, state }));
+      if (innerEditor.plugin(BaseTocPlugin).installed) {
+        return innerEditor.read((state) =>
+          readTocHeadings({ editor: innerEditor, state })
+        );
       }
       const fallback: Heading[] = [];
-      const nodes =
-        activeTab.rootKey === 'main'
-          ? editor.read.value().children
-          : (editor.read.value().roots?.[activeTab.rootKey] ?? []);
+      const nodes = innerEditor.read.children();
       for (const node of nodes) {
         if (typeof node !== 'object' || node === null) continue;
         const rec = node as Record<string, unknown>;
@@ -576,16 +590,9 @@ export function DocumentTabsWorkspace({
           return copy;
         });
       }
-      setActiveTabId(nextId);
-      if (syncUrl && typeof window !== 'undefined') {
-        window.history.replaceState(
-          null,
-          '',
-          formatTabUrl(window.location.href, nextId)
-        );
-      }
+      selectTab(nextId);
     },
-    [extracted.flat.length, model, syncUrl]
+    [extracted.flat.length, model, selectTab]
   );
 
   const handleCopyLink = React.useCallback(
@@ -654,6 +661,45 @@ export function DocumentTabsWorkspace({
     }
   }, [flashStatus, model]);
 
+  const navigateToOutlineHeading = React.useCallback(
+    (key: Heading['key']) => {
+      pinnedHeadingRef.current = key;
+      setActiveHeadingKey(key);
+
+      const navigate = () => {
+        const entry = activeEditor.read.nodes.get(key);
+        if (!entry) return;
+
+        activeEditor.api.dom.scrollIntoView(entry[1], {
+          behavior:
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+              ? 'auto'
+              : 'smooth',
+          block: 'start',
+          scrollMargin: { top: OUTLINE_TOP_OFFSET },
+          scrollMode: 'always',
+        });
+
+        const navigation = activeEditor.plugin(NavigationFeedbackPlugin);
+        if (navigation.installed) {
+          navigation.api.flashTarget({
+            attributes: { className: 'rounded-md bg-highlight/25' },
+            key,
+          });
+        }
+      };
+
+      const details = activeEditor.plugin(BaseDetailsPlugin);
+      if (details.installed && details.api.reveal(key)) {
+        requestAnimationFrame(navigate);
+      } else {
+        navigate();
+      }
+    },
+    [activeEditor]
+  );
+
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
@@ -684,6 +730,95 @@ export function DocumentTabsWorkspace({
     };
   }, [extracted.byId, selectTab]);
 
+  const activeLayout: DocumentTabLayoutMode = activeTab?.layout ?? 'pageless';
+  const activePreset: DocumentTabPagePreset =
+    activeTab?.page?.preset ?? 'letter';
+
+  React.useEffect(() => {
+    pinnedHeadingRef.current = null;
+  }, [effectiveActiveTabId]);
+
+  React.useEffect(() => {
+    const canvas = canvasRef.current;
+    let frame = 0;
+
+    if (
+      pinnedHeadingRef.current &&
+      !activeHeadings.some(
+        (heading) => heading.key === pinnedHeadingRef.current
+      )
+    ) {
+      pinnedHeadingRef.current = null;
+    }
+
+    const update = () => {
+      frame = 0;
+
+      if (pinnedHeadingRef.current) {
+        setActiveHeadingKey(pinnedHeadingRef.current);
+        return;
+      }
+
+      const scrolls = Boolean(
+        canvas && canvas.scrollHeight > canvas.clientHeight
+      );
+      const top =
+        (scrolls && canvas ? canvas.getBoundingClientRect().top : 0) +
+        OUTLINE_TOP_OFFSET;
+      let nextKey = activeHeadings[0]?.key ?? null;
+
+      for (const heading of activeHeadings) {
+        const entry = activeEditor.read.nodes.get(heading.key);
+        const element = entry && activeEditor.api.dom.resolveDOMNode(entry[0]);
+
+        if (!element) continue;
+        if (element.getBoundingClientRect().top > top + 1) break;
+        nextKey = heading.key;
+      }
+
+      setActiveHeadingKey(nextKey);
+    };
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+
+    const clearPinAndSchedule = () => {
+      if (pinnedHeadingRef.current) {
+        pinnedHeadingRef.current = null;
+      }
+      schedule();
+    };
+
+    schedule();
+    canvas?.addEventListener('scroll', schedule, { passive: true });
+    canvas?.addEventListener('wheel', clearPinAndSchedule, { passive: true });
+    canvas?.addEventListener('touchstart', clearPinAndSchedule, {
+      passive: true,
+    });
+    canvas?.addEventListener('pointerdown', clearPinAndSchedule, {
+      passive: true,
+    });
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('wheel', clearPinAndSchedule, { passive: true });
+    window.addEventListener('touchstart', clearPinAndSchedule, {
+      passive: true,
+    });
+    window.addEventListener('resize', schedule);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      canvas?.removeEventListener('scroll', schedule);
+      canvas?.removeEventListener('wheel', clearPinAndSchedule);
+      canvas?.removeEventListener('touchstart', clearPinAndSchedule);
+      canvas?.removeEventListener('pointerdown', clearPinAndSchedule);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('wheel', clearPinAndSchedule);
+      window.removeEventListener('touchstart', clearPinAndSchedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [activeEditor, activeHeadings, activeLayout, effectiveActiveTabId]);
+
   const breadcrumbs = React.useMemo(() => {
     const chain = resolveTabAncestry(extracted, effectiveActiveTabId);
     if (!chain) return [];
@@ -694,15 +829,11 @@ export function DocumentTabsWorkspace({
       .filter((tab): tab is DocumentTabRecord => Boolean(tab));
   }, [effectiveActiveTabId, extracted]);
 
-  const contextValue = React.useMemo<DocumentTabsContextValue>(
-    () => ({
-      activeTab,
-      activeTabId: effectiveActiveTabId,
-      extracted,
-      selectTab,
-    }),
-    [activeTab, effectiveActiveTabId, extracted, selectTab]
-  );
+  const resolvedActiveHeadingKey =
+    activeHeadingKey &&
+    activeHeadings.some((heading) => heading.key === activeHeadingKey)
+      ? activeHeadingKey
+      : (activeHeadings[0]?.key ?? null);
 
   const renderTreeNode = (node: DocumentTabNode): React.ReactNode => {
     const isActive = node.tabId === effectiveActiveTabId;
@@ -909,31 +1040,31 @@ export function DocumentTabsWorkspace({
               data-slot="document-tab-outline"
               style={{ marginLeft: `${14 + node.nestingLevel * 14}px` }}
             >
-              {activeHeadings.map((heading) => (
-                <button
-                  key={heading.key}
-                  className="block h-6 w-full truncate rounded px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                  onClick={() => {
-                    const view =
-                      node.rootKey === 'main'
-                        ? model
-                        : createEditorView(model, { root: node.rootKey });
-                    const entry = view.read.nodes.get(heading.key);
-                    if (entry) {
-                      view.api.dom?.scrollIntoView?.(entry[1], {
-                        scrollMargin: { top: 64 },
-                        scrollMode: 'if-needed',
-                      });
-                    }
-                  }}
-                  style={{
-                    paddingLeft: `${6 + Math.max(0, heading.level - 1) * 10}px`,
-                  }}
-                  type="button"
-                >
-                  {heading.title}
-                </button>
-              ))}
+              {activeHeadings.map((heading) => {
+                const isHeadingActive =
+                  heading.key === resolvedActiveHeadingKey;
+
+                return (
+                  <button
+                    key={heading.key}
+                    aria-current={isHeadingActive ? 'location' : undefined}
+                    className={cn(
+                      'block h-6 w-full cursor-pointer truncate rounded px-1.5 text-left text-xs transition-colors',
+                      isHeadingActive
+                        ? 'bg-accent/80 font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                    )}
+                    data-active={isHeadingActive ? 'true' : undefined}
+                    onClick={() => navigateToOutlineHeading(heading.key)}
+                    style={{
+                      paddingLeft: `${6 + Math.max(0, heading.level - 1) * 10}px`,
+                    }}
+                    type="button"
+                  >
+                    {heading.title}
+                  </button>
+                );
+              })}
             </nav>
           )}
 
@@ -945,10 +1076,6 @@ export function DocumentTabsWorkspace({
       </div>
     );
   };
-
-  const activeLayout: DocumentTabLayoutMode = activeTab?.layout ?? 'pageless';
-  const activePreset: DocumentTabPagePreset =
-    activeTab?.page?.preset ?? 'letter';
 
   return (
     <DocumentTabsContext value={contextValue}>
@@ -1228,11 +1355,7 @@ export function DocumentTabsWorkspace({
                   'min-h-[480px] outline-none',
                   activeLayout === 'pageless' && 'mx-auto max-w-3xl'
                 )}
-                root={
-                  activeTab && activeTab.rootKey !== 'main'
-                    ? activeTab.rootKey
-                    : undefined
-                }
+                root={activeRoot}
               />
             )}
           </div>
