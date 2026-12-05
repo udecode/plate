@@ -2,6 +2,7 @@ import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
 import { getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
+import { assertEditorMergeBoundary } from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import {
   applyBuiltDocumentChange,
@@ -325,6 +326,8 @@ export const mergeNodes = ((
         )} ${formatDebugValue(previousNode)}`
       );
     }
+
+    assertEditorMergeBoundary(editor, prevPath, path);
 
     const removesPrev = editorShouldMergeNodesRemovePrevNode(
       editor,

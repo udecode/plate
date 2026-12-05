@@ -608,6 +608,22 @@ export const withAuthoredUpdateView = <T>(
 export const getAuthoredUpdateView = (editor: Editor) =>
   getActiveScopeFrame(editor).authoredUpdateView ?? editor;
 
+/**
+ * Run an update applying a pre-lifted authored proposal so `AuthoredPlugin`
+ * preserves its marks/records without marking the commit as remote `'collaboration'`.
+ *
+ * @internal
+ */
+export const withAuthoredPreLiftedProposal = <T>(
+  editor: Editor,
+  update: () => T
+): T =>
+  withActiveScopeFrame(editor, { authoredPreLiftedProposal: true }, update);
+
+/** @internal */
+export const isAuthoredPreLiftedProposal = (editor: Editor): boolean =>
+  getActiveScopeFrame(editor).authoredPreLiftedProposal;
+
 const VIEW_COMMIT_SOURCES = new WeakMap<EditorCommit, EditorCommit>();
 
 export const getViewCommitSource = (commit: EditorCommit) =>

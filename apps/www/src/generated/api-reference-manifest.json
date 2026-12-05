@@ -40460,6 +40460,31 @@
             "T"
           ]
         },
+        "platejs/workspace:createMultiBuffer": {
+          "aliases": [],
+          "documentation": "Create a composite `MultiBuffer` editor over a `Workspace`.\n\nExcerpts from one or more workspace documents are stitched in an internal\npersistent summary tree into one continuous `Editor`. Edits, cross-excerpt\nrange deletes/replaces, and multi-cursor operations are pre-publication\nrouted through each excerpt's composed `EditorLens` (`handleLens` +\n`excerpt.lens` + compiled `ExcerptRange`) into atomic `WorkspaceBranch`\ncommits.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "createMultiBuffer",
+          "runtime": true,
+          "signature": "createMultiBuffer: <TSourceEditor extends EditorRuntimeCarrier = Editor, TCompositeEditor extends Editor = Editor>(workspace: Workspace<TSourceEditor>, options?: CreateMultiBufferOptions<TSourceEditor, TCompositeEditor>) => MultiBuffer<TCompositeEditor>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CreateMultiBufferOptions": {
+          "aliases": [],
+          "documentation": "Options passed to `createMultiBuffer`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CreateMultiBufferOptions",
+          "runtime": false,
+          "signature": "type CreateMultiBufferOptions<TSourceEditor extends EditorRuntimeCarrier = Editor, TCompositeEditor extends Editor = Editor> = Readonly<{\n  author?: string;\n  autoOpen?: boolean;\n  createEditor?: (context: MultiBufferCreateEditorContext) => TCompositeEditor;\n  excerpts?: readonly ExcerptInput[];\n  maxAutoOpen?: number;\n  onEditRefused?: (refusal: MultiBufferEditRefusal) => void;\n  origin?: string;\n  readOnly?: boolean;\n  undoManager?: WorkspaceUndoManager;\n  readonly '~source'?: (editor: TSourceEditor) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TSourceEditor extends EditorRuntimeCarrier = Editor",
+            "TCompositeEditor extends Editor = Editor"
+          ]
+        },
         "platejs/workspace:createPlateDocProjection": {
           "aliases": [],
           "documentation": "Creates an index-backed `DocProjectionSpec` for Plate workspaces that extracts\n`doc://`, `ref:`, `[[wikilink]]`/`![[embed]]`, `mention` `/<docId>` links,\nfrontmatter metadata, level-1 heading titles, and tags.",
@@ -40819,6 +40844,39 @@
           "name": "evaluateShapeFilter",
           "runtime": true,
           "signature": "evaluateShapeFilter: (summary: DocSummary, filter: ShapeFilter) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ExcerptInput": {
+          "aliases": [],
+          "documentation": "Specification for inserting or replacing one excerpt in a `MultiBuffer`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ExcerptInput",
+          "runtime": false,
+          "signature": "type ExcerptInput = Readonly<{\n  authored?: Readonly<{\n    authorId: string;\n    intent: 'propose';\n  }>;\n  doc: DocId | DocUrl;\n  id?: string;\n  lens?: EditorLens;\n  meta?: Readonly<Record<string, EditorJsonValue>>;\n  range?: ExcerptRange;\n  readOnly?: boolean;\n  root?: NamedRootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ExcerptRange": {
+          "aliases": [],
+          "documentation": "Durable range selector for one excerpt inside a `MultiBuffer`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ExcerptRange",
+          "runtime": false,
+          "signature": "type ExcerptRange = Readonly<{\n  kind: 'full';\n}> | Readonly<{\n  contextAfter?: number;\n  contextBefore?: number;\n  endBlockId?: string;\n  kind: 'blocks';\n  startBlockId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:ExcerptStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle status of an excerpt inside a `MultiBuffer`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "ExcerptStatus",
+          "runtime": false,
+          "signature": "type ExcerptStatus = DocHandleStatus | 'empty' | 'missing-range';",
           "source": null,
           "typeParameters": []
         },
@@ -41283,6 +41341,151 @@
           "name": "mintRandomElementId",
           "runtime": true,
           "signature": "mintRandomElementId: (occupied: ReadonlySet<string>) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBuffer": {
+          "aliases": [],
+          "documentation": "Composite multi-document editor controller backed by a persistent `SumTree` and `#6` `WorkspaceBranch`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBuffer",
+          "runtime": false,
+          "signature": "type MultiBuffer<TCompositeEditor extends Editor = Editor> = Readonly<{\n  dispose: () => void;\n  readonly editor: TCompositeEditor;\n  excerpt: (id: string) => MultiBufferExcerpt | null;\n  excerpts: () => readonly MultiBufferExcerpt[];\n  expandExcerpt: (id: string, delta: Readonly<{\n    after?: number;\n    before?: number;\n  }>) => MultiBufferExcerpt | null;\n  insertExcerpts: (inputs: readonly ExcerptInput[], atIndex?: number) => readonly string[];\n  locateBlock: (compositeBlockIndex: number) => MultiBufferLocation | null;\n  locatePoint: (point: Point) => MultiBufferPointLocation | null;\n  removeExcerpts: (ids: readonly string[]) => number;\n  replaceRanges: (edits: readonly MultiBufferRangeEdit[], options?: MultiBufferEditOptions) => MultiBufferEditResult;\n  setExcerpts: (inputs: readonly ExcerptInput[]) => readonly string[];\n  setSelection: (selection: MultiBufferSelection | Range | null) => MultiBufferSelection | null;\n  snapshot: () => MultiBufferSnapshot;\n  subscribe: (listener: () => void) => () => void;\n  toCompositeBlockIndex: (excerptId: string, target: number | string) => number | null;\n  toCompositePoint: (excerptId: string, sourcePoint: Point) => Point | null;\n  updateExcerpt: (id: string, patch: MultiBufferExcerptPatch) => MultiBufferExcerpt | null;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TCompositeEditor extends Editor = Editor"
+          ]
+        },
+        "platejs/workspace:MultiBufferCreateEditorContext": {
+          "aliases": [],
+          "documentation": "Context supplied to `CreateMultiBufferOptions.createEditor`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferCreateEditorContext",
+          "runtime": false,
+          "signature": "type MultiBufferCreateEditorContext = Readonly<{\n  /** Mandatory `MultiBuffer` admission plugin; spread into `createEditor({ plugins: [...plugins, ...] })`. */\n  plugins: readonly PluginInput[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferEditOptions": {
+          "aliases": [],
+          "documentation": "Attribution and transaction options for `MultiBuffer` commits.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferEditOptions",
+          "runtime": false,
+          "signature": "type MultiBufferEditOptions = Readonly<{\n  author?: string;\n  origin?: string;\n  txid?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferEditRefusal": {
+          "aliases": [],
+          "documentation": "Structured refusal payload emitted when a `MultiBuffer` declines an edit.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferEditRefusal",
+          "runtime": false,
+          "signature": "type MultiBufferEditRefusal = Readonly<{\n  docId?: DocId;\n  excerptId?: string;\n  lensCode?: EditorLensErrorCode;\n  message: string;\n  reason: MultiBufferRefusalReason;\n  status: 'refused';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferEditResult": {
+          "aliases": [],
+          "documentation": "Outcome returned by programmatic `MultiBuffer` edits.\n`status: 'committed'` reports atomic local `WorkspaceBranch` publication;\nremote sync admission settles asynchronously through `Workspace` transport.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferEditResult",
+          "runtime": false,
+          "signature": "type MultiBufferEditResult = Readonly<{\n  docIds: readonly DocId[];\n  excerptIds: readonly string[];\n  status: 'committed';\n  txid: string;\n}> | Readonly<{\n  status: 'unchanged';\n}> | MultiBufferEditRefusal;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferExcerpt": {
+          "aliases": [],
+          "documentation": "Resolved excerpt descriptor in composite document order.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferExcerpt",
+          "runtime": false,
+          "signature": "type MultiBufferExcerpt = Readonly<{\n  blockCount: number;\n  docId: DocId;\n  endBlockIndex: number;\n  excerptIndex: number;\n  id: string;\n  meta: Readonly<Record<string, EditorJsonValue>>;\n  range: ExcerptRange;\n  readOnly: boolean;\n  root: RootKey;\n  startBlockIndex: number;\n  status: ExcerptStatus;\n  writable: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferExcerptPatch": {
+          "aliases": [],
+          "documentation": "Patch accepted by `MultiBuffer.updateExcerpt()`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferExcerptPatch",
+          "runtime": false,
+          "signature": "type MultiBufferExcerptPatch = Readonly<{\n  authored?: ExcerptInput['authored'] | null;\n  lens?: EditorLens | null;\n  meta?: Readonly<Record<string, EditorJsonValue>>;\n  range?: ExcerptRange;\n  readOnly?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferLocation": {
+          "aliases": [],
+          "documentation": "Resolved block location mapping composite index to canonical source coordinates.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferLocation",
+          "runtime": false,
+          "signature": "type MultiBufferLocation = Readonly<{\n  compositeBlockId: string;\n  compositeBlockIndex: number;\n  docId: DocId;\n  excerpt: MultiBufferExcerpt;\n  localBlockIndex: number;\n  root: RootKey;\n  sourceBlockId: string | null;\n  sourcePath: Path;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferPointLocation": {
+          "aliases": [],
+          "documentation": "Resolved point location mapping a composite `Point` to its canonical source `Point`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferPointLocation",
+          "runtime": false,
+          "signature": "type MultiBufferPointLocation = MultiBufferLocation & Readonly<{\n  sourcePoint: Point;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferRangeEdit": {
+          "aliases": [],
+          "documentation": "Single composite-range text replacement inside `MultiBuffer.replaceRanges`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferRangeEdit",
+          "runtime": false,
+          "signature": "type MultiBufferRangeEdit = Readonly<{\n  range: Range;\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferRefusalReason": {
+          "aliases": [],
+          "documentation": "Machine-readable reason a `MultiBuffer` edit was declined without mutating source docs.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferRefusalReason",
+          "runtime": false,
+          "signature": "type MultiBufferRefusalReason = 'branch-blocked' | 'branch-conflict' | 'cross-excerpt-boundary' | 'disposed' | 'empty-buffer' | 'excerpt-unavailable' | 'invalid-range' | 'lens-denied' | 'overlapping-edit' | 'read-only';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferSelection": {
+          "aliases": [],
+          "documentation": "Canonical sorted, disjoint multi-range selection in composite editor coordinates.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferSelection",
+          "runtime": false,
+          "signature": "type MultiBufferSelection = Readonly<{\n  primaryIndex: number;\n  ranges: readonly [Range, ...Range[]];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:MultiBufferSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable O(1) snapshot returned by `MultiBuffer.snapshot()` for `useSyncExternalStore`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "MultiBufferSnapshot",
+          "runtime": false,
+          "signature": "type MultiBufferSnapshot = Readonly<{\n  blockCount: number;\n  excerptCount: number;\n  readyCount: number;\n  revision: number;\n  selection: MultiBufferSelection | null;\n  writableCount: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -41757,6 +41960,17 @@
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
+        },
+        "platejs/workspace:WORKSPACE_MULTIBUFFER_ORIGIN": {
+          "aliases": [],
+          "documentation": "Default commit origin stamped on `WorkspaceBranch` merges initiated by a `MultiBuffer`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "WORKSPACE_MULTIBUFFER_ORIGIN",
+          "runtime": true,
+          "signature": "WORKSPACE_MULTIBUFFER_ORIGIN = \"workspace-multibuffer\"",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace:WORKSPACE_TRANSCLUSION_ORIGIN": {
           "aliases": [],
@@ -42418,7 +42632,7 @@
           "kind": "type",
           "name": "WorkspaceUndoManagerOptions",
           "runtime": false,
-          "signature": "type WorkspaceUndoManagerOptions = Readonly<{\n  ignoredOrigins?: readonly string[];\n  maxDepth?: number;\n  onMissingParent?: HistoryMissingParentPolicy;\n  trackedAuthors?: readonly string[];\n  trackedDocs?: readonly DocId[];\n  trackedOrigins?: readonly string[];\n}>;",
+          "signature": "type WorkspaceUndoManagerOptions = Readonly<{\n  ignoredOrigins?: readonly string[];\n  maxDepth?: number;\n  mergeWindowMs?: number;\n  onMissingParent?: HistoryMissingParentPolicy;\n  trackedAuthors?: readonly string[];\n  trackedDocs?: readonly DocId[];\n  trackedOrigins?: readonly string[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -43577,6 +43791,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/react:createMultiBufferDecorationSource": {
+          "aliases": [],
+          "documentation": "Create a `#5` `DecorationSource` rendering excerpt header/footer widgets\n(without inserting fake AST blocks) and secondary multi-cursor carets and\nselection highlights inside `<EditorRoot editor={mb.editor} decorations={[source]}><EditorContent /></EditorRoot>`.\n\nNon-ready or zero-block excerpts attach their header widgets to the nearest\nready block in composite order (negative `side` before the next ready block,\npositive `side` after the last ready block when trailing). When `blockCount === 0`,\nrender empty-state chrome outside `<EditorContent>`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "createMultiBufferDecorationSource",
+          "runtime": true,
+          "signature": "createMultiBufferDecorationSource: <TCompositeEditor extends Editor = Editor>(multiBuffer: MultiBuffer<TCompositeEditor>, options?: MultiBufferDecorationOptions) => DecorationSource<TCompositeEditor, ReactNode>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:MultiBufferDecorationOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `#5` excerpt chrome and secondary multi-cursor decorations.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "type",
+          "name": "MultiBufferDecorationOptions",
+          "runtime": false,
+          "signature": "type MultiBufferDecorationOptions = Readonly<{\n  cursorAttributes?: DecorationAttributes;\n  id?: string;\n  renderCursor?: (range: Range, index: number) => ReactNode;\n  renderExcerptFooter?: (excerpt: MultiBufferExcerpt) => ReactNode;\n  renderExcerptHeader?: (excerpt: MultiBufferExcerpt) => ReactNode;\n  selectionAttributes?: DecorationAttributes;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:resolveMultiBufferAnchorTarget": {
+          "aliases": [],
+          "documentation": "Resolve an excerpt (or a specific block within it) into a `#12`\n`NodeAnchorTarget` on the composite `MultiBuffer.editor`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "resolveMultiBufferAnchorTarget",
+          "runtime": true,
+          "signature": "resolveMultiBufferAnchorTarget: <TCompositeEditor extends Editor = Editor>(multiBuffer: MultiBuffer<TCompositeEditor>, excerptId: string, target?: Readonly<{\n  blockId?: string;\n  localBlockIndex?: number;\n}>) => NodeAnchorTarget | null",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/react:useDocHandle": {
           "aliases": [],
           "documentation": "Subscribes to a `DocHandle` snapshot via `useSyncExternalStore`, retaining the\nhandle for the lifetime of the mounted component and releasing it on unmount.",
@@ -43585,6 +43832,28 @@
           "name": "useDocHandle",
           "runtime": true,
           "signature": "useDocHandle: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, idOrUrl: DocId | DocUrl | null | undefined, options?: Readonly<{\n  autoOpen?: boolean;\n  resolve?: WorkspaceOpenOptions['resolve'];\n}>) => DocHandleSnapshot<TEditor> | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useMultiBuffer": {
+          "aliases": [],
+          "documentation": "Read-only StrictMode-safe React subscription to a `MultiBuffer` snapshot\nbacked by `useSyncExternalStore`. Own `createMultiBuffer` once beside the\n`Workspace` so StrictMode double-renders never spawn duplicate subscriptions.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useMultiBuffer",
+          "runtime": true,
+          "signature": "useMultiBuffer: <TCompositeEditor extends Editor = Editor>(multiBuffer: MultiBuffer<TCompositeEditor>) => MultiBufferSnapshot",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/react:useMultiBufferAnchorGeometry": {
+          "aliases": [],
+          "documentation": "Subscribe to `#12` layout-stable `AnchorGeometry` for an excerpt (or a\nspecific block inside it) inside `multiBuffer.editor`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "const",
+          "name": "useMultiBufferAnchorGeometry",
+          "runtime": true,
+          "signature": "useMultiBufferAnchorGeometry: <TCompositeEditor extends Editor = Editor>(multiBuffer: MultiBuffer<TCompositeEditor>, excerptId: string | null | undefined, options?: AnchorGeometryOptions & Readonly<{\n  blockId?: string;\n  localBlockIndex?: number;\n}>) => AnchorGeometry | null",
           "source": null,
           "typeParameters": []
         },

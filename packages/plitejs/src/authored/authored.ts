@@ -3,6 +3,7 @@ import {
   authoredDirectProperties,
   createSyncRefusal,
   getAuthoredUpdateView,
+  isAuthoredPreLiftedProposal,
   readEditorSyncPolicy,
   registerAuthoredRuntime,
   subscribeSyncPolicy,
@@ -3190,6 +3191,7 @@ export const createAuthoredPlugin = (
 
         return update !== null && state.passThrough.has(update);
       };
+      const isPreLiftedProposal = () => isAuthoredPreLiftedProposal(editor);
 
       let framed = false;
 
@@ -3260,6 +3262,7 @@ export const createAuthoredPlugin = (
           if (update && !passesThrough() && !tags.includes('collaboration')) {
             const view = viewOf(getAuthoredUpdateView(editor));
             const editing =
+              !isPreLiftedProposal() &&
               !(id && state.forced.has(id)) &&
               !isProposeOnlyView(getAuthoredUpdateView(editor)) &&
               view.intent === 'edit';
@@ -3335,6 +3338,7 @@ export const createAuthoredPlugin = (
             // their corrections decide on it too.
             if (
               passesThrough() ||
+              isPreLiftedProposal() ||
               isReplay(getActiveEditorUpdateTags(editor))
             ) {
               return null;
@@ -3351,7 +3355,11 @@ export const createAuthoredPlugin = (
       );
       onCleanup(
         registerEditorDraftView(editor, () => {
-          if (passesThrough() || isReplay(getActiveEditorUpdateTags(editor))) {
+          if (
+            passesThrough() ||
+            isPreLiftedProposal() ||
+            isReplay(getActiveEditorUpdateTags(editor))
+          ) {
             return false;
           }
 
@@ -3595,7 +3603,7 @@ export const createAuthoredPlugin = (
           }
           // A decision records nothing, but a fragment it or its corrections
           // remove hands its cuts to its neighbours.
-          if (passesThrough()) {
+          if (passesThrough() || isPreLiftedProposal()) {
             const relink = relinkCuts(
               input.change,
               input.before,

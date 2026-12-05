@@ -323,6 +323,17 @@ export const createWorkspaceUndoManager = <
     options.maxDepth === undefined
       ? DEFAULT_MAX_DEPTH
       : Math.max(1, Math.floor(options.maxDepth));
+  const mergeWindowMs = options.mergeWindowMs ?? 0;
+
+  if (
+    typeof mergeWindowMs !== 'number' ||
+    !Number.isFinite(mergeWindowMs) ||
+    mergeWindowMs < 0
+  ) {
+    throw new RangeError(
+      `Expected non-negative finite mergeWindowMs, received ${String(mergeWindowMs)}.`
+    );
+  }
   const defaultMissingParent: HistoryMissingParentPolicy =
     options.onMissingParent ?? 'block';
   const trackedDocsSet = options.trackedDocs
@@ -472,9 +483,49 @@ export const createWorkspaceUndoManager = <
       txid: cohort.txid,
     };
 
-    undoStack.push(entry);
-    while (undoStack.length > maxDepth) {
-      undoStack.shift();
+    const top = undoStack.at(-1);
+    const topModifiedByDocId =
+      top && mergeWindowMs > 0
+        ? new Map(top.modified.map((item) => [item.docId, item]))
+        : null;
+    const canCoalesce =
+      topModifiedByDocId !== null &&
+      top !== undefined &&
+      top.created.length === 0 &&
+      top.deleted.length === 0 &&
+      entry.created.length === 0 &&
+      entry.deleted.length === 0 &&
+      entry.modified.length > 0 &&
+      top.modified.length === entry.modified.length &&
+      sameEntryScope(top, entry) &&
+      entry.timestamp - top.timestamp >= 0 &&
+      entry.timestamp - top.timestamp <= mergeWindowMs &&
+      entry.modified.every((nextDoc) => {
+        const prevDoc = topModifiedByDocId.get(nextDoc.docId);
+
+        return (
+          prevDoc !== undefined &&
+          prevDoc.incarnation === nextDoc.incarnation &&
+          canonicalDocumentDigest(prevDoc.afterDoc) ===
+            canonicalDocumentDigest(nextDoc.beforeDoc)
+        );
+      });
+
+    if (canCoalesce && top && topModifiedByDocId) {
+      for (const nextDoc of entry.modified) {
+        const prevDoc = topModifiedByDocId.get(nextDoc.docId);
+
+        if (prevDoc) {
+          prevDoc.afterDoc = nextDoc.afterDoc;
+        }
+      }
+      top.timestamp = entry.timestamp;
+      top.txid = entry.txid;
+    } else {
+      undoStack.push(entry);
+      while (undoStack.length > maxDepth) {
+        undoStack.shift();
+      }
     }
 
     // Clear only redos sharing the same attribution scope so foreign redos survive.

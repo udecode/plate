@@ -289,6 +289,14 @@ export const useWorkspaceShape = <
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 };
 
+export {
+  createMultiBufferDecorationSource,
+  type MultiBufferDecorationOptions,
+  resolveMultiBufferAnchorTarget,
+  useMultiBuffer,
+  useMultiBufferAnchorGeometry,
+} from './multibuffer';
+
 /**
  * Read-only React subscription to a `WorkspaceTransclusionController` snapshot
  * backed by `useSyncExternalStore`. Own the controller once beside the

@@ -911,6 +911,7 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
 export type WorkspaceUndoManagerOptions = Readonly<{
   ignoredOrigins?: readonly string[];
   maxDepth?: number;
+  mergeWindowMs?: number;
   onMissingParent?: HistoryMissingParentPolicy;
   trackedAuthors?: readonly string[];
   trackedDocs?: readonly DocId[];

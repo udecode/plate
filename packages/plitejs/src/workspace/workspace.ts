@@ -519,6 +519,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     return `wtx-${cohortTxSeq}`;
   };
   const cohortListeners = new Set<(cohort: WorkspaceRecordedCohort) => void>();
+  const destroyListeners = new Set<() => void>();
   const undoTrackers = new Set<WorkspaceUndoTrackPredicate>();
   const isTrackedByUndoManager = (
     author: string | undefined,
@@ -2588,14 +2589,20 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     assertAlive();
     const entry = ensureHandleEntry(id);
 
+    let lensChanged = false;
+
     if (openOptions?.lens && entry.lens !== openOptions.lens) {
       entry.lens = entry.lens
         ? composeLenses(entry.lens, openOptions.lens)
         : openOptions.lens;
+      lensChanged = true;
     }
 
     if (entry.status === 'ready' && entry.editor !== null) {
       touchLru(id);
+      if (lensChanged) {
+        notifyHandle(entry);
+      }
 
       return entry.handle;
     }
@@ -2914,9 +2921,16 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       const releasePin = entry.handle.retain();
       const liveEditor = entry.editor;
-      const docBranch = (
-        liveEditor as unknown as Editor
-      ).branch() as unknown as EditorBranch<TEditor>;
+      let docBranch: EditorBranch<TEditor>;
+
+      try {
+        docBranch = (
+          liveEditor as unknown as Editor
+        ).branch() as unknown as EditorBranch<TEditor>;
+      } catch (error) {
+        releasePin();
+        throw error;
+      }
       const stagedDoc = createConfinedStagedDoc(docBranch);
       const stopBranchSub = (docBranch as unknown as Editor).subscribeCommit(
         () => {
@@ -4322,6 +4336,14 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      for (const listener of [...destroyListeners]) {
+        try {
+          listener();
+        } catch {
+          // Ignore destroy listener errors during workspace teardown.
+        }
+      }
+      destroyListeners.clear();
       for (const sub of shapeSubs.values()) {
         sub.closed = true;
         sub.status = 'closed';
@@ -5167,6 +5189,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   });
 
   registerWorkspaceUndoHost(frozenWorkspace, {
+    getHandleLens: (docId) => handles.get(docId)?.lens,
     getIncarnation: (docId) => handles.get(docId)?.incarnation ?? 0,
     hasDoc: (docId) => {
       const entry = handles.get(docId);
@@ -5198,6 +5221,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return () => {
         cohortListeners.delete(listener);
+      };
+    },
+    subscribeDestroy: (listener) => {
+      destroyListeners.add(listener);
+
+      return () => {
+        destroyListeners.delete(listener);
       };
     },
   });

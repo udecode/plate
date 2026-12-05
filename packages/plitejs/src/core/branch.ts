@@ -27,9 +27,11 @@ import { EditorLensError } from '../interfaces/lens';
 import { getDefined } from '../internal/get-defined';
 import {
   configureAuthoredView,
+  getAuthoredSyncCapability,
   hasAuthoredRuntime,
   isAuthoredPreview,
   resolveAuthoredAuthor,
+  withAuthoredPreLiftedProposal,
 } from './authored-runtime';
 import { computeThreeWayBranchMerge } from './branch-merge';
 import {
@@ -1364,18 +1366,27 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
+      const carriesAuthoredProposal =
+        getAuthoredSyncCapability(rawTarget)?.writesAuthored(changeToApply) ===
+        true;
+
       if (dryRun) {
         let admitted = false;
         let dryRunError: unknown;
         let dryRunThrew = false;
 
         try {
-          admitted = getEditorRuntime(rawTarget).can(
-            (tx) => {
-              tx.changes.apply(changeToApply);
-            },
-            { tags: ['history-isolate'] }
-          );
+          const runDryCan = () =>
+            getEditorRuntime(rawTarget).can(
+              (tx) => {
+                tx.changes.apply(changeToApply);
+              },
+              { tags: ['history-isolate'] }
+            );
+
+          admitted = carriesAuthoredProposal
+            ? withAuthoredPreLiftedProposal(rawTarget, runDryCan)
+            : runDryCan();
         } catch (error) {
           dryRunThrew = true;
           dryRunError = error;
@@ -1467,25 +1478,34 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       let threw = false;
 
       const internalPolicy = PENDING_BRANCH_MERGE_POLICY.get(parentOwner);
-      const mergeTags: ReadonlyArray<'history-isolate' | 'history-skip'> =
-        internalPolicy?.historySkip ? ['history-skip'] : ['history-isolate'];
+      const mergeTags = internalPolicy?.historySkip
+        ? (['history-skip'] as const)
+        : (['history-isolate'] as const);
 
       try {
-        getEditorRuntime(rawTarget).update(
-          (tx) => {
-            tx.changes.apply(changeToApply);
-          },
-          {
-            ...(internalPolicy?.author !== undefined
-              ? { author: internalPolicy.author }
-              : {}),
-            ...(internalPolicy?.origin !== undefined
-              ? { origin: internalPolicy.origin }
-              : {}),
-            speculative: trial,
-            tags: mergeTags,
-          }
-        );
+        const runLiveApply = () => {
+          getEditorRuntime(rawTarget).update(
+            (tx) => {
+              tx.changes.apply(changeToApply);
+            },
+            {
+              ...(internalPolicy?.author !== undefined
+                ? { author: internalPolicy.author }
+                : {}),
+              ...(internalPolicy?.origin !== undefined
+                ? { origin: internalPolicy.origin }
+                : {}),
+              speculative: trial,
+              tags: mergeTags,
+            }
+          );
+        };
+
+        if (carriesAuthoredProposal) {
+          withAuthoredPreLiftedProposal(rawTarget, runLiveApply);
+        } else {
+          runLiveApply();
+        }
       } catch (error) {
         threw = true;
         applyError = error;

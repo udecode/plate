@@ -63,6 +63,7 @@ export type ActiveScopeFrame = Readonly<{
   activeChildrenRoot: string | undefined;
   activeReadViewWrapper: (<T>(fn: () => T) => T) | undefined;
   activeUpdateRoot: string | undefined;
+  authoredPreLiftedProposal: boolean;
   authoredUpdateView: Editor | undefined;
   documentViewReadDepth: number;
   lensProjection: ActiveLensProjection | undefined;
@@ -77,6 +78,7 @@ const EMPTY_ACTIVE_SCOPE_FRAME: ActiveScopeFrame = Object.freeze({
   activeChildrenRoot: undefined,
   activeReadViewWrapper: undefined,
   activeUpdateRoot: undefined,
+  authoredPreLiftedProposal: false,
   authoredUpdateView: undefined,
   documentViewReadDepth: 0,
   lensProjection: undefined,

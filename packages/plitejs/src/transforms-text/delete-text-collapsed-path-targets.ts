@@ -1,4 +1,5 @@
 import { getEditorSchema } from '../core/editor-runtime';
+import { assertEditorMergeBoundary } from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { getActiveUpdateRoot, getChildList } from '../core/public-state';
 import { isEditablePath, isWritablePoint } from '../core/writable-text';
@@ -108,7 +109,8 @@ export const getPreviousEmptyBlockPathAtBlockStart = (
 
   const previousBlock = getCurrentNode(editor, previousBlockPath);
 
-  return NodeApi.isElement(previousBlock) &&
+  const isRemovableEmptyPrev =
+    NodeApi.isElement(previousBlock) &&
     editorIsBlock(editor, previousBlock) &&
     !getEditorSchema(editor).isVoid(previousBlock) &&
     !getEditorSchema(editor).isReadOnly(previousBlock) &&
@@ -117,9 +119,15 @@ export const getPreviousEmptyBlockPathAtBlockStart = (
       editor,
       [previousBlock, previousBlockPath],
       [currentBlockNode, currentBlockPath]
-    )
-    ? previousBlockPath
-    : null;
+    );
+
+  if (isRemovableEmptyPrev) {
+    assertEditorMergeBoundary(editor, previousBlockPath, currentBlockPath);
+
+    return previousBlockPath;
+  }
+
+  return null;
 };
 
 const parentKeepsMinimumWithout = (editor: Editor, path: Path) => {
@@ -198,6 +206,14 @@ export const getGridBesideBlockEdge = (
   });
 
   if (!grid || (scope && !PathApi.isAncestor(scope[1], grid[1]))) return null;
+
+  if (grid[1][0] !== block[1][0]) {
+    assertEditorMergeBoundary(
+      editor,
+      reverse ? grid[1] : block[1],
+      reverse ? block[1] : grid[1]
+    );
+  }
 
   const edge = reverse ? 'end' : 'start';
   const [gridText] = getNodes(editor, {

@@ -73,6 +73,27 @@ export {
   type WorkspaceOplogHandle,
 } from './fs-bridge';
 export { defineWorkspaceIndex } from './index-engine';
+export {
+  createMultiBuffer,
+  type CreateMultiBufferOptions,
+  type ExcerptInput,
+  type ExcerptRange,
+  type ExcerptStatus,
+  type MultiBuffer,
+  type MultiBufferCreateEditorContext,
+  type MultiBufferEditOptions,
+  type MultiBufferEditRefusal,
+  type MultiBufferEditResult,
+  type MultiBufferExcerpt,
+  type MultiBufferExcerptPatch,
+  type MultiBufferLocation,
+  type MultiBufferPointLocation,
+  type MultiBufferRangeEdit,
+  type MultiBufferRefusalReason,
+  type MultiBufferSelection,
+  type MultiBufferSnapshot,
+  WORKSPACE_MULTIBUFFER_ORIGIN,
+} from './multibuffer';
 export { defaultDocProjection } from './projection';
 export {
   mintRandomElementId,

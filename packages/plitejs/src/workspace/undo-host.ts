@@ -1,6 +1,7 @@
 import type { DocumentChange } from '../core/change/document-change';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type { EditorDocumentValue } from '../interfaces/editor';
+import type { EditorLens } from '../interfaces/lens';
 import type {
   DocId,
   DocSummaryInput,
@@ -60,6 +61,7 @@ export type WorkspaceUndoTrackPredicate = (
 
 export type WorkspaceUndoHost<TEditor extends EditorRuntimeCarrier = any> =
   Readonly<{
+    getHandleLens: (docId: DocId) => EditorLens | undefined;
     getIncarnation: (docId: DocId) => number;
     hasDoc: (docId: DocId) => boolean;
     isAlive: () => boolean;
@@ -72,6 +74,7 @@ export type WorkspaceUndoHost<TEditor extends EditorRuntimeCarrier = any> =
     subscribeCohorts: (
       listener: (cohort: WorkspaceRecordedCohort) => void
     ) => () => void;
+    subscribeDestroy: (listener: () => void) => () => void;
   }>;
 
 const WORKSPACE_UNDO_HOSTS = new WeakMap<

@@ -514,6 +514,7 @@ export interface EditorOwnerStore {
   lastFrameIndexes: Map<string, FrameIndexEntry> | undefined;
   lastTargetRoot: string | undefined;
   maxLength: number | undefined;
+  mergeBoundaryGuard: ((prevPath: Path, nextPath: Path) => void) | undefined;
   modelReadOnly: boolean;
   mutationVersion: number;
   omittedRequiredRecordFields?: (setName: string, fieldKey: string) => boolean;
@@ -599,6 +600,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   lastFrameIndexes: undefined,
   lastTargetRoot: undefined,
   maxLength: undefined,
+  mergeBoundaryGuard: undefined,
   modelReadOnly: false,
   omittedRequiredRecordFields: undefined,
   mutationVersion: 0,
@@ -977,6 +979,32 @@ export const isInTransaction = (editor: Editor) =>
 /** @internal */
 export const isEditorDryRun = (editor: Editor): boolean =>
   (peekOwnerStore(editor)?.dryRunDepth ?? 0) > 0;
+
+/** @internal */
+export const registerEditorMergeBoundaryGuard = (
+  editor: Editor,
+  guard: (prevPath: Path, nextPath: Path) => void
+): (() => void) => {
+  const store = getOwnerStore(editor);
+  const previous = store.mergeBoundaryGuard;
+
+  store.mergeBoundaryGuard = guard;
+
+  return () => {
+    if (store.mergeBoundaryGuard === guard) {
+      store.mergeBoundaryGuard = previous;
+    }
+  };
+};
+
+/** @internal */
+export const assertEditorMergeBoundary = (
+  editor: Editor,
+  prevPath: Path,
+  nextPath: Path
+): void => {
+  peekOwnerStore(editor)?.mergeBoundaryGuard?.(prevPath, nextPath);
+};
 
 export const getEditorTransactionDepth = (editor: Editor) =>
   getTransactionSpecContext(editor)?.depth ??

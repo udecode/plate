@@ -817,7 +817,11 @@
     },
     "source-hash:partition:workspace": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:partition:sync"],
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:react",
+        "source-hash:partition:sync"
+      ],
       "inputs": [
         "src/workspace/**",
         "src/workspace/blobs/**",

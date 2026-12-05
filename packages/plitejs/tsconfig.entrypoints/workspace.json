@@ -30,6 +30,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./react.json"
+    },
+    {
       "path": "./sync.json"
     }
   ]
