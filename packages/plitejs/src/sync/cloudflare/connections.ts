@@ -1,8 +1,5 @@
 import type { SyncGrant } from '../server/grant';
-import type {
-  SyncConnectionSnapshot,
-  SyncPresenceLeaseSnapshot,
-} from '../server/server';
+import type { SyncConnectionSnapshot } from '../server/server';
 import {
   readPresencePeerState,
   type SyncPresencePeerState,
@@ -22,16 +19,7 @@ CREATE TABLE IF NOT EXISTS sync_connections (
 CREATE INDEX IF NOT EXISTS sync_connections_deadline
   ON sync_connections (deadline)
   WHERE deadline IS NOT NULL;
-CREATE TABLE IF NOT EXISTS sync_presence_leases (
-  peer TEXT PRIMARY KEY,
-  actor TEXT NOT NULL,
-  epoch TEXT,
-  presence TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  generation INTEGER NOT NULL
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS sync_presence_leases_expires
-  ON sync_presence_leases (expires_at);
+DROP TABLE IF EXISTS sync_presence_leases;
 CREATE TABLE IF NOT EXISTS sync_meta (
   key TEXT PRIMARY KEY,
   value INTEGER NOT NULL
@@ -61,16 +49,11 @@ export type DueConnection = Readonly<{
 
 export type ConnectionStore = Readonly<{
   clearAll: () => void;
-  clearLeases: () => void;
   due: (now: number) => readonly DueConnection[];
   getMeta: (key: string) => number | null;
   load: (peer: string) => SyncConnectionSnapshot | null;
   loadAll: () => Map<string, SyncConnectionSnapshot>;
-  loadLeases: () => readonly SyncPresenceLeaseSnapshot[];
   nextDeadline: () => number | null;
-  nextLeaseDeadline: () => number | null;
-  pruneExpiredLeases: (now: number) => readonly string[];
-  putLease: (lease: SyncPresenceLeaseSnapshot) => void;
   putPresenceBatch: (
     updates: ReadonlyMap<string, SyncPresencePeerState | null>
   ) => void;
@@ -78,7 +61,6 @@ export type ConnectionStore = Readonly<{
     snapshot: Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
   ) => number | null;
   remove: (peer: string) => void;
-  removeLease: (peer: string) => void;
   removeMany: (peers: readonly string[]) => void;
   setMeta: (key: string, value: number | null) => void;
 }>;
@@ -171,10 +153,6 @@ export const createConnectionStore = (
       ensure();
       sql.exec('DELETE FROM sync_connections');
     },
-    clearLeases: () => {
-      ensure();
-      sql.exec('DELETE FROM sync_presence_leases');
-    },
     due: (now) => {
       ensure();
       const rows = sql
@@ -242,47 +220,6 @@ export const createConnectionStore = (
 
       return map;
     },
-    loadLeases: () => {
-      ensure();
-      const rows = sql
-        .exec(
-          'SELECT peer, actor, epoch, presence, expires_at, generation FROM sync_presence_leases'
-        )
-        .toArray();
-      const result: SyncPresenceLeaseSnapshot[] = [];
-
-      for (const row of rows) {
-        if (
-          typeof row.peer !== 'string' ||
-          typeof row.actor !== 'string' ||
-          typeof row.presence !== 'string' ||
-          typeof row.expires_at !== 'number' ||
-          typeof row.generation !== 'number'
-        ) {
-          continue;
-        }
-
-        let presence: SyncPresencePeerState | null = null;
-
-        try {
-          presence = readPresencePeerState(JSON.parse(row.presence));
-        } catch {
-          presence = null;
-        }
-        if (!presence) continue;
-
-        result.push({
-          actor: row.actor,
-          epoch: typeof row.epoch === 'string' ? row.epoch : null,
-          expiresAt: row.expires_at,
-          generation: row.generation,
-          peer: row.peer,
-          presence,
-        });
-      }
-
-      return result;
-    },
     nextDeadline: () => {
       ensure();
       const rows = sql
@@ -293,48 +230,6 @@ export const createConnectionStore = (
       const next = rows[0]?.next_deadline;
 
       return typeof next === 'number' ? next : null;
-    },
-    nextLeaseDeadline: () => {
-      ensure();
-      const rows = sql
-        .exec(
-          'SELECT MIN(expires_at) AS next_deadline FROM sync_presence_leases'
-        )
-        .toArray();
-      const next = rows[0]?.next_deadline;
-
-      return typeof next === 'number' ? next : null;
-    },
-    pruneExpiredLeases: (now) => {
-      ensure();
-      const rows = sql
-        .exec(
-          'SELECT peer FROM sync_presence_leases WHERE expires_at <= ?',
-          now
-        )
-        .toArray();
-      const expired: string[] = [];
-
-      for (const row of rows) {
-        if (typeof row.peer === 'string') expired.push(row.peer);
-      }
-      if (expired.length > 0) {
-        sql.exec('DELETE FROM sync_presence_leases WHERE expires_at <= ?', now);
-      }
-
-      return expired;
-    },
-    putLease: (lease) => {
-      ensure();
-      sql.exec(
-        'INSERT INTO sync_presence_leases (peer, actor, epoch, presence, expires_at, generation) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(peer) DO UPDATE SET actor = excluded.actor, epoch = excluded.epoch, presence = excluded.presence, expires_at = excluded.expires_at, generation = excluded.generation',
-        lease.peer,
-        lease.actor,
-        lease.epoch,
-        JSON.stringify(lease.presence),
-        lease.expiresAt,
-        lease.generation
-      );
     },
     putPresenceBatch: (updates) => {
       if (updates.size === 0) return;
@@ -371,10 +266,6 @@ export const createConnectionStore = (
     remove: (peer) => {
       ensure();
       sql.exec('DELETE FROM sync_connections WHERE peer = ?', peer);
-    },
-    removeLease: (peer) => {
-      ensure();
-      sql.exec('DELETE FROM sync_presence_leases WHERE peer = ?', peer);
     },
     removeMany: (peers) => {
       if (peers.length === 0) return;

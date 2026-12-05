@@ -430,6 +430,20 @@ export {
   speculativePromotion,
   subscribeSpeculativeLanes,
 } from './core/speculative';
+export {
+  commitOrigin,
+  defineTrigger,
+  evaluateTriggers,
+  OUTBOX_MAX_INTENTS_PER_COMMIT,
+  OUTBOX_MAX_PAYLOAD_BYTES,
+  TRIGGER_DEFAULT_MAX_HOP_DEPTH,
+  TRIGGER_MAX_HOP_DEPTH,
+  type CommitOrigin,
+  type EditorTriggerContext,
+  type EvaluatedOutboxIntent,
+  type OutboxIntentDraft,
+  type TriggerDefinition,
+} from './core/trigger';
 export type * from './interfaces/decoration';
 export type * from './interfaces/speculative';
 export * from './interfaces/element';

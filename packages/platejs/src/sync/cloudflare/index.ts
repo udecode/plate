@@ -6,5 +6,6 @@ export {
   sqliteStorage,
   syncRoom,
   SyncRoomHost,
+  type SyncRoomHostOptions,
   type SyncRoomOptions,
 } from 'plitejs/sync/cloudflare';

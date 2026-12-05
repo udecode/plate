@@ -2,14 +2,26 @@ import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import {
   type ChangeOwner,
   type Checkpoint,
+  type ClaimedOutboxIntent,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  OUTBOX_MAX_BYTES,
+  OUTBOX_MAX_ROWS,
+  type OutboxIntent,
   type ScopeRecord,
   type StoredEntry,
+  type StoredProjectionRead,
   type StoredReceipt,
   type StoredRoom,
+  type StoredTurnReceipt,
+  type SyncActorLease,
+  type SyncActorLeasePutResult,
+  type SyncActorLeaseRemoveResult,
+  type SyncOutboxAckResult,
+  type SyncProjectionCursor,
+  type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
   type SyncSettleResult,
   type SyncStorage,
@@ -17,13 +29,23 @@ import {
   type SyncStorageInit,
   type SyncStorageLimits,
 } from '../server/storage';
+import {
+  assertValidConsumer,
+  cloneJsonRecord,
+  normalizeOutboxAck,
+  normalizeOutboxClaim,
+  normalizeOutboxList,
+  normalizeProjectionLimit,
+  prepareOutboxIntents,
+} from '../server/storage-helpers';
+import type { SyncPresencePeerState } from '../wire/presence';
 import type { RoomStorage, SqlValue } from './platform';
 
 // An entry's `bytes` comes before its `change`, so reading `bytes` reads no
 // change's overflow pages.
 const TABLES = `
 CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT);
+CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER);
 CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS checkpoint_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
 CREATE TABLE IF NOT EXISTS marks (writer TEXT PRIMARY KEY, actor TEXT NOT NULL) WITHOUT ROWID;
@@ -32,6 +54,14 @@ CREATE TABLE IF NOT EXISTS owners (change TEXT PRIMARY KEY, author TEXT) WITHOUT
 CREATE TABLE IF NOT EXISTS scopes (scope TEXT PRIMARY KEY, writer TEXT, max_counter INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS deleted_ids (id TEXT PRIMARY KEY, kind TEXT NOT NULL, node_hash TEXT, target_id TEXT, deleted_by TEXT NOT NULL, version INTEGER NOT NULL, bytes INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS deleted_ids_version_id ON deleted_ids (version, id);
+CREATE TABLE IF NOT EXISTS room_counters (id INTEGER PRIMARY KEY CHECK (id = 0), outbox_seq INTEGER NOT NULL DEFAULT 0, lease_generation INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, origin TEXT NOT NULL, hop_depth INTEGER NOT NULL, actor TEXT NOT NULL, principal TEXT NOT NULL, trigger_id TEXT, tx_id TEXT, payload TEXT NOT NULL, bytes INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, consumer TEXT, claim_token TEXT, claim_expires_at INTEGER, acked_at INTEGER);
+CREATE INDEX IF NOT EXISTS outbox_claim_idx ON outbox (acked_at, claim_expires_at, seq);
+CREATE TABLE IF NOT EXISTS outbox_keys (epoch TEXT NOT NULL, idempotency_key TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (epoch, idempotency_key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS actor_leases_expires ON actor_leases (expires_at);
+CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NULL, idempotency_key TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, revision INTEGER NOT NULL, outbox_seqs TEXT NOT NULL, PRIMARY KEY (epoch, actor, idempotency_key)) WITHOUT ROWID;
 `;
 
 /** A SQLite row holds at most 8 MB, so a document takes as many rows as it needs. */
@@ -50,6 +80,12 @@ const entryOf = (row: Row): StoredEntry => ({
   ...(row.entry_meta === null || row.entry_meta === undefined
     ? {}
     : { entryMeta: JSON.parse(row.entry_meta as string) }),
+  ...(row.hop_depth === null || row.hop_depth === undefined
+    ? {}
+    : { hopDepth: row.hop_depth as number }),
+  ...(row.origin === null || row.origin === undefined
+    ? {}
+    : { origin: row.origin as string }),
   ...(row.principal === null || row.principal === undefined
     ? {}
     : { principal: row.principal as string }),
@@ -87,6 +123,65 @@ const scopeOf = (row: Row): ScopeRecord => ({
   writer: row.writer as string | null,
 });
 
+const outboxOf = (room: string, row: Row): OutboxIntent => ({
+  ackedAt: (row.acked_at as number | null) ?? null,
+  actor: row.actor as string,
+  at: row.at as number,
+  attempts: row.attempts as number,
+  epoch: row.epoch as string,
+  hopDepth: row.hop_depth as number,
+  idempotencyKey: row.idempotency_key as string,
+  origin: row.origin as string,
+  payload: JSON.parse(row.payload as string),
+  principal: row.principal as string,
+  revision: row.revision as number,
+  room,
+  seq: row.seq as number,
+  topic: row.topic as string,
+  ...(row.trigger_id === null || row.trigger_id === undefined
+    ? {}
+    : { trigger: row.trigger_id as string }),
+  ...(row.tx_id === null || row.tx_id === undefined
+    ? {}
+    : { txId: row.tx_id as string }),
+  version: row.version as number,
+});
+
+const claimedOutboxOf = (room: string, row: Row): ClaimedOutboxIntent => ({
+  ...outboxOf(room, row),
+  claimExpiresAt: row.claim_expires_at as number,
+  claimToken: row.claim_token as string,
+  consumer: row.consumer as string,
+});
+
+const cursorOf = (room: string, row: Row): SyncProjectionCursor => ({
+  consumer: row.consumer as string,
+  epoch: row.epoch as string,
+  ...(row.meta === null || row.meta === undefined
+    ? {}
+    : {
+        meta: JSON.parse(row.meta as string) as Readonly<
+          Record<string, unknown>
+        >,
+      }),
+  room,
+  updatedAt: row.updated_at as number,
+  version: row.version as number,
+});
+
+const leaseOf = (row: Row): SyncActorLease => ({
+  acquiredAt: row.acquired_at as number,
+  actor: row.actor as string,
+  epoch: (row.epoch as string | null) ?? null,
+  expiresAt: row.expires_at as number,
+  generation: row.generation as number,
+  leaseId: row.lease_id as string,
+  peer: row.peer as string,
+  presence: JSON.parse(row.presence as string) as SyncPresencePeerState,
+  renewedAt: row.renewed_at as number,
+  ttlMs: row.ttl_ms as number,
+});
+
 const matchesExpected = (
   current: StoredRoom | null,
   expected: SyncStorageExpected
@@ -104,6 +199,8 @@ export const sqliteStorage = (
 ): SyncStorage => {
   const maxDeletedIdRows = limits.maxDeletedIdRows ?? DELETED_IDS_MAX_ROWS;
   const maxDeletedIdBytes = limits.maxDeletedIdBytes ?? DELETED_IDS_MAX_BYTES;
+  const maxOutboxRows = limits.maxOutboxRows ?? OUTBOX_MAX_ROWS;
+  const maxOutboxBytes = limits.maxOutboxBytes ?? OUTBOX_MAX_BYTES;
   const { sql } = storage;
   const rows = (query: string, ...bindings: SqlValue[]) =>
     sql.exec(query, ...bindings).toArray();
@@ -118,6 +215,98 @@ export const sqliteStorage = (
     if (name !== room) {
       throw new Error(`This object holds room ${room}, not room ${name}.`);
     }
+  };
+  const ensureCounters = () => {
+    sql.exec(
+      'INSERT OR IGNORE INTO room_counters (id, outbox_seq, lease_generation) VALUES (0, 0, 0)'
+    );
+  };
+  const nextLeaseGeneration = (): number => {
+    ensureCounters();
+    sql.exec(
+      'UPDATE room_counters SET lease_generation = lease_generation + 1 WHERE id = 0'
+    );
+
+    return rows('SELECT lease_generation FROM room_counters WHERE id = 0')[0]
+      .lease_generation as number;
+  };
+  const nextOutboxSeq = (): number => {
+    ensureCounters();
+    sql.exec(
+      'UPDATE room_counters SET outbox_seq = outbox_seq + 1 WHERE id = 0'
+    );
+
+    return rows('SELECT outbox_seq FROM room_counters WHERE id = 0')[0]
+      .outbox_seq as number;
+  };
+  const pruneAckedOutbox = () => {
+    const [{ count, total }] = rows(
+      'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox'
+    );
+    let remainingRows = count as number;
+    let remainingBytes = total as number;
+
+    if (remainingRows <= maxOutboxRows && remainingBytes <= maxOutboxBytes) {
+      return;
+    }
+
+    const evicted: number[] = [];
+
+    for (const row of sql.exec(
+      'SELECT seq, bytes FROM outbox WHERE acked_at IS NOT NULL ORDER BY seq ASC'
+    )) {
+      if (remainingRows <= maxOutboxRows && remainingBytes <= maxOutboxBytes) {
+        break;
+      }
+      evicted.push(row.seq as number);
+      remainingRows -= 1;
+      remainingBytes -= row.bytes as number;
+    }
+    for (const seq of evicted) {
+      sql.exec('DELETE FROM outbox WHERE seq = ?', seq);
+    }
+  };
+  const readOutboxBySeqs = (
+    seqs: readonly number[]
+  ): readonly OutboxIntent[] => {
+    if (seqs.length === 0) return [];
+
+    return seqs.flatMap((seq) => {
+      const [row] = rows('SELECT * FROM outbox WHERE seq = ?', seq);
+
+      return row ? [outboxOf(room, row)] : [];
+    });
+  };
+  const readTurnReceiptSync = (
+    epoch: string,
+    actor: string,
+    idempotencyKey: string
+  ): StoredTurnReceipt | null => {
+    const [turnRow] = rows(
+      'SELECT writer, seq, revision, outbox_seqs FROM turn_receipts WHERE epoch = ? AND actor = ? AND idempotency_key = ?',
+      epoch,
+      actor,
+      idempotencyKey
+    );
+
+    if (!turnRow) return null;
+
+    const [receiptRow] = rows(
+      'SELECT * FROM receipts WHERE epoch = ? AND writer = ? AND seq = ?',
+      epoch,
+      turnRow.writer,
+      turnRow.seq
+    );
+
+    if (!receiptRow) return null;
+
+    const seqs = JSON.parse(turnRow.outbox_seqs as string) as number[];
+
+    return {
+      outbox: readOutboxBySeqs(seqs),
+      receipt: receiptOf(receiptRow),
+      revision: turnRow.revision as number,
+    };
   };
   const bindOwners = (owners: readonly ChangeOwner[]) => {
     for (const { author, change } of owners) {
@@ -302,8 +491,53 @@ export const sqliteStorage = (
   ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('entries', 'principal', 'TEXT');
   ensureColumn('entries', 'entry_meta', 'TEXT');
+  ensureColumn('entries', 'origin', 'TEXT');
+  ensureColumn('entries', 'hop_depth', 'INTEGER');
+  ensureCounters();
 
   return {
+    ackOutbox: (name, options) =>
+      asStorageCall((): SyncOutboxAckResult => {
+        own(name);
+        const { claimToken, consumer, now, seqs } = normalizeOutboxAck(options);
+
+        if (seqs.length === 0) return { acked: [], rejected: [] };
+
+        return storage.transactionSync((): SyncOutboxAckResult => {
+          const acked: number[] = [];
+          const rejected: number[] = [];
+
+          for (const seq of seqs) {
+            const [row] = rows(
+              'SELECT acked_at, consumer, claim_token, claim_expires_at FROM outbox WHERE seq = ?',
+              seq
+            );
+
+            if (
+              row &&
+              row.acked_at === null &&
+              row.consumer === consumer &&
+              row.claim_token === claimToken &&
+              typeof row.claim_expires_at === 'number' &&
+              row.claim_expires_at > now
+            ) {
+              sql.exec(
+                'UPDATE outbox SET acked_at = ?, claim_token = NULL, claim_expires_at = NULL WHERE seq = ?',
+                now,
+                seq
+              );
+              acked.push(seq);
+            } else {
+              rejected.push(seq);
+            }
+          }
+          if (acked.length > 0) {
+            pruneAckedOutbox();
+          }
+
+          return { acked, rejected };
+        });
+      }),
     checkpoint: (name, version) =>
       asStorageCall(() => {
         own(name);
@@ -328,6 +562,128 @@ export const sqliteStorage = (
           version: row.version as number,
         }));
       }),
+    claimOutbox: (name, options) =>
+      asStorageCall((): readonly ClaimedOutboxIntent[] => {
+        own(name);
+        const { consumer, leaseMs, limit, now, topics } =
+          normalizeOutboxClaim(options);
+
+        if (topics !== null && topics.length === 0) return [];
+
+        return storage.transactionSync((): readonly ClaimedOutboxIntent[] => {
+          const bindings: SqlValue[] = [now];
+          let topicClause = '';
+
+          if (topics !== null) {
+            topicClause = ` AND topic IN (${topics.map(() => '?').join(', ')})`;
+            bindings.push(...topics);
+          }
+          bindings.push(limit);
+
+          const selected = rows(
+            `SELECT * FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?)${topicClause} ORDER BY seq ASC LIMIT ?`,
+            ...bindings
+          );
+
+          if (selected.length === 0) return [];
+
+          const claimToken = crypto.randomUUID();
+          const claimExpiresAt = now + leaseMs;
+          const claimed: ClaimedOutboxIntent[] = [];
+
+          for (const row of selected) {
+            const nextAttempts = (row.attempts as number) + 1;
+
+            sql.exec(
+              'UPDATE outbox SET consumer = ?, claim_token = ?, claim_expires_at = ?, attempts = ? WHERE seq = ?',
+              consumer,
+              claimToken,
+              claimExpiresAt,
+              nextAttempts,
+              row.seq
+            );
+            claimed.push(
+              claimedOutboxOf(room, {
+                ...row,
+                attempts: nextAttempts,
+                claim_expires_at: claimExpiresAt,
+                claim_token: claimToken,
+                consumer,
+              })
+            );
+          }
+
+          return claimed;
+        });
+      }),
+    commitProjectionCursor: (name, consumer, update) =>
+      asStorageCall((): SyncProjectionCursorCommitResult => {
+        own(name);
+        const validConsumer = assertValidConsumer(consumer);
+        const clonedMeta = cloneJsonRecord(update.meta);
+
+        return storage.transactionSync((): SyncProjectionCursorCommitResult => {
+          const current = stored();
+          const [existingRow] = rows(
+            'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+            validConsumer
+          );
+          const existing = existingRow ? cursorOf(room, existingRow) : null;
+
+          if (!current || current.epoch !== update.epoch) {
+            return { actual: existing, ok: false, reason: 'epoch' };
+          }
+          if (
+            !Number.isSafeInteger(update.version) ||
+            update.version < 0 ||
+            update.version > current.head
+          ) {
+            return { actual: existing, ok: false, reason: 'ahead' };
+          }
+          if (
+            update.expectedEpoch !== undefined &&
+            (existing?.epoch ?? null) !== update.expectedEpoch
+          ) {
+            return { actual: existing, ok: false, reason: 'stale' };
+          }
+          if (
+            update.expectedVersion !== undefined &&
+            (existing?.version ?? null) !== update.expectedVersion
+          ) {
+            return { actual: existing, ok: false, reason: 'stale' };
+          }
+          if (
+            existing &&
+            existing.epoch === update.epoch &&
+            update.version < existing.version
+          ) {
+            return { actual: existing, ok: false, reason: 'regressed' };
+          }
+
+          const updatedAt = Date.now();
+
+          sql.exec(
+            'INSERT OR REPLACE INTO projection_cursors (consumer, epoch, version, meta, updated_at) VALUES (?, ?, ?, ?, ?)',
+            validConsumer,
+            update.epoch,
+            update.version,
+            clonedMeta === undefined ? null : JSON.stringify(clonedMeta),
+            updatedAt
+          );
+
+          return {
+            cursor: {
+              consumer: validConsumer,
+              epoch: update.epoch,
+              ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
+              room,
+              updatedAt,
+              version: update.version,
+            },
+            ok: true,
+          };
+        });
+      }),
     deletedIds: (name, ids) =>
       asStorageCall(() => {
         own(name);
@@ -348,15 +704,26 @@ export const sqliteStorage = (
         return (
           throughVersion === undefined
             ? rows(
-                'SELECT version, at, writer, seq, change, principal, entry_meta FROM entries WHERE version > ? ORDER BY version',
+                'SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? ORDER BY version',
                 version
               )
             : rows(
-                'SELECT version, at, writer, seq, change, principal, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version',
+                'SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? AND version <= ? ORDER BY version',
                 version,
                 throughVersion
               )
         ).map(entryOf);
+      }),
+    getProjectionCursor: (name, consumer) =>
+      asStorageCall(() => {
+        own(name);
+        const validConsumer = assertValidConsumer(consumer);
+        const [row] = rows(
+          'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+          validConsumer
+        );
+
+        return row ? cursorOf(room, row) : null;
       }),
     lastSeq: (name, writer) =>
       asStorageCall(() => {
@@ -373,6 +740,50 @@ export const sqliteStorage = (
         );
 
         return seq as number;
+      }),
+    listActorLeases: (name, now = Date.now()) =>
+      asStorageCall(() => {
+        own(name);
+
+        return rows(
+          'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence FROM actor_leases WHERE expires_at > ? ORDER BY peer ASC',
+          now
+        ).map(leaseOf);
+      }),
+    listOutbox: (name, options) =>
+      asStorageCall(() => {
+        own(name);
+        const { afterSeq, includeAcked, limit, topics } =
+          normalizeOutboxList(options);
+
+        if (topics !== null && topics.length === 0) return [];
+
+        const bindings: SqlValue[] = [afterSeq];
+        let clause = 'seq > ?';
+
+        if (!includeAcked) {
+          clause += ' AND acked_at IS NULL';
+        }
+        if (topics !== null) {
+          clause += ` AND topic IN (${topics.map(() => '?').join(', ')})`;
+          bindings.push(...topics);
+        }
+        bindings.push(limit);
+
+        return rows(
+          `SELECT * FROM outbox WHERE ${clause} ORDER BY seq ASC LIMIT ?`,
+          ...bindings
+        ).map((row) => outboxOf(room, row));
+      }),
+    listOutboxRooms: (now = Date.now(), limit = 100) =>
+      asStorageCall(() => {
+        normalizeOutboxList({ limit });
+        const [row] = rows(
+          'SELECT seq FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?) ORDER BY seq ASC LIMIT 1',
+          now
+        );
+
+        return row ? [room] : [];
       }),
     load: (name, create) =>
       asStorageCall(() => {
@@ -411,6 +822,17 @@ export const sqliteStorage = (
           ? { actor: row.actor as string, writer: row.writer as string }
           : null;
       }),
+    nextLeaseDeadline: (name) =>
+      asStorageCall(() => {
+        own(name);
+        const [row] = rows(
+          'SELECT MIN(expires_at) AS next_deadline FROM actor_leases'
+        );
+
+        return typeof row?.next_deadline === 'number'
+          ? row.next_deadline
+          : null;
+      }),
     owners: (name, changes) =>
       asStorageCall(() => {
         own(name);
@@ -430,6 +852,113 @@ export const sqliteStorage = (
 
         return stored();
       }),
+    pruneActorLeases: (name, now) =>
+      asStorageCall(() => {
+        own(name);
+
+        const expired = rows(
+          'SELECT peer FROM actor_leases WHERE expires_at <= ? ORDER BY peer ASC',
+          now
+        ).map((row) => row.peer as string);
+
+        if (expired.length === 0) return [];
+
+        return storage.transactionSync(() => {
+          const currentExpired = rows(
+            'SELECT peer FROM actor_leases WHERE expires_at <= ? ORDER BY peer ASC',
+            now
+          ).map((row) => row.peer as string);
+
+          if (currentExpired.length > 0) {
+            sql.exec('DELETE FROM actor_leases WHERE expires_at <= ?', now);
+          }
+
+          return currentExpired;
+        });
+      }),
+    putActorLease: (name, input) =>
+      asStorageCall((): SyncActorLeasePutResult => {
+        own(name);
+
+        return storage.transactionSync((): SyncActorLeasePutResult => {
+          sql.exec('DELETE FROM actor_leases WHERE expires_at <= ?', input.now);
+
+          const [existingRow] = rows(
+            'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence FROM actor_leases WHERE peer = ?',
+            input.peer
+          );
+          const existing = existingRow ? leaseOf(existingRow) : null;
+
+          if (input.expectedGeneration !== undefined) {
+            if (input.expectedGeneration === 0) {
+              if (existing !== null) {
+                return {
+                  actualGeneration: existing.generation,
+                  ok: false,
+                  reason: 'generation',
+                };
+              }
+            } else if (
+              existing === null ||
+              existing.generation !== input.expectedGeneration
+            ) {
+              return {
+                actualGeneration: existing?.generation ?? null,
+                ok: false,
+                reason: 'generation',
+              };
+            }
+          }
+
+          if (!existing) {
+            const [{ count }] = rows(
+              'SELECT COUNT(*) AS count FROM actor_leases'
+            );
+
+            if ((count as number) >= input.maxLeases) {
+              return { actualGeneration: null, ok: false, reason: 'limit' };
+            }
+          }
+
+          const isRenewal =
+            existing !== null && input.expectedGeneration !== undefined;
+          const generation = isRenewal
+            ? existing.generation
+            : nextLeaseGeneration();
+          const acquiredAt = isRenewal ? existing.acquiredAt : input.now;
+          const ttlMs = Math.max(0, input.expiresAt - input.now);
+
+          sql.exec(
+            'INSERT OR REPLACE INTO actor_leases (peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            input.peer,
+            input.actor,
+            input.leaseId,
+            input.epoch,
+            generation,
+            acquiredAt,
+            input.now,
+            input.expiresAt,
+            ttlMs,
+            JSON.stringify(input.presence)
+          );
+
+          return {
+            lease: {
+              acquiredAt,
+              actor: input.actor,
+              epoch: input.epoch,
+              expiresAt: input.expiresAt,
+              generation,
+              leaseId: input.leaseId,
+              peer: input.peer,
+              presence: structuredClone(input.presence),
+              renewedAt: input.now,
+              ttlMs,
+            },
+            ok: true,
+          };
+        });
+      }),
     reach: (name, limit) =>
       asStorageCall(() => {
         own(name);
@@ -444,6 +973,88 @@ export const sqliteStorage = (
         }
 
         return floorOf();
+      }),
+    readProjectionDelta: (name, consumer, options) =>
+      asStorageCall((): StoredProjectionRead | null => {
+        own(name);
+        const validConsumer = assertValidConsumer(consumer);
+        const limit = normalizeProjectionLimit(options?.limit);
+
+        return storage.transactionSync((): StoredProjectionRead | null => {
+          const current = stored();
+
+          if (!current) return null;
+
+          const [cursorRow] = rows(
+            'SELECT consumer, epoch, version, meta, updated_at FROM projection_cursors WHERE consumer = ?',
+            validConsumer
+          );
+          const cursor = cursorRow ? cursorOf(room, cursorRow) : null;
+
+          if (
+            !cursor ||
+            cursor.epoch !== current.epoch ||
+            cursor.version < current.floor
+          ) {
+            const [cpRow] = rows(
+              'SELECT version, at FROM checkpoints WHERE version <= ? ORDER BY version DESC LIMIT 1',
+              current.head
+            );
+
+            if (!cpRow) return null;
+
+            const checkpoint = checkpointOf(cpRow);
+            const tail = rows(
+              'SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? AND version <= ? ORDER BY version',
+              checkpoint.version,
+              current.head
+            ).map(entryOf);
+
+            return {
+              checkpoint,
+              cursor,
+              entries: tail,
+              epoch: current.epoch,
+              floor: current.floor,
+              kind: 'snapshot',
+              room,
+              version: current.head,
+            };
+          }
+
+          if (cursor.version >= current.head) {
+            return {
+              cursor,
+              epoch: current.epoch,
+              kind: 'up-to-date',
+              room,
+              version: current.head,
+            };
+          }
+
+          const entryRows = rows(
+            'SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? AND version <= ? ORDER BY version ASC LIMIT ?',
+            cursor.version,
+            current.head,
+            limit + 1
+          );
+          const hasMore = entryRows.length > limit;
+          const page = (hasMore ? entryRows.slice(0, limit) : entryRows).map(
+            entryOf
+          );
+          const toVersion = page.at(-1)?.version ?? cursor.version;
+
+          return {
+            cursor,
+            entries: page,
+            epoch: current.epoch,
+            fromVersion: cursor.version,
+            hasMore,
+            kind: 'delta',
+            room,
+            toVersion,
+          };
+        });
       }),
     readSnapshot: (name, version) =>
       asStorageCall(() => {
@@ -472,7 +1083,7 @@ export const sqliteStorage = (
 
         const checkpoint = checkpointOf(checkpointRow);
         const entryRows = rows(
-          'SELECT version, at, writer, seq, bytes, change, principal, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version',
+          'SELECT version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? AND version <= ? ORDER BY version',
           checkpoint.version,
           target
         );
@@ -502,6 +1113,38 @@ export const sqliteStorage = (
 
         return row ? receiptOf(row) : null;
       }),
+    removeActorLease: (name, peer, expectedGeneration) =>
+      asStorageCall((): SyncActorLeaseRemoveResult => {
+        own(name);
+
+        return storage.transactionSync((): SyncActorLeaseRemoveResult => {
+          const [existingRow] = rows(
+            'SELECT generation FROM actor_leases WHERE peer = ?',
+            peer
+          );
+          const existingGen =
+            existingRow === undefined
+              ? null
+              : (existingRow.generation as number);
+
+          if (
+            expectedGeneration !== undefined &&
+            existingGen !== expectedGeneration
+          ) {
+            return {
+              actualGeneration: existingGen,
+              ok: false,
+              reason: 'generation',
+            };
+          }
+          if (existingGen === null) {
+            return { ok: true, removed: false };
+          }
+          sql.exec('DELETE FROM actor_leases WHERE peer = ?', peer);
+
+          return { ok: true, removed: true };
+        });
+      }),
     reset: (name, create, expected) =>
       asStorageCall((): SyncRoomUpdateResult => {
         own(name);
@@ -524,6 +1167,10 @@ export const sqliteStorage = (
           sql.exec('DELETE FROM owners');
           sql.exec('DELETE FROM scopes');
           sql.exec('DELETE FROM deleted_ids');
+          sql.exec('DELETE FROM turn_receipts');
+          sql.exec('DELETE FROM actor_leases');
+          // Preserve room_counters (outbox_seq, lease_generation), outbox, outbox_keys,
+          // and projection_cursors across epoch resets.
           initRoom(create);
 
           return { ok: true, room: stored() as StoredRoom };
@@ -549,24 +1196,70 @@ export const sqliteStorage = (
         deletedIds,
         entry,
         expected,
+        expectedLease,
         mark,
+        outbox,
         owners,
         receipt,
         restoredIds,
         scopes,
+        turnIdempotencyKey,
       }
     ) =>
       asStorageCall((): SyncSettleResult => {
         own(name);
+        const preparedOutbox = prepareOutboxIntents(outbox);
 
         return storage.transactionSync((): SyncSettleResult => {
           const current = stored();
 
+          if (!current || current.epoch !== expected.epoch) {
+            return { actual: current, ok: false, reason: 'conflict' };
+          }
+
+          if (turnIdempotencyKey) {
+            const existingTurn = readTurnReceiptSync(
+              current.epoch,
+              turnIdempotencyKey.actor,
+              turnIdempotencyKey.key
+            );
+
+            if (existingTurn) {
+              return {
+                ok: false,
+                outbox: existingTurn.outbox,
+                reason: 'duplicate',
+                receipt: existingTurn.receipt,
+                revision: existingTurn.revision,
+              };
+            }
+          }
+
+          if (expectedLease) {
+            const [leaseRow] = rows(
+              'SELECT generation, expires_at FROM actor_leases WHERE peer = ?',
+              expectedLease.peer
+            );
+            const checkNow = expectedLease.now;
+            const activeGen =
+              leaseRow && (leaseRow.expires_at as number) > checkNow
+                ? (leaseRow.generation as number)
+                : null;
+
+            if (activeGen !== expectedLease.generation) {
+              return {
+                actualGeneration: activeGen,
+                ok: false,
+                reason: 'lease',
+              };
+            }
+          }
+
           if (!matchesExpected(current, expected)) {
-            return { actual: current, ok: false };
+            return { actual: current, ok: false, reason: 'conflict' };
           }
           if (entry && entry.version !== current.head + 1) {
-            return { actual: current, ok: false };
+            return { actual: current, ok: false, reason: 'conflict' };
           }
 
           const [existingMark] = rows(
@@ -575,7 +1268,7 @@ export const sqliteStorage = (
           );
 
           if (existingMark && existingMark.actor !== mark.actor) {
-            return { actual: current, ok: false };
+            return { actual: current, ok: false, reason: 'conflict' };
           }
 
           const [existingReceipt] = rows(
@@ -586,12 +1279,39 @@ export const sqliteStorage = (
           );
 
           if (existingReceipt) {
-            return { actual: current, ok: false };
+            return { actual: current, ok: false, reason: 'conflict' };
+          }
+
+          // Pre-check outbox dedup and unacked capacity before any write.
+          const toInsert = preparedOutbox.filter((item) => {
+            const [existingKey] = rows(
+              'SELECT seq FROM outbox_keys WHERE epoch = ? AND idempotency_key = ?',
+              item.intent.epoch,
+              item.intent.idempotencyKey
+            );
+
+            return !existingKey;
+          });
+
+          if (toInsert.length > 0) {
+            const [{ count, total }] = rows(
+              'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL'
+            );
+            let addedBytes = 0;
+
+            for (const item of toInsert) addedBytes += item.bytes;
+
+            if (
+              (count as number) + toInsert.length > maxOutboxRows ||
+              (total as number) + addedBytes > maxOutboxBytes
+            ) {
+              return { ok: false, reason: 'outbox-limit' };
+            }
           }
 
           if (entry) {
             sql.exec(
-              'INSERT INTO entries (version, at, writer, seq, bytes, change, principal, entry_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO entries (version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
               entry.version,
               entry.at,
               entry.writer,
@@ -601,7 +1321,9 @@ export const sqliteStorage = (
               entry.principal ?? null,
               entry.entryMeta === undefined
                 ? null
-                : JSON.stringify(entry.entryMeta)
+                : JSON.stringify(entry.entryMeta),
+              entry.origin ?? null,
+              entry.hopDepth ?? null
             );
           }
           bindOwners(owners ?? []);
@@ -641,8 +1363,92 @@ export const sqliteStorage = (
 
           sql.exec('UPDATE room SET revision = ?', nextRevision);
 
-          return { floor: floorOf(), ok: true, revision: nextRevision };
+          const committedOutbox: OutboxIntent[] = [];
+          const insertedSeqs: number[] = [];
+
+          for (const item of toInsert) {
+            const seq = nextOutboxSeq();
+
+            sql.exec(
+              'INSERT INTO outbox (seq, epoch, version, revision, at, topic, idempotency_key, origin, hop_depth, actor, principal, trigger_id, tx_id, payload, bytes, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
+              seq,
+              item.intent.epoch,
+              item.intent.version,
+              nextRevision,
+              item.intent.at,
+              item.intent.topic,
+              item.intent.idempotencyKey,
+              item.intent.origin,
+              item.intent.hopDepth,
+              item.intent.actor,
+              item.intent.principal,
+              item.intent.trigger ?? null,
+              item.intent.txId ?? null,
+              item.json,
+              item.bytes
+            );
+            sql.exec(
+              'INSERT INTO outbox_keys (epoch, idempotency_key, seq) VALUES (?, ?, ?)',
+              item.intent.epoch,
+              item.intent.idempotencyKey,
+              seq
+            );
+            insertedSeqs.push(seq);
+            committedOutbox.push({
+              ackedAt: null,
+              actor: item.intent.actor,
+              at: item.intent.at,
+              attempts: 0,
+              epoch: item.intent.epoch,
+              hopDepth: item.intent.hopDepth,
+              idempotencyKey: item.intent.idempotencyKey,
+              origin: item.intent.origin,
+              payload: structuredClone(item.payload),
+              principal: item.intent.principal,
+              revision: nextRevision,
+              room,
+              seq,
+              topic: item.intent.topic,
+              ...(item.intent.trigger === undefined
+                ? {}
+                : { trigger: item.intent.trigger }),
+              ...(item.intent.txId === undefined
+                ? {}
+                : { txId: item.intent.txId }),
+              version: item.intent.version,
+            });
+          }
+
+          if (toInsert.length > 0) {
+            pruneAckedOutbox();
+          }
+
+          if (turnIdempotencyKey) {
+            sql.exec(
+              'INSERT INTO turn_receipts (epoch, actor, idempotency_key, writer, seq, revision, outbox_seqs) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              current.epoch,
+              turnIdempotencyKey.actor,
+              turnIdempotencyKey.key,
+              receipt.key.writer,
+              receipt.key.seq,
+              nextRevision,
+              JSON.stringify(insertedSeqs)
+            );
+          }
+
+          return {
+            floor: floorOf(),
+            ok: true,
+            outbox: committedOutbox,
+            revision: nextRevision,
+          };
         });
+      }),
+    turnReceipt: (name, epoch, actor, idempotencyKey) =>
+      asStorageCall(() => {
+        own(name);
+
+        return readTurnReceiptSync(epoch, actor, idempotencyKey);
       }),
     updateSchema: (
       name,

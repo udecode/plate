@@ -50,10 +50,25 @@ import {
   registerSyncActorElementMint,
   registerSyncWriterScope,
 } from '../../core/shared-room';
+import {
+  commitOrigin,
+  evaluateTriggers,
+  isValidIdempotencyKey,
+  isValidOrigin,
+  isValidOutboxTopic,
+  normalizeOutboxPayload,
+  OUTBOX_MAX_INTENTS_PER_COMMIT,
+  TRIGGER_MAX_HOP_DEPTH,
+  type CommitOrigin,
+  type EditorTriggerContext,
+  type OutboxIntentDraft,
+  type TriggerDefinition,
+} from '../../core/trigger';
 import { createAuthoredEditorView } from '../../editor-runtime-view';
 import type {
   AnyEditor,
   Editor,
+  EditorCommitChanged,
   EditorUpdateTransaction,
   EditorView,
   Value,
@@ -130,9 +145,23 @@ import { ownersToBind, seedOwnersOf } from './owners';
 import type {
   ChangeOwner,
   Checkpoint,
+  ClaimedOutboxIntent,
+  ExpectedActorLease,
+  OutboxIntent,
+  OutboxIntentInput,
   ScopeRecord,
   StoredEntry,
+  StoredReceipt,
   StoredRoom,
+  SyncActorLease,
+  SyncOutboxAckOptions,
+  SyncOutboxAckResult,
+  SyncOutboxClaimOptions,
+  SyncOutboxListOptions,
+  SyncProjectionCursor,
+  SyncProjectionCursorCommit,
+  SyncProjectionCursorCommitResult,
+  SyncProjectionDelta,
   SyncStorage,
 } from './storage';
 import { checkV4Admission, EVENT_SCOPE_PREFIX } from './v4-admission';
@@ -276,39 +305,58 @@ const resolveRoomAuthored = (
 
 export type { SyncAccess, SyncDelegatedActor, SyncGrant } from './grant';
 
-/** Ephemeral non-socket presence update for a server actor (such as an AI agent). */
+/** Ephemeral or durable non-socket presence update for a server actor (such as an AI agent). */
 export type SyncServerPresenceInput = Readonly<{
-  /** Optional room epoch guard; updates for a mismatched loaded epoch are ignored. */
+  /** Optional room epoch guard; updates for a mismatched loaded epoch return `{ ok: false, reason: 'epoch' }`. */
   epoch?: string;
   meta?: SyncPresenceMeta;
   selection: SyncWireSelection | null;
-  /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..120_000; clamped by grant.expiresAt). */
+  /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..300_000; clamped by grant.expiresAt). */
   ttlMs?: number;
   /** Authoritative room version that produced `selection` (required when `selection !== null` on an unloaded room). */
   version?: number;
 }>;
 
-/** Options identifying one non-socket server presence lease slot. */
+/** Options identifying one durable server presence lease slot and optional fencing generation. */
 export type SyncServerPresenceOptions = Readonly<{
+  /**
+   * Optional monotonic generation CAS fence. Pass `0` to require no active lease;
+   * pass the active lease's `generation` to renew (preserving `generation`) or
+   * clear without clobbering a newer holder.
+   */
+  expectedGeneration?: number;
   /** Optional lease slot ID (1..64 of `[A-Za-z0-9._-]`, default `'default'`). */
   leaseId?: string;
 }>;
 
-/** Serializable server presence lease snapshot persisted across DO hibernation. */
-export type SyncPresenceLeaseSnapshot = Readonly<{
-  actor: string;
-  epoch: string | null;
-  expiresAt: number;
-  generation: number;
-  peer: string;
-  presence: SyncPresencePeerState;
-}>;
+/** Outcome of `SyncServer.setPresence`. */
+export type SyncActorLeaseResult =
+  | Readonly<{ lease: SyncActorLease | null; ok: true }>
+  | Readonly<{
+      actualGeneration: number | null;
+      ok: false;
+      reason: 'epoch' | 'generation';
+    }>;
 
-/** Internal host bridge persisting non-socket server presence leases across hibernation. */
-export type SyncPresenceLeaseHost = Readonly<{
-  clearRoom: (room: string) => void;
-  put: (room: string, lease: SyncPresenceLeaseSnapshot) => void;
-  remove: (room: string, peer: string) => void;
+/** Trigger context passed to `SyncServerOptions.triggers` on canonical candidate commits. */
+export type SyncTriggerContext<TEditor extends AnyEditor = AnyEditor> =
+  EditorTriggerContext<TEditor> &
+    Readonly<{
+      actor: string;
+      epoch: string;
+      principal: string;
+      revision: number;
+      room: string;
+      txId?: string;
+    }>;
+
+/** Internal host notification callbacks wired by platform hosts such as `SyncRoomHost`. */
+export type SyncServerHostHooks = Readonly<{
+  onLeaseDeadline?: (room: string, expiresAt: number) => void;
+  onOutboxPending?: (room: string) => void;
+  registerPruner?: (
+    prune: (room: string, now: number) => Promise<void>
+  ) => void;
 }>;
 
 /** Room identifier and strict auth token passed to `authorize(request)`. */
@@ -386,16 +434,29 @@ type SyncServerUpdateTransaction<TEditor extends AnyEditor> =
 /** Outcome of one serialized room turn run via `server.run`. */
 export type SyncServerRunResult<T> =
   | Readonly<{
+      duplicate?: false;
       epoch?: string;
       ok: true;
+      outbox?: readonly OutboxIntent[];
       receipt: SyncReceipt | null;
+      revision?: number;
       value: T;
       version?: number;
+    }>
+  | Readonly<{
+      duplicate: true;
+      epoch: string;
+      ok: true;
+      outbox?: readonly OutboxIntent[];
+      receipt: SyncReceipt & Readonly<{ status: 'duplicate' }>;
+      revision?: number;
+      version: number;
     }>
   | Readonly<{
       epoch?: string;
       ok: false;
       receipt: SyncReceipt;
+      revision?: number;
     }>;
 
 /**
@@ -418,13 +479,31 @@ export type SyncGetDocumentOptions =
   | Readonly<{ grant: SyncGrant; raw?: false; version?: number }>
   | Readonly<{ grant?: undefined; raw: true; version?: number }>;
 
-/** Conditional head guard for `server.run` and `server.update`. */
+/** Conditional head, revision, lease, idempotency, and provenance options for `server.run` and `server.update`. */
 export type SyncServerTurnOptions = Readonly<{
-  ifHead?: Readonly<{ epoch: string; version: number }>;
+  /** Outbox intent that triggered this turn; automatically derives `origin`, `hopDepth`, and a default `idempotencyKey`. */
+  cause?: Pick<OutboxIntent, 'epoch' | 'hopDepth' | 'origin' | 'seq'>;
+  /** Non-negative trigger cascade depth (0..32, default 0 or `cause.hopDepth`). */
+  hopDepth?: number;
+  /** Durable per-(room, epoch, actor) idempotency key; retries return `{ ok: true, duplicate: true, receipt }` without re-running `fn`. */
+  idempotencyKey?: string;
+  /** Epoch-bound head version and/or monotonic revision guard. */
+  ifHead?:
+    | Readonly<{ epoch: string; revision?: number; version: number }>
+    | Readonly<{ epoch: string; revision: number; version?: number }>;
+  /** Durable actor lease ownership fence verified before `fn` and atomically inside `SyncStorage.settle`. */
+  lease?: Readonly<{ generation: number; leaseId?: string }>;
+  /** Mutation origin propagated to `commitOrigin`, `StoredEntry`, triggers, and settled events. */
+  origin?: string;
 }>;
 
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
+  /** Acknowledges claimed outbox intents matching `{ consumer, claimToken }`. */
+  ackOutbox: (
+    name: string,
+    options: SyncOutboxAckOptions
+  ) => Promise<SyncOutboxAckResult>;
   /**
    * Pushes one ephemeral JSON room event to live joined peers on this server
    * instance without writing to `SyncStorage`. Serialized after prior turns in
@@ -435,31 +514,71 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     event: SyncRoomEvent,
     match?: SyncBroadcastMatch
   ) => Promise<void>;
+  /** Claims pending unacked outbox intents for `name` with a visibility lease. */
+  claimOutbox: (
+    name: string,
+    options: SyncOutboxClaimOptions
+  ) => Promise<readonly ClaimedOutboxIntent[]>;
+  /** Monotonically advances a durable projection cursor under CAS. */
+  commitProjectionCursor: (
+    name: string,
+    consumer: string,
+    update: SyncProjectionCursorCommit
+  ) => Promise<SyncProjectionCursorCommitResult>;
   connect: SyncConnect;
   disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;
   getDocument: (
     name: string,
     options?: SyncGetDocumentOptions
   ) => Promise<SyncDocumentSnapshot | null>;
+  /** Reads a durable projection cursor without creating a room. */
+  getProjectionCursor: (
+    name: string,
+    consumer: string
+  ) => Promise<SyncProjectionCursor | null>;
+  /** Lists active durable headless actor leases in `name` without creating a room. */
+  listActorLeases: (name: string) => Promise<readonly SyncActorLease[]>;
+  /** Lists outbox intents in `name` (without live claim tokens) without creating a room. */
+  listOutbox: (
+    name: string,
+    options?: SyncOutboxListOptions
+  ) => Promise<readonly OutboxIntent[]>;
+  /** Lists rooms that currently have claimable outbox intents. */
+  listOutboxRooms: (limit?: number) => Promise<readonly string[]>;
   /** Returns a frozen snapshot of live joined peers and their grants in `name`. */
   listPeers: (name: string) => readonly SyncConnectedPeer[];
-  resetEpoch: (name: string) => Promise<StoredRoom>;
-  run: <T>(
+  /** Atomically reads incremental document deltas or a materialized snapshot fallback for a projection consumer. */
+  readProjectionDelta: (
     name: string,
-    grant: SyncGrant,
-    fn: (view: SyncServerEditorView<TEditor>) => T,
-    options?: SyncServerTurnOptions
-  ) => Promise<SyncServerRunResult<T>>;
+    consumer: string,
+    options?: Readonly<{ limit?: number }>
+  ) => Promise<SyncProjectionDelta | null>;
+  resetEpoch: (name: string) => Promise<StoredRoom>;
+  run: {
+    <T>(
+      name: string,
+      grant: SyncGrant,
+      fn: (view: SyncServerEditorView<TEditor>) => T,
+      options?: Omit<SyncServerTurnOptions, 'cause' | 'idempotencyKey'> &
+        Readonly<{ cause?: undefined; idempotencyKey?: undefined }>
+    ): Promise<Exclude<SyncServerRunResult<T>, { duplicate: true }>>;
+    <T>(
+      name: string,
+      grant: SyncGrant,
+      fn: (view: SyncServerEditorView<TEditor>) => T,
+      options?: SyncServerTurnOptions
+    ): Promise<SyncServerRunResult<T>>;
+  };
   /**
-   * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease
-   * for a server actor without writing to `SyncStorage`.
+   * Acquires, renews, or clears (`presence: null`) a durable TTL-leased
+   * headless actor presence slot in `SyncStorage` and broadcasts live presence.
    */
   setPresence: (
     name: string,
     grant: SyncGrant,
     presence: SyncServerPresenceInput | null,
     options?: SyncServerPresenceOptions
-  ) => Promise<void>;
+  ) => Promise<SyncActorLeaseResult>;
   update: (
     name: string,
     grant: SyncGrant,
@@ -491,6 +610,8 @@ export type SyncAdmitContext = Readonly<{
   change: DocumentChangeJson;
   epoch: string;
   grant: SyncGrant;
+  hopDepth?: number;
+  origin?: string;
   principal: string;
   room: string;
   source: 'peer' | 'server';
@@ -503,6 +624,7 @@ export type SyncAdmitDecision =
   | Readonly<{
       allow: true;
       entryMeta?: Readonly<Record<string, unknown>>;
+      outbox?: readonly OutboxIntentDraft[];
     }>
   | Readonly<{
       allow: false;
@@ -525,7 +647,11 @@ export type SyncSettledEvent = Readonly<{
   change?: DocumentChangeJson;
   entryMeta?: Readonly<Record<string, unknown>>;
   epoch: string;
+  hopDepth?: number;
+  origin?: string;
+  outbox?: readonly OutboxIntent[];
   principal: string;
+  revision?: number;
   room: string;
   seq: number;
   source: 'peer' | 'server';
@@ -607,8 +733,17 @@ export type SyncServerOptions<
    * (never duplicate retries). Runs outside the room turn in settlement order.
    */
   onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
-  /** Internal host hook for persisting non-socket presence leases across hibernation. */
-  presenceLeaseHost?: SyncPresenceLeaseHost;
+  /** Internal host hooks for platform alarm coordination (omitted from public `SyncServerOptions`). */
+  hostHooks?: SyncServerHostHooks;
+  /** Maximum active durable headless actor leases per room (1..1024, default 256). */
+  maxActorLeases?: number;
+  /**
+   * Optional pure synchronous triggers evaluated on canonical candidate writes
+   * after core admission and before `SyncStorage.settle`.
+   */
+  triggers?: ReadonlyArray<
+    TriggerDefinition<unknown, SyncTriggerContext<TEditor>>
+  >;
   /**
    * Optional grant-bound bidirectional `#4` `EditorLens` resolver for `read`,
    * `edit`, and `suggest` peers, `server.run`, `server.update`, and
@@ -706,6 +841,7 @@ type ServerPresenceLease = {
   generation: number;
   peer: string;
   presence: SyncPresencePeerState;
+  renewedAt: number;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -771,6 +907,7 @@ type Slot = {
   idle?: ReturnType<typeof setTimeout>;
   observerChain: Promise<void>;
   peers: Set<Peer>;
+  hydratedLeases: boolean;
   pendingObservers: number;
   pendingTurns: number;
   room: LoadedRoom | null;
@@ -778,44 +915,11 @@ type Slot = {
   syncHookDepth: number;
 };
 
-type InternalServerLeaseHooks = Readonly<{
-  hydrateLeases: (
-    room: string,
-    leases: readonly SyncPresenceLeaseSnapshot[]
-  ) => void;
-  pruneLeases: (room: string, now: number) => Promise<void>;
-}>;
-
-const SERVER_LEASE_HOOKS = new WeakMap<object, InternalServerLeaseHooks>();
-
-const serverLeaseKeyOf = (server: object): object => {
-  const candidate = (server as { setPresence?: unknown }).setPresence;
-
-  return typeof candidate === 'function' ? candidate : server;
-};
-
-/** Hydrates persisted non-socket presence leases into a waking `SyncServer` host. */
-export const hydrateSyncServerPresenceLeases = (
-  server: object,
-  room: string,
-  leases: readonly SyncPresenceLeaseSnapshot[]
-): void => {
-  SERVER_LEASE_HOOKS.get(serverLeaseKeyOf(server))?.hydrateLeases(room, leases);
-};
-
-/** Sweeps expired non-socket presence leases on a `SyncServer` host and broadcasts `presence_leave`. */
-export const pruneSyncServerPresenceLeases = (
-  server: object,
-  room: string,
-  now = Date.now()
-): Promise<void> =>
-  SERVER_LEASE_HOOKS.get(serverLeaseKeyOf(server))?.pruneLeases(room, now) ??
-  Promise.resolve();
-
 const DEFAULT_SERVER_PRESENCE_TTL_MS = 30_000;
 const MIN_SERVER_PRESENCE_TTL_MS = 1000;
-const MAX_SERVER_PRESENCE_TTL_MS = 120_000;
-const MAX_SERVER_PRESENCE_LEASES = 32;
+const MAX_SERVER_PRESENCE_TTL_MS = 300_000;
+const DEFAULT_MAX_ACTOR_LEASES = 256;
+const MAX_ALLOWED_ACTOR_LEASES = 1024;
 const SERVER_LEASE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const SERVER_PRESENCE_POINT_OPTIONS: MapV4PointOptions = {
   insertAssociation: 1,
@@ -824,17 +928,6 @@ const SERVER_PRESENCE_POINT_OPTIONS: MapV4PointOptions = {
 
 const serverPresencePeerIdOf = (actor: string, leaseId: string): string =>
   `server:${actor.length}:${actor}:${leaseId}`;
-
-const toLeaseSnapshot = (
-  lease: ServerPresenceLease
-): SyncPresenceLeaseSnapshot => ({
-  actor: lease.actor,
-  epoch: lease.epoch,
-  expiresAt: lease.expiresAt,
-  generation: lease.generation,
-  peer: lease.peer,
-  presence: lease.presence,
-});
 
 type Member = Readonly<{ epoch: string; grant: SyncGrant; schema: string }>;
 
@@ -856,6 +949,7 @@ type CoveredStep = SyncStep &
 type Admission =
   | Readonly<{
       bytes: number;
+      changed: EditorCommitChanged;
       commit: DocumentChange;
       headValue: JsonEditorValue;
       kind: 'admitted';
@@ -919,7 +1013,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   authored,
   checkpointEvery = CHECKPOINT_EVERY,
   editor: createEditor,
+  hostHooks,
   lens: resolveLensOption,
+  maxActorLeases = DEFAULT_MAX_ACTOR_LEASES,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
   migrate,
   onAdmit,
@@ -929,17 +1025,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   },
   onRefused,
   onSettled,
-  presenceLeaseHost,
   projectRead,
   projectionKey,
   retentionMs = RETENTION_MS,
   storage,
+  triggers = [],
   unload: unloadAfter = 'idle',
 }: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
   if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
     throw new RangeError(
       'checkpointEvery must be a positive safe whole number.'
     );
+  }
+  if (
+    !Number.isSafeInteger(maxActorLeases) ||
+    maxActorLeases < 1 ||
+    maxActorLeases > MAX_ALLOWED_ACTOR_LEASES
+  ) {
+    throw new RangeError(
+      `maxActorLeases must be an integer between 1 and ${MAX_ALLOWED_ACTOR_LEASES}.`
+    );
+  }
+  if (!Array.isArray(triggers)) {
+    throw new TypeError('SyncServerOptions.triggers must be an array.');
   }
   if (
     retentionMs !== null &&
@@ -1412,6 +1520,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const unrefTimer = (timer: ReturnType<typeof setTimeout>) => {
+    if (
+      typeof timer === 'object' &&
+      timer !== null &&
+      'unref' in timer &&
+      typeof timer.unref === 'function'
+    ) {
+      timer.unref();
+    }
+  };
+
   const touch = (name: string, slot: Slot) => {
     if (unloadAfter === 'host') return;
     clearTimeout(slot.idle);
@@ -1420,6 +1539,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         unload(name, slot);
       });
     }, IDLE_MS);
+    unrefTimer(slot.idle);
   };
 
   const slotOf = (name: string) => {
@@ -1432,6 +1552,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         grantEpoch: 0,
         hookDepth: 0,
         hookTurns: [Promise.resolve()],
+        hydratedLeases: false,
         observerChain: Promise.resolve(),
         peers: new Set(),
         pendingObservers: 0,
@@ -1554,6 +1675,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ...(event.entryMeta === undefined
         ? {}
         : { entryMeta: structuredClone(event.entryMeta) }),
+      ...(event.outbox === undefined
+        ? {}
+        : { outbox: Object.freeze(structuredClone(event.outbox)) }),
     });
 
     enqueueObserver(event.room, () => onSettled(frozen));
@@ -1681,6 +1805,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       async () => {
         try {
           slot.room ??= await load(name);
+          if (slot.hydratedLeases) {
+            for (const lease of slot.serverPresence.values()) {
+              lease.presence = normalizeHydratedPresence(slot, lease.presence);
+            }
+          } else {
+            await hydrateSlotLeases(name, slot, Date.now());
+          }
           refuseOtherEpochs(slot.room, slot);
           initRestoredPeers(slot.room, slot);
 
@@ -1894,8 +2025,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     source: 'peer' | 'server'
   ): Admission => {
     let published: DocumentChange | undefined;
+    let commitChanged: EditorCommitChanged | undefined;
     const stop = room.editor.subscribeCommit((commit) => {
       published = commit.changes;
+      commitChanged = commit.changed;
     });
     const policy = source === 'peer' ? SERVER_ADMIT : REMOTE;
     let result: ReturnType<typeof room.editor.update.result>;
@@ -1935,6 +2068,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (
       !commit ||
+      !commitChanged ||
       !headValue ||
       !sameDocument(headValue, expected) ||
       !sameDocument(valueOf(room.editor), expected)
@@ -1956,6 +2090,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     return {
       bytes,
+      changed: commitChanged,
       commit,
       headValue,
       kind: 'admitted',
@@ -1964,11 +2099,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
   };
 
+  type SettleTurnMeta = Readonly<{
+    expectedLease?: ExpectedActorLease;
+    hopDepth: number;
+    origin: string;
+    turnIdempotencyKey?: Readonly<{ actor: string; key: string }>;
+  }>;
+
   type SettleOutcome =
     | Readonly<{ actual: StoredRoom | null; kind: 'conflict' }>
     | Readonly<{
+        kind: 'duplicate-turn';
+        outbox: readonly OutboxIntent[];
+        receipt: StoredReceipt;
+        revision: number;
+      }>
+    | Readonly<{
         countAbuse?: boolean;
         kind: 'receipt';
+        outbox?: readonly OutboxIntent[];
         receipt: SyncReceipt | null;
       }>
     | Readonly<{ kind: 'retry-hook' }>;
@@ -2026,8 +2175,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     hasGrantChanged: () => boolean = () => false,
     allowOwnGap = false,
     lensPeer?: Peer,
-    verifyLens?: EditorLens | null
+    verifyLens?: EditorLens | null,
+    turnMeta?: SettleTurnMeta
   ): Promise<SettleOutcome> => {
+    const commitOriginValue =
+      turnMeta?.origin ?? (source === 'peer' ? 'peer' : 'server');
+    const commitHopDepth = turnMeta?.hopDepth ?? 0;
     const { base: rawBase, seq, txId, writer } = submit;
     const activeLens = source === 'peer' ? (lensPeer?.lens ?? null) : null;
     const isLensSubmit = activeLens !== null && lensPeer !== undefined;
@@ -2453,11 +2606,50 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           head: room.head,
           revision: room.revision,
         },
+        ...(turnMeta?.expectedLease === undefined
+          ? {}
+          : {
+              expectedLease: {
+                ...turnMeta.expectedLease,
+                now: Date.now(),
+              },
+            }),
         mark,
         receipt: { digest, key, status: 'satisfied', version: room.head },
+        ...(turnMeta?.turnIdempotencyKey === undefined
+          ? {}
+          : { turnIdempotencyKey: turnMeta.turnIdempotencyKey }),
       });
 
       if (!settled.ok) {
+        if (settled.reason === 'duplicate') {
+          return {
+            kind: 'duplicate-turn',
+            outbox: settled.outbox,
+            receipt: settled.receipt,
+            revision: settled.revision,
+          };
+        }
+        if (settled.reason === 'lease') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'lease', receiptHeadVersion()),
+          };
+        }
+        if (settled.reason === 'outbox-limit') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              'policy',
+              receiptHeadVersion(),
+              'outbox-limit'
+            ),
+          };
+        }
+
         return { actual: settled.actual, kind: 'conflict' };
       }
       room.floor = settled.floor;
@@ -2466,7 +2658,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         actor: effectiveGrant.actor,
         at: Date.now(),
         epoch: room.epoch,
+        hopDepth: commitHopDepth,
+        origin: commitOriginValue,
         principal: member.grant.actor,
+        revision: room.revision,
         room: room.name,
         seq,
         source,
@@ -2579,6 +2774,65 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return done(null);
     }
 
+    const at = Date.now();
+    const outboxInputs: OutboxIntentInput[] = [];
+
+    // Evaluate synchronous pure triggers while `room.editor` is cleanly at `after`
+    // (before `onAdmit` / `onBeforeCompact` roll back `room.editor` for async hooks).
+    if (triggers.length > 0) {
+      const triggerCtx: SyncTriggerContext<TEditor> = {
+        actor: effectiveGrant.actor,
+        after: structuredClone(documentOf(headValue)),
+        at,
+        before: structuredClone(documentOf(room.value)),
+        change: admittedCommit,
+        changed: admission.changed,
+        epoch: room.epoch,
+        hopDepth: commitHopDepth,
+        origin: commitOriginValue,
+        principal: member.grant.actor,
+        read: (room.editor as TEditor).read,
+        revision: room.revision + 1,
+        room: room.name,
+        ...(txId === undefined ? {} : { txId }),
+        version,
+      };
+
+      try {
+        const evaluated = evaluateTriggers(triggers, triggerCtx);
+
+        for (let idx = 0; idx < evaluated.length; idx += 1) {
+          const item = evaluated[idx];
+
+          outboxInputs.push({
+            actor: effectiveGrant.actor,
+            at,
+            epoch: room.epoch,
+            hopDepth: item.hopDepth,
+            idempotencyKey:
+              item.idempotencyKey ??
+              `trigger:${item.trigger}:${room.epoch}:${version}:${idx}`,
+            origin: item.origin,
+            payload: item.payload,
+            principal: member.grant.actor,
+            topic: item.topic,
+            trigger: item.trigger,
+            ...(txId === undefined ? {} : { txId }),
+            version,
+          });
+        }
+      } catch (error) {
+        renewEditor(room);
+        reportError(error);
+
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(submit, 'policy', receiptHeadVersion()),
+        };
+      }
+    }
+
     let entryMeta: Readonly<Record<string, unknown>> | undefined;
     let rolledBackForHook = false;
     const snapEpoch = room.epoch;
@@ -2604,6 +2858,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         change: structuredClone(published),
         epoch: room.epoch,
         grant: effectiveGrant,
+        hopDepth: commitHopDepth,
+        origin: commitOriginValue,
         principal: member.grant.actor,
         room: room.name,
         source,
@@ -2695,6 +2951,71 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         entryMeta = parsedMeta;
       }
 
+      if (decision.outbox !== undefined) {
+        if (!Array.isArray(decision.outbox)) {
+          reportError(
+            new TypeError(
+              'SyncServerOptions.onAdmit outbox must be an array of OutboxIntentDraft objects.'
+            )
+          );
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'policy', receiptHeadVersion()),
+          };
+        }
+
+        try {
+          for (let idx = 0; idx < decision.outbox.length; idx += 1) {
+            const draft = decision.outbox[idx];
+
+            if (!isPlainObject(draft) || !isValidOutboxTopic(draft.topic)) {
+              throw new TypeError(
+                'SyncServerOptions.onAdmit emitted an invalid outbox intent draft.'
+              );
+            }
+            if (
+              draft.idempotencyKey !== undefined &&
+              !isValidIdempotencyKey(draft.idempotencyKey)
+            ) {
+              throw new TypeError(
+                'SyncServerOptions.onAdmit emitted an invalid outbox idempotencyKey.'
+              );
+            }
+            if (outboxInputs.length >= OUTBOX_MAX_INTENTS_PER_COMMIT) {
+              throw new RangeError(
+                `Commit exceeded ${OUTBOX_MAX_INTENTS_PER_COMMIT} outbox intents.`
+              );
+            }
+            const normalized = normalizeOutboxPayload(draft.payload);
+
+            outboxInputs.push({
+              actor: effectiveGrant.actor,
+              at,
+              epoch: room.epoch,
+              hopDepth: Math.min(commitHopDepth + 1, TRIGGER_MAX_HOP_DEPTH),
+              idempotencyKey:
+                draft.idempotencyKey ?? `admit:${room.epoch}:${version}:${idx}`,
+              origin: 'admit',
+              payload: normalized.value,
+              principal: member.grant.actor,
+              topic: draft.topic,
+              ...(txId === undefined ? {} : { txId }),
+              version,
+            });
+          }
+        } catch (error) {
+          reportError(error);
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'policy', receiptHeadVersion()),
+          };
+        }
+      }
+
       if (!beforeSettle()) {
         return done(null);
       }
@@ -2705,7 +3026,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const rewritten =
       admission.text === JSON.stringify(submit.change) ? {} : { published };
-    const at = Date.now();
     const due =
       version - room.checkpointed >= checkpointEvery ||
       room.logged + bytes >= CHECKPOINT_BYTES;
@@ -2779,6 +3099,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         bytes,
         change: published,
         ...(entryMeta === undefined ? {} : { entryMeta }),
+        hopDepth: commitHopDepth,
+        origin: commitOriginValue,
         principal: member.grant.actor,
         seq,
         version,
@@ -2789,7 +3111,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         head: room.head,
         revision: room.revision,
       },
+      ...(turnMeta?.expectedLease === undefined
+        ? {}
+        : {
+            expectedLease: {
+              ...turnMeta.expectedLease,
+              now: Date.now(),
+            },
+          }),
       mark,
+      ...(outboxInputs.length > 0 ? { outbox: outboxInputs } : {}),
       owners: covered.owners,
       receipt: {
         digest,
@@ -2803,10 +3134,41 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         ? { restoredIds: v4Check.restoredIds }
         : {}),
       ...(v4Check.scopes.length > 0 ? { scopes: v4Check.scopes } : {}),
+      ...(turnMeta?.turnIdempotencyKey === undefined
+        ? {}
+        : { turnIdempotencyKey: turnMeta.turnIdempotencyKey }),
     });
 
     if (!settled.ok) {
       if (!rolledBackForHook) renewEditor(room);
+
+      if (settled.reason === 'duplicate') {
+        return {
+          kind: 'duplicate-turn',
+          outbox: settled.outbox,
+          receipt: settled.receipt,
+          revision: settled.revision,
+        };
+      }
+      if (settled.reason === 'lease') {
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(submit, 'lease', receiptHeadVersion()),
+        };
+      }
+      if (settled.reason === 'outbox-limit') {
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(
+            submit,
+            'policy',
+            receiptHeadVersion(),
+            'outbox-limit'
+          ),
+        };
+      }
 
       return { actual: settled.actual, kind: 'conflict' };
     }
@@ -2851,13 +3213,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       );
     }
 
+    if (settled.outbox.length > 0) {
+      hostHooks?.onOutboxPending?.(room.name);
+    }
+
     emitSettled({
       actor: effectiveGrant.actor,
       at,
       change: published,
       ...(entryMeta === undefined ? {} : { entryMeta }),
       epoch: room.epoch,
+      hopDepth: commitHopDepth,
+      origin: commitOriginValue,
+      ...(settled.outbox.length > 0 ? { outbox: settled.outbox } : {}),
       principal: member.grant.actor,
+      revision: room.revision,
       room: room.name,
       seq,
       source,
@@ -2924,15 +3294,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
     }
 
-    return done({
-      ...rewritten,
-      seq,
-      status: 'accepted',
-      ...(txId === undefined ? {} : { txId }),
-      type: 'receipt',
-      version,
-      writer,
-    });
+    return {
+      kind: 'receipt',
+      ...(settled.outbox.length > 0 ? { outbox: settled.outbox } : {}),
+      receipt: {
+        ...rewritten,
+        seq,
+        status: 'accepted',
+        ...(txId === undefined ? {} : { txId }),
+        type: 'receipt',
+        version,
+        writer,
+      },
+    };
   };
 
   const catchUpOf = async (
@@ -3296,7 +3670,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     recipient.sendRaw(encoded);
   };
 
-  const broadcastPresenceLeavePeer = (slot: Slot, peerId: string) => {
+  const broadcastPresenceLeavePeer = (
+    slot: Slot,
+    peerId: string,
+    expiredState?: SyncPresencePeerState
+  ) => {
     const raw = encodePresenceServerFrame({
       peer: peerId,
       type: 'presence_leave',
@@ -3307,7 +3685,26 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (other.lens !== null) {
         const hadDelivered = other.lastDeliveredPresence.delete(peerId);
 
-        if (!hadDelivered) continue;
+        if (!hadDelivered) {
+          if (!other.needsRestoredPresenceSeed) continue;
+          if (expiredState) {
+            if (expiredState.selection === null) continue;
+            if (slot.room !== null) {
+              const projected = presenceForRecipient(
+                expiredState,
+                other,
+                slot.room
+              );
+
+              if (
+                projected.selection === null &&
+                projected.meta === undefined
+              ) {
+                continue;
+              }
+            }
+          }
+        }
       } else {
         other.lastDeliveredPresence.delete(peerId);
       }
@@ -3340,6 +3737,68 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const normalizeHydratedPresence = (
+    slot: Slot,
+    presence: SyncPresencePeerState
+  ): SyncPresencePeerState =>
+    slot.room &&
+    presence.selection !== null &&
+    presence.version < slot.room.head
+      ? { ...presence, selection: null, version: slot.room.head }
+      : presence;
+
+  const hydrateSlotLeases = async (
+    name: string,
+    slot: Slot,
+    now: number
+  ): Promise<void> => {
+    const persisted = await storage.listActorLeases(name, now);
+    const activePeers = new Set<string>();
+
+    for (const entry of persisted) {
+      activePeers.add(entry.peer);
+      const existing = slot.serverPresence.get(entry.peer);
+      const normalizedPresence = normalizeHydratedPresence(
+        slot,
+        entry.presence
+      );
+
+      if (existing && existing.generation === entry.generation) {
+        existing.expiresAt = entry.expiresAt;
+        if (entry.renewedAt >= existing.renewedAt) {
+          existing.presence = normalizedPresence;
+          existing.renewedAt = entry.renewedAt;
+        } else if (normalizedPresence.version > existing.presence.version) {
+          existing.presence = normalizedPresence;
+        }
+        armServerLeaseTimer(name, slot, existing, now);
+        continue;
+      }
+      if (existing) clearTimeout(existing.timer);
+      const lease: ServerPresenceLease = {
+        actor: entry.actor,
+        epoch: entry.epoch,
+        expiresAt: entry.expiresAt,
+        generation: entry.generation,
+        peer: entry.peer,
+        presence: normalizedPresence,
+        renewedAt: entry.renewedAt,
+      };
+
+      slot.serverPresence.set(entry.peer, lease);
+      armServerLeaseTimer(name, slot, lease, now);
+    }
+
+    for (const [peerId, existing] of [...slot.serverPresence]) {
+      if (!activePeers.has(peerId)) {
+        clearTimeout(existing.timer);
+        slot.serverPresence.delete(peerId);
+        broadcastPresenceLeavePeer(slot, peerId, existing.presence);
+      }
+    }
+    slot.hydratedLeases = true;
+  };
+
   const removeServerPresenceLease = (
     name: string,
     slot: Slot,
@@ -3349,56 +3808,66 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const existing = slot.serverPresence.get(peerId);
 
     if (!existing) {
-      presenceLeaseHost?.remove(name, peerId);
-
       return false;
     }
     clearTimeout(existing.timer);
     slot.serverPresence.delete(peerId);
-    presenceLeaseHost?.remove(name, peerId);
-    if (notifyPeers) broadcastPresenceLeavePeer(slot, peerId);
+    if (notifyPeers) {
+      broadcastPresenceLeavePeer(slot, peerId, existing.presence);
+    }
 
     return true;
   };
 
-  const pruneExpiredServerLeases = (
+  const pruneRoomActorLeases = async (
     name: string,
     slot: Slot,
     now: number,
     notifyPeers: boolean
-  ): number => {
-    let removed = 0;
+  ): Promise<number> => {
+    const prunedStoragePeers = await storage.pruneActorLeases(name, now);
+    const removedPeers = new Set<string>(prunedStoragePeers);
+    const expiredStates = new Map<string, SyncPresencePeerState>();
+    let needsRefresh = false;
 
     for (const [peerId, lease] of [...slot.serverPresence]) {
-      if (lease.expiresAt <= now) {
-        removeServerPresenceLease(name, slot, peerId, notifyPeers);
-        removed += 1;
+      if (removedPeers.has(peerId)) {
+        clearTimeout(lease.timer);
+        slot.serverPresence.delete(peerId);
+        expiredStates.set(peerId, lease.presence);
+      } else if (lease.expiresAt <= now) {
+        needsRefresh = true;
       }
     }
+    if (notifyPeers) {
+      for (const peerId of removedPeers) {
+        broadcastPresenceLeavePeer(slot, peerId, expiredStates.get(peerId));
+      }
+    }
+    if (needsRefresh) {
+      await hydrateSlotLeases(name, slot, now);
+    }
 
-    return removed;
+    return removedPeers.size;
   };
 
   const clearServerPresenceLeases = (
-    name: string,
+    _name: string,
     slot: Slot,
     notifyPeers: boolean
   ) => {
     if (slot.serverPresence.size === 0) {
-      presenceLeaseHost?.clearRoom(name);
-
       return;
     }
-    const peerIds = [...slot.serverPresence.keys()];
+    const entries = [...slot.serverPresence.entries()];
 
-    for (const lease of slot.serverPresence.values()) {
+    for (const [, lease] of entries) {
       clearTimeout(lease.timer);
     }
     slot.serverPresence.clear();
-    presenceLeaseHost?.clearRoom(name);
     if (notifyPeers) {
-      for (const peerId of peerIds) {
-        broadcastPresenceLeavePeer(slot, peerId);
+      for (const [peerId, lease] of entries) {
+        broadcastPresenceLeavePeer(slot, peerId, lease.presence);
       }
     }
   };
@@ -3445,7 +3914,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         selection: nextSelection,
         version,
       };
-      presenceLeaseHost?.put(name, toLeaseSnapshot(lease));
     }
   };
 
@@ -3461,11 +3929,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const delay = Math.max(0, lease.expiresAt - now);
 
     lease.timer = setTimeout(() => {
-      const task = (slot.hookTurns[0] ?? Promise.resolve()).then(() => {
+      const task = (slot.hookTurns[0] ?? Promise.resolve()).then(async () => {
+        const fireNow = Date.now();
         const current = slot.serverPresence.get(peer);
 
         if (!current || current.generation !== generation) return;
-        removeServerPresenceLease(name, slot, peer, true);
+        if (current.expiresAt > fireNow) {
+          armServerLeaseTimer(name, slot, current, fireNow);
+
+          return;
+        }
+        await pruneRoomActorLeases(name, slot, fireNow, true).catch(() => {});
         if (
           slot.pendingTurns === 0 &&
           !slot.room &&
@@ -3479,6 +3953,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       slot.hookTurns[0] = task.catch(() => {});
     }, delay);
+    unrefTimer(lease.timer);
   };
 
   const deliverPresenceState = (
@@ -3488,13 +3963,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ) => {
     const now = Date.now();
     const activePeers: SyncPresencePeerState[] = [];
-    const roomName = slot.room?.name;
 
     for (const [peerId, lease] of [...slot.serverPresence]) {
       if (lease.expiresAt <= now) {
         clearTimeout(lease.timer);
         slot.serverPresence.delete(peerId);
-        if (roomName) presenceLeaseHost?.remove(roomName, peerId);
         continue;
       }
       if (
@@ -3646,6 +4119,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     slot.room ??= await load(name);
+    if (slot.hydratedLeases) {
+      for (const lease of slot.serverPresence.values()) {
+        lease.presence = normalizeHydratedPresence(slot, lease.presence);
+      }
+    } else {
+      await hydrateSlotLeases(name, slot, Date.now());
+    }
     refuseOtherEpochs(slot.room, slot);
     initRestoredPeers(slot.room, slot);
 
@@ -4989,49 +5469,236 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
    * without touching storage; committing turns admit their change through the
    * same grant, schema, and broadcast pipeline as a connected peer.
    */
-  const readTurnIfHead = (options?: SyncServerTurnOptions) => {
-    const ifHead = options?.ifHead;
+  type ParsedTurnOptions = Readonly<{
+    hopDepth?: number;
+    idempotencyKey?: string;
+    ifHead: Readonly<{
+      epoch: string;
+      revision?: number;
+      version?: number;
+    }> | null;
+    lease: Readonly<{ generation: number; leaseId: string }> | null;
+    origin?: string;
+  }>;
 
-    if (ifHead === undefined) return null;
-    if (
-      typeof ifHead !== 'object' ||
-      ifHead === null ||
-      typeof ifHead.epoch !== 'string' ||
-      ifHead.epoch.length === 0 ||
-      typeof ifHead.version !== 'number' ||
-      !Number.isSafeInteger(ifHead.version) ||
-      ifHead.version < 0
-    ) {
-      throw new TypeError(
-        'Sync server ifHead must have a non-empty string epoch and non-negative integer version.'
-      );
+  const parseTurnOptions = (
+    options?: SyncServerTurnOptions
+  ): ParsedTurnOptions => {
+    if (options === undefined) {
+      return { ifHead: null, lease: null };
+    }
+    if (!isPlainObject(options)) {
+      throw new TypeError('Invalid sync server turn options.');
     }
 
-    return ifHead;
+    let ifHead: ParsedTurnOptions['ifHead'] = null;
+
+    if (options.ifHead !== undefined) {
+      const raw = options.ifHead;
+
+      if (
+        !isPlainObject(raw) ||
+        typeof raw.epoch !== 'string' ||
+        raw.epoch.length === 0 ||
+        (raw.version === undefined && raw.revision === undefined)
+      ) {
+        throw new TypeError(
+          'Sync server ifHead must have a non-empty string epoch and version and/or revision.'
+        );
+      }
+      if (
+        raw.version !== undefined &&
+        (typeof raw.version !== 'number' ||
+          !Number.isSafeInteger(raw.version) ||
+          raw.version < 0)
+      ) {
+        throw new TypeError(
+          'Sync server ifHead.version must be a non-negative safe integer.'
+        );
+      }
+      if (
+        raw.revision !== undefined &&
+        (typeof raw.revision !== 'number' ||
+          !Number.isSafeInteger(raw.revision) ||
+          raw.revision < 0)
+      ) {
+        throw new TypeError(
+          'Sync server ifHead.revision must be a non-negative safe integer.'
+        );
+      }
+      ifHead = {
+        epoch: raw.epoch,
+        ...(raw.revision === undefined ? {} : { revision: raw.revision }),
+        ...(raw.version === undefined ? {} : { version: raw.version }),
+      };
+    }
+
+    let origin: string | undefined;
+    let hopDepth: number | undefined;
+    let idempotencyKey: string | undefined;
+
+    if (options.cause !== undefined) {
+      const { cause } = options;
+
+      if (
+        !isPlainObject(cause) ||
+        typeof cause.epoch !== 'string' ||
+        cause.epoch.length === 0 ||
+        typeof cause.seq !== 'number' ||
+        !Number.isSafeInteger(cause.seq) ||
+        cause.seq < 1 ||
+        !isValidOrigin(cause.origin) ||
+        typeof cause.hopDepth !== 'number' ||
+        !Number.isSafeInteger(cause.hopDepth) ||
+        cause.hopDepth < 0 ||
+        cause.hopDepth > TRIGGER_MAX_HOP_DEPTH
+      ) {
+        throw new TypeError('Invalid sync server turn cause.');
+      }
+      ({ hopDepth, origin } = cause);
+      idempotencyKey = `cause:${cause.epoch}:${cause.seq}`;
+    }
+
+    if (options.origin !== undefined) {
+      if (!isValidOrigin(options.origin)) {
+        throw new TypeError(
+          `Invalid sync server turn origin "${String(options.origin)}".`
+        );
+      }
+      ({ origin } = options);
+    }
+
+    if (options.hopDepth !== undefined) {
+      if (
+        typeof options.hopDepth !== 'number' ||
+        !Number.isSafeInteger(options.hopDepth) ||
+        options.hopDepth < 0 ||
+        options.hopDepth > TRIGGER_MAX_HOP_DEPTH
+      ) {
+        throw new RangeError(
+          `Sync server turn hopDepth must be an integer between 0 and ${TRIGGER_MAX_HOP_DEPTH}.`
+        );
+      }
+      ({ hopDepth } = options);
+    }
+
+    if (options.idempotencyKey !== undefined) {
+      if (!isValidIdempotencyKey(options.idempotencyKey)) {
+        throw new TypeError('Invalid sync server turn idempotencyKey.');
+      }
+      ({ idempotencyKey } = options);
+    }
+
+    let lease: ParsedTurnOptions['lease'] = null;
+
+    if (options.lease !== undefined) {
+      const rawLease = options.lease;
+
+      if (
+        !isPlainObject(rawLease) ||
+        typeof rawLease.generation !== 'number' ||
+        !Number.isSafeInteger(rawLease.generation) ||
+        rawLease.generation < 1
+      ) {
+        throw new TypeError(
+          'Sync server turn lease must specify a positive safe integer generation.'
+        );
+      }
+      const leaseId = rawLease.leaseId ?? 'default';
+
+      if (
+        typeof leaseId !== 'string' ||
+        !SERVER_LEASE_ID_PATTERN.test(leaseId)
+      ) {
+        throw new TypeError(
+          'Sync server turn lease.leaseId must be 1 to 64 characters matching [A-Za-z0-9._-].'
+        );
+      }
+      lease = { generation: rawLease.generation, leaseId };
+    }
+
+    return {
+      ...(hopDepth === undefined ? {} : { hopDepth }),
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      ifHead,
+      lease,
+      ...(origin === undefined ? {} : { origin }),
+    };
   };
 
-  const run = <T>(
+  const toDuplicateTurnResult = <T>(
+    epoch: string,
+    stored: StoredReceipt,
+    revision: number,
+    outbox: readonly OutboxIntent[],
+    includeCanonical: boolean
+  ): SyncServerRunResult<T> => ({
+    duplicate: true,
+    epoch,
+    ok: true,
+    ...(includeCanonical && outbox.length > 0 ? { outbox } : {}),
+    receipt: {
+      ...(includeCanonical && stored.published !== undefined
+        ? { published: stored.published }
+        : {}),
+      seq: stored.key.seq,
+      status: 'duplicate',
+      ...(stored.txId === undefined ? {} : { txId: stored.txId }),
+      type: 'receipt',
+      version: stored.version,
+      writer: stored.key.writer,
+    },
+    ...(includeCanonical ? { revision } : {}),
+    version: stored.version,
+  });
+
+  function run<T>(
+    name: string,
+    grant: SyncGrant,
+    fn: (view: SyncServerEditorView<TEditor>) => T,
+    options?: Omit<SyncServerTurnOptions, 'cause' | 'idempotencyKey'> &
+      Readonly<{ cause?: undefined; idempotencyKey?: undefined }>
+  ): Promise<Exclude<SyncServerRunResult<T>, { duplicate: true }>>;
+  function run<T>(
     name: string,
     grant: SyncGrant,
     fn: (view: SyncServerEditorView<TEditor>) => T,
     options?: SyncServerTurnOptions
-  ): Promise<SyncServerRunResult<T>> => {
-    let ifHead: Readonly<{ epoch: string; version: number }> | null;
+  ): Promise<SyncServerRunResult<T>>;
+  function run<T>(
+    name: string,
+    grant: SyncGrant,
+    fn: (view: SyncServerEditorView<TEditor>) => T,
+    options?: SyncServerTurnOptions
+  ): Promise<SyncServerRunResult<T>> {
+    let parsed: ParsedTurnOptions;
 
     try {
-      ifHead = readTurnIfHead(options);
+      parsed = parseTurnOptions(options);
     } catch (error) {
       return Promise.reject(
         error instanceof Error ? error : new Error(String(error))
       );
     }
 
+    const {
+      hopDepth: optionHopDepth,
+      idempotencyKey,
+      ifHead,
+      lease,
+      origin: optionOrigin,
+    } = parsed;
+
     return writeTurn(
       name,
       async (initialRoom, slot): Promise<SyncServerRunResult<T>> => {
         let room = initialRoom;
         const checkedGrant = readSyncGrant(grant, Date.now());
-        const failRun = (receipt: SyncReceipt): SyncServerRunResult<T> => {
+        let includeCanonical = true;
+        const failRun = (
+          receipt: SyncReceipt,
+          revision?: number
+        ): SyncServerRunResult<T> => {
           if (receipt.status === 'refused') {
             emitRefused({
               ...(checkedGrant ? { actor: checkedGrant.actor } : {}),
@@ -5047,7 +5714,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             });
           }
 
-          return { ok: false, receipt };
+          const effectiveEpoch =
+            'epoch' in receipt && receipt.epoch !== undefined
+              ? receipt.epoch
+              : room.epoch;
+
+          return {
+            epoch: effectiveEpoch,
+            ok: false,
+            receipt,
+            ...(includeCanonical
+              ? {
+                  revision: revision === undefined ? room.revision : revision,
+                }
+              : {}),
+          };
         };
 
         if (!checkedGrant) {
@@ -5060,66 +5741,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const nextSeq = async () =>
           (await storage.lastSeq(room.name, writer)) + 1;
 
-        if (ifHead) {
-          const peeked = await storage.peek(room.name);
-
-          if (
-            peeked !== null &&
-            (peeked.epoch !== room.epoch || peeked.head !== room.head)
-          ) {
-            slot.room = null;
-            if (peeked.epoch !== ifHead.epoch) {
-              return failRun({
-                epoch: peeked.epoch,
-                reason: 'epoch',
-                seq: await nextSeq(),
-                status: 'refused',
-                type: 'receipt',
-                version: peeked.head,
-                writer,
-              });
-            }
-            if (peeked.head !== ifHead.version) {
-              return failRun(
-                refusal(
-                  { seq: await nextSeq(), writer },
-                  'room-head',
-                  peeked.head
-                )
-              );
-            }
-            room = await load(name);
-            slot.room = room;
-            refuseOtherEpochs(room, slot);
-            initRestoredPeers(room, slot);
-          }
-          if (room.epoch !== ifHead.epoch) {
-            return failRun({
-              epoch: room.epoch,
-              reason: 'epoch',
-              seq: await nextSeq(),
-              status: 'refused',
-              type: 'receipt',
-              version: room.head,
-              writer,
-            });
-          }
-          if (room.head !== ifHead.version) {
-            return failRun(
-              refusal({ seq: await nextSeq(), writer }, 'room-head', room.head)
-            );
-          }
-        }
-
-        if (!room.serving) {
-          return failRun(
-            refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
-          );
-        }
-
         const runLensResolved = resolveGrantLens(name, checkedGrant);
 
         if (!runLensResolved.ok) {
+          includeCanonical = false;
           reportError(runLensResolved.error);
 
           return failRun(
@@ -5128,6 +5753,119 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
 
         const runLens = runLensResolved.lens;
+
+        includeCanonical = runLens === null;
+
+        // Refresh cached room if storage moved on another replica (including revision-only updates).
+        if (ifHead || idempotencyKey || lease) {
+          const peeked = await storage.peek(room.name);
+
+          if (
+            peeked !== null &&
+            (peeked.epoch !== room.epoch ||
+              peeked.head !== room.head ||
+              peeked.revision !== room.revision)
+          ) {
+            slot.room = null;
+            if (ifHead && peeked.epoch !== ifHead.epoch) {
+              return failRun(
+                {
+                  epoch: peeked.epoch,
+                  reason: 'epoch',
+                  seq: await nextSeq(),
+                  status: 'refused',
+                  type: 'receipt',
+                  version: peeked.head,
+                  writer,
+                },
+                peeked.revision
+              );
+            }
+            room = await load(name);
+            slot.room = room;
+            await hydrateSlotLeases(name, slot, Date.now());
+            refuseOtherEpochs(room, slot);
+            initRestoredPeers(room, slot);
+          }
+        }
+
+        if (ifHead && room.epoch !== ifHead.epoch) {
+          return failRun({
+            epoch: room.epoch,
+            reason: 'epoch',
+            seq: await nextSeq(),
+            status: 'refused',
+            type: 'receipt',
+            version: room.head,
+            writer,
+          });
+        }
+
+        // Check durable turn idempotency BEFORE lease and head/revision fences so retries
+        // of an already-committed turn return duplicate even after revision advances.
+        if (idempotencyKey !== undefined) {
+          const priorTurn = await storage.turnReceipt(
+            room.name,
+            room.epoch,
+            checkedGrant.actor,
+            idempotencyKey
+          );
+
+          if (priorTurn) {
+            return toDuplicateTurnResult<T>(
+              room.epoch,
+              priorTurn.receipt,
+              priorTurn.revision,
+              priorTurn.outbox,
+              runLens === null
+            );
+          }
+        }
+
+        let expectedLease: ExpectedActorLease | undefined;
+
+        if (lease) {
+          const now = Date.now();
+          const leasePeer = serverPresencePeerIdOf(
+            checkedGrant.actor,
+            lease.leaseId
+          );
+          const activeLeases = await storage.listActorLeases(room.name, now);
+          const active = activeLeases.find((item) => item.peer === leasePeer);
+
+          if (
+            !active ||
+            active.generation !== lease.generation ||
+            active.expiresAt <= now ||
+            (active.epoch !== null && active.epoch !== room.epoch)
+          ) {
+            return failRun(
+              refusal({ seq: await nextSeq(), writer }, 'lease', room.head)
+            );
+          }
+          expectedLease = {
+            generation: lease.generation,
+            now,
+            peer: leasePeer,
+          };
+        }
+
+        if (
+          ifHead &&
+          ((ifHead.version !== undefined && room.head !== ifHead.version) ||
+            (ifHead.revision !== undefined &&
+              room.revision !== ifHead.revision))
+        ) {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'room-head', room.head)
+          );
+        }
+
+        if (!room.serving) {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
+          );
+        }
 
         if (runLens === null && projectRead && checkedGrant.access === 'read') {
           return failRun(
@@ -5160,7 +5898,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ...(runLens !== null ? { lens: runLens } : {}),
         }) as SyncServerEditorView<TEditor>;
         let changes: DocumentChange | undefined;
+        let annotatedOrigin: CommitOrigin | undefined;
         const stop = editor.subscribeCommit((commit) => {
+          const stamped = commit.annotations[commitOrigin.key] as
+            | CommitOrigin
+            | undefined;
+
+          if (stamped && annotatedOrigin === undefined) {
+            annotatedOrigin = stamped;
+          }
           if (commit.changes.empty) return;
           changes = changes ? changes.compose(commit.changes) : commit.changes;
         });
@@ -5184,11 +5930,138 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           stop();
         }
 
+        const resolvedOrigin =
+          optionOrigin ??
+          (annotatedOrigin && isValidOrigin(annotatedOrigin.origin)
+            ? annotatedOrigin.origin
+            : 'server');
+        const resolvedHopDepth =
+          optionHopDepth ??
+          (annotatedOrigin &&
+          Number.isSafeInteger(annotatedOrigin.hopDepth) &&
+          annotatedOrigin.hopDepth >= 0
+            ? Math.min(annotatedOrigin.hopDepth, TRIGGER_MAX_HOP_DEPTH)
+            : 0);
+        const turnMeta: SettleTurnMeta = {
+          ...(expectedLease === undefined ? {} : { expectedLease }),
+          hopDepth: resolvedHopDepth,
+          origin: resolvedOrigin,
+          ...(idempotencyKey === undefined
+            ? {}
+            : {
+                turnIdempotencyKey: {
+                  actor: checkedGrant.actor,
+                  key: idempotencyKey,
+                },
+              }),
+        };
+
         if (!changes || changes.empty) {
+          if (idempotencyKey === undefined) {
+            return {
+              epoch: room.epoch,
+              ok: true,
+              receipt: null,
+              ...(runLens === null ? { revision: room.revision } : {}),
+              value,
+              version: room.head,
+            };
+          }
+          if (checkedGrant.access === 'read') {
+            return failRun(
+              refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+            );
+          }
+
+          // Keyed zero-change turn settles a durable `satisfied` receipt so retries return `duplicate: true`.
+          const emptySubmit = {
+            base: room.head,
+            change: DocumentChange.empty.toJSON(),
+            ...(ifHead
+              ? { exactHead: true as const, expectedEpoch: ifHead.epoch }
+              : {}),
+            seq: await nextSeq(),
+            writer,
+          };
+          const emptyOutcome = await settleIn(
+            room,
+            { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
+            {
+              ...emptySubmit,
+              digest: await digestOf(emptySubmit),
+              type: 'submit',
+            },
+            'server',
+            () => !isGrantExpired(checkedGrant, Date.now()),
+            undefined,
+            false,
+            undefined,
+            runLens,
+            turnMeta
+          );
+
+          if (emptyOutcome.kind === 'duplicate-turn') {
+            if (emptyOutcome.revision > room.revision) {
+              slot.room = null;
+            }
+
+            return toDuplicateTurnResult<T>(
+              room.epoch,
+              emptyOutcome.receipt,
+              emptyOutcome.revision,
+              emptyOutcome.outbox,
+              runLens === null
+            );
+          }
+          if (emptyOutcome.kind === 'conflict') {
+            slot.room = null;
+            if (
+              emptyOutcome.actual &&
+              emptyOutcome.actual.epoch !== (ifHead?.epoch ?? room.epoch)
+            ) {
+              return failRun(
+                {
+                  epoch: emptyOutcome.actual.epoch,
+                  reason: 'epoch',
+                  seq: emptySubmit.seq,
+                  status: 'refused',
+                  type: 'receipt',
+                  version: emptyOutcome.actual.head,
+                  writer,
+                },
+                emptyOutcome.actual.revision
+              );
+            }
+
+            return failRun(
+              refusal(
+                { seq: emptySubmit.seq, writer },
+                ifHead ? 'room-head' : 'lost',
+                emptyOutcome.actual?.head ?? room.head
+              ),
+              emptyOutcome.actual?.revision
+            );
+          }
+          if (emptyOutcome.kind === 'retry-hook') {
+            return failRun(
+              refusal({ seq: emptySubmit.seq, writer }, 'room-head', room.head)
+            );
+          }
+          if (
+            !emptyOutcome.receipt ||
+            emptyOutcome.receipt.status === 'refused'
+          ) {
+            return failRun(
+              emptyOutcome.receipt ??
+                refusal({ seq: emptySubmit.seq, writer }, 'grant', room.head)
+            );
+          }
+
           return {
             epoch: room.epoch,
             ok: true,
-            receipt: null,
+            receipt: emptyOutcome.receipt,
+            ...(runLens === null ? { revision: room.revision } : {}),
             value,
             version: room.head,
           };
@@ -5225,8 +6098,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             undefined,
             hookRetries > 0,
             undefined,
-            runLens
+            runLens,
+            turnMeta
           );
+
+          if (outcome.kind === 'duplicate-turn') {
+            if (outcome.revision > room.revision) {
+              slot.room = null;
+            }
+
+            return toDuplicateTurnResult<T>(
+              room.epoch,
+              outcome.receipt,
+              outcome.revision,
+              outcome.outbox,
+              runLens === null
+            );
+          }
 
           if (outcome.kind === 'retry-hook') {
             if (!slot.room) {
@@ -5235,25 +6123,34 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             const nextRoom = slot.room;
 
             if (nextRoom.epoch !== (ifHead?.epoch ?? room.epoch)) {
-              return failRun({
-                epoch: nextRoom.epoch,
-                reason: 'epoch',
-                seq: submit.seq,
-                status: 'refused',
-                type: 'receipt',
-                version: nextRoom.head,
-                writer,
-              });
+              return failRun(
+                {
+                  epoch: nextRoom.epoch,
+                  reason: 'epoch',
+                  seq: submit.seq,
+                  status: 'refused',
+                  type: 'receipt',
+                  version: nextRoom.head,
+                  writer,
+                },
+                nextRoom.revision
+              );
             }
             if (ifHead) {
               return failRun(
-                refusal({ seq: submit.seq, writer }, 'room-head', nextRoom.head)
+                refusal(
+                  { seq: submit.seq, writer },
+                  'room-head',
+                  nextRoom.head
+                ),
+                nextRoom.revision
               );
             }
             hookRetries += 1;
             if (hookRetries >= 4) {
               return failRun(
-                refusal({ seq: submit.seq, writer }, 'lost', nextRoom.head)
+                refusal({ seq: submit.seq, writer }, 'lost', nextRoom.head),
+                nextRoom.revision
               );
             }
             room = nextRoom;
@@ -5268,15 +6165,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               outcome.actual &&
               outcome.actual.epoch !== (ifHead?.epoch ?? room.epoch)
             ) {
-              return failRun({
-                epoch: outcome.actual.epoch,
-                reason: 'epoch',
-                seq: submit.seq,
-                status: 'refused',
-                type: 'receipt',
-                version: outcome.actual.head,
-                writer,
-              });
+              return failRun(
+                {
+                  epoch: outcome.actual.epoch,
+                  reason: 'epoch',
+                  seq: submit.seq,
+                  status: 'refused',
+                  type: 'receipt',
+                  version: outcome.actual.head,
+                  writer,
+                },
+                outcome.actual.revision
+              );
             }
 
             return failRun(
@@ -5284,7 +6184,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 { seq: submit.seq, writer },
                 ifHead ? 'room-head' : 'lost',
                 outcome.actual?.head ?? room.head
-              )
+              ),
+              outcome.actual?.revision
             );
           }
 
@@ -5297,12 +6198,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             );
           }
 
-          return { epoch: room.epoch, ok: true, receipt, value };
+          return {
+            epoch: room.epoch,
+            ok: true,
+            ...(runLens === null && outcome.outbox && outcome.outbox.length > 0
+              ? { outbox: outcome.outbox }
+              : {}),
+            receipt,
+            ...(runLens === null ? { revision: room.revision } : {}),
+            value,
+            version: room.head,
+          };
         }
       },
       { nestedKind: 'write' }
     );
-  };
+  }
 
   /**
    * Runs `fn` on the room editor at the head, then admits its change as a
@@ -5648,13 +6559,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const slot = slots.get(name);
     let doc: JsonEditorValue;
     let epoch: string;
+    let headRevision: number | undefined;
     let schema: string;
     let version: number;
     let validationEditor: AnyEditor | null = null;
 
     if (requestedVersion === undefined && slot?.room && slot.room.serving) {
       doc = documentOf(slot.room.value);
-      ({ epoch, head: version, schema } = slot.room);
+      ({ epoch, head: version, revision: headRevision, schema } = slot.room);
       validationEditor = slot.room.editor;
     } else {
       const snapshot = await storage.readSnapshot(name, requestedVersion);
@@ -5671,6 +6583,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       doc = documentOf(baseValue);
       ({ epoch, schema } = snapshot.room);
+      if (requestedVersion === undefined) {
+        headRevision = snapshot.room.revision;
+      }
       version = targetVersion;
     }
 
@@ -5715,6 +6630,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       document: finalDoc,
       epoch,
       ...(shouldProject ? { projected: true as const } : {}),
+      ...(!shouldProject && headRevision !== undefined
+        ? { revision: headRevision }
+        : {}),
       schema,
       version: returnedVersion,
     });
@@ -5825,16 +6743,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   /**
-   * Publishes or clears (`presence: null`) an ephemeral non-socket presence
-   * lease for a server actor inside the room's serialized turn queue without
-   * writing to `SyncStorage`.
+   * Acquires, renews, or clears (`presence: null`) a durable TTL-leased
+   * headless actor presence slot in `SyncStorage` and broadcasts live presence.
    */
   const setPresence = async (
     name: string,
     grant: SyncGrant,
     presence: SyncServerPresenceInput | null,
     options?: SyncServerPresenceOptions
-  ): Promise<void> => {
+  ): Promise<SyncActorLeaseResult> => {
     const initialNow = Date.now();
     const checkedGrant = readSyncGrant(grant, initialNow);
 
@@ -5843,6 +6760,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     let leaseId = 'default';
+    let expectedGeneration: number | undefined;
 
     if (options !== undefined) {
       if (!isPlainObject(options)) {
@@ -5858,6 +6776,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           );
         }
         ({ leaseId } = options);
+      }
+      if (options.expectedGeneration !== undefined) {
+        if (
+          typeof options.expectedGeneration !== 'number' ||
+          !Number.isSafeInteger(options.expectedGeneration) ||
+          options.expectedGeneration < 0
+        ) {
+          throw new RangeError(
+            'SyncServer.setPresence expectedGeneration must be a non-negative safe integer.'
+          );
+        }
+        ({ expectedGeneration } = options);
       }
     }
 
@@ -5928,13 +6858,30 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return enqueueSlotTurn(
       name,
       slot,
-      () => {
+      async (): Promise<SyncActorLeaseResult> => {
         const now = Date.now();
 
         if (presence === null) {
-          removeServerPresenceLease(name, slot, peerId, true);
+          const removed = await storage.removeActorLease(
+            name,
+            peerId,
+            expectedGeneration
+          );
 
-          return;
+          if (!removed.ok) {
+            return {
+              actualGeneration: removed.actualGeneration,
+              ok: false,
+              reason: 'generation',
+            };
+          }
+          const hadCached = removeServerPresenceLease(name, slot, peerId, true);
+
+          if (removed.removed && !hadCached) {
+            broadcastPresenceLeavePeer(slot, peerId);
+          }
+
+          return { lease: null, ok: true };
         }
 
         if (isGrantExpired(checkedGrant, now)) {
@@ -5950,44 +6897,124 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           throw new TypeError('Invalid or expired sync grant.');
         }
 
-        if (
-          requestedEpoch !== undefined &&
-          slot.room &&
-          requestedEpoch !== slot.room.epoch
-        ) {
-          return;
+        if (requestedEpoch !== undefined) {
+          const peekedRoom = slot.room ? null : await storage.peek(name);
+          const loadedEpoch = slot.room?.epoch ?? peekedRoom?.epoch ?? null;
+
+          if (loadedEpoch !== null && requestedEpoch !== loadedEpoch) {
+            const currentCached = slot.serverPresence.get(peerId);
+
+            return {
+              actualGeneration:
+                currentCached && currentCached.expiresAt > now
+                  ? currentCached.generation
+                  : null,
+              ok: false,
+              reason: 'epoch',
+            };
+          }
         }
 
-        pruneExpiredServerLeases(name, slot, now, true);
+        const lensResolved = resolveGrantLens(name, checkedGrant);
 
-        const existing = slot.serverPresence.get(peerId);
-
-        if (
-          !existing &&
-          slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES
-        ) {
-          throw new RangeError(
-            `SyncServer.setPresence supports at most ${MAX_SERVER_PRESENCE_LEASES} active leases per room.`
-          );
+        if (!lensResolved.ok) {
+          throw lensResolved.error;
         }
 
-        const projectedSender = isProjectedGrant(checkedGrant, name);
-        const effectiveSelection = projectedSender ? null : parsedSelection;
-        const effectiveMeta = projectedSender ? undefined : parsedMeta;
-
+        const activeLens = lensResolved.lens;
+        let effectiveSelection: SyncWireSelection | null = null;
+        let effectiveMeta: SyncPresenceMeta | undefined;
         let effectiveVersion: number;
 
-        if (effectiveSelection !== null) {
-          const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
+        if (activeLens !== null) {
+          if (parsedSelection !== null) {
+            if (!slot.room) {
+              const peeked = await storage.peek(name);
 
-          if (resolvedVersion === null) {
-            throw new TypeError(
-              'SyncServer.setPresence requires version when selection is non-null on an unloaded room.'
+              if (!peeked) {
+                throw new TypeError(
+                  'SyncServer.setPresence cannot map a projected lens selection on an absent room.'
+                );
+              }
+              slot.room = await load(name);
+            } else if (
+              requestedVersion !== undefined &&
+              requestedVersion !== slot.room.head
+            ) {
+              const peeked = await storage.peek(name);
+
+              if (
+                peeked &&
+                (peeked.epoch !== slot.room.epoch ||
+                  peeked.head !== slot.room.head)
+              ) {
+                slot.room = await load(name);
+              }
+            }
+            if (
+              requestedEpoch !== undefined &&
+              requestedEpoch !== slot.room.epoch
+            ) {
+              const currentCached = slot.serverPresence.get(peerId);
+
+              return {
+                actualGeneration:
+                  currentCached && currentCached.expiresAt > now
+                    ? currentCached.generation
+                    : null,
+                ok: false,
+                reason: 'epoch',
+              };
+            }
+            if (
+              requestedVersion !== undefined &&
+              requestedVersion !== slot.room.head
+            ) {
+              throw new RangeError(
+                'SyncServer.setPresence projected selection version does not match current room head.'
+              );
+            }
+            const proj = projectLensForRoom(
+              slot.room,
+              checkedGrant,
+              activeLens
             );
+
+            if (!proj.ok) {
+              throw proj.error;
+            }
+            effectiveSelection = mapLensPresenceToCanonical(
+              proj.snapshot,
+              parsedSelection
+            );
+            effectiveVersion = slot.room.head;
+          } else {
+            effectiveSelection = null;
+            effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
           }
-          effectiveVersion = resolvedVersion;
-        } else {
+          effectiveMeta =
+            checkedGrant.access !== 'read' && effectiveSelection !== null
+              ? parsedMeta
+              : undefined;
+        } else if (projectRead && checkedGrant.access === 'read') {
+          effectiveSelection = null;
+          effectiveMeta = undefined;
           effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
+        } else {
+          effectiveSelection = parsedSelection;
+          effectiveMeta = parsedMeta;
+          if (effectiveSelection !== null) {
+            const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
+
+            if (resolvedVersion === null) {
+              throw new TypeError(
+                'SyncServer.setPresence requires version when selection is non-null on an unloaded room.'
+              );
+            }
+            effectiveVersion = resolvedVersion;
+          } else {
+            effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
+          }
         }
 
         const nextPresence: SyncPresencePeerState = {
@@ -5997,85 +7024,155 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           selection: effectiveSelection,
           version: effectiveVersion,
         };
-        const generation = (existing?.generation ?? 0) + 1;
+        const storedEpoch = requestedEpoch ?? slot.room?.epoch ?? null;
+        const putResult = await storage.putActorLease(name, {
+          actor: checkedGrant.actor,
+          epoch: storedEpoch,
+          ...(expectedGeneration === undefined ? {} : { expectedGeneration }),
+          expiresAt,
+          leaseId,
+          maxLeases: maxActorLeases,
+          now,
+          peer: peerId,
+          presence: nextPresence,
+          ttlMs,
+        });
+
+        if (!putResult.ok) {
+          if (putResult.reason === 'limit') {
+            throw new RangeError(
+              `SyncServer.setPresence supports at most ${maxActorLeases} active leases per room.`
+            );
+          }
+
+          return {
+            actualGeneration: putResult.actualGeneration,
+            ok: false,
+            reason: 'generation',
+          };
+        }
+
+        const existing = slot.serverPresence.get(peerId);
 
         if (existing) clearTimeout(existing.timer);
 
         const nextLease: ServerPresenceLease = {
-          actor: checkedGrant.actor,
-          epoch: requestedEpoch ?? slot.room?.epoch ?? null,
-          expiresAt,
-          generation,
-          peer: peerId,
-          presence: nextPresence,
+          actor: putResult.lease.actor,
+          epoch: putResult.lease.epoch,
+          expiresAt: putResult.lease.expiresAt,
+          generation: putResult.lease.generation,
+          peer: putResult.lease.peer,
+          presence: putResult.lease.presence,
+          renewedAt: putResult.lease.renewedAt,
         };
 
         slot.serverPresence.set(peerId, nextLease);
-        presenceLeaseHost?.put(name, toLeaseSnapshot(nextLease));
         armServerLeaseTimer(name, slot, nextLease, now);
-        broadcastPresenceToAll(slot, nextPresence);
+        hostHooks?.onLeaseDeadline?.(name, nextLease.expiresAt);
+        broadcastPresenceToAll(slot, nextLease.presence);
+
+        return { lease: putResult.lease, ok: true };
       },
       { checkUnload: true, nestedKind: 'control' }
     );
   };
 
+  const listActorLeases = (name: string): Promise<readonly SyncActorLease[]> =>
+    storage.listActorLeases(name, Date.now());
+
+  const listOutbox = (
+    name: string,
+    options?: SyncOutboxListOptions
+  ): Promise<readonly OutboxIntent[]> => storage.listOutbox(name, options);
+
+  const claimOutbox = (
+    name: string,
+    options: SyncOutboxClaimOptions
+  ): Promise<readonly ClaimedOutboxIntent[]> =>
+    storage.claimOutbox(name, options);
+
+  const ackOutbox = (
+    name: string,
+    options: SyncOutboxAckOptions
+  ): Promise<SyncOutboxAckResult> => storage.ackOutbox(name, options);
+
+  const listOutboxRooms = (limit?: number): Promise<readonly string[]> =>
+    storage.listOutboxRooms(Date.now(), limit);
+
+  const getProjectionCursor = (
+    name: string,
+    consumer: string
+  ): Promise<SyncProjectionCursor | null> =>
+    storage.getProjectionCursor(name, consumer);
+
+  const commitProjectionCursor = (
+    name: string,
+    consumer: string,
+    cursorUpdate: SyncProjectionCursorCommit
+  ): Promise<SyncProjectionCursorCommitResult> =>
+    storage.commitProjectionCursor(name, consumer, cursorUpdate);
+
+  const readProjectionDelta = async (
+    name: string,
+    consumer: string,
+    options?: Readonly<{ limit?: number }>
+  ): Promise<SyncProjectionDelta | null> => {
+    const read = await storage.readProjectionDelta(name, consumer, options);
+
+    if (!read) return null;
+    if (read.kind !== 'snapshot') return read;
+
+    const { baseValue } = replayEntries(
+      name,
+      read.checkpoint,
+      read.entries,
+      read.version
+    );
+
+    return {
+      cursor: read.cursor,
+      document: documentOf(baseValue),
+      epoch: read.epoch,
+      floor: read.floor,
+      kind: 'snapshot',
+      room: read.room,
+      version: read.version,
+    };
+  };
+
+  hostHooks?.registerPruner?.((name, now) => {
+    const slot = slotOf(name);
+
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        await pruneRoomActorLeases(name, slot, now, true);
+      },
+      { checkUnload: true, nestedKind: 'control', touchIdle: false }
+    );
+  });
+
   const server: SyncServer<TEditor> = {
+    ackOutbox,
     broadcast,
+    claimOutbox,
+    commitProjectionCursor,
     connect,
     disconnect,
     getDocument,
+    getProjectionCursor,
+    listActorLeases,
+    listOutbox,
+    listOutboxRooms,
     listPeers,
+    readProjectionDelta,
     resetEpoch,
     run,
     setPresence,
     update,
     updateGrant,
   };
-
-  SERVER_LEASE_HOOKS.set(setPresence, {
-    hydrateLeases: (name, leases) => {
-      if (leases.length === 0) return;
-
-      const slot = slotOf(name);
-      const now = Date.now();
-
-      for (const entry of leases) {
-        if (
-          !slot.serverPresence.has(entry.peer) &&
-          slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES
-        ) {
-          break;
-        }
-        const lease: ServerPresenceLease = {
-          actor: entry.actor,
-          epoch: entry.epoch,
-          expiresAt: entry.expiresAt,
-          generation: entry.generation,
-          peer: entry.peer,
-          presence: entry.presence,
-        };
-
-        slot.serverPresence.set(entry.peer, lease);
-        if (entry.expiresAt > now) {
-          armServerLeaseTimer(name, slot, lease, now);
-        }
-      }
-    },
-    pruneLeases: (name, now) => {
-      const slot = slots.get(name);
-
-      if (!slot || slot.serverPresence.size === 0) return Promise.resolve();
-
-      return enqueueSlotTurn(
-        name,
-        slot,
-        () => {
-          pruneExpiredServerLeases(name, slot, now, true);
-        },
-        { checkUnload: true, nestedKind: 'control', touchIdle: false }
-      );
-    },
-  });
 
   return server;
 };

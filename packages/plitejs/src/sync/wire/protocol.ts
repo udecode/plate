@@ -187,6 +187,7 @@ export type SyncSubmitRefusal =
   | 'grant'
   | 'hello'
   | 'invalid'
+  | 'lease'
   | 'lost'
   | 'normalized'
   | 'policy'
@@ -234,6 +235,8 @@ export type SyncDocumentSnapshot = Readonly<{
   document: JsonEditorValue;
   epoch: string;
   projected?: true;
+  /** Monotonic durable room revision on canonical head reads (`version` omitted, non-projected). */
+  revision?: number;
   schema: string;
   version: number;
 }>;

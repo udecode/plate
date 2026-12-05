@@ -1393,6 +1393,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'outbox-actor-leases-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:outbox-actor-leases-invariants',
+    light: 'pnpm check:outbox-actor-leases-invariants --light',
+    invariant:
+      'Pure synchronous defineTrigger origin/hopDepth fencing, atomic outbox commit/dedup/cap-rollback/claim-ack token fencing and reset survival, durable projection cursor delta/compaction/reset/CAS parity, durable actor lease monotonic generation fencing under overlapping async races, and #13 lens non-interference hold.',
+    fix: 'Fix packages/plitejs/src/core/trigger.ts or packages/plitejs/src/sync/{server,cloudflare,postgres}/ and rerun pnpm check outbox-actor-leases-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/outbox-actor-leases-invariants.ts',
+      'packages/plitejs/src/core/trigger.ts',
+      'packages/plitejs/src/sync/server/storage.ts',
+      'packages/plitejs/src/sync/server/storage-helpers.ts',
+      'packages/plitejs/src/sync/server/memory-storage.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/cloudflare/storage.ts',
+      'packages/plitejs/src/sync/cloudflare/room.ts',
+      'packages/plitejs/src/sync/postgres/storage.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'blob-store-invariants',
     cores: 2,
     private: true,

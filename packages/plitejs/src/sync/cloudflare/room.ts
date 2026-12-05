@@ -1,12 +1,11 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import {
   createSyncServer,
-  hydrateSyncServerPresenceLeases,
-  pruneSyncServerPresenceLeases,
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
   type SyncServer,
+  type SyncServerHostHooks,
   type SyncServerOptions as InternalSyncServerOptions,
 } from '../server/server';
 import type { SyncStorage } from '../server/storage';
@@ -49,27 +48,28 @@ type Held = {
 };
 
 const answer = (status: number) => new Response(null, { status });
-const ROOM_LEASE_ALARM_HOOKS = new WeakMap<
-  object,
-  (deadline: number) => void
->();
 
-const roomLeaseHookKeyOf = (server: object): object => {
-  const candidate = (server as { setPresence?: unknown }).setPresence;
+/** Options for `SyncRoomHost` alarm-driven outbox draining. */
+export type SyncRoomHostOptions<TServer> = Readonly<{
+  onOutboxPending?: (
+    context: Readonly<{ room: string; server: TServer }>
+  ) => Promise<void> | void;
+}>;
 
-  return typeof candidate === 'function' ? candidate : server;
-};
+type SyncRoomServerFactory<TServer> = (
+  hooks: SyncServerHostHooks
+) => Readonly<{ server: TServer; storage: SyncStorage }>;
 
 /**
  * Runs a sync room's connections on a Durable Object's hibernatable sockets.
  * Each socket keeps only a tiny `{ peer, version: 2 }` attachment (`< 128 B`),
- * while durable grant, state, deadline, and presence data live in the private
- * DO SQLite `sync_connections` and `sync_presence_leases` tables.
+ * while durable grant/connection state lives in `sync_connections` and durable
+ * actor leases, outbox intents, and projection cursors live in `sqliteStorage`.
  */
 export class SyncRoomHost<
   TServer extends Readonly<{ connect: SyncConnect }> = SyncServer,
 > {
-  /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
+  /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
   #alarmChain: Promise<void> = Promise.resolve();
@@ -78,13 +78,48 @@ export class SyncRoomHost<
   readonly #coreStateByPeer = new Map<string, string>();
   readonly #dirtyPresence = new Map<string, SyncPresencePeerState | null>();
   readonly #held = new Map<RoomSocket, Held>();
+  readonly #onOutboxPending?: (
+    context: Readonly<{ room: string; server: TServer }>
+  ) => Promise<void> | void;
+  #outboxConsecutiveStalls = 0;
+  #outboxDirty = false;
   #presenceTimer: ReturnType<typeof setTimeout> | null = null;
+  #pruneLeases: ((room: string, now: number) => Promise<void>) | null = null;
   readonly #state: RoomState;
+  readonly #storage: SyncStorage | null;
 
-  constructor(state: RoomState, server: TServer) {
-    this.server = server;
+  constructor(
+    state: RoomState,
+    serverOrFactory: TServer | SyncRoomServerFactory<TServer>,
+    hostOptions?: SyncRoomHostOptions<TServer>
+  ) {
     this.#state = state;
     this.#connections = createConnectionStore(state.storage);
+    this.#onOutboxPending = hostOptions?.onOutboxPending;
+
+    if (typeof serverOrFactory === 'function') {
+      const created = serverOrFactory({
+        onLeaseDeadline: (_room, deadline) => {
+          void this.#ensureAlarm(deadline);
+        },
+        onOutboxPending: () => {
+          if (this.#onOutboxPending) {
+            this.#outboxConsecutiveStalls = 0;
+            this.#outboxDirty = true;
+            void this.#ensureAlarm(Date.now());
+          }
+        },
+        registerPruner: (prune) => {
+          this.#pruneLeases = prune;
+        },
+      });
+
+      this.server = created.server;
+      this.#storage = created.storage;
+    } else {
+      this.server = serverOrFactory;
+      this.#storage = null;
+    }
 
     if (
       typeof state.setWebSocketAutoResponse === 'function' &&
@@ -96,30 +131,33 @@ export class SyncRoomHost<
     }
 
     const room = state.id.name;
-
-    ROOM_LEASE_ALARM_HOOKS.set(roomLeaseHookKeyOf(server), (deadline) => {
-      void this.#ensureAlarm(deadline);
-    });
-
     const now = Date.now();
-    const persistedLeases = room ? this.#connections.loadLeases() : [];
-
-    if (room && persistedLeases.length > 0) {
-      hydrateSyncServerPresenceLeases(server, room, persistedLeases);
-    }
-
     const sockets = state.getWebSockets();
+    const hasWakeWork = () => {
+      try {
+        const leaseRows = state.storage.sql
+          .exec('SELECT 1 FROM actor_leases LIMIT 1')
+          .toArray();
+
+        if (leaseRows.length > 0) return true;
+        if (this.#onOutboxPending) {
+          const outboxRows = state.storage.sql
+            .exec('SELECT 1 FROM outbox WHERE acked_at IS NULL LIMIT 1')
+            .toArray();
+
+          if (outboxRows.length > 0) return true;
+        }
+      } catch {
+        // Tables not created yet on a cold room.
+      }
+
+      return false;
+    };
 
     if (sockets.length === 0) {
       this.#connections.clearAll();
-      if (room && persistedLeases.length > 0) {
-        this.#connections.pruneExpiredLeases(now);
-        void pruneSyncServerPresenceLeases(server, room, now);
-        const nextLease = this.#connections.nextLeaseDeadline();
-
-        if (nextLease !== null) {
-          void this.#ensureAlarm(nextLease);
-        }
+      if (room && this.#storage && hasWakeWork()) {
+        void this.#reconcileStorageOnWake(room, now);
       }
 
       return;
@@ -150,16 +188,8 @@ export class SyncRoomHost<
       }
     }
 
-    if (room && persistedLeases.length > 0) {
-      if (persistedLeases.some((lease) => lease.expiresAt <= now)) {
-        this.#connections.pruneExpiredLeases(now);
-        void pruneSyncServerPresenceLeases(server, room, now);
-      }
-      const nextLease = this.#connections.nextLeaseDeadline();
-
-      if (nextLease !== null) {
-        void this.#ensureAlarm(nextLease);
-      }
+    if (room && this.#storage && hasWakeWork()) {
+      void this.#reconcileStorageOnWake(room, now);
     }
 
     const stalePeers: string[] = [];
@@ -173,9 +203,10 @@ export class SyncRoomHost<
   }
 
   /**
-   * Enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines, cleans up
-   * orphaned rows lacking a live socket, and schedules the next sync alarm
-   * without ever clearing or overwriting an earlier subclass alarm.
+   * Enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines, prunes
+   * expired durable actor leases, invokes `onOutboxPending` when pending outbox
+   * intents exist, cleans up orphaned rows lacking a live socket, and schedules
+   * the next sync alarm without clobbering an earlier subclass alarm.
    */
   async alarm(): Promise<void> {
     this.#flushDirtyPresence();
@@ -208,14 +239,47 @@ export class SyncRoomHost<
       }
     }
 
-    this.#connections.pruneExpiredLeases(now);
     const room = this.#state.id.name;
+    let outboxRan = false;
+    let outboxMadeProgress = false;
+    let alarmErrored = false;
 
-    if (room) {
-      await pruneSyncServerPresenceLeases(this.server, room, now);
+    try {
+      if (room) {
+        if (this.#pruneLeases) {
+          await this.#pruneLeases(room, now);
+        } else if (this.#storage) {
+          await this.#storage.pruneActorLeases(room, now);
+        }
+
+        if (this.#onOutboxPending && this.#storage) {
+          const before = this.#outboxPendingSnapshot(now);
+
+          if (before.claimable > 0) {
+            outboxRan = true;
+            this.#outboxDirty = false;
+            await this.#onOutboxPending({ room, server: this.server });
+            const after = this.#outboxPendingSnapshot(Date.now());
+
+            outboxMadeProgress =
+              after.claimable < before.claimable ||
+              after.firstSeq !== before.firstSeq;
+            if (outboxMadeProgress || after.claimable === 0) {
+              this.#outboxConsecutiveStalls = 0;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      alarmErrored = true;
+      throw error;
+    } finally {
+      await this.#rearmAfterAlarm(now, {
+        alarmErrored,
+        outboxMadeProgress,
+        outboxRan,
+      });
     }
-
-    await this.#rearmAfterAlarm(now);
   }
 
   fetch(request: Request): Response {
@@ -266,6 +330,31 @@ export class SyncRoomHost<
 
   webSocketError(socket: RoomSocket) {
     this.#drop(socket);
+  }
+
+  async #reconcileStorageOnWake(room: string, now: number): Promise<void> {
+    if (!this.#storage) return;
+    try {
+      if (this.#pruneLeases) {
+        await this.#pruneLeases(room, now);
+      } else {
+        await this.#storage.pruneActorLeases(room, now);
+      }
+      const nextLease = await this.#storage.nextLeaseDeadline(room);
+
+      if (nextLease !== null) {
+        await this.#ensureAlarm(nextLease);
+      }
+      if (this.#onOutboxPending) {
+        const nextOutbox = this.#nextOutboxAlarmDeadline(now);
+
+        if (nextOutbox !== null) {
+          await this.#ensureAlarm(nextOutbox);
+        }
+      }
+    } catch {
+      // Best-effort wake reconciliation; never crash DO construction.
+    }
   }
 
   #hold(
@@ -495,21 +584,111 @@ export class SyncRoomHost<
     });
   }
 
-  #rearmAfterAlarm(now: number): Promise<void> {
+  #outboxPendingSnapshot(now: number): Readonly<{
+    claimable: number;
+    firstSeq: number | null;
+    nextClaimExpiry: number | null;
+  }> {
+    try {
+      const [claimableRow] = this.#state.storage.sql
+        .exec(
+          'SELECT COUNT(*) AS count, MIN(seq) AS first_seq FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?)',
+          now
+        )
+        .toArray();
+      const [expiryRow] = this.#state.storage.sql
+        .exec(
+          'SELECT MIN(claim_expires_at) AS next_expiry FROM outbox WHERE acked_at IS NULL AND claim_expires_at > ?',
+          now
+        )
+        .toArray();
+
+      return {
+        claimable: Number(claimableRow?.count ?? 0),
+        firstSeq:
+          claimableRow?.first_seq === null ||
+          claimableRow?.first_seq === undefined
+            ? null
+            : Number(claimableRow.first_seq),
+        nextClaimExpiry:
+          expiryRow?.next_expiry === null ||
+          expiryRow?.next_expiry === undefined
+            ? null
+            : Number(expiryRow.next_expiry),
+      };
+    } catch {
+      return { claimable: 0, firstSeq: null, nextClaimExpiry: null };
+    }
+  }
+
+  #nextOutboxAlarmDeadline(
+    now: number,
+    alarmInfo?: Readonly<{
+      alarmErrored: boolean;
+      outboxMadeProgress: boolean;
+      outboxRan: boolean;
+    }>
+  ): number | null {
+    if (!this.#onOutboxPending || !this.#storage) return null;
+    if (this.#outboxDirty) {
+      this.#outboxDirty = false;
+
+      return now;
+    }
+
+    const snap = this.#outboxPendingSnapshot(now);
+    let next: number | null = snap.nextClaimExpiry;
+
+    if (snap.claimable > 0) {
+      let retryAt = now;
+
+      if (alarmInfo?.outboxRan || alarmInfo?.alarmErrored) {
+        if (alarmInfo.outboxMadeProgress && !alarmInfo.alarmErrored) {
+          this.#outboxConsecutiveStalls = 0;
+          retryAt = now + 50;
+        } else {
+          const backoffMs = Math.min(
+            60_000,
+            1000 * 2 ** Math.min(this.#outboxConsecutiveStalls, 6)
+          );
+
+          this.#outboxConsecutiveStalls += 1;
+          retryAt = now + backoffMs;
+        }
+      }
+
+      next = next === null ? retryAt : Math.min(next, retryAt);
+    }
+
+    return next;
+  }
+
+  #rearmAfterAlarm(
+    now: number,
+    alarmInfo?: Readonly<{
+      alarmErrored: boolean;
+      outboxMadeProgress: boolean;
+      outboxRan: boolean;
+    }>
+  ): Promise<void> {
     if (typeof this.#state.storage.setAlarm !== 'function') {
       return Promise.resolve();
     }
 
     return this.#runAlarmStep(async () => {
       try {
+        const room = this.#state.id.name;
         const nextConnection = this.#connections.nextDeadline();
-        const nextLease = this.#connections.nextLeaseDeadline();
+        const nextLease =
+          room && this.#storage
+            ? await this.#storage.nextLeaseDeadline(room)
+            : null;
+        const nextOutbox = this.#nextOutboxAlarmDeadline(Date.now(), alarmInfo);
+        const candidates = [nextConnection, nextLease, nextOutbox].filter(
+          (value): value is number => value !== null
+        );
         const nextSync =
-          nextConnection === null
-            ? nextLease
-            : nextLease === null
-              ? nextConnection
-              : Math.min(nextConnection, nextLease);
+          candidates.length === 0 ? null : Math.min(...candidates);
         const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
         const savedExternal = this.#connections.getMeta(META_EXTERNAL_ALARM);
         const current = await this.#state.storage.getAlarm?.();
@@ -555,8 +734,9 @@ export type InternalSyncRoomOptions<
   TEditor extends AnyEditor = Editor<V, TPlugins>,
 > = Omit<
   InternalSyncServerOptions<V, TPlugins, TEditor>,
-  'presenceLeaseHost' | 'storage' | 'unload'
->;
+  'hostHooks' | 'storage' | 'unload'
+> &
+  SyncRoomHostOptions<SyncServer<TEditor>>;
 
 export const roomServer = <
   V extends Value = Value,
@@ -565,33 +745,17 @@ export const roomServer = <
 >(
   state: RoomState,
   options: InternalSyncRoomOptions<V, TPlugins, TEditor>,
-  storage: (real: SyncStorage) => SyncStorage = (real) => real
+  storage: (real: SyncStorage) => SyncStorage = (real) => real,
+  hostHooks?: SyncServerHostHooks
 ): SyncServer<TEditor> => {
-  const connections = createConnectionStore(state.storage);
-  let serverKey: object | null = null;
-  const server = createSyncServer({
-    ...options,
-    presenceLeaseHost: {
-      clearRoom: () => {
-        connections.clearLeases();
-      },
-      put: (_room, lease) => {
-        connections.putLease(lease);
-        if (serverKey) {
-          ROOM_LEASE_ALARM_HOOKS.get(serverKey)?.(lease.expiresAt);
-        }
-      },
-      remove: (_room, peer) => {
-        connections.removeLease(peer);
-      },
-    },
+  const { onOutboxPending: _onOutboxPending, ...serverOptions } = options;
+
+  return createSyncServer({
+    ...serverOptions,
+    ...(hostHooks ? { hostHooks } : {}),
     storage: storage(sqliteStorage(state.id.name ?? '', state.storage)),
     unload: 'host',
   });
-
-  serverKey = roomLeaseHookKeyOf(server);
-
-  return server;
 };
 
 /**
@@ -607,6 +771,22 @@ export const syncRoom = <
 ): new (state: RoomState, env: unknown) => SyncRoomHost<SyncServer<TEditor>> =>
   class SyncRoom extends SyncRoomHost<SyncServer<TEditor>> {
     constructor(state: RoomState, _env: unknown) {
-      super(state, roomServer(state, options));
+      const { onOutboxPending, ...serverOptions } = options;
+
+      super(
+        state,
+        (hooks) => {
+          const roomStorage = sqliteStorage(state.id.name ?? '', state.storage);
+          const server = createSyncServer({
+            ...serverOptions,
+            hostHooks: hooks,
+            storage: roomStorage,
+            unload: 'host',
+          });
+
+          return { server, storage: roomStorage };
+        },
+        onOutboxPending ? { onOutboxPending } : undefined
+      );
     }
   };

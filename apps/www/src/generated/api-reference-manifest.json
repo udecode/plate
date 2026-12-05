@@ -1061,6 +1061,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:commitOrigin": {
+          "aliases": [],
+          "documentation": "Built-in update annotation carrying mutation origin and trigger cascade depth\nacross local editor transactions, `#14` undo filters, and `SyncServer` turns.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "commitOrigin",
+          "runtime": true,
+          "signature": "commitOrigin: EditorUpdateAnnotation<CommitOrigin>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:CommitOrigin": {
+          "aliases": [],
+          "documentation": "First-class mutation provenance carried on editor commits and sync turns.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "CommitOrigin",
+          "runtime": false,
+          "signature": "type CommitOrigin = Readonly<{\n  hopDepth: number;\n  origin: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:compareFractionalKeys": {
           "aliases": [],
           "documentation": "Compare two fractional index keys by exact UTF-16 code-unit order\n(never locale-sensitive `localeCompare`).",
@@ -1574,6 +1596,17 @@
             "TValue",
             "TEncoded extends EditorJsonValue = EditorJsonValue"
           ]
+        },
+        "platejs:defineTrigger": {
+          "aliases": [],
+          "documentation": "Defines a pure synchronous commit trigger that inspects canonical document\ndeltas and returns deterministic `OutboxIntentDraft` records with automatic\nself-origin and `hopDepth` loop fencing.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "defineTrigger",
+          "runtime": true,
+          "signature": "defineTrigger: <TPayload = unknown, TContext extends EditorTriggerContext = EditorTriggerContext>(spec: TriggerDefinition<TPayload, TContext>) => TriggerDefinition<TPayload, TContext>",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:defineUpdateAnnotation": {
           "aliases": [],
@@ -4481,6 +4514,19 @@
             "V extends Value = Value"
           ]
         },
+        "platejs:EditorTriggerContext": {
+          "aliases": [],
+          "documentation": "Neutral document-only commit facts available to every pure trigger evaluator.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorTriggerContext",
+          "runtime": false,
+          "signature": "type EditorTriggerContext<TEditor extends AnyEditor = AnyEditor> = Readonly<{\n  after: JsonEditorValue;\n  at: number;\n  before: JsonEditorValue;\n  change: DocumentChange;\n  changed: EditorCommitChanged;\n  hopDepth: number;\n  origin: string;\n  read: TEditor['read'];\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends AnyEditor = AnyEditor"
+          ]
+        },
         "platejs:EditorUniqueHolder": {
           "aliases": [],
           "documentation": "Where the node that holds one value of a `unique` property sits.",
@@ -4871,6 +4917,28 @@
             "TSource extends SchemaPropertySource",
             "TRequired extends SchemaPropertyRequiredLocalId<SchemaPropertyEntriesOf<TSource, 'element'>> = never"
           ]
+        },
+        "platejs:EvaluatedOutboxIntent": {
+          "aliases": [],
+          "documentation": "Validated, loop-fenced intent produced by `evaluateTriggers`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EvaluatedOutboxIntent",
+          "runtime": false,
+          "signature": "type EvaluatedOutboxIntent = Readonly<{\n  hopDepth: number;\n  idempotencyKey?: string;\n  origin: string;\n  payload: unknown;\n  topic: string;\n  trigger: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:evaluateTriggers": {
+          "aliases": [],
+          "documentation": "Runs an ordered list of pure synchronous triggers against one committed or\ncandidate state transition, enforcing origin filters, `hopDepth` bounds,\nsynchronous execution, strict JSON payload validation, and per-commit caps.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "evaluateTriggers",
+          "runtime": true,
+          "signature": "evaluateTriggers: <TContext extends EditorTriggerContext>(triggers: ReadonlyArray<TriggerDefinition<unknown, TContext>>, ctx: TContext) => readonly EvaluatedOutboxIntent[]",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:formatting": {
           "aliases": [],
@@ -7470,6 +7538,41 @@
           "signature": "OrderedListRules: {\n  markdown: ({ enabled, priority, variant }?: {\n    enabled?: (context: InsertTextInputRuleReadContext) => boolean;\n    priority?: number;\n  } & {\n    variant?: '.' | ')';\n  }) => InsertTextInputRule<{\n    range: Range;\n    text: string;\n    start: number;\n    continued: {\n      listId: string | undefined;\n      listLevels: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>> | undefined;\n    } | undefined;\n  }, Editor<Value, readonly [], NoInfer<BasePlugin<Readonly<{\n    readonly dependencies: readonly [PluginReference<\"indent\"> & PluginDependency<Readonly<{\n      name: \"indent\";\n    }> & Readonly<{\n      __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n    }> & Readonly<Record<\"schema\", {\n      readonly properties: {\n        indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n      };\n    }>> & Readonly<Record<\"targetPlugins\", readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>]>> & Readonly<Record<\"update\", {\n      readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n    }>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n      readonly initialState: {\n        readonly indentMax: number | null;\n        readonly offset: number;\n        readonly unit: string;\n      };\n      readonly update: {\n        readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n      };\n      readonly __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n      readonly schema: {\n        readonly properties: {\n          indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n            readonly validate: typeof isPositiveSafeInteger;\n            readonly validationVersion: 2;\n          }>, Readonly<{\n            kind: 'types';\n            types: readonly string[];\n          }>, Readonly<{\n            key: string;\n            map: (value: number, renamed: (name: string) => string | undefined) => number;\n          }>>;\n        };\n      };\n      readonly targetPlugins: readonly [BasePlugin<Readonly<{\n        formats: true;\n        rules: true;\n      }> & Readonly<{\n        name: \"paragraph\";\n      }> & Readonly<Record<never, never>> & Readonly<{\n        __pluginWritableProperties: never;\n        schema: {\n          readonly element: Readonly<{\n            content: Readonly<{\n              allowed: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }>;\n              prefix?: readonly Readonly<{\n                element: string | Readonly<{\n                  source: string;\n                  type: string;\n                }>;\n                properties?: Readonly<Record<string, EditorJsonValue>>;\n              }>[] | undefined;\n            } & Readonly<{\n              default: 'text';\n              min: 1;\n            }> & Readonly<{\n              '~schema.content.rule'?: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }> | undefined;\n            }>>;\n          }>;\n        };\n      }>>];\n      readonly name: \"indent\";\n      readonly shortcuts: true;\n      readonly commands: true;\n      readonly contributions: true;\n      readonly corrections: true;\n      readonly formats: true;\n      readonly inject: true;\n    }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n    readonly __pluginWritableProperties: Readonly<{\n      descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n      key: \"checked\";\n      localId: \"checked\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: boolean;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listId\";\n      localId: \"listId\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>, {\n        readonly validate: typeof isListLevels;\n        readonly validationVersion: 1;\n      } & Readonly<{\n        default?: Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>> | undefined;\n        generate?: (() => Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>) | undefined;\n        omitDefault?: boolean;\n        required?: boolean;\n      }> & Readonly<{\n        validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>;\n        validationVersion: number;\n      }>>;\n      key: \"listLevels\";\n      localId: \"listLevels\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listRestart\";\n      localId: \"listRestart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listStart\";\n      localId: \"listStart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listStyle\";\n      localId: \"listStyle\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>;\n      key: \"listType\";\n      localId: \"listType\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: \"bulleted\" | \"numbered\" | \"task\";\n    }>;\n    readonly schema: {\n      readonly properties: {\n        checked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n        }>>;\n        listStart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listRestart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listId: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listLevels: SchemaElementPropertyDefinition<PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>, {\n          readonly validate: typeof isListLevels;\n          readonly validationVersion: 1;\n        } & Readonly<{\n          default?: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>> | undefined;\n          generate?: (() => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>) | undefined;\n          omitDefault?: boolean;\n          required?: boolean;\n        }> & Readonly<{\n          validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n          validationVersion: number;\n        }>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>, renamed: (name: string) => string | undefined) => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n        }>>;\n        listStyle: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listType: SchemaElementPropertyDefinition<PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: \"bulleted\" | \"numbered\" | \"task\", renamed: (name: string) => string | undefined) => \"bulleted\" | \"numbered\" | \"task\";\n        }>>;\n      };\n    };\n    readonly targetPlugins: readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>, \"image\"];\n    readonly name: \"list\";\n    readonly shortcuts: true;\n    readonly commands: true;\n    readonly contributions: true;\n    readonly corrections: true;\n    readonly formats: true;\n    readonly on: true;\n    readonly override: true;\n    readonly read: {\n      /**\n       * Number shown for a numbered list item: its `listRestart`, or its count in\n       * its list at its level, opened at its `listStart`, its level's `listLevels`\n       * start, or 1. A shallower item of the list restarts deeper levels unless the\n       * level's `restartAfter` says otherwise. Resolves `at` in this editor's root;\n       * a known path skips node lookup. Returns `undefined` when `at` is not a\n       * numbered list item there.\n       */\n      readonly ordinal: (at: NodeTarget<Element$1>) => number | undefined;\n      readonly isActive: ({ style, type }: {\n        style?: ListStyle;\n        type: ListType;\n      }) => boolean;\n    };\n    readonly readMiddleware: true;\n    readonly rules: true;\n    readonly update: {\n      readonly clear: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly continue: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly insert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockInsertOptions) => boolean>;\n      readonly restart: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n        start?: number;\n      }) => boolean>;\n      readonly set: TxDeclaredMethod<(options: ListSetOptions) => boolean>;\n      readonly toggle: TxDeclaredMethod<(options: ListToggleOptions) => boolean>;\n      readonly upsert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockUpsertOptions) => boolean>;\n    };\n  }>> & Readonly<Record<never, never>>>, undefined>>;\n}",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:OUTBOX_MAX_INTENTS_PER_COMMIT": {
+          "aliases": [],
+          "documentation": "Maximum number of outbox intents a single room commit may emit.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "OUTBOX_MAX_INTENTS_PER_COMMIT",
+          "runtime": true,
+          "signature": "OUTBOX_MAX_INTENTS_PER_COMMIT = 64",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:OUTBOX_MAX_PAYLOAD_BYTES": {
+          "aliases": [],
+          "documentation": "Maximum serialized UTF-8 byte size of one outbox intent payload (64 KiB).",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "OUTBOX_MAX_PAYLOAD_BYTES",
+          "runtime": true,
+          "signature": "OUTBOX_MAX_PAYLOAD_BYTES: number",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:OutboxIntentDraft": {
+          "aliases": [],
+          "documentation": "Pure intent emitted by a `defineTrigger` evaluator or `SyncServer` `onAdmit` hook.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "OutboxIntentDraft",
+          "runtime": false,
+          "signature": "type OutboxIntentDraft<TPayload = unknown> = Readonly<{\n  idempotencyKey?: string;\n  payload: TPayload;\n  topic: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TPayload = unknown"
+          ]
         },
         "platejs:ParsedBlockSpan": {
           "aliases": [],
@@ -11297,6 +11400,42 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs:TRIGGER_DEFAULT_MAX_HOP_DEPTH": {
+          "aliases": [],
+          "documentation": "Default maximum cascade hop depth before a pure trigger suppresses itself.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "TRIGGER_DEFAULT_MAX_HOP_DEPTH",
+          "runtime": true,
+          "signature": "TRIGGER_DEFAULT_MAX_HOP_DEPTH = 8",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TRIGGER_MAX_HOP_DEPTH": {
+          "aliases": [],
+          "documentation": "Hard upper bound on `CommitOrigin.hopDepth` and `TriggerDefinition.maxHopDepth`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "TRIGGER_MAX_HOP_DEPTH",
+          "runtime": true,
+          "signature": "TRIGGER_MAX_HOP_DEPTH = 32",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TriggerDefinition": {
+          "aliases": [],
+          "documentation": "Pure synchronous commit trigger specification.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TriggerDefinition",
+          "runtime": false,
+          "signature": "type TriggerDefinition<TPayload = unknown, TContext extends EditorTriggerContext = EditorTriggerContext> = Readonly<{\n  evaluate: (ctx: TContext) => ReadonlyArray<OutboxIntentDraft<TPayload>>;\n  id: string;\n  ignoreOrigins?: readonly string[];\n  maxHopDepth?: number;\n  origins?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TPayload = unknown",
+            "TContext extends EditorTriggerContext = EditorTriggerContext"
+          ]
+        },
         "platejs:TxDeclaredMethod": {
           "aliases": [],
           "documentation": "A plugin update method declared with `txLocate`, `txSelection` or\n`txStored`.",
@@ -12080,7 +12219,7 @@
           "kind": "type",
           "name": "SyncServerAgentHost",
           "runtime": false,
-          "signature": "type SyncServerAgentHost = Readonly<{\n  run: <T>(name: string, grant: SyncServerAgentGrant, fn: (view: Editor) => T) => Promise<SyncServerAgentRunResult<T>>;\n  setPresence?: (name: string, grant: SyncServerAgentGrant, presence: SyncServerAgentPresenceInput | null, options?: SyncServerAgentPresenceOptions) => Promise<void>;\n}>;",
+          "signature": "type SyncServerAgentHost = Readonly<{\n  run: <T>(name: string, grant: SyncServerAgentGrant, fn: (view: Editor) => T) => Promise<SyncServerAgentRunResult<T>>;\n  setPresence?: (name: string, grant: SyncServerAgentGrant, presence: SyncServerAgentPresenceInput | null, options?: SyncServerAgentPresenceOptions) => Promise<unknown>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12157,7 +12296,7 @@
           "kind": "type",
           "name": "SyncServerAgentRunResult",
           "runtime": false,
-          "signature": "type SyncServerAgentRunResult<T> = Readonly<{\n  epoch?: string;\n  ok: true;\n  receipt: SyncServerAgentReceipt | null;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncServerAgentReceipt;\n}>;",
+          "signature": "type SyncServerAgentRunResult<T> = Readonly<{\n  duplicate?: false;\n  epoch?: string;\n  ok: true;\n  receipt: SyncServerAgentReceipt | null;\n  revision?: number;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  duplicate: true;\n  epoch: string;\n  ok: true;\n  receipt: SyncServerAgentReceipt;\n  revision?: number;\n  version: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncServerAgentReceipt;\n  revision?: number;\n}>;",
           "source": null,
           "typeParameters": [
             "T"
@@ -19929,6 +20068,28 @@
             "E = Editor"
           ]
         },
+        "platejs/react:commitOrigin": {
+          "aliases": [],
+          "documentation": "Built-in update annotation carrying mutation origin and trigger cascade depth\nacross local editor transactions, `#14` undo filters, and `SyncServer` turns.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "commitOrigin",
+          "runtime": true,
+          "signature": "commitOrigin: EditorUpdateAnnotation<CommitOrigin>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:CommitOrigin": {
+          "aliases": [],
+          "documentation": "First-class mutation provenance carried on editor commits and sync turns.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "CommitOrigin",
+          "runtime": false,
+          "signature": "type CommitOrigin = Readonly<{\n  hopDepth: number;\n  origin: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:compareFractionalKeys": {
           "aliases": [],
           "documentation": "Compare two fractional index keys by exact UTF-16 code-unit order\n(never locale-sensitive `localeCompare`).",
@@ -20476,6 +20637,17 @@
             "TValue",
             "TEncoded extends EditorJsonValue = EditorJsonValue"
           ]
+        },
+        "platejs/react:defineTrigger": {
+          "aliases": [],
+          "documentation": "Defines a pure synchronous commit trigger that inspects canonical document\ndeltas and returns deterministic `OutboxIntentDraft` records with automatic\nself-origin and `hopDepth` loop fencing.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "defineTrigger",
+          "runtime": true,
+          "signature": "defineTrigger: <TPayload = unknown, TContext extends EditorTriggerContext = EditorTriggerContext>(spec: TriggerDefinition<TPayload, TContext>) => TriggerDefinition<TPayload, TContext>",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:defineUpdateAnnotation": {
           "aliases": [],
@@ -23827,6 +23999,19 @@
             "V extends Value = Value"
           ]
         },
+        "platejs/react:EditorTriggerContext": {
+          "aliases": [],
+          "documentation": "Neutral document-only commit facts available to every pure trigger evaluator.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorTriggerContext",
+          "runtime": false,
+          "signature": "type EditorTriggerContext<TEditor extends AnyEditor = AnyEditor> = Readonly<{\n  after: JsonEditorValue;\n  at: number;\n  before: JsonEditorValue;\n  change: DocumentChange;\n  changed: EditorCommitChanged;\n  hopDepth: number;\n  origin: string;\n  read: TEditor['read'];\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends AnyEditor = AnyEditor"
+          ]
+        },
         "platejs/react:EditorUniqueHolder": {
           "aliases": [],
           "documentation": "Where the node that holds one value of a `unique` property sits.",
@@ -24241,6 +24426,28 @@
             "TSource extends SchemaPropertySource",
             "TRequired extends SchemaPropertyRequiredLocalId<SchemaPropertyEntriesOf<TSource, 'element'>> = never"
           ]
+        },
+        "platejs/react:EvaluatedOutboxIntent": {
+          "aliases": [],
+          "documentation": "Validated, loop-fenced intent produced by `evaluateTriggers`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EvaluatedOutboxIntent",
+          "runtime": false,
+          "signature": "type EvaluatedOutboxIntent = Readonly<{\n  hopDepth: number;\n  idempotencyKey?: string;\n  origin: string;\n  payload: unknown;\n  topic: string;\n  trigger: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:evaluateTriggers": {
+          "aliases": [],
+          "documentation": "Runs an ordered list of pure synchronous triggers against one committed or\ncandidate state transition, enforcing origin filters, `hopDepth` bounds,\nsynchronous execution, strict JSON payload validation, and per-commit caps.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "evaluateTriggers",
+          "runtime": true,
+          "signature": "evaluateTriggers: <TContext extends EditorTriggerContext>(triggers: ReadonlyArray<TriggerDefinition<unknown, TContext>>, ctx: TContext) => readonly EvaluatedOutboxIntent[]",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:ExternalTextActions": {
           "aliases": [],
@@ -27274,6 +27481,41 @@
           "signature": "OrderedListRules: {\n  markdown: ({ enabled, priority, variant }?: {\n    enabled?: (context: InsertTextInputRuleReadContext) => boolean;\n    priority?: number;\n  } & {\n    variant?: '.' | ')';\n  }) => InsertTextInputRule<{\n    range: Range;\n    text: string;\n    start: number;\n    continued: {\n      listId: string | undefined;\n      listLevels: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>> | undefined;\n    } | undefined;\n  }, Editor<Value, readonly [], NoInfer<BasePlugin<Readonly<{\n    readonly dependencies: readonly [PluginReference<\"indent\"> & PluginDependency<Readonly<{\n      name: \"indent\";\n    }> & Readonly<{\n      __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n    }> & Readonly<Record<\"schema\", {\n      readonly properties: {\n        indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n      };\n    }>> & Readonly<Record<\"targetPlugins\", readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>]>> & Readonly<Record<\"update\", {\n      readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n      readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n    }>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n      readonly initialState: {\n        readonly indentMax: number | null;\n        readonly offset: number;\n        readonly unit: string;\n      };\n      readonly update: {\n        readonly clear: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly decrease: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly increase: TxDeclaredMethod<(options?: IndentChangeOptions) => boolean>;\n        readonly set: TxDeclaredMethod<(level: number, options?: IndentChangeOptions) => boolean>;\n      };\n      readonly __pluginWritableProperties: Readonly<{\n        descriptor: PropertyNumberDescriptor<{\n          readonly validate: typeof isPositiveSafeInteger;\n          readonly validationVersion: 2;\n        }>;\n        key: \"indent\";\n        localId: \"indent\";\n        ownerName: \"indent\";\n        placement: \"element\";\n        unaliased: true;\n        value: number;\n      }>;\n      readonly schema: {\n        readonly properties: {\n          indent: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n            readonly validate: typeof isPositiveSafeInteger;\n            readonly validationVersion: 2;\n          }>, Readonly<{\n            kind: 'types';\n            types: readonly string[];\n          }>, Readonly<{\n            key: string;\n            map: (value: number, renamed: (name: string) => string | undefined) => number;\n          }>>;\n        };\n      };\n      readonly targetPlugins: readonly [BasePlugin<Readonly<{\n        formats: true;\n        rules: true;\n      }> & Readonly<{\n        name: \"paragraph\";\n      }> & Readonly<Record<never, never>> & Readonly<{\n        __pluginWritableProperties: never;\n        schema: {\n          readonly element: Readonly<{\n            content: Readonly<{\n              allowed: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }>;\n              prefix?: readonly Readonly<{\n                element: string | Readonly<{\n                  source: string;\n                  type: string;\n                }>;\n                properties?: Readonly<Record<string, EditorJsonValue>>;\n              }>[] | undefined;\n            } & Readonly<{\n              default: 'text';\n              min: 1;\n            }> & Readonly<{\n              '~schema.content.rule'?: Readonly<{\n                kind: 'any';\n                rules: readonly [Readonly<{\n                  kind: 'text';\n                }>, Readonly<{\n                  group: 'inline';\n                  kind: 'group';\n                }>];\n              }> | undefined;\n            }>>;\n          }>;\n        };\n      }>>];\n      readonly name: \"indent\";\n      readonly shortcuts: true;\n      readonly commands: true;\n      readonly contributions: true;\n      readonly corrections: true;\n      readonly formats: true;\n      readonly inject: true;\n    }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n    readonly __pluginWritableProperties: Readonly<{\n      descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n      key: \"checked\";\n      localId: \"checked\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: boolean;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listId\";\n      localId: \"listId\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>, {\n        readonly validate: typeof isListLevels;\n        readonly validationVersion: 1;\n      } & Readonly<{\n        default?: Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>> | undefined;\n        generate?: (() => Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>) | undefined;\n        omitDefault?: boolean;\n        required?: boolean;\n      }> & Readonly<{\n        validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>;\n        validationVersion: number;\n      }>>;\n      key: \"listLevels\";\n      localId: \"listLevels\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: Readonly<Record<string, Readonly<{\n        label?: string;\n        restartAfter?: number;\n        start?: number;\n      }>>>;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listRestart\";\n      localId: \"listRestart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyNumberDescriptor<{\n        readonly validate: typeof isListOrdinal;\n        readonly validationVersion: 1;\n      }>;\n      key: \"listStart\";\n      localId: \"listStart\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: number;\n    }> | Readonly<{\n      descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n      key: \"listStyle\";\n      localId: \"listStyle\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: string;\n    }> | Readonly<{\n      descriptor: PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>;\n      key: \"listType\";\n      localId: \"listType\";\n      ownerName: \"list\";\n      placement: \"element\";\n      unaliased: true;\n      value: \"bulleted\" | \"numbered\" | \"task\";\n    }>;\n    readonly schema: {\n      readonly properties: {\n        checked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n        }>>;\n        listStart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listRestart: SchemaElementPropertyDefinition<PropertyNumberDescriptor<{\n          readonly validate: typeof isListOrdinal;\n          readonly validationVersion: 1;\n        }>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: number, renamed: (name: string) => string | undefined) => number;\n        }>>;\n        listId: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listLevels: SchemaElementPropertyDefinition<PropertyJsonDescriptor<Readonly<Record<string, Readonly<{\n          label?: string;\n          restartAfter?: number;\n          start?: number;\n        }>>>, {\n          readonly validate: typeof isListLevels;\n          readonly validationVersion: 1;\n        } & Readonly<{\n          default?: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>> | undefined;\n          generate?: (() => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>) | undefined;\n          omitDefault?: boolean;\n          required?: boolean;\n        }> & Readonly<{\n          validate: (value: unknown) => value is Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n          validationVersion: number;\n        }>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>, renamed: (name: string) => string | undefined) => Readonly<Record<string, Readonly<{\n            label?: string;\n            restartAfter?: number;\n            start?: number;\n          }>>>;\n        }>>;\n        listStyle: SchemaElementPropertyDefinition<PropertyStringDescriptor<PropertyValueOptions<string>>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: string, renamed: (name: string) => string | undefined) => string;\n        }>>;\n        listType: SchemaElementPropertyDefinition<PropertyEnumDescriptor<readonly [\"bulleted\", \"numbered\", \"task\"], PropertyValueOptions<\"bulleted\" | \"numbered\" | \"task\">>, Readonly<{\n          kind: 'types';\n          types: readonly string[];\n        }>, Readonly<{\n          key: string;\n          map: (value: \"bulleted\" | \"numbered\" | \"task\", renamed: (name: string) => string | undefined) => \"bulleted\" | \"numbered\" | \"task\";\n        }>>;\n      };\n    };\n    readonly targetPlugins: readonly [BasePlugin<Readonly<{\n      formats: true;\n      rules: true;\n    }> & Readonly<{\n      name: \"paragraph\";\n    }> & Readonly<Record<never, never>> & Readonly<{\n      __pluginWritableProperties: never;\n      schema: {\n        readonly element: Readonly<{\n          content: Readonly<{\n            allowed: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }>;\n            prefix?: readonly Readonly<{\n              element: string | Readonly<{\n                source: string;\n                type: string;\n              }>;\n              properties?: Readonly<Record<string, EditorJsonValue>>;\n            }>[] | undefined;\n          } & Readonly<{\n            default: 'text';\n            min: 1;\n          }> & Readonly<{\n            '~schema.content.rule'?: Readonly<{\n              kind: 'any';\n              rules: readonly [Readonly<{\n                kind: 'text';\n              }>, Readonly<{\n                group: 'inline';\n                kind: 'group';\n              }>];\n            }> | undefined;\n          }>>;\n        }>;\n      };\n    }>>, \"image\"];\n    readonly name: \"list\";\n    readonly shortcuts: true;\n    readonly commands: true;\n    readonly contributions: true;\n    readonly corrections: true;\n    readonly formats: true;\n    readonly on: true;\n    readonly override: true;\n    readonly read: {\n      /**\n       * Number shown for a numbered list item: its `listRestart`, or its count in\n       * its list at its level, opened at its `listStart`, its level's `listLevels`\n       * start, or 1. A shallower item of the list restarts deeper levels unless the\n       * level's `restartAfter` says otherwise. Resolves `at` in this editor's root;\n       * a known path skips node lookup. Returns `undefined` when `at` is not a\n       * numbered list item there.\n       */\n      readonly ordinal: (at: NodeTarget<Element$1>) => number | undefined;\n      readonly isActive: ({ style, type }: {\n        style?: ListStyle;\n        type: ListType;\n      }) => boolean;\n    };\n    readonly readMiddleware: true;\n    readonly rules: true;\n    readonly update: {\n      readonly clear: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly continue: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n      }) => boolean>;\n      readonly insert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockInsertOptions) => boolean>;\n      readonly restart: TxDeclaredMethod<(options?: {\n        at?: Location | NodeSelection;\n        start?: number;\n      }) => boolean>;\n      readonly set: TxDeclaredMethod<(options: ListSetOptions) => boolean>;\n      readonly toggle: TxDeclaredMethod<(options: ListToggleOptions) => boolean>;\n      readonly upsert: TxDeclaredMethod<(input: {\n        type: ListType;\n      }, options?: BlockUpsertOptions) => boolean>;\n    };\n  }>> & Readonly<Record<never, never>>>, undefined>>;\n}",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:OUTBOX_MAX_INTENTS_PER_COMMIT": {
+          "aliases": [],
+          "documentation": "Maximum number of outbox intents a single room commit may emit.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "OUTBOX_MAX_INTENTS_PER_COMMIT",
+          "runtime": true,
+          "signature": "OUTBOX_MAX_INTENTS_PER_COMMIT = 64",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:OUTBOX_MAX_PAYLOAD_BYTES": {
+          "aliases": [],
+          "documentation": "Maximum serialized UTF-8 byte size of one outbox intent payload (64 KiB).",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "OUTBOX_MAX_PAYLOAD_BYTES",
+          "runtime": true,
+          "signature": "OUTBOX_MAX_PAYLOAD_BYTES: number",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:OutboxIntentDraft": {
+          "aliases": [],
+          "documentation": "Pure intent emitted by a `defineTrigger` evaluator or `SyncServer` `onAdmit` hook.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "OutboxIntentDraft",
+          "runtime": false,
+          "signature": "type OutboxIntentDraft<TPayload = unknown> = Readonly<{\n  idempotencyKey?: string;\n  payload: TPayload;\n  topic: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TPayload = unknown"
+          ]
         },
         "platejs/react:ParagraphPlugin": {
           "aliases": [],
@@ -31563,6 +31805,42 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs/react:TRIGGER_DEFAULT_MAX_HOP_DEPTH": {
+          "aliases": [],
+          "documentation": "Default maximum cascade hop depth before a pure trigger suppresses itself.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "TRIGGER_DEFAULT_MAX_HOP_DEPTH",
+          "runtime": true,
+          "signature": "TRIGGER_DEFAULT_MAX_HOP_DEPTH = 8",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TRIGGER_MAX_HOP_DEPTH": {
+          "aliases": [],
+          "documentation": "Hard upper bound on `CommitOrigin.hopDepth` and `TriggerDefinition.maxHopDepth`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "TRIGGER_MAX_HOP_DEPTH",
+          "runtime": true,
+          "signature": "TRIGGER_MAX_HOP_DEPTH = 32",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TriggerDefinition": {
+          "aliases": [],
+          "documentation": "Pure synchronous commit trigger specification.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TriggerDefinition",
+          "runtime": false,
+          "signature": "type TriggerDefinition<TPayload = unknown, TContext extends EditorTriggerContext = EditorTriggerContext> = Readonly<{\n  evaluate: (ctx: TContext) => ReadonlyArray<OutboxIntentDraft<TPayload>>;\n  id: string;\n  ignoreOrigins?: readonly string[];\n  maxHopDepth?: number;\n  origins?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TPayload = unknown",
+            "TContext extends EditorTriggerContext = EditorTriggerContext"
+          ]
+        },
         "platejs/react:TxDeclaredMethod": {
           "aliases": [],
           "documentation": "A plugin update method declared with `txLocate`, `txSelection` or\n`txStored`.",
@@ -33087,7 +33365,7 @@
           "kind": "type",
           "name": "SyncDocumentSnapshot",
           "runtime": false,
-          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  schema: string;\n  version: number;\n}>;",
+          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  /** Monotonic durable room revision on canonical head reads (`version` omitted, non-projected). */\n  revision?: number;\n  schema: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -33346,15 +33624,28 @@
         },
         "platejs/sync/cloudflare:SyncRoomHost": {
           "aliases": [],
-          "documentation": "Runs a sync room's connections on a Durable Object's hibernatable sockets.\nEach socket keeps only a tiny `{ peer, version: 2 }` attachment (`< 128 B`),\nwhile durable grant, state, deadline, and presence data live in the private\nDO SQLite `sync_connections` and `sync_presence_leases` tables.",
+          "documentation": "Runs a sync room's connections on a Durable Object's hibernatable sockets.\nEach socket keeps only a tiny `{ peer, version: 2 }` attachment (`< 128 B`),\nwhile durable grant/connection state lives in `sync_connections` and durable\nactor leases, outbox intents, and projection cursors live in `sqliteStorage`.",
           "entrypoint": "platejs/sync/cloudflare",
           "kind": "class",
           "name": "SyncRoomHost",
           "runtime": true,
-          "signature": "declare class SyncRoomHost<TServer extends Readonly<{\n  connect: SyncConnect;\n}> = SyncServer> {\n  #private;\n  /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */\n  readonly server: TServer;\n  constructor(state: RoomState, server: TServer);\n  /**\n   * Enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines, cleans up\n   * orphaned rows lacking a live socket, and schedules the next sync alarm\n   * without ever clearing or overwriting an earlier subclass alarm.\n   */\n  alarm(): Promise<void>;\n  fetch(request: Request): Response;\n  webSocketMessage(socket: RoomSocket, data: ArrayBuffer | string): Promise<void>;\n  /** Before compatibility date 2026-04-07 the platform does not answer the close itself. */\n  webSocketClose(socket: RoomSocket): void;\n  webSocketError(socket: RoomSocket): void;\n}",
+          "signature": "declare class SyncRoomHost<TServer extends Readonly<{\n  connect: SyncConnect;\n}> = SyncServer> {\n  #private;\n  /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */\n  readonly server: TServer;\n  constructor(state: RoomState, serverOrFactory: TServer | SyncRoomServerFactory<TServer>, hostOptions?: SyncRoomHostOptions<TServer>);\n  /**\n   * Enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines, prunes\n   * expired durable actor leases, invokes `onOutboxPending` when pending outbox\n   * intents exist, cleans up orphaned rows lacking a live socket, and schedules\n   * the next sync alarm without clobbering an earlier subclass alarm.\n   */\n  alarm(): Promise<void>;\n  fetch(request: Request): Response;\n  webSocketMessage(socket: RoomSocket, data: ArrayBuffer | string): Promise<void>;\n  /** Before compatibility date 2026-04-07 the platform does not answer the close itself. */\n  webSocketClose(socket: RoomSocket): void;\n  webSocketError(socket: RoomSocket): void;\n}",
           "source": null,
           "typeParameters": [
             "TServer extends Readonly<{\n  connect: SyncConnect;\n}> = SyncServer"
+          ]
+        },
+        "platejs/sync/cloudflare:SyncRoomHostOptions": {
+          "aliases": [],
+          "documentation": "Options for `SyncRoomHost` alarm-driven outbox draining.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "SyncRoomHostOptions",
+          "runtime": false,
+          "signature": "type SyncRoomHostOptions<TServer> = Readonly<{\n  onOutboxPending?: (context: Readonly<{\n    room: string;\n    server: TServer;\n  }>) => Promise<void> | void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TServer"
           ]
         },
         "platejs/sync/cloudflare:SyncRoomOptions": {
@@ -33364,7 +33655,7 @@
           "kind": "type",
           "name": "SyncRoomOptions",
           "runtime": false,
-          "signature": "type SyncRoomOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'>;",
+          "signature": "type SyncRoomOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'> & SyncRoomHostOptions<SyncServer<TEditor>>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -34507,7 +34798,7 @@
         },
         "platejs/sync/postgres:postgresStorage": {
           "aliases": [],
-          "documentation": "Dependency-free PostgreSQL `SyncStorage` adapter supporting unlimited rooms,\n`SELECT ... FOR UPDATE` monotonic-revision CAS fencing, immutable writer\nmarks and receipts, atomic `readSnapshot`, and advisory-locked auto-migration.",
+          "documentation": "Dependency-free PostgreSQL `SyncStorage` adapter supporting unlimited rooms,\nper-room advisory-locked atomic settlement, transactional outbox, projection\ncursors, durable actor leases with monotonic generation, and auto-migration.",
           "entrypoint": "platejs/sync/postgres",
           "kind": "const",
           "name": "postgresStorage",
@@ -34626,6 +34917,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:ChangeOwner": {
+          "aliases": [],
+          "documentation": "Immutable binding from an authored change ID to the author who first claimed it.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "ChangeOwner",
+          "runtime": false,
+          "signature": "type ChangeOwner = Readonly<{\n  author: string | null;\n  change: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:Checkpoint": {
           "aliases": [],
           "documentation": "The room's document after the entry at `version`, written at `at`.",
@@ -34645,6 +34947,17 @@
           "name": "CheckpointMeta",
           "runtime": false,
           "signature": "type CheckpointMeta = Readonly<{\n  at: number;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:ClaimedOutboxIntent": {
+          "aliases": [],
+          "documentation": "Claimed outbox intent holding an active visibility lease and fencing `claimToken`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "ClaimedOutboxIntent",
+          "runtime": false,
+          "signature": "type ClaimedOutboxIntent = OutboxIntent & Readonly<{\n  claimExpiresAt: number;\n  claimToken: string;\n  consumer: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34670,6 +34983,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:ExpectedActorLease": {
+          "aliases": [],
+          "documentation": "Lease ownership fence verified atomically inside `SyncStorage.settle`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "ExpectedActorLease",
+          "runtime": false,
+          "signature": "type ExpectedActorLease = Readonly<{\n  generation: number;\n  now: number;\n  peer: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:loopbackTransport": {
           "aliases": [],
           "documentation": "Connects a sync client directly to an in-process sync server over text\nframes (including ephemeral presence frames), with no network socket.",
@@ -34689,6 +35013,28 @@
           "name": "memoryStorage",
           "runtime": true,
           "signature": "memoryStorage: (limits?: SyncStorageLimits) => SyncStorage",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:OutboxIntent": {
+          "aliases": [],
+          "documentation": "Immutable outbox intent envelope committed atomically with a room settlement.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "OutboxIntent",
+          "runtime": false,
+          "signature": "type OutboxIntent = Readonly<{\n  ackedAt: number | null;\n  actor: string;\n  at: number;\n  attempts: number;\n  epoch: string;\n  hopDepth: number;\n  idempotencyKey: string;\n  origin: string;\n  payload: unknown;\n  principal: string;\n  revision: number;\n  room: string;\n  seq: number;\n  topic: string;\n  trigger?: string;\n  txId?: string;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:OutboxIntentInput": {
+          "aliases": [],
+          "documentation": "Storage input for an outbox intent committed inside `SyncStorage.settle`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "OutboxIntentInput",
+          "runtime": false,
+          "signature": "type OutboxIntentInput = Readonly<{\n  actor: string;\n  at: number;\n  epoch: string;\n  hopDepth: number;\n  idempotencyKey: string;\n  origin: string;\n  payload: unknown;\n  principal: string;\n  topic: string;\n  trigger?: string;\n  txId?: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34732,7 +35078,7 @@
           "kind": "type",
           "name": "Settlement",
           "runtime": false,
-          "signature": "type Settlement = Readonly<{\n  expected: SyncStorageExpected;\n  mark: WriterMark;\n}> & (Readonly<{\n  /**\n   * The document after `entry`, saved as the checkpoint at its version\n   * and time. When `compactThrough` is set, storage advances `floor` to\n   * the newest checkpoint at or below `compactThrough`, drops entries and\n   * deleted IDs at or below the new floor, and clears `receipts.published`\n   * at or below the new floor while keeping every receipt key, mark,\n   * change owner, and allocation scope.\n   */\n  checkpoint?: Readonly<{\n    compactThrough?: number;\n    document: JsonEditorValue;\n  }>;\n  deletedIds?: readonly DeletedIdRecord[];\n  entry: StoredEntry & Readonly<{\n    bytes: number;\n  }>;\n  owners: readonly ChangeOwner[];\n  receipt: StoredReceipt & Readonly<{\n    status: 'accepted';\n  }>;\n  restoredIds?: readonly string[];\n  scopes?: readonly ScopeRecord[];\n}> | Readonly<{\n  checkpoint?: undefined;\n  deletedIds?: undefined;\n  entry?: undefined;\n  owners?: undefined;\n  receipt: StoredReceipt & Readonly<{\n    status: 'satisfied';\n  }>;\n  restoredIds?: undefined;\n  scopes?: undefined;\n}>);",
+          "signature": "type Settlement = Readonly<{\n  expected: SyncStorageExpected;\n  expectedLease?: ExpectedActorLease;\n  mark: WriterMark;\n  outbox?: readonly OutboxIntentInput[];\n  turnIdempotencyKey?: Readonly<{\n    actor: string;\n    key: string;\n  }>;\n}> & (Readonly<{\n  /**\n   * The document after `entry`, saved as the checkpoint at its version\n   * and time. When `compactThrough` is set, storage advances `floor` to\n   * the newest checkpoint at or below `compactThrough`, drops entries and\n   * deleted IDs at or below the new floor, and clears `receipts.published`\n   * at or below the new floor while keeping every receipt key, mark,\n   * change owner, allocation scope, outbox intent, and projection cursor.\n   */\n  checkpoint?: Readonly<{\n    compactThrough?: number;\n    document: JsonEditorValue;\n  }>;\n  deletedIds?: readonly DeletedIdRecord[];\n  entry: StoredEntry & Readonly<{\n    bytes: number;\n  }>;\n  owners: readonly ChangeOwner[];\n  receipt: StoredReceipt & Readonly<{\n    status: 'accepted';\n  }>;\n  restoredIds?: readonly string[];\n  scopes?: readonly ScopeRecord[];\n}> | Readonly<{\n  checkpoint?: undefined;\n  deletedIds?: undefined;\n  entry?: undefined;\n  owners?: undefined;\n  receipt: StoredReceipt & Readonly<{\n    status: 'satisfied';\n  }>;\n  restoredIds?: undefined;\n  scopes?: undefined;\n}>);",
           "source": null,
           "typeParameters": []
         },
@@ -34743,7 +35089,18 @@
           "kind": "type",
           "name": "StoredEntry",
           "runtime": false,
-          "signature": "type StoredEntry = SyncEntry & Readonly<{\n  at: number;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  principal?: string;\n}>;",
+          "signature": "type StoredEntry = SyncEntry & Readonly<{\n  at: number;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  hopDepth?: number;\n  origin?: string;\n  principal?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:StoredProjectionRead": {
+          "aliases": [],
+          "documentation": "Atomic storage read for a projection consumer (snapshot carries checkpoint + tail entries).",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "StoredProjectionRead",
+          "runtime": false,
+          "signature": "type StoredProjectionRead = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  toVersion: number;\n}> | Readonly<{\n  checkpoint: Checkpoint;\n  cursor: SyncProjectionCursor | null;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34777,6 +35134,17 @@
           "name": "StoredSnapshot",
           "runtime": false,
           "signature": "type StoredSnapshot = Readonly<{\n  checkpoint: Checkpoint;\n  entries: readonly StoredEntry[];\n  logged: number;\n  room: StoredRoom;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:StoredTurnReceipt": {
+          "aliases": [],
+          "documentation": "Durable turn receipt returned when an idempotency key hits a prior settlement.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "StoredTurnReceipt",
+          "runtime": false,
+          "signature": "type StoredTurnReceipt = Readonly<{\n  outbox: readonly OutboxIntent[];\n  receipt: StoredReceipt;\n  revision: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34835,6 +35203,61 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncActorLease": {
+          "aliases": [],
+          "documentation": "Durable TTL-leased headless actor presence record with monotonic fencing generation.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncActorLease",
+          "runtime": false,
+          "signature": "type SyncActorLease = Readonly<{\n  acquiredAt: number;\n  actor: string;\n  epoch: string | null;\n  expiresAt: number;\n  generation: number;\n  leaseId: string;\n  peer: string;\n  presence: SyncPresencePeerState;\n  renewedAt: number;\n  ttlMs: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncActorLeasePutInput": {
+          "aliases": [],
+          "documentation": "Storage input for acquiring, renewing, or taking over a durable actor lease.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncActorLeasePutInput",
+          "runtime": false,
+          "signature": "type SyncActorLeasePutInput = Readonly<{\n  actor: string;\n  epoch: string | null;\n  expectedGeneration?: number;\n  expiresAt: number;\n  leaseId: string;\n  maxLeases: number;\n  now: number;\n  peer: string;\n  presence: SyncPresencePeerState;\n  ttlMs: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncActorLeasePutResult": {
+          "aliases": [],
+          "documentation": "Outcome of `SyncStorage.putActorLease`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncActorLeasePutResult",
+          "runtime": false,
+          "signature": "type SyncActorLeasePutResult = Readonly<{\n  lease: SyncActorLease;\n  ok: true;\n}> | Readonly<{\n  actualGeneration: number | null;\n  ok: false;\n  reason: 'generation' | 'limit';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncActorLeaseRemoveResult": {
+          "aliases": [],
+          "documentation": "Outcome of `SyncStorage.removeActorLease`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncActorLeaseRemoveResult",
+          "runtime": false,
+          "signature": "type SyncActorLeaseRemoveResult = Readonly<{\n  ok: true;\n  removed: boolean;\n}> | Readonly<{\n  actualGeneration: number | null;\n  ok: false;\n  reason: 'generation';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncActorLeaseResult": {
+          "aliases": [],
+          "documentation": "Outcome of `SyncServer.setPresence`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncActorLeaseResult",
+          "runtime": false,
+          "signature": "type SyncActorLeaseResult = Readonly<{\n  lease: SyncActorLease | null;\n  ok: true;\n}> | Readonly<{\n  actualGeneration: number | null;\n  ok: false;\n  reason: 'epoch' | 'generation';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncAdmitContext": {
           "aliases": [],
           "documentation": "Context passed to `SyncServerOptions.onAdmit` for non-empty candidate writes.",
@@ -34842,7 +35265,7 @@
           "kind": "type",
           "name": "SyncAdmitContext",
           "runtime": false,
-          "signature": "type SyncAdmitContext = Readonly<{\n  after: JsonEditorValue;\n  before: JsonEditorValue;\n  change: DocumentChangeJson;\n  epoch: string;\n  grant: SyncGrant;\n  principal: string;\n  room: string;\n  source: 'peer' | 'server';\n  version: number;\n  writer: string;\n}>;",
+          "signature": "type SyncAdmitContext = Readonly<{\n  after: JsonEditorValue;\n  before: JsonEditorValue;\n  change: DocumentChangeJson;\n  epoch: string;\n  grant: SyncGrant;\n  hopDepth?: number;\n  origin?: string;\n  principal: string;\n  room: string;\n  source: 'peer' | 'server';\n  version: number;\n  writer: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34853,7 +35276,7 @@
           "kind": "type",
           "name": "SyncAdmitDecision",
           "runtime": false,
-          "signature": "type SyncAdmitDecision = Readonly<{\n  allow: true;\n  entryMeta?: Readonly<Record<string, unknown>>;\n}> | Readonly<{\n  allow: false;\n  code?: string;\n  reason: 'grant' | 'policy';\n}>;",
+          "signature": "type SyncAdmitDecision = Readonly<{\n  allow: true;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  outbox?: readonly OutboxIntentDraft[];\n}> | Readonly<{\n  allow: false;\n  code?: string;\n  reason: 'grant' | 'policy';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -34952,7 +35375,7 @@
           "kind": "type",
           "name": "SyncDocumentSnapshot",
           "runtime": false,
-          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  schema: string;\n  version: number;\n}>;",
+          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  /** Monotonic durable room revision on canonical head reads (`version` omitted, non-projected). */\n  revision?: number;\n  schema: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35011,6 +35434,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncOutboxAckOptions": {
+          "aliases": [],
+          "documentation": "Options for acknowledging previously claimed outbox intents.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncOutboxAckOptions",
+          "runtime": false,
+          "signature": "type SyncOutboxAckOptions = Readonly<{\n  claimToken: string;\n  consumer: string;\n  now?: number;\n  seqs: readonly number[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncOutboxAckResult": {
+          "aliases": [],
+          "documentation": "Per-sequence outcome of an `ackOutbox` call.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncOutboxAckResult",
+          "runtime": false,
+          "signature": "type SyncOutboxAckResult = Readonly<{\n  acked: readonly number[];\n  rejected: readonly number[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncOutboxClaimOptions": {
+          "aliases": [],
+          "documentation": "Options for claiming pending outbox intents with a visibility lease.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncOutboxClaimOptions",
+          "runtime": false,
+          "signature": "type SyncOutboxClaimOptions = Readonly<{\n  consumer: string;\n  leaseMs?: number;\n  limit?: number;\n  now?: number;\n  topics?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncOutboxListOptions": {
+          "aliases": [],
+          "documentation": "Options for read-only inspection of room outbox intents.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncOutboxListOptions",
+          "runtime": false,
+          "signature": "type SyncOutboxListOptions = Readonly<{\n  afterSeq?: number;\n  includeAcked?: boolean;\n  limit?: number;\n  topics?: readonly string[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncPeerMatch": {
           "aliases": [],
           "documentation": "Selector targeting connected peers in `disconnect` and `updateGrant`.",
@@ -35041,6 +35508,50 @@
           "name": "SyncProjectedConnectionCursor",
           "runtime": false,
           "signature": "type SyncProjectedConnectionCursor = Readonly<{\n  projectedVersion: number;\n  projectionToken: string;\n  ring: ReadonlyArray<readonly [number, number]>;\n  sentCanonicalVersion: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncProjectionCursor": {
+          "aliases": [],
+          "documentation": "Durable per-consumer document projection watermark stored in `SyncStorage`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncProjectionCursor",
+          "runtime": false,
+          "signature": "type SyncProjectionCursor = Readonly<{\n  consumer: string;\n  epoch: string;\n  meta?: Readonly<Record<string, unknown>>;\n  room: string;\n  updatedAt: number;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncProjectionCursorCommit": {
+          "aliases": [],
+          "documentation": "CAS-fenced monotonic update for a durable projection cursor.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncProjectionCursorCommit",
+          "runtime": false,
+          "signature": "type SyncProjectionCursorCommit = Readonly<{\n  epoch: string;\n  expectedEpoch?: string;\n  expectedVersion?: number;\n  meta?: Readonly<Record<string, unknown>>;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncProjectionCursorCommitResult": {
+          "aliases": [],
+          "documentation": "Outcome of advancing a durable projection cursor.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncProjectionCursorCommitResult",
+          "runtime": false,
+          "signature": "type SyncProjectionCursorCommitResult = Readonly<{\n  cursor: SyncProjectionCursor;\n  ok: true;\n}> | Readonly<{\n  actual: SyncProjectionCursor | null;\n  ok: false;\n  reason: 'ahead' | 'epoch' | 'regressed' | 'stale';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncProjectionDelta": {
+          "aliases": [],
+          "documentation": "Atomic incremental read-model feed or snapshot fallback for a projection consumer.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncProjectionDelta",
+          "runtime": false,
+          "signature": "type SyncProjectionDelta = Readonly<{\n  cursor: SyncProjectionCursor;\n  epoch: string;\n  kind: 'up-to-date';\n  room: string;\n  version: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor;\n  entries: readonly StoredEntry[];\n  epoch: string;\n  fromVersion: number;\n  hasMore: boolean;\n  kind: 'delta';\n  room: string;\n  toVersion: number;\n}> | Readonly<{\n  cursor: SyncProjectionCursor | null;\n  document: JsonEditorValue;\n  epoch: string;\n  floor: number;\n  kind: 'snapshot';\n  room: string;\n  version: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35117,7 +35628,7 @@
           "kind": "type",
           "name": "SyncServer",
           "runtime": false,
-          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  /**\n   * Pushes one ephemeral JSON room event to live joined peers on this server\n   * instance without writing to `SyncStorage`. Serialized after prior turns in\n   * `name`; best-effort and does not certify catch-up after a host restart.\n   */\n  broadcast: (name: string, event: SyncRoomEvent, match?: SyncBroadcastMatch) => Promise<void>;\n  connect: SyncConnect;\n  disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;\n  getDocument: (name: string, options?: SyncGetDocumentOptions) => Promise<SyncDocumentSnapshot | null>;\n  /** Returns a frozen snapshot of live joined peers and their grants in `name`. */\n  listPeers: (name: string) => readonly SyncConnectedPeer[];\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T, options?: SyncServerTurnOptions) => Promise<SyncServerRunResult<T>>;\n  /**\n   * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease\n   * for a server actor without writing to `SyncStorage`.\n   */\n  setPresence: (name: string, grant: SyncGrant, presence: SyncServerPresenceInput | null, options?: SyncServerPresenceOptions) => Promise<void>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void, options?: SyncServerTurnOptions) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
+          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  /** Acknowledges claimed outbox intents matching `{ consumer, claimToken }`. */\n  ackOutbox: (name: string, options: SyncOutboxAckOptions) => Promise<SyncOutboxAckResult>;\n  /**\n   * Pushes one ephemeral JSON room event to live joined peers on this server\n   * instance without writing to `SyncStorage`. Serialized after prior turns in\n   * `name`; best-effort and does not certify catch-up after a host restart.\n   */\n  broadcast: (name: string, event: SyncRoomEvent, match?: SyncBroadcastMatch) => Promise<void>;\n  /** Claims pending unacked outbox intents for `name` with a visibility lease. */\n  claimOutbox: (name: string, options: SyncOutboxClaimOptions) => Promise<readonly ClaimedOutboxIntent[]>;\n  /** Monotonically advances a durable projection cursor under CAS. */\n  commitProjectionCursor: (name: string, consumer: string, update: SyncProjectionCursorCommit) => Promise<SyncProjectionCursorCommitResult>;\n  connect: SyncConnect;\n  disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;\n  getDocument: (name: string, options?: SyncGetDocumentOptions) => Promise<SyncDocumentSnapshot | null>;\n  /** Reads a durable projection cursor without creating a room. */\n  getProjectionCursor: (name: string, consumer: string) => Promise<SyncProjectionCursor | null>;\n  /** Lists active durable headless actor leases in `name` without creating a room. */\n  listActorLeases: (name: string) => Promise<readonly SyncActorLease[]>;\n  /** Lists outbox intents in `name` (without live claim tokens) without creating a room. */\n  listOutbox: (name: string, options?: SyncOutboxListOptions) => Promise<readonly OutboxIntent[]>;\n  /** Lists rooms that currently have claimable outbox intents. */\n  listOutboxRooms: (limit?: number) => Promise<readonly string[]>;\n  /** Returns a frozen snapshot of live joined peers and their grants in `name`. */\n  listPeers: (name: string) => readonly SyncConnectedPeer[];\n  /** Atomically reads incremental document deltas or a materialized snapshot fallback for a projection consumer. */\n  readProjectionDelta: (name: string, consumer: string, options?: Readonly<{\n    limit?: number;\n  }>) => Promise<SyncProjectionDelta | null>;\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: {\n    <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T, options?: Omit<SyncServerTurnOptions, 'cause' | 'idempotencyKey'> & Readonly<{\n      cause?: undefined;\n      idempotencyKey?: undefined;\n    }>): Promise<Exclude<SyncServerRunResult<T>, {\n      duplicate: true;\n    }>>;\n    <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T, options?: SyncServerTurnOptions): Promise<SyncServerRunResult<T>>;\n  };\n  /**\n   * Acquires, renews, or clears (`presence: null`) a durable TTL-leased\n   * headless actor presence slot in `SyncStorage` and broadcasts live presence.\n   */\n  setPresence: (name: string, grant: SyncGrant, presence: SyncServerPresenceInput | null, options?: SyncServerPresenceOptions) => Promise<SyncActorLeaseResult>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void, options?: SyncServerTurnOptions) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends AnyEditor = Editor"
@@ -35143,7 +35654,7 @@
           "kind": "type",
           "name": "SyncServerOptions",
           "runtime": false,
-          "signature": "type SyncServerOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions$1<V, TPlugins, TEditor>, 'authored' | 'presenceLeaseHost'>;",
+          "signature": "type SyncServerOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions$1<V, TPlugins, TEditor>, 'authored' | 'hostHooks'>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -35153,23 +35664,23 @@
         },
         "platejs/sync/server:SyncServerPresenceInput": {
           "aliases": [],
-          "documentation": "Ephemeral non-socket presence update for a server actor (such as an AI agent).",
+          "documentation": "Ephemeral or durable non-socket presence update for a server actor (such as an AI agent).",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncServerPresenceInput",
           "runtime": false,
-          "signature": "type SyncServerPresenceInput = Readonly<{\n  /** Optional room epoch guard; updates for a mismatched loaded epoch are ignored. */\n  epoch?: string;\n  meta?: SyncPresenceMeta;\n  selection: SyncWireSelection | null;\n  /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..120_000; clamped by grant.expiresAt). */\n  ttlMs?: number;\n  /** Authoritative room version that produced `selection` (required when `selection !== null` on an unloaded room). */\n  version?: number;\n}>;",
+          "signature": "type SyncServerPresenceInput = Readonly<{\n  /** Optional room epoch guard; updates for a mismatched loaded epoch return `{ ok: false, reason: 'epoch' }`. */\n  epoch?: string;\n  meta?: SyncPresenceMeta;\n  selection: SyncWireSelection | null;\n  /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..300_000; clamped by grant.expiresAt). */\n  ttlMs?: number;\n  /** Authoritative room version that produced `selection` (required when `selection !== null` on an unloaded room). */\n  version?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/sync/server:SyncServerPresenceOptions": {
           "aliases": [],
-          "documentation": "Options identifying one non-socket server presence lease slot.",
+          "documentation": "Options identifying one durable server presence lease slot and optional fencing generation.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncServerPresenceOptions",
           "runtime": false,
-          "signature": "type SyncServerPresenceOptions = Readonly<{\n  /** Optional lease slot ID (1..64 of `[A-Za-z0-9._-]`, default `'default'`). */\n  leaseId?: string;\n}>;",
+          "signature": "type SyncServerPresenceOptions = Readonly<{\n  /**\n   * Optional monotonic generation CAS fence. Pass `0` to require no active lease;\n   * pass the active lease's `generation` to renew (preserving `generation`) or\n   * clear without clobbering a newer holder.\n   */\n  expectedGeneration?: number;\n  /** Optional lease slot ID (1..64 of `[A-Za-z0-9._-]`, default `'default'`). */\n  leaseId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35180,7 +35691,7 @@
           "kind": "type",
           "name": "SyncServerRunResult",
           "runtime": false,
-          "signature": "type SyncServerRunResult<T> = Readonly<{\n  epoch?: string;\n  ok: true;\n  receipt: SyncReceipt | null;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncReceipt;\n}>;",
+          "signature": "type SyncServerRunResult<T> = Readonly<{\n  duplicate?: false;\n  epoch?: string;\n  ok: true;\n  outbox?: readonly OutboxIntent[];\n  receipt: SyncReceipt | null;\n  revision?: number;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  duplicate: true;\n  epoch: string;\n  ok: true;\n  outbox?: readonly OutboxIntent[];\n  receipt: SyncReceipt & Readonly<{\n    status: 'duplicate';\n  }>;\n  revision?: number;\n  version: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncReceipt;\n  revision?: number;\n}>;",
           "source": null,
           "typeParameters": [
             "T"
@@ -35188,12 +35699,12 @@
         },
         "platejs/sync/server:SyncServerTurnOptions": {
           "aliases": [],
-          "documentation": "Conditional head guard for `server.run` and `server.update`.",
+          "documentation": "Conditional head, revision, lease, idempotency, and provenance options for `server.run` and `server.update`.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncServerTurnOptions",
           "runtime": false,
-          "signature": "type SyncServerTurnOptions = Readonly<{\n  ifHead?: Readonly<{\n    epoch: string;\n    version: number;\n  }>;\n}>;",
+          "signature": "type SyncServerTurnOptions = Readonly<{\n  /** Outbox intent that triggered this turn; automatically derives `origin`, `hopDepth`, and a default `idempotencyKey`. */\n  cause?: Pick<OutboxIntent, 'epoch' | 'hopDepth' | 'origin' | 'seq'>;\n  /** Non-negative trigger cascade depth (0..32, default 0 or `cause.hopDepth`). */\n  hopDepth?: number;\n  /** Durable per-(room, epoch, actor) idempotency key; retries return `{ ok: true, duplicate: true, receipt }` without re-running `fn`. */\n  idempotencyKey?: string;\n  /** Epoch-bound head version and/or monotonic revision guard. */\n  ifHead?: Readonly<{\n    epoch: string;\n    revision?: number;\n    version: number;\n  }> | Readonly<{\n    epoch: string;\n    revision: number;\n    version?: number;\n  }>;\n  /** Durable actor lease ownership fence verified before `fn` and atomically inside `SyncStorage.settle`. */\n  lease?: Readonly<{\n    generation: number;\n    leaseId?: string;\n  }>;\n  /** Mutation origin propagated to `commitOrigin`, `StoredEntry`, triggers, and settled events. */\n  origin?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35204,7 +35715,7 @@
           "kind": "type",
           "name": "SyncSettledEvent",
           "runtime": false,
-          "signature": "type SyncSettledEvent = Readonly<{\n  actor: string;\n  at: number;\n  change?: DocumentChangeJson;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  epoch: string;\n  principal: string;\n  room: string;\n  seq: number;\n  source: 'peer' | 'server';\n  status: 'accepted' | 'satisfied';\n  version: number;\n  writer: string;\n}>;",
+          "signature": "type SyncSettledEvent = Readonly<{\n  actor: string;\n  at: number;\n  change?: DocumentChangeJson;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  epoch: string;\n  hopDepth?: number;\n  origin?: string;\n  outbox?: readonly OutboxIntent[];\n  principal: string;\n  revision?: number;\n  room: string;\n  seq: number;\n  source: 'peer' | 'server';\n  status: 'accepted' | 'satisfied';\n  version: number;\n  writer: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35215,18 +35726,18 @@
           "kind": "type",
           "name": "SyncSettleResult",
           "runtime": false,
-          "signature": "type SyncSettleResult = Readonly<{\n  floor: number;\n  ok: true;\n  revision: number;\n}> | SyncStorageConflict;",
+          "signature": "type SyncSettleResult = Readonly<{\n  floor: number;\n  ok: true;\n  outbox: readonly OutboxIntent[];\n  revision: number;\n}> | Readonly<{\n  actual: StoredRoom | null;\n  ok: false;\n  reason: 'conflict';\n}> | Readonly<{\n  actualGeneration: number | null;\n  ok: false;\n  reason: 'lease';\n}> | Readonly<{\n  ok: false;\n  outbox: readonly OutboxIntent[];\n  reason: 'duplicate';\n  receipt: StoredReceipt;\n  revision: number;\n}> | Readonly<{\n  ok: false;\n  reason: 'outbox-limit';\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/sync/server:SyncStorage": {
           "aliases": [],
-          "documentation": "A room's durable state. `settle`, `updateSchema`, and `reset` are atomic\ncompare-and-swap transactions fenced by `{ epoch, head, revision }`, and\n`readSnapshot` reads a consistent room header, checkpoint, and contiguous log\nslice in one transaction. Storage never overwrites a stored writer mark,\nreceipt, change owner, or scope writer.",
+          "documentation": "A room's durable state. `settle`, `updateSchema`, and `reset` are atomic\ncompare-and-swap transactions fenced by `{ epoch, head, revision }`, and\n`readSnapshot` / `readProjectionDelta` read consistent state in one\ntransaction. Storage never overwrites a stored writer mark, receipt, change\nowner, or scope writer; outbox rows, outbox sequence/dedup state, projection\ncursors, and the monotonic lease generation counter survive `reset`.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncStorage",
           "runtime": false,
-          "signature": "type SyncStorage = Readonly<{\n  /** The newest checkpoint at or below `version`. */\n  checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;\n  /**\n   * Metadata (`{ at, version }`) of the newest checkpoint at or below `version`\n   * and of every later checkpoint, oldest first. It reads no document.\n   */\n  checkpoints: (room: string, version: number) => Promise<readonly CheckpointMeta[]>;\n  /** Stored deleted-ID records for `ids` that are still retained. */\n  deletedIds: (room: string, ids: readonly string[]) => Promise<readonly DeletedIdRecord[]>;\n  /**\n   * The entries after `version` (and at or below `throughVersion` when given),\n   * oldest first.\n   */\n  entries: (room: string, version: number, throughVersion?: number) => Promise<readonly StoredEntry[]>;\n  /**\n   * The highest settled `seq` for `writer` in the room's current epoch, or 0\n   * when none is stored.\n   */\n  lastSeq: (room: string, writer: string) => Promise<number>;\n  /**\n   * The stored room. A room storage has never held is created with a new\n   * epoch, `schema`, `schemaIdentity`, `rules`, `revision = 0`, `upgradeVersion`,\n   * its first checkpoint, the owners `owners` returns and the scopes `scopes`\n   * returns; a stored room ignores `create` and never calls `owners` or `scopes`.\n   */\n  load: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;\n  /**\n   * The sum of the `bytes` stored with the entries after `version`. It reads\n   * every one of them, so a room asks it only from its newest checkpoint,\n   * whose later entries the room's checkpoint rule keeps under its read bound.\n   */\n  logged: (room: string, version: number) => Promise<number>;\n  mark: (room: string, writer: string) => Promise<WriterMark | null>;\n  owners: (room: string, changes: readonly string[]) => Promise<readonly ChangeOwner[]>;\n  /** Reads the stored room header without creating a room if absent. */\n  peek: (room: string) => Promise<StoredRoom | null>;\n  /**\n   * The oldest version at or above the floor whose later entries hold at most\n   * `limit` bytes, or the floor when every entry fits. It reads the entries'\n   * `bytes` newest first and stops once their sum passes `limit`, so\n   * `logged(version) <= limit` holds exactly when `version >= reach(limit)`.\n   */\n  reach: (room: string, limit: number) => Promise<number>;\n  /**\n   * Atomically reads the room header, the newest checkpoint at or below\n   * `version ?? room.head`, all entries in `(checkpoint.version, target]`, and\n   * the byte count after that checkpoint. Returns `null` if the room does not\n   * exist or `version` falls outside `[floor, head]`.\n   */\n  readSnapshot: (room: string, version?: number) => Promise<StoredSnapshot | null>;\n  receipt: (room: string, key: ReceiptKey) => Promise<StoredReceipt | null>;\n  /**\n   * Atomically wipes the room's stored state and initializes a fresh epoch\n   * with `create`. When `expected` is given, fails with a conflict unless the\n   * stored room matches `{ epoch, head, revision }`.\n   */\n  reset: (room: string, create: SyncStorageInit, expected?: SyncStorageExpected) => Promise<SyncRoomUpdateResult>;\n  /** Stored allocation scopes for `scopes`. */\n  scopes: (room: string, scopes: readonly string[]) => Promise<readonly ScopeRecord[]>;\n  /**\n   * Atomically verifies `expected` CAS state and immutable mark/receipt\n   * bindings, commits the settlement, advances `revision`, and returns the new\n   * `floor` and `revision` or a CAS conflict.\n   */\n  settle: (room: string, settlement: Settlement) => Promise<SyncSettleResult>;\n  /**\n   * Atomically updates a room's schema metadata in place under CAS, advancing\n   * `revision` without wiping history or changing `epoch`.\n   */\n  updateSchema: (room: string, update: SyncSchemaUpdate) => Promise<SyncRoomUpdateResult>;\n}>;",
+          "signature": "type SyncStorage = Readonly<{\n  /** Acknowledges claimed outbox rows matching `{ consumer, claimToken }` with an unexpired claim. */\n  ackOutbox: (room: string, options: SyncOutboxAckOptions) => Promise<SyncOutboxAckResult>;\n  /** The newest checkpoint at or below `version`. */\n  checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;\n  /**\n   * Metadata (`{ at, version }`) of the newest checkpoint at or below `version`\n   * and of every later checkpoint, oldest first. It reads no document.\n   */\n  checkpoints: (room: string, version: number) => Promise<readonly CheckpointMeta[]>;\n  /** Atomically claims pending, unacked, expired-or-unclaimed outbox rows with a visibility lease. */\n  claimOutbox: (room: string, options: SyncOutboxClaimOptions) => Promise<readonly ClaimedOutboxIntent[]>;\n  /** Monotonically advances a durable projection cursor under CAS. */\n  commitProjectionCursor: (room: string, consumer: string, update: SyncProjectionCursorCommit) => Promise<SyncProjectionCursorCommitResult>;\n  /** Stored deleted-ID records for `ids` that are still retained. */\n  deletedIds: (room: string, ids: readonly string[]) => Promise<readonly DeletedIdRecord[]>;\n  /**\n   * The entries after `version` (and at or below `throughVersion` when given),\n   * oldest first.\n   */\n  entries: (room: string, version: number, throughVersion?: number) => Promise<readonly StoredEntry[]>;\n  /** Reads a durable projection cursor without creating a room. */\n  getProjectionCursor: (room: string, consumer: string) => Promise<SyncProjectionCursor | null>;\n  /**\n   * The highest settled `seq` for `writer` in the room's current epoch, or 0\n   * when none is stored.\n   */\n  lastSeq: (room: string, writer: string) => Promise<number>;\n  /** Lists non-expired durable headless actor leases for `room` without creating a room. */\n  listActorLeases: (room: string, now?: number) => Promise<readonly SyncActorLease[]>;\n  /** Lists outbox intents for `room` (never exposing live claim tokens) without creating a room. */\n  listOutbox: (room: string, options?: SyncOutboxListOptions) => Promise<readonly OutboxIntent[]>;\n  /** Lists distinct room names that have at least one claimable outbox intent. */\n  listOutboxRooms: (now?: number, limit?: number) => Promise<readonly string[]>;\n  /**\n   * The stored room. A room storage has never held is created with a new\n   * epoch, `schema`, `schemaIdentity`, `rules`, `revision = 0`, `upgradeVersion`,\n   * its first checkpoint, the owners `owners` returns and the scopes `scopes`\n   * returns; a stored room ignores `create` and never calls `owners` or `scopes`.\n   */\n  load: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;\n  /**\n   * The sum of the `bytes` stored with the entries after `version`. It reads\n   * every one of them, so a room asks it only from its newest checkpoint,\n   * whose later entries the room's checkpoint rule keeps under its read bound.\n   */\n  logged: (room: string, version: number) => Promise<number>;\n  mark: (room: string, writer: string) => Promise<WriterMark | null>;\n  /** Earliest `expiresAt` among active actor leases for `room`, or `null` when none exist. */\n  nextLeaseDeadline: (room: string) => Promise<number | null>;\n  owners: (room: string, changes: readonly string[]) => Promise<readonly ChangeOwner[]>;\n  /** Reads the stored room header without creating a room if absent. */\n  peek: (room: string) => Promise<StoredRoom | null>;\n  /** Deletes expired actor leases (`expiresAt <= now`) for `room` and returns the pruned peer IDs. */\n  pruneActorLeases: (room: string, now: number) => Promise<readonly string[]>;\n  /** Acquires, renews, or takes over a durable actor lease with room-level monotonic generation. */\n  putActorLease: (room: string, input: SyncActorLeasePutInput) => Promise<SyncActorLeasePutResult>;\n  /**\n   * The oldest version at or above the floor whose later entries hold at most\n   * `limit` bytes, or the floor when every entry fits. It reads the entries'\n   * `bytes` newest first and stops once their sum passes `limit`, so\n   * `logged(version) <= limit` holds exactly when `version >= reach(limit)`.\n   */\n  reach: (room: string, limit: number) => Promise<number>;\n  /**\n   * Atomically reads a projection consumer's cursor together with either\n   * `up-to-date`, incremental `delta` entries, or a `snapshot` fallback when\n   * no cursor exists, `epoch` changed, or `cursor.version < floor`. Returns\n   * `null` if the room does not exist.\n   */\n  readProjectionDelta: (room: string, consumer: string, options?: Readonly<{\n    limit?: number;\n  }>) => Promise<StoredProjectionRead | null>;\n  /**\n   * Atomically reads the room header, the newest checkpoint at or below\n   * `version ?? room.head`, all entries in `(checkpoint.version, target]`, and\n   * the byte count after that checkpoint. Returns `null` if the room does not\n   * exist or `version` falls outside `[floor, head]`.\n   */\n  readSnapshot: (room: string, version?: number) => Promise<StoredSnapshot | null>;\n  receipt: (room: string, key: ReceiptKey) => Promise<StoredReceipt | null>;\n  /** Removes a durable actor lease, optionally fenced by `expectedGeneration`. */\n  removeActorLease: (room: string, peer: string, expectedGeneration?: number) => Promise<SyncActorLeaseRemoveResult>;\n  /**\n   * Atomically wipes the room's document/oplog state and initializes a fresh\n   * epoch with `create`. Outbox rows, outbox counters/dedup keys, projection\n   * cursors, and the monotonic lease generation counter survive `reset`; active\n   * actor leases for the room are cleared. When `expected` is given, fails with\n   * a conflict unless the stored room matches `{ epoch, head, revision }`.\n   */\n  reset: (room: string, create: SyncStorageInit, expected?: SyncStorageExpected) => Promise<SyncRoomUpdateResult>;\n  /** Stored allocation scopes for `scopes`. */\n  scopes: (room: string, scopes: readonly string[]) => Promise<readonly ScopeRecord[]>;\n  /**\n   * Atomically verifies turn idempotency, `expectedLease`, `expected` CAS state,\n   * immutable mark/receipt bindings, and outbox payload/capacity rules before\n   * mutating anything, commits the settlement and outbox intents, advances\n   * `revision`, and returns the new `floor`, `revision`, and committed `outbox`\n   * intents or a discriminated refusal.\n   */\n  settle: (room: string, settlement: Settlement) => Promise<SyncSettleResult>;\n  /** Looks up a durable turn idempotency receipt for `(room, epoch, actor, idempotencyKey)`. */\n  turnReceipt: (room: string, epoch: string, actor: string, idempotencyKey: string) => Promise<StoredTurnReceipt | null>;\n  /**\n   * Atomically updates a room's schema metadata in place under CAS, advancing\n   * `revision` without wiping history or changing `epoch`.\n   */\n  updateSchema: (room: string, update: SyncSchemaUpdate) => Promise<SyncRoomUpdateResult>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35237,7 +35748,7 @@
           "kind": "type",
           "name": "SyncStorageConflict",
           "runtime": false,
-          "signature": "type SyncStorageConflict = Readonly<{\n  actual: StoredRoom | null;\n  ok: false;\n}>;",
+          "signature": "type SyncStorageConflict = Readonly<{\n  actual: StoredRoom | null;\n  ok: false;\n  reason?: 'conflict';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35265,12 +35776,12 @@
         },
         "platejs/sync/server:SyncStorageLimits": {
           "aliases": [],
-          "documentation": "Optional row and byte caps for retained deleted-ID records in sync storage.",
+          "documentation": "Optional row and byte caps for retained deleted-ID and outbox records in sync storage.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncStorageLimits",
           "runtime": false,
-          "signature": "type SyncStorageLimits = Readonly<{\n  maxDeletedIdBytes?: number;\n  maxDeletedIdRows?: number;\n}>;",
+          "signature": "type SyncStorageLimits = Readonly<{\n  maxDeletedIdBytes?: number;\n  maxDeletedIdRows?: number;\n  maxOutboxBytes?: number;\n  maxOutboxRows?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -35281,9 +35792,22 @@
           "kind": "type",
           "name": "SyncSubmitRefusal",
           "runtime": false,
-          "signature": "type SyncSubmitRefusal = 'ahead' | 'digest' | 'expired' | 'grant' | 'hello' | 'invalid' | 'lost' | 'normalized' | 'policy' | 'record' | 'reused' | 'room-head' | 'root-lifecycle' | 'schema' | 'size' | 'writer';",
+          "signature": "type SyncSubmitRefusal = 'ahead' | 'digest' | 'expired' | 'grant' | 'hello' | 'invalid' | 'lease' | 'lost' | 'normalized' | 'policy' | 'record' | 'reused' | 'room-head' | 'root-lifecycle' | 'schema' | 'size' | 'writer';",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/sync/server:SyncTriggerContext": {
+          "aliases": [],
+          "documentation": "Trigger context passed to `SyncServerOptions.triggers` on canonical candidate commits.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncTriggerContext",
+          "runtime": false,
+          "signature": "type SyncTriggerContext<TEditor extends AnyEditor = AnyEditor> = EditorTriggerContext<TEditor> & Readonly<{\n  actor: string;\n  epoch: string;\n  principal: string;\n  revision: number;\n  room: string;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends AnyEditor = AnyEditor"
+          ]
         },
         "platejs/sync/server:SyncUpgradeProtocol": {
           "aliases": [],

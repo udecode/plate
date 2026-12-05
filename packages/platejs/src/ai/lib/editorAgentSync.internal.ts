@@ -97,16 +97,27 @@ export type SyncServerAgentReceipt = Readonly<{
 /** Turn outcome shape returned by `createSyncServer().run(...)`. */
 export type SyncServerAgentRunResult<T> =
   | Readonly<{
+      duplicate?: false;
       epoch?: string;
       ok: true;
       receipt: SyncServerAgentReceipt | null;
+      revision?: number;
       value: T;
       version?: number;
+    }>
+  | Readonly<{
+      duplicate: true;
+      epoch: string;
+      ok: true;
+      receipt: SyncServerAgentReceipt;
+      revision?: number;
+      version: number;
     }>
   | Readonly<{
       epoch?: string;
       ok: false;
       receipt: SyncServerAgentReceipt;
+      revision?: number;
     }>;
 
 /**
@@ -124,7 +135,7 @@ export type SyncServerAgentHost = Readonly<{
     grant: SyncServerAgentGrant,
     presence: SyncServerAgentPresenceInput | null,
     options?: SyncServerAgentPresenceOptions
-  ) => Promise<void>;
+  ) => Promise<unknown>;
 }>;
 
 /** Configuration for `createSyncServerAgent`. */
@@ -292,9 +303,10 @@ export const createSyncServerAgentInternal = (
   ): Promise<void> => {
     if (!server.setPresence) return Promise.resolve();
 
-    return server
-      .setPresence(room, fixedGrant, payload, { leaseId })
-      .catch(() => undefined);
+    return server.setPresence(room, fixedGrant, payload, { leaseId }).then(
+      () => undefined,
+      () => undefined
+    );
   };
 
   const clearOuterPresence = (notifyServer: boolean) => {
@@ -493,6 +505,14 @@ export const createSyncServerAgentInternal = (
           policyCode
         );
       }
+      if (probe.duplicate) {
+        return makeStatelessError(
+          mapSyncRefusalCode('lost'),
+          `Sync server returned a duplicate turn receipt for "${name}".`,
+          '',
+          ''
+        );
+      }
 
       return probe.value;
     },
@@ -632,6 +652,13 @@ export const createSyncServerAgentInternal = (
           '',
           '',
           policyCode
+        );
+      } else if (outcome.duplicate) {
+        result = makeStatelessError(
+          mapSyncRefusalCode('lost'),
+          `Sync server returned a duplicate turn receipt for "${name}".`,
+          '',
+          ''
         );
       } else {
         ({ result } = outcome.value);
