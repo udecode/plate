@@ -3,7 +3,9 @@ import type { Value } from 'platejs';
 import {
   type RelationalWorkspaceInput,
   type RollupAggKind,
+  type WorkspaceRecord,
   decimal,
+  formatFormulaScalar,
 } from '@/registry/components/editor/records-engine';
 
 export type RecordsWorkspaceNote = Readonly<{
@@ -11,6 +13,64 @@ export type RecordsWorkspaceNote = Readonly<{
   markdown: string;
   path: string;
 }>;
+
+function serializeFrontmatterValue(
+  value: WorkspaceRecord['properties'][string]
+): string {
+  if (Array.isArray(value)) {
+    return `[${value.join(', ')}]`;
+  }
+  const text = formatFormulaScalar(value);
+  if (/[:#[\]{}&*!|>'"%@`]/u.test(text)) {
+    return JSON.stringify(text);
+  }
+  return text;
+}
+
+export function syncRecordsToNotes(
+  prev: readonly RecordsWorkspaceNote[],
+  nextRecords: readonly WorkspaceRecord[]
+): readonly RecordsWorkspaceNote[] {
+  const byPath = new Map(prev.map((item) => [item.path, item]));
+  return nextRecords.map((record) => {
+    const existing = byPath.get(record.file.path);
+    const label =
+      formatFormulaScalar(record.properties.title ?? null) ||
+      existing?.label ||
+      record.file.name;
+    const baseMarkdown = existing?.markdown ?? '---\n---\n';
+    const match = /^---\r?\n([\s\S]*?)\r?\n---([\s\S]*)$/u.exec(baseMarkdown);
+    const body = match ? match[2] : `\n${baseMarkdown}`;
+    const existingLines = match ? match[1].split(/\r?\n/u) : [];
+    const remaining = new Map(Object.entries(record.properties));
+    const nextLines: string[] = [];
+
+    for (const line of existingLines) {
+      const keyMatch = /^([A-Za-z0-9_-]+)\s*:/u.exec(line);
+      if (!keyMatch || !remaining.has(keyMatch[1])) {
+        nextLines.push(line);
+        continue;
+      }
+      const key = keyMatch[1];
+      const value = remaining.get(key) ?? null;
+      remaining.delete(key);
+      if (value !== null && value !== '') {
+        nextLines.push(`${key}: ${serializeFrontmatterValue(value)}`);
+      }
+    }
+    for (const [key, value] of remaining) {
+      if (value !== null && value !== '') {
+        nextLines.push(`${key}: ${serializeFrontmatterValue(value)}`);
+      }
+    }
+
+    return {
+      label,
+      markdown: `---\n${nextLines.join('\n')}\n---${body}`,
+      path: record.file.path,
+    };
+  });
+}
 
 export type RecordsSectorPreset = Readonly<{
   document: Value;
@@ -465,6 +525,12 @@ export const RECORDS_SECTOR_PRESETS: readonly RecordsSectorPreset[] = [
       '        direction: ASC',
       '    summaries:',
       '      budget: Sum',
+      '  - type: board',
+      '    name: Board',
+      '    order: [title, owner, region, budget]',
+      '    groupBy:',
+      '      property: status',
+      '      direction: ASC',
       '  - type: timeline',
       '    name: Timeline',
       '    order: [title, owner]',

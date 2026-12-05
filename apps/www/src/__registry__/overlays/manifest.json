@@ -953,7 +953,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "381ad2d2c0132e9e1ae0a0c0615ef267ebc9fdcf7c34bbed576aca2c291d849c",
+  "generation": "3eaee7fbf2614207b71397e623f50911d0e3fb021cae7a63e4fada83a8d2f873",
   "itemCount": 367,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -2071,13 +2071,13 @@
     "r/prompt-editor.json": "ef27a1c0351a7474d17d2a3adea9eb08e94535580f19bb49050aeb8f03ee05d4",
     "r/records-autofill-views-static.json": "7467a38e3876da1eb552cad170d5a0127e9e61385b71957572302157ea351e9f",
     "r/records-autofill-views.json": "14736a9dfd42d8379bd3054a995d44246c855aecab724ae5111f072c39ab705f",
-    "r/records-demo.json": "25ca16f693ae28bce02adb76156c2ea3b57257517e579719ea8e8f88f95b40b8",
+    "r/records-demo.json": "553925ae4c606dc4b5fa21e14d6211f6b01fc6b74349332ddc1251483bd25a14",
     "r/records-portal-static.json": "375d20314e7d4d81192915c0029fa9ff0a8fdfc3cc98f9ebe1307775edd833cb",
     "r/records-portal.json": "770af8de48d3cebad6a569ae6b199b1491d8272fd5ffc391d951fd60f50a6014",
-    "r/records-static.json": "ab485586ab978b8bbc80c71fc79900cc8211170ef0410934566414f18f325b66",
+    "r/records-static.json": "986b6775854a47b378c4f9935fb8d1a4e59b0f3507085081248088fb9c757533",
     "r/records-tableio-static.json": "3ed93ecb301843728dd5867ad0995cf51ef40c50a2c3da59ffc40893dd8736ba",
     "r/records-tableio.json": "953c37e1ac4f4e15fad7dc0e20de993cae65dd1c31b8b56faa2da95a69943131",
-    "r/records.json": "7a3f4741c4c8059de4431a18db5c3737a809effb42addd51774d2c8c23c0aee7",
+    "r/records.json": "108822e7efc1e8449420becdd060988997802c4052ec745e4efead03d1c56c68",
     "r/recovery-kit-sheet-static.json": "50c720c5c15f53743fc1aca13cde368df85cb566dbd5ed85e64d598fa295027c",
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",

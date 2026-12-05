@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-records-board-calendar-interactivity",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-records-board-calendar-interactivity.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add drag-and-drop Board column moves and interactive Calendar day and event editing to @plate/records",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-records-drag-drop-board-column-06bdcc66",
+      "kind": "behavior",
+      "summary": "Add drag-and-drop Board column moves and interactive Calendar day and event editing to @plate/records",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "records-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-records-board-calendar-interactivity",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

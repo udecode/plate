@@ -19,7 +19,10 @@ import {
   RecordsQueryPlugin,
   RelationalWorkspaceView,
 } from '@/registry/components/editor/records';
-import { parseFrontmatterRecord } from '@/registry/components/editor/records-engine';
+import {
+  type WorkspaceRecord,
+  parseFrontmatterRecord,
+} from '@/registry/components/editor/records-engine';
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
 import {
   SectorPresetPicker,
@@ -29,6 +32,7 @@ import {
   INITIAL_RELATIONAL_ACCOUNTS,
   RECORDS_SECTOR_PRESETS,
   type RecordsSectorPreset,
+  syncRecordsToNotes,
 } from '@/registry/examples/values/records-presets';
 
 function RecordsWorkbench({
@@ -67,9 +71,18 @@ function RecordsWorkbench({
     ],
   });
 
+  const handleRecordsChange = React.useCallback(
+    (nextRecords: readonly WorkspaceRecord[]) => {
+      setNotes((prev) => syncRecordsToNotes(prev, nextRecords));
+    },
+    []
+  );
+
   React.useEffect(() => {
-    editor.plugin(RecordsQueryPlugin).store.set({ records });
-  }, [editor, records]);
+    editor
+      .plugin(RecordsQueryPlugin)
+      .store.set({ onRecordsChange: handleRecordsChange, records });
+  }, [editor, handleRecordsChange, records]);
 
   const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];
 

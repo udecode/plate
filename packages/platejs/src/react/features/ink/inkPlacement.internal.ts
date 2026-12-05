@@ -1,4 +1,4 @@
-import type { NodeKey } from '../../../facade';
+import type { EditorCommit, NodeKey } from '../../../facade';
 import type {
   InkCopy,
   InkCopyPlace,
@@ -15,6 +15,7 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import {
   byMark,
+  idOf,
   type InkIndexedMark,
   readInkIndexedMark,
 } from '../../../features/ink/lib/inkPlaces.internal';
@@ -102,11 +103,22 @@ const metrics = {
   arrivalLookups: 0,
   decided: 0,
   indexRebuilds: 0,
+  placeWithinCalls: 0,
   sampleVisits: 0,
   shownIds: 0,
 };
 
 export const getInkPlacementMetrics = () => Object.freeze({ ...metrics });
+
+const sameMarks = (
+  a: readonly InkMark[] | undefined,
+  b: readonly InkMark[] | undefined
+) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.length === b.length &&
+    a.every((mark, idx) => mark === b[idx]));
 
 const isClippedByInnerAncestor = (
   element: Element,
@@ -421,9 +433,39 @@ export const createInkPlacer = ({
     WeakMap<object, ResolvedBlock | undefined>
   >();
   const held = new Map<string, Held>();
+  const knownBoxes = new WeakMap<Element, InkBox>();
+  const markedKeys = new Set<NodeKey>();
   let index: MarkIndex | null = null;
   let heading = 1;
   let contentTop: number | undefined;
+  let hasPlaced = false;
+  let placedCount = 0;
+  let placedMarks: readonly InkMark[] | undefined;
+  let placedShownMarks: readonly InkMark[] | undefined;
+  let placedShowDigitized = false;
+
+  const activeMarks = () => {
+    const showDigitized =
+      view.plugin(InkPlugin).viewStore.get('digitizedMode') !== 'hide';
+    const shownMarks = read.shownMarks();
+    const marks = showDigitized ? read.marks() : shownMarks;
+
+    return { marks, showDigitized, shownMarks };
+  };
+
+  const contentBoxOf = (
+    element: Element,
+    layerRect: DOMRectReadOnly
+  ): InkBox => {
+    const box = element.getBoundingClientRect();
+
+    return {
+      height: box.height,
+      left: box.left - layerRect.left + editable.scrollLeft,
+      top: box.top - layerRect.top + editable.scrollTop,
+      width: box.width,
+    };
+  };
 
   const entryOf = (mark: InkMark) =>
     view.read((state) =>
@@ -484,6 +526,7 @@ export const createInkPlacer = ({
     for (const id of held.keys()) {
       if (!saved.has(id)) held.delete(id);
     }
+    markedKeys.clear();
     for (const mark of marks) {
       for (const block of mark.blocks) {
         const copy = read.copy(block.copy);
@@ -511,10 +554,7 @@ export const createInkPlacer = ({
   };
 
   const openPass = (span: Span, fresh: boolean) => {
-    const showDigitized =
-      view.plugin(InkPlugin).viewStore.get('digitizedMode') !== 'hide';
-    const shownMarks = read.shownMarks();
-    const marks = showDigitized ? read.marks() : shownMarks;
+    const { marks, showDigitized, shownMarks } = activeMarks();
 
     if (marks.length === 0) return undefined;
 
@@ -564,6 +604,13 @@ export const createInkPlacer = ({
 
           const box = block.isVoid ? inkVoidBoxOf(element, origin) : outer;
 
+          knownBoxes.set(element, {
+            height: outer.height,
+            left: outer.left + editable.scrollLeft,
+            top: outer.top + editable.scrollTop,
+            width: outer.width,
+          });
+          if (markIndex.byBlock.has(block.id)) markedKeys.add(key);
           if (box) between.push({ box, element, key, ...block });
         }
         if (allBelow && stacks) break;
@@ -737,6 +784,9 @@ export const createInkPlacer = ({
 
       const { copies } = entry;
       const places = copies.map((copy) => read.place(copy.id));
+      for (const place of places) {
+        if (place) markedKeys.add(place.key);
+      }
       const [start] = places.flatMap((at) => (at ? [at.key] : []));
       const anchor = start === undefined ? undefined : blockAt(start)?.element;
       const pin = anchor && pinOf(anchor);
@@ -857,29 +907,62 @@ export const createInkPlacer = ({
       blocks,
       decide,
       isDigitized,
+      marks,
       marksOn: (block: string) => markIndex.byBlock.get(block) ?? [],
       origin,
+      showDigitized,
       shown: [...visible].sort(byMark),
+      shownMarks,
       stillHeld,
     };
   };
 
+  const recordPlaced = (
+    marks: readonly InkMark[],
+    shownMarks: readonly InkMark[],
+    showDigitized: boolean,
+    count: number
+  ) => {
+    hasPlaced = true;
+    placedCount = count;
+    placedMarks = marks;
+    placedShownMarks = shownMarks;
+    placedShowDigitized = showDigitized;
+  };
+
   const placeWithin = (span: Span): InkPlaced => {
+    metrics.placeWithinCalls += 1;
+
     const pass = openPass(span, false);
 
-    return pass
-      ? placeInkMarks(
-          editable,
-          pass.origin,
-          pass.shown,
-          entryOf,
-          pass.decide,
-          pass.isDigitized
-        )
-      : {
-          ...NOTHING_PLACED,
-          bottom: editable.offsetTop + editable.offsetHeight,
-        };
+    if (!pass) {
+      const { marks, showDigitized, shownMarks } = activeMarks();
+
+      recordPlaced(marks, shownMarks, showDigitized, 0);
+
+      return {
+        ...NOTHING_PLACED,
+        bottom: editable.offsetTop + editable.offsetHeight,
+      };
+    }
+
+    const placed = placeInkMarks(
+      editable,
+      pass.origin,
+      pass.shown,
+      entryOf,
+      pass.decide,
+      pass.isDigitized
+    );
+
+    recordPlaced(
+      pass.marks,
+      pass.shownMarks,
+      pass.showDigitized,
+      placed.ink.length
+    );
+
+    return placed;
   };
 
   return {
@@ -939,15 +1022,24 @@ export const createInkPlacer = ({
         decided.set(mark, kept ?? pass.decide(mark, entry));
       }
 
+      const placed = placeInkMarks(
+        editable,
+        pass.origin,
+        pass.shown,
+        entryOf,
+        (mark) => decided.get(mark),
+        pass.isDigitized
+      );
+
+      recordPlaced(
+        pass.marks,
+        pass.shownMarks,
+        pass.showDigitized,
+        placed.ink.length
+      );
+
       return {
-        placed: placeInkMarks(
-          editable,
-          pass.origin,
-          pass.shown,
-          entryOf,
-          (mark) => decided.get(mark),
-          pass.isDigitized
-        ),
+        placed,
         undecided,
       };
     },
@@ -968,6 +1060,48 @@ export const createInkPlacer = ({
 
         return at < pass.shown.length;
       };
+    },
+    commitAffectsInk: (commit: EditorCommit): boolean => {
+      const { marks, showDigitized, shownMarks } = activeMarks();
+
+      if (!hasPlaced) return marks.length > 0;
+      if (
+        showDigitized !== placedShowDigitized ||
+        !sameMarks(marks, placedMarks) ||
+        !sameMarks(shownMarks, placedShownMarks)
+      ) {
+        return true;
+      }
+      if (marks.length === 0) return false;
+      if (
+        commit.changed.hasAny('replace') ||
+        commit.changed.hasAny('structure')
+      ) {
+        return true;
+      }
+
+      const markIndex = indexed(marks);
+      const keys = commit.changed.hasAny('properties')
+        ? [
+            ...commit.changed.nodeKeysAll('node'),
+            ...commit.changed.nodeKeysAll('presence'),
+          ]
+        : commit.changed.nodeKeysAll('node');
+
+      for (const key of keys) {
+        if (markedKeys.has(key)) return true;
+
+        const node = view.read.nodes.get(key)?.[0];
+        const id = idOf(node);
+
+        if (id !== undefined && markIndex.byBlock.has(id)) {
+          markedKeys.add(key);
+
+          return true;
+        }
+      }
+
+      return false;
     },
     follow: ({ contentOrigin, ink }: InkPlaced): InkPlaced['ink'] => {
       const rect = layer.getBoundingClientRect();
@@ -1008,15 +1142,91 @@ export const createInkPlacer = ({
 
       return next.every((each, n) => each === ink[n]) ? ink : next;
     },
-    layoutChanged: (change: InkLayoutChange, within?: Element) => {
+    hasMarks: () => activeMarks().marks.length > 0,
+    layoutChanged: (change: InkLayoutChange, within?: Element): boolean => {
       layouts.changed(change, within);
-      if (change !== 'words') return;
-      for (let node = within; node?.parentElement; node = node.parentElement) {
-        if (node.parentElement === editable) {
-          lowestOf.delete(node);
-          break;
+      if (change === 'words') {
+        for (
+          let node = within;
+          node?.parentElement;
+          node = node.parentElement
+        ) {
+          if (node.parentElement === editable) {
+            lowestOf.delete(node);
+            break;
+          }
         }
       }
+      if (change === 'scroll') return false;
+
+      const { marks, showDigitized, shownMarks } = activeMarks();
+
+      if (marks.length === 0 && placedCount === 0) {
+        return change === 'boxes' && within === undefined;
+      }
+      if (
+        !hasPlaced ||
+        showDigitized !== placedShowDigitized ||
+        !sameMarks(marks, placedMarks) ||
+        !sameMarks(shownMarks, placedShownMarks)
+      ) {
+        return true;
+      }
+      if (change !== 'words' || !within) return true;
+
+      const blockEl = within.closest<HTMLElement>(LOWEST);
+
+      if (
+        !blockEl ||
+        blockEl === editable ||
+        !editable.contains(blockEl) ||
+        blockEl.querySelector(LOWEST)
+      ) {
+        return true;
+      }
+
+      const key = blockEl.getAttribute(
+        'data-editor-node-key'
+      ) as NodeKey | null;
+
+      if (!key) return true;
+
+      const markIndex = indexed(marks);
+      const id = idOf(view.read.nodes.get(key)?.[0]);
+
+      if (
+        markedKeys.has(key) ||
+        id === undefined ||
+        markIndex.byBlock.has(id)
+      ) {
+        return true;
+      }
+
+      const layerRect = layer.getBoundingClientRect();
+      const nextBox = contentBoxOf(blockEl, layerRect);
+      const prevBox = knownBoxes.get(blockEl);
+
+      knownBoxes.set(blockEl, nextBox);
+      if (!prevBox || !sameInkBox(prevBox, nextBox)) {
+        return true;
+      }
+
+      let topEl: HTMLElement | null = blockEl;
+
+      while (topEl.parentElement && topEl.parentElement !== editable) {
+        topEl = topEl.parentElement;
+      }
+      if (topEl !== blockEl) {
+        const nextTop = contentBoxOf(topEl, layerRect);
+        const prevTop = knownBoxes.get(topEl);
+
+        knownBoxes.set(topEl, nextTop);
+        if (!prevTop || !sameInkBox(prevTop, nextTop)) {
+          return true;
+        }
+      }
+
+      return false;
     },
     place: () => placeWithin(nearView),
     placeEvery: () => placeWithin(everywhere),

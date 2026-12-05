@@ -8,6 +8,7 @@ import {
   Columns3Icon,
   EyeOffIcon,
   Flag,
+  PlusIcon,
   Radical,
   Rows3Icon,
   TriangleAlertIcon,
@@ -17,6 +18,7 @@ import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -39,6 +41,7 @@ import {
   type TimelineZoomScale,
   addCalendarDays,
   cascadeTimelineShift,
+  formatFormulaScalar,
   formatIsoDate,
   parseIsoDate,
   projectCalendarView,
@@ -164,7 +167,13 @@ function DatavizEmpty({ children }: { children: React.ReactNode }) {
   );
 }
 
-function UnscheduledTray({ rows }: { rows: readonly BasesEvaluatedRow[] }) {
+function UnscheduledTray({
+  onSelectRow,
+  rows,
+}: {
+  rows: readonly BasesEvaluatedRow[];
+  onSelectRow?: (rowId: string) => void;
+}) {
   if (rows.length === 0) return null;
   return (
     <div
@@ -174,14 +183,26 @@ function UnscheduledTray({ rows }: { rows: readonly BasesEvaluatedRow[] }) {
       <span className="font-medium text-muted-foreground">
         Unscheduled ({rows.length})
       </span>
-      {rows.map((row) => (
-        <span
-          key={row.id}
-          className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground"
-        >
-          {row.file.name}
-        </span>
-      ))}
+      {rows.map((row) =>
+        onSelectRow ? (
+          <button
+            key={row.id}
+            className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground transition-colors hover:border-foreground/40 hover:bg-accent"
+            data-calendar-unscheduled-item={row.id}
+            type="button"
+            onClick={() => onSelectRow(row.id)}
+          >
+            {row.file.name}
+          </button>
+        ) : (
+          <span
+            key={row.id}
+            className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground"
+          >
+            {row.file.name}
+          </span>
+        )
+      )}
     </div>
   );
 }
@@ -732,12 +753,72 @@ function calendarSpanTone(id: string): string {
   return CALENDAR_SPAN_TONES[Math.abs(hash) % CALENDAR_SPAN_TONES.length];
 }
 
+const CALENDAR_EVENT_MIME = 'application/x-records-calendar-event';
+const CALENDAR_DATE_FIELDS = [
+  'date',
+  'start',
+  'start_date',
+  'startDate',
+  'due',
+  'due_date',
+] as const;
+const CALENDAR_END_FIELDS = [
+  'end',
+  'end_date',
+  'endDate',
+  'due',
+  'due_date',
+] as const;
+const CALENDAR_STATUS_FIELDS = ['status', 'stage'] as const;
+const CALENDAR_TITLE_FIELDS = ['title', 'name'] as const;
+
+function firstPresentCalendarField(
+  rows: readonly BasesEvaluatedRow[],
+  candidates: readonly string[],
+  exclude?: string
+): string | null {
+  for (const field of candidates) {
+    if (field === exclude) continue;
+    if (
+      rows.some(
+        (row) =>
+          Object.hasOwn(row.values, field) &&
+          formatFormulaScalar(row.values[field] ?? null).length > 0
+      )
+    ) {
+      return field;
+    }
+  }
+  return null;
+}
+
+export type CalendarRecordCreateDraft = Readonly<{
+  date: string;
+  dateField: string;
+  status?: string;
+  statusField?: string;
+  title: string;
+}>;
+
 export function RecordsCalendarView({
+  columnLabels = NO_LABELS,
   config,
+  onCreateRecord,
+  onUpdateRecord,
+  readOnly = false,
   rows,
+  statusOptions,
 }: {
   rows: readonly BasesEvaluatedRow[];
+  columnLabels?: ColumnLabels;
   config?: BasesCalendarConfig;
+  onCreateRecord?: (draft: CalendarRecordCreateDraft) => string | void;
+  onUpdateRecord?: (
+    rowId: string,
+    patch: Readonly<Record<string, string | null>>
+  ) => void;
+  readOnly?: boolean;
+  statusOptions?: readonly string[];
 }) {
   const today = useLocalToday();
   const [mode, setMode] = React.useState<'month' | 'week'>(
@@ -745,6 +826,18 @@ export function RecordsCalendarView({
   );
   const [anchor, setAnchor] = React.useState<string | null>(null);
   const [expandedDay, setExpandedDay] = React.useState<string | null>(null);
+  const [selectedEventId, setSelectedEventId] = React.useState<string | null>(
+    null
+  );
+  const [focusedDay, setFocusedDay] = React.useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = React.useState('');
+  const [draggedEventId, setDraggedEventId] = React.useState<string | null>(
+    null
+  );
+  const [dropDay, setDropDay] = React.useState<string | null>(null);
+  const draggedEventRef = React.useRef<string | null>(null);
+  const newEventInputRef = React.useRef<HTMLInputElement | null>(null);
+
   const projection = React.useMemo(
     () =>
       projectCalendarView(rows, {
@@ -754,6 +847,129 @@ export function RecordsCalendarView({
       }),
     [anchor, config, mode, rows]
   );
+
+  const dateField =
+    config?.dateField ??
+    firstPresentCalendarField(rows, CALENDAR_DATE_FIELDS) ??
+    'date';
+  const inferredEndField =
+    config?.endDateField ??
+    firstPresentCalendarField(rows, CALENDAR_END_FIELDS, dateField);
+  const endDateField =
+    inferredEndField && inferredEndField !== dateField
+      ? inferredEndField
+      : null;
+  const statusField = firstPresentCalendarField(rows, CALENDAR_STATUS_FIELDS);
+  const titleField =
+    firstPresentCalendarField(rows, CALENDAR_TITLE_FIELDS) ?? 'title';
+
+  const availableStatuses = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const option of statusOptions ?? []) {
+      const trimmed = option.trim();
+      if (trimmed) seen.add(trimmed);
+    }
+    if (statusField) {
+      for (const row of rows) {
+        const value = formatFormulaScalar(row.values[statusField] ?? null);
+        if (value) seen.add(value);
+      }
+    }
+    return [...seen];
+  }, [rows, statusField, statusOptions]);
+
+  const rowById = React.useMemo(
+    () => new Map(rows.map((row) => [row.id, row])),
+    [rows]
+  );
+  const dayByIso = React.useMemo(() => {
+    const map = new Map<string, CalendarWeekRow['days'][number]>();
+    for (const week of projection.weeks) {
+      for (const day of week.days) {
+        map.set(day.date, day);
+      }
+    }
+    return map;
+  }, [projection.weeks]);
+
+  const canEdit = !readOnly && Boolean(onUpdateRecord);
+  const canCreate = !readOnly && Boolean(onCreateRecord);
+  const selectedRow = selectedEventId
+    ? (rowById.get(selectedEventId) ?? null)
+    : null;
+  const focusedDayCell = focusedDay ? (dayByIso.get(focusedDay) ?? null) : null;
+
+  const labelOf = (row: BasesEvaluatedRow) =>
+    formatFormulaScalar(row.values[titleField] ?? null) ||
+    formatFormulaScalar(row.values['file.name'] ?? null) ||
+    row.file.name;
+
+  const openEvent = (rowId: string) => {
+    setFocusedDay(null);
+    setSelectedEventId((current) => (current === rowId ? null : rowId));
+  };
+
+  const focusCalendarDay = (iso: string, focusInput = false) => {
+    setSelectedEventId(null);
+    setFocusedDay(iso);
+    setDraftTitle('');
+    if (focusInput) {
+      queueMicrotask(() => newEventInputRef.current?.focus());
+    }
+  };
+
+  const rescheduleEvent = (rowId: string, nextStartIso: string) => {
+    if (!canEdit || !onUpdateRecord) return;
+    const row = rowById.get(rowId);
+    if (!row) return;
+    const prevStartIso = formatFormulaScalar(row.values[dateField] ?? null);
+    if (prevStartIso === nextStartIso) return;
+    const patch: Record<string, string | null> = { [dateField]: nextStartIso };
+    if (endDateField) {
+      const prevEndIso = formatFormulaScalar(row.values[endDateField] ?? null);
+      const prevStartDay = parseIsoDate(prevStartIso);
+      const prevEndDay = parseIsoDate(prevEndIso);
+      const nextStartDay = parseIsoDate(nextStartIso);
+      if (
+        prevStartDay !== null &&
+        prevEndDay !== null &&
+        nextStartDay !== null
+      ) {
+        const shiftedEnd = addCalendarDays(
+          prevEndIso,
+          nextStartDay - prevStartDay
+        );
+        if (shiftedEnd) patch[endDateField] = shiftedEnd;
+      } else if (
+        prevEndDay !== null &&
+        nextStartDay !== null &&
+        prevEndDay < nextStartDay
+      ) {
+        patch[endDateField] = nextStartIso;
+      }
+    }
+    onUpdateRecord(rowId, patch);
+  };
+
+  const handleCreateEvent = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canCreate || !onCreateRecord || !focusedDay) return;
+    const title = draftTitle.trim();
+    if (!title) return;
+    const createdId = onCreateRecord({
+      date: focusedDay,
+      dateField,
+      ...(statusField && availableStatuses[0]
+        ? { status: availableStatuses[0], statusField }
+        : {}),
+      title,
+    });
+    setDraftTitle('');
+    setFocusedDay(null);
+    if (typeof createdId === 'string' && createdId) {
+      setSelectedEventId(createdId);
+    }
+  };
 
   if (rows.length === 0) {
     return (
@@ -769,6 +985,7 @@ export function RecordsCalendarView({
       : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const navigate = (delta: number) => {
     setExpandedDay(null);
+    setFocusedDay(null);
     setAnchor(
       mode === 'week'
         ? (addCalendarDays(projection.anchorDate, delta * 7) ??
@@ -780,6 +997,34 @@ export function RecordsCalendarView({
     mode === 'week'
       ? `${shortDate(projection.gridStartDate)} – ${shortDate(projection.gridEndDate)}, ${projection.gridEndDate.slice(0, 4)}`
       : projection.monthLabel;
+
+  const selectedDateValue = selectedRow
+    ? formatFormulaScalar(selectedRow.values[dateField] ?? null)
+    : '';
+  const selectedEndValue =
+    selectedRow && endDateField
+      ? formatFormulaScalar(selectedRow.values[endDateField] ?? null)
+      : '';
+  const selectedStatusValue =
+    selectedRow && statusField
+      ? formatFormulaScalar(selectedRow.values[statusField] ?? null)
+      : '';
+  const selectedMetaFields = selectedRow
+    ? Object.entries(selectedRow.values).filter(([key, value]) => {
+        if (
+          key === titleField ||
+          key === dateField ||
+          key === endDateField ||
+          key === statusField ||
+          key === 'file.name' ||
+          key === 'file.path' ||
+          key === 'file.folder'
+        ) {
+          return false;
+        }
+        return formatFormulaScalar(value).length > 0;
+      })
+    : [];
 
   return (
     <div data-calendar-mode={mode} data-records-calendar="true">
@@ -794,6 +1039,7 @@ export function RecordsCalendarView({
           onChange={(next) => {
             setMode(next);
             setExpandedDay(null);
+            setFocusedDay(null);
           }}
         />
         <div className="flex items-center gap-1">
@@ -816,6 +1062,7 @@ export function RecordsCalendarView({
             onClick={() => {
               if (today) setAnchor(today);
               setExpandedDay(null);
+              setFocusedDay(null);
             }}
           >
             Today
@@ -839,6 +1086,229 @@ export function RecordsCalendarView({
           {title}
         </h4>
       </ViewToolbar>
+
+      {selectedRow && (
+        <div
+          aria-label={`Record details for ${labelOf(selectedRow)}`}
+          className="flex flex-col gap-2 border-b border-border bg-muted/25 px-3 py-2.5 text-xs"
+          data-calendar-detail={selectedRow.id}
+          role="region"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {canEdit && onUpdateRecord ? (
+              <Input
+                aria-label="Event title"
+                className="h-7 max-w-xs bg-background text-xs font-semibold"
+                data-calendar-edit-title="true"
+                value={labelOf(selectedRow)}
+                onChange={(e) =>
+                  onUpdateRecord(selectedRow.id, {
+                    [titleField]: e.target.value,
+                  })
+                }
+              />
+            ) : (
+              <span className="font-semibold text-foreground">
+                {labelOf(selectedRow)}
+              </span>
+            )}
+            <button
+              aria-label="Close event details"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              type="button"
+              onClick={() => setSelectedEventId(null)}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <span>{readRecordsFieldLabel(columnLabels, dateField)}</span>
+              {canEdit && onUpdateRecord ? (
+                <input
+                  aria-label="Event date"
+                  className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground tabular-nums focus:ring-1 focus:ring-ring focus:outline-none"
+                  data-calendar-edit-date="true"
+                  type="date"
+                  value={selectedDateValue}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    if (!nextDate) {
+                      onUpdateRecord(selectedRow.id, { [dateField]: null });
+                      return;
+                    }
+                    const patch: Record<string, string | null> = {
+                      [dateField]: nextDate,
+                    };
+                    if (
+                      endDateField &&
+                      selectedEndValue &&
+                      selectedEndValue < nextDate
+                    ) {
+                      patch[endDateField] = nextDate;
+                    }
+                    onUpdateRecord(selectedRow.id, patch);
+                  }}
+                />
+              ) : (
+                <span className="font-mono text-foreground tabular-nums">
+                  {selectedDateValue || 'Unscheduled'}
+                </span>
+              )}
+            </label>
+            {endDateField && (config?.endDateField || selectedEndValue) && (
+              <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span>{readRecordsFieldLabel(columnLabels, endDateField)}</span>
+                {canEdit && onUpdateRecord ? (
+                  <input
+                    aria-label="End date"
+                    className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground tabular-nums focus:ring-1 focus:ring-ring focus:outline-none"
+                    data-calendar-edit-end-date="true"
+                    min={selectedDateValue || undefined}
+                    type="date"
+                    value={selectedEndValue}
+                    onChange={(e) =>
+                      onUpdateRecord(selectedRow.id, {
+                        [endDateField]: e.target.value || null,
+                      })
+                    }
+                  />
+                ) : (
+                  <span className="font-mono text-foreground tabular-nums">
+                    {selectedEndValue || '—'}
+                  </span>
+                )}
+              </label>
+            )}
+            {statusField && availableStatuses.length > 0 && (
+              <div
+                aria-label="Event status"
+                className="inline-flex flex-wrap items-center gap-1"
+                role="group"
+              >
+                <span className="mr-0.5 text-muted-foreground">
+                  {readRecordsFieldLabel(columnLabels, statusField)}
+                </span>
+                {availableStatuses.map((option) => {
+                  const active = selectedStatusValue === option;
+                  return canEdit && onUpdateRecord ? (
+                    <button
+                      key={option}
+                      aria-pressed={active}
+                      className={cn(
+                        'h-6 rounded-full border px-2 text-xs font-medium transition-colors',
+                        active
+                          ? 'border-foreground/20 bg-foreground text-background'
+                          : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                      )}
+                      data-calendar-status-option={option}
+                      type="button"
+                      onClick={() =>
+                        onUpdateRecord(selectedRow.id, {
+                          [statusField]: option,
+                        })
+                      }
+                    >
+                      {option}
+                    </button>
+                  ) : active ? (
+                    <span
+                      key={option}
+                      className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+                    >
+                      {option}
+                    </span>
+                  ) : null;
+                })}
+              </div>
+            )}
+          </div>
+          {selectedMetaFields.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              {selectedMetaFields.map(([key, value]) => (
+                <span
+                  key={key}
+                  className="rounded bg-background px-1.5 py-0.5 ring-1 ring-border"
+                >
+                  {readRecordsFieldLabel(columnLabels, key)}:{' '}
+                  <span className="text-foreground">
+                    {formatFormulaScalar(value)}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {focusedDay && focusedDayCell && (
+        <div
+          aria-label={`Day details for ${focusedDay}`}
+          className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/25 px-3 py-2 text-xs"
+          data-calendar-day-panel={focusedDay}
+          role="region"
+        >
+          <span className="font-semibold text-foreground">
+            {shortDate(focusedDay)}
+          </span>
+          {focusedDayCell.events.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {focusedDayCell.events.map((row) => (
+                <button
+                  key={row.id}
+                  className="rounded border border-border bg-background px-1.5 py-0.5 text-foreground transition-colors hover:border-foreground/40 hover:bg-accent"
+                  data-calendar-day-event={row.id}
+                  type="button"
+                  onClick={() => openEvent(row.id)}
+                >
+                  {labelOf(row)}
+                </button>
+              ))}
+            </div>
+          )}
+          {canCreate && (
+            <form
+              className="flex min-w-48 flex-1 items-center gap-1.5"
+              onSubmit={handleCreateEvent}
+            >
+              <Input
+                ref={newEventInputRef}
+                aria-label="New event title"
+                className="h-7 max-w-xs bg-background text-xs"
+                data-calendar-add-input="true"
+                placeholder={`Add event on ${shortDate(focusedDay)}...`}
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setFocusedDay(null);
+                  }
+                }}
+              />
+              <Button
+                className="h-7 gap-1 px-2 text-xs"
+                data-calendar-add-submit="true"
+                disabled={draftTitle.trim().length === 0}
+                size="sm"
+                type="submit"
+                variant="secondary"
+              >
+                <PlusIcon className="size-3" />
+                Add
+              </Button>
+            </form>
+          )}
+          <button
+            aria-label="Close day panel"
+            className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            type="button"
+            onClick={() => setFocusedDay(null)}
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <div className="min-w-[36rem]">
@@ -864,53 +1334,157 @@ export function RecordsCalendarView({
                     gridTemplateRows: `1.5rem repeat(${lanes.laneCount}, 1.375rem) ${hasMore ? '1.25rem' : ''} 1fr`,
                   }}
                 >
-                  {week.days.map((day, col) => (
-                    <div
-                      key={day.date}
-                      className={cn(
-                        'border-r border-border last:border-r-0',
-                        !day.inCurrentMonth && 'bg-muted/40'
-                      )}
-                      data-calendar-day={day.date}
-                      style={{ gridColumn: col + 1, gridRow: '1 / -1' }}
-                    >
-                      <span
+                  {week.days.map((day, col) => {
+                    const isFocused = focusedDay === day.date;
+                    const isDropActive = dropDay === day.date;
+                    return (
+                      <div
+                        key={day.date}
+                        aria-label={day.date}
                         className={cn(
-                          'm-1 inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums',
-                          day.inCurrentMonth
-                            ? 'text-foreground'
-                            : 'text-muted-foreground',
-                          day.date === today &&
-                            'bg-primary font-semibold text-primary-foreground'
+                          'group/day cursor-pointer border-r border-border transition-colors last:border-r-0 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                          !day.inCurrentMonth && 'bg-muted/40',
+                          isFocused &&
+                            'bg-primary/5 ring-1 ring-primary/40 ring-inset',
+                          isDropActive &&
+                            'bg-primary/10 ring-2 ring-primary ring-inset'
                         )}
+                        data-calendar-day={day.date}
+                        data-drop-active={isDropActive || undefined}
+                        data-selected={isFocused || undefined}
+                        role="gridcell"
+                        style={{ gridColumn: col + 1, gridRow: '1 / -1' }}
+                        tabIndex={0}
+                        onClick={() => focusCalendarDay(day.date)}
+                        onKeyDown={(e) => {
+                          if (
+                            e.target === e.currentTarget &&
+                            (e.key === 'Enter' || e.key === ' ')
+                          ) {
+                            e.preventDefault();
+                            focusCalendarDay(day.date);
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          e.stopPropagation();
+                          if (
+                            !e.currentTarget.contains(
+                              e.relatedTarget as Node | null
+                            )
+                          ) {
+                            setDropDay((cur) =>
+                              cur === day.date ? null : cur
+                            );
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          if (!canEdit) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          setDropDay(day.date);
+                        }}
+                        onDrop={(e) => {
+                          if (!canEdit) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const droppedId =
+                            e.dataTransfer.getData(CALENDAR_EVENT_MIME) ||
+                            draggedEventRef.current ||
+                            e.dataTransfer.getData('text/plain');
+                          setDropDay(null);
+                          setDraggedEventId(null);
+                          draggedEventRef.current = null;
+                          if (droppedId) rescheduleEvent(droppedId, day.date);
+                        }}
                       >
-                        {day.dayOfMonth}
-                      </span>
-                    </div>
-                  ))}
-                  {lanes.placed.map(({ lane, span }) => (
-                    <div
-                      key={span.id}
-                      className={cn(
-                        'relative z-10 mx-1 my-0.5 truncate rounded border-l-2 px-1.5 text-xs leading-5 font-medium text-foreground',
-                        calendarSpanTone(span.id),
-                        span.continuesBefore &&
-                          'ml-0 rounded-l-none border-l-0',
-                        span.continuesAfter && 'mr-0 rounded-r-none'
-                      )}
-                      data-calendar-event={span.id}
-                      data-continues-after={span.continuesAfter || undefined}
-                      data-continues-before={span.continuesBefore || undefined}
-                      style={{
-                        gridColumn: `${span.startCol + 1} / span ${span.spanDays}`,
-                        gridRow: lane + 2,
-                      }}
-                      title={`${span.label}: ${span.startDate}${span.endDate === span.startDate ? '' : ` → ${span.endDate}`}`}
-                    >
-                      {span.continuesBefore ? '… ' : ''}
-                      {span.label}
-                    </div>
-                  ))}
+                        <div className="flex items-center justify-between p-1">
+                          <span
+                            className={cn(
+                              'inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums',
+                              day.inCurrentMonth
+                                ? 'text-foreground'
+                                : 'text-muted-foreground',
+                              day.date === today &&
+                                'bg-primary font-semibold text-primary-foreground'
+                            )}
+                          >
+                            {day.dayOfMonth}
+                          </span>
+                          {canCreate && (
+                            <button
+                              aria-label={`Add event on ${day.date}`}
+                              className={cn(
+                                'inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100',
+                                isFocused && 'opacity-100'
+                              )}
+                              data-calendar-add={day.date}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                focusCalendarDay(day.date, true);
+                              }}
+                            >
+                              <PlusIcon className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {lanes.placed.map(({ lane, span }) => {
+                    const selected = selectedEventId === span.id;
+                    return (
+                      <button
+                        key={span.id}
+                        aria-pressed={selected}
+                        className={cn(
+                          'relative z-10 mx-1 my-0.5 cursor-pointer truncate rounded border-l-2 px-1.5 text-left text-xs leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                          calendarSpanTone(span.id),
+                          span.continuesBefore &&
+                            'ml-0 rounded-l-none border-l-0',
+                          span.continuesAfter && 'mr-0 rounded-r-none',
+                          selected && 'ring-2 ring-foreground/80',
+                          draggedEventId === span.id && 'opacity-50'
+                        )}
+                        data-calendar-event={span.id}
+                        data-continues-after={span.continuesAfter || undefined}
+                        data-continues-before={
+                          span.continuesBefore || undefined
+                        }
+                        data-selected={selected || undefined}
+                        draggable={canEdit}
+                        style={{
+                          gridColumn: `${span.startCol + 1} / span ${span.spanDays}`,
+                          gridRow: lane + 2,
+                        }}
+                        title={`${span.label}: ${span.startDate}${span.endDate === span.startDate ? '' : ` → ${span.endDate}`}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEvent(span.id);
+                        }}
+                        onDragEnd={(e) => {
+                          e.stopPropagation();
+                          draggedEventRef.current = null;
+                          setDraggedEventId(null);
+                          setDropDay(null);
+                        }}
+                        onDragStart={(e) => {
+                          if (!canEdit) return;
+                          e.stopPropagation();
+                          draggedEventRef.current = span.id;
+                          setDraggedEventId(span.id);
+                          e.dataTransfer.setData(CALENDAR_EVENT_MIME, span.id);
+                          e.dataTransfer.setData('text/plain', span.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                      >
+                        {span.continuesBefore ? '… ' : ''}
+                        {span.label}
+                      </button>
+                    );
+                  })}
                   {lanes.hiddenByCol.map((hidden, col) => {
                     const day = week.days[col];
                     if (!day || hidden === 0) return null;
@@ -926,11 +1500,12 @@ export function RecordsCalendarView({
                           gridRow: lanes.laneCount + 2,
                         }}
                         type="button"
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setExpandedDay((open) =>
                             open === day.date ? null : day.date
-                          )
-                        }
+                          );
+                        }}
                       >
                         +{hidden} more
                       </button>
@@ -948,12 +1523,14 @@ export function RecordsCalendarView({
                       {shortDate(expanded.date)}
                     </span>
                     {expanded.events.map((row) => (
-                      <span
+                      <button
                         key={row.id}
-                        className="rounded border border-border bg-background px-1.5 py-0.5 text-foreground"
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-foreground transition-colors hover:border-foreground/40 hover:bg-accent"
+                        type="button"
+                        onClick={() => openEvent(row.id)}
                       >
-                        {row.file.name}
-                      </span>
+                        {labelOf(row)}
+                      </button>
                     ))}
                     <button
                       aria-label="Close day list"
@@ -970,7 +1547,7 @@ export function RecordsCalendarView({
           })}
         </div>
       </div>
-      <UnscheduledTray rows={projection.unscheduled} />
+      <UnscheduledTray rows={projection.unscheduled} onSelectRow={openEvent} />
     </div>
   );
 }

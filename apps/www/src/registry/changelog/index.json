@@ -191,6 +191,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-records-board-calendar-interactivity",
+      "href": "/registry/changelog/2026-12-05-records-board-calendar-interactivity.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add drag-and-drop Board column moves and interactive Calendar day and event editing to @plate/records",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["records", "records-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-slash-menu-craft",
       "href": "/registry/changelog/2026-12-05-slash-menu-craft.json",
       "status": "draft",

@@ -499,6 +499,20 @@
       "2026-12-05-workspace-ai-drawer-pending-ask",
       "2026-12-04-workspace-ai-drawer"
     ],
+    "records": [
+      "2026-12-05-records-board-calendar-interactivity",
+      "2026-12-04-fix-ui-sdk-and-es2017-types",
+      "2026-12-03-reactive-index-components",
+      "2026-12-03-records-dataviz",
+      "2026-12-03-records-relations-workbook",
+      "2026-12-03-records-table-craft",
+      "2026-12-02-simplify-workflow-demos"
+    ],
+    "records-demo": [
+      "2026-12-05-records-board-calendar-interactivity",
+      "2026-12-03-multi-sector-demo-presets",
+      "2026-12-02-simplify-workflow-demos"
+    ],
     "slash": [
       "2026-12-05-slash-menu-craft",
       "2026-12-05-web-bookmark-breadcrumb-reminders",
@@ -651,14 +665,6 @@
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
-    ],
-    "records": [
-      "2026-12-04-fix-ui-sdk-and-es2017-types",
-      "2026-12-03-reactive-index-components",
-      "2026-12-03-records-dataviz",
-      "2026-12-03-records-relations-workbook",
-      "2026-12-03-records-table-craft",
-      "2026-12-02-simplify-workflow-demos"
     ],
     "records-static": [
       "2026-12-04-fix-ui-sdk-and-es2017-types",
@@ -1183,10 +1189,6 @@
       "2026-12-03-multi-sector-demo-presets",
       "2026-12-02-simplify-workflow-demos",
       "2026-12-02-template"
-    ],
-    "records-demo": [
-      "2026-12-03-multi-sector-demo-presets",
-      "2026-12-02-simplify-workflow-demos"
     ],
     "citations-demo": ["2026-12-03-multi-sector-demo-presets"],
     "approvals-demo": [

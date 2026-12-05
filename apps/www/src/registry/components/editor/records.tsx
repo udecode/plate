@@ -13,6 +13,7 @@ import {
   DownloadIcon,
   Grid2X2,
   Grid3x3Icon,
+  GripVerticalIcon,
   ImageIcon,
   Link2Icon,
   ListIcon,
@@ -59,6 +60,7 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 
 import {
+  type CalendarRecordCreateDraft,
   RecordsCalendarView,
   RecordsChartView,
   RecordsGalleryView,
@@ -72,6 +74,7 @@ import {
   type FormulaScalar,
   type LedgerEvaluation,
   type LedgerTableNodeLike,
+  type RecordFieldValue,
   type RelationalColumnDef,
   type RelationalEvaluation,
   type RelationalTableEvaluation,
@@ -105,6 +108,7 @@ const LedgerTableContext = React.createContext<LedgerEvaluation | null>(null);
 // Sorting would rewrite rows under cell references like =B2, and the ledger
 // ships its own formula-safe CSV export.
 const LEDGER_DATA_TOOLS = { csv: false, sort: false };
+const BOARD_CARD_MIME = 'application/x-records-board-card';
 const EMPTY_RECORDS: readonly WorkspaceRecord[] = [];
 
 type DocumentWorkbookInput = Readonly<{
@@ -927,11 +931,18 @@ export function RecordsQueryElement(
   const [editingSource, setEditingSource] = React.useState(false);
   const [copiedCsv, setCopiedCsv] = React.useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
+  const [draggedCardId, setDraggedCardId] = React.useState<string | null>(null);
+  const [dropColumn, setDropColumn] = React.useState<string | null>(null);
+  const draggedCardIdRef = React.useRef<string | null>(null);
+  const [knownBoardColumns, setKnownBoardColumns] = React.useState<
+    Record<string, readonly string[]>
+  >({});
 
   if (source !== lastSource) {
     setLastSource(source);
     if (sortOverride !== null) setSortOverride(null);
     if (Object.keys(summaryOverrides).length > 0) setSummaryOverrides({});
+    if (Object.keys(knownBoardColumns).length > 0) setKnownBoardColumns({});
   }
 
   React.useEffect(
@@ -1088,9 +1099,183 @@ export function RecordsQueryElement(
     [editor, props.element, readOnly]
   );
 
+  const commitRecords = React.useCallback(
+    (
+      updater: (prev: readonly WorkspaceRecord[]) => readonly WorkspaceRecord[]
+    ) => {
+      if (readOnly) return;
+      const { store } = editor.plugin(RecordsQueryPlugin);
+      const current = store.get('records') ?? EMPTY_RECORDS;
+      const next = updater(current);
+      if (next === current) return;
+      store.set({ records: next });
+      store.get('onRecordsChange')?.(next);
+    },
+    [editor, readOnly]
+  );
+
+  const updateRecordProperties = React.useCallback(
+    (rowId: string, patch: Readonly<Record<string, RecordFieldValue>>) => {
+      const safeEntries = Object.entries(patch).filter(
+        ([key]) =>
+          !isBlockedPropertyKey(key) &&
+          !key.startsWith('file.') &&
+          !key.startsWith('formula.')
+      );
+      if (safeEntries.length === 0) return;
+      commitRecords((prev) => {
+        let changed = false;
+        const next = prev.map((record) => {
+          if (record.id !== rowId) return record;
+          let rowChanged = false;
+          const nextProps: Record<string, RecordFieldValue> = {
+            ...record.properties,
+          };
+          for (const [key, value] of safeEntries) {
+            if (nextProps[key] !== value) {
+              nextProps[key] = value;
+              rowChanged = true;
+            }
+          }
+          if (!rowChanged) return record;
+          changed = true;
+          return { ...record, properties: nextProps };
+        });
+        return changed ? next : prev;
+      });
+    },
+    [commitRecords]
+  );
+
+  const createCalendarRecord = React.useCallback(
+    (draft: CalendarRecordCreateDraft): string => {
+      const { store } = editor.plugin(RecordsQueryPlugin);
+      const current = store.get('records') ?? EMPTY_RECORDS;
+      const folder = current[0]?.file.folder ?? '';
+      const slugBase =
+        draft.title
+          .toLowerCase()
+          .replaceAll(/[^a-z0-9]+/g, '-')
+          .replaceAll(/^-+|-+$/g, '') || 'event';
+      const existingIds = new Set(current.map((record) => record.id));
+      let id = slugBase;
+      let suffix = 2;
+      while (existingIds.has(id)) {
+        id = `${slugBase}-${suffix}`;
+        suffix += 1;
+      }
+      const properties: Record<string, RecordFieldValue> = {
+        [draft.dateField]: draft.date,
+        title: draft.title,
+      };
+      if (draft.statusField && draft.status) {
+        properties[draft.statusField] = draft.status;
+      }
+      const path = folder ? `${folder}/${id}.md` : `${id}.md`;
+      const created: WorkspaceRecord = {
+        file: {
+          ext: 'md',
+          folder,
+          name: id,
+          path,
+        },
+        id,
+        properties,
+      };
+      commitRecords((prev) => [...prev, created]);
+      return id;
+    },
+    [commitRecords, editor]
+  );
+
+  const boardGroupProp =
+    result.view.groupBy?.property ??
+    result.columns.find((c) => c === 'status' || c === 'stage') ??
+    result.columns[1] ??
+    'file.folder';
+  const canMoveBoardCards =
+    !readOnly &&
+    !boardGroupProp.startsWith('file.') &&
+    !boardGroupProp.startsWith('formula.') &&
+    !isBlockedPropertyKey(boardGroupProp);
+
+  const boardGroups = React.useMemo(() => {
+    if (result.view.type !== 'board' || result.groups.length === 0) {
+      return result.groups;
+    }
+    const byLabel = new Map(result.groups.map((group) => [group.label, group]));
+    const existing = Object.hasOwn(knownBoardColumns, effectiveViewName)
+      ? (knownBoardColumns[effectiveViewName] ?? [])
+      : [];
+    const orderedLabels = [...existing];
+    for (const group of result.groups) {
+      if (!orderedLabels.includes(group.label)) {
+        orderedLabels.push(group.label);
+      }
+    }
+    return orderedLabels.map(
+      (label) => byLabel.get(label) ?? { key: label, label, rows: [] }
+    );
+  }, [effectiveViewName, knownBoardColumns, result.groups, result.view.type]);
+
+  const moveBoardCard = React.useCallback(
+    (cardId: string, targetColumn: string) => {
+      if (!canMoveBoardCards) return;
+      const snapshotLabels = boardGroups.map((group) => group.label);
+      setKnownBoardColumns((prev) => {
+        const current = Object.hasOwn(prev, effectiveViewName)
+          ? (prev[effectiveViewName] ?? [])
+          : [];
+        const merged = [...current];
+        for (const label of snapshotLabels) {
+          if (!merged.includes(label)) merged.push(label);
+        }
+        if (merged.length === current.length) return prev;
+        return { ...prev, [effectiveViewName]: merged };
+      });
+      updateRecordProperties(cardId, {
+        [boardGroupProp]:
+          targetColumn === 'Uncategorized' ? null : targetColumn,
+      });
+    },
+    [
+      boardGroupProp,
+      boardGroups,
+      canMoveBoardCards,
+      effectiveViewName,
+      updateRecordProperties,
+    ]
+  );
+
+  const viewRows = result.projectionRows ?? result.rows;
+  const calendarRows = React.useMemo(() => {
+    if (result.view.type !== 'calendar') return viewRows;
+    const byId = new Map(records.map((record) => [record.id, record]));
+    return viewRows.map((row) => {
+      const sourceRecord = byId.get(row.id);
+      if (!sourceRecord) return row;
+      return {
+        ...row,
+        values: {
+          ...sourceRecord.properties,
+          ...row.values,
+        },
+      };
+    });
+  }, [records, result.view.type, viewRows]);
+
+  const calendarStatusOptions = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const record of records) {
+      const raw = record.properties.status ?? record.properties.stage ?? null;
+      const text = formatFormulaScalar(raw);
+      if (text) seen.add(text);
+    }
+    return [...seen];
+  }, [records]);
+
   const activeSummaries = result.view.summaries ?? {};
   const clearSearch = React.useCallback(() => setSearch(''), []);
-  const viewRows = result.projectionRows ?? result.rows;
   const activeTabIndex = Math.max(
     0,
     parsed.spec.views.findIndex((v) => v.name === result.view.name)
@@ -1137,6 +1322,7 @@ export function RecordsQueryElement(
       <div
         className="select-none"
         contentEditable={false}
+        data-editor-root-chrome-ignore="true"
         data-records-query-view={result.view.type}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
@@ -1268,13 +1454,18 @@ export function RecordsQueryElement(
               />
             )
           ) : result.view.type === 'calendar' ? (
-            viewRows.length === 0 ? (
+            calendarRows.length === 0 ? (
               emptyState
             ) : (
               <RecordsCalendarView
                 key={result.view.name}
+                columnLabels={result.columnLabels}
                 config={result.view.calendar}
-                rows={viewRows}
+                readOnly={readOnly}
+                rows={calendarRows}
+                statusOptions={calendarStatusOptions}
+                onCreateRecord={createCalendarRecord}
+                onUpdateRecord={updateRecordProperties}
               />
             )
           ) : result.view.type === 'gallery' ? (
@@ -1319,51 +1510,181 @@ export function RecordsQueryElement(
               />
             ) : (
               <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 p-3">
-                {result.groups.map((group) => (
+                {boardGroups.map((group) => (
                   <div
                     key={group.key}
-                    className="min-w-0 rounded-md border border-border bg-muted/30 p-2.5"
+                    className="min-w-0 rounded-md border border-border bg-muted/30 p-2.5 transition-colors data-drop-active:border-primary data-drop-active:bg-primary/5"
+                    data-drop-active={dropColumn === group.label || undefined}
                     data-records-board-column={group.label}
+                    onDragLeave={(e) => {
+                      e.stopPropagation();
+                      if (
+                        !e.currentTarget.contains(
+                          e.relatedTarget as Node | null
+                        )
+                      ) {
+                        setDropColumn((col) =>
+                          col === group.label ? null : col
+                        );
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      if (!canMoveBoardCards) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      setDropColumn(group.label);
+                    }}
+                    onDrop={(e) => {
+                      if (!canMoveBoardCards) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const cardId =
+                        e.dataTransfer.getData(BOARD_CARD_MIME) ||
+                        draggedCardIdRef.current ||
+                        e.dataTransfer.getData('text/plain');
+                      setDropColumn(null);
+                      setDraggedCardId(null);
+                      draggedCardIdRef.current = null;
+                      if (cardId) moveBoardCard(cardId, group.label);
+                    }}
                   >
                     <div className="mb-2 flex min-w-0 items-center justify-between gap-2 text-xs font-semibold">
                       <span className="truncate">{group.label}</span>
-                      <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                      <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground tabular-nums">
                         {group.rows.length}
                       </span>
                     </div>
-                    <div className="flex flex-col gap-2">
-                      {group.rows.map((row) => (
-                        <div
-                          key={row.id}
-                          className="min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs"
-                        >
-                          <div className="font-medium break-words text-foreground">
-                            {formatFormulaScalar(
-                              readRecordValue(
-                                row.values,
-                                result.columns[0] ?? 'file.name'
-                              ) ?? row.file.name
-                            )}
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
-                            {result.columns.slice(1).map((col) => {
-                              const display = formatFormulaScalar(
-                                readRecordValue(row.values, col)
-                              );
-                              if (!display) return null;
-                              return (
-                                <span
-                                  key={col}
-                                  className="max-w-full truncate rounded bg-muted px-1.5 py-0.5"
-                                >
-                                  {readColumnLabel(result.columnLabels, col)}:{' '}
-                                  {display}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
+                    <div className="flex min-h-12 flex-col gap-2">
+                      {group.rows.length === 0 ? (
+                        <p className="flex flex-1 items-center justify-center rounded border border-dashed border-border/80 px-2 py-4 text-center text-[11px] text-muted-foreground">
+                          Drop a card here
+                        </p>
+                      ) : (
+                        group.rows.map((row) => {
+                          const cardTitle = formatFormulaScalar(
+                            readRecordValue(
+                              row.values,
+                              result.columns[0] ?? 'file.name'
+                            ) ?? row.file.name
+                          );
+                          return (
+                            <div
+                              key={row.id}
+                              className={cn(
+                                'group/card min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs transition-all',
+                                canMoveBoardCards &&
+                                  'cursor-grab hover:border-foreground/25 active:cursor-grabbing',
+                                draggedCardId === row.id && 'opacity-50'
+                              )}
+                              data-dragging={
+                                draggedCardId === row.id || undefined
+                              }
+                              data-records-board-card={row.id}
+                              draggable={canMoveBoardCards}
+                              onDragEnd={(e) => {
+                                e.stopPropagation();
+                                draggedCardIdRef.current = null;
+                                setDraggedCardId(null);
+                                setDropColumn(null);
+                              }}
+                              onDragStart={(e) => {
+                                if (!canMoveBoardCards) return;
+                                e.stopPropagation();
+                                draggedCardIdRef.current = row.id;
+                                setDraggedCardId(row.id);
+                                e.dataTransfer.setData(BOARD_CARD_MIME, row.id);
+                                e.dataTransfer.setData('text/plain', row.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                            >
+                              <div className="flex items-start justify-between gap-1.5">
+                                <div className="flex min-w-0 items-start gap-1">
+                                  {canMoveBoardCards && (
+                                    <GripVerticalIcon
+                                      aria-hidden
+                                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/50 transition-colors group-hover/card:text-muted-foreground"
+                                    />
+                                  )}
+                                  <div className="font-medium break-words text-foreground">
+                                    {cardTitle}
+                                  </div>
+                                </div>
+                                {canMoveBoardCards &&
+                                  boardGroups.length > 1 && (
+                                    <DropdownMenu modal={false}>
+                                      <DropdownMenuTrigger>
+                                        <button
+                                          aria-label={`Move ${cardTitle} to column`}
+                                          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+                                          data-records-board-move={row.id}
+                                          type="button"
+                                        >
+                                          <ChevronDownIcon className="size-3.5" />
+                                        </button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuPortal>
+                                        <DropdownMenuContent align="end">
+                                          <DropdownMenuLabel>
+                                            Move to{' '}
+                                            {readColumnLabel(
+                                              result.columnLabels,
+                                              boardGroupProp
+                                            )}
+                                          </DropdownMenuLabel>
+                                          <DropdownMenuRadioGroup
+                                            value={group.label}
+                                            onValueChange={(nextCol) => {
+                                              if (
+                                                typeof nextCol === 'string' &&
+                                                nextCol &&
+                                                nextCol !== group.label
+                                              ) {
+                                                moveBoardCard(row.id, nextCol);
+                                              }
+                                            }}
+                                          >
+                                            {boardGroups.map((colOption) => (
+                                              <DropdownMenuRadioItem
+                                                key={colOption.key}
+                                                data-records-board-move-option={
+                                                  colOption.label
+                                                }
+                                                value={colOption.label}
+                                              >
+                                                {colOption.label}
+                                              </DropdownMenuRadioItem>
+                                            ))}
+                                          </DropdownMenuRadioGroup>
+                                        </DropdownMenuContent>
+                                      </DropdownMenuPortal>
+                                    </DropdownMenu>
+                                  )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                                {result.columns.slice(1).map((col) => {
+                                  const display = formatFormulaScalar(
+                                    readRecordValue(row.values, col)
+                                  );
+                                  if (!display) return null;
+                                  return (
+                                    <span
+                                      key={col}
+                                      className="max-w-full truncate rounded bg-muted px-1.5 py-0.5"
+                                    >
+                                      {readColumnLabel(
+                                        result.columnLabels,
+                                        col
+                                      )}
+                                      : {display}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 ))}

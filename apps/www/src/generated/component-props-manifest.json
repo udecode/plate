@@ -7476,18 +7476,87 @@
             "type": "readonly BasesEvaluatedRow[]"
           },
           {
+            "name": "columnLabels",
+            "required": false,
+            "type": "ColumnLabels",
+            "default": "NO_LABELS"
+          },
+          {
             "name": "config",
             "required": false,
             "type": "BasesCalendarConfig"
+          },
+          {
+            "name": "onCreateRecord",
+            "required": false,
+            "type": "(draft: CalendarRecordCreateDraft) => string | void"
+          },
+          {
+            "name": "onUpdateRecord",
+            "required": false,
+            "type": "( rowId: string, patch: Readonly<Record<string, string | null>> ) => void"
+          },
+          {
+            "name": "readOnly",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "statusOptions",
+            "required": false,
+            "type": "readonly string[]"
           }
         ],
         "source": "apps/www/src/registry/components/editor/records-dataviz.tsx",
         "dataAttributes": [
           {
+            "name": "data-calendar-add"
+          },
+          {
+            "name": "data-calendar-add-input",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-calendar-add-submit",
+            "values": [
+              "true"
+            ]
+          },
+          {
             "name": "data-calendar-day"
           },
           {
+            "name": "data-calendar-day-event"
+          },
+          {
             "name": "data-calendar-day-list"
+          },
+          {
+            "name": "data-calendar-day-panel"
+          },
+          {
+            "name": "data-calendar-detail"
+          },
+          {
+            "name": "data-calendar-edit-date",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-calendar-edit-end-date",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-calendar-edit-title",
+            "values": [
+              "true"
+            ]
           },
           {
             "name": "data-calendar-event"
@@ -7497,6 +7566,9 @@
           },
           {
             "name": "data-calendar-more"
+          },
+          {
+            "name": "data-calendar-status-option"
           },
           {
             "name": "data-calendar-title",
@@ -7511,10 +7583,16 @@
             "name": "data-continues-before"
           },
           {
+            "name": "data-drop-active"
+          },
+          {
             "name": "data-records-calendar",
             "values": [
               "true"
             ]
+          },
+          {
+            "name": "data-selected"
           }
         ]
       },
@@ -7715,7 +7793,28 @@
         "source": "apps/www/src/registry/components/editor/records.tsx",
         "dataAttributes": [
           {
+            "name": "data-dragging"
+          },
+          {
+            "name": "data-drop-active"
+          },
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-board-card"
+          },
+          {
             "name": "data-records-board-column"
+          },
+          {
+            "name": "data-records-board-move"
+          },
+          {
+            "name": "data-records-board-move-option"
           },
           {
             "name": "data-records-card"

@@ -306,7 +306,9 @@ function InkLayer({
     };
     const schedule = () => {
       frame ||= requestAnimationFrame(paint);
-      settleLater();
+      if (placer.hasMarks() || painted.ink.length > 0) {
+        settleLater();
+      }
     };
     const onScroll = ({ target }: Event) => {
       if (
@@ -317,6 +319,7 @@ function InkLayer({
         return;
       }
       picker.layoutChanged();
+      if (!placer.hasMarks() && painted.ink.length === 0) return;
       if (scrollStartedAt === undefined) {
         scrollStartedAt = performance.now();
         stopArrival?.();
@@ -339,15 +342,17 @@ function InkLayer({
       printing = false;
       schedule();
     };
-    const unsubscribe = editor.subscribeCommit(({ changed }) => {
-      if (!changed.hasAny('document')) return;
+    const unsubscribe = editor.subscribeCommit((commit) => {
+      if (!commit.changed.hasAny('document')) return;
+      if (!placer.commitAffectsInk(commit)) return;
       schedule();
     });
     const stopLayout = observeInkLayout(editable, layer, (change, within) => {
-      placer.layoutChanged(change, within);
+      const needsPlace = placer.layoutChanged(change, within);
+
       attached.layoutChanged(change);
       picker.layoutChanged();
-      if (change !== 'scroll') schedule();
+      if (needsPlace) schedule();
     });
     const onResize = () => {
       picker.layoutChanged();
