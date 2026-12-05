@@ -439,7 +439,7 @@ export function UnlockedCatalog({
                           : t.templateEarlyAccess}
                       </Badge>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                       {template.description}
                     </p>
                   </div>
@@ -570,7 +570,7 @@ export function UnlockedCatalog({
                             {categoryLabels[slice.category]}
                           </Badge>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {slice.description}
                         </p>
                       </button>
@@ -675,7 +675,7 @@ export function UnlockedCatalog({
                         {skill.title}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                       {skill.description}
                     </p>
                   </div>
@@ -742,7 +742,7 @@ export function UnlockedCatalog({
                             {mod.title}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {mod.description}
                         </p>
                       </div>
@@ -778,7 +778,7 @@ export function UnlockedCatalog({
                             Skill
                           </Badge>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {skill.description}
                         </p>
                       </div>
@@ -812,7 +812,7 @@ export function UnlockedCatalog({
                           CI
                         </Badge>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                         {t.businessVerifyDescription}
                       </p>
                     </div>
@@ -868,7 +868,7 @@ export function UnlockedCatalog({
                           {mod.title}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
                         {mod.description}
                       </p>
                     </div>
