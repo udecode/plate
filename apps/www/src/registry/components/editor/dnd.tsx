@@ -20,6 +20,7 @@ import {
   PathApi,
   SelectionApi,
 } from 'platejs';
+import type { DOMDropEdge } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   definePlugin,
@@ -30,6 +31,7 @@ import {
   useEditor,
   useEditorSelector,
   useElementSelected,
+  usePluginStore,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
@@ -91,6 +93,305 @@ export const startBlockDrag = (
   // The browser snapshots the image during dragstart.
   requestAnimationFrame(() => image.remove());
 };
+
+/** The side of the editor pane an external drag can drop on. */
+export type ExternalDropEdge = 'left' | 'right';
+
+/** The block edge an external drop lands on. */
+export type ExternalDropTarget = DOMDropEdge;
+
+/**
+ * Accepts drags from outside the editor, such as a page dragged from an app
+ * sidebar. `canDrop` claims the drag; the editor then shows its drop line and
+ * calls `onDrop` with the block edge under the pointer. With `edgeDrop`, the
+ * strip along a pane side shows a dock instead, and a drop there calls
+ * `edgeDrop.onDrop`.
+ */
+export type ExternalDropHandler = {
+  canDrop: (dataTransfer: DataTransfer) => boolean;
+  /**
+   * The block the drop inserts, used to find edges that admit it. Defaults to
+   * the schema's default block.
+   */
+  createPreviewBlock?: (editor: Editor) => Element | null;
+  edgeDrop?: {
+    canDrop?: (dataTransfer: DataTransfer, side: ExternalDropEdge) => boolean;
+    label?: string;
+    onDrop: (params: {
+      dataTransfer: DataTransfer;
+      editor: Editor;
+      event: DragEvent;
+      side: ExternalDropEdge;
+    }) => void;
+    /** Defaults to `['right']`. */
+    sides?: readonly ExternalDropEdge[];
+  };
+  onDrop: (params: {
+    dataTransfer: DataTransfer;
+    editor: Editor;
+    event: DragEvent;
+    target: ExternalDropTarget | null;
+  }) => void;
+};
+
+type DropRect = { height: number; left: number; top: number; width: number };
+
+type ActiveEdgeDrop = { label: string; rect: DropRect; side: ExternalDropEdge };
+
+type DndState = {
+  activeEdgeDrop: ActiveEdgeDrop | null;
+  externalDrop: ExternalDropHandler | null;
+};
+
+const dndInitialState: DndState = { activeEdgeDrop: null, externalDrop: null };
+
+type PointerDrag = Pick<
+  React.DragEvent,
+  'altKey' | 'clientX' | 'clientY' | 'ctrlKey' | 'dataTransfer' | 'target'
+>;
+
+// Narrow panes, such as phones, keep the whole width for block drops.
+const EDGE_DROP_MIN_WIDTH = 520;
+
+const SCROLL_CLIP = /auto|scroll|hidden|clip/;
+const SCROLL_PANE = /auto|scroll/;
+
+/**
+ * The visible editor pane box, clipped by outer scroll containers and the
+ * viewport. Anchors vertically to the editor's enclosing scroll pane when one
+ * exists so an edge dock spans the full document surface, including above-body
+ * headers.
+ */
+const readVisibleRect = (editor: Editor): DropRect | null => {
+  const root = editor.api.dom.root();
+  const win = root?.ownerDocument.defaultView;
+
+  if (!root || !win) return null;
+
+  const box = root.getBoundingClientRect();
+  let left = Math.max(box.left, 0);
+  let top = Math.max(box.top, 0);
+  let right = Math.min(box.right, win.innerWidth);
+  let bottom = Math.min(box.bottom, win.innerHeight);
+  let paneAnchored = false;
+
+  for (let node = root.parentElement; node; node = node.parentElement) {
+    if (node === win.document.body || node === win.document.documentElement) {
+      continue;
+    }
+
+    const style = win.getComputedStyle(node);
+
+    if (!SCROLL_CLIP.test(`${style.overflowX} ${style.overflowY}`)) continue;
+
+    const clip = node.getBoundingClientRect();
+
+    if (!paneAnchored && SCROLL_PANE.test(style.overflowY) && clip.top < top) {
+      paneAnchored = true;
+      top = Math.max(clip.top, 0);
+      bottom = Math.min(Math.max(bottom, clip.bottom), win.innerHeight);
+    }
+
+    left = Math.max(left, clip.left);
+    top = Math.max(top, clip.top);
+    right = Math.min(right, clip.right);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+
+  if (right <= left || bottom <= top) return null;
+
+  return { height: bottom - top, left, top, width: right - left };
+};
+
+const resolveEdgeDrop = (
+  editor: Editor,
+  handler: ExternalDropHandler,
+  event: PointerDrag
+): ActiveEdgeDrop | null => {
+  const { edgeDrop } = handler;
+
+  if (!edgeDrop || !event.dataTransfer) return null;
+
+  const rect = readVisibleRect(editor);
+
+  if (!rect || rect.width < EDGE_DROP_MIN_WIDTH) return null;
+
+  const strip = Math.min(96, Math.max(56, rect.width * 0.12));
+  const offset = event.clientX - rect.left;
+
+  for (const side of edgeDrop.sides ?? ['right']) {
+    const inside =
+      side === 'left'
+        ? offset >= 0 && offset <= strip
+        : offset <= rect.width && offset >= rect.width - strip;
+
+    if (
+      inside &&
+      (!edgeDrop.canDrop || edgeDrop.canDrop(event.dataTransfer, side))
+    ) {
+      return { label: edgeDrop.label ?? 'Open beside', rect, side };
+    }
+  }
+
+  return null;
+};
+
+const sameEdgeDrop = (a: ActiveEdgeDrop | null, b: ActiveEdgeDrop | null) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.side === b.side &&
+    a.label === b.label &&
+    a.rect.left === b.rect.left &&
+    a.rect.top === b.rect.top &&
+    a.rect.width === b.rect.width &&
+    a.rect.height === b.rect.height);
+
+const defaultPreviewBlock = (editor: Editor): Element => {
+  const block = editor.read.schema.createDefaultChild({ at: [0] });
+
+  return ElementApi.isElement(block)
+    ? block
+    : { children: [{ text: '' }], type: 'paragraph' };
+};
+
+// The canvas below the last block, such as an editor's bottom padding, drops
+// after that block.
+const resolveTailDrop = (
+  editor: Editor,
+  event: PointerDrag
+): ExternalDropTarget | null => {
+  const last = editor.read.nodes.children().at(-1);
+  const key = ElementApi.isElement(last) ? editor.key(last) : null;
+  const rect =
+    last && editor.api.dom.resolveDOMNode(last)?.getBoundingClientRect();
+
+  if (!last || !key || !rect || event.clientY <= rect.bottom) return null;
+
+  const lock = editor.plugin(BaseLockPlugin);
+
+  if (lock.installed && lock.read.isLocked(key)) return null;
+
+  return { axis: 'y', edge: 'after', key };
+};
+
+const resolveBlockDrop = (
+  editor: Editor,
+  handler: ExternalDropHandler,
+  event: PointerDrag
+): ExternalDropTarget | null => {
+  const target = editor.api.dom.drag.resolveTarget(event, {
+    files: handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
+  });
+
+  if (target) return 'edge' in target ? target : null;
+
+  return resolveTailDrop(editor, event);
+};
+
+/**
+ * Use a compact pill, an icon and a label, as the drag image instead of the
+ * browser's snapshot of the dragged row.
+ */
+export const setExternalDragGhost = (
+  event: React.DragEvent | DragEvent,
+  { icon, label }: { icon?: string | null; label: string }
+) => {
+  const document =
+    event.target instanceof Node
+      ? event.target.ownerDocument
+      : globalThis.document;
+  const { dataTransfer } = event;
+
+  if (!document?.body || typeof dataTransfer?.setDragImage !== 'function') {
+    return;
+  }
+
+  const ghost = document.createElement('div');
+
+  ghost.className =
+    'inline-flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-popover px-2.5 py-1.5 font-medium text-popover-foreground text-sm shadow-md';
+  ghost.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+
+  const glyph = icon?.trim();
+
+  if (glyph) {
+    const emoji = document.createElement('span');
+
+    emoji.className = 'shrink-0 leading-none';
+    emoji.textContent = glyph;
+    ghost.append(emoji);
+  } else {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    const page = document.createElementNS(svgNS, 'path');
+    const fold = document.createElementNS(svgNS, 'path');
+
+    svg.setAttribute('class', 'shrink-0 text-muted-foreground');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    page.setAttribute(
+      'd',
+      'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'
+    );
+    fold.setAttribute('d', 'M14 2v6h6M8 13h8M8 17h5');
+    svg.append(page, fold);
+    ghost.append(svg);
+  }
+
+  const text = document.createElement('span');
+
+  text.className = 'min-w-0 truncate';
+  text.textContent = label;
+  ghost.append(text);
+
+  document.body.append(ghost);
+  dataTransfer.setDragImage(ghost, 16, 16);
+  // The browser snapshots the image during dragstart.
+  requestAnimationFrame(() => ghost.remove());
+};
+
+/**
+ * Routes external drags over this editor to `handler` while mounted. Pass
+ * `null` to turn external drops off.
+ */
+export function DndExternalDropProvider({
+  children,
+  handler,
+}: {
+  children: React.ReactNode;
+  handler: ExternalDropHandler | null;
+}) {
+  const editor = useEditor();
+
+  React.useEffect(() => {
+    const dnd = editor.plugin(DndPlugin);
+
+    if (dnd.installed) dnd.store.set({ externalDrop: handler });
+  }, [editor, handler]);
+
+  React.useEffect(
+    () => () => {
+      const dnd = editor.plugin(DndPlugin);
+
+      if (!dnd.installed) return;
+      dnd.store.set({ activeEdgeDrop: null, externalDrop: null });
+      editor.api.dom.drag.indicate(null);
+    },
+    [editor]
+  );
+
+  return children;
+}
 
 type HandleAction = {
   disabled?: boolean;
@@ -901,15 +1202,83 @@ function Gutter({
   );
 }
 
-function DropIndicator() {
+const clearExternalDrop = (editor: Editor) => {
+  editor.api.dom.drag.indicate(null);
+  editor.plugin(DndPlugin).store.set({ activeEdgeDrop: null });
+};
+
+function ExternalEdgeDropOverlay({
+  edgeDrop: { label, rect, side },
+}: {
+  edgeDrop: ActiveEdgeDrop;
+}) {
+  const width = Math.min(168, Math.max(136, Math.round(rect.width * 0.18)));
+  const left =
+    side === 'left' ? rect.left + 12 : rect.left + rect.width - 12 - width;
+
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none fixed top-0 [left:0] z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-editor-primary/60 bg-editor-primary/8 backdrop-blur-[2px] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 print:hidden"
+      data-external-edge-drop={side}
+      style={{
+        height: Math.max(0, rect.height - 24),
+        transform: `translate(${left}px, ${rect.top + 12}px)`,
+        width,
+      }}
+    >
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-editor-primary/30 bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm">
+        <Columns2Icon className="size-3.5 text-editor-primary" />
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function DropIndicator(): React.ReactElement | null {
   const editor = useEditor();
   const indicator = useDropIndicator();
+  const activeEdgeDrop = usePluginStore(DndPlugin, 'activeEdgeDrop');
+  const active = indicator !== null || activeEdgeDrop !== null;
 
-  if (!indicator) return null;
+  // A drag that ends anywhere, or leaves the window, leaves no drop state.
+  React.useEffect(() => {
+    const win = active ? editor.api.dom.resolveWindow() : null;
 
+    if (!win) return undefined;
+
+    const clear = () => clearExternalDrop(editor);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') clear();
+    };
+
+    win.addEventListener('dragend', clear, true);
+    win.addEventListener('drop', clear, true);
+    win.addEventListener('blur', clear);
+    win.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      win.removeEventListener('dragend', clear, true);
+      win.removeEventListener('drop', clear, true);
+      win.removeEventListener('blur', clear);
+      win.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [active, editor]);
+
+  if (!active) return null;
+
+  // Resolved only while a drop shows: the editor has no window before its
+  // editable mounts.
   const win = editor.api.dom.resolveWindow();
 
   if (!win) return null;
+  if (activeEdgeDrop) {
+    return createPortal(
+      <ExternalEdgeDropOverlay edgeDrop={activeEdgeDrop} />,
+      win.document.body
+    );
+  }
+  if (!indicator) return null;
 
   const { axis, line } = indicator;
 
@@ -973,8 +1342,114 @@ function DndRoot({ children }: WrapRootProps) {
   );
 }
 
-/** Block handles, the drop indicator and the keyboard block move. */
+/**
+ * Block handles, the drop indicator, the keyboard block move and drops from
+ * outside the editor (see `DndExternalDropProvider`).
+ */
 export const DndPlugin = definePlugin('dnd', {
+  initialState: dndInitialState,
+  on: {
+    dragLeave: ({ editor, event, store }) => {
+      const root = editor.api.dom.root();
+      const { relatedTarget } = event;
+
+      if (
+        !relatedTarget ||
+        !(relatedTarget instanceof Node) ||
+        !root?.contains(relatedTarget)
+      ) {
+        store.set({ activeEdgeDrop: null });
+        editor.api.dom.drag.indicate(null);
+      }
+
+      return undefined;
+    },
+    dragOver: ({ editor, event, store }) => {
+      const handler = store.get('externalDrop');
+
+      if (
+        event.defaultPrevented ||
+        !event.dataTransfer ||
+        !handler?.canDrop(event.dataTransfer)
+      ) {
+        return undefined;
+      }
+
+      const edgeDrop = resolveEdgeDrop(editor, handler, event);
+
+      if (edgeDrop) {
+        editor.api.dom.drag.indicate(null);
+        if (!sameEdgeDrop(store.get('activeEdgeDrop'), edgeDrop)) {
+          store.set({ activeEdgeDrop: edgeDrop });
+        }
+        // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'link';
+
+        return true;
+      }
+      if (store.get('activeEdgeDrop')) store.set({ activeEdgeDrop: null });
+      if (editor.read.view.isReadOnly()) {
+        editor.api.dom.drag.indicate(null);
+        // native-override: a read-only editor refuses the external drop instead of letting the browser insert text
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'none';
+
+        return true;
+      }
+
+      const target = resolveBlockDrop(editor, handler, event);
+
+      editor.api.dom.drag.indicate(target);
+      editor.api.dom.drag.autoScroll({ x: event.clientX, y: event.clientY });
+      // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+      event.preventDefault();
+      event.dataTransfer.dropEffect = target ? 'copy' : 'none';
+
+      return true;
+    },
+    drop: ({ editor, event, store }) => {
+      const handler = store.get('externalDrop');
+      const { dataTransfer } = event;
+
+      if (
+        event.defaultPrevented ||
+        !dataTransfer ||
+        !handler?.canDrop(dataTransfer)
+      ) {
+        return undefined;
+      }
+
+      editor.api.dom.drag.indicate(null);
+      store.set({ activeEdgeDrop: null });
+      // native-override: an external drop must not navigate or insert the dragged text
+      event.preventDefault();
+      event.stopPropagation();
+
+      const edgeDrop = resolveEdgeDrop(editor, handler, event);
+
+      if (edgeDrop && handler.edgeDrop) {
+        handler.edgeDrop.onDrop({
+          dataTransfer,
+          editor,
+          event: event.nativeEvent,
+          side: edgeDrop.side,
+        });
+
+        return true;
+      }
+      if (editor.read.view.isReadOnly()) return true;
+
+      handler.onDrop({
+        dataTransfer,
+        editor,
+        event: event.nativeEvent,
+        target: resolveBlockDrop(editor, handler, event),
+      });
+
+      return true;
+    },
+  },
   shortcuts: {
     moveBlockDown: {
       keys: 'mod+shift+arrowdown',

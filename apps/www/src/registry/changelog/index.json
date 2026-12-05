@@ -43,6 +43,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-dnd-external-drop",
+      "href": "/registry/changelog/2026-12-05-dnd-external-drop.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add external drag-and-drop and edge-drop support to DndPlugin",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["dnd"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-floating-toolbar-selection-card",
       "href": "/registry/changelog/2026-12-05-floating-toolbar-selection-card.json",
       "status": "draft",

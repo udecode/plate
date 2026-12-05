@@ -1,0 +1,14 @@
+---
+id: 2026-12-05-dnd-external-drop
+date: 2026-12-05
+status: draft
+kind: new
+summary: 'Add external drag-and-drop and edge-drop support to DndPlugin'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-dnd-external-drag-drop-edge-9132726f","kind":"new","migrationNotes":[]} -->
+
+- **`dnd`**: Add external drag-and-drop and edge-drop support to DndPlugin. `DndExternalDropProvider` routes drags from outside the editor, such as sidebar pages, to an `ExternalDropHandler`: the block drop line shows where the drop lands, and an optional `edgeDrop` dock along a pane side takes drops there instead. `setExternalDragGhost` sets a compact pill drag image.
