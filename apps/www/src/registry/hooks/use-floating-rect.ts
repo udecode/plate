@@ -110,7 +110,7 @@ function useContainerMoves(
 
       const textBefore = rectRef.current;
 
-      frame = requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
         frame = 0;
 
         const textMoved = rectRef.current !== textBefore;
@@ -133,7 +133,7 @@ function useContainerMoves(
     return () => {
       listening.abort();
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
     };
   }, [popup, rectRef]);
 }

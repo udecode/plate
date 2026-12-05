@@ -549,6 +549,7 @@ function TextFloatingToolbar({
       barFocused={barFocused}
       barRef={barRef}
       ownedOverlayOpen={ownedOverlayOpen}
+      ownerDoc={ownerDoc}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
           const el = barRef.current;
@@ -600,6 +601,7 @@ function PositionedFloatingToolbar({
   onOpenChange,
   onOverlayOpenChange,
   ownedOverlayOpen,
+  ownerDoc,
 }: {
   barFocused: boolean;
   barRef: React.RefObject<HTMLDivElement | null>;
@@ -607,6 +609,7 @@ function PositionedFloatingToolbar({
   onOpenChange: (open: boolean) => void;
   onOverlayOpenChange: (open: boolean) => void;
   ownedOverlayOpen: boolean;
+  ownerDoc: Document | null;
 }) {
   const editor = useEditor();
   const editableRef = useEditableRef();
@@ -641,9 +644,10 @@ function PositionedFloatingToolbar({
         fallbackPlacements: ['top-start', 'bottom-end', 'top-end'],
         padding: 12,
       }),
-      shift({ padding: 8 }),
+      shift({ crossAxis: true, padding: 8 }),
     ],
     placement: 'bottom-start',
+    strategy: 'fixed',
     onOpenChange,
   });
   const dismiss = useDismiss(floating.context, {
@@ -684,7 +688,10 @@ function PositionedFloatingToolbar({
     };
   }, [editor, floatingEl]);
 
-  return (
+  if (!ownerDoc?.body) return null;
+
+  // A scrolling editor container clips absolute descendants, so the card renders in the body.
+  return createPortal(
     <Toolbar
       {...getFloatingProps()}
       ref={ref}
@@ -692,11 +699,12 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="absolute z-50 w-fit max-w-[calc(100vw-1rem)] animate-none rounded-[14px] border border-border/80 bg-popover p-1.5 opacity-100 shadow-[0_12px_32px_-8px_rgba(15,15,15,0.16),0_2px_6px_-1px_rgba(15,15,15,0.06)] transition-none dark:shadow-[0_14px_36px_-6px_rgba(0,0,0,0.6),0_0_0_1px_rgba(0,0,0,0.3)] print:hidden"
+      className="fixed z-50 w-fit max-w-[calc(100vw-1rem)] animate-none rounded-[14px] border border-border/80 bg-popover p-1.5 opacity-100 shadow-[0_12px_32px_-8px_rgba(15,15,15,0.16),0_2px_6px_-1px_rgba(15,15,15,0.06)] transition-none dark:shadow-[0_14px_36px_-6px_rgba(0,0,0,0.6),0_0_0_1px_rgba(0,0,0,0.3)] print:hidden"
     >
       <FloatingToolbarSurfaceContext value="card">
         {children}
       </FloatingToolbarSurfaceContext>
-    </Toolbar>
+    </Toolbar>,
+    ownerDoc.body
   );
 }

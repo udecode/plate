@@ -953,7 +953,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "a2ab10bca1040f550d5d84ed2ac02b54a715efda6a1023069663207b6c4f0474",
+  "generation": "b252437e34e85895a3981f089b684cece782d4c5e52d022fff74d5e44751a329",
   "itemCount": 362,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1946,7 +1946,7 @@
     "r/fixed-toolbar.json": "df4a1d10bcbec92dd3b7419842f43e2fadbb3105041e6d95482dd8da323d6b55",
     "r/floating-popover.json": "4b1e9229aee76d6ce36b9a64fe8acd842198db23396d2e47dcf8e575c6fad2c6",
     "r/floating-toolbar-buttons.json": "bd9cbec39cfec212a5a65666e018b0e623835dd586876e6eebefbd11fd3ba22f",
-    "r/floating-toolbar.json": "2d229177a20272f3267404a124e57bd04983149eeeed683ae319e41e114f25e3",
+    "r/floating-toolbar.json": "d5145e58cc55afdde15dbd923d8453d977bf8a67c45fc4559af3eff17544a2a4",
     "r/font-color-toolbar-button.json": "19b2fa6f34323252488d880fca1fc801e61be65b9a6d79e9f0e662c86a1f279f",
     "r/font-size-toolbar-button.json": "e1fe37ad19caa470aedba0b20f8a4b4921b0f0e0fcc65672e1ed674bede2e6f0",
     "r/font-static.json": "ac2ff1999e1b8f894bb73e0700fda64d3b7bf420ae6da71f2900085d07cff7ff",
@@ -2130,7 +2130,7 @@
     "r/upload.json": "f15c24fbb66610adf4d4b97c9b765d7781360aad10f62beb80e4c25a5946b42b",
     "r/use-chat.json": "129f8c1d684cf6cbba19d0bc126930247551eea34f63cc1d839c81caee86b0c1",
     "r/use-debounce.json": "c68743d21f04dbfcf206398dc954eea754ef13915f18578e0d672d6ab53be427",
-    "r/use-floating-rect.json": "169f6c59918665f45164c3610c578f668e9d335da07c6999ad8e271673ae8aa5",
+    "r/use-floating-rect.json": "83f43af44adfd005c45711b00402a4240d13b0daaa9803f3d48da2ba724d026b",
     "r/use-mobile.json": "745cc5a06fd09895fe461d2bc20c5def7339d5491f2f03ab627221723cbda629",
     "r/use-mounted.json": "be95a23d5c78e90277cecc10c6ae626001ade3386ae360451fe7941a3cf1755a",
     "r/use-object-url.json": "4e14a2a767649ed8d68f2c397fb9335edeeeee1556aab45942bf5e80436804b6",
