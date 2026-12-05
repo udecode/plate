@@ -1096,10 +1096,19 @@
             "name": "data-active"
           },
           {
+            "name": "data-invalid"
+          },
+          {
+            "name": "data-required"
+          },
+          {
             "name": "data-slot",
             "values": [
               "prompt-slot-strip"
             ]
+          },
+          {
+            "name": "data-value"
           }
         ],
         "description": "Fill fields for the declared `{{slot}}` placeholders found in the draft."
@@ -10573,10 +10582,16 @@
             "name": "data-state"
           },
           {
+            "name": "data-value"
+          },
+          {
             "name": "data-workspace-ai-active-chip"
           },
           {
             "name": "data-workspace-ai-add-page"
+          },
+          {
+            "name": "data-workspace-ai-approval-option"
           },
           {
             "name": "data-workspace-ai-approval-select"

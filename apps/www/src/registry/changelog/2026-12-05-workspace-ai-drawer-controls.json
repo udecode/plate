@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-workspace-ai-drawer-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-workspace-ai-drawer-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Replace native selects with custom dropdown menus and polish workspace AI drawer controls",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-workspace-ai-drawer-replace-native-selects-custom-590d38ee",
+      "kind": "fix",
+      "summary": "Replace native selects with custom dropdown menus and polish workspace AI drawer controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer", "ai-block", "agent-composer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-drawer-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

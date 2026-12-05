@@ -874,9 +874,9 @@
         "cn"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/prompt-editor.json",
         "button",
-        "native-select",
         "popover"
       ],
       "files": [
@@ -7708,10 +7708,10 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/workspace-ai-drawer-static.json",
         "button",
         "dialog",
-        "native-select",
         "popover",
         "switch",
         "textarea"
@@ -8140,8 +8140,8 @@
       "registryDependencies": [
         "https://platejs.org/r/ai-block-engine.json",
         "https://platejs.org/r/ai-block-static.json",
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "button",
-        "native-select",
         "popover",
         "textarea"
       ],

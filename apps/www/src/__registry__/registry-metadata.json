@@ -1,5 +1,5 @@
 {
-  "generation": "c3df65b0cf75a83df9e169465b7181b9be48f920b9273f80a8c15c8481c94bfd",
+  "generation": "a9f3044952be492f4f09ede17d60bf7548916a897b117a4697faf717bd537737",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -913,9 +913,9 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/prompt-editor",
             "button",
-            "native-select",
             "popover"
           ]
         },
@@ -7858,10 +7858,10 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
-            "native-select",
             "popover",
             "switch",
             "textarea"
@@ -8294,8 +8294,8 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
+            "@plate/editor-dropdown-menu",
             "button",
-            "native-select",
             "popover",
             "textarea"
           ]
@@ -15983,9 +15983,9 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/prompt-editor",
             "button",
-            "native-select",
             "popover"
           ]
         },
@@ -22925,10 +22925,10 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
-            "native-select",
             "popover",
             "switch",
             "textarea"
@@ -23361,8 +23361,8 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
+            "@plate/editor-dropdown-menu",
             "button",
-            "native-select",
             "popover",
             "textarea"
           ]
@@ -31050,9 +31050,9 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/prompt-editor",
             "button",
-            "native-select",
             "popover"
           ]
         },
@@ -37990,10 +37990,10 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
-            "native-select",
             "popover",
             "switch",
             "textarea"
@@ -38426,8 +38426,8 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
+            "@plate/editor-dropdown-menu",
             "button",
-            "native-select",
             "popover",
             "textarea"
           ]

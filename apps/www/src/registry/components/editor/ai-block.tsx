@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import {
+  ChevronDownIcon,
   LockIcon,
   PencilIcon,
   RefreshCwIcon,
@@ -29,15 +30,18 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -598,30 +602,40 @@ function AiBlockPromptEditor({
         >
           <Textarea
             aria-label="Prompt"
-            className="min-h-24 text-sm"
+            className="min-h-24 text-sm [@media(pointer:coarse)]:text-base"
             maxLength={AI_BLOCK_MAX_PROMPT_CHARS}
             placeholder="Summarize the open rollout risks in 3 bullets."
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
           <div className="flex items-center gap-2">
-            <NativeSelect
-              aria-label="Context"
-              className="flex-1"
-              size="sm"
-              value={draftScope}
-              onChange={(event) =>
-                setDraftScope(event.target.value as AiBlockContextScope)
-              }
-            >
-              {(Object.keys(SCOPE_LABELS) as AiBlockContextScope[]).map(
-                (key) => (
-                  <NativeSelectOption key={key} value={key}>
-                    {SCOPE_LABELS[key]}
-                  </NativeSelectOption>
-                )
-              )}
-            </NativeSelect>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger>
+                <button
+                  aria-label="Context"
+                  className="flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                  data-value={draftScope}
+                  type="button"
+                >
+                  <span className="truncate">{SCOPE_LABELS[draftScope]}</span>
+                  <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-40">
+                <DropdownMenuRadioGroup
+                  value={draftScope}
+                  onValueChange={(next) =>
+                    setDraftScope(next as AiBlockContextScope)
+                  }
+                >
+                  {Object.entries(SCOPE_LABELS).map(([key, label]) => (
+                    <DropdownMenuRadioItem key={key} value={key}>
+                      {label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button size="sm" type="submit">
               Save
             </Button>

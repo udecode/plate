@@ -18,6 +18,7 @@ import {
   PlusIcon,
   ScrollTextIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   SquarePenIcon,
   WandIcon,
@@ -36,16 +37,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   ACCESS_LABELS,
   APPROVAL_MODE_LABELS,
@@ -60,7 +65,6 @@ import {
   type WorkspaceAiPolicy,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
 import {
-  type AgentGrantorPolicy,
   compileWorkspaceAiContext,
   computeNextCronRunMs,
   computeWorkspacePageContentSha256,
@@ -159,11 +163,22 @@ type Thread = {
 /** An `@query` being typed in the composer; `start` indexes the `@`. */
 type Mention = { query: string; start: number };
 
-const APPROVAL_MODES: readonly WorkspaceAiApprovalMode[] = [
-  'always-ask',
-  'review-for-me',
-  'auto',
+const APPROVAL_MODES: ReadonlyArray<{
+  description: string;
+  value: WorkspaceAiApprovalMode;
+}> = [
+  {
+    description: 'Confirm before applying any page edits',
+    value: 'always-ask',
+  },
+  {
+    description: 'Suggest edits directly; confirm risky actions',
+    value: 'review-for-me',
+  },
+  { description: 'Apply allowed edits without pausing', value: 'auto' },
 ];
+
+const GRANT_LEVELS = ['read', 'suggest', 'edit'] as const;
 
 const KIND_FILTERS: ReadonlyArray<{
   label: string;
@@ -330,6 +345,55 @@ function CapabilityBadge({
     >
       {label}
     </span>
+  );
+}
+
+function MenuSelect<T extends string>({
+  className,
+  labels,
+  onValueChange,
+  options,
+  value,
+  ...props
+}: Omit<React.ComponentProps<'button'>, 'children' | 'type' | 'value'> & {
+  labels: Readonly<Record<T, string>>;
+  onValueChange: (value: T) => void;
+  options: readonly T[];
+  value: T;
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger>
+        <button
+          {...props}
+          className={cn(
+            'flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50',
+            className
+          )}
+          data-value={value}
+          type="button"
+        >
+          <span className="truncate">{labels[value]}</span>
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-40">
+        <DropdownMenuRadioGroup
+          onValueChange={(next) => {
+            const option = options.find((item) => item === next);
+
+            if (option) onValueChange(option);
+          }}
+          value={value}
+        >
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option} value={option}>
+              {labels[option]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -884,25 +948,20 @@ export function AgentAccessSettingsPanel({
               Members allowed to give {agentName} page access.
             </span>
           </label>
-          <div className="w-40 shrink-0">
-            <NativeSelect
-              className="w-full"
+          <div className="w-44 shrink-0">
+            <MenuSelect
               data-workspace-ai-grantor-policy=""
               id={grantorSelectId}
-              onChange={(event) =>
-                update({
-                  grantorPolicy: event.target.value as AgentGrantorPolicy,
-                })
-              }
-              size="sm"
+              labels={GRANTOR_POLICY_LABELS}
+              onValueChange={(grantorPolicy) => update({ grantorPolicy })}
+              options={[
+                'disabled',
+                'editors-and-owners',
+                'owners-only',
+                'workspace-members',
+              ]}
               value={settings.grantorPolicy}
-            >
-              {Object.entries(GRANTOR_POLICY_LABELS).map(([value, label]) => (
-                <NativeSelectOption key={value} value={value}>
-                  {label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            />
           </div>
         </div>
         <div className="flex items-center justify-between gap-3">
@@ -912,25 +971,15 @@ export function AgentAccessSettingsPanel({
               The most any grant can allow here.
             </span>
           </label>
-          <div className="w-40 shrink-0">
-            <NativeSelect
-              className="w-full"
+          <div className="w-44 shrink-0">
+            <MenuSelect
               data-workspace-ai-max-access=""
               id={maxAccessSelectId}
-              onChange={(event) =>
-                update({
-                  maxAccess: event.target.value as WorkspaceAgentAccessLevel,
-                })
-              }
-              size="sm"
+              labels={ACCESS_LABELS}
+              onValueChange={(maxAccess) => update({ maxAccess })}
+              options={GRANT_LEVELS}
               value={settings.maxAccess}
-            >
-              {(['read', 'suggest', 'edit'] as const).map((level) => (
-                <NativeSelectOption key={level} value={level}>
-                  {ACCESS_LABELS[level]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            />
           </div>
         </div>
         <div className="flex items-center justify-between gap-3">
@@ -996,20 +1045,14 @@ export function AgentAccessSettingsPanel({
           </div>
         )}
         <div className="flex items-center gap-2">
-          <NativeSelect
+          <MenuSelect
             aria-label="Grant access level"
-            onChange={(event) =>
-              setRequested(event.target.value as WorkspaceAgentAccessLevel)
-            }
-            size="sm"
+            className="w-28"
+            labels={ACCESS_LABELS}
+            onValueChange={setRequested}
+            options={GRANT_LEVELS}
             value={requested}
-          >
-            {(['read', 'suggest', 'edit'] as const).map((level) => (
-              <NativeSelectOption key={level} value={level}>
-                {ACCESS_LABELS[level]}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+          />
           <Button data-workspace-ai-grant-submit="" onClick={grant} size="sm">
             Grant {agentName}
           </Button>
@@ -1597,17 +1640,17 @@ export function WorkspaceAiDrawer({
       data-workspace-ai-drawer=""
     >
       {search}
-      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border/60 px-2">
+      <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2.5">
         <SparklesIcon className="ms-1 size-4 shrink-0 text-purple-600 dark:text-purple-400" />
         <Popover onOpenChange={setThreadsOpen} open={threadsOpen}>
           <PopoverTrigger asChild>
             <button
-              className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium hover:bg-muted"
+              className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium hover:bg-muted"
               data-workspace-ai-thread-switcher=""
               type="button"
             >
               <span className="truncate">
-                {activeThread?.title ?? 'New AI chat'}
+                {activeThread?.title ?? 'New chat'}
               </span>
               <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
@@ -1636,7 +1679,7 @@ export function WorkspaceAiDrawer({
               >
                 <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="flex-1 truncate">
-                  {thread.title ?? 'New AI chat'}
+                  {thread.title ?? 'New chat'}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {plural(thread.messages.length, 'message')}
@@ -1665,25 +1708,27 @@ export function WorkspaceAiDrawer({
           >
             <SquarePenIcon />
           </Button>
-          <div className="flex rounded-md bg-muted p-0.5">
-            {(['chat', 'tasks'] as const).map((value) => (
-              <button
-                aria-pressed={tab === value}
-                className={cn(
-                  'rounded px-2 py-0.5 text-xs capitalize',
-                  tab === value
-                    ? 'bg-background font-medium shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                data-workspace-ai-tab={value}
-                key={value}
-                onClick={() => setTab(value)}
-                type="button"
-              >
-                {value}
-              </button>
-            ))}
-          </div>
+          {tasks.length > 0 && (
+            <div className="flex rounded-md bg-muted p-0.5">
+              {(['chat', 'tasks'] as const).map((value) => (
+                <button
+                  aria-pressed={tab === value}
+                  className={cn(
+                    'rounded px-2 py-0.5 text-xs capitalize',
+                    tab === value
+                      ? 'bg-background font-medium shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  data-workspace-ai-tab={value}
+                  key={value}
+                  onClick={() => setTab(value)}
+                  type="button"
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          )}
           {(!embedded || onOpenChange) && (
             <Button
               aria-label={`Collapse ${agentName}`}
@@ -1697,10 +1742,10 @@ export function WorkspaceAiDrawer({
         </div>
       </header>
 
-      {tab === 'chat' ? (
+      {tab === 'chat' || tasks.length === 0 ? (
         <>
           <div
-            className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4"
+            className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4"
             data-workspace-ai-thread=""
           >
             {messages.length === 0 && pendingThreadId !== activeThread?.id ? (
@@ -1713,7 +1758,7 @@ export function WorkspaceAiDrawer({
                 </span>
                 <div className="flex flex-col gap-1">
                   <p className="text-base font-semibold">
-                    How can I help you today?
+                    What would you like to work on?
                   </p>
                   <p className="text-xs text-muted-foreground">
                     Ask about {activePage?.title ?? 'this page'}, or ask for an
@@ -1781,7 +1826,7 @@ export function WorkspaceAiDrawer({
           </div>
 
           <form
-            className="flex shrink-0 flex-col gap-1.5 px-3 pt-1 pb-3"
+            className="flex shrink-0 flex-col gap-1.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             onSubmit={(event) => {
               event.preventDefault();
               void send(draft);
@@ -1796,7 +1841,7 @@ export function WorkspaceAiDrawer({
               </p>
             )}
             <div
-              className="relative flex flex-col rounded-xl border border-border/80 bg-background shadow-xs transition-colors focus-within:border-ring/60"
+              className="relative flex flex-col rounded-xl border border-border/80 bg-background p-2 shadow-xs transition-colors focus-within:border-ring/60"
               data-slot="workspace-ai-composer-card"
             >
               {mention && mentionOptions.length > 0 && (
@@ -1840,7 +1885,7 @@ export function WorkspaceAiDrawer({
                   ))}
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-1 px-2 pt-2">
+              <div className="flex flex-wrap items-center gap-1">
                 {activeAttached && activePage ? (
                   <PageChip
                     data-workspace-ai-active-chip=""
@@ -1928,115 +1973,121 @@ export function WorkspaceAiDrawer({
                     ))}
                   </PopoverContent>
                 </Popover>
-                <Popover
-                  onOpenChange={(next) => !next && setEditingPageId(null)}
-                >
-                  <PopoverTrigger asChild>
-                    <Button
-                      className="h-6 px-1.5 text-muted-foreground"
-                      data-workspace-ai-context=""
-                      size="xs"
-                      variant="ghost"
-                    >
-                      <ScrollTextIcon />$ Context
-                      {filteredDirectives > 0 && (
-                        <span
-                          className="rounded bg-amber-500/15 px-1 text-amber-700 dark:text-amber-300"
-                          data-workspace-ai-filtered={filteredDirectives}
-                        >
-                          {filteredDirectives}
-                        </span>
-                      )}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" className="w-72 p-2">
-                    {editingPage ? (
-                      <div className="flex flex-col gap-2">
-                        <span className="text-xs font-medium">
-                          {editingPage.title}
-                        </span>
-                        <Textarea
-                          aria-label={`Edit ${editingPage.title}`}
-                          className="min-h-32 text-xs"
-                          data-workspace-ai-instructions-editor=""
-                          onChange={(event) =>
-                            editInstructions(
-                              editingPage.pageId,
-                              event.target.value
-                            )
-                          }
-                          value={editingPage.markdown}
-                        />
-                        <Button
-                          onClick={() => setEditingPageId(null)}
-                          size="xs"
-                          variant="outline"
-                        >
-                          Done
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-1 text-sm">
-                        {[
-                          {
-                            ids: instructionIds,
-                            label: 'Instructions',
-                            list: instructionPages,
-                            set: setInstructionIds,
-                          },
-                          {
-                            ids: skillIds,
-                            label: 'Skills',
-                            list: skillPages,
-                            set: setSkillIds,
-                          },
-                        ].map((group) => (
-                          <div className="flex flex-col" key={group.label}>
-                            <span className="px-1 pt-1 text-xs font-medium text-muted-foreground">
-                              {group.label}
-                            </span>
-                            {group.list.map((page) => (
-                              <div
-                                className="flex items-center gap-1"
-                                key={page.pageId}
-                              >
-                                <label className="flex flex-1 items-center gap-2 rounded-sm px-1 py-1 hover:bg-muted">
-                                  <input
-                                    checked={group.ids.includes(page.pageId)}
-                                    data-workspace-ai-link={page.pageId}
-                                    onChange={() =>
-                                      group.set(
-                                        toggleId(group.ids, page.pageId)
-                                      )
-                                    }
-                                    type="checkbox"
-                                  />
-                                  <span className="truncate">
-                                    {page.trigger ?? page.title}
-                                  </span>
-                                </label>
-                                <Button
-                                  onClick={() => setEditingPageId(page.pageId)}
-                                  size="xs"
-                                  variant="ghost"
-                                >
-                                  Edit
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-                        ))}
+                {(instructionPages.length > 0 ||
+                  skillPages.length > 0 ||
+                  filteredDirectives > 0) && (
+                  <Popover
+                    onOpenChange={(next) => !next && setEditingPageId(null)}
+                  >
+                    <PopoverTrigger asChild>
+                      <Button
+                        className="h-6 px-1.5 text-muted-foreground"
+                        data-workspace-ai-context=""
+                        size="xs"
+                        variant="ghost"
+                      >
+                        <ScrollTextIcon />$ Context
                         {filteredDirectives > 0 && (
-                          <p className="px-1 pt-1 text-xs text-amber-700 dark:text-amber-300">
-                            {plural(filteredDirectives, 'control directive')}{' '}
-                            will be filtered before {agentName} reads these
-                            pages.
-                          </p>
+                          <span
+                            className="rounded bg-amber-500/15 px-1 text-amber-700 dark:text-amber-300"
+                            data-workspace-ai-filtered={filteredDirectives}
+                          >
+                            {filteredDirectives}
+                          </span>
                         )}
-                      </div>
-                    )}
-                  </PopoverContent>
-                </Popover>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-72 p-2">
+                      {editingPage ? (
+                        <div className="flex flex-col gap-2">
+                          <span className="text-xs font-medium">
+                            {editingPage.title}
+                          </span>
+                          <Textarea
+                            aria-label={`Edit ${editingPage.title}`}
+                            className="min-h-32 text-xs"
+                            data-workspace-ai-instructions-editor=""
+                            onChange={(event) =>
+                              editInstructions(
+                                editingPage.pageId,
+                                event.target.value
+                              )
+                            }
+                            value={editingPage.markdown}
+                          />
+                          <Button
+                            onClick={() => setEditingPageId(null)}
+                            size="xs"
+                            variant="outline"
+                          >
+                            Done
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1 text-sm">
+                          {[
+                            {
+                              ids: instructionIds,
+                              label: 'Instructions',
+                              list: instructionPages,
+                              set: setInstructionIds,
+                            },
+                            {
+                              ids: skillIds,
+                              label: 'Skills',
+                              list: skillPages,
+                              set: setSkillIds,
+                            },
+                          ].map((group) => (
+                            <div className="flex flex-col" key={group.label}>
+                              <span className="px-1 pt-1 text-xs font-medium text-muted-foreground">
+                                {group.label}
+                              </span>
+                              {group.list.map((page) => (
+                                <div
+                                  className="flex items-center gap-1"
+                                  key={page.pageId}
+                                >
+                                  <label className="flex flex-1 items-center gap-2 rounded-sm px-1 py-1 hover:bg-muted">
+                                    <input
+                                      checked={group.ids.includes(page.pageId)}
+                                      data-workspace-ai-link={page.pageId}
+                                      onChange={() =>
+                                        group.set(
+                                          toggleId(group.ids, page.pageId)
+                                        )
+                                      }
+                                      type="checkbox"
+                                    />
+                                    <span className="truncate">
+                                      {page.trigger ?? page.title}
+                                    </span>
+                                  </label>
+                                  <Button
+                                    onClick={() =>
+                                      setEditingPageId(page.pageId)
+                                    }
+                                    size="xs"
+                                    variant="ghost"
+                                  >
+                                    Edit
+                                  </Button>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                          {filteredDirectives > 0 && (
+                            <p className="px-1 pt-1 text-xs text-amber-700 dark:text-amber-300">
+                              {plural(filteredDirectives, 'control directive')}{' '}
+                              will be filtered before {agentName} reads these
+                              pages.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </PopoverContent>
+                  </Popover>
+                )}
               </div>
               <Textarea
                 aria-activedescendant={
@@ -2046,7 +2097,7 @@ export function WorkspaceAiDrawer({
                 }
                 aria-controls={mention ? mentionListId : undefined}
                 aria-label={`Message ${agentName}`}
-                className="max-h-40 min-h-11 resize-none rounded-none border-0 bg-transparent px-3 py-2 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+                className="max-h-40 min-h-11 resize-none rounded-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent [@media(pointer:coarse)]:text-base"
                 data-workspace-ai-composer=""
                 onBlur={() => setMention(null)}
                 onChange={(event) => {
@@ -2095,30 +2146,67 @@ export function WorkspaceAiDrawer({
                     void send(draft);
                   }
                 }}
-                placeholder="Ask anything, or @ a page…"
+                placeholder="Ask a question, request edits, or @ a page…"
                 ref={composerRef}
                 rows={1}
                 value={draft}
               />
-              <div className="flex items-center gap-1.5 px-2 pb-2">
-                <NativeSelect
-                  aria-label="Approval mode"
-                  className="h-7 border-0 bg-transparent ps-1.5 text-xs shadow-none dark:bg-transparent"
-                  data-workspace-ai-approval-select=""
-                  onChange={(event) =>
-                    setApprovalMode(
-                      event.target.value as WorkspaceAiApprovalMode
-                    )
-                  }
-                  size="sm"
-                  value={approvalMode}
-                >
-                  {APPROVAL_MODES.map((mode) => (
-                    <NativeSelectOption key={mode} value={mode}>
-                      {APPROVAL_MODE_LABELS[mode]}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+              <div className="flex items-center gap-1.5">
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger>
+                    <button
+                      aria-label="Approval mode"
+                      className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground/90 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+                      data-value={approvalMode}
+                      data-workspace-ai-approval-select=""
+                      type="button"
+                    >
+                      <ShieldCheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">
+                        {APPROVAL_MODE_LABELS[approvalMode]}
+                      </span>
+                      <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-72 max-w-[calc(100vw-2rem)] p-1"
+                    side="top"
+                    sideOffset={6}
+                  >
+                    <DropdownMenuLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                      Approval mode
+                    </DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      onValueChange={(next) => {
+                        const mode = APPROVAL_MODES.find(
+                          (item) => item.value === next
+                        );
+
+                        if (mode) setApprovalMode(mode.value);
+                      }}
+                      value={approvalMode}
+                    >
+                      {APPROVAL_MODES.map((mode) => (
+                        <DropdownMenuRadioItem
+                          className="items-start py-1.5"
+                          data-workspace-ai-approval-option={mode.value}
+                          key={mode.value}
+                          value={mode.value}
+                        >
+                          <span className="flex min-w-0 flex-col">
+                            <span className="leading-snug font-medium">
+                              {APPROVAL_MODE_LABELS[mode.value]}
+                            </span>
+                            <span className="text-xs leading-snug text-muted-foreground">
+                              {mode.description}
+                            </span>
+                          </span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <CapabilityBadge {...capability} />
                 <Button
                   aria-label="Send"
@@ -2144,7 +2232,7 @@ export function WorkspaceAiDrawer({
         </>
       ) : (
         <ul
-          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-3"
           data-workspace-ai-tasks=""
         >
           {tasks.map((task) => {

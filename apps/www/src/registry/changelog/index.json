@@ -93,6 +93,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-workspace-ai-drawer-controls",
+      "href": "/registry/changelog/2026-12-05-workspace-ai-drawer-controls.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Replace native selects with custom dropdown menus and polish workspace AI drawer controls",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["workspace-ai-drawer", "ai-block", "agent-composer"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-agent-artifact-workspace-extensions",
       "href": "/registry/changelog/2026-12-04-agent-artifact-workspace-extensions.json",
       "status": "draft",

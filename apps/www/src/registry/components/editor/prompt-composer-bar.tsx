@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   ArchiveIcon,
+  ChevronDownIcon,
   CornerDownRightIcon,
   FileTextIcon,
   MicIcon,
@@ -15,14 +16,17 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 
 import {
   applyPromptSlotValues,
@@ -43,6 +47,8 @@ import {
 import type { PromptSkill } from './prompt-editor';
 
 const EMPTY_NAMES: readonly string[] = [];
+// Radio items need a non-empty value, so the unset choice maps to this.
+const EMPTY_OPTION = '__empty__';
 const EMPTY_VALUES: Readonly<Record<string, string>> = {};
 
 /**
@@ -298,6 +304,7 @@ export function PromptSlotStrip({
   values: Readonly<Record<string, string>>;
   onChange: (name: string, value: string) => void;
 }) {
+  const stripId = React.useId();
   const names = new Set(
     extractPromptSlots(message, slots).map((slot) => slot.name)
   );
@@ -313,6 +320,8 @@ export function PromptSlotStrip({
       {active.map((spec) => {
         const label = spec.label ?? spec.name;
         const invalid = missing.includes(spec.name);
+        const value = values[spec.name] ?? '';
+        const fieldId = `${stripId}-${spec.name}`;
         const fieldClass =
           'h-7 rounded-md border bg-background px-2 text-xs font-normal text-foreground shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-invalid:border-destructive';
 
@@ -321,6 +330,7 @@ export function PromptSlotStrip({
             key={spec.name}
             className="inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-muted-foreground data-[active=true]:text-primary"
             data-active={activeSlot === spec.name}
+            htmlFor={fieldId}
           >
             <span>
               {label}
@@ -331,28 +341,60 @@ export function PromptSlotStrip({
               ) : null}
             </span>
             {spec.options ? (
-              <NativeSelect
-                aria-invalid={invalid || undefined}
-                aria-required={spec.required}
-                className={cn(fieldClass, 'pe-7')}
-                size="sm"
-                value={values[spec.name] ?? ''}
-                onChange={(event) => onChange(spec.name, event.target.value)}
-              >
-                <NativeSelectOption value="">Choose…</NativeSelectOption>
-                {spec.options.map((option) => (
-                  <NativeSelectOption key={option} value={option}>
-                    {option}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger>
+                  <button
+                    aria-label={label}
+                    className={cn(
+                      fieldClass,
+                      'inline-flex items-center gap-1 hover:bg-muted/50 data-invalid:border-destructive'
+                    )}
+                    data-invalid={invalid || undefined}
+                    data-required={spec.required || undefined}
+                    data-value={value}
+                    id={fieldId}
+                    type="button"
+                  >
+                    <span
+                      className={cn(
+                        'truncate',
+                        !value && 'text-muted-foreground'
+                      )}
+                    >
+                      {value || 'Choose…'}
+                    </span>
+                    <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-32">
+                  <DropdownMenuRadioGroup
+                    value={value || EMPTY_OPTION}
+                    onValueChange={(next) =>
+                      onChange(spec.name, next === EMPTY_OPTION ? '' : next)
+                    }
+                  >
+                    <DropdownMenuRadioItem value={EMPTY_OPTION}>
+                      Choose…
+                    </DropdownMenuRadioItem>
+                    {spec.options.map((option) => (
+                      <DropdownMenuRadioItem key={option} value={option}>
+                        {option}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : (
               <input
                 aria-invalid={invalid || undefined}
                 aria-required={spec.required}
-                className={cn(fieldClass, 'w-32')}
+                className={cn(
+                  fieldClass,
+                  'w-32 [@media(pointer:coarse)]:text-base'
+                )}
+                id={fieldId}
                 placeholder={spec.placeholder}
-                value={values[spec.name] ?? ''}
+                value={value}
                 onChange={(event) => onChange(spec.name, event.target.value)}
               />
             )}

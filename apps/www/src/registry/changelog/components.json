@@ -158,7 +158,16 @@
     ],
     "workspace-ai-drawer": [
       "2026-12-05-notion-ai-parity",
+      "2026-12-05-workspace-ai-drawer-controls",
       "2026-12-04-workspace-ai-drawer"
+    ],
+    "ai-block": [
+      "2026-12-05-workspace-ai-drawer-controls",
+      "2026-12-04-inline-tabs-ai-block"
+    ],
+    "agent-composer": [
+      "2026-12-05-workspace-ai-drawer-controls",
+      "2026-12-03-agent-composer"
     ],
     "agent-artifact-workspace": [
       "2026-12-04-agent-artifact-workspace-extensions",
@@ -381,7 +390,6 @@
     "ai-block-engine": ["2026-12-04-inline-tabs-ai-block"],
     "inline-tabs": ["2026-12-04-inline-tabs-ai-block"],
     "inline-tabs-static": ["2026-12-04-inline-tabs-ai-block"],
-    "ai-block": ["2026-12-04-inline-tabs-ai-block"],
     "ai-block-static": ["2026-12-04-inline-tabs-ai-block"],
     "page-ai-menu": ["2026-12-04-inline-tabs-ai-block"],
     "inline-tabs-ai-block-demo": ["2026-12-04-inline-tabs-ai-block"],
@@ -866,7 +874,6 @@
       "2026-12-03-add-artifact-ux",
       "2026-12-03-element-pick-composer-demo"
     ],
-    "agent-composer": ["2026-12-03-agent-composer"],
     "agent-composer-demo": ["2026-12-03-agent-composer"],
     "artifact-fork-remix": ["2026-12-03-artifact-fork-remix-demo"],
     "artifact-fork-remix-demo": ["2026-12-03-artifact-fork-remix-demo"],
