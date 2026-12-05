@@ -58,13 +58,21 @@ export const BasicMarksKit = [
     ],
     shortcuts: {
       subscript: {
-        keys: 'mod+comma',
+        // macOS Safari reserves Cmd+, for Settings; literal key aliases cover
+        // iPadOS hardware keyboards that dispatch an empty event.code.
+        keys: [
+          'mod+shift+comma',
+          'mod+shift+<',
+          'mod+shift+,',
+          'mod+comma',
+          'mod+,',
+        ],
         handler: ({ editor }) => {
           editor.plugin(ScriptPlugin).update.toggle('sub');
         },
       },
       superscript: {
-        keys: 'mod+period',
+        keys: ['mod+period', 'mod+.'],
         handler: ({ editor }) => {
           editor.plugin(ScriptPlugin).update.toggle('sup');
         },

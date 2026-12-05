@@ -336,6 +336,36 @@
       "2026-12-01-agent-bridge-confinement-and-comments",
       "2026-11-30-ai-first-class-author"
     ],
+    "basic-marks": [
+      "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",
+      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+      "2026-11-01-fix-highlight-after-equality-substitution",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "select-editor": [
+      "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-30-select-editor-plain-text-copy",
+      "2026-11-29-editing-exit-break-and-slice-delete",
+      "2026-11-28-select-editor-token-field",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-tag-chip-plain-link",
+      "2026-10-17-declare-select-editor-update-methods",
+      "2026-10-12-select-editor-field",
+      "2026-09-07-select-command-bridge",
+      "2026-09-06-registry-lifetime-repairs",
+      "2026-09-05-fix-command-custom-children",
+      "2026-09-05-fix-ref-cleanup",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-18-fix-editor-runtime-interactions",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2025-11-20-biome-ultracite"
+    ],
     "floating-toolbar": [
       "2026-12-05-floating-toolbar-selection-card",
       "2026-12-04-notion-grade-editor-menus",
@@ -1954,29 +1984,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],
-    "select-editor": [
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-30-select-editor-plain-text-copy",
-      "2026-11-29-editing-exit-break-and-slice-delete",
-      "2026-11-28-select-editor-token-field",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-tag-chip-plain-link",
-      "2026-10-17-declare-select-editor-update-methods",
-      "2026-10-12-select-editor-field",
-      "2026-09-07-select-command-bridge",
-      "2026-09-06-registry-lifetime-repairs",
-      "2026-09-05-fix-command-custom-children",
-      "2026-09-05-fix-ref-cleanup",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-18-fix-editor-runtime-interactions",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2025-11-20-biome-ultracite"
-    ],
     "reference-static": ["2026-12-01-reference-wikilinks-backlinks"],
     "table-static": [
       "2026-12-01-table-toolbar-and-static-guards",
@@ -2571,11 +2578,6 @@
       "2026-11-01-fix-highlight-after-equality-substitution",
       "2026-11-01-fix-negated-comparison-shortcuts",
       "2026-11-01-fix-script-shorthand-after-digit-substitution",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "basic-marks": [
-      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
-      "2026-11-01-fix-highlight-after-equality-substitution",
       "2026-08-17-flat-editor-registry"
     ],
     "math-static": [

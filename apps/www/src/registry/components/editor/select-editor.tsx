@@ -55,6 +55,105 @@ const DEFAULT_LIMIT = 100;
 
 const RECEIVE = 'select-editor-receive';
 const CLEANUP = 'select-editor-cleanup';
+const TAG_DRAG_MIME = 'application/x-select-editor-tag';
+
+const readTagDragId = (dataTransfer: DataTransfer | null) => {
+  if (!dataTransfer) return null;
+
+  try {
+    return dataTransfer.getData(TAG_DRAG_MIME) || null;
+  } catch {
+    return null;
+  }
+};
+
+const hasTagDragMime = (dataTransfer: DataTransfer | null) =>
+  Boolean(
+    dataTransfer && Array.from(dataTransfer.types).includes(TAG_DRAG_MIME)
+  );
+
+// Resolves chip insertion slot from DOM chip rects instead of caretRangeFromPoint,
+// which returns a bogus paragraph offset past inline-flex void chips in WebKit.
+const resolveTagDropIndex = (
+  container: HTMLElement,
+  clientX: number,
+  clientY: number
+): number => {
+  const chips = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-tag-id]')
+  );
+
+  if (chips.length === 0) return 0;
+
+  const isRtl =
+    container.ownerDocument.defaultView?.getComputedStyle(container)
+      .direction === 'rtl';
+
+  const rows: Array<{
+    bottom: number;
+    items: Array<{ index: number; rect: DOMRect }>;
+    top: number;
+  }> = [];
+
+  for (let index = 0; index < chips.length; index += 1) {
+    const rect = chips[index].getBoundingClientRect();
+
+    if (rect.width === 0 && rect.height === 0) continue;
+
+    const currentRow = rows.at(-1);
+
+    if (
+      currentRow &&
+      rect.top < currentRow.bottom - 2 &&
+      rect.bottom > currentRow.top + 2
+    ) {
+      currentRow.items.push({ index, rect });
+      currentRow.top = Math.min(currentRow.top, rect.top);
+      currentRow.bottom = Math.max(currentRow.bottom, rect.bottom);
+    } else {
+      rows.push({
+        bottom: rect.bottom,
+        items: [{ index, rect }],
+        top: rect.top,
+      });
+    }
+  }
+
+  const lastRow = rows.at(-1);
+
+  if (!lastRow) return 0;
+  if (clientY < rows[0].top) return 0;
+  if (clientY > lastRow.bottom) return chips.length;
+
+  let row = rows[0];
+  let minDistance = Number.POSITIVE_INFINITY;
+
+  for (const candidate of rows) {
+    const distance =
+      clientY < candidate.top
+        ? candidate.top - clientY
+        : clientY > candidate.bottom
+          ? clientY - candidate.bottom
+          : 0;
+
+    if (distance < minDistance) {
+      minDistance = distance;
+      row = candidate;
+    }
+  }
+
+  for (const item of row.items) {
+    const midX = item.rect.left + item.rect.width / 2;
+
+    if (isRtl ? clientX > midX : clientX < midX) {
+      return item.index;
+    }
+  }
+
+  const lastItem = row.items.at(-1);
+
+  return lastItem ? lastItem.index + 1 : chips.length;
+};
 
 const EMPTY_ITEMS: readonly SelectItem[] = [];
 
@@ -371,6 +470,58 @@ export const SelectTagPlugin = TagPlugin.extend(
       clearSearch: () => {
         clearSearchText(tx);
       },
+      /** Moves the chip identified by `id` before `targetIndex` (or to the end). */
+      move: txLocate(false, (id: string, targetIndex: number) => {
+        const entries = Array.from(tx.nodes.entries({ at: [], type: plugin }));
+        const fromIndex = entries.findIndex(([node]) => node.id === id);
+
+        if (fromIndex === -1) return;
+
+        const clampedTarget = Math.max(
+          0,
+          Math.min(entries.length, targetIndex)
+        );
+
+        if (clampedTarget === fromIndex || clampedTarget === fromIndex + 1) {
+          return;
+        }
+
+        const [movedNode, fromPath] = entries[fromIndex];
+        const item = toItem(movedNode);
+
+        tx.nodes.remove({ at: fromPath });
+
+        const remaining = Array.from(
+          tx.nodes.entries({ at: [], type: plugin })
+        );
+        const insertSlot =
+          clampedTarget > fromIndex ? clampedTarget - 1 : clampedTarget;
+        const targetEntry = remaining[insertSlot];
+        const root = tx.nodes.get([0])?.[0];
+        const childCount = ElementApi.isElement(root)
+          ? root.children.length
+          : 0;
+        const insertAt = targetEntry ? targetEntry[1] : [0, childCount];
+
+        tx.nodes.insert(
+          [{ children: [{ text: '' }], type, ...item }, { text: '' }],
+          { at: insertAt }
+        );
+
+        const after = Array.from(tx.nodes.entries({ at: [], type: plugin }));
+        const placed = after[insertSlot];
+
+        if (placed) {
+          const nextPath = PathApi.next(placed[1]);
+
+          if (tx.nodes.get(nextPath)) {
+            tx.selection.set({
+              anchor: { offset: 0, path: nextPath },
+              focus: { offset: 0, path: nextPath },
+            });
+          }
+        }
+      }),
       /** Clears any search text and inserts a chip at the caret. */
       pick: txLocate(false, (item: SelectItem) => {
         clearSearchText(tx);
@@ -435,7 +586,7 @@ export const SelectTagPlugin = TagPlugin.extend(
             continue;
           }
 
-          const root = tx.nodes.get([0]);
+          const root = tx.nodes.get([0])?.[0];
           const childCount = ElementApi.isElement(root)
             ? root.children.length
             : 0;
@@ -511,6 +662,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
       className="m-0.5 inline-flex cursor-pointer select-none"
       attributes={{
         ...props.attributes,
+        'data-tag-id': element.id,
         draggable: !readOnly,
       }}
     >
@@ -722,6 +874,8 @@ function SelectEditorField({
   readOnly,
   value,
   onBlur,
+  onDragEnd,
+  onDragStart,
   onFocus,
   onKeyDown,
   ...props
@@ -730,6 +884,8 @@ function SelectEditorField({
 }) {
   const editor = useEditor();
   const containerRef = useEditorContainerRef();
+  const draggedTagIdRef = React.useRef<string | null>(null);
+  const lastDropIndexRef = React.useRef<number | null>(null);
   const listId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [active, setActive] = React.useState(FIRST_OPTION);
@@ -799,7 +955,76 @@ function SelectEditorField({
   );
 
   return (
-    <EditorContainer variant="select">
+    <EditorContainer
+      variant="select"
+      onDragOverCapture={(event) => {
+        if (readOnly || !draggedTagIdRef.current) {
+          if (readOnly || !hasTagDragMime(event.dataTransfer)) return;
+          const candidateId = readTagDragId(event.dataTransfer);
+          const ownsCandidate =
+            candidateId !== null &&
+            Array.from(
+              editor.read.nodes.entries({ at: [], type: SelectTagPlugin })
+            ).some(([node]) => node.id === candidateId);
+
+          if (!ownsCandidate) return;
+        }
+
+        // native-override: HTML5 dragover requires preventDefault so Safari/iPad accepts drops past the last chip.
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
+
+        if (
+          containerRef.current &&
+          (event.clientX !== 0 || event.clientY !== 0)
+        ) {
+          lastDropIndexRef.current = resolveTagDropIndex(
+            containerRef.current,
+            event.clientX,
+            event.clientY
+          );
+        }
+      }}
+      onDropCapture={(event) => {
+        const candidateId =
+          draggedTagIdRef.current ?? readTagDragId(event.dataTransfer);
+
+        if (readOnly || !candidateId) return;
+
+        const ownsDraggedTag =
+          draggedTagIdRef.current === candidateId ||
+          Array.from(
+            editor.read.nodes.entries({ at: [], type: SelectTagPlugin })
+          ).some(([node]) => node.id === candidateId);
+
+        if (!ownsDraggedTag) return;
+
+        // native-override: SelectEditor owns internal chip reorder on drop so WebKit does not insert plain text.
+        event.preventDefault();
+        event.stopPropagation();
+        draggedTagIdRef.current = null;
+
+        const targetIndex =
+          containerRef.current && (event.clientX !== 0 || event.clientY !== 0)
+            ? resolveTagDropIndex(
+                containerRef.current,
+                event.clientX,
+                event.clientY
+              )
+            : lastDropIndexRef.current;
+
+        lastDropIndexRef.current = null;
+
+        if (targetIndex !== null) {
+          editor
+            .plugin(SelectTagPlugin)
+            .update({ history: 'new-batch' })
+            .move(candidateId, targetIndex);
+          editor.api.dom.focus();
+        }
+      }}
+    >
       <Editor
         className={className}
         variant="select"
@@ -827,6 +1052,46 @@ function SelectEditorField({
             .update({ history: 'skip' })
             .clearSearch();
           onBlur?.(event, context);
+        }}
+        onDragEnd={(event, context) => {
+          draggedTagIdRef.current = null;
+          lastDropIndexRef.current = null;
+          return onDragEnd?.(event, context);
+        }}
+        onDragStart={(event, context) => {
+          if (!readOnly) {
+            const target =
+              event.target instanceof Element
+                ? event.target
+                : event.target instanceof Node
+                  ? event.target.parentElement
+                  : null;
+            const chip = target?.closest<HTMLElement>('[data-tag-id]');
+            const id = chip?.getAttribute('data-tag-id');
+
+            if (id && chip && containerRef.current?.contains(chip)) {
+              const entry = Array.from(
+                editor.read.nodes.entries({ at: [], type: SelectTagPlugin })
+              ).find(([node]) => node.id === id);
+
+              if (entry) {
+                draggedTagIdRef.current = id;
+                lastDropIndexRef.current = null;
+                event.dataTransfer.effectAllowed = 'copyMove';
+
+                try {
+                  event.dataTransfer.setData('text/plain', entry[0].value);
+                  event.dataTransfer.setData(TAG_DRAG_MIME, id);
+                } catch {
+                  // Ignore synthetic DataTransfer restrictions.
+                }
+
+                return true;
+              }
+            }
+          }
+
+          return onDragStart?.(event, context);
         }}
         onFocus={(event, context) => {
           setOpen(true);
