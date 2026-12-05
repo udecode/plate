@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-sync-review-stale-refusal",
+      "href": "/registry/changelog/2026-12-06-sync-review-stale-refusal.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Show specific refusal copy for stale and unchanged kept edits in SyncReview",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["sync-review"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-agent-memory",
       "href": "/registry/changelog/2026-12-05-agent-memory.json",
       "status": "draft",

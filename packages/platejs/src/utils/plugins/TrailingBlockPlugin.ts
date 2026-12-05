@@ -32,6 +32,9 @@ export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
       event: 'children',
       query: 'root',
       correct({ editor, tx }) {
+        // Remote sync and history replay must mirror the confirmed document without inventing unsynced trailing blocks.
+        if (tx.tags.has('collaboration') || tx.tags.has('historic')) return;
+
         const { match, type } = editor.plugin(TrailingBlockPlugin).store.get();
         const trailingType = resolveTrailingBlockType(editor, type);
 

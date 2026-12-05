@@ -7,6 +7,11 @@
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"
     ],
+    "sync-review": [
+      "2026-12-06-sync-review-stale-refusal",
+      "2026-11-30-sync-ui-parity",
+      "2026-11-29-native-sync-collaboration-ui"
+    ],
     "agent-memory-engine": ["2026-12-05-agent-memory"],
     "agent-memory": [
       "2026-12-05-agent-memory",
@@ -2532,10 +2537,6 @@
       "2026-11-26-suggestion-colors"
     ],
     "sync-status-indicator": ["2026-11-30-sync-ui-parity"],
-    "sync-review": [
-      "2026-11-30-sync-ui-parity",
-      "2026-11-29-native-sync-collaboration-ui"
-    ],
     "toc-static": [
       "2026-11-30-toc-anchors-and-navigation",
       "2026-11-22-create-base-color-tw-prefix",

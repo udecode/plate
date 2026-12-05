@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-sync-review-stale-refusal",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-sync-review-stale-refusal.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Show specific refusal copy for stale and unchanged kept edits in SyncReview",
+  "targets": [
+    {
+      "name": "sync-review",
+      "files": ["apps/www/src/registry/components/editor/sync-review.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-sync-review-specific-refusal-copy-stale-3cb61460",
+      "kind": "fix",
+      "summary": "Show specific refusal copy for stale and unchanged kept edits in SyncReview",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["sync-review"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-sync-review-stale-refusal",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

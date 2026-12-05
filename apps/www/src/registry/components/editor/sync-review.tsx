@@ -84,11 +84,17 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
     case 'missing': {
       return 'This kept edit was already resolved.';
     }
+    case 'stale': {
+      return 'The editor view is behind the latest document. Wait for sync to catch up and try again, or copy or discard it.';
+    }
     case 'stopped': {
       return 'Sync is stopped. Recover the session before reapplying or discarding edits.';
     }
     case 'suggesting': {
       return 'Switch out of Suggesting mode to apply directly, use Suggest, or copy or discard it.';
+    }
+    case 'unchanged': {
+      return 'This edit is already present in the latest document. Discard it to clear the card.';
     }
     default: {
       return 'Could not apply this kept edit right now. Copy the text or discard it.';
