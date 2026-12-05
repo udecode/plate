@@ -126,6 +126,62 @@ const DEFAULT_CHROME: ChromeState = {
   watermark: DEFAULT_WATERMARK_CONFIG,
 };
 const LINE_PITCH_PX = 24;
+const FIT_HORIZONTAL_GUTTER = 16;
+const MIN_FIT_ZOOM = 0.2;
+const ZOOM_EPSILON = 1e-4;
+
+function fallbackPageWidth(page: PageSettings): number {
+  const baseWidth = page.preset === 'a4' ? 794 : 816;
+  const baseHeight = page.preset === 'a4' ? 1123 : 1056;
+  const hasLandscape =
+    page.orientation === 'landscape' ||
+    page.sections?.some((section) => section.orientation === 'landscape') ===
+      true;
+
+  return hasLandscape ? baseHeight : baseWidth;
+}
+
+function resolvePagedFitLayout({
+  containerWidth,
+  contentHeight,
+  isPaged,
+  pageWidth,
+}: {
+  containerWidth: number;
+  contentHeight: number;
+  isPaged: boolean;
+  pageWidth: number;
+}) {
+  const normalizedPageWidth = pageWidth > 0 ? pageWidth : 816;
+  const fitZoom =
+    isPaged &&
+    containerWidth > 0 &&
+    containerWidth < normalizedPageWidth + FIT_HORIZONTAL_GUTTER
+      ? Math.min(
+          1,
+          Math.max(
+            MIN_FIT_ZOOM,
+            (containerWidth - FIT_HORIZONTAL_GUTTER) / normalizedPageWidth
+          )
+        )
+      : 1;
+  const isZoomed = isPaged && Math.abs(fitZoom - 1) > ZOOM_EPSILON;
+  const unscaledWidth = isZoomed
+    ? Math.max(
+        normalizedPageWidth,
+        Math.floor((containerWidth - 0.5) / fitZoom)
+      )
+    : normalizedPageWidth;
+  const scaledHeight =
+    isZoomed && contentHeight > 0 ? Math.ceil(contentHeight * fitZoom) : 0;
+
+  return {
+    fitZoom,
+    isZoomed,
+    scaledHeight,
+    unscaledWidth,
+  };
+}
 
 const PageChromeContext = React.createContext<{
   active: ActiveStory | null;
@@ -465,15 +521,66 @@ export function PageChromeContent({ children }: WrapContentProps) {
       equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b),
     }
   );
-  const paged = usePageLayout() !== null;
+  const layout = usePageLayout();
+  const paged = layout !== null;
   const width = PAGELESS_WIDTH_PX[chrome.pagelessWidth];
   const { cover } = chrome;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
+
+  const pageWidth =
+    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
+    fallbackPageWidth(page);
+  const { fitZoom, isZoomed, scaledHeight, unscaledWidth } =
+    resolvePagedFitLayout({
+      containerWidth,
+      contentHeight,
+      isPaged: paged,
+      pageWidth,
+    });
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const update = () => {
+      const next = container.clientWidth;
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    update();
+
+    return () => observer.disconnect();
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!isZoomed) return undefined;
+
+    const content = contentRef.current;
+    if (!content) return undefined;
+
+    const update = () => {
+      const next = content.offsetHeight;
+      setContentHeight((prev) => (prev === next ? prev : next));
+    };
+
+    const observer = new ResizeObserver(update);
+    observer.observe(content);
+    update();
+
+    return () => observer.disconnect();
+  }, [isZoomed, layout?.pageCount, unscaledWidth]);
 
   return (
     <div
-      className="relative mx-auto w-full"
+      className="relative mx-auto w-full min-w-0"
       data-layout={paged ? 'paged' : 'pageless'}
       data-slot="page-chrome-content"
+      ref={containerRef}
       style={paged || width === null ? undefined : { maxWidth: width }}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
@@ -486,14 +593,46 @@ export function PageChromeContent({ children }: WrapContentProps) {
           style={{ objectPosition: `50% ${(cover.focalY ?? 0.5) * 100}%` }}
         />
       ) : null}
-      <PaginationContent
-        page={page}
-        renderFooter={(props) => <StoryBand area="footer" props={props} />}
-        renderHeader={(props) => <StoryBand area="header" props={props} />}
-        renderPage={(props) => <PageSurface {...props} />}
+      <div
+        className="relative print:static! print:h-auto! print:w-full!"
+        data-page-fit-sizer=""
+        style={
+          isZoomed
+            ? {
+                height: scaledHeight > 0 ? `${scaledHeight}px` : undefined,
+                width: '100%',
+              }
+            : undefined
+        }
       >
-        {children}
-      </PaginationContent>
+        <div
+          className="print:static! print:w-full! print:transform-none!"
+          data-page-fit-content=""
+          data-page-zoom={String(fitZoom)}
+          ref={contentRef}
+          style={
+            isZoomed
+              ? {
+                  left: 0,
+                  position: 'absolute',
+                  top: 0,
+                  transform: `scale(${fitZoom})`,
+                  transformOrigin: 'top left',
+                  width: `${unscaledWidth}px`,
+                }
+              : undefined
+          }
+        >
+          <PaginationContent
+            page={page}
+            renderFooter={(props) => <StoryBand area="footer" props={props} />}
+            renderHeader={(props) => <StoryBand area="header" props={props} />}
+            renderPage={(props) => <PageSurface {...props} />}
+          >
+            {children}
+          </PaginationContent>
+        </div>
+      </div>
     </div>
   );
 }
@@ -534,7 +673,7 @@ export function PageSetupPopover({ className }: { className?: string }) {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-80 space-y-3"
+        className="w-80 max-w-[calc(100vw-1rem)] space-y-3"
         data-slot="page-chrome-setup"
       >
         <ToggleGroup

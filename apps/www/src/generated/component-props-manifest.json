@@ -7250,6 +7250,15 @@
             "name": "data-layout"
           },
           {
+            "name": "data-page-fit-content"
+          },
+          {
+            "name": "data-page-fit-sizer"
+          },
+          {
+            "name": "data-page-zoom"
+          },
+          {
             "name": "data-slot",
             "values": [
               "page-chrome-content"

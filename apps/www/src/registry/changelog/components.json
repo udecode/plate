@@ -477,6 +477,16 @@
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"
     ],
+    "page-chrome": ["2026-12-05-mobile-paged-demos-fit"],
+    "page-chrome-demo": ["2026-12-05-mobile-paged-demos-fit"],
+    "pagination-demo": [
+      "2026-12-05-mobile-paged-demos-fit",
+      "2026-12-03-polish-pagination-demo",
+      "2026-11-28-pagination-native-dom",
+      "2026-11-27-fix-pagination-demo-link-weight",
+      "2026-10-28-pagination-demo-list-callout",
+      "2026-10-28-pagination-demo-named-fonts"
+    ],
     "use-chat": [
       "2026-12-05-notion-ai-parity",
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
@@ -1302,13 +1312,6 @@
       "2026-12-03-polish-mobile-webview-bridge-demo",
       "2026-12-02-mobile-webview-bridge",
       "2026-12-02-wave-2a-product-demos"
-    ],
-    "pagination-demo": [
-      "2026-12-03-polish-pagination-demo",
-      "2026-11-28-pagination-native-dom",
-      "2026-11-27-fix-pagination-demo-link-weight",
-      "2026-10-28-pagination-demo-list-callout",
-      "2026-10-28-pagination-demo-named-fonts"
     ],
     "pengpt-demo": [
       "2026-12-03-polish-pengpt-demo",

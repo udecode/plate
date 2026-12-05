@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-mobile-paged-demos-fit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-mobile-paged-demos-fit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fit paged sheets and demo toolbars to phone viewports",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-demo",
+      "files": ["apps/www/src/registry/examples/page-chrome-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/pagination-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-page-chrome-fit-paged-sheets-demo-5a9eb4b2",
+      "kind": "fix",
+      "summary": "Fit paged sheets to narrow viewports without horizontal clipping, wrap demo toolbars cleanly on phones, and add a manual zoom selector in the Pagination demo.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "page-chrome-demo", "pagination-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-mobile-paged-demos-fit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

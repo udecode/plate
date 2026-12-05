@@ -203,6 +203,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-mobile-paged-demos-fit",
+      "href": "/registry/changelog/2026-12-05-mobile-paged-demos-fit.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fit paged sheets and demo toolbars to phone viewports",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["page-chrome", "page-chrome-demo", "pagination-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-notion-ai-parity",
       "href": "/registry/changelog/2026-12-05-notion-ai-parity.json",
       "status": "draft",

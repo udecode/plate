@@ -188,12 +188,14 @@ function DocumentToolbar() {
   };
 
   return (
-    <div className="flex items-center gap-1.5 border-b bg-background px-3 py-2 print:hidden">
-      <span className="truncate text-sm font-medium">Acme × Northwind MSA</span>
-      <output className="hidden rounded-full border px-2 py-0.5 text-xs text-muted-foreground tabular-nums sm:inline">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
+      <span className="min-w-0 truncate text-sm font-medium">
+        Acme × Northwind MSA
+      </span>
+      <output className="hidden shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground tabular-nums sm:inline">
         {paged ? `${layout.pageCount} pages` : 'Pageless'}
       </output>
-      <div className="ms-auto flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
         <Button
           size="sm"
           variant="ghost"
@@ -266,7 +268,7 @@ export default function PageChromeDemo() {
 
   return (
     <div
-      className="flex h-[760px] flex-col bg-background"
+      className="flex h-[760px] w-full min-w-0 flex-col bg-background"
       data-slot="page-chrome-demo"
     >
       <EditorRoot editor={editor}>
