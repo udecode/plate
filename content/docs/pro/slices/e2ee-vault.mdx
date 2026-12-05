@@ -17,7 +17,7 @@ description: Run zero-knowledge Cloudflare D1 and R2 backup snapshots, blinded S
 - Enforces strict Origin allowlists, `?token=` query-string refusal, streaming byte limits (`64 KiB` control payloads and `16 MiB` archives), zero-plaintext opacity checks, and SHA-256 Bearer-hashed single-use pairing mailboxes.
 - Supports M-of-N GF(256) Shamir trustee-wrapped recovery escrow slots so organizations can recover encrypted rooms without storing plaintext keys on the server.
 - Ships a zero-dependency offline CLI (`e2ee-vault-cli.ts` with `inspect`, `verify`, `decrypt`, and `recover-escrow`) that restores linked Markdown and JSON documents without a live server (`recoveryMode: 'offline-fork-to-new-genesis'`, exclusive `wx` writes, and path-traversal protection).
-- Pairs with `@plate-business/security-kernel` for separation-of-duties non-self-approval on escrow release and revocation, tamper-evident WORM audit receipts, and archive opacity enforcement.
+- Pairs with `@plate-business/security-kernel` for separation-of-duties non-self-approval on escrow release and revocation, tamper-evident audit receipts, and archive opacity enforcement.
 
 ## Quickstart
 

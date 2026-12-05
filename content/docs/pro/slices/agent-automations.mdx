@@ -1,22 +1,22 @@
 ---
 title: Agent Automations
-description: Run a self-hosted Cloudflare Worker with D1 and Cron Triggers for user-authored agent skills, scheduled tasks, Always Ask approval continuation tokens, and AES-256-GCM connector vaults.
+description: Run user-authored agent skills and scheduled tasks on your own Cloudflare Worker, with Always Ask approvals and an encrypted connector vault.
 ---
 
 <ComponentPreview
   name="agent-skills-tasks-demo"
-  caption="Run a scheduled release brief that proposes a tracked Plate suggestion, pauses on an Org Managed Policy Always Ask gate with an argument diff card, and inspect skills, connectors, and schedules."
+  caption="Run a scheduled release brief that proposes a tracked suggestion, pause on an Always Ask approval with an argument diff, and inspect skills, connectors, and schedules."
 />
 
 <ProSliceInfo name="agent-automations" />
 
 ## What it solves
 
-- Runs a zero-editor-runtime Cloudflare Worker (`createAgentAutomationsWorker`) over tenant-scoped D1 state (`D1AgentAutomationsStore`) with Cron Triggers (`scheduled`) and lease-fenced slot claims so scheduled tasks never double-fire.
-- Stores OAuth 2.1 and bearer MCP connector credentials for three canonical adapters (`github`, `slack`, and `mcp-http`) inside an AES-256-GCM vault with JSON-array AAD bound to tenant, space, connector, host allowlist, credential revision, and key version.
-- Enforces server-side Always Ask pauses with redacted argument diffs and signed single-use continuation tokens plus atomic resume claims and per-step idempotent effect journals.
-- Pairs directly with the MIT `<SkillPluginStudio>`, `<ScheduledTasksPanel>`, `<ToolApprovalCard>`, and `<AgentAutomationsSummaryStatic>` components plus `deploy-agent-automations-worker.mjs` in `plate-deploy-cloudflare` (`v1.42.0+`) and `agent-automations-proof-suite.ts` in `@plate-pro/playwright-suite`.
-- Wires into `@plate-business/security-kernel` and `plate verify --suite agent-automations` CI for non-loosening org policy clamping, fire-time creator ACL and connector scope rechecks, skill instruction-drift locks, secret-in-arguments refusal, suggest-only server admission, and append-only audit logs.
+- Runs user-authored agent skills and scheduled tasks on your own Cloudflare Worker and D1 database, and fires each scheduled run exactly once.
+- Keeps GitHub, Slack, and MCP connector credentials in an encrypted vault scoped to each tenant, space, and connector.
+- Pauses risky tool calls for human approval with a redacted argument diff, and resumes each approved run exactly once.
+- Pairs with the MIT skill studio, scheduled tasks panel, and tool approval card, the `plate-deploy-cloudflare` deploy skill, and the `@plate-pro/playwright-suite` proof suite.
+- With Plate Business, adds org policy locks, permission checks at run time, secret blocking, and append-only audit logs, verified by `plate verify --suite agent-automations`.
 
 ## Quickstart
 

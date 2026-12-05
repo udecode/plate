@@ -1,23 +1,22 @@
 ---
 title: Format & Building Blocks
-description: Run a self-hosted Cloudflare Worker with D1 for Match doc format and Match writing style transfers, governed org Building Blocks, and locked inline Dropdown presets.
+description: Match another document's format or writing style, govern org Building Blocks, and lock Dropdown presets on your own Cloudflare Worker and D1 database.
 ---
 
 <ComponentPreview
   name="format-blocks-demo"
-  caption="Insert color-toned @dropdown chips and reusable Building Blocks, toggle the AI composer between bottom bar and side panel, preview closed StyleBlueprints, and apply Match doc format or Match writing style as tracked diffs."
+  caption="Insert status dropdown chips and reusable Building Blocks, switch the AI composer between bottom bar and side panel, and apply Match doc format or Match writing style as tracked changes."
 />
 
 <ProSliceInfo name="format-blocks" />
 
 ## What it solves
 
-- Runs a zero-editor-runtime Cloudflare Worker (`createFormatBlocksWorker`) over five tenant-scoped D1 tables (`createD1FormatBlocksStore`, `FORMAT_BLOCKS_D1_SCHEMA_SQL`) with atomic compare-and-swap updates, single-use transfer job tracking, and atomic pending idempotency reservations.
-- Extracts strictly closed structural `StyleBlueprint` tokens server-side via `resolveDocForCaller`, rejects client-supplied `exemplarNodes`, `blueprint`, or `targetNodes` with HTTP `400`, stores zero exemplar prose or n-grams in D1, and returns uniform `404 exemplar-unavailable` for missing, ACL-denied, and CloudSafe-denied exemplars.
-- Applies deterministic lossless `Match doc format` (`applyStyleBlueprint`) or BYOK `Match writing style` (`createByokFormatTransferAdapter` with explicit `allowedByokHosts` SSRF checks, `redirect: 'manual'`, and byte/timeout caps), then validates output through the strict Building Block allowlist and `scanTransferOutputForExemplarBleed`.
-- Enforces separation of duties (`contributorIds`), revision and `contentDigestSha256` pinning, CloudSafe source gating, and locked immutability on org Building Blocks and Dropdown Presets.
-- Ships a generic client (`createFormatBlocksClient`) plus a Paper integration recipe, `deploy-format-blocks-worker.mjs` in `plate-deploy-cloudflare` (`v1.40.0+`), and `format-blocks-proof-suite.ts` in `@plate-pro/playwright-suite`.
-- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite format-transfer` CI for job-bound suggest-only transfer fencing, preset-bound dropdown option-set integrity, and signed audit receipts.
+- Stores org Building Blocks, Dropdown presets, and style transfer jobs on your own Cloudflare Worker and D1 database with conflict-safe updates.
+- Applies Match doc format without AI, or Match writing style with your own AI provider key, and validates every result against the allowed Building Blocks.
+- Copies only structure from an example document, never its text, and scans each result so example prose cannot leak into the output.
+- Requires a second person to approve org Building Blocks and Dropdown presets, pins each one to an exact revision, and keeps private documents out of transfers.
+- Pairs with a generic client, a Paper recipe, the `plate-deploy-cloudflare` deploy skill, and the `@plate-pro/playwright-suite` proof suite. With Plate Business, `plate verify --suite format-transfer` checks suggest-only transfers, preset integrity, and signed audit receipts.
 
 ## Quickstart
 

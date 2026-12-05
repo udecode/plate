@@ -78,12 +78,12 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'agent-composer-demo': {
       description:
-        'Rich PromptEditor with live Markdown styling, $ skills, # PR/issue refs, {{slot}} Tab-fill and Queue & Steer.',
+        'A rich prompt editor with live Markdown styling, $ skills, # PR and issue refs, Tab-fill slots and Queue & Steer.',
       title: 'Agent composer',
     },
     'agent-projects-memory-demo': {
       description:
-        'Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito zero-persistence mode, and fork thread branches synced with artifact checkpoints.',
+        'Switch projects, confirm or forget what the agent remembers, chat in Incognito, and fork a thread from any checkpoint.',
       title: 'Agent projects & memory',
     },
     'board-demo': {
@@ -98,12 +98,12 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'doc-audio-demo': {
       description:
-        'Listen to any document tab aloud with paragraph-synced highlighting, click inline Audio Summary and 2-Speaker Overview buttons, dictate via SpeculativeLane voice commands, and enforce redaction and CloudSafe local-only speech.',
+        'Listen to a document read aloud with synced highlighting, generate a 2-speaker audio overview, and dictate with live voice commands.',
       title: 'Document audio & voice',
     },
     'agent-skills-tasks-demo': {
       description:
-        'Author reusable $ skills and OAuth/MCP connectors, run recurring scheduled agent tasks into tracked Plate artifact diffs, and govern Always Ask tool calls with secret-scrubbed argument diffs.',
+        'Write reusable agent skills, schedule recurring tasks that land as tracked changes, and approve each tool call before it runs.',
       title: 'Agent skills, tasks & approvals',
     },
     'doc-share-demo': {
@@ -177,7 +177,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'mcp-app-artifact-demo': {
       description:
-        'Sandboxed SEP-1865 MCP Apps ui:// widget inside chat with host-namespaced chips and a live CSP shield.',
+        'An MCP Apps widget sandboxed inside chat, with scoped chips and a live content-security shield.',
       title: 'MCP Apps sandbox',
     },
     'meeting-to-spec-demo': {
@@ -212,7 +212,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'row-automations-demo': {
       description:
-        'Row action buttons with DisableIf guards, status triggers, cron schedules and scoped update requests.',
+        'Row action buttons with disable rules, status triggers, schedules and scoped update requests.',
       title: 'Row automations',
     },
     'smart-chip-demo': {
@@ -227,7 +227,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'agent-starter-demo': {
       description:
-        'Agent workspace with rich PromptEditor, ask-user cards and live Docs, Board, Ink and Table artifacts.',
+        'Agent workspace with a rich prompt editor, ask-user cards and live Docs, Board, Ink and Table artifacts.',
       title: 'Plate Agent starter workspace',
     },
     'table-io-demo': {
@@ -357,7 +357,7 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
-      'Interactive pricing calculator and launch checklist rendered from sanitized JSON specs with CRDT state and SpecStream AI streaming.',
+      'An interactive pricing calculator and launch checklist rendered from sanitized JSON specs, with shared state and streamed AI updates.',
     docHref: '/docs/live-block',
     slug: 'live-block-demo',
     title: 'Live blocks',
@@ -420,7 +420,7 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
-      'Click any preview element to drop it into PromptEditor as a chip and apply validated AI patches.',
+      'Click any preview element to drop it into the prompt editor as a chip and apply validated AI patches.',
     docHref: '/docs/prompt-editor',
     slug: 'element-pick-composer-demo',
     title: 'Element pick composer',
@@ -506,7 +506,7 @@ const MIT_BLOCKS: Block[] = [
   {
     category: 'workspace',
     description:
-      'Inline status pills from @dropdown, reusable Building Blocks, and Match doc format or Match writing style as tracked suggestions.',
+      "Insert status pills and reusable Building Blocks, then match another doc's format or writing style as tracked suggestions.",
     docHref: '/docs/format-blocks',
     slug: 'format-blocks-demo',
     tier: 'MIT',
