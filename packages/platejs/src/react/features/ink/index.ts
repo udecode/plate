@@ -4,3 +4,4 @@
 
 export * from './InkContent';
 export * from './InkPlugin';
+export * from './InkStrokeText';

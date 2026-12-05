@@ -376,6 +376,14 @@
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
     ],
+    "ink": [
+      "2026-12-05-ink-stroke-backed-text",
+      "2026-11-30-ink-agent-unification",
+      "2026-11-30-ink-rounds-and-craft",
+      "2026-11-27-ink-always-visible",
+      "2026-11-27-ink-digitize",
+      "2026-11-27-ink-dock"
+    ],
     "inline-combobox": [
       "2026-12-05-inline-combobox-portal-root-and-eager-diagrams",
       "2026-12-05-slash-menu-craft",
@@ -2330,13 +2338,6 @@
       "2026-09-15-history-actions",
       "2026-09-08-multi-editor-toolbar",
       "2026-08-17-flat-editor-registry"
-    ],
-    "ink": [
-      "2026-11-30-ink-agent-unification",
-      "2026-11-30-ink-rounds-and-craft",
-      "2026-11-27-ink-always-visible",
-      "2026-11-27-ink-digitize",
-      "2026-11-27-ink-dock"
     ],
     "media-video": [
       "2026-11-30-lock-dnd-media-hooks",

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-ink-stroke-backed-text",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-ink-stroke-backed-text.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add stroke-backed editable text helpers to ink registry component",
+  "targets": [
+    {
+      "name": "ink",
+      "files": ["apps/www/src/registry/components/editor/ink.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-ink-stroke-backed-editable-text-f5d94020",
+      "kind": "behavior",
+      "summary": "Add stroke-backed editable text helpers to ink registry component",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-ink-stroke-backed-text",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

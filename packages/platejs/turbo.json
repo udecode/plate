@@ -8240,6 +8240,7 @@
         "source-hash:partition:ink",
         "source-hash:partition:ink-react",
         "source-hash:partition:mention-react",
+        "source-hash:partition:proxies",
         "source-hash:partition:react-core",
         "source-hash:partition:sync",
         "source-hash:partition:sync-react",

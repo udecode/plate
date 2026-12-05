@@ -948,7 +948,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "20263cbd840efee94235bb21c4e2d464fea3218fea3ee65d49af0a0955083072",
+  "generation": "3366d1ec605206a9343c0dd45e8998ce400596ee99926c4f4af64b7498828ea1",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1977,7 +1977,7 @@
     "r/ink-gestures.json": "6c09a33a1c4480df284ac19d1ac02600b71298eda544d30723f8cf1f85a6a1d8",
     "r/ink-steer-chat.json": "3e75075e6d568bb278d191c489731569fa2d0df586f05a365cd3154bfb174175",
     "r/ink-switch-toolbar-button.json": "a25481b878822416437176d1d70fc07ac89f177e5288743cf35dbbe4c8cb62f1",
-    "r/ink.json": "6139bb8e8b6b3daa0c5d998d94551f1ff3ff5a5597969472c574d0c020356c83",
+    "r/ink.json": "3a26b293939c37e5f6072356a959d57c132e7b0011a362309d544ad48beb6f4b",
     "r/inline-combobox.json": "2bce6cb5e7023e2bc4e90a666e39079ee3f0137873432b818eef65b9ed85caa4",
     "r/inline-tabs-ai-block-demo.json": "716cdce1e9b8bb33ebeda619db07d201c43344f93709cd8a2a83a6ac46a029b5",
     "r/inline-tabs-static.json": "5250281cb9a3a2f1fc03472b3610a30680181f4c4108af0a40936bf09ae0c945",

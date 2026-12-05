@@ -167,6 +167,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-ink-stroke-backed-text",
+      "href": "/registry/changelog/2026-12-05-ink-stroke-backed-text.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add stroke-backed editable text helpers to ink registry component",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-inline-combobox-portal-root-and-eager-diagrams",
       "href": "/registry/changelog/2026-12-05-inline-combobox-portal-root-and-eager-diagrams.json",
       "status": "draft",

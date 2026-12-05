@@ -1,4 +1,5 @@
-import { readShownPreview } from '../../../facade';
+import { txLocate } from '../../../core';
+import { NodeApi, readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
   type InkDigitizedMode,
@@ -8,6 +9,29 @@ import {
 import { toReactPlugin } from '../../core';
 import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 import { renderInkPassageImages } from './inkImages.internal';
+import {
+  createInkStrokeTextDecoration,
+  type InkStrokeBlobStore,
+  type InkStrokePlaybackOptions,
+  type InkStrokePlaybackPayload,
+  type InkStrokeTextBinding,
+  type InkStrokeTextBindingInput,
+  type InkStrokeTextMode,
+  type InkStrokeTimeline,
+  type InkStrokeTipAnchor,
+  inkStrokeTextBindingIndex,
+  inkStrokeTextBindingsIndex,
+  inkStrokeTextByBlockIndex,
+  inkStrokeTextRecordSet,
+  inkStrokeTextRecords,
+  isInkStrokeBlobUri,
+  registerInkStrokePayload,
+  resolveInkStrokeTipAnchor,
+  setInkStrokeBlobStore,
+  setInkStrokePlaybackTime,
+  setInkStrokePlaybackTimeline,
+  storeInkStrokePayload,
+} from './InkStrokeText';
 
 /** Options for `InkPlugin`'s `api.images(passages, options)`. */
 export type InkImagesOptions = Readonly<{
@@ -46,6 +70,8 @@ const heldKeys = new WeakMap<object, string>();
  * held after the press that acted stay out of the handler.
  */
 export const InkPlugin = toReactPlugin(BaseInkPlugin, {
+  dependencies: [inkStrokeTextRecords],
+  decorate: createInkStrokeTextDecoration(),
   api: ({ editor, viewStore }) => ({
     /**
      * Draw two PNG pictures (`inkAlone` and `inkOnText`) for each passage in
@@ -58,6 +84,34 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       options: InkImagesOptions
     ): Promise<ReadonlyArray<InkPassageImages | null>> =>
       renderInkPassageImages(editor, passages, options),
+    /** Synchronously register a decoded stroke-playback payload under its `blob:` URI. */
+    registerStrokePayload: (
+      blobUri: string,
+      payload: InkStrokePlaybackPayload
+    ): void => registerInkStrokePayload(editor, blobUri, payload),
+    /** Resolve the active nib tip for a bound text block from its live DOM anchor geometry. */
+    resolveStrokeTipAnchor: (
+      blockId: string,
+      timeMs?: number,
+      container?: HTMLElement | null
+    ): InkStrokeTipAnchor | null =>
+      resolveInkStrokeTipAnchor(editor, blockId, timeMs, container),
+    /** Attach a `BlobStore` (`platejs/workspace/blobs`) for resolving stroke payloads by URI. */
+    setStrokeBlobStore: (blobStore: InkStrokeBlobStore | null): void =>
+      setInkStrokeBlobStore(editor, blobStore),
+    /** Set a static stroke-playback timestamp in ms, or `null` for settled strokes. */
+    setStrokePlaybackTime: (timeMs: number | null): void =>
+      setInkStrokePlaybackTime(editor, timeMs),
+    /** Bind a deterministic `platejs/timeline` clock and optional custom painter. */
+    setStrokePlaybackTimeline: (
+      timeline: InkStrokeTimeline | null,
+      options?: InkStrokePlaybackOptions
+    ): void => setInkStrokePlaybackTimeline(editor, timeline, options),
+    /** Store `payload` in `blobStore` and warm `editor`'s synchronous playback cache. */
+    storeStrokePayload: (
+      blobStore: InkStrokeBlobStore,
+      payload: InkStrokePlaybackPayload
+    ): Promise<string> => storeInkStrokePayload(editor, blobStore, payload),
     /** Pick the marks `ids` names, which the layer paints distinctly. */
     setPicked: (ids: readonly string[]) => {
       viewStore.set((draft) => {
@@ -140,6 +194,79 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
 
       return true;
     },
+  }),
+  read: ({ state }) => ({
+    /** Resolved stroke-backed editable text binding for `blockId`, or `null`. */
+    strokeText: (blockId: string): InkStrokeTextBinding | null =>
+      state.index(inkStrokeTextBindingIndex, blockId),
+    /** Every active stroke-backed editable text binding in the document. */
+    strokeTexts: (): readonly InkStrokeTextBinding[] =>
+      state.index(inkStrokeTextBindingsIndex),
+  }),
+  update: ({ tx }) => ({
+    /** Bind content-addressed stroke-playback geometry to an editable text block. */
+    bindStrokeText: txLocate(
+      false,
+      (input: InkStrokeTextBindingInput): string => {
+        if (!isInkStrokeBlobUri(input.blobUri)) {
+          throw new TypeError(
+            `bindStrokeText expected a blob:<64-hex> URI, received "${input.blobUri}".`
+          );
+        }
+        if (!Number.isFinite(input.startMs) || !Number.isFinite(input.endMs)) {
+          throw new RangeError(
+            'bindStrokeText requires finite startMs and endMs.'
+          );
+        }
+
+        const entry = tx.nodes.byId(input.blockId);
+
+        if (!entry) {
+          throw new Error(
+            `bindStrokeText could not find block "${input.blockId}".`
+          );
+        }
+
+        const textSnapshot = input.textSnapshot ?? NodeApi.string(entry.node);
+        const id = input.id ?? input.blockId;
+
+        tx.records.put(inkStrokeTextRecordSet, id, {
+          blockId: input.blockId,
+          blobUri: input.blobUri,
+          endMs: input.endMs,
+          mode: input.mode ?? 'stroke',
+          startMs: input.startMs,
+          textSnapshot,
+        });
+
+        return id;
+      }
+    ),
+    /** Switch a bound text block between `'stroke'` and `'text'` display modes. */
+    setStrokeTextMode: txLocate(
+      false,
+      (blockId: string, mode: InkStrokeTextMode): boolean => {
+        const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
+        const recordId = ids[0];
+
+        if (!recordId) return false;
+
+        tx.records.patch(inkStrokeTextRecordSet, recordId, {
+          set: { mode },
+        });
+
+        return true;
+      }
+    ),
+    /** Remove every stroke-backed text binding attached to `blockId`. */
+    unbindStrokeText: txLocate(false, (blockId: string): boolean => {
+      const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
+
+      if (ids.length === 0) return false;
+      for (const id of ids) tx.records.drop(inkStrokeTextRecordSet, id);
+
+      return true;
+    }),
   }),
 }).extend(({ viewStoreOf }) => ({
   on: {
