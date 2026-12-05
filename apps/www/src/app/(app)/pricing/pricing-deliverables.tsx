@@ -828,7 +828,7 @@ function PillTabs<T extends string>({
             <span
               className={cn(
                 'font-mono tabular-nums',
-                active ? 'text-background/70' : 'text-muted-foreground/70'
+                active ? 'text-background/85' : 'text-muted-foreground'
               )}
             >
               {option.count}

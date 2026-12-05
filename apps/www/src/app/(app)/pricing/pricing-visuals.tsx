@@ -156,7 +156,7 @@ const VERIFY_CHECK_IDS = [
 
 const TONE: Record<Tone, string> = {
   amber:
-    'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    'border-amber-500/25 bg-amber-500/10 text-amber-800 dark:text-amber-300',
   emerald:
     'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   neutral: 'border-border bg-muted text-muted-foreground',
@@ -372,7 +372,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
 
       <div className="flex-1 border-y border-neutral-800 bg-neutral-950 px-3 py-2.5 font-mono text-xs leading-5 text-neutral-400">
         <p className="truncate">
-          <span className="text-neutral-600">$ </span>
+          <span className="text-neutral-400">$ </span>
           <span className="text-neutral-200">npx plate verify --sarif</span>
         </p>
         <ul className="mt-1.5">
@@ -388,7 +388,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
                 )}
               >
                 <span className="truncate text-neutral-100">{id}</span>
-                <span className="truncate text-neutral-500">
+                <span className="truncate text-neutral-400">
                   {t.checks[id]}
                 </span>
                 <span
@@ -407,7 +407,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
               </li>
             );
           })}
-          <li className="text-neutral-600">
+          <li className="text-neutral-400">
             {t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}
           </li>
         </ul>
@@ -566,7 +566,7 @@ function Tick({ done }: { done: boolean }) {
       className={cn(
         'inline-flex size-3 shrink-0 items-center justify-center rounded-full border',
         done
-          ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500'
+          ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500'
           : 'border-dashed border-muted-foreground/50'
       )}
     >
@@ -576,7 +576,7 @@ function Tick({ done }: { done: boolean }) {
 }
 
 function Cursor({ color, name }: { color: 'sky' | 'violet'; name: string }) {
-  const bg = color === 'sky' ? 'bg-sky-500' : 'bg-violet-500';
+  const bg = color === 'sky' ? 'bg-sky-700' : 'bg-violet-700';
 
   return (
     <span
@@ -683,7 +683,7 @@ const SLICE_VISUALS: Record<string, (locale: VisualLocale) => React.ReactNode> =
             >
               <path d="M0 0 L10 4 L5 5 L4 10 Z" />
             </svg>
-            <span className="rounded-[3px] bg-violet-500 px-1 text-white">
+            <span className="rounded-[3px] bg-violet-700 px-1 text-white">
               {cnMode ? '智能体' : 'Agent'}
             </span>
           </div>

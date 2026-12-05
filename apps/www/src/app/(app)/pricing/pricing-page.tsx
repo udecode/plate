@@ -306,13 +306,13 @@ const TIER_BADGE: Record<PricingTierId, string> = {
     'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   enterprise: 'border-border bg-transparent text-foreground/80',
   free: 'border-border bg-transparent text-foreground/80',
-  pro: 'border-emerald-500/30 bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950',
+  pro: 'border-emerald-500/30 bg-emerald-700 text-white dark:bg-emerald-500 dark:text-emerald-950',
 };
 
 const TONE_PILL: Record<Exclude<PricingMatrixTone, 'no'>, string> = {
   custom: 'border-border bg-background/60 text-foreground',
   early:
-    'border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-400',
+    'border-amber-500/25 bg-amber-500/12 text-amber-800 dark:text-amber-400',
   yes: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
 };
 
@@ -647,7 +647,7 @@ export function PricingPageClient({
                     className={cn(
                       'w-full shadow-none',
                       isHighlighted &&
-                        'bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400'
+                        'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400'
                     )}
                     variant={isHighlighted ? 'default' : 'outline'}
                   >
@@ -884,7 +884,7 @@ export function PricingPageClient({
                             className={cn(
                               'text-xs font-semibold whitespace-nowrap text-foreground',
                               isPro &&
-                                'inline-flex items-center rounded-md bg-emerald-600 px-2 py-0.5 text-white dark:bg-emerald-500 dark:text-emerald-950'
+                                'inline-flex items-center rounded-md bg-emerald-700 px-2 py-0.5 text-white dark:bg-emerald-500 dark:text-emerald-950'
                             )}
                           >
                             {tier.name}
