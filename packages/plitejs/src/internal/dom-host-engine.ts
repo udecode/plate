@@ -7,7 +7,8 @@ export type DOMRootQuirk =
   | 'line-motion-enters-scroll-container-at-end'
   | 'shadow-selection-needs-composed-range'
   | 'unrendered-caret-needs-rewrite'
-  | 'webkit-contextmenu-focus';
+  | 'webkit-contextmenu-focus'
+  | 'webkit-table-cell-selection-paint';
 
 export type ResolvedDOMRootFacts = Readonly<{
   beforeInput: boolean;
@@ -158,6 +159,7 @@ const resolveRealmDOMRootFacts = (root: DOMRootLike): ResolvedDOMRootFacts => {
     quirks.add('shadow-selection-needs-composed-range');
     quirks.add('unrendered-caret-needs-rewrite');
     quirks.add('webkit-contextmenu-focus');
+    quirks.add('webkit-table-cell-selection-paint');
   }
 
   const facts = freezeDOMRootFacts({

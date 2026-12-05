@@ -1,4 +1,10 @@
-import { containsShadowAware, type DOMPoint, getSelection } from './dom';
+import { readComposedSelectionRange } from '../../internal/shadow-dom';
+import {
+  containsShadowAware,
+  type DOMPoint,
+  getSelection,
+  isDOMHTMLElement,
+} from './dom';
 import { hasDOMHostQuirk, isWebKitDOMHost } from './environment';
 
 /** A selection's anchor and focus as DOM points, in selection direction. */
@@ -22,10 +28,162 @@ const UNPLACED_WRITES = new WeakMap<
   DOMSelectionPoints
 >();
 
+const closestElement = (node: Node) =>
+  node.nodeType === 1 ? (node as Element) : node.parentElement;
+
 const hasLayoutBox = ([node]: DOMPoint) => {
-  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const element = closestElement(node);
 
   return !!element && element.getClientRects().length > 0;
+};
+
+const toLiveDOMRange = (
+  tree: Document | ShadowRoot,
+  abstractRange: AbstractRange
+): Range | null => {
+  const ownerDocument =
+    tree.nodeType === 9 ? (tree as Document) : tree.ownerDocument;
+
+  if (!ownerDocument) return null;
+
+  try {
+    const range = ownerDocument.createRange();
+
+    range.setStart(abstractRange.startContainer, abstractRange.startOffset);
+    range.setEnd(abstractRange.endContainer, abstractRange.endOffset);
+
+    return range;
+  } catch {
+    return null;
+  }
+};
+
+const readTableSelectionRange = (
+  tree: Document | ShadowRoot,
+  selection: Selection,
+  expandedOnly = false
+): Range | null => {
+  if (selection.rangeCount > 0) {
+    return expandedOnly && selection.isCollapsed
+      ? null
+      : readDOMSelectionRange(selection);
+  }
+  if (!readsSelectionAsHost(tree)) return null;
+
+  const composed = readComposedSelectionRange(tree, selection);
+
+  return composed && (!expandedOnly || !composed.collapsed)
+    ? toLiveDOMRange(tree, composed)
+    : null;
+};
+
+const collectVisibleCells = (
+  range: Range,
+  candidates: Iterable<Element>
+): HTMLElement[] => {
+  const cells: HTMLElement[] = [];
+
+  for (const cell of candidates) {
+    if (
+      isDOMHTMLElement(cell) &&
+      range.intersectsNode(cell) &&
+      cell.getClientRects().length > 0
+    ) {
+      cells.push(cell);
+    }
+  }
+
+  return cells;
+};
+
+const collectIntersectingTableCells = (range: Range): HTMLElement[] => {
+  if (range.collapsed) return [];
+
+  const startCell =
+    closestElement(range.startContainer)?.closest('td,th') ?? null;
+  const endCell = closestElement(range.endContainer)?.closest('td,th') ?? null;
+
+  if (startCell && startCell === endCell) return [];
+
+  const ancestor = closestElement(range.commonAncestorContainer);
+
+  if (
+    !ancestor ||
+    (!startCell && !endCell && !ancestor.querySelector('td,th'))
+  ) {
+    return [];
+  }
+
+  if (startCell && endCell) {
+    const startTable = startCell.closest('table');
+
+    if (
+      startTable &&
+      startTable === endCell.closest('table') &&
+      !startTable.querySelector('table')
+    ) {
+      const startRow = startCell.parentElement as HTMLTableRowElement | null;
+      const endRow = endCell.parentElement as HTMLTableRowElement | null;
+
+      if (
+        startRow &&
+        endRow &&
+        typeof startRow.rowIndex === 'number' &&
+        typeof endRow.rowIndex === 'number' &&
+        startRow.rowIndex >= 0 &&
+        endRow.rowIndex >= 0
+      ) {
+        const firstRow = Math.min(startRow.rowIndex, endRow.rowIndex);
+        const lastRow = Math.max(startRow.rowIndex, endRow.rowIndex);
+        const cells: HTMLElement[] = [];
+
+        for (let r = firstRow; r <= lastRow; r++) {
+          const row = startTable.rows[r];
+
+          if (row) cells.push(...collectVisibleCells(range, row.cells));
+        }
+
+        return cells;
+      }
+    }
+  }
+
+  return collectVisibleCells(range, ancestor.querySelectorAll('td,th'));
+};
+
+// WebKit caches selection paint on RenderTableCell boxes until the next paint
+// frame; if DOM text inside those cells is cleared in the same frame that the
+// selection collapses, the cells keep stale highlight blocks across later
+// clicks until their RenderTableCell renderers are recreated.
+const flushWebKitTableCellSelectionPaint = (cells: readonly HTMLElement[]) => {
+  const saved = cells.map(
+    (cell) =>
+      [
+        cell,
+        cell.hasAttribute('style'),
+        cell.style.getPropertyValue('display'),
+        cell.style.getPropertyPriority('display'),
+      ] as const
+  );
+
+  try {
+    for (const [cell] of saved) {
+      cell.style.setProperty('display', 'block', 'important');
+    }
+
+    cells[0]?.getBoundingClientRect();
+  } finally {
+    for (const [cell, hadStyleAttribute, value, priority] of saved) {
+      if (value) {
+        cell.style.setProperty('display', value, priority);
+      } else {
+        cell.style.removeProperty('display');
+        if (!hadStyleAttribute && cell.getAttribute('style') === '') {
+          cell.removeAttribute('style');
+        }
+      }
+    }
+  }
 };
 
 export const readDOMSelectionPoints = (
@@ -157,6 +315,17 @@ export const changeDOMSelection = (
   }
   beforeChange?.();
   if (canCommit && !canCommit()) return false;
+
+  const previousRange = hasDOMHostQuirk(
+    tree,
+    'webkit-table-cell-selection-paint'
+  )
+    ? readTableSelectionRange(tree, selection, true)
+    : null;
+  const previousTableCells = previousRange
+    ? collectIntersectingTableCells(previousRange)
+    : [];
+
   if (points) {
     selection.setBaseAndExtent(
       points.anchor[0],
@@ -166,6 +335,36 @@ export const changeDOMSelection = (
     );
   } else {
     selection.removeAllRanges();
+  }
+
+  if (previousTableCells.length > 0) {
+    const nextRange =
+      points !== null && !sameDOMPoint(points.anchor, points.focus)
+        ? readTableSelectionRange(tree, selection)
+        : null;
+    const cellsToFlush = nextRange
+      ? previousTableCells.filter((cell) => !nextRange.intersectsNode(cell))
+      : previousTableCells;
+
+    if (cellsToFlush.length > 0) {
+      flushWebKitTableCellSelectionPaint(cellsToFlush);
+
+      if (!readsSelectionAsHost(tree)) {
+        if (
+          points &&
+          !sameDOMSelectionPoints(readDOMSelectionPoints(selection), points)
+        ) {
+          selection.setBaseAndExtent(
+            points.anchor[0],
+            points.anchor[1],
+            points.focus[0],
+            points.focus[1]
+          );
+        } else if (!points && selection.rangeCount > 0) {
+          selection.removeAllRanges();
+        }
+      }
+    }
   }
 
   if (
